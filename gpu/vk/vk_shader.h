@@ -14,6 +14,7 @@
 
 #include "vk_internal.h"
 #include "vk_state.h"
+#include "texel_codec.h"
 #include "program_hooks.h"   // (longshot: program_hooks::Curve)
 
 namespace mkwvk {
@@ -43,6 +44,10 @@ struct Stage {
     uint64_t record_size = 0;
     // (longshot) whether its SPIR-V has nothing that depends on the subgroup it runs in (fallback_lanes.h), noted with the phis
     mutable bool lane_free = false;
+    // (longshot) whether its SPIR-V reads a storage buffer's length (OpArrayLength: spirv_lengths.h), noted with phis
+    // above: 1, 0, or -1 while its SPIR-V has not been seen, a compute program read from the cache without its code until its first
+    // dispatch reads it (program_cache_read_light). vk_draw.cpp layout_pushes, MoltenVK's set_for_lengths
+    mutable int8_t array_length = -1;
 };
 
 /// A texture handle the stage reads from a storage buffer: its handle program (Shader::Info::handle_programs, Eden's
@@ -53,6 +58,24 @@ uint32_t stage_handle(const NvnState& s, const Stage& st, uint32_t program, uint
 /// with the constant words and storage buffer addresses the program reads read once
 /// (key: the program's, for the log line that names which programs a table's count cuts)
 void stage_handles(const NvnState& s, const Stage& st, uint32_t program, uint32_t count, uint32_t* out, uint64_t key = 0);
+
+/// (longshot) The descriptors a program variant binds as pieces (Shader::RuntimeInfo::segmented, by stage): the draw's demand
+/// resolver finds a binding whose guest span lies in more than one device allocation (vk_memory.cpp segment domains). Made by
+/// seg_sig: entries sorted by (stage, kind, desc), one per descriptor; hash 0 exactly when there are none (the plain variant)
+struct SegSig {
+    struct Entry {
+        uint16_t stage = 0;   // (index in Program::stages)
+        Shader::SegEntry e;
+        auto operator<=>(const Entry&) const = default;
+    };
+    std::vector<Entry> entries;
+    uint64_t hash = 0;
+};
+/// The signature of these entries: sorted, a descriptor named twice kept once with the most pieces asked, hashed
+SegSig seg_sig(std::vector<SegSig::Entry> entries);
+/// A segmented variant's Program::variant: its plain variant's (the answers' hash, 0 with none) mixed with the signature's, and the
+/// top bit set; the plain variant's own for seg_hash 0. Pipelines are kept by key and variant, so the two never share one
+uint64_t seg_variant(uint64_t plain_variant, uint64_t seg_hash);
 
 /// A translated program variant: its stages, in descriptor order. The pipeline layout and pipelines made for it live
 /// in vk_pipeline.cpp (keyed by key).
@@ -81,6 +104,17 @@ struct Program {
     VkShaderStageFlags push_stages = 0;
     bool uses_render_area = false;
     bool uses_push = true;   // (a stage reads the push constants: render area or rescaling)
+    // (DrawBase) a vertex, tessellation or geometry stage reads the draw index: BuiltIn DrawIndex plus the u32 pushed at
+    // DRAW_BASE_PUSH_OFFSET (emit_spirv.h), 0 but in a split indirect draw's later calls
+    bool draw_base = false;
+    // (C0; NullShader, L4, sets it from the EmitSPIRV Bindings; SegBind's ensure_layout and TexelDesc's push_constants read it) the
+    // 32-bit words of presence bits its stages read from the push constants at PRESENCE_PUSH_OFFSET (88, emit_spirv.h):
+    // ceil(Bindings::presence / 32) when a stage reads a bit (Bindings::presence_read), else 0. Nonzero only with
+    // Profile::emulate_null_descriptors, which is Apple-only by the parent's gate: elsewhere it stays 0, and push ranges, uses_push
+    // and SPIR-V are unchanged. SegBind: push range kPushSize + 4 * presence_words, uses_push |= presence_words != 0; TexelDesc:
+    // DescWriter's presence words copied to offset 88. The program cache keeps it once NullShader bumps kProgramCacheFormat. (It
+    // takes the 2 bytes of padding that were before fallback_topology: sizeof(Program), and the translator stamp's ABI word, unchanged)
+    uint16_t presence_words = 0;
     bool mesh = false;              // task / mesh stages (VK_EXT_mesh_shader)
     std::shared_ptr<const program_hooks::Curve> curve;   // (longshot) a mod's CURVE hook it takes (vk_shader.cpp curve_for; in its key)
     // its fragment module has global illumination's term (vk_rt.h gi_patch_fragment): its layout has a set 1
@@ -100,16 +134,22 @@ struct Program {
     std::vector<VkPipeline> fallback_compute;       // (per stage: the mesh program's dispatches)
     // What the translator was told about the bound textures (when it asked: most texture instructions carry their
     // type themselves), by stage and texture descriptor: the variant stands while the textures still answer the same
+    // (longshot) and, with texel codecs on (texel_codecs_on), each texel buffer descriptor's codec: desc | kTexelAnswer
+    // indexes Info::texture_buffer_descriptors (image false) or Info::image_buffer_descriptors (image true), and type is its
+    // Shader::TexelCodec (texel_plan's). The kinds share the record's layout, the program cache's and the pipeline state
+    // list's, so both carry them as they are
     struct Answer {
         uint16_t stage, desc;
         uint8_t type;   // Shader::TextureType | 0x80 when the format is integer
         bool image = false;   // (longshot) a storage image descriptor's: only whether its format is integer
     };
+    static constexpr uint16_t kTexelAnswer = 0x8000;   // (in desc: a texel buffer descriptor's codec)
     std::vector<Answer> answers;
     uint64_t variant = 0;   // (a hash of the answers: key alone names all the variants of these stages)
     mutable std::atomic<int64_t> wm_sig{-1};   // (longshot: what its write masks are made from, vk_draw.cpp program_wm_sig; -1: not asked yet)
     // (longshot) how many buffer, image and texel view descriptors its stages have, packed (draw_key.h desc_counts_pack); ~0: not counted yet
     mutable std::atomic<uint64_t> desc_counts{~0ull};
+    mutable std::atomic<int8_t> ubo_delta_safe{-1};   // (-1: not computed, 0: false, 1: true; cached program_ubo_delta_safe)
     // (longshot) the translation's texture questions as answered, in the order asked: what makes this variant again with nothing
     // bound (the pipeline state list, vk_draw.cpp)
     std::vector<uint8_t> questions;
@@ -118,6 +158,10 @@ struct Program {
     // SPIR-V is in longshot_programs.bin, and how many words; 0 words: it has its module (program_cache_complete makes it)
     int64_t code_at = 0;
     uint64_t code_words = 0;
+    // (longshot) its descriptors bound as pieces (seg_sig; program_segmented makes such a variant): empty in the plain variant,
+    // which program_for and program_pick alone give. A segmented variant is never kept on disk (vk_progcache.cpp), in the pipe
+    // notes or the compute notes; its variant is seg_variant's
+    SegSig seg;
 };
 
 enum class ProgramKind { Graphics, Compute, Mesh };
@@ -131,6 +175,11 @@ std::string program_textures(const NvnState& s, const Program& p);   // (longsho
 std::string program_code_keys(const NvnState& s);   // (longshot) " stage:key" for each of the bound program's codes
 const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf = false);
 void program_wait(const Program* p);
+/// (longshot) The variant of plain (a ready program program_for gave for this state) whose descriptors seg names are bound as
+/// pieces: found, or translated now on this thread, with plain's texture questions and answers, so that its stages' descriptors
+/// are plain's (checked: a translation whose descriptors differ is failed and logged). The draw waits for it and never leaves it
+/// out. &plain when seg is empty; null when it does not translate (a failed one stays failed: it is not translated again)
+const Program* program_segmented(const NvnState& s, const Program& plain, const SegSig& seg, const uint8_t color_types[8]);
 uint64_t program_cache_stamp();   // (what the kept programs and pipelines are good for)
 bool pipelines_stamp_ok(uint64_t stamp);   // (a pipeline-side file of this translator, any program cache format up to this one)
 /// (longshot) RX_VK_MESH_FB_LAYOUT, read once (mesh_mode.h mesh_rule::fb_layout): the compute fallback's record layout
@@ -237,7 +286,8 @@ const Program* program_find_plain(uint64_t key);
 void log_program_stages(const NvnState& s, const char* why);
 Shader::AttributeType attribute_type_of(uint32_t vattr);
 Shader::TextureType handle_texture_type(uint32_t handle);
-void shader_stats(int64_t* translated, int64_t* failed);
+/// not_translated: the failed less the networks left out on purpose (network_left_out, device_policy.h networks_left_out)
+void shader_stats(int64_t* translated, int64_t* failed, int64_t* not_translated = nullptr);
 /// (longshot) After the preparation's "N failed": a line for each "not translated" line's programs, all of them (those lines stop at 30)
 void shader_fail_lines();
 double shader_translate_ms();
@@ -276,5 +326,20 @@ CreatedProgram program_created_read(const nvn_prog& prog);   // (the game's thre
 uint64_t program_created_key(uint64_t serial, const uint32_t vattr[16], const uint8_t color_types[8]);
 void program_created_forget(uint64_t serial);
 int64_t shader_translated();   // (programs translated so far, by any thread)
+
+/// (longshot) Texel codecs (texel_codec.h, reports/2026-11-14-texel-formats-design.md section 4) on this GPU: Profile::support_texel_codecs.
+/// On macOS when the GPU's format query gives one of the formats a carrier codec reads no texel buffer view (MoltenVK 1.4.2:
+/// R32G32B32_SFLOAT, R8G8B8_*, the 16-bit packed ones); off on every other system, whose SPIR-V and caches stay as they were.
+/// RX_VK_TEXEL_CODECS=1 or 0 (a test, in the cache's stamp): on or off whatever the GPU
+bool texel_codecs_on();
+/// A format's bufferFeatures on this GPU, queried once a format (as vk_draw.cpp supported_vertex_format queries its vertex formats)
+VkFormatFeatureFlags texel_buffer_features(VkFormat f);
+/// The view and codec of a texel buffer descriptor whose bound texture has VkFormat native: texel_codec::plan with this GPU's
+/// features and gate. storage: a storage texel buffer, its accesses declaring `declared` (Typeless: untyped). A variant's texel
+/// answer is this plan's codec, so a descriptor bound by a variant still_valid keeps has its shader's codec. A descriptor array
+/// (count > 1) has no codec: its views are native ones or zero views (texel_plan_native)
+texel_codec::Plan texel_plan(VkFormat native, Shader::ImageFormat declared, bool storage);
+/// The same for a descriptor whose shader has no codec (an array): the format's own view when it can be made, else a zero view
+texel_codec::Plan texel_plan_native(VkFormat native, Shader::ImageFormat declared, bool storage);
 
 } // namespace mkwvk

@@ -22,3 +22,78 @@ id = "loud"
 type = "toggle"
 label = "Loud"
 default = false
+
+# (SettingRow's: a row locked while Loud is on, a choice whose options have a line of help each, a slider with a unit)
+[[settings]]
+id = "quiet"
+type = "toggle"
+label = "Quiet"
+help = "Turns it down."
+default = false
+lockedBy = { setting = "loud", why = "Off while Loud is on.", value = false }
+
+[[settings]]
+id = "corner"
+type = "choice"
+label = "Corner"
+help = "Where it shows."
+options = [{ label = "Left", hint = "At the left edge." }, { label = "Right", hint = "At the right edge." }]
+default = 0
+
+[[settings]]
+id = "size"
+type = "slider"
+label = "Size"
+min = 50
+max = 200
+step = 10
+default = 100
+unit = "%"
+
+# (a text row locked while Loud is on, showing the lock's value; a slider whose value shows in tenths)
+[[settings]]
+id = "note"
+type = "text"
+label = "Note"
+default = ""
+lockedBy = { setting = "loud", why = "Fixed while Loud is on.", value = "loud" }
+
+[[settings]]
+id = "speed"
+type = "slider"
+label = "Speed"
+min = 5
+max = 20
+step = 1
+default = 10
+displayScale = 0.1
+unit = "x"
+
+[[settings]]
+id = "rate"
+type = "number"
+label = "Rate"
+min = 0
+max = 100
+step = 1
+default = 40
+displayScale = 0.1
+
+[[settings]]
+id = "fine"
+type = "number"
+label = "Fine"
+min = 0
+max = 1
+default = 0
+displayScale = 1000000
+
+[[settings]]
+id = "wait"
+type = "number"
+label = "Wait"
+min = 0
+max = 10000000000000
+step = 1
+default = 0
+displayScale = 0.001

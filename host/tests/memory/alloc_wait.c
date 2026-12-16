@@ -175,6 +175,30 @@ int main(int argc, char **argv) {
         CHECK(STOPS(hos_alloc_gave_up(0, "the renderer's C++ allocations")));
         CHECK(boxes == 1 && box_closing && strstr(logs, OOM_LINE));
         CHECK(!strcmp(fatal_text, OOM_FATAL "the renderer's C++ allocations"));
+    } else if (!strcmp(scenario, "rust")) {   /* (the game's Rust waited its 5 s: on Windows the notice, waited for; on Linux
+                                                   none, as it is the builder's box shown through the game's Rust) */
+        CHECK(STOPS(hos_alloc_gave_up_rust(1048592, "the game's Rust allocations")));
+        CHECK(slept_ms == 0 && fatals == 1 && oom_state == 2 && strstr(logs, OOM_LINE));
+        CHECK(strstr(logs, "mem: the game's Rust allocations: 1048592 bytes of host memory still refused after 5 s at the commit limit"));
+        CHECK(!strcmp(fatal_text, OOM_FATAL "the game's Rust allocations (1048592 bytes)"));
+#ifdef _WIN32
+        CHECK(boxes == 1 && box_closing && threads == 1);
+#else
+        CHECK(boxes == 0 && threads == 0);
+#endif
+    } else if (!strcmp(scenario, "rust-notice-up")) {   /* (another's notice up: on Linux not waited for, its box may wait on a
+                                                           lock this thread holds) */
+        deferred_thread = 1;
+        hos_out_of_memory(0);
+        CHECK(threads == 1 && oom_state == 1);
+        sleeps_to_close = 3;
+        CHECK(STOPS(hos_alloc_gave_up_rust(65536, "the game's Rust allocations")));
+        CHECK(threads == 1 && fatals == 1 && !strcmp(fatal_text, OOM_FATAL "the game's Rust allocations (65536 bytes)"));
+#ifdef _WIN32
+        CHECK(slept_ms == 300 && oom_state == 2);
+#else
+        CHECK(slept_ms == 0);
+#endif
     } else {
         fprintf(stderr, "unknown scenario %s\n", scenario);
         return 2;

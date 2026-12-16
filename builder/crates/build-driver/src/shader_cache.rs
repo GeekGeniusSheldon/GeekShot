@@ -104,7 +104,7 @@ pub(super) fn store_matches(cache: &Path, get: impl Fn(&str) -> Option<String>) 
 // old builder's hash for the actual GPU/driver and compare it to the candidate's name.
 fn old_driver(cache: &Path, driver: &str, store: &str) -> Option<String> {
     let legacy = format!("{driver}LONGSHOT_SHADER_STORE={store}\n");
-    (cache.file_name()?.to_str()? == &build_core::key::sha1_hex(legacy.as_bytes())[..16]).then_some(legacy)
+    (cache.file_name()?.to_str()? == &build_base::key::sha1_hex(legacy.as_bytes())[..16]).then_some(legacy)
 }
 
 fn recorded_store(cache: &Path) -> Option<String> {
@@ -138,7 +138,7 @@ pub(super) fn remember_legacy(cache: &Path, driver: &str, get: impl Fn(&str) -> 
     if let Some(store) = legacy_store(cache, driver, &get)
         && store_matches(cache, &get)
     {
-        let _ = build_core::fsx::write_if_changed(&cache.join(LEGACY_STORE), store.as_bytes());
+        let _ = build_base::fsx::write_if_changed(&cache.join(LEGACY_STORE), store.as_bytes());
     }
 }
 

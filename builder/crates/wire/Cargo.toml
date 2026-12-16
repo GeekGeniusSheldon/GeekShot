@@ -1,0 +1,10 @@
+[package]
+name = "wire"
+description = "What the builder and the game both write on the game's connections to its builder: the frames, the pads' records, the file requests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

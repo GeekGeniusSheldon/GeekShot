@@ -85,22 +85,6 @@ pub enum BntxError {
     },
 }
 
-impl BntxError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            BntxError::Name { .. } => "bntx.name",
-            BntxError::Unwritable { .. } => "bntx.unwritable",
-            BntxError::DataSize { .. } => "bntx.data_size",
-            BntxError::NameTooLong => "bntx.name_too_long",
-            BntxError::Format { .. } => "bntx.format",
-            BntxError::Side { .. } => "bntx.side",
-            BntxError::NoLayout { .. } => "bntx.no_layout",
-        }
-    }
-}
-
 /// A format's block: its pixels across and down and its bytes (1x1 for plain formats); `None` when it is not one this
 /// knows (the plain 8-bit ones, BC1 to BC7 and ASTC 4x4 to 12x12).
 #[must_use]

@@ -38,7 +38,7 @@ block = "uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint3
 
 [uniform_used]
 source = "gpu/vk/vk_draw.cpp"
-between = ["uint32_t used = index < Shader::Info::MAX_CBUFS", "if (index == 0 || index == 2)"]
+between = ["uint32_t used = index < Shader::Info::MAX_CBUFS", "    return used;\n}"]
 
 [[uniform_used.mutant]]
 name = "the generated table's reads left out of the range"
@@ -315,3 +315,20 @@ output = "the wider range returned a stale texture handle"
 name = "skip_wider_bank_comparison"
 replace = [["c.bytes.size() >= n", "c.size >= n && c.bytes.size() >= n"]]
 output = "the wider read uploaded identical bytes again"
+
+# (a storage buffer's binding as the stage's banks name it: build_descriptors' and the resolver's)
+[storage_binding]
+source = "gpu/vk/vk_draw.cpp"
+block = "StorageBinding storage_binding(const NvnState& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k,"
+
+[[storage_binding.mutant]]
+name = "a simulated-turf descriptor read at its flagged offset"
+replace = [["const uint32_t off = Shader::SimTurfStorageOrig(d) + k * 16;", "const uint32_t off = d.cbuf_offset + k * 16;"]]
+
+[resolver_skips]
+source = "gpu/vk/vk_draw_resolver.cpp"
+block = "static bool resolver_skips("
+
+[[resolver_skips.mutant]]
+name = "the resolver reads a simulated-turf descriptor's range"
+replace = [[" || Shader::IsSimTurfStorage(d);", ";"]]

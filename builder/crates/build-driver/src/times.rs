@@ -2,7 +2,7 @@
 //! 20 kept, so the `done` event can say this build's time beside the last one's. (Each unit's own compile time is the
 //! compile's: `build/compile_state.json`.)
 
-use build_core::fsx;
+use build_base::fsx;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;

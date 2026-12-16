@@ -63,6 +63,7 @@ struct {
 void logf(const char*, ...) {}
 void pin_subgroup(VkPipelineShaderStageCreateInfo&) {}
 thread_local VkShaderModule rt_xfb_vertex = VK_NULL_HANDLE;   // (the ray tracing's transform feedback capture: unset here)
+thread_local VkResult build_graphics_result = VK_SUCCESS;     // (vk_draw.cpp: what the last build came to, for the warm)
 VkFormat vertex_format(int fmt) { return fmt == 1 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_UNDEFINED; }
 VkFormat supported_vertex_format(VkFormat fmt) { return fmt; }
 VkBlendFactor blend_factor(int) { return VK_BLEND_FACTOR_ONE; }
@@ -87,6 +88,8 @@ bool driver_cache_only = false, quick_build = false, gate_busy = false, slow_ful
 int test_slow_ms() { return 0; }
 VkPipelineCache pcache = VK_NULL_HANDLE, driver_ask_cache = VK_NULL_HANDLE;
 uint64_t pcache_built_since_save = 0, st_pipelines = 0, st_pipeline_us = 0;
+void census_pipeline(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology) {}   // (ModeCensus's count: log-only)
+void census_fan_made(VkPipeline, VkPrimitiveTopology) {}   // (FanKey's census on MoltenVK: log-only)
 
 // The Windows-only optimizer workaround is not the behavior under test.
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2*) {}
@@ -126,6 +129,7 @@ VkResult graphics_with(VkPipelineCache, const VkGraphicsPipelineCreateInfo* ci, 
 #define FINE_SCOPE(...)
 #define FINE_N(...)
 // (what the command buffer has bound: vk_draw.cpp's CmdBound and the structs it is made of, as they are there)
+VkPipeline last_pipeline = VK_NULL_HANDLE;
 #include "cut/pstate_bound_parts.inc"
 #include "cut/pstate_cmd_bound.inc"
 ;
@@ -170,6 +174,10 @@ void replay_vertex_binding(const Program& p, VkPipeline pl, const NvnState& s) {
     CmdBound& cb = bound_state;
 #include "cut/pstate_bind_pipeline.inc"
     if (p.mesh || p.fallback) return; // These draw paths return before ordinary vertex-buffer binding.
+    // (draw()'s SegBind pre-pass gathers, before the vertex block: none here; no stream of these draws lies across a segment's cut)
+    struct { VkBuffer buffer = VK_NULL_HANDLE; uint64_t offset = 0; explicit operator bool() const { return buffer != VK_NULL_HANDLE; } } seg_vb[16];
+    const uint64_t seg_vb_bytes[16]{};
+    const bool seg_vertex = false;
 #include "cut/pstate_bind_vertices.inc"
     (void)vertex_complete;
 }

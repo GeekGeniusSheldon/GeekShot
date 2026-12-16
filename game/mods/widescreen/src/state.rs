@@ -11,6 +11,7 @@ use crate::picture;
 use crate::settings::WIDE_MENUS_EXTENDED;
 use crate::sides::{self, Sides};
 use crate::ui::{TickIn, Ui};
+use game_core::lock;
 
 static UI: LazyLock<Mutex<Ui>> = LazyLock::new(|| Mutex::new(Ui::new()));
 
@@ -22,6 +23,9 @@ pub(crate) static MENUS_FAST: AtomicBool = AtomicBool::new(false);
 /// The picture is wider than 16:9: a list kept at the screen's width is set up at the widest shape's width, and the
 /// list sites take the lock.
 pub(crate) static LISTS_WIDE: AtomicBool = AtomicBool::new(false);
+/// The pane sites have anything to do ([`Ui::panes_planned`], at each present): without it they take no lock (16:9 and
+/// narrower, nothing moved).
+pub(crate) static PANES_PLANNED: AtomicBool = AtomicBool::new(false);
 /// The UI projection's scale across (`hos_ui_qx`, a float's bits; 0 before the first present).
 static QX: AtomicU32 = AtomicU32::new(0);
 /// ... and up.
@@ -48,7 +52,7 @@ pub(crate) static PLACEMENTS: [AtomicI32; 3] =
 
 /// Runs `f` with the planner, then publishes what the lock-free readers take of it.
 pub(crate) fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> R {
-    let mut ui: MutexGuard<'_, Ui> = UI.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ui: MutexGuard<'_, Ui> = lock(&UI);
     let r = f(&mut ui);
     FORCE.store(ui.force, Ordering::Relaxed);
     MENUS_FAST.store(ui.shape.menus, Ordering::Release);
@@ -101,7 +105,12 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
         placements: [0, 1, 2].map(|g| PLACEMENTS[g].load(Ordering::Relaxed)),
         hud_area: picture::hud_area(),
     };
-    let out = with_ui(|ui| ui.tick(&inp, &GameMem));
+    let out = with_ui(|ui| {
+        let out = ui.tick(&inp, &GameMem);
+        // (the shape changes only here: published for the pane sites until the next present)
+        PANES_PLANNED.store(ui.panes_planned(), Ordering::Release);
+        out
+    });
     if out.changed {
         REMAKE.store(true, Ordering::Release);
     }
@@ -155,6 +164,8 @@ pub(crate) fn title_fill_now() -> bool {
 /// The mod stopped: the panes put back, nothing noted, the screens kept whole and the projection the game's.
 pub(crate) fn release() {
     with_ui(|ui| ui.release(&mut GameMem));
+    // (the planner made new: nothing planned until the next start's first present)
+    PANES_PLANNED.store(false, Ordering::Release);
     picture::set_keep_mask(picture::KEEP_ALL);
     game_core::menus::set_system_overlay_units(1.0);
     game_core::menus::set_tab_spread(1.0);

@@ -16,6 +16,10 @@ BufferRef gpu_buffer_bind(uint64_t addr, uint64_t size, bool written) {
     CHECK(written == expect_written);
     return addr && size <= pool_size ? BufferRef{(VkBuffer)1, 0, size} : BufferRef{};
 }
+// (SegXfer, vk_internal.h: no segmented domain here, so the span path never runs)
+struct SpanRef { uint32_t count = 0; explicit operator bool() const { return count != 0; } };
+static bool gpu_span_any() { return false; }
+static SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
 #include "cut/xfer_sub.inc"
 ;
 #include "cut/xfer_copy_layout.inc"

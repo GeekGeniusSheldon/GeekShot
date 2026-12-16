@@ -16,3 +16,5 @@ ls_test(sampler_admission SOURCES sampler_admission.cpp NO_DOCTEST CUTS sampler_
 ls_test(tex_desc_memo SOURCES tex_desc_memo.cpp CUTS tdm_bank hb_handle_of tdm_memo INCLUDES "${CMAKE_CURRENT_LIST_DIR}/tdm_stubs"
         FLAGS -O2 -Wno-missing-field-initializers WARN)
 ls_test(descriptors_bank_range SOURCES bank_range.cpp CUTS bank_cache bank_cache_range bank_texture_fill WARN)
+# (a storage buffer's binding from the banks: a simulated-turf descriptor at its original offset)
+ls_test(descriptors_storage_binding SOURCES storage_binding.cpp CUTS sim_turf_storage storage_binding resolver_skips WARN)

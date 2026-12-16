@@ -133,6 +133,9 @@ impl Loader {
             if let Some((_, g)) = self.granted_now.iter().find(|(id, _)| *id == m.id) {
                 m.set_raw("granted", g.clone());
             }
+            if let Some((_, e)) = self.extras_now.iter().find(|(id, _)| *id == m.id) {
+                super::put_extras(m, e);
+            }
         }
         // (a mod copied in since the builder last wrote the list, switched now: sent too, the builder writes it down
         // from its own reading of `mods/` before it takes the switch)
@@ -147,10 +150,16 @@ impl Loader {
             // (the builder writes the profile under its edit lock: the entries it has, the tab's switches, order and
             // grants (never the unsafe tier's, the trust file's). Of the mods the profile does not name, only a switched
             // one of its own `mods/`: the game cannot add one that is not there)
-            let mods: Vec<(String, bool, Option<String>)> = out
+            let mods: Vec<super::SinkEntry> = out
                 .iter()
                 .filter(|m| old.iter().any(|o| o.id == m.id) || copied.contains(&m.id.as_str()))
-                .map(|m| (m.id.clone(), m.enabled, m.raw("granted").map(str::to_owned)))
+                .map(|m| {
+                    let extras = crate::perms::GrantExtras {
+                        unasked: m.raw("unasked").map(str::to_owned),
+                        taken_back: m.raw("takenBack").map(str::to_owned),
+                    };
+                    (m.id.clone(), m.enabled, m.raw("granted").map(str::to_owned), extras)
+                })
                 .collect();
             if sink(&mods) {
                 self.list.mods = out;

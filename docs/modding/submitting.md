@@ -44,8 +44,9 @@ release too.
   never changes once it is published ([ids](manifest.md#ids)).
 - **The licence.** `license` in `mod.toml`, an open licence as an SPDX expression (`MIT`, `GPL-3.0-or-later`), and
   its text in a `LICENSE` file. A mod built into the game (hook sites, ExeFS patches) needs a GPL-compatible licence;
-  a mod with no code may also use CC0, CC-BY or CC-BY-SA. Give `description` and `sourceCode` (your repository's page)
-  too: the index shows them ([every field](manifest.md#every-field)).
+  a mod with no code may also use CC0, CC-BY or CC-BY-SA. Give `description` (on one line for now:
+  [line breaks](manifest.md#line-breaks)) and `sourceCode` (your repository's page) too: the index shows them
+  ([every field](manifest.md#every-field)).
 - **The source, nothing built.** Commit `src/`, never a `dist/`: the game compiles TypeScript itself
   ([how TypeScript runs](scripting.md#how-typescript-runs)). A player gets what [`mod pack`](tools.md#pack) would ship:
   `mod.toml`, `src/`, `vendor/`, the mod's assets, data, README and licences. Tests, `types/`, `node_modules/`, the
@@ -161,18 +162,16 @@ tags     = ["hud"]
 name = "Heart Tracker"
 icon = "https://example.org/heart-tracker/icon.png"
 
-# Optional overrides for this release only
-[listing."1.2.0"]
-description = "Shows a heart counter and a low-health warning."
-long_description = "## Getting started\n\nChoose a corner for the counter."
-changelog = "Added a low-health warning. Turn it on in the mod settings."
-images = ["https://example.org/heart-tracker/1.2.0/counter.png"]
-
 [[release]]
 version = "1.2.0"
 tag     = "v1.2.0"       # optional; when given, it must name the commit
 git     = { url = "https://github.com/mooki/heart-tracker.git", commit = "<the full commit id>" }
 # add path = "mod" in git when mod.toml is in a folder
+# Optional, this version's listing (the only keys that may change later), below its pins
+description      = "Shows a heart counter and a low-health warning."
+long_description = "## Getting started\n\nChoose a corner for the counter."
+changelog        = "Added a low-health warning. Turn it on in the mod settings."
+images           = ["https://example.org/heart-tracker/1.2.0/counter.png"]
 
 # or a package you host:
 # [[release]]
@@ -185,7 +184,9 @@ git     = { url = "https://github.com/mooki/heart-tracker.git", commit = "<the f
   organisation, the organisation's id, not yours): `id` at `https://git.magicbean.dev/api/v1/users/<owner>`. The
   check says so when it is wrong.
 - Omit overrides to use the release's own listing. Each version can have a different gallery.
-  Put `images` under `[listing."1.2.0"]`, using the version being submitted. A name or icon at the
+  Put a version's `description`, `long_description`, `changelog` and `images` in its own `[[release]]`: the
+  check refuses a `[listing]` table, and `images` at the top of the file. A mod's `description` there may
+  have [line breaks](manifest.md#line-breaks), while its `mod.toml`'s stays on one line for now. A name or icon at the
   top of the file changes the shared listing. The release's source link, permissions, licence and
   dependencies come from its `mod.toml`. An unknown key in the submission is refused.
 - For a pack, follow the [pack author guide](mod-packs.md) and use `packs/<owner>/<name>.toml`.

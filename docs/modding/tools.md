@@ -411,8 +411,10 @@ build will find:
 - **found**: a signature finds it there once and its guards hold: its own, else another build's entry's (the `--from`
   build's first), whose offset, signature and guards the new entry then carries;
 - **found with a longer signature**: with `--from` (the image of a build the site has an entry for), its code there,
-  its signature's words then the words after them, up to 16, finds it once: written as the new entry's signature;
-- **needs a person**: not there, or there several times.
+  its signature's words then the words after them, up to 16, finds it once and its guards hold: written as the new
+  entry's signature;
+- **needs a person**: not there, there several times, or found once where a guard differs (its function changed);
+  `--write` still writes the entries of the other sites found.
 
 A function the mod calls (`[[function]]`) is found the same way, and what is found must also be where a function of the
 build begins (and not an import's stub): a match anywhere else is passed over for the next signature, and with none left
@@ -633,7 +635,9 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
 - `tags`: `{"tags": [{"name", "mods"}], "categories": [{"name", "mods"}]}`, by name, lower case.
 - `install --plan`: `{"plan": [{"id", "version", "sha256", "source", "needed_by"}], "missing": [{"id", "needs", "range",
   "why"}]}`, what is needed first; `needed_by` is `null` for the mod asked for. `install`: `{"id", "version", "sha256",
-  "code", "dependencies": [plan entries]}`; a missing dependency stops it before anything is fetched (`not_found`).
+  "code", "dependencies": [plan entries]}`; a missing dependency stops it before anything is fetched (`not_found`),
+  one the profile has at an incompatible version too. Its `why` names the matching `mod update <id> --version
+  <version>` or `mod pin <id> <version>` command, or says that its source has no matching release.
 - `installed`: [what the game will do](#what-the-game-will-do), below. `pin`: `{"id", "pinned", "moved"}` (`moved`: the update
   it made, or `null`); `unpin`: `{"id", "was_pinned"}`.
 - `enable`, `disable`: `{"id", "on", "changed", "code", "restart"}`. Refused, with these codes (`set_mods` too):
@@ -669,7 +673,7 @@ but what `settings --set` and `--reset` change. A launcher shows them and keeps 
 | `installed` | Every mod the next start sees: the profile's (its `mods/` and the store's), Longshot's built-in ones, then the profile's entries whose files are not there |
 | `resolve [--on ID]... [--off ID]...` | The load order at the next start, why each mod that is on does not load, and where each one's dependencies stand; with `--on` and `--off`, as if those mods were switched so (a preview: nothing is written) |
 | `build-state` | The code and ExeFS patches the last build put into the game, against what the mods have now |
-| `settings <id> [--set KEY=VALUE]... [--reset [KEY]...] [--user DIR]` | A mod's declared settings with their values; `--set` and `--reset` (every key, or those named) change them as the Mods tab does |
+| `settings <id> [--set KEY=VALUE]... [--reset [KEY]...] [--user DIR]` | A mod's declared settings with their values; `--set` and `--reset` (every key, a save's and a run's left to the game, or those named) change them as the Mods tab does |
 | `languages` | The Game language row's choices at the next start: `{format, game, chosen, languages, left_out}`, `languages` the game's 16 then each [game language](i18n.md#game-languages) a mod that is on adds, each `{id, name, base, mod}` (`mod` null for the game's; `id` is what the settings' `game_language` holds), `chosen` that line as written (null for none), `left_out` each mod's language the game leaves out with why. A launcher's own Game language lists these rather than a list of its own |
 
 They read the game folder the profile's next play uses: `builds/<stamp>` of the version folder for the profile's code
@@ -745,11 +749,12 @@ fails with the code `no_game` (exit status 1).
 - `settings`: `{"format", "id", "version", "settings", "changed"}`, `changed` the keys `--set` and `--reset` gave. Each
   setting: `{"id", "type", "label", "help", "default", "store", "scope", "restart", "place", "presetExempt",
   "shownIf", "lockedBy", "hints", "defaultText", "secret", "value", "text", "is_default", "editable"}` and its type's own (`options`;
-  `min`, `max`, `step`, `unit`; `maxLength`). `store` is `options` (a line of the player's settings file: the profile's
+  `min`, `max`, `step`, `unit`, `displayScale`; `maxLength`). A slider's or a number's `min`, `max`, `step`, `default` and
+  `value` are unscaled; its `text` is the value times its `displayScale` (`null`: none), with its `unit`, as the menu's row shows it, except at its default when the setting has a `defaultText`, which the row shows instead. `store` is `options` (a line of the player's settings file: the profile's
   `settings/settings.toml`, under the mod's id), `run`, or its scope's (`global`, `profile`, `save`: the mod's settings store in the game's user
   folder); `place` is `{"tab", "section", "after", "before", "order"}` or `null`. A choice setting's `value` is
-  the index of its option (0 for the first), and `text` is that option's label, read-only; every setting's `text` is
-  its value as the menu shows it. A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),
+  the index of its option (0 for the first), and `text` is that option's label, read-only; every other setting's `text`
+  is its value as the menu shows it (a slider's or a number's at its default aside, as above). A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),
   else text; a choice takes the same form as its `value`, the option's index (`--set mode=1`), never its label. Refused: `bad_args` (not one of its values), `not_found`,
   `refused` (a setting of scope `save` follows the save slot; one of `store` `run` lives for a run alone), and
   `game_running` while the game plays the profile: the game's own Mods tab and Insert menu edit its settings live,

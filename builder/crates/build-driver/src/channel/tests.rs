@@ -1,6 +1,6 @@
 use super::*;
-use build_core::frame::{self, MessageReader};
 use std::fs::File;
+use wire::frame::{self, MessageReader};
 
 fn scratch(name: &str) -> PathBuf {
     crate::scratch(&format!("channel-{name}"))

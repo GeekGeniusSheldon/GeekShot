@@ -84,6 +84,9 @@ static volatile LONG pad_left_raw[2];
 #include "cut/aim_hid_range.inc"
 static int32_t pad_aim[2];
 #include "cut/aim_hid_pads.inc"
+typedef int64_t LONG64;   /* (the chords' word: read_input's pad block sets it, its value read by input_background) */
+static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
+#include "cut/input_pad_player.inc"
 static void ff_pad_poll(uint64_t raw) { (void)raw; }   /* (nn_hid.c's Fast-forward toggle: a poll's trigger presses; its latch is host/tests/input/fast_forward_toggle.c's) */
 static void game_pads(uint64_t *buttons, int32_t stick[4]) {
     uint64_t down = 0;

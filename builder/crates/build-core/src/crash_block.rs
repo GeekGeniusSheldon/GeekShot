@@ -268,6 +268,7 @@ pub struct End {
     pub seen: Option<Seen>,
 }
 
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -325,6 +326,25 @@ impl std::fmt::Debug for Block {
     }
 }
 
+/// (macOS) A private regular file, its name unlinked at once: what memfd gives on Linux. XNU's POSIX shared memory has no
+/// read, write or pwrite, and a pid-named one collides within a process; mkstemp's name is unique.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn anonymous_file(stem: &str) -> libc::c_int {
+    use std::os::unix::ffi::OsStrExt;
+    let mut template = std::env::temp_dir().join(format!("{stem}-XXXXXX")).as_os_str().as_bytes().to_vec();
+    template.push(0);
+    // SAFETY: a NUL-terminated, writable template that mkstemp fills in; the name is unlinked once open.
+    unsafe {
+        let fd = libc::mkstemp(template.as_mut_ptr().cast());
+        if fd >= 0 {
+            libc::unlink(template.as_ptr().cast());
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        fd
+    }
+}
+
 #[cfg(unix)]
 #[allow(unsafe_code)]
 impl Block {
@@ -333,7 +353,11 @@ impl Block {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         // SAFETY: plain calls; the descriptor is owned below, the mapping unmapped in Drop.
         unsafe {
+            #[cfg(not(target_os = "macos"))]
             let fd = libc::memfd_create(c"longshot-crash".as_ptr(), libc::MFD_CLOEXEC);
+            // (macOS: no memfd. A private file unlinked at once, which the host's pwrite can write: anonymous_file)
+            #[cfg(target_os = "macos")]
+            let fd = anonymous_file("longshot-crash");
             if fd < 0 {
                 return Err(std::io::Error::last_os_error());
             }

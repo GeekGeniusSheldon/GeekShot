@@ -8,6 +8,22 @@
 name = "world"
 since = "0.1"
 doc = "The game's world: rays and shapes against its own collision, and travel to its maps."
+ts_types = """
+/** A shape of `cast` and `overlap`, in metres: a sphere (`radius` more than 0, at most 50), an upright capsule (its
+ *  `radius`, and its whole `height` end to end, at most 100: one of twice the radius or less is a sphere) or a box, its
+ *  sides along the world's axes (`halfExtents`, its centre to a face along each axis: each more than 0, at most 50). */
+export type CastShape =
+  | { readonly kind: "sphere"; readonly radius: number }
+  | { readonly kind: "capsule"; readonly radius: number; readonly height: number }
+  | { readonly kind: "box"; readonly halfExtents: Vec3 };
+/** What `cast` settles with: every touch with `all: true`, the first without (either, for an `all` not known until
+ *  the call). */
+export type CastResult<O extends CastOptions> = O extends { readonly all: true }
+  ? ShapeHit[]
+  : "all" extends keyof O
+    ? true extends O["all"] ? ShapeHit | ShapeHit[] : ShapeHit
+    : ShapeHit;
+"""
 
 [[function]]
 name = "ray"
@@ -55,158 +71,45 @@ throws = ["LimitError"]
 # kind is its body's own layer.
 
 [[function]]
-name = "sphereCast"
+name = "cast"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = """Sweeps a sphere from `from` to `to` (its centre's path) against the game's own collision, as `ray` \
-casts a ray, and settles with where it first touches something and what: a ray with a thickness, for a check that \
-something as wide as Link (a thrown thing, a jump's landing) fits through. The same options and kinds as `ray`, cast \
-the same way (after the next physics step; null as `ray` is). A sweep that touches nothing gives `hit` false with its \
-centre at `to`. At most 64 rays and shapes a frame a mod: one past that is a LimitError."""
+doc = """Sweeps a shape from `from` to `to` (its centre's path) against the game's own collision, as `ray` casts a \
+ray, and settles with where it first touches something and what: a ray with a thickness, for a check that something \
+as wide as Link (a thrown thing, a jump's landing) fits through, or that he can stand somewhere. The shape is a \
+sphere, an upright capsule (a cylinder with round ends, standing along the world's up, as Link's own body is) or a \
+box, its sides along the world's axes (a `CastShape`). The same options and kinds as `ray`, cast the same way (after \
+the next physics step; null as `ray` is). A sweep that touches nothing gives `hit` false with its centre at `to`. With \
+`all`, everything it touches on the way instead, nearest first, each thing once (an actor of several bodies, as Link, \
+once), at most 16: empty when it touches nothing; one query, whatever the count. At most 64 rays and shapes a frame a \
+mod: one past that is a LimitError."""
 params = [
+  { name = "shape", type = "value", doc = "The shape, a `CastShape`, in metres: `{ kind: \"sphere\", radius }` (more than 0, at most 50), `{ kind: \"capsule\", radius, height }` (its whole height, end to end, at most 100; one of twice the radius or less is a sphere) or `{ kind: \"box\", halfExtents }` (its centre to a face along each axis, each more than 0, at most 50)." },
   { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
   { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
+  { name = "options", type = "CastOptions", optional = true, doc = "What it hits, an actor it passes through, and every touch or the first; left out, `ray`'s defaults and the first." },
 ]
-returns = { type = "value", async = true, doc = "Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames." }
-ts = "sphereCast(from: Vec3, to: Vec3, radius: number, options?: RayOptions): Promise<ShapeHit | null>"
+returns = { type = "value", async = true, doc = "Where it first touched and what (a ShapeHit), with `all` every touch (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames." }
+ts = "cast<O extends CastOptions = {}>(shape: CastShape, from: Vec3, to: Vec3, ...options: {} extends O ? [options?: O] : [options: O]): Promise<CastResult<O> | null>"
 throws = ["LimitError"]
 
 [[function]]
-name = "sphereCastAll"
+name = "overlap"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = """The same sweep as `sphereCast`, giving everything it touches on the way, nearest first, each thing \
-once (an actor of several bodies, as Link, once), at most 16. Empty when it touches nothing; null as `ray` is. One \
-query, whatever the count."""
+doc = """What a shape at `at` touches now (a `CastShape`, as `cast` takes it): everything of the options' kinds it \
+overlaps, each thing once, at most 16, with no sweep (each hit's `distance` 0, `inside` true, `position` the nearest \
+point of what it touches). Empty when it touches nothing: the place is clear (an upright capsule: whether Link would \
+fit there). Null as `ray` is. It counts as `cast` does toward the 64 a frame."""
 params = [
-  { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
-  { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames." }
-ts = "sphereCastAll(from: Vec3, to: Vec3, radius: number, options?: RayOptions): Promise<ShapeHit[] | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "capsuleCast"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """Sweeps an upright capsule (a cylinder with round ends, standing along the world's up, as Link's own \
-body is) from `from` to `to` (its centre's path) and settles with where it first touches something and what: whether \
-Link fits through a gap, or can stand somewhere. As `sphereCast` otherwise."""
-params = [
-  { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
-  { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
-  { name = "height", type = "number", doc = "Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames." }
-ts = "capsuleCast(from: Vec3, to: Vec3, radius: number, height: number, options?: RayOptions): Promise<ShapeHit | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "capsuleCastAll"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """The same sweep as `capsuleCast`, giving everything it touches on the way, as `sphereCastAll` does."""
-params = [
-  { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
-  { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
-  { name = "height", type = "number", doc = "Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames." }
-ts = "capsuleCastAll(from: Vec3, to: Vec3, radius: number, height: number, options?: RayOptions): Promise<ShapeHit[] | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "boxCast"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """Sweeps a box, its sides along the world's axes, from `from` to `to` (its centre's path) and settles \
-with where it first touches something and what. As `sphereCast` otherwise."""
-params = [
-  { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
-  { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "halfExtents", type = "Vec3", doc = "Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames." }
-ts = "boxCast(from: Vec3, to: Vec3, halfExtents: Vec3, options?: RayOptions): Promise<ShapeHit | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "boxCastAll"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """The same sweep as `boxCast`, giving everything it touches on the way, as `sphereCastAll` does."""
-params = [
-  { name = "from", type = "Vec3", doc = "Where the shape's centre starts, in metres." },
-  { name = "to", type = "Vec3", doc = "Where it ends, in metres." },
-  { name = "halfExtents", type = "Vec3", doc = "Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames." }
-ts = "boxCastAll(from: Vec3, to: Vec3, halfExtents: Vec3, options?: RayOptions): Promise<ShapeHit[] | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "overlapSphere"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """What a sphere at `center` touches now: everything of the options' kinds it overlaps, each thing \
-once, at most 16, with no sweep (each hit's `distance` 0, `inside` true, `position` the nearest point of what it \
-touches). Empty when it touches nothing: the place is clear. Null as `ray` is."""
-params = [
-  { name = "center", type = "Vec3", doc = "The shape's centre, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
+  { name = "shape", type = "value", doc = "The shape, a `CastShape`, as `cast` takes it." },
+  { name = "at", type = "Vec3", doc = "The shape's centre, in metres." },
   { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
 ]
 returns = { type = "value", async = true, doc = "What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames." }
-ts = "overlapSphere(center: Vec3, radius: number, options?: RayOptions): Promise<ShapeHit[] | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "overlapCapsule"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """What an upright capsule at `center` touches now, as `overlapSphere` does: whether Link would fit there."""
-params = [
-  { name = "center", type = "Vec3", doc = "The shape's centre, in metres." },
-  { name = "radius", type = "number", doc = "Its radius, in metres: more than 0, at most 50." },
-  { name = "height", type = "number", doc = "Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames." }
-ts = "overlapCapsule(center: Vec3, radius: number, height: number, options?: RayOptions): Promise<ShapeHit[] | null>"
-throws = ["LimitError"]
-
-[[function]]
-name = "overlapBox"
-since = "0.1"
-permission = "state.read"
-contexts = ["mod"]
-doc = """What a box at `center`, its sides along the world's axes, touches now, as `overlapSphere` does."""
-params = [
-  { name = "center", type = "Vec3", doc = "The shape's centre, in metres." },
-  { name = "halfExtents", type = "Vec3", doc = "Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50." },
-  { name = "options", type = "RayOptions", optional = true, doc = "What it hits, and an actor it passes through; left out, `ray`'s defaults." },
-]
-returns = { type = "value", async = true, doc = "What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames." }
-ts = "overlapBox(center: Vec3, halfExtents: Vec3, options?: RayOptions): Promise<ShapeHit[] | null>"
+ts = "overlap(shape: CastShape, at: Vec3, options?: RayOptions): Promise<ShapeHit[] | null>"
 throws = ["LimitError"]
 
 # Travel (api::services::world over Longshot's own map change, game_core::travel: the event request the game's

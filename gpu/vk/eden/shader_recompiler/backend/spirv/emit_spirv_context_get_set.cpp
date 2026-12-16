@@ -14,6 +14,19 @@
 
 namespace Shader::Backend::SPIRV {
 namespace {
+/// (longshot, MeshCountDraws) The draw index: BuiltIn DrawIndex, or in a fallback task or mesh stage (a GLCompute stage, which has
+/// none) the u32 vk_draw.cpp pushes at MESH_DRAW_ID_PUSH_OFFSET: 0 for a single draw, i for a count draw's record i. (DrawBase) Elsewhere
+/// BuiltIn DrawIndex plus the base pushed at DRAW_BASE_PUSH_OFFSET: 0, or the first record of a split indirect draw's call
+Id DrawIndexU32(EmitContext& ctx) {
+    const Id pointer{ctx.TypePointer(spv::StorageClass::PushConstant, ctx.U32[1])};
+    if (ctx.mesh_fallback && ctx.wants_mesh_draw_id) {
+        return ctx.OpLoad(ctx.U32[1], ctx.OpAccessChain(pointer, ctx.rescaling_push_constants, ctx.Const(ctx.mesh_draw_id_member_index)));
+    }
+    const Id draw{ctx.OpLoad(ctx.U32[1], ctx.draw_index)};
+    if (!ctx.wants_draw_base || !Sirit::ValidId(ctx.draw_base_block)) return draw;
+    const Id base{ctx.OpLoad(ctx.U32[1], ctx.OpAccessChain(pointer, ctx.draw_base_block, ctx.Const(ctx.draw_base_member_index)))};
+    return ctx.OpIAdd(ctx.U32[1], draw, base);
+}
 template <typename... Args>
 Id AttrPointer(EmitContext& ctx, Id pointer_type, Id vertex, Id base, Args&&... args) {
     switch (ctx.stage) {
@@ -380,7 +393,7 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
     case IR::Attribute::BaseVertex:
         return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.base_vertex));
     case IR::Attribute::DrawID:
-        return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.draw_index));
+        return ctx.OpBitcast(ctx.F32[1], DrawIndexU32(ctx));
     case IR::Attribute::FrontFace:
         return ctx.OpSelect(ctx.F32[1], ctx.OpLoad(ctx.U1, ctx.front_face),
                             ctx.OpBitcast(ctx.F32[1], ctx.Const((std::numeric_limits<u32>::max)())),
@@ -425,7 +438,7 @@ Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, Id) {
     case IR::Attribute::BaseVertex:
         return ctx.OpLoad(ctx.U32[1], ctx.base_vertex);
     case IR::Attribute::DrawID:
-        return ctx.OpLoad(ctx.U32[1], ctx.draw_index);
+        return DrawIndexU32(ctx);
     default:
         throw NotImplementedException("Read U32 attribute {}", attr);
     }

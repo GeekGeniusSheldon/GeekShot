@@ -215,11 +215,6 @@ impl Services {
         Arc::clone(&self.audio.borrow().mixer)
     }
 
-    /// Whether the game's groups are known (the host's audio output says).
-    pub(crate) fn audio_groups_known(&self) -> bool {
-        self.hosts().audio.is_some_and(|a| a.groups_known())
-    }
-
     fn voice_id(&self, cx: &CallCx<'_>, h: Handle) -> Option<u64> {
         self.audio.borrow().voices.get(cx.mod_id, h).copied()
     }
@@ -342,10 +337,11 @@ impl AudioApi for Services {
             .manifest(id.as_str())
             .map_or(1.0, |m| self.settings.borrow().sound_volume(&self.storage.borrow(), id.as_str(), m.version));
         let hosts = self.hosts();
-        let codec = if stream { Codec::Stream(hosts.streams) } else { Codec::Whole(hosts.decode) };
+        let codec = if stream { Codec::Stream(hosts.streams.clone()) } else { Codec::Whole(hosts.decode.clone()) };
         let mixer = self.audio_mixer();
         let sid = mixer.load(id.as_str(), path, volume, read, codec).map_err(ApiError::limit)?;
-        let h = match self.audio.borrow_mut().sounds.insert(&id, (sid, LiveKey::default())) {
+        let live = self.live_key();
+        let h = match self.audio.borrow_mut().sounds.insert(&id, (sid, live)) {
             Some(h) => h,
             None => {
                 mixer.sound_release(sid);
@@ -353,12 +349,9 @@ impl AudioApi for Services {
             }
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, format!("a sound ({path})"), move |s, _| {
+        self.live_hold(main, &id, live, format!("a sound ({path})"), move |s, _| {
             s.sound_drop(&owner, h);
         });
-        if let Some(x) = self.audio.borrow_mut().sounds.get_mut(&id, h) {
-            x.1 = live;
-        }
         Ok(h)
     }
 
@@ -414,6 +407,7 @@ impl AudioApi for Services {
             }
         }
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut a = self.audio.borrow_mut();
             if a.ducks.count_of(&id) >= DUCKS_PER_MOD {
@@ -424,7 +418,7 @@ impl AudioApi for Services {
             let d = a.mixer.duck_add(gain, attack, release).ok_or_else(|| {
                 ApiError::limit(format!("{} ducks stand already (every mod's): release one first", audio_mix::DUCKS))
             })?;
-            match a.ducks.insert(&id, (d, LiveKey::default())) {
+            match a.ducks.insert(&id, (d, live)) {
                 Some(h) => h,
                 None => {
                     a.mixer.duck_remove(d);
@@ -433,12 +427,9 @@ impl AudioApi for Services {
             }
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "a duck of the game's music".into(), move |s, _| {
+        self.live_hold(main, &id, live, "a duck of the game's music".into(), move |s, _| {
             s.duck_drop(&owner, h);
         });
-        if let Some(x) = self.audio.borrow_mut().ducks.get_mut(&id, h) {
-            x.1 = live;
-        }
         Ok(h)
     }
 
@@ -496,9 +487,7 @@ impl SoundApi for Services {
     }
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.sound_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.sound_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -570,9 +559,7 @@ impl VoiceApi for Services {
 
 impl DuckApi for Services {
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.duck_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.duck_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -582,25 +569,16 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::call::{CallHost, HeapCharge, HeapCounter, Promise, Settlements};
+    use crate::call::TestHost;
     use crate::disk::MemDisk;
-    use crate::value::{CallbackId, Value};
 
-    struct Host(Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
+    #[test]
+    fn a_duck_ends_given_back_or_with_its_mod() {
+        Services::for_tests(Arc::new(MemDisk::new())).live_handle_ends(
+            |s, cx| AudioApi::duck(s, cx, &DuckOptions::default()).unwrap(),
+            |s, cx, h| DuckApi::release(s, cx, h).unwrap(),
+            |s, id| s.audio.borrow().ducks.count_of(id),
+        );
     }
 
     /// Services with mod `a/x`'s folder holding `click.wav` (`frames` frames at 48 kHz), its handle loaded and ready.
@@ -611,7 +589,7 @@ mod tests {
         let s = Services::for_tests(disk);
         let id = ModId::new("a/x");
         s.set_mod_root(&id, Some("mods/a".into()));
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(main, &id, &mut h);
         let sound = AudioApi::load(&s, &mut cx, "click.wav", &SoundLoadOptions::default()).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
@@ -632,7 +610,7 @@ mod tests {
     fn a_stopped_voice_gives_its_handle_back() {
         let main = MainThread::for_tests();
         let (s, id, sound) = with_sound(&main, 480);
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         for n in 0..600 {
             let v = AudioApi::play(&s, &mut cx, sound, &PlayOptions::default())
@@ -647,7 +625,7 @@ mod tests {
     fn voices_that_ended_give_their_handles_back() {
         let main = MainThread::for_tests();
         let (s, id, sound) = with_sound(&main, 480);
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         for n in 0..600 {
             let v = AudioApi::play(&s, &mut cx, sound, &PlayOptions::default())

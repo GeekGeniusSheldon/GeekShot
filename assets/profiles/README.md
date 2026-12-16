@@ -41,7 +41,19 @@ compiler that can't read it builds the renderer without it.
 One profile for every build for now. It ages rather than breaks: a function changed since the recording is compiled as
 if there were no profile, the rest keep theirs. Record it again before a release, and when the renderer has changed much.
 
-Recorded: the 2026-11-14 profile below merged with a 2026-12-06 one, `llvm-profdata merge` (LLVM 23.1.5). A function
+Recorded: a 2026-12-16 recording merged with the profile before it (below), `llvm-profdata merge` (LLVM 23.1.4; the
+build tools' LLVM 23.1.5 has none). As before, a function keeps a record for each shape it had.
+
+2026-12-16, main 07470d73 with the macOS port's follow-ups (the double mesh conversion, the draw shortcuts, the macOS-only
+paths compiled out, the turf binding, the store NaN guard's switch), NVIDIA GeForce RTX 3090, Linux: the same seven
+`dev.py ab` scenes as 2026-12-06, 1280x720, uncapped, each from the scene's save, the counters cleared after the warm-up
+and written every 15 s (~3 min a scene). The macOS port (#3976) had changed the hottest functions under the profile
+before it: with it, 63 of `vk_draw.cpp`'s functions, 30 of `vk_replay.cpp`'s and 46 of `vk_memory.cpp`'s had mismatched
+data; with this one, none. Measured, the Market, `dev.py ab`, 3 interleaved pairs of 60 s, the same code with the
+profile before it against this one: 720p 139.2 -> 146.1 fps (+5.0 %), ahead in each pair, 1 % low within the spread;
+4K 106.5 -> 107.8 fps (+1.2 %, within the spread).
+
+The profile before it: the 2026-11-14 profile below merged with a 2026-12-06 one, `llvm-profdata merge` (LLVM 23.1.5). A function
 keeps a record for each shape it had, so the build takes the one that matches its code: the new recording's for what
 changed since, the old one's for what did not (the compute fallback's draw path among them). One record of the old
 (`fg_start`, vk_dlss.cpp) conflicted and was left out.

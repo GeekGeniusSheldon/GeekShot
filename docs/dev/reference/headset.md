@@ -55,7 +55,7 @@ runtime binds the one in the player's hands; the log names it (`vk: headset: con
 thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
 
 `host/headset_pad.c` takes that copy as a pad's (`mkwvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
-`host/nn_hid.c pads_read`, before the player's Button mapping, so its page binds them as any pad's:
+`host/nn_hid.c pads_read`, before the player's bindings, so its page binds them as any pad's:
 
 | Controller | Pad | The game, by default |
 |---|---|---|
@@ -67,7 +67,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Left Menu | Start | Plus |
 
 The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. They give no Back
-(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Button mapping page puts the game's Minus
+(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts the game's Minus
 or D-pad on one of their buttons, and the menu opens from the keyboard. While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
 ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
@@ -155,3 +155,8 @@ The thread records into a command buffer of its own, outside the recorder (`gpu/
 | The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`gpu/vk/tests/headset/headset_close_gpu.cpp`) |
 | The GPU lost | As without a headset |
 | The runtime stalls in a call that may use the queue | On the session's own queue, its screen in the headset stops and the replay's submits go on (the line above names a call made through `held()`). The controllers are read at each frame, so after 200 ms they are gone as a pad (`hid: VR controllers gone`, their buttons let go) until the frames come again |
+
+## Without a headset
+
+[The fake headset](fake-headset.md) is an OpenXR runtime for tests: `dev.py smoke --headset` runs the game headless with it
+and checks the session, its frames, the controllers' presses as the game's pad and what each eye sees (Linux).

@@ -14,7 +14,7 @@ him walk with the movement keys on the keyboard.
   press from LS to Sprint; turning it off puts them back. Controls the player rebound are left alone.
 
 All are kept in `longshot_options.ini`. Keys: Sprint is Shift or the left stick's press, Walk is Caps Lock, unless the
-Button mapping page changes them.
+Bindings page (Controls) changes them.
 
 ## API and permissions
 

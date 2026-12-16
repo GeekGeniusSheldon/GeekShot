@@ -30,6 +30,7 @@
 //   w,qpc,asked                                               the reader's half seconds L2 in a row: the toggle asked (1) or not (0)
 //   k,call_qpc,sent_qpc,held                                  the game's answer to an ask: held 0 when it let it go
 #include "vk_dlssg_layer.h"
+#include "thread_stack.h"
 
 #if defined(LONGSHOT_SL) && defined(VK_EXT_present_timing) && defined(VK_NV_present_metering)
 
@@ -114,7 +115,7 @@ void open_out() {
         std::fprintf(f, "# qpc_hz=%lld\n", (long long)qpc_hz());
         std::fflush(f);
         out().file.store(f);
-        std::thread(out_main).detach();
+        thread_stack::thread(out_main).detach();
         logf("vk: Longshot's layer under Streamline: written to %s", path);
     });
 }

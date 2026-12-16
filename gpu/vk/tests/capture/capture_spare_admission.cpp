@@ -7,7 +7,7 @@
 using VkBuffer = unsigned;
 using VmaAllocation = void*;
 constexpr uint64_t MB = 1ull << 20;
-struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; };
+struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; uint64_t ring = UINT64_MAX; };
 std::vector<FreeBuf> cap_free;
 // This fixture is single-threaded. Track the lock explicitly: try_lock on a
 // std::mutex already owned by this thread would itself be undefined behaviour.
@@ -35,7 +35,11 @@ static void release(VkBuffer b, std::vector<VkBuffer>& into) {
     into.push_back(b);
 }
 static void destroy_buffer(VkBuffer b, VmaAllocation) { release(b, destroyed); }
-static bool destroy_buffer_later(VkBuffer b, VmaAllocation, uint64_t = 0) { release(b, queued); return true; }
+static bool destroy_buffer_later(VkBuffer b, VmaAllocation, uint64_t = 0, uint64_t = UINT64_MAX) { release(b, queued); return true; }
+namespace rec {
+inline uint64_t ring_mark() { return UINT64_MAX; }
+struct RetiredCompleted { explicit RetiredCompleted(uint64_t) {} };
+}  // namespace rec
 static void cap_prewarm_class(uint64_t) {}
 // (longshot) What the get and the free ask of RX_VK_CAP_READY: the switch (off, as on Windows: every scenario of main's
 // below, twelve places for all sizes), its counts, and the pages' touch (no buffer here is mapped memory).

@@ -105,6 +105,16 @@ void hos_out_of_memory(int wait);
    the renderer's C++ allocations, MkwVkHost out_of_memory). Does not return */
 void hos_alloc_gave_up(size_t n, const char *what);
 int hos_mem_region(uint64_t addr, uint64_t size);      /* (hos_mem.c) the control bridge: 0 if not wholly in mapped guest memory */
+#if defined(__APPLE__)
+/* Canonical host backing ownership (host/posix/darwin_guest_mem.c). Import
+   ranges are full outward-rounded backing, held through active AND retired
+   GPU memory lifetime. Every successful pin, duplicates included, is balanced. */
+int hos_posix_guest_import_pin(uint64_t lo, uint64_t hi);
+void hos_posix_guest_import_unpin(uint64_t lo, uint64_t hi);
+uint64_t hos_posix_guest_backing_generation(uint64_t lo, uint64_t hi);
+int hos_posix_guest_discard(void *p, size_t n);
+void hos_posix_guest_watch_mark(void);
+#endif
 #if defined(A64_WRITE_TRACK) && defined(A64_GAME_MODULE) && !defined(__EMSCRIPTEN__)
 /* (host C inside the game module, host/nn_libc.c's hooks with RX_GAME_MODULE=1: the module's own page marks set
    inline, as hos_mem.c's hos_mark_written sets them, not one import's call away) */

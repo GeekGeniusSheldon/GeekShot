@@ -199,6 +199,8 @@ pub struct Override {
     pub show: Show,
     /// Force the done look on or off; `None` leaves it to the game.
     pub done: Option<bool>,
+    /// The screen it is drawn on; `None`, both.
+    pub on: Option<MapKind>,
 }
 
 /// What the map cursor is on.

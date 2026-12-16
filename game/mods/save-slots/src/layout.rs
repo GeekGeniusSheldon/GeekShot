@@ -60,7 +60,7 @@ pub const HEAP_HEADER: u64 = 0x20;
 /// last unused normal record is refused (normal 49 of its 50 records heaped), Master Quest keeps all 13, and play
 /// keeps about 15 MiB (it kept about 21 MiB with the 40 extras before); each Master Quest save on disk past the
 /// free ones asks for one more, and an unused record keeps the room of the records ahead of it (the saves made
-/// after it, and for a normal one Master Quest's free ones: `slots::boot_reserve`); the slot cap covers the rest. A developer's `HOS_WIDE_MAX_PX` above 7680 x 2160's pixels makes a picture the output check does not take, untested: the extras then stop here.
+/// after it, and for a normal one Master Quest's free ones: `slots::boot_reserve`); the slot cap covers the rest. `HOS_WIDE_MAX_PX` is held at 7680 x 2160's pixels at most (`wide_size::max_of`), so no picture is larger.
 pub const CAPTION_RESERVE: u64 = 596 << 20;
 /// The room kept at a load site (#3509): the game loads its records and pictures once the first frame's module heaps
 /// and render-target pool are made (measured: the picture step runs about 10 s in, at the room the boot leaves), so

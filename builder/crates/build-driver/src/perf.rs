@@ -161,7 +161,7 @@ pub fn set_tick(folder: &Path, on: bool, keep_sent: bool) -> std::io::Result<()>
     if on {
         let tmp = build_core::game_layout::config(folder).join(format!("{CHOICE}.tmp"));
         std::fs::write(&tmp, format!("send=1\n{}", if keep_sent { "" } else { "keep_sent=0\n" }))?;
-        build_core::fsx::rename(&tmp, &path)?;
+        build_base::fsx::rename(&tmp, &path)?;
         if !keep_sent {
             remove_all(folder, SENT, &SENT_FILES);
         }
@@ -421,7 +421,7 @@ fn note_busy(folder: &Path, retry_after: Option<u64>) {
     let path = pending(folder, NEXT);
     let tmp = pending(folder, ".next.tmp");
     if std::fs::write(&tmp, format!("{} {wait}\n", (now() + wait as f64) as u64)).is_ok() {
-        let _ = build_core::fsx::rename(&tmp, &path);
+        let _ = build_base::fsx::rename(&tmp, &path);
     }
 }
 

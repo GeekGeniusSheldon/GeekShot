@@ -12,8 +12,11 @@
 //! must be finite and within 1e6 m (a torn or freed actor's floats are not), the flags are read as [`crate::flags`]
 //! reads them. A position can still be one frame's x with the next frame's z if Link's update overlaps the read;
 //! nothing here tells that apart. A field that cannot be read is `None`, never a guess.
+//!
+//! One write besides: [`lock_on_link_update`], Link's lock-on blocked by the mods, which his own update makes on his
+//! thread through the game's own clear (`player.blockLockOn`).
 
-use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
 
 use crate::flags::{FlagKind, GameData};
 use crate::layout::player as layout;
@@ -410,6 +413,367 @@ fn linked(link: u64) -> Option<crate::actors::ActorRef> {
     }
 }
 
+/// The seconds Link's lock-on stays invalid while a block holds ([`lock_on_link_update`]): set again in each of his
+/// updates, so any frame shorter than this keeps it invalid. Half a second and a 512th, exactly as an `f32`: a time the
+/// game's own behaviour trees are not likely to give, so the release can tell the block's timer from the game's
+/// ([`layout::ATTENTION_INVALID_SET`]).
+pub const LOCK_ON_BLOCK_SECS: f32 = 0.5 + 1.0 / 512.0;
+
+/// A block of Link's lock-on as his updates make it ([`lock_on_link_update`]).
+struct LockOnBlock {
+    /// Whether the mods hold a block now: the main thread's, published at the frame's serial point
+    /// ([`hold_lock_on_block`]), read by his update.
+    held: AtomicBool,
+    /// The attention component his update last blocked, 0 none: written by his update only, as the two below.
+    blocked: AtomicU64,
+    /// The seconds the game's own time (one its action set, not the block's) still had when the block's last update
+    /// replaced it, an `f32`'s bits: counted down with the block's timer, given back at the release.
+    games_left: AtomicU32,
+    /// That time's set time ([`layout::ATTENTION_INVALID_SET`]), an `f32`'s bits: given back with it.
+    games_set: AtomicU32,
+}
+
+impl LockOnBlock {
+    const fn new() -> Self {
+        Self {
+            held: AtomicBool::new(false),
+            blocked: AtomicU64::new(0),
+            games_left: AtomicU32::new(0),
+            games_set: AtomicU32::new(0),
+        }
+    }
+}
+
+#[cfg(not(any(test, feature = "fake")))]
+static LOCK_ON_BLOCK: LockOnBlock = LockOnBlock::new();
+
+// (a fake game's memory is its thread's, and so is its Link's block: the tests run fake games side by side; the main
+// thread's step and Link's update are that thread's too)
+#[cfg(any(test, feature = "fake"))]
+std::thread_local! {
+    static LOCK_ON_BLOCK: LockOnBlock = const { LockOnBlock::new() };
+}
+
+fn with_block<R>(f: impl FnOnce(&LockOnBlock) -> R) -> R {
+    #[cfg(not(any(test, feature = "fake")))]
+    {
+        f(&LOCK_ON_BLOCK)
+    }
+    #[cfg(any(test, feature = "fake"))]
+    {
+        LOCK_ON_BLOCK.with(f)
+    }
+}
+
+/// The mods hold a block of Link's lock-on from now while `held` (`player.blockLockOn`): the main thread at the frame's
+/// serial point. His update makes it ([`lock_on_link_update`]), on his own thread, from his next one.
+pub fn hold_lock_on_block(_main: &game_sites::MainThread, held: bool) {
+    with_block(|b| b.held.store(held, Ordering::Relaxed));
+}
+
+/// A new fake game's Link holds no block: none held, none made (the fake game, at its world's start).
+#[cfg(feature = "fake")]
+pub fn fake_reset_lock_on_block() {
+    with_block(|b| {
+        b.held.store(false, Ordering::Relaxed);
+        b.blocked.store(0, Ordering::Relaxed);
+        b.games_left.store(0, Ordering::Relaxed);
+        b.games_set.store(0, Ordering::Relaxed);
+    });
+}
+
+/// Whether this build can block Link's lock-on: it names the attention component's class and the game's clear of its
+/// candidates (`player.blockLockOn`).
+#[must_use]
+pub fn block_lock_on_available() -> bool {
+    Location::player_attentionClass.addr() != 0 && Location::player_attentionClear.func().is_some()
+}
+
+/// Link's attention component, `link` him and `components` his: their [`layout::COMPONENTS_ATTENTION`], of the class
+/// `Location::player_attentionClass` names (its first word, as an actor's is its vtable) and with him as its actor
+/// (`None` for anything else, a freed one or a build that names no class).
+fn attention_component(link: u64, components: u64) -> Option<u64> {
+    let class = Location::player_attentionClass.addr();
+    if class == 0 {
+        return None;
+    }
+    let component = ptr_at(components, layout::COMPONENTS_ATTENTION)?;
+    (layout::ACTOR_VTABLE.read(component) == Some(class) && layout::ATTENTION_ACTOR.read(component) == Some(link))
+        .then_some(component)
+}
+
+/// Link's update (`crate::debug::player_update`, on his thread; `link` him, `components` his): his lock-on blocked for
+/// this frame while the mods hold a block ([`hold_lock_on_block`]), given back once they do not. On his own thread
+/// because the game's records are written by the job threads through the frame (no write is made from the main
+/// thread), and it is where the game's own BT action that blocks an actor's lock-on runs:
+/// OneShotSetTimerInvalidAttentionLockOn, inside the actor's update.
+///
+/// Held, it does what that action does to an actor's attention component, every frame: the candidates emptied
+/// through the game's own clear (`Location::player_attentionClear`, which reads the list and empties it under the
+/// list's mutex: the attention system adds to it on its own thread), and the lock-on invalid timer set to
+/// [`LOCK_ON_BLOCK_SECS`]. The game then leaves his component out of the attention system's active receivers: no
+/// lock-on starts, and one that stood ends. His guard (ZL with nothing to lock on to) is his own and stays. A longer
+/// time the game's own action set (its set time not the block's) is left to run: it blocks the lock-on as well.
+///
+/// The game's own time is never cut short: one the block's timer replaces (shorter than it, or a longer one once it
+/// has counted down below it) is kept apart, counted down with the block's timer (what the game took off that since
+/// the update before), and given back at the release with its own set time, the rest of it still to run. A time the
+/// game's own action sets while the block holds replaces the one kept, as its write would with no block.
+///
+/// Released, the timer is set to what is left of the game's own time, else 0 at once, when it still holds the block's
+/// time (its set time still [`LOCK_ON_BLOCK_SECS`]): with none of the game's, lock-on is the game's again from the next
+/// frame. A timer the game's own action set after the block's last update (its own set time) is the game's, and left
+/// to run. While Link is absent (a pause, a load) his update does not run and nothing is touched: released then, the
+/// block is given back when he is there again with the same component; a new Link (a map load) is blocked afresh, or
+/// his old component forgotten.
+pub fn lock_on_link_update(caller: &mut impl crate::call::Caller, link: u64, components: u64) {
+    with_block(|b| block_update(b, caller, link, components));
+}
+
+fn block_update(b: &LockOnBlock, caller: &mut impl crate::call::Caller, link: u64, components: u64) {
+    let held = b.held.load(Ordering::Relaxed);
+    let blocked = b.blocked.load(Ordering::Relaxed);
+    if (!held && blocked == 0) || !block_lock_on_available() {
+        return;
+    }
+    let Some(c) = attention_component(link, components) else { return };
+    let ours = |t: f32| t.to_bits() == LOCK_ON_BLOCK_SECS.to_bits();
+    let timer = layout::ATTENTION_INVALID.read(c);
+    let timer_set = layout::ATTENTION_INVALID_SET.read(c);
+    // (the game's own time left: kept from the update before for the same component, less what the game counted off
+    // the block's timer since; or one its action set since, which replaces the one kept, as its own write would)
+    let (mut left, mut left_set) = if c == blocked {
+        (f32::from_bits(b.games_left.load(Ordering::Relaxed)), f32::from_bits(b.games_set.load(Ordering::Relaxed)))
+    } else {
+        (0.0, 0.0)
+    };
+    match (timer, timer_set) {
+        (Some(t), Some(s)) if ours(s) && c == blocked => left = (left - (LOCK_ON_BLOCK_SECS - t).max(0.0)).max(0.0),
+        (Some(t), Some(s)) if !ours(s) => (left, left_set) = (t, s),
+        _ => {}
+    }
+    if !held {
+        if c == blocked && timer_set.is_some_and(ours) && timer.is_some_and(|t| t <= LOCK_ON_BLOCK_SECS) {
+            give_back(c, left, left_set);
+        }
+        b.blocked.store(0, Ordering::Relaxed);
+        return;
+    }
+    if let Err(e) = crate::call::at(caller, Location::player_attentionClear, &[c]) {
+        warn_block_once(&format!("player: Link's lock-on candidates could not be emptied: {e}"));
+    }
+    // (a timer above the block's time with the block's set time would be one written without its set time: the
+    // block's again)
+    let games_longer = timer_set.is_some_and(|s| !ours(s)) && timer.is_some_and(|t| t > LOCK_ON_BLOCK_SECS);
+    let set = games_longer
+        || (layout::ATTENTION_INVALID.write(c, LOCK_ON_BLOCK_SECS)
+            && layout::ATTENTION_INVALID_SET.write(c, LOCK_ON_BLOCK_SECS)
+            && layout::ATTENTION_INVALID_END.write(c, -1.0));
+    // (left to run as it is, the game's longer time keeps itself: none kept apart)
+    let (left, left_set) = if games_longer { (0.0, 0.0) } else { (left, left_set) };
+    b.blocked.store(if set { c } else { 0 }, Ordering::Relaxed);
+    b.games_left.store(left.to_bits(), Ordering::Relaxed);
+    b.games_set.store(left_set.to_bits(), Ordering::Relaxed);
+}
+
+/// The block's timer in `component` given back: what is left of the game's own time with its set time, else 0 (see
+/// [`lock_on_link_update`]).
+fn give_back(component: u64, left: f32, left_set: f32) {
+    if left > 0.0 {
+        if layout::ATTENTION_INVALID.write(component, left) {
+            let _ = layout::ATTENTION_INVALID_SET.write(component, left_set);
+        }
+    } else {
+        let _ = layout::ATTENTION_INVALID.write(component, 0.0);
+    }
+}
+
+/// A failed block's line, said once a run.
+fn warn_block_once(line: &str) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        host_sys::log::warn(line);
+    }
+}
+
+/// The most targets the mods prefer at once, every mod's together (one a mod, and room to spare).
+pub const PREFER_MAX: usize = 64;
+
+/// One preferred target, as the site reads it: the actor and its serial when preferred (an actor whose memory holds
+/// another later is not picked).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickEntry {
+    /// The actor.
+    pub actor: u64,
+    /// Its serial ([`crate::layout::actors::SERIAL`]) when preferred.
+    pub serial: u32,
+    pad: u32,
+}
+
+/// What the site met while a table was up, since the start (the log's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickCounts {
+    /// The site run with a table: the game about to lock Link on.
+    pub reached: u32,
+    /// Of those, a preferred target among the candidates, picked.
+    pub found: u32,
+    /// Of those, not the game's own first candidate.
+    pub changed: u32,
+}
+
+/// [`PickCounts`] as the site adds to them.
+pub struct PickSiteCounts {
+    reached: AtomicU32,
+    found: AtomicU32,
+    changed: AtomicU32,
+}
+
+impl PickSiteCounts {
+    const fn new() -> Self {
+        Self { reached: AtomicU32::new(0), found: AtomicU32::new(0), changed: AtomicU32::new(0) }
+    }
+}
+
+/// The table "player.lockOnPick" publishes: the mods' preferred targets in order (the first that is a candidate
+/// wins), each actor once ([`prefer_target`] leaves out a second: [`site_pick`] matches a candidate to its first
+/// entry only). Built whole by the main thread, never written again.
+#[repr(C)]
+pub struct PickTable {
+    n: u32,
+    pad: u32,
+    e: [PickEntry; PREFER_MAX],
+    counts: &'static PickSiteCounts,
+}
+
+impl PickTable {
+    /// The entries, in order.
+    #[must_use]
+    pub fn entries(&self) -> &[PickEntry] {
+        &self.e[..(self.n as usize).min(PREFER_MAX)]
+    }
+}
+
+/// Whether this build can prefer Link's lock-on target: it names the attention system's update, the function the site
+/// player.lockOnPick is in, and the table (`player.preferTarget`).
+#[must_use]
+pub fn prefer_target_available() -> bool {
+    Location::player_attentionUpdate.func().is_some() && game_sites::TableId::by_name(PICK_TABLE).is_some()
+}
+
+const PICK_TABLE: &str = "player.lockOnPick";
+
+/// The site player.lockOnPick (`hos_lock_on_pick`, the inline C's call, on the job thread that updates the attention
+/// system): `component` Link's attention component, `node` its candidates' first node, the one the game is about to
+/// lock him on to, with the list's mutex held. The node to lock on to: the node of the table's first entry that is
+/// among his candidates (the same actor, its serial the one it had when preferred), else the game's own. The list is
+/// read once, each candidate's node and actor once, in one pass while the mutex is held; the earliest entry matched
+/// wins (the first entry ends the pass).
+#[must_use]
+pub fn site_pick(table: &PickTable, component: u64, node: u64) -> u64 {
+    let entries = table.entries();
+    if entries.is_empty() {
+        return node;
+    }
+    let k = table.counts;
+    k.reached.fetch_add(1, Ordering::Relaxed);
+    let n = layout::ATTENTION_CANDIDATES.read(component).unwrap_or(0).clamp(0, layout::CANDIDATES_MAX);
+    let Some(nodes) = ptr_at(component, layout::ATTENTION_NODES) else { return node };
+    let actor_of = |nd: u64| ptr_at(nd, layout::NODE_RECORD).and_then(|r| ptr_at(r, layout::CANDIDATE_ACTOR));
+    // (the best match so far: its entry's rank and its node)
+    let mut best: Option<(usize, u64)> = None;
+    for i in 0..n.unsigned_abs() {
+        let Some(nd) = mem::read_ptr(nodes, u64::from(i) * 8).filter(|p| p & 7 == 0) else { continue };
+        let Some(actor) = actor_of(nd) else { continue };
+        let ahead = best.map_or(entries.len(), |(r, _)| r);
+        let Some(rank) = entries[..ahead].iter().position(|e| e.actor == actor) else { continue };
+        if crate::layout::actors::SERIAL.read(actor) != Some(entries[rank].serial) {
+            continue;
+        }
+        best = Some((rank, nd));
+        if rank == 0 {
+            break;
+        }
+    }
+    let Some((_, nd)) = best else { return node };
+    k.found.fetch_add(1, Ordering::Relaxed);
+    if nd != node {
+        k.changed.fetch_add(1, Ordering::Relaxed);
+    }
+    nd
+}
+
+/// What the site met while a table was up, since the start. Any thread.
+#[must_use]
+pub fn pick_counts() -> PickCounts {
+    let k = &PICK_COUNTS;
+    PickCounts {
+        reached: k.reached.load(Ordering::Relaxed),
+        found: k.found.load(Ordering::Relaxed),
+        changed: k.changed.load(Ordering::Relaxed),
+    }
+}
+
+static PICK_COUNTS: PickSiteCounts = PickSiteCounts::new();
+
+/// The main thread's preferred targets, to publish nothing when a frame prefers as the last did.
+struct Preferred {
+    last: Vec<PickEntry>,
+    published: bool,
+}
+
+static PREFERRED: game_sites::MainCell<Preferred> =
+    game_sites::MainCell::new(Preferred { last: Vec::new(), published: false });
+
+/// The targets the mods prefer from now (`player.preferTarget`; the main thread, once a frame after the mods' update):
+/// in order, the first that is among Link's candidates when the game locks him on wins; each the actor the mods named,
+/// by its address and the serial the actor list had for it when the mod named it (`crate::actors::find`'s then), never
+/// one read again here, so another actor in its memory since is not picked. One with no serial read (0), or not the
+/// game's actor any more, is left out; at most [`PREFER_MAX`] (the mods' services refuse more). None: the table taken
+/// back (the site one load again). Nothing published when the targets are the ones published already. How many were
+/// published.
+pub fn prefer_target(main: &game_sites::MainThread, actors: &[crate::actors::ActorRef]) -> usize {
+    if !prefer_target_available() {
+        return 0;
+    }
+    let mut made: Vec<PickEntry> = Vec::with_capacity(actors.len().min(PREFER_MAX));
+    for a in actors {
+        if made.len() == PREFER_MAX {
+            break;
+        }
+        if a.serial == 0 || !crate::actors::is_game_actor(a.address) || made.iter().any(|e| e.actor == a.address) {
+            continue;
+        }
+        made.push(PickEntry { actor: a.address, serial: a.serial, pad: 0 });
+    }
+    let mut p = PREFERRED.borrow(main);
+    let m = made.len();
+    if made == p.last && (m > 0) == p.published {
+        return m;
+    }
+    if m == 0 {
+        if p.published && !crate::actors::publish_rule::<PickTable>(PICK_TABLE, None) {
+            return 0;
+        }
+        p.published = false;
+        p.last.clear();
+        return 0;
+    }
+    let mut t = Box::new(PickTable {
+        n: u32::try_from(m).expect("at most PREFER_MAX"),
+        pad: 0,
+        e: [PickEntry::default(); PREFER_MAX],
+        counts: &PICK_COUNTS,
+    });
+    t.e[..m].copy_from_slice(&made);
+    if !crate::actors::publish_rule(PICK_TABLE, Some(t)) {
+        return 0;
+    }
+    p.last = made;
+    p.published = true;
+    m
+}
+
 /// What Navi attends to now: the actor she flies to, which the target button would lock on to, and its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attention {
@@ -708,6 +1072,336 @@ mod tests {
         assert!(target().is_some());
         fake::write_u64(MOVEMENT + 24, LINK + 8);
         assert_eq!(target(), None, "no Link");
+    }
+
+    /// A held block empties Link's candidates through the game's clear and sets his lock-on invalid timer in each of
+    /// his updates, as the game's BT action does; released, the timer is what is left of a time of the game's own the
+    /// block's replaced, else 0 at once, unless the game's own action set it since. A longer time the game set is left
+    /// to run while it holds; a component switched while held is blocked in its first update. Nothing is done for
+    /// another class, another actor's component, or a build that names no clear; with no update of his (absent),
+    /// nothing at all.
+    #[test]
+    fn a_block_empties_link_candidates_and_holds_his_lock_on_invalid() {
+        const ATTENTION: u64 = 0x8060_0000;
+        const CLASS: u64 = 0x8061_0000;
+        const CLEAR: u64 = 0x8100_0000;
+        link();
+        with_block(|b| {
+            b.held.store(false, Ordering::Relaxed);
+            b.blocked.store(0, Ordering::Relaxed);
+            b.games_left.store(0, Ordering::Relaxed);
+        });
+        fake::map(ATTENTION, 0x2000);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION);
+        fake::write_u64(ATTENTION, CLASS);
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK);
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = std::rc::Rc::clone(&calls);
+        let expect = std::rc::Rc::new(std::cell::Cell::new(ATTENTION));
+        let expected = std::rc::Rc::clone(&expect);
+        fake::add_function(CLEAR, move |a| {
+            assert_eq!(a[0], expected.get(), "Link's attention component");
+            counted.set(counted.get() + 1);
+            fake::write_u32(a[0] + layout::ATTENTION_CANDIDATES.offset(), 0);
+            host_sys::call::CallResult::default()
+        });
+        let f32_at = |f: mem::Field<f32>| f.read(ATTENTION).unwrap_or(f32::NAN);
+        let candidates = |n: u32| fake::write_u32(ATTENTION + layout::ATTENTION_CANDIDATES.offset(), n);
+        let main = game_sites::MainThread::for_tests();
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = guest::GuestCtx::new(&mut raw);
+        let active = || with_block(|b| b.blocked.load(Ordering::Relaxed)) != 0;
+        // (the main thread's step, then his update: none while he is absent)
+        let mut frame = |held: bool, here: bool| {
+            hold_lock_on_block(&main, held);
+            if here {
+                lock_on_link_update(&mut g, LINK, COMPONENTS);
+            }
+        };
+        candidates(2);
+
+        frame(true, true);
+        assert!(!active(), "the build names no class: nothing done");
+        assert!(!block_lock_on_available());
+        locations::set(Location::player_attentionClass, CLASS);
+        frame(true, true);
+        assert_eq!((calls.get(), active()), (0, false), "no clear named: no timer set either");
+        locations::set(Location::player_attentionClear, CLEAR);
+        assert!(block_lock_on_available());
+
+        frame(true, true);
+        assert_eq!(calls.get(), 1, "the candidates emptied by the game's clear");
+        assert!(active());
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "lock-on invalid");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), LOCK_ON_BLOCK_SECS);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_END), -1.0, "as the BT action sets it");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1); // (the game counts it down)
+        frame(true, true);
+        assert_eq!(calls.get(), 2, "called in every update: the game reads the list under its own lock");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "set again each frame");
+        candidates(1);
+        frame(true, true);
+        assert_eq!(
+            (calls.get(), layout::ATTENTION_CANDIDATES.read(ATTENTION)),
+            (3, Some(0)),
+            "a candidate added since: emptied"
+        );
+
+        frame(false, true);
+        assert!(!active());
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.0, "released: lock-on is the game's again at once");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.3, "no block: the timer is the game's");
+
+        // the game's own action sets its own time after the block's last frame: the release leaves the game's timer
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "the game's own block runs on");
+        // a shorter time of its own, set after the block's last frame: its set time not the block's, left too
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.3);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.3, "the game's shorter time runs on: told by its set time");
+        // and while the block holds: its longer time is left to run, and is still the game's at the release
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "a longer time of the game's: left as it is");
+        assert!(active(), "the block holds through it");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.2); // (counted down below the block's)
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "shorter: the block's again");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "the game's, set while the block held, runs on");
+
+        // the game's own time replaced by the block's: kept apart, counted down with the block's, given back
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.3);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "a shorter time of the game's: the block's");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.1); // (the game counts 0.1 off)
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.05);
+        frame(false, true);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.15), "released: the game's 0.15 left given back");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), 0.3, "with its own set time: the game's");
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.15), "and left to the game");
+        // a time of the game's set while one is kept: it replaces the one kept, as the game's write does
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.4);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.4);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.1);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.05);
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.05), "the game's later, shorter time given back, less 0.05");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), 0.1);
+        // a longer time of the game's counted down below the block's while it held: the rest given back too
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.4);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "below the block's: the block's");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.1);
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.3), "its 0.3 left given back, not cut to 0");
+        // its time out while the block held: 0 at the release
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.1);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.2);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.0, "the game's time ran out under the block's: 0");
+
+        // not Link's component, another class: nothing touched
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK + 8);
+        frame(true, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "another actor's component");
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u64(ATTENTION, CLASS + 8);
+        frame(true, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "another class");
+        fake::write_u64(ATTENTION, CLASS);
+        frame(true, true);
+        assert!(active());
+        // released while he is absent (a pause: no update of his): his records untouched then, given back at his next
+        frame(false, false);
+        assert!(active(), "no update: the block kept");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "his records not touched while he is absent");
+        frame(false, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "given back");
+
+        // a new component while the block holds (a map load): its first update blocks it, the old one forgotten
+        frame(true, true);
+        fake::map(ATTENTION + 0x2000, 0x1000);
+        fake::write_u64(ATTENTION + 0x2000, CLASS);
+        fake::write_u64(ATTENTION + 0x2000 + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u32(ATTENTION + 0x2000 + layout::ATTENTION_CANDIDATES.offset(), 3);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION + 0x2000);
+        expect.set(ATTENTION + 0x2000);
+        let before = calls.get();
+        frame(true, true);
+        assert_eq!(calls.get(), before + 1, "the new one's candidates emptied");
+        assert_eq!(layout::ATTENTION_CANDIDATES.read(ATTENTION + 0x2000), Some(0));
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x2000), Some(LOCK_ON_BLOCK_SECS), "and blocked at once");
+        assert_eq!(with_block(|b| b.blocked.load(Ordering::Relaxed)), ATTENTION + 0x2000);
+        frame(false, true);
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x2000), Some(0.0), "released: the new one's given back");
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION);
+        expect.set(ATTENTION);
+
+        // a new Link (a map load) while it was released: the old component forgotten, the new one's timer the game's
+        frame(true, true);
+        // (the new one's timer as the block would have left it: only the component tells them apart)
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION + 0x1000, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION + 0x1000, LOCK_ON_BLOCK_SECS);
+        fake::write_u64(ATTENTION + 0x1000, CLASS);
+        fake::write_u64(ATTENTION + 0x1000 + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION + 0x1000);
+        frame(false, true);
+        assert!(!active());
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x1000), Some(0.3), "another component: not touched");
+    }
+
+    /// The pick takes the node of the table's first entry that is among the candidates (the same actor, its serial
+    /// unchanged), the game's own first node otherwise: none preferred, none a candidate, a serial changed, an
+    /// unreadable list. A list's count beyond [`layout::CANDIDATES_MAX`] is looked through that far.
+    #[test]
+    fn the_pick_takes_the_first_preferred_candidate_else_the_games_own() {
+        const COMPONENT: u64 = 0x8070_0000;
+        const NODES: u64 = COMPONENT + 0x4000;
+        static COUNTS: PickSiteCounts = PickSiteCounts::new();
+        fake::map(COMPONENT, 0x8000);
+        let actor = |i: u64| COMPONENT + 0x1000 * (i + 1);
+        let node = |i: u64| NODES + 0x100 + 8 * i;
+        let serial = crate::layout::actors::SERIAL;
+        for i in 0..3 {
+            let _ = serial.write(actor(i), 10 + i as u32);
+        }
+        // (the candidates: actor 0, then actor 1)
+        let candidates = |list: &[u64]| {
+            for (i, &a) in list.iter().enumerate() {
+                let (n, record) = (node(i as u64), NODES + 0x1000 + 0x10 * i as u64);
+                fake::write_u64(NODES + 8 * i as u64, n);
+                fake::write_u64(n + layout::NODE_RECORD.offset(), record);
+                fake::write_u64(record + layout::CANDIDATE_ACTOR.offset(), a);
+            }
+            fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), list.len() as u32);
+        };
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), NODES);
+        candidates(&[actor(0), actor(1)]);
+        let table = |prefer: &[u64]| {
+            let mut t =
+                PickTable { n: prefer.len() as u32, pad: 0, e: [PickEntry::default(); PREFER_MAX], counts: &COUNTS };
+            for (e, &a) in t.e.iter_mut().zip(prefer) {
+                *e = PickEntry { actor: a, serial: serial.read(a).unwrap_or(0), pad: 0 };
+            }
+            t
+        };
+        let first = node(0);
+
+        assert_eq!(site_pick(&table(&[]), COMPONENT, first), first, "none preferred: the game's");
+        assert_eq!(site_pick(&table(&[actor(1)]), COMPONENT, first), node(1), "the preferred candidate");
+        assert_eq!(
+            site_pick(&table(&[actor(2), actor(1)]), COMPONENT, first),
+            node(1),
+            "the first that is a candidate"
+        );
+        assert_eq!(site_pick(&table(&[actor(0), actor(1)]), COMPONENT, first), first, "the first entry wins");
+        assert_eq!(
+            site_pick(&table(&[actor(1), actor(0)]), COMPONENT, first),
+            node(1),
+            "the first entry wins, wherever it is among the candidates"
+        );
+        assert_eq!(site_pick(&table(&[actor(2)]), COMPONENT, first), first, "not a candidate: the game's");
+        let t = table(&[actor(1)]);
+        let _ = serial.write(actor(1), 99);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "another actor in its memory since: not picked");
+        let _ = serial.write(actor(1), 11);
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), u32::MAX);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "a count below 0: no candidate");
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), 1000);
+        assert_eq!(site_pick(&t, COMPONENT, first), node(1), "a count past the most: looked through that far");
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), 0);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "no list: the game's");
+        let k = (COUNTS.reached.load(Ordering::Relaxed), COUNTS.found.load(Ordering::Relaxed));
+        assert_eq!(k, (9, 5), "the site's counts: reached with a table, a candidate found");
+        assert_eq!(COUNTS.changed.load(Ordering::Relaxed), 4, "of those, not the game's own first");
+    }
+
+    /// The published targets carry the serial the actor list had for each actor the mods named, not one read when
+    /// publishing: an actor whose memory another holds by the next publish (a serial read there now unlike the list's)
+    /// is never picked, before or after a publish. None with no serial, not a game actor, or named twice; at most
+    /// [`PREFER_MAX`].
+    #[test]
+    fn a_preferred_target_keeps_the_serial_the_mod_named() {
+        use crate::actors::ActorRef;
+        const ACTORS: u64 = 0x8080_0000;
+        const VTABLE: u64 = 0x8090_0000;
+        const COMPONENT: u64 = 0x80a0_0000;
+        const NODES: u64 = COMPONENT + 0x1000;
+        const RECORD: u64 = COMPONENT + 0x2000;
+        let main = game_sites::MainThread::for_tests();
+        let Some(id) = game_sites::TableId::by_name(PICK_TABLE) else { panic!("the table is named in sites.toml") };
+        fake::map(ACTORS, 0x10_0000);
+        fake::map(VTABLE, 0x1000);
+        fake::map(COMPONENT, 0x4000);
+        locations::set(Location::actors_vtable, VTABLE);
+        locations::set(Location::player_attentionUpdate, 0x8100_4000);
+        fake::add_function(0x8100_4000, |_| host_sys::call::CallResult::default());
+        let actor = |i: u64| ACTORS + 0x1000 * i;
+        let serial = crate::layout::actors::SERIAL;
+        for i in 0..80 {
+            fake::write_u64(actor(i), VTABLE);
+            let _ = serial.write(actor(i), 100 + i as u32);
+        }
+        // (one candidate, actor 1, the game's first node)
+        fake::write_u64(NODES, NODES + 0x100);
+        fake::write_u64(NODES + 0x100 + layout::NODE_RECORD.offset(), RECORD);
+        fake::write_u64(RECORD + layout::CANDIDATE_ACTOR.offset(), actor(1));
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), NODES);
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), 1);
+        let pick = || game_sites::rules::with_published::<PickTable, _>(id, |t| t.map(|t| site_pick(t, COMPONENT, 0)));
+        let named = |i: u64| ActorRef { address: actor(i), serial: 100 + i as u32 };
+
+        assert_eq!(prefer_target(&main, &[named(1)]), 1);
+        assert_eq!(pick(), Some(NODES + 0x100), "the actor the mod named: picked");
+        // (another actor in its memory since the list read it: the list's serial is the named one's, 101)
+        let _ = serial.write(actor(1), 555);
+        assert_eq!(prefer_target(&main, &[named(1)]), 1, "published as named");
+        assert_eq!(pick(), Some(0), "the other actor in its memory: not picked");
+        assert_eq!(prefer_target(&main, &[named(2), named(1)]), 2, "published again (another list)");
+        assert_eq!(pick(), Some(0), "still not, after a publish: the serial is never read again there");
+        let entries = game_sites::rules::with_published::<PickTable, _>(id, |t| t.map(|t| t.entries().to_vec()));
+        assert_eq!(entries.and_then(|e| e.get(1).map(|e| e.serial)), Some(101), "the list's serial kept");
+        let _ = serial.write(actor(1), 101);
+        assert_eq!(pick(), Some(NODES + 0x100), "the same actor again: picked");
+
+        assert_eq!(prefer_target(&main, &[ActorRef { address: actor(1), serial: 0 }]), 0, "no serial read: none");
+        assert_eq!(prefer_target(&main, &[named(1), named(1)]), 1, "named twice: once");
+        assert_eq!(prefer_target(&main, &[ActorRef { address: actor(1) + 4, serial: 101 }]), 0, "not an actor");
+        let many: Vec<ActorRef> = (0..80).map(named).collect();
+        assert_eq!(prefer_target(&main, &many), PREFER_MAX, "at most PREFER_MAX");
+        assert_eq!(prefer_target(&main, &[]), 0, "none: the table taken back");
+        assert_eq!(pick(), None);
     }
 
     /// Navi's attention is the actor her part's link names, with the kind while she attends (her mode otherwise); none

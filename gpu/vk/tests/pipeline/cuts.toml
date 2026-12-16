@@ -49,11 +49,19 @@ between = ["    uint64_t vaddr[16]{};", "    if (g_fine) fine_ns[FT_VERTEX]"]
 # (the start's check of the driver's shader cache: tests pipeline_cold_cache_check)
 [notes_lost_by_driver]
 source = "gpu/vk/vk_draw.cpp"
-block = "bool notes_lost_by_driver() {"
+block = "bool notes_lost_by_driver(bool prepared) {"
 
 [[notes_lost_by_driver.mutant]]
 name = "the sample asked of an empty scratch cache, not ours"
 replace = [["driver_cache_only = true, driver_ask_cache = pcache;", "driver_cache_only = true, driver_ask_cache = VK_NULL_HANDLE;"]]
+
+[[notes_lost_by_driver.mutant]]
+name = "a preparation's marker trusted when the sample could not be asked"
+replace = [["        return prepared;\n    };", "        return false;\n    };"]]
+
+[[notes_lost_by_driver.mutant]]
+name = "a preparation's marker trusted when too few of the sample were asked"
+replace = [["const bool lost = few ? prepared : cold_n * 2 > asked;", "const bool lost = !few && cold_n * 2 > asked;"]]
 
 [cold_check_cache]
 source = "gpu/vk/vk_draw.cpp"
@@ -319,7 +327,7 @@ between = ["std::shared_timed_mutex pcache_fetch_mu;", "// ---- (longshot) What 
 
 [play_init]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "bool pcache_load_off() {"}, {block = "bool pcache_drop_stale() {"}, {block = "void pcache_init() {"}]
+parts = [{block = "bool pcache_load_off() {"}, {block = "bool pcache_files_unused() {"}, {block = "bool pcache_drop_stale() {"}, {block = "void pcache_init() {"}]
 
 [play_saved_now]
 source = "gpu/vk/vk_draw.cpp"
@@ -386,7 +394,7 @@ block = "inline int scene_view_format("
 [portable_texture]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{block = "bool is_bc(VkFormat f)"}, {block = "bool is_astc(VkFormat f)"}, {block = "VkFormat linear_twin(VkFormat f)"},
-         {block = "VkFormat widened(VkFormat f, int* from_bpb)"}, {block = "VkFormat storage_view_format(VkFormat f)"},
+         {block = "VkFormat widened(VkFormat f, int* from_bpb)"}, {block = "static bool four_byte_texel("}, {block = "VkFormat storage_view_format(VkFormat f)"},
          {block = "VkFormat image_format_of("}, {block = "VkFormat view_format_of("}, {block = "VkFormat attachment_format("}]
 
 [portable_answers]
@@ -488,6 +496,7 @@ between = ["struct PipeEntry {", "\n};"]
 [precompile_graphics]
 source = "gpu/vk/vk_draw.cpp"
 between = ["                if (p && note_key_holds(*p, n)) {", "\n            }\n            pre->done++;"]
+end_first = true
 
 # (precompile_compute_guard: the SEH wrapper and the arm, which checks the create info it is given)
 [guard_wrapper]
@@ -531,6 +540,18 @@ replace = [["!fallback_compute_pipelines(p)", "false"]]
 [warm_built]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
+
+[[warm_built.mutant]]
+name = "every writer leaves the marker in a --prepare-shaders run"
+replace = [["if (env_on(\"LONGSHOT_PREPARE_ONLY\") && !prepared) return;", "(void)prepared;"]]
+
+[[warm_built.mutant]]
+name = "the preparation's record not told from a play process's"
+replace = [["pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};", "pcache_stamp::kBuiltWhole, 0};"]]
+
+[[warm_built.mutant]]
+name = "the preparation's warm leaves no marker"
+replace = [["if (env_on(\"LONGSHOT_PREPARE_ONLY\") && !prepared) return;", "if (env_on(\"LONGSHOT_PREPARE_ONLY\") && (prepared || !prepared)) return;"]]
 
 # (predict_types: a module's locations and types, the signature fallback's pick)
 [predict_locations]

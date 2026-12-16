@@ -2,6 +2,7 @@
 // its creates failing: kept while the idle wait fails, destroyed once after it succeeds, after presentation and the locks.
 // With the headset session on a queue of its own and its runtime stalled there, the idle wait is the renderer's queues' alone
 // (PRF-39): a wait for the whole device, or for that queue, would never end.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "model_probe.h"

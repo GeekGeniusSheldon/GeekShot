@@ -117,6 +117,55 @@ void draw_stats3(int64_t* pending_skips, int64_t* waits, double* wait_ms);
 /// of the cold, those a worker has built since, and the workers' time in them. False: no stage libraries (RX_VK_GPL)
 bool draw_stats4(int64_t* links, double* link_ms, int64_t* lib_hits, int64_t* lib_cold, int64_t* lib_built, double* lib_build_ms);
 void draw_skip_report(double frames);   // (longshot) skips by the line that made them
+/// (longshot, CountDraws; count_draws.h) Only where the device has no drawIndirectCount (or RX_VK_COUNT_REWRITE=1): the count draws
+/// whose records were rewritten since the last report, a frame over `frames` frames (indexed, 8-bit, tessellated, the passes they
+/// broke, their maxDrawCount) and in all, with those left out. With the frame statistics ("at present N"). Log-only
+void draw_count_report(const char* when, double frames);
+/// (longshot, DrawIdDirect; drawid_direct.h) Only on MoltenVK: the direct draws of programs that read the draw index since the last
+/// report, a frame over `frames` frames: drawn as one-record indirect draws from the stream (indexed among them), and those kept
+/// direct by why (tessellated, fans, a first instance without drawIndirectFirstInstance, not in the stream), with the totals. With
+/// the frame statistics ("at present N"). Log-only
+void draw_drawid_report(const char* when, double frames);
+/// (longshot, ProvokingFirst; provoking.h) Only on a device without provokingVertexLast (MoltenVK): the draws whose rasterized result
+/// depends on the provoking vertex (flat inputs, a layer or viewport written before rasterization) since the last report, a frame over
+/// `frames` frames, of all its draws, by kind and topology, with the totals. With the frame statistics ("at present N"). Log-only
+void draw_provoking_report(const char* when, double frames);
+/// (longshot, FanKey; fan_key.h) Only on MoltenVK: the fan draws (NVN polygons among them), the triangle-class draws whose pipeline was
+/// built with a static topology MoltenVK draws otherwise (a fan on a pipeline a list or strip made, and the other way), the pipelines
+/// drawn both ways, and the graphics pipelines built as fans and with another triangle topology, so far: with the frame statistics
+/// ("at present N") and at close ("at close"). Log-only
+void draw_fan_census_report(const char* when);
+/// (longshot, MeshCountDraws) Where the device draws mesh programs through the compute fallback, or a mesh draw was made: the mesh
+/// draws since the last report, a frame over `frames` frames, by kind (direct, indirect, with a count) and path (native, fallback),
+/// the direct task draws split into batches, count draws' maxDrawCount, the draws left out by reason, and what the fallback's
+/// stages cut on the GPU so far (the census: mesh workgroups past task_cap, slots past the capacity, records past the area). With
+/// the frame statistics ("at present N"). Log-only
+void draw_mesh_report(const char* when, double frames);
+/// (longshot, MeshBatch; mesh_batch.h) Only on MoltenVK where the fallback draws mesh programs and RX_VK_MESH_BATCH is not 0 (or the
+/// bench's B arm batched): the batches since the last report, a frame over `frames` frames: their fallback draws, those that joined one
+/// (dispatches before its pass), the segments made passes of their own, the pass ends saved, the refusals by reason, the records sets
+/// made. With the frame statistics ("at present N"). Log-only
+void draw_mesh_batch_report(const char* when, double frames);
+/// (longshot, FanIndirect; fan_indirect.h) Only on MoltenVK: the indirect fan draws since the last report, a frame over `frames`
+/// frames (indexed, with a count; those of more than one record with their records and the most; those drawn a call a record, with
+/// their calls and the count draws rewritten for it; those kept as one call because their program reads the draw index), and in
+/// all. With the frame statistics ("at present N"). Log-only
+void draw_fan_indirect_report(const char* when, double frames);
+/// (longshot, IndirectQuads) Once any quad draw has been recorded: the quad draws since the last report, a frame over `frames` frames,
+/// and in all: direct (with flat-interpolated inputs, reading the primitive id) and indirect (left out; with a count, indexed). With
+/// the frame statistics ("at present N"). Log-only
+void draw_quad_report(const char* when, double frames);
+/// (longshot, ModeCensus; Apple only, mode_census.h) The graphics pipelines built and draws recorded by polygon mode, and the indexed
+/// strip or fan draws with restart off and those whose indices hold the all-ones value, so far: with the frame statistics ("at present
+/// N") and at close ("at close")
+void draw_mode_census_report(const char* when);
+/// (longshot, device_policy.h index8_size; MoltenVK only) The 8-bit indexed draws so far, direct and indirect, the bytes a direct one binds
+/// and what their pools hold from the indices to their end (MoltenVK widens all a bind to the end holds): with the frame statistics
+void draw_index8_report(const char* when);
+/// (longshot) Once, at close: how many programs set_for_tables gave a descriptor set for their read_write textures and for a stage's
+/// buffers, textures or samplers past a Metal function's tables, and set_for_lengths for their storage buffer lengths (device_policy.h;
+/// vk_draw.cpp layout_pushes)
+void draw_layouts_report();
 void pipe_fast_close();   // (longshot, RX_VK_PIPE_FAST: summary/check counts at shutdown)
 int64_t draw_desc_reused();
 /// (Descriptor reuse) Of those, the reuses the global registrations' generation check would have rebuilt for

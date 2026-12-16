@@ -70,7 +70,7 @@ class Samples(unittest.TestCase):
         for name in check.REQUIRED:
             self.assertTrue(any(f.startswith("## %s still holds the template's <" % name) for f in found), name)
         self.assertEqual(sum(f.startswith("not ticked: ") for f in found), 5)
-        self.assertEqual(sum(f.startswith(check.APPLIES + ", not ticked: ") for f in found), 9)
+        self.assertEqual(sum(f.startswith(check.APPLIES + ", not ticked: ") for f in found), 8)
 
     def test_the_fix_sample_passes(self):
         self.assertEqual(check.review(GOOD, diff=DIFF.replace("RX_VK_NEW_THING", "RX_VK_MENU_FONT_SCALE"), title=FIX),
@@ -246,7 +246,6 @@ class Checklist(unittest.TestCase):
             return "".join("--- a/%s\n+++ b/%s\n@@ -1 +1,2 @@\n+%s\n" % (p, p, added) for p in paths)
         self.assertEqual(hinted(diff("gpu/vk/vk_api.h")), [
             "A ... (tests read gpu/vk/vk_api.h)",
-            "`MKWVK_API_VERSION` ... (it changes gpu/vk/vk_api.h)",
             "Host ... (it changes host code (gpu/vk/vk_api.h))"])
         self.assertIn("The ... (it changes the shader gpu/vk/shaders/fsr.comp)", hinted(diff("gpu/vk/shaders/fsr.comp")))
         self.assertIn("A ... (it adds RX_VK_NEW)", hinted(diff("scripts/x.py", added='os.environ.get("RX_VK_NEW")')))

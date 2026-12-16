@@ -16,7 +16,7 @@
 //! The screen manager is the UI module's (`[saves.screenMgrRef]`): a screen by its name's hash through its index (`+0x48`,
 //! slot 10), `+8` the count, `+0x10` the screens.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_core::call;
 use game_core::locations::Location;
@@ -25,6 +25,7 @@ use guest::{GameFn, GuestCtx};
 
 use crate::layout as l;
 use crate::log;
+use game_core::lock;
 
 /// Where a change is: closing the screen shown, loading the other, opening it, done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,13 +151,13 @@ pub fn reserve() -> bool {
 
 /// A change asked for, to start at the wait's next update.
 pub fn begin(to_confirm: bool) {
-    *CHANGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Change { to_confirm, step: Step::Close, frames: 0 });
+    *lock(&CHANGE) = Some(Change { to_confirm, step: Step::Close, frames: 0 });
 }
 
 /// Whether a change is under way.
 #[must_use]
 pub fn busy() -> bool {
-    CHANGE.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    lock(&CHANGE).is_some()
 }
 
 /// What one frame of the change did.
@@ -176,7 +177,7 @@ pub enum Progress {
 /// One frame of the change under way (at the wait's update). The lock is not held while the game is called (a call
 /// may reach the mod's other sites).
 pub fn step(g: &mut GuestCtx<'_>, on_list_open: impl FnOnce()) -> Progress {
-    let Some(mut c) = *CHANGE.lock().unwrap_or_else(PoisonError::into_inner) else { return Progress::Failed };
+    let Some(mut c) = *lock(&CHANGE) else { return Progress::Failed };
     c.frames += 1;
     let (from, to) = if c.to_confirm { (l::H_LIST, l::H_CONFIRM) } else { (l::H_CONFIRM, l::H_LIST) };
     let mut done = None;
@@ -213,7 +214,7 @@ pub fn step(g: &mut GuestCtx<'_>, on_list_open: impl FnOnce()) -> Progress {
             }
         }
     }
-    *CHANGE.lock().unwrap_or_else(PoisonError::into_inner) = if done.is_some() { None } else { Some(c) };
+    *lock(&CHANGE) = if done.is_some() { None } else { Some(c) };
     done.unwrap_or(Progress::Going)
 }
 

@@ -2,6 +2,7 @@
 // the cache (vk_progcache.cpp disk_init, longshot_shader_store_ref.txt; #2629 / #2632): disk_init runs once a process, so
 // each start is a process of its own (`--case start`), over a store made by `--case make-store`. Made-up data only.
 // Not covered: the Windows case-folding cases (they need a case-sensitive folder by fsutil), a record past 4 KB.
+#include "gpu/vk/thread_stack.h"   // (the cut starts its threads on it)
 #include "self_run.h"
 #include "std_all.h"
 #include <dlfcn.h>

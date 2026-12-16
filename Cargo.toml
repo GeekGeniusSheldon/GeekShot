@@ -7,6 +7,7 @@ members = [
     "builder/crates/a64",
     "builder/crates/blobstore",
     "builder/crates/build-assets",
+    "builder/crates/build-base",
     "builder/crates/build-core",
     "builder/crates/build-tools",
     "builder/crates/build-compile",
@@ -31,6 +32,7 @@ members = [
     "builder/crates/longshot-builder",
     "builder/crates/longshot-packager",
     "builder/crates/ui",
+    "builder/crates/wire",
     "builder/crates/synthetic-game",
     "longshot-rs",
     "game/crates/guest",
@@ -40,6 +42,7 @@ members = [
     "game/crates/occ-raster",
     "game/crates/hos-sync",
     "game/crates/hos-audio-dsp",
+    "game/crates/wide-size",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -102,10 +105,12 @@ matroska-demuxer = "=0.8.1"
 a64 = { path = "builder/crates/a64" }
 blobstore = { path = "builder/crates/blobstore" }
 build-assets = { path = "builder/crates/build-assets" }
+build-base = { path = "builder/crates/build-base" }
 build-core = { path = "builder/crates/build-core" }
 build-tools = { path = "builder/crates/build-tools", default-features = false }
 build-compile = { path = "builder/crates/build-compile" }
 build-driver = { path = "builder/crates/build-driver" }
+wire = { path = "builder/crates/wire" }
 crash = { path = "builder/crates/crash" }
 game-files = { path = "builder/crates/game-files" }
 gen-shaders = { path = "builder/crates/gen-shaders" }
@@ -132,6 +137,8 @@ occ-raster = { path = "game/crates/occ-raster" }
 hos-sync = { path = "game/crates/hos-sync" }
 # (the audio renderer's mixing loops, which host/nn_audio.c calls: HOS_NATIVE_AUDIO_DSP)
 hos-audio-dsp = { path = "game/crates/hos-audio-dsp" }
+# (the widescreen picture's size, once: host/hos_wide_size.h's C, the widescreen mod and the menu's Output resolution)
+wide-size = { path = "game/crates/wide-size" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }

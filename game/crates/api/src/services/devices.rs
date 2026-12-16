@@ -339,11 +339,10 @@ fn output_start(at_start: &LsSettings) -> output::Start {
         ultrawide: at_start.ultrawide > 0,
         size: (side(at_start.output_res_w), side(at_start.output_res_h)),
         forced_modes: std::env::var("HOS_DISPLAY_MODES").ok(),
-        // (host/hos_wide_size.h hos_wide_max_px: only a budget of at least 640x360's pixels counts)
-        max_pixels: std::env::var("HOS_WIDE_MAX_PX")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|&v| v >= 640 * 360),
+        // (read as the start reads it, `wide_size::max_switch`: only a budget of at least 640x360's pixels counts, held
+        // within the pictures the game draws)
+        max_pixels: wide_size::max_switch(host_sys::paths::switch("HOS_WIDE_MAX_PX").as_deref()),
+        aspect_set: host_sys::paths::switch("HOS_ASPECT").is_some(),
     }
 }
 
@@ -385,10 +384,74 @@ fn follow_screen(monitor: Option<String>) {
     });
 }
 
-/// Whether the Aspect ratio is the main screen's shape, with the Output resolution `size` and `ultrawide=` saved.
+/// Whether the Aspect ratio is the shape of the monitor the run widened to, with the Output resolution `size` and
+/// `ultrawide=` saved.
 #[must_use]
 pub fn follows_screen(size: output::Size, ultrawide: bool) -> bool {
     with_output(|o| o.as_ref().is_some_and(|o| o.follows_screen(size, ultrawide)))
+}
+
+/// The picture a 16:9 Output resolution draws with the Aspect ratio at the monitor's shape (`output::Output::widened_picture`);
+/// `None` where it draws itself, or before the Output is made.
+#[must_use]
+pub fn widened_picture(size: output::Size) -> Option<output::Size> {
+    with_output(|o| o.as_ref()?.widened_picture(size))
+}
+
+/// The shape of the monitor the run widened to (`output::Output::widened_ratio`), `Ratio::NONE` not known yet.
+#[must_use]
+pub fn widened_ratio() -> output::Ratio {
+    with_output(|o| o.as_ref().map_or(output::Ratio::NONE, output::Output::widened_ratio))
+}
+
+/// The Output resolution the Aspect ratio set to `value` moves `size` to (`output::Output::aspect_output`).
+#[must_use]
+pub fn aspect_output(size: output::Size, value: i64) -> Option<output::Size> {
+    with_output(|o| o.as_ref()?.aspect_output(size, value))
+}
+
+/// The Aspect ratio's value back to the picture `size` draws, where `value` names a shape it moves `size` to none
+/// (`output::Output::aspect_kept`).
+#[must_use]
+pub fn aspect_kept(size: output::Size, value: i64) -> Option<i64> {
+    with_output(|o| o.as_ref()?.aspect_kept(size, value))
+}
+
+/// The Aspect ratio's value an Output resolution of `size` shows, a shape of its own's (`output::Output::aspect_value`).
+#[must_use]
+pub fn aspect_value(size: output::Size) -> Option<i64> {
+    with_output(|o| o.as_ref()?.aspect_value(size))
+}
+
+/// The Aspect ratio moved the Output resolution from `from` to `to`, applied: the way back returns it
+/// (`output::Output::keep_move`).
+pub fn keep_move(from: output::Size, to: output::Size) {
+    with_output(|o| {
+        if let Some(o) = o.as_mut() {
+            o.keep_move(from, to);
+        }
+    });
+}
+
+/// The player chose the Output resolution (`output::Output::forget_move`).
+pub fn forget_move() {
+    with_output(|o| {
+        if let Some(o) = o.as_mut() {
+            o.forget_move();
+        }
+    });
+}
+
+/// Whether the Output is made (the first snapshot handed to the renderer): the monitor it widens to known.
+#[must_use]
+pub fn output_made() -> bool {
+    with_output(|o| o.is_some())
+}
+
+/// The Aspect ratio an Output resolution of `size` draws (`output::Output::output_aspect`).
+#[must_use]
+pub fn output_aspect(size: output::Size) -> Option<bool> {
+    with_output(|o| o.as_ref()?.output_aspect(size))
 }
 
 /// The output sizes and shapes: made with the first snapshot (the size the run started with among them).
@@ -396,6 +459,12 @@ static OUTPUT: Mutex<Option<output::Output>> = Mutex::new(None);
 
 fn with_output<R>(f: impl FnOnce(&mut Option<output::Output>) -> R) -> R {
     f(&mut OUTPUT.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// (a test) The run's Output, as the first snapshot makes it (process-wide: nextest runs each test in its own process).
+#[cfg(test)]
+pub(crate) fn set_output_for_tests(o: Option<output::Output>) {
+    with_output(|now| *now = o);
 }
 
 /// A snapshot handed to the renderer: the output sizes made with the first, a size chosen since added to the shapes.

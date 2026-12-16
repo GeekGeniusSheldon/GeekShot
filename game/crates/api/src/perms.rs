@@ -12,6 +12,20 @@
 //! - **Request**: a running mod asks for one of its optional permissions (`permissions.request`: a yes grants it at
 //!   once).
 //!
+//! A mod that is [`quiet`] is never asked (#4048): every permission it requires is of the low risk, and nothing in its
+//! manifest is a way off the PC. What it requires is given when it is turned on or starts ([`Perms::grant_quiet`]),
+//! and a low optional one when it asks for it: kept in the `profile.json` entry's `"unasked"`, never in `"granted"`
+//! (which an older Longshot reads as the player's yes), listed on its page and taken back there like any. It holds one
+//! only while it is quiet and the permission is still low ([`Perms::granted_for`]): once a new version adds a way off
+//! the PC or a medium permission, those are missing, so its prompt lists what it reads with the rest. One the player
+//! took back is kept in the entry's `"takenBack"`, and asked for, never given unasked again: its request, and a later
+//! version that requires it. Its request of a medium or riskier optional one is asked as any mod's.
+//!
+//! A running mod that holds a grant given without asking, or received anything from one through `longshot/mods`, keeps
+//! its data on the PC for the rest of its run ([`Perms::stays`], taking the grant back does not end it): nothing of it
+//! reaches a mod with a way off the PC, as raw game data never does, and it gains no way off the PC itself before its
+//! next start (its request of one settles false; a grant on its page applies at its next start).
+//!
 //! A `net:<origin>` permission is one per origin, kept normalized ([`permission::origin_name`]), at most [`ORIGINS`] a
 //! mod. The prompt is drawn by the menu, above anything a mod can draw, and answered only by the player: the menu's
 //! thread answers ([`Perms::answer`]); the main thread applies the answer at the next acquire phase
@@ -155,15 +169,52 @@ struct Prompt {
     ask: BTreeSet<ManifestPermission>,
     promises: Vec<Promise>,
     answer: Option<bool>,
+    /// Answered yes without asking: a [`quiet`] mod's low one (the log says so).
+    granted_unasked: bool,
 }
 
 #[derive(Default)]
 struct ModGrants {
+    /// What the player said yes to (a prompt, the mod's page, `profile.json`'s `"granted"`), and nothing else: an older
+    /// Longshot reads that list as the player's yes.
     granted: Grants,
     /// Asked for at run time in this session and turned down: not asked again.
     declined: BTreeSet<ManifestPermission>,
+    /// What was given without asking ([`quiet`]), never in `granted`, kept as the entry's `"unasked"`: the player has
+    /// said yes to none of it, so a mod holds one only while it is quiet and the permission is still [`unasked`] by
+    /// its rating now ([`Perms::granted_for`]); else it is missing and the prompt lists it.
+    unasked: BTreeSet<ManifestPermission>,
+    /// Taken back on the mod's page, kept as the entry's `"takenBack"`: never given without asking again (a quiet mod's
+    /// request of one is asked, and so is one a later version requires, at its switch, its start and its content
+    /// stage), until the player grants it.
+    taken_back: BTreeSet<ManifestPermission>,
     /// The names of its `"granted"` list this Longshot does not know, as their JSON text: kept as they are.
     unknown: Vec<String>,
+}
+
+/// What `profile.json` keeps of a mod's grants beside `"granted"` ([`Perms::extras_json`]): its `"unasked"` and
+/// `"takenBack"` lists' JSON, `None` for an empty list (the key left out).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GrantExtras {
+    /// `"unasked"`: the grants given without asking.
+    pub unasked: Option<String>,
+    /// `"takenBack"`: the permissions the player took back on the mod's page.
+    pub taken_back: Option<String>,
+}
+
+/// A set of permissions as a JSON array of their names, in name order; `None` when empty.
+fn names_json(set: &BTreeSet<ManifestPermission>) -> Option<String> {
+    let mut names: Vec<String> = set.iter().map(ToString::to_string).collect();
+    names.sort_unstable();
+    (!names.is_empty())
+        .then(|| format!("[{}]", names.iter().map(|n| crate::json::string(n)).collect::<Vec<_>>().join(",")))
+}
+
+/// The permissions of a JSON array of names (one that is no permission left out; anything but an array: none).
+fn names_of(json: Option<&str>) -> BTreeSet<ManifestPermission> {
+    let Some(Ok(v)) = json.map(|j| strict_json::parse(j, strict_json::Rules::LIST)) else { return BTreeSet::new() };
+    let strict_json::Kind::Array(items) = &v.kind else { return BTreeSet::new() };
+    items.iter().filter_map(|e| e.as_str()).filter_map(ManifestPermission::parse).collect()
 }
 
 #[derive(Default)]
@@ -225,6 +276,7 @@ impl Inner {
             ask,
             promises: promise.into_iter().collect(),
             answer: None,
+            granted_unasked: false,
         });
         Ok(())
     }
@@ -328,6 +380,45 @@ pub struct Perms {
     changed: Vec<(String, ManifestPermission, bool)>,
     /// The Mods tab draws the prompt (`Hosts::drawn`): without it nothing is asked, and a mod is told where to grant.
     prompts_drawn: bool,
+    /// The running mods whose data stays on the PC for the rest of their run (#4048, [`Perms::stays`]): each started
+    /// holding a grant given without asking, was given one since, or received something from a mod whose data stays
+    /// on the PC (`Services::stays_on_pc`). None of them gains a way off the PC while it runs.
+    stays: BTreeSet<String>,
+}
+
+impl ModGrants {
+    /// Whether `p` is given to a mod of manifest `m` without asking: it is [`quiet`], `p` is [`unasked`] by its rating
+    /// now, and the player has not taken it back.
+    fn auto(&self, m: &ModManifest, p: &ManifestPermission) -> bool {
+        quiet(m) && unasked(p) && !self.taken_back.contains(p)
+    }
+}
+
+/// Whether `p` is a way off the PC (spec 12.5): an origin, `net:*`, or a permission whose `off_pc` is set (`net.lan`,
+/// `ipc`, `discord.status`).
+#[must_use]
+pub fn off_pc(p: &ManifestPermission) -> bool {
+    p.is_origin() || *p == Permission::NetAny || p.schema().off_pc()
+}
+
+/// Whether `p` is granted without asking a [`quiet`] mod: of the low risk, not a way off the PC, and not one only
+/// Longshot's own mods may hold.
+#[must_use]
+pub fn unasked(p: &ManifestPermission) -> bool {
+    let i = p.info();
+    i.risk == crate::bindings::Risk::Low && !i.system && !off_pc(p)
+}
+
+/// Whether a mod is started with no prompt (#4048): each permission it requires is [`unasked`] (of the low risk), and
+/// nothing in its manifest is a way off the PC, in either list or as `net` or `ipc` entries, so what it reads stays on
+/// the PC. A mod that may ask for a way off later is asked for everything at the start as before, so the player has
+/// seen what it reads before it can send anything.
+#[must_use]
+pub fn quiet(m: &ModManifest) -> bool {
+    m.permissions.iter().all(unasked)
+        && !m.all_permissions().any(|(p, _)| off_pc(p))
+        && m.net.is_empty()
+        && m.ipc.is_empty()
 }
 
 /// A permission's risk as its word, as the Mods tab and the launchers show it ("low" ...).
@@ -406,13 +497,79 @@ impl Perms {
         if let Some(g) = inner.grants_of(id) {
             g.granted = granted;
             g.unknown = unknown;
+            // (the entry's other lists come with listed_extras, read from the same entry)
+            g.unasked.clear();
+            g.taken_back.clear();
         }
+    }
+
+    /// What `profile.json`'s entry of a mod keeps beside `"granted"`, after [`Perms::listed`]: its `"unasked"` (what was
+    /// given without asking; one the player granted too is the player's) and its `"takenBack"`, each a JSON array's
+    /// text (`None`: no such key).
+    pub fn listed_extras(&mut self, id: &str, unasked: Option<&str>, taken_back: Option<&str>) {
+        let mut inner = self.lock();
+        if let Some(g) = inner.grants_of(id) {
+            g.unasked = names_of(unasked).into_iter().filter(|p| !g.granted.has(p)).collect();
+            g.taken_back = names_of(taken_back);
+        }
+    }
+
+    /// What `profile.json` is to keep of a mod's grants beside `"granted"` now ([`GrantExtras`]).
+    #[must_use]
+    pub fn extras_json(&self, id: &str) -> GrantExtras {
+        let inner = self.lock();
+        let Some(g) = inner.mods.get(id) else { return GrantExtras::default() };
+        GrantExtras { unasked: names_json(&g.unasked), taken_back: names_json(&g.taken_back) }
     }
 
     /// What the player granted a mod now (`profile.json`'s, and every answer and switch since).
     #[must_use]
     pub fn granted(&self, id: &str) -> Grants {
         self.lock().mods.get(id).map(|g| g.granted.clone()).unwrap_or_default()
+    }
+
+    /// What a mod of this manifest holds: [`Perms::granted`] (the player's yes), and of what was given without asking
+    /// (#4048) each one still given so ([`ModGrants::auto`]: the mod is [`quiet`], the permission still [`unasked`] by
+    /// its rating now, not taken back). The rest of those is missing, and the prompt asks for it with the rest (a quiet
+    /// mod's update that adds a way off the PC lists what it reads too).
+    #[must_use]
+    pub fn granted_for(&self, m: &ModManifest) -> Grants {
+        let inner = self.lock();
+        let Some(g) = inner.mods.get(&m.id) else { return Grants::default() };
+        let mut held = g.granted.clone();
+        for p in g.unasked.iter().filter(|p| g.auto(m, p)) {
+            held.insert(p.clone());
+        }
+        held
+    }
+
+    /// Whether `p` would be given to a mod of manifest `m` without asking ([`ModGrants::auto`]): what its content
+    /// stage holds of what it requires before its start has granted it.
+    #[must_use]
+    pub fn gives_unasked(&self, m: &ModManifest, p: &ManifestPermission) -> bool {
+        let inner = self.lock();
+        match inner.mods.get(&m.id) {
+            Some(g) => g.auto(m, p),
+            None => quiet(m) && unasked(p),
+        }
+    }
+
+    /// Whether a running mod's data stays on the PC for the rest of its run (#4048): it started holding a grant given
+    /// without asking, was given one since, or received something from a mod whose data stays on the PC. Taking the
+    /// grant back does not end it: the script keeps what it read.
+    #[must_use]
+    pub fn stays(&self, id: &str) -> bool {
+        self.stays.contains(id)
+    }
+
+    /// A running mod received something from a mod whose data stays on the PC (`Services::stays_on_pc`): its own stays
+    /// too, for the rest of its run.
+    pub fn keep_on_pc(&mut self, id: &str) {
+        if self.running.contains_key(id) && self.stays.insert(id.to_owned()) {
+            host_sys::log::info(&format!(
+                "mods: {id}: received data that stays on the PC: what it sends stays on the PC until it stops"
+            ));
+        }
     }
 
     /// The prompt asks for what a mod that waits at the start lacks (`update`: it had a `"granted"` list).
@@ -443,9 +600,44 @@ impl Perms {
         if m.runtime.is_none() || !self.prompts_drawn {
             return false;
         }
-        let have = self.granted(&m.id);
+        // (a quiet mod's are given at the switch, [`Perms::grant_quiet`], but one the player took back: asked)
+        let have = self.granted_for(m);
         let ask: BTreeSet<ManifestPermission> = m.permissions.iter().filter(|p| !have.has(p)).cloned().collect();
         !ask.is_empty() && self.lock().queue(PromptKind::Enable, &m.id, ask, None).is_ok()
+    }
+
+    /// A [`quiet`] mod's required permissions that it lacks now given without asking (when it is turned on, or
+    /// starts), in its `"unasked"` alone, never in `"granted"`: the `"granted"` list to write with the entry's lists
+    /// ([`Perms::extras_json`]), `None` when nothing was given (it is not quiet, or it holds them all). One the player
+    /// took back is not: it is asked for.
+    pub fn grant_quiet(&mut self, m: &ModManifest) -> Option<String> {
+        if !quiet(m) {
+            return None;
+        }
+        let mut inner = self.lock();
+        let g = inner.grants_of(&m.id)?;
+        let missing: Vec<ManifestPermission> = m
+            .permissions
+            .iter()
+            .filter(|p| !g.granted.has(p) && !g.unasked.contains(p) && g.auto(m, p))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        for p in &missing {
+            g.unasked.insert(p.clone());
+            g.declined.remove(p);
+        }
+        let json = inner.granted_json(&m.id);
+        drop(inner);
+        let names: Vec<String> = missing.iter().map(ToString::to_string).collect();
+        host_sys::log::info(&format!(
+            "mods: {}: granted without asking ({}): each is of the low risk, and nothing of it leaves the PC",
+            m.id,
+            names.join(", ")
+        ));
+        Some(json)
     }
 
     /// A mod taken off by the switches: its prompts (but a running one's requests) withdrawn.
@@ -453,8 +645,15 @@ impl Perms {
         self.lock().prompts.retain(|p| p.answer.is_some() || p.kind == PromptKind::Request || p.id != id);
     }
 
-    /// A mod started with these grants.
+    /// A mod started with these grants: a new run, whose data stays on the PC when it holds one given without asking
+    /// ([`Perms::stays`]).
     pub fn started(&mut self, id: &str, grants: Grants) {
+        let unasked = self.lock().mods.get(id).is_some_and(|g| grants.iter().any(|p| g.unasked.contains(p)));
+        if unasked {
+            self.stays.insert(id.to_owned());
+        } else {
+            self.stays.remove(id);
+        }
         self.running.insert(id.to_owned(), grants);
         self.follow();
     }
@@ -530,6 +729,7 @@ impl Perms {
     /// A mod stopped: its grants and its requests waiting go.
     pub fn gone(&mut self, id: &str) {
         self.running.remove(id);
+        self.stays.remove(id);
         self.runners.remove(id);
         self.follow();
         self.lock().prompts.retain(|p| !(p.kind == PromptKind::Request && p.id == id));
@@ -592,6 +792,46 @@ impl Perms {
             promise.resolve(Value::Bool(false)); // (a required origin it lacks: asked for at the start)
             return Ok(());
         }
+        if off_pc(&key) && self.stays(id) {
+            // (#4048: its data stays on the PC for the rest of its run: no way off is gained, nor asked for, before its
+            // next start; the player can grant it on its page meanwhile)
+            host_sys::log::info(&format!(
+                "script runtime: {id} asks for {key}: refused: what it holds stays on the PC until it stops"
+            ));
+            promise.resolve(Value::Bool(false));
+            return Ok(());
+        }
+        // (a quiet mod's low one: granted at the next frame with no prompt, kept apart as given unasked; but one the
+        // player took back on its page, at this start or before, which is asked)
+        let mut inner = self.lock();
+        if inner.mods.get(id).map_or_else(|| quiet(m) && unasked(&key), |g| g.auto(m, &key)) {
+            let queued = inner.queue(PromptKind::Request, id, BTreeSet::from([key.clone()]), Some(promise));
+            if queued.is_ok()
+                && let Some(p) =
+                    inner.prompts.iter_mut().rev().find(|p| {
+                        p.answer.is_none() && p.kind == PromptKind::Request && p.id == id && p.ask.contains(&key)
+                    })
+            {
+                p.answer = Some(true);
+                p.granted_unasked = true;
+            }
+            drop(inner);
+            return match queued {
+                Ok(()) => {
+                    host_sys::log::info(&format!(
+                        "script runtime: {id} asks for {key}: granted without asking (low risk)"
+                    ));
+                    Ok(())
+                }
+                Err(promise) => {
+                    drop(promise);
+                    Err(ApiError::limit(format!(
+                        "too many permission requests wait ({PROMPTS_PER_MOD} at most for a mod, {PROMPTS} for all of them)"
+                    )))
+                }
+            };
+        }
+        drop(inner);
         if !self.prompts_drawn {
             // (permissions.request is absent then, so its thunk throws first; a caller past it is told no)
             promise.resolve(Value::Bool(false));
@@ -625,7 +865,8 @@ impl Perms {
     pub fn switch(&mut self, id: &str, name: &str, on: bool, system: bool) -> Option<String> {
         let p = ManifestPermission::parse(name).filter(|_| !system)?;
         let mut inner = self.lock();
-        let had = inner.mods.get(id).is_some_and(|g| g.granted.has(&p));
+        // (switched on: the player's yes, also of one given without asking before; off: taken back either way)
+        let had = inner.mods.get(id).is_some_and(|g| g.granted.has(&p) || (!on && g.unasked.contains(&p)));
         if had == on {
             return None;
         }
@@ -637,8 +878,12 @@ impl Perms {
             }
             g.granted.insert(p.clone());
             g.declined.remove(&p);
+            g.taken_back.remove(&p);
+            g.unasked.remove(&p);
         } else {
             g.granted.remove(&p);
+            g.unasked.remove(&p);
+            g.taken_back.insert(p.clone());
         }
         let queued = inner.switches.len() < SWITCHES;
         if queued {
@@ -700,7 +945,7 @@ impl Perms {
     /// A mod's permissions as its page lists them: the required, then the optional.
     #[must_use]
     pub fn rows(&self, id: &str, m: &ModManifest, system: bool) -> Vec<PermissionRow> {
-        let have = self.granted(id);
+        let have = if m.id == id { self.granted_for(m) } else { self.granted(id) };
         m.all_permissions()
             .map(|(name, optional)| {
                 let info = name.info();
@@ -747,7 +992,15 @@ impl Perms {
                             ));
                             continue;
                         }
-                        g.granted.insert(n.clone());
+                        // (given unasked: kept apart, never as the player's yes; a yes of the player's: no longer one
+                        // given unasked)
+                        if p.granted_unasked {
+                            g.unasked.insert(n.clone());
+                        } else {
+                            g.granted.insert(n.clone());
+                            g.unasked.remove(n);
+                            g.taken_back.remove(n);
+                        }
                     }
                 } else if p.kind == PromptKind::Request {
                     g.declined.extend(p.ask.iter().cloned());
@@ -758,9 +1011,15 @@ impl Perms {
             }
             drop(inner);
             host_sys::log::info(&format!(
-                "mods: {}: the player {} the permissions it asked for",
+                "mods: {}: {} the permissions it asked for",
                 p.id,
-                if allow { "granted" } else { "did not grant" }
+                if p.granted_unasked {
+                    "granted without asking (low risk)"
+                } else if allow {
+                    "the player granted"
+                } else {
+                    "the player did not grant"
+                }
             ));
             match p.kind {
                 PromptKind::Start | PromptKind::Update | PromptKind::Enable => {
@@ -772,7 +1031,18 @@ impl Perms {
                     }
                 }
                 PromptKind::Request => {
-                    let given = allow && self.running.contains_key(&p.id);
+                    // (a way off the PC, for a mod whose data stays on it: kept for its next start, not given now)
+                    let held_back = self.stays(&p.id) && p.ask.iter().any(off_pc);
+                    let given = allow && self.running.contains_key(&p.id) && !held_back;
+                    if allow && held_back {
+                        host_sys::log::info(&format!(
+                            "mods: {}: what it holds stays on the PC until it stops: the grant applies at its next start",
+                            p.id
+                        ));
+                    }
+                    if given && p.granted_unasked {
+                        self.stays.insert(p.id.clone());
+                    }
                     if given {
                         let g = self.running.get_mut(&p.id).expect("running");
                         for n in &p.ask {
@@ -789,6 +1059,12 @@ impl Perms {
             }
         }
         for (id, name, on) in switches {
+            if on && off_pc(&name) && self.stays.contains(&id) {
+                host_sys::log::info(&format!(
+                    "mods: {id}: what it holds stays on the PC until it stops: {name} applies at its next start"
+                ));
+                continue;
+            }
             let Some(g) = self.running.get_mut(&id) else { continue };
             if g.has(&name) == on {
                 continue;
@@ -957,11 +1233,11 @@ mod tests {
     #[test]
     fn with_no_prompt_drawn_a_request_is_told_no_at_once() {
         let main = MainThread::for_tests();
-        let m = man("", "\"ui.hud\"");
+        let m = man("", "\"input.write\"");
         let mut p = Perms::new();
         p.started("a/b", Grants::default());
         let settled = Arc::new(Settlements::default());
-        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        p.request(&main, "a/b", &m, "input.write", settled.promise(1)).unwrap();
         assert!(p.prompt_view(|_| None).is_none(), "nothing asked");
         assert_eq!(settled.take(&main), [(1, Settled::Whole(Ok(Value::Bool(false))))]);
     }
@@ -969,18 +1245,18 @@ mod tests {
     #[test]
     fn a_request_is_answered_at_the_next_frame() {
         let main = MainThread::for_tests();
-        let m = man("", "\"ui.hud\"");
+        let m = man("", "\"input.write\"");
         let mut p = prompting();
         p.started("a/b", Grants::default());
         let settled = Arc::new(Settlements::default());
-        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        p.request(&main, "a/b", &m, "input.write", settled.promise(1)).unwrap();
         let view = p.prompt_view(|_| None).unwrap();
         assert_eq!(view.kind, PromptKind::Request);
         p.menu().answer(view.serial, true);
         let f = p.frame(&main);
-        assert_eq!(f.saves, [("a/b".to_owned(), "[\"ui.hud\"]".to_owned())]);
+        assert_eq!(f.saves, [("a/b".to_owned(), "[\"input.write\"]".to_owned())]);
         assert_eq!(settled.take(&main), [(1, Settled::Whole(Ok(Value::Bool(true))))]);
-        assert!(p.has("a/b", "ui.hud"));
+        assert!(p.has("a/b", "input.write"));
         assert_eq!(p.fire(&main).len(), 1);
         assert!(p.request(&main, "a/b", &m, "state.write", settled.promise(2)).is_err(), "not in the manifest");
     }
@@ -988,15 +1264,15 @@ mod tests {
     #[test]
     fn a_declined_request_is_not_asked_again() {
         let main = MainThread::for_tests();
-        let m = man("", "\"ui.hud\"");
+        let m = man("", "\"input.write\"");
         let mut p = prompting();
         p.started("a/b", Grants::default());
         let settled = Arc::new(Settlements::default());
-        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        p.request(&main, "a/b", &m, "input.write", settled.promise(1)).unwrap();
         let s = p.menu().waiting();
         p.menu().answer(s, false);
         p.frame(&main);
-        p.request(&main, "a/b", &m, "ui.hud", settled.promise(2)).unwrap();
+        p.request(&main, "a/b", &m, "input.write", settled.promise(2)).unwrap();
         assert_eq!(p.menu().waiting(), 0);
         assert_eq!(
             settled.take(&main),
@@ -1023,6 +1299,211 @@ mod tests {
                 .is_ok(),
             "the same ask merges"
         );
+    }
+
+    #[test]
+    fn a_mod_of_low_permissions_with_no_way_off_the_pc_is_quiet() {
+        // (#4048: a map mod that reads the game and draws)
+        assert!(quiet(&man("\"state.read\",\"map.draw\",\"ui.hud\",\"storage\"", "")));
+        assert!(quiet(&man("", "")), "nothing asked for");
+        assert!(quiet(&man("\"state.read\"", "\"input.write\"")), "a medium optional one is asked when requested");
+        assert!(!quiet(&man("\"state.read\",\"input.write\"", "")), "a medium one");
+        assert!(!quiet(&man("\"state.read\",\"camera.write\"", "")), "camera.write is medium");
+        assert!(!quiet(&man("\"state.read\"", "\"net:https://a.example\"")), "an optional way off the PC");
+        assert!(!quiet(&man("\"state.read\",\"net:wss://a.example\"", "")), "a way off the PC");
+        // (every way off the PC is above low, so a quiet mod's required ones never are one)
+        for p in Permission::ALL.into_iter().filter(|p| p.off_pc()) {
+            assert!(!unasked(&p.into()), "{}", p.name());
+        }
+    }
+
+    #[test]
+    fn a_quiet_mod_is_given_what_it_requires_with_no_prompt_never_as_the_players_yes() {
+        let m = man("\"state.read\",\"ui.hud\"", "");
+        let mut p = prompting();
+        assert_eq!(p.grant_quiet(&m).as_deref(), Some("[]"), "nothing in granted: an older Longshot sees no yes");
+        assert!(p.granted("a/b").is_empty());
+        let held = p.granted_for(&m);
+        assert!(held.has(&perm("state.read")) && held.has(&perm("ui.hud")), "held while it is quiet");
+        assert_eq!(p.extras_json("a/b").unasked.as_deref(), Some("[\"state.read\",\"ui.hud\"]"));
+        assert_eq!(p.grant_quiet(&m), None, "held already: nothing to write");
+        assert!(!p.prompt_enable(&m), "turned on with no prompt");
+        assert_eq!(p.menu().waiting(), 0);
+        // (with no prompt drawn too: a quiet mod needs none)
+        let mut bare = Perms::new();
+        assert!(bare.grant_quiet(&m).is_some());
+        // (a mod that is not quiet is asked for all it lacks, low ones too, as before)
+        let loud = man("\"state.read\",\"input.write\"", "");
+        let mut p = prompting();
+        assert_eq!(p.grant_quiet(&loud), None);
+        assert!(p.prompt_enable(&loud), "asked");
+        let view = p.prompt_view(|_| None).expect("a prompt");
+        assert_eq!(view.asked.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["state.read", "input.write"]);
+    }
+
+    #[test]
+    fn a_quiet_mods_low_optional_one_is_granted_unasked_and_a_medium_one_asked() {
+        let main = MainThread::for_tests();
+        let m = man("\"state.read\"", "\"ui.hud\",\"input.write\"");
+        let mut p = prompting();
+        p.listed("a/b", Some("[\"state.read\"]"), false);
+        p.started("a/b", Grants::from_names(["state.read"]));
+        assert!(!p.stays("a/b"), "the player's own yes: its data may leave");
+        let settled = Arc::new(Settlements::default());
+        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        assert_eq!(p.menu().waiting(), 0, "no prompt for a low one");
+        let f = p.frame(&main);
+        assert_eq!(f.saves, [("a/b".to_owned(), "[\"state.read\"]".to_owned())], "granted as it was");
+        assert_eq!(p.extras_json("a/b").unasked.as_deref(), Some("[\"ui.hud\"]"), "kept apart");
+        assert_eq!(settled.take(&main), [(1, Settled::Whole(Ok(Value::Bool(true))))]);
+        assert!(p.has("a/b", "ui.hud"));
+        assert!(p.stays("a/b"), "given one unasked: its data stays on the PC");
+        assert_eq!(p.fire(&main).len(), 1, "permissions.changed");
+        // (a medium one is asked)
+        p.request(&main, "a/b", &m, "input.write", settled.promise(2)).unwrap();
+        assert_ne!(p.menu().waiting(), 0, "asked");
+        let view = p.prompt_view(|_| None).unwrap();
+        p.menu().answer(view.serial, false);
+        p.frame(&main);
+        // (a low one the player took back on the page is asked, not granted again unasked)
+        assert!(p.switch("a/b", "ui.hud", false, false).is_some());
+        p.frame(&main);
+        assert!(!p.has("a/b", "ui.hud"));
+        assert!(p.stays("a/b"), "taken back: the script keeps what it read, its data still stays");
+        p.request(&main, "a/b", &m, "ui.hud", settled.promise(3)).unwrap();
+        assert_ne!(p.menu().waiting(), 0, "taken back: asked");
+        // (a new run: it holds nothing given unasked now)
+        p.gone("a/b");
+        assert!(!p.stays("a/b"));
+        p.started("a/b", Grants::from_names(["state.read"]));
+        assert!(!p.stays("a/b"));
+    }
+
+    /// What `profile.json` keeps beside `"granted"` (#4048): what was given unasked, which counts as missing once the
+    /// mod is no longer quiet, and the ones taken back, asked for again at the next start, the Perms there read from
+    /// the file alone.
+    #[test]
+    fn grants_given_unasked_and_ones_taken_back_are_kept_across_a_restart() {
+        let main = MainThread::for_tests();
+        let m = man("\"state.read\"", "\"ui.hud\"");
+        let mut p = prompting();
+        assert_eq!(p.grant_quiet(&m).as_deref(), Some("[]"));
+        p.started("a/b", p.granted_for(&m));
+        assert!(p.stays("a/b"), "started holding one given unasked");
+        let settled = Arc::new(Settlements::default());
+        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        p.frame(&main);
+        let e = p.extras_json("a/b");
+        assert_eq!(e.unasked.as_deref(), Some("[\"state.read\",\"ui.hud\"]"));
+        assert_eq!(e.taken_back, None);
+        // (taken back on the page: no longer given, but taken back)
+        let saved = p.switch("a/b", "ui.hud", false, false).expect("a change to save");
+        assert_eq!(saved, "[]");
+        p.frame(&main);
+        let e = p.extras_json("a/b");
+        assert_eq!(e.unasked.as_deref(), Some("[\"state.read\"]"));
+        assert_eq!(e.taken_back.as_deref(), Some("[\"ui.hud\"]"));
+        // (the next start: a Perms of its own, read from what the file kept)
+        let mut q = prompting();
+        q.listed("a/b", Some(&saved), false);
+        q.listed_extras("a/b", e.unasked.as_deref(), e.taken_back.as_deref());
+        q.started("a/b", q.granted_for(&m));
+        q.request(&main, "a/b", &m, "ui.hud", settled.promise(2)).unwrap();
+        assert_ne!(q.menu().waiting(), 0, "taken back at an earlier start: asked");
+        let view = q.prompt_view(|_| None).unwrap();
+        q.menu().answer(view.serial, true);
+        q.frame(&main);
+        assert_eq!(q.extras_json("a/b").taken_back, None, "the player's yes: no longer taken back");
+        assert!(q.granted("a/b").has(&perm("ui.hud")), "the player's yes is in granted");
+        // (its next version may reach a server: what it had unasked is missing; the player's own yes stays)
+        assert!(q.granted_for(&m).has(&perm("state.read")), "quiet: held");
+        let loud = man("\"state.read\"", "\"ui.hud\",\"net:https://a.example\"");
+        let held = q.granted_for(&loud);
+        assert!(!held.has(&perm("state.read")), "given unasked: missing");
+        assert!(held.has(&perm("ui.hud")), "the player's yes: held");
+    }
+
+    /// A permission the player took back that a later version requires is asked for, never given unasked again: at
+    /// the switch, at the start and at the content stage (#4048).
+    #[test]
+    fn a_taken_back_one_a_later_version_requires_is_asked_for() {
+        let m = man("\"state.read\",\"ui.hud\"", "");
+        let mut p = prompting();
+        p.listed("a/b", None, false);
+        p.listed_extras("a/b", None, Some("[\"ui.hud\"]"));
+        assert_eq!(p.grant_quiet(&m).as_deref(), Some("[]"));
+        assert_eq!(p.extras_json("a/b").unasked.as_deref(), Some("[\"state.read\"]"), "only the other one");
+        assert!(!p.granted_for(&m).has(&perm("ui.hud")));
+        assert!(p.gives_unasked(&m, &perm("state.read")) && !p.gives_unasked(&m, &perm("ui.hud")), "content stage");
+        assert!(p.prompt_enable(&m), "asked at the switch");
+        let view = p.prompt_view(|_| None).expect("a prompt");
+        assert_eq!(view.asked.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["ui.hud"]);
+    }
+
+    /// One given unasked before the mod stopped being quiet shows off on its page, and switching it on is the player's
+    /// yes (#4048).
+    #[test]
+    fn switching_on_one_given_unasked_before_is_the_players_yes() {
+        let loud = man("\"state.read\"", "\"ui.hud\",\"net:https://a.example\"");
+        let mut p = prompting();
+        p.listed("a/b", Some("[\"state.read\"]"), false);
+        p.listed_extras("a/b", Some("[\"ui.hud\"]"), None);
+        let row = |p: &Perms| p.rows("a/b", &loud, false).into_iter().find(|r| r.name == "ui.hud").unwrap().granted;
+        assert!(!row(&p), "not quiet now: not held");
+        let saved = p.switch("a/b", "ui.hud", true, false).expect("a change to save");
+        assert_eq!(saved, "[\"state.read\",\"ui.hud\"]");
+        assert_eq!(p.extras_json("a/b").unasked, None);
+        assert!(row(&p));
+    }
+
+    /// What was given unasked is held by its rating now: one rated medium since is no longer held (#4048).
+    #[test]
+    fn one_given_unasked_is_held_by_its_rating_now() {
+        let m = man("\"state.read\"", "\"input.write\"");
+        let mut p = prompting();
+        p.listed("a/b", None, false);
+        // (as a file would keep it had input.write been low when it was given)
+        p.listed_extras("a/b", Some("[\"state.read\",\"input.write\"]"), None);
+        let held = p.granted_for(&m);
+        assert!(held.has(&perm("state.read")));
+        assert!(!held.has(&perm("input.write")), "medium now: not held without the player's yes");
+    }
+
+    /// A running mod whose data stays on the PC gains no way off it before its next start (#4048).
+    #[test]
+    fn a_mod_whose_data_stays_on_the_pc_gains_no_way_off_it_while_it_runs() {
+        let main = MainThread::for_tests();
+        let m = man("\"state.read\"", "\"net:https://a.example\"");
+        let mut p = prompting();
+        p.keep_on_pc("a/b");
+        assert!(!p.stays("a/b"), "not running: nothing to keep");
+        p.listed("a/b", Some("[\"state.read\"]"), false);
+        p.started("a/b", Grants::from_names(["state.read"]));
+        p.keep_on_pc("a/b");
+        assert!(p.stays("a/b"));
+        let settled = Arc::new(Settlements::default());
+        p.request(&main, "a/b", &m, "net:https://a.example", settled.promise(1)).unwrap();
+        assert_eq!(p.menu().waiting(), 0, "not asked");
+        assert_eq!(settled.take(&main), [(1, Settled::Whole(Ok(Value::Bool(false))))], "refused");
+        // (granted on its page: kept for its next start, not given to this run)
+        assert!(p.switch("a/b", "net:https://a.example", true, false).is_some());
+        p.frame(&main);
+        assert!(!p.has("a/b", "net:https://a.example"));
+        p.gone("a/b");
+        p.started("a/b", p.granted_for(&m));
+        assert!(!p.stays("a/b") && p.has("a/b", "net:https://a.example"), "the next start holds it");
+    }
+
+    #[test]
+    fn a_mod_that_may_reach_a_server_is_asked_for_its_low_optional_ones() {
+        let main = MainThread::for_tests();
+        let m = man("\"state.read\"", "\"ui.hud\",\"net:https://a.example\"");
+        let mut p = prompting();
+        p.started("a/b", Grants::from_names(["state.read"]));
+        let settled = Arc::new(Settlements::default());
+        p.request(&main, "a/b", &m, "ui.hud", settled.promise(1)).unwrap();
+        assert_ne!(p.menu().waiting(), 0, "not quiet: asked");
+        assert!(p.grant_quiet(&m).is_none(), "nothing granted unasked");
     }
 
     #[test]

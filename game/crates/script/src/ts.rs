@@ -103,12 +103,6 @@ impl Compiler {
         Self { cache, ..Self::default() }
     }
 
-    /// A compiler with its cache in `dir` (`None`: no cache).
-    #[must_use]
-    pub fn with_cache(dir: Option<PathBuf>) -> Self {
-        Self { cache: dir, ..Self::default() }
-    }
-
     /// A system mod's module `rel` compiled now from bytes its folder's verified hash covers, kept in memory for the
     /// run: a trusted compile of the same path and bytes finds it. Any thread.
     pub fn prepare(&self, rel: &str, src: &str) {
@@ -252,7 +246,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("test")).unwrap();
         std::fs::write(dir.join("src/main.ts"), "export const x: number = 1;\n").unwrap();
         std::fs::write(dir.join("test/a.test.ts"), "this is not ( typescript").unwrap();
-        let c = Compiler::with_cache(None);
+        let c = Compiler::default();
         assert_eq!(check_folder(&c, &dir, false), Ok(()), "test/ is not the mod's code");
         std::fs::write(dir.join("src/ui.tsx"), "export const v = <box;\n").unwrap();
         let err = check_folder(&c, &dir, false).unwrap_err();

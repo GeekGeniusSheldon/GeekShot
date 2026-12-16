@@ -121,29 +121,6 @@ pub enum AddError {
     Check(String),
 }
 
-impl AddError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            AddError::List => "ainb_add.list",
-            AddError::NoSchema => "ainb_add.no_schema",
-            AddError::NotAddable(_) => "ainb_add.not_addable",
-            AddError::ChildReplacement => "ainb_add.child_replacement",
-            AddError::TooManyNodes => "ainb_add.too_many_nodes",
-            AddError::Id(_) => "ainb_add.id",
-            AddError::Class(_) => "ainb_add.class",
-            AddError::Param(_) => "ainb_add.param",
-            AddError::Value(_) => "ainb_add.value",
-            AddError::Children(_) => "ainb_add.children",
-            AddError::Reference(_) => "ainb_add.reference",
-            AddError::TooLarge => "ainb_add.too_large",
-            AddError::NotStrict(_) => "ainb_add.not_strict",
-            AddError::Check(_) => "ainb_add.check",
-        }
-    }
-}
-
 /// MurmurHash3 x86 32, seed 0: what a node's +0x0C holds of its name.
 fn murmur3(s: &[u8]) -> u32 {
     let mix = |k: u32| k.wrapping_mul(0xcc9e_2d51).rotate_left(15).wrapping_mul(0x1b87_3593);
@@ -167,9 +144,7 @@ fn murmur3(s: &[u8]) -> u32 {
 
 /// Text as JSON, as `JSON.stringify` writes it (bytes that are not UTF-8 made U+FFFD first).
 fn json_str(s: &[u8]) -> String {
-    let mut out = String::new();
-    let _ = crate::json::write_string(&mut out, &String::from_utf8_lossy(s));
-    out
+    crate::json::string(s, crate::json::Escapes::Short)
 }
 
 /// The first `max` bytes of `s`, cut back to a character's start (the C's `%.Ns`).

@@ -186,30 +186,6 @@ fn tag_more(end: &bool) -> &'static str {
     if *end { "" } else { " or {tag:<group>.<type>:<hex>}" }
 }
 
-impl TagError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            TagError::OddParams => "text.tag_odd_params",
-            TagError::Numbers { .. } => "text.tag_numbers",
-            TagError::EndParams { .. } => "text.tag_end_params",
-            TagError::ParamsLength { .. } => "text.tag_params_length",
-            TagError::ParamsHex { .. } => "text.tag_params_hex",
-            TagError::Unknown { .. } => "text.tag_unknown",
-            TagError::TakesNothing { .. } => "text.tag_takes_nothing",
-            TagError::TakesNumber { .. } => "text.tag_takes_number",
-            TagError::TakesName { .. } => "text.tag_takes_name",
-            TagError::NotInBuild { .. } => "text.tag_not_in_build",
-            TagError::NoSuchArg { .. } => "text.tag_no_such_arg",
-            TagError::StrayClose => "text.stray_close",
-            TagError::StrayOpen => "text.stray_open",
-            TagError::Nul => "text.nul",
-            TagError::Control(_) => "text.control",
-        }
-    }
-}
-
 /// What a named tag takes after its colon.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arg {
@@ -584,8 +560,8 @@ mod tests {
             let b = encode(Encoding::Utf8, text, g).unwrap();
             assert_eq!(tagged_text(&b, Encoding::Utf8, g), text);
         }
-        assert_eq!(check_with("{name}", g).unwrap_err().code(), "text.tag_not_in_build");
-        assert_eq!(check_with("{pause:3}", g).unwrap_err().code(), "text.tag_not_in_build");
+        assert!(matches!(check_with("{name}", g), Err(TagError::NotInBuild { .. })));
+        assert!(matches!(check_with("{pause:3}", g), Err(TagError::NotInBuild { .. })));
         assert_eq!(
             check_with("{icon:X}", g).unwrap_err().to_string(),
             "the tag {icon:X}: the game has no icon of that name"
@@ -632,7 +608,7 @@ mod tests {
     #[test]
     fn a_control_character_is_refused_but_tabs_and_line_breaks() {
         assert_eq!(check_with("a\u{e}\u{2}\u{0}b", Tags::game()), Err(TagError::Control(0x0E)));
-        assert_eq!(check_with("a\u{f}", Tags::game()).map_err(|e| e.code()), Err("text.control"));
+        assert_eq!(check_with("a\u{f}", Tags::game()), Err(TagError::Control(0x0F)));
         assert_eq!(check_with("a\tb\r\nc", Tags::game()), Ok(()));
     }
 }

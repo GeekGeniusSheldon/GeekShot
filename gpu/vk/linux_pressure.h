@@ -26,6 +26,8 @@ namespace linux_pressure {
 ///   handhelds and PCs; RX_VK_DROP_MODULES=1 forces it on larger desktops, RX_VK_KEEP_MODULES=1 or RX_VK_DROP_MODULES=0 keeps them).
 constexpr uint64_t kDefaultAvailReserve = 1536ull << 20;
 constexpr uint64_t kDefaultCommitReserve = 2560ull << 20;
+constexpr uint64_t kCriticalAvail = 768ull << 20;
+constexpr uint64_t kCriticalCommit = 1024ull << 20;
 constexpr uint64_t kClearMargin = 256ull << 20;
 constexpr uint64_t kBudgetFloor = 512ull << 20;
 
@@ -97,6 +99,18 @@ constexpr uint64_t shortfall(uint64_t avail_bytes, uint64_t swap_free_bytes,
     const uint64_t total_free = avail_bytes <= UINT64_MAX - swap_free_bytes ? avail_bytes + swap_free_bytes : UINT64_MAX;
     const uint64_t commit_over = has_swap && commit_reserve_bytes > total_free ? commit_reserve_bytes - total_free : 0;
     return avail_over > commit_over ? avail_over : commit_over;
+}
+
+/// Whether Linux RAM pressure is genuinely critical (near earlyoom / OOM-imminent), as opposed to moderate pressure where
+/// PressureHold trims textures and idle imports while leaving a small capped render-target working set alive.
+/// Respects user-lowered reserves (and disabled reserves = 0, and swapless systems where has_swap = false).
+constexpr bool is_critical(uint64_t avail_bytes, uint64_t swap_free_bytes,
+                           uint64_t avail_reserve_bytes = kDefaultAvailReserve,
+                           uint64_t commit_reserve_bytes = kDefaultCommitReserve,
+                           bool has_swap = true) {
+    const uint64_t crit_avail = avail_reserve_bytes ? std::min(avail_reserve_bytes, kCriticalAvail) : 0;
+    const uint64_t crit_commit = commit_reserve_bytes ? std::min(commit_reserve_bytes, kCriticalCommit) : 0;
+    return shortfall(avail_bytes, swap_free_bytes, crit_avail, crit_commit, has_swap) > 0;
 }
 
 /// Whether post-precompile VkShaderModules should be let go at pipeline_cache_play(): off when keep_env (RX_VK_KEEP_MODULES) is

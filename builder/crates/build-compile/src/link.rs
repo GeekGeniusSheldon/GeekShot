@@ -96,19 +96,41 @@ fn link_inputs(cmd: &[String], output: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (objs, others)
 }
 
-/// The maps the command asks for: `-Map=<file>` (lld), `/map:<file>` (lld-link, and lld's MinGW driver).
+/// The maps the command asks for: `-Map=<file>` (lld), `/map:<file>` (lld-link, and lld's MinGW driver)
+/// and `-map <file>` (ld64, split as `-Xlinker -map -Xlinker <file>` or `-Wl,-map,<file>`).
 fn link_maps(cmd: &[String]) -> Vec<PathBuf> {
-    cmd.iter()
-        .filter_map(|a| {
-            let a = a.strip_prefix("-Xlink=").unwrap_or(a);
-            let lower = a.to_lowercase();
-            ["--map=", "-map=", "/map:"].iter().find_map(|p| lower.starts_with(p).then(|| PathBuf::from(&a[p.len()..])))
-        })
-        .collect()
+    // (the linker's own arguments, `-Wl,a,b` and `-Xlinker a` unwrapped, so a split `-map <path>` (ld64's) reads as a pair)
+    let mut args: Vec<&str> = Vec::new();
+    let mut it = cmd.iter();
+    while let Some(a) = it.next() {
+        if a == "-Xlinker" {
+            args.extend(it.next().map(String::as_str));
+        } else if let Some(rest) = a.strip_prefix("-Wl,") {
+            args.extend(rest.split(','));
+        } else {
+            args.push(a);
+        }
+    }
+    let mut maps = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        if a == "-map" {
+            maps.extend(args.next().map(PathBuf::from));
+            continue;
+        }
+        let a = a.strip_prefix("-Xlink=").unwrap_or(a);
+        let lower = a.to_lowercase();
+        maps.extend(
+            ["--map=", "-map=", "/map:"]
+                .iter()
+                .find_map(|p| lower.starts_with(p).then(|| PathBuf::from(&a[p.len()..]))),
+        );
+    }
+    maps
 }
 
 fn link_key(cmd: &[String], output: &Path, compiler_id: &str) -> Option<String> {
-    let mut k = build_core::key::Key::new();
+    let mut k = build_base::key::Key::new();
     k.text("command", &cmd.join("\0")).text("compiler", compiler_id);
     let (objs, others) = link_inputs(cmd, output);
     for obj in objs {
@@ -140,6 +162,9 @@ fn link_trace(cmd: &[String]) -> Option<Vec<String>> {
         Some(vec!["-Wl,--verbose".into()])
     } else if t.contains("linux") {
         Some(vec!["-Wl,--trace".into()])
+    } else if t.contains("apple") || t.contains("darwin") {
+        // (ld64 and ld-prime: -t prints each file it loads, an archive's member as archive(member))
+        Some(vec!["-Wl,-t".into()])
     } else {
         None
     }
@@ -233,7 +258,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
             return Ok(Linked { ok: true, skipped: true, said: String::new() });
         }
     }
-    build_core::fsx::remove_file(&record_path)?;
+    build_base::fsx::remove_file(&record_path)?;
     let trace = link_trace(cmd);
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
@@ -263,7 +288,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     {
         let rec = Record { record: RECORD, key, linker, outputs: outs, inputs: ins };
         if let Ok(bytes) = serde_json::to_vec(&rec) {
-            build_core::fsx::write_atomic(&record_path, &bytes)?;
+            build_base::fsx::write_atomic(&record_path, &bytes)?;
         }
     }
     Ok(Linked { ok: out.status.success(), skipped: false, said })
@@ -273,7 +298,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
 pub fn response_file(path: &Path, objects: &[PathBuf]) -> Result<()> {
     let text: Vec<String> =
         objects.iter().map(|o| format!("\"{}\"", o.display().to_string().replace('\\', "/"))).collect();
-    build_core::fsx::write_if_changed(path, text.join("\n").as_bytes()).map(|_| ())
+    build_base::fsx::write_if_changed(path, text.join("\n").as_bytes()).map(|_| ())
 }
 
 /// The game's code reaches its data RIP-relative, a signed 32-bit offset.
@@ -467,8 +492,8 @@ pub fn write_import_lists(script: &Path, list: &Path, imports: &Imports) -> Resu
         dl.push_str(&format!("  {n};\n"));
     }
     dl.push_str("};\n");
-    build_core::fsx::write_if_changed(script, ld.as_bytes())?;
-    build_core::fsx::write_if_changed(list, dl.as_bytes()).map(|_| ())
+    build_base::fsx::write_if_changed(script, ld.as_bytes())?;
+    build_base::fsx::write_if_changed(list, dl.as_bytes()).map(|_| ())
 }
 
 /// The export-list check: the strong imports of the game module that the runtime's executable `exe` does not
@@ -495,7 +520,7 @@ pub fn write_compdb(out: &Path, entries: &[(Vec<String>, PathBuf, PathBuf)]) {
         })
         .collect();
     if let Ok(bytes) = serde_json::to_vec_pretty(&list) {
-        let _ = build_core::fsx::write_if_changed(&out.join("compile_commands.json"), &bytes);
+        let _ = build_base::fsx::write_if_changed(&out.join("compile_commands.json"), &bytes);
     }
 }
 
@@ -580,5 +605,14 @@ mod tests {
         let cmd: Vec<String> =
             ["clang", "-Xlinker", "-Map=/o/x.map", "-Xlinker", "-Xlink=/map:/o/y.map"].map(String::from).to_vec();
         assert_eq!(link_maps(&cmd), [PathBuf::from("/o/x.map"), PathBuf::from("/o/y.map")]);
+    }
+
+    #[test]
+    fn split_map_options_are_maps() {
+        let cmd: Vec<String> =
+            ["clang", "-Xlinker", "-map", "-Xlinker", "/o/a.map", "-Wl,-map,/o/b.map", "-o", "/o/game"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(link_maps(&cmd), [PathBuf::from("/o/a.map"), PathBuf::from("/o/b.map")]);
     }
 }

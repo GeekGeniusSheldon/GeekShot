@@ -466,9 +466,15 @@ fn orthonormal(rows: &[[f64; 4]; 3]) -> bool {
 }
 
 impl CameraService {
-    fn publish_dpad(&self, element: HudElement) {
-        if let HudElement::Dpad(direction) = element {
-            game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
+    /// An element's newest request given to the game: the D-pad pictures' and the lock-on cursor's (the minimap's
+    /// is applied each frame, [`Services::hud_step`]).
+    fn publish_element(&self, element: HudElement) {
+        match element {
+            HudElement::Dpad(direction) => {
+                game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
+            }
+            HudElement::LockOn => game_core::hud::lock_on::hide(self.requested(element) == Some(false)),
+            HudElement::Minimap => {}
         }
     }
 
@@ -680,10 +686,11 @@ impl Services {
             return Err(ApiError::context(format!("the game is held still in play (or while paused), not {when}")));
         }
         let id = cx.mod_id.clone();
+        let key = self.live_key();
         let h = {
             let mut c = self.camera.borrow_mut();
             let first = c.pauses.len() == 0;
-            let Some(h) = c.pauses.insert(&id, LiveKey::default()) else {
+            let Some(h) = c.pauses.insert(&id, key) else {
                 return Err(ApiError::limit(format!(
                     "{HOLDS_MAX} pauses are held at once, all mods together: release one first"
                 )));
@@ -698,12 +705,9 @@ impl Services {
             h
         };
         let owner = id.clone();
-        let key = self.live_add(main, &id, "a pause (game.pause)".into(), move |s, main| {
+        self.live_hold(main, &id, key, "a pause (game.pause)".into(), move |s, main| {
             s.pause_give(main, &owner, h);
         });
-        if let Some(k) = self.camera.borrow_mut().pauses.get_mut(cx.mod_id, h) {
-            *k = key;
-        }
         Ok(h)
     }
 
@@ -724,28 +728,28 @@ impl Services {
         element: game_core::hud::Element,
         visible: bool,
     ) -> ApiResult<Handle> {
-        if matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available() {
+        if (matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available())
+            || (element == HudElement::LockOn && !game_core::hud::lock_on::available())
+        {
             return Err(ApiError::not_available("ui.setHudVisibility"));
         }
+        let key = self.live_key();
         let mut c = self.camera.borrow_mut();
         c.element_seq += 1;
         let seq = c.element_seq;
         let h = c
             .elements
-            .insert(id, HeldElement { key: LiveKey::default(), element, visible, seq })
+            .insert(id, HeldElement { key, element, visible, seq })
             .ok_or_else(|| ApiError::limit("too many HUD element overrides"))?;
-        c.publish_dpad(element);
+        c.publish_element(element);
         drop(c);
         let owner = id.clone();
-        let key = self.live_add(main, id, format!("HUD element {element:?}"), move |s, _| {
+        self.live_hold(main, id, key, format!("HUD element {element:?}"), move |s, _| {
             let mut c = s.camera.borrow_mut();
             if c.elements.remove(&owner, h).is_some() {
-                c.publish_dpad(element);
+                c.publish_element(element);
             }
         });
-        if let Some(entry) = self.camera.borrow_mut().elements.get_mut(id, h) {
-            entry.key = key;
-        }
         Ok(h)
     }
 
@@ -753,7 +757,7 @@ impl Services {
     pub fn hud_element_release(&self, id: &ModId, h: Handle) {
         let mut c = self.camera.borrow_mut();
         if let Some(entry) = c.elements.remove(id, h) {
-            c.publish_dpad(entry.element);
+            c.publish_element(entry.element);
             drop(c);
             self.live_end(entry.key);
         }
@@ -761,9 +765,10 @@ impl Services {
 
     /// The game's HUD hidden for a mod (`hideGameHud`): the hide's handle, to give back with [`Services::hud_show`].
     pub fn hud_hide(&self, main: &MainThread, id: &ModId) -> ApiResult<Handle> {
+        let key = self.live_key();
         let mut c = self.camera.borrow_mut();
         let first = c.hides.len() == 0;
-        let Some(h) = c.hides.insert(id, LiveKey::default()) else {
+        let Some(h) = c.hides.insert(id, key) else {
             return Err(ApiError::limit(format!(
                 "{HOLDS_MAX} hides are held at once, all mods together: release one first"
             )));
@@ -774,20 +779,15 @@ impl Services {
         }
         drop(c);
         let owner = id.clone();
-        let key = self.live_add(main, id, "the game's HUD hidden".into(), move |s, main| {
+        self.live_hold(main, id, key, "the game's HUD hidden".into(), move |s, main| {
             s.hud_give(main, &owner, h);
         });
-        if let Some(k) = self.camera.borrow_mut().hides.get_mut(id, h) {
-            *k = key;
-        }
         Ok(h)
     }
 
     /// A hide given back.
     pub fn hud_show(&self, main: &MainThread, id: &ModId, h: Handle) {
-        if let Some(key) = self.hud_give(main, id, h) {
-            self.live_end(key);
-        }
+        self.live_end(self.hud_give(main, id, h));
     }
 
     fn hud_give(&self, main: &MainThread, id: &ModId, h: Handle) -> Option<LiveKey> {
@@ -822,10 +822,11 @@ impl Services {
             }
             _ => ApiError::argument(format!("longshot/ui showActionPrompt(): {e}")),
         })?;
+        let key = self.live_key();
         let mut c = self.camera.borrow_mut();
         c.prompt_seq += 1;
         let seq = c.prompt_seq;
-        let held = HeldPrompt { key: LiveKey::default(), button: button.to_owned(), command: command.to_owned(), seq };
+        let held = HeldPrompt { key, button: button.to_owned(), command: command.to_owned(), seq };
         let Some(h) = c.prompts.insert(id, held) else {
             drop(c);
             self.action_prompt_shown();
@@ -835,20 +836,15 @@ impl Services {
         };
         drop(c);
         let owner = id.clone();
-        let key = self.live_add(main, id, format!("the action prompt {command} on {button}"), move |s, _main| {
+        self.live_hold(main, id, key, format!("the action prompt {command} on {button}"), move |s, _main| {
             s.action_prompt_give(&owner, h);
         });
-        if let Some(p) = self.camera.borrow_mut().prompts.get_mut(id, h) {
-            p.key = key;
-        }
         Ok(h)
     }
 
     /// A prompt given back: the ring shows the newest one still held, else the game's.
     pub fn action_prompt_clear(&self, id: &ModId, h: Handle) {
-        if let Some(key) = self.action_prompt_give(id, h) {
-            self.live_end(key);
-        }
+        self.live_end(self.action_prompt_give(id, h));
     }
 
     fn action_prompt_give(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
@@ -903,15 +899,15 @@ impl Services {
 
     /// A rig's options this game build does not have refused (`NotAvailableError`), each by its feature.
     fn rig_features(&self, rig: &CameraRig) -> ApiResult<()> {
-        for (given, name) in [
-            (rig.near.is_some(), "camera.override.near"),
-            (rig.drive_player_facing.is_some(), "camera.override.drivePlayerFacing"),
-            (rig.collide.is_some(), "camera.override.collide"),
-            (rig.roll.is_some(), "camera.override.roll"),
-            (rig.lens.is_some(), "camera.override.lens"),
+        for (given, f) in [
+            (rig.near.is_some(), Feature::CameraOverrideNear),
+            (rig.drive_player_facing.is_some(), Feature::CameraOverrideDrivePlayerFacing),
+            (rig.collide.is_some(), Feature::CameraOverrideCollide),
+            (rig.roll.is_some(), Feature::CameraOverrideRoll),
+            (rig.lens.is_some(), Feature::CameraOverrideLens),
         ] {
-            if given && !Feature::by_name(name).is_some_and(|f| self.feature(f)) {
-                return Err(ApiError::not_available(name));
+            if given && !self.feature(f) {
+                return Err(ApiError::not_available(f.name()));
             }
         }
         Ok(())
@@ -956,9 +952,7 @@ impl CameraApi for Services {
         let id = cx.mod_id.clone();
         #[allow(clippy::float_cmp, reason = "1 exactly is the game's angle: no factor")]
         if scale == 1.0 {
-            if let Some(key) = self.fov_scale_give(&id) {
-                self.live_end(key);
-            }
+            self.live_end(self.fov_scale_give(&id));
             return Ok(());
         }
         {
@@ -1019,12 +1013,11 @@ impl CameraApi for Services {
         };
         let r = rig_of(rig, (v.eye, v.target), host_sys::time::now_ns())?;
         self.claims.borrow_mut().take(main, id.as_str(), "camera")?;
+        let key = self.live_key();
         let h = {
             let mut c = self.camera.borrow_mut();
-            let h = c.over.insert(
-                &id,
-                Override { eye: v.eye, target: v.target, fov: rig.fov.unwrap_or(0.0), rig: r, key: LiveKey::default() },
-            );
+            let h =
+                c.over.insert(&id, Override { eye: v.eye, target: v.target, fov: rig.fov.unwrap_or(0.0), rig: r, key });
             c.publish();
             h
         };
@@ -1034,12 +1027,9 @@ impl CameraApi for Services {
             return Err(ApiError::new(ErrorClass::Claim, "the claim \"camera\" is another mod's"));
         };
         let owner = id.clone();
-        let key = self.live_add(main, &id, "a camera override".into(), move |s, main| {
+        self.live_hold(main, &id, key, "a camera override".into(), move |s, main| {
             s.override_release(main, &owner, h);
         });
-        if let Some(o) = self.camera.borrow_mut().over.get_mut(&id, h) {
-            o.key = key;
-        }
         Ok(h)
     }
 }
@@ -1176,9 +1166,7 @@ impl CameraOverrideApi for Services {
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
         let main = cx.main()?;
-        if let Some(key) = self.override_release(main, cx.mod_id, this) {
-            self.live_end(key);
-        }
+        self.live_end(self.override_release(main, cx.mod_id, this));
         Ok(())
     }
 }
@@ -1186,9 +1174,7 @@ impl CameraOverrideApi for Services {
 impl GamePauseApi for Services {
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
         let main = cx.main()?;
-        if let Some(key) = self.pause_give(main, cx.mod_id, this) {
-            self.live_end(key);
-        }
+        self.live_end(self.pause_give(main, cx.mod_id, this));
         Ok(())
     }
 }
@@ -1198,12 +1184,20 @@ mod tests {
     use super::*;
 
     use crate::bindings::CameraOffset;
-    use crate::call::{CallHost, HeapCharge, HeapCounter, Promise, Settlements};
+    use crate::call::TestHost;
     use crate::disk::MemDisk;
     use crate::manifest::{Reader, parse};
     use crate::perms::Grants;
-    use crate::value::{CallbackId, Value};
     use std::sync::Arc;
+
+    #[test]
+    fn a_hud_element_override_ends_given_back_or_with_its_mod() {
+        Services::for_tests(Arc::new(MemDisk::new())).live_handle_ends(
+            |s, cx| s.hud_element(cx.main().unwrap(), cx.mod_id, HudElement::Minimap, false).unwrap(),
+            |s, cx, h| s.hud_element_release(cx.mod_id, h),
+            |s, id| s.camera.borrow().elements.count_of(id),
+        );
+    }
 
     #[test]
     fn dpad_centres_follow_the_picture_inside_the_target() {
@@ -1244,21 +1238,41 @@ mod tests {
         assert_eq!(s.camera.borrow().elements.len(), 0);
     }
 
-    struct Host(Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> Promise {
-            self.0.promise(1)
+    /// The lock-on cursor: the newest request of every mod's hides it or gives it to the game (the rule's value and
+    /// the 2D screen's flag, `game_core::hud::lock_on`), a mod's stop gives its request back, and a build without the
+    /// cursor's sites refuses the element.
+    #[test]
+    fn the_lock_on_cursor_follows_the_newest_request() {
+        use game_core::hud::lock_on;
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        let a = ModId::new("test/first");
+        let b = ModId::new("test/second");
+        for id in [&a, &b] {
+            let json = format!(r#"{{"id":"{id}","name":"X","version":"1.0.0","permissions":["ui.hud"]}}"#);
+            let m = Arc::new(parse(json.as_bytes(), Reader::Player).unwrap());
+            s.mod_starting(&main, id, &m, &Grants::from_names(["ui.hud"]), true);
         }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
+        host_sys::fake::set_build("t", "0000000000000000000000000000000000000000");
+        let refused = s.hud_element(&main, &a, HudElement::LockOn, false).map_err(|e| e.class);
+        assert_eq!(refused, Err(ErrorClass::NotAvailable), "no site placed: refused");
+        assert!(!lock_on::hidden());
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        assert!(lock_on::available(), "the build places hud.lockOnHidden");
+        let hide = s.hud_element(&main, &a, HudElement::LockOn, false).unwrap();
+        assert!(lock_on::hidden(), "hidden");
+        let show = s.hud_element(&main, &b, HudElement::LockOn, true).unwrap();
+        assert!(!lock_on::hidden(), "a newer request to show it wins");
+        s.hud_element_release(&b, show);
+        assert!(lock_on::hidden(), "the older hide again");
+        let minimap = s.hud_element(&main, &b, HudElement::Minimap, true).unwrap();
+        assert!(lock_on::hidden(), "another element's request leaves it");
+        s.hud_element_release(&b, minimap);
+        s.mod_stopped(&main, &a);
+        assert!(!lock_on::hidden(), "the mod stopped: given back");
+        s.hud_element_release(&a, hide);
+        assert!(!lock_on::hidden());
+        host_sys::fake::set_build("", "");
     }
 
     #[test]
@@ -1272,8 +1286,8 @@ mod tests {
             let m = Arc::new(parse(json.as_bytes(), Reader::Player).unwrap());
             s.mod_starting(&main, id, &m, &Grants::from_names(["camera.write"]), true);
         }
-        let mut h = Host(Arc::default());
-        let scale = |s: &Services, id: &ModId, h: &mut Host, k: f64| {
+        let mut h = TestHost::default();
+        let scale = |s: &Services, id: &ModId, h: &mut TestHost, k: f64| {
             let mut cx = CallCx::on_main(&main, id, h);
             CameraApi::set_fov_scale(s, &mut cx, k)
         };

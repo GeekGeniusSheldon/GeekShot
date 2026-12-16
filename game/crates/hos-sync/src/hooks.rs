@@ -14,20 +14,7 @@ pub(crate) enum Chain {
 }
 
 #[cfg(not(test))]
-unsafe extern "C" {
-    /// The calling thread's spin before a wait sleeps, in nanoseconds (host/hos_thread.c).
-    fn hos_spin_ns() -> i64;
-    /// A lock of the guest mutex `key` has waited 10 s: the log line naming the waiter and the holder `owner`
-    /// (host/nn_os_sync_native_hle.h). `owner` is any number: the host names it only when it is one of its live
-    /// threads' (hos_thread_name_live), and reads nothing through it until then.
-    fn hos_sync_native_stuck(key: u64, owner: u64, waiters: u32);
-    /// The mutex's number `id` stored in its guest word `word` and the word's page marked written
-    /// (host/nn_os_sync_native_hle.h). `word` is the pointer the host gave the lookup for this call.
-    fn hos_sync_native_store_word(word: *mut u32, id: u32);
-    /// An object was made here at the guest address `key`: host/nn_os_sync.c's own object there, a queue, a timer, a
-    /// multi-wait or a holder the game left without a Finalize, is ended (it takes that file's table lock).
-    fn hos_sync_native_drop_c(key: u64);
-}
+use host_sys::ffi::{hos_spin_ns, hos_sync_native_drop_c, hos_sync_native_store_word, hos_sync_native_stuck};
 
 /// The calling guest thread gives its virtual core up for a sleep: `true` when it held one.
 pub(crate) fn vcore_away() -> bool {
@@ -72,8 +59,8 @@ pub(crate) fn spin_ns() -> i64 {
 /// may have ended since with the mutex still its own. The host looks it up among its live threads before it names it.
 pub(crate) fn stuck(key: u64, owner: u64, waiters: u32) {
     #[cfg(not(test))]
-    // SAFETY: value arguments; the host takes `owner` as a number to look up, not as an address to read (the
-    // declaration above).
+    // SAFETY: value arguments; the host takes `owner` as a number to look up, not as an address to read (its
+    // declaration's doc).
     unsafe {
         hos_sync_native_stuck(key, owner, waiters);
     }

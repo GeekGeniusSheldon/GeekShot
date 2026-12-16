@@ -33,6 +33,7 @@ use game_sites::{MainThread, SiteCx, SiteId};
 use guest::GuestCtx;
 
 use crate::layout::texts as layout;
+use crate::lock;
 use crate::mem;
 
 /// Bytes of a text recorded or swapped in, its NUL included.
@@ -160,7 +161,7 @@ impl Texts {
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, VecDeque<TextSeen>> {
-        self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.seen)
     }
 
     /// `text.opened`'s work: the text the lookup found recorded.

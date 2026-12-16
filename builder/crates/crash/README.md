@@ -10,7 +10,7 @@ What happens after the game ends: whether it crashed, the crash window's decisio
 
 ## Used by / uses
 
-Used by `longshot-builder` and `ui`. Uses `build-core`.
+Used by `longshot-builder` and `ui`. Uses `build-base` and `build-core`.
 
 ## Tests
 

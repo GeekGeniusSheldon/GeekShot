@@ -86,6 +86,20 @@ whether this build reads them), and both are **Preview**: read from the game's c
 `behaviour`'s names come from the game you play, not from Longshot, so compare them with what you see in a run
 (`log.info(a.behaviour)` while the actor walks, attacks, flees) rather than with a list: there is none to give.
 
+### Link's own actor
+
+`player.actor()` (`longshot/player`, `actors.read`) is Link himself as the list has him: his snapshot, as `info()`
+gives it (`onGround`, `behaviour`, `rotation` and the rest, beside `player.state()`'s fields), or null while he is not
+in play (or in his first frame after a load, before the list has him). It is read at each call, so a mod keeps no
+handle of his (a load ends it) and lists no actors to find him. Feature `player.actor`.
+
+```js
+import player from "longshot/player";
+
+const me = player.actor();
+if (me?.onGround === false) log.info(`in the air, ${me.behaviour}`);
+```
+
 ### What Link is Z-targeting
 
 `player.target()` (`longshot/player`, `actors.read`) is what Link is locked on to now: that actor's snapshot, as
@@ -118,6 +132,59 @@ its life read 0).
 ```js
 const a = player.attention();
 if (a) log.info(`Navi points at ${a.target.file} (kind ${a.kind})`);
+```
+
+`player.blockLockOn()` (`state.write`) keeps Link from locking on while the handle it returns stands: the target button
+locks on to nothing, a lock-on that stood ends from the next frame, and Navi attends to nothing (`player.attention()`
+reads null). The button still gives his Z-target stance, so a mod that wants the stance without the lock-on (a free-aim
+mode, a scripted fight's own targeting) holds one. It is the game's own way, what its behaviour-tree action
+OneShotSetTimerInvalidAttentionLockOn does: in each of Link's own updates from the next frame, his lock-on candidates
+emptied through the game's function and his lock-on held invalid. Every mod's blocks stand together; lock-on is the
+game's again from the frame after the last is released (`release()`, a `using` block's end, the mod's stop), and a time
+the game blocked it for itself meanwhile runs on to its end. The game locks on at a press of the button, so a button
+held through the release locks on at its next press. A mod holds at most 16 at once, all mods together 256 (LimitError
+past either). Feature `player.blockLockOn`; **Preview**: seen in a run beside Saria (the button held 90 frames, no
+lock-on; a lock-on that stood ended the frame after the block; a press the frame after the release locked on in 5
+frames, as with no block), and among Deku Babas: a block taken before a map change still kept Link from locking on to
+them after it, and one taken while he was locked on to one ended the lock-on in the next frame.
+
+```js
+import player from "longshot/player";
+const free = player.blockLockOn();   // ZL: the stance, no lock-on
+// ...
+free.release();                       // the game's lock-on again
+```
+
+`player.preferTarget(actor)` (`state.write`) says which actor Link locks on to when the game gives him a choice. The
+game picks his target again in every frame the target button is held: it takes that actor if it is among its own
+candidates in that frame (what it would lock on to: near enough, in front of him), and its own first otherwise. So a
+lock-on that stands moves to an actor preferred since (target swapping), in the frame after it is named, while the game
+still counts it a candidate. Once he is locked on, the game's candidates narrow to what is in front of him: an actor off
+to his side is soon none, so a swap to it may not happen, or may go back to the one in front within a few frames while
+it is still preferred. A fresh press of the button looks at all of them again. It never locks him on to anything the
+game would not, and never starts a lock-on: the target button still does. Who to prefer is the mod's own logic, from
+`actors.list()`, `player.state()` and `player.target()`. The preference stands until the mod names another actor, calls
+`player.clearPreferredTarget()`, or stops; an actor gone from the list is preferred no more, and so is one whose memory
+another actor takes (told by the game's own number for it, read when the mod names it). An actor gone from the list when
+named, or whose number cannot be read then, is not taken: `preferTarget` answers false and changes nothing. Every mod's
+together: the first in the mods' load order that is a candidate wins, and a mod's `clearPreferredTarget()` clears only
+its own (the next mod's in load order that is a candidate wins then, else the game's own first). At most 64 mods prefer
+a target at once (LimitError past that). It is made where the game picks, on the game's own thread, from what the mods
+named by the frame's end. Features `player.preferTarget` and `player.clearPreferredTarget`.
+
+```js
+import player from "longshot/player";
+import actors from "longshot/actors";
+import { update } from "longshot/game";
+update.on(() => {
+  const me = player.state()?.position;
+  if (!me) return;
+  // the nearest enemy, from the list (actors with a life of their own are the enemies here)
+  const near = actors.list({ near: { position: me, within: 15 }, nearest: true });
+  const nearest = near.find((a) => a.life !== null && a.type !== "Player");
+  if (nearest) player.preferTarget(nearest.actor);
+  else player.clearPreferredTarget();
+});
 ```
 
 **Not yet: alertness** (whether an actor has noticed Link, or is fighting): the game keeps no single field for it that
@@ -667,6 +734,41 @@ clearAnimRate(link.actor);
   hook, a play, a cancel, a change, a stop, a held speed) and what it did not (the variables' effect, the speeds'
   proportion, the full name list).
 
+## Sounds
+
+An actor plays its own sounds: its voice, its steps, its cries. Each is a **sound event** of the actor's, named by a
+**key** the game's data gives it for that kind of actor (a Hylian soldier's voice: `Greeting`, `Happy`, `Notice`...).
+`sounds(actor)` (the permission `actors.read`) lists the keys the actor has, read from its own table when called;
+`playSound(actor, key)` (the permission **`actors.sound`**, low) plays one: the game's own sound, played by the game's
+own call, heard from the actor as its own sounds are.
+
+```ts
+import { list, playSound, sounds } from "longshot/actors";
+
+const [soldier] = list({ type: "NpcCommon", limit: 1 });  // (a townsperson: the Market's soldiers are)
+if (soldier && sounds(soldier.actor)?.includes("Greeting"))
+  playSound(soldier.actor, "Greeting");               // from them, at their next update
+```
+
+- **`sounds(actor)`**: the keys, in the order the actor's table has them. Empty for an actor whose table has none; null
+  for an actor gone, or one with no sound events to read (many objects have none). The keys are the game's own names:
+  these docs give a few, print an actor's for the rest.
+- **`playSound(actor, key)`** plays the event at the actor's next update, on the actor's own thread, as the game's own
+  actors play theirs. A key the actor has not is an ArgumentError. Only the actor's own events, by key: a mod cannot
+  play its own sound through it (that is [`longshot/audio`](audio.md)), nor one actor's sound from another. Each play is
+  a write of its own ([Writes](#writes): the frame's limit applies), and a mod asks at most **8 a second**: a call past
+  that plays nothing and returns `false`, as one outside play, for Link or for an actor gone does.
+- **What `true` says**: the play is queued for the actor's next update, not that it was heard. It is dropped there if
+  the actor is gone or its sound table has changed since (the event's slot is checked to hold the same key), and each
+  `true` counts toward the 8 when the call is made, whether the play is made or not.
+- **How it sounds is the game's**: its volume, its distance and whether it plays at all. An event may play only in
+  some of the actor's states, or be one of a set the game picks from.
+- **What has sounds**: most of the game's actors. A run in the Market as a child listed a soldier with 171 keys (`Greeting`,
+  `Happy`, `Notice`, `LaughL`...), breakable boxes (`Hit_Additional`...), trees, grass and chests, and Link with
+  1,550. Link's are read only: `playSound` on him is `false` (his voice and steps are the game's to play, and no game
+  run has played one of his yet).
+- **Navi** is not an actor of the list: `longshot/navi`'s `say` plays her lines, with the permission `navi`.
+
 ## Answers
 
 An actor's behaviour (its behaviour trees) asks the game questions: is it dead, is it thrown. `answer(query, filter, fn)`
@@ -738,21 +840,30 @@ attach("Enemy_Octorok", glow);
 ## Testing
 
 The fake game's actors are the ones a test places: `game.setActor(key, { type, file, life, maxLife, position, movable,
-body, rotation, scale, velocity, onGround, visible, lift, thrownVelocity, lifter, target, behaviour })` (the key is the test's own name for it; an
-actor with `file` and no `type` has its file's name as its type, as the game's without a life component; `movable:
-false` is an actor without a character controller, and with `body: true` a physics object with a rigid body: the
-writes answer false for one with neither; `visible: null` is one without a model; a change of `lift` fires `lifted`,
-`thrown` or `dropped` at the next poll, `thrown` carrying `thrownVelocity`, each carrying as `lifter` the actor whose key
-`lifter` is; `target` is the key of the actor `info().target` names, and `behaviour` a word of the test's own that
-`info().behaviour` reads), `game.removeActor(key)`, and `game.damage({ target: key, hit })` to hit one. `game.setTarget(key)` locks Link on to the actor of that key
+body, rotation, scale, velocity, onGround, visible, lift, thrownVelocity, lifter, target, behaviour, serial })` (the key
+is the test's own name for it; an actor with `file` and no `type` has its file's name as its type, as the game's without
+a life component; `movable: false` is an actor without a character controller, and with `body: true` a physics object
+with a rigid body: the writes answer false for one with neither; `visible: null` is one without a model; a change of
+`lift` fires `lifted`, `thrown` or `dropped` at the next poll, `thrown` carrying `thrownVelocity`, each carrying as
+`lifter` the actor whose key `lifter` is; `target` is the key of the actor `info().target` names, and `behaviour` a word
+of the test's own that `info().behaviour` reads; `serial` is the game's own number for it (0 to 4294967295): another
+puts another actor in its memory, as when the game makes one where one was deleted (the same entry in the list), and 0
+makes one whose number cannot be read), `game.removeActor(key)`, and `game.damage({ target: key, hit })` to hit one.
+`game.setTarget(key)` locks Link on to the actor of that key
 (`player.target()`), `game.setTarget(null)` lets go; in the real game, hold the target button on it instead
 (`game.hold("zl", frames)`, with Link in play, not in a cutscene). `game.setAttention(key, kind?)` makes Navi attend to
 that actor (`player.attention()`, kind 1 unless given), `game.setAttention(null)` to nothing; in the real game, Link
-walks near it. As in the game, a placed
-actor is spawned at the next frame's serial point, after `update`, so a HUD reading `list()` at `update` shows it a
-frame later. A write a mod makes is applied after the frame's update listeners, as the game makes it at the actor's next
-update: the next frame's `list()` shows it, and `game.actorWrites` lists those made (`{ key, life?, position?, rotation?,
-velocity?, visible? }`).
+walks near it. While a mod's `player.blockLockOn()` stands, from the frame after it is taken (Link's next update),
+`game.lockOnBlocked` is true and, as in the game, a `setTarget` or `setAttention` ends at the next frame.
+`game.lockOn(keys)` is one frame of the game's lock-on pick with the button held, its candidates those actors in its own
+order: it takes the first, or the mods' preferred target (`player.preferTarget`) when that is one of them, nothing while
+a block stands, and answers the key it locked on to (or null). While Link is absent or the game is paused it picks
+nothing and leaves the lock-on as it is (null), as the game's attention system does not run then. As in the game, a
+placed actor is spawned at the next frame's serial point, after `update`, so a HUD reading `list()` at `update` shows it
+a frame later. A write a mod makes is applied after the frame's update listeners, as the game makes it at the actor's
+next update: the next frame's `list()` shows it, and `game.actorWrites` lists those made (`{ key, life?, position?,
+rotation?, velocity?, visible?, sound? }`). `game.setSounds(key, keys)` gives a placed actor sound events with those
+keys, in that order: `sounds` reads them, and each `playSound` the game makes is a write with its `sound`.
 
 A spawn is made at the next frame's poll (in play: `enterMap` first) and its Promise settles with the list's key then;
 `game.spawned` holds `{ live, ended }`: each live spawn's `testKey` (the actor's key for `setActor` and `removeActor`: the

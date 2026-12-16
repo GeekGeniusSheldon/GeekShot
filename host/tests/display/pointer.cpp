@@ -58,7 +58,7 @@ static void fx_release_sh(SRWLOCK* l) { (ReleaseSRWLockShared)(l); fx_locks--; f
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
 static int toggle_clears;
 static void hos_input_clear_toggles(void) { ++toggle_clears; }
-[[maybe_unused]] static void hos_fast_forward_key_down(void) {}   // (nn_hid.c: Fast-forward toggle's presses and focus losses)
+[[maybe_unused]] static void hos_fast_forward_key_down(int) {}   // (nn_hid.c: Fast-forward toggle's presses and focus losses)
 [[maybe_unused]] static void hos_fast_forward_focus_lost(void) {}
 #include <atomic>
 #include <cmath>

@@ -305,3 +305,30 @@ fn the_note_controls_start_unset_and_share_inputs() {
     t.set(Set::Pad, B, 0, EAST);
     assert_eq!(t.pad(NOTE_L, 0), EAST, "and nothing is taken from it");
 }
+
+#[test]
+fn the_faces_are_where_the_games_a_b_x_y_are() {
+    let mut t = Table::default();
+    assert_eq!(t.faces(), chord::NINTENDO_FACES);
+    t.apply_preset(1);
+    assert_eq!(t.faces(), [1 << SOUTH, 1 << EAST, 1 << 2, 1 << NORTH], "Xbox / PC");
+    let slots = |control: usize, slot: usize| match (control, slot) {
+        (A, 1) => NORTH,
+        (Y, 0) => 2,
+        (Y, 1) => 18,
+        _ => -1,
+    };
+    assert_eq!(faces_of(slots), [1 << NORTH, 0, 0, 1 << 2 | 1 << 18], "a face's both inputs, either slot");
+}
+
+#[test]
+fn the_hud_shortcut_s_button_presses_no_control_as_in_play() {
+    let mut t = Table::default();
+    let a = t.binding(Set::Pad, A, 0);
+    let raw = 1u32 << a;
+    assert_eq!(t.controls_pressed(raw), 1, "A's input: the game's A");
+    // (the Toggle HUD shortcut on that input: it owns it, the game reads no A from it)
+    t.set(Set::Pad, HUD, 0, a);
+    assert_eq!(t.binding(Set::Pad, A, 0), a, "A keeps it in the table");
+    assert_eq!(t.controls_pressed(raw), 0);
+}

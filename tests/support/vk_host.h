@@ -38,7 +38,3 @@ inline bool in_order(const std::vector<std::string>& names, const std::vector<st
     return false;
 }
 
-inline int api_version(const std::string& api) {
-    std::smatch m;
-    return std::regex_search(api, m, std::regex(R"(#define MKWVK_API_VERSION (\d+))")) ? std::stoi(m[1]) : -1;
-}

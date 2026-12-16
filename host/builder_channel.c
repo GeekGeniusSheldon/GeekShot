@@ -13,13 +13,20 @@
 #endif
 
 /* The end made non-inheritable: 1, 0 when it is no open descriptor or handle (Linux: no SOCK_SEQPACKET socket) */
+/* (macOS has no SOCK_SEQPACKET for AF_UNIX: the builder's game channel is a stream pair there, read with the stream
+   framing, build_core::channel channel_socketpair) */
+#if defined(__APPLE__)
+#define BC_SOCK_TYPE SOCK_STREAM
+#else
+#define BC_SOCK_TYPE SOCK_SEQPACKET
+#endif
 static int bc_private(long long fd) {
 #ifdef _WIN32
     return SetHandleInformation((HANDLE)(intptr_t)fd, HANDLE_FLAG_INHERIT, 0) != 0;
 #else
     int flags = fcntl((int)fd, F_GETFD), type = 0;
     socklen_t tn = sizeof type;
-    if (flags < 0 || getsockopt((int)fd, SOL_SOCKET, SO_TYPE, &type, &tn) != 0 || type != SOCK_SEQPACKET) return 0;
+    if (flags < 0 || getsockopt((int)fd, SOL_SOCKET, SO_TYPE, &type, &tn) != 0 || type != BC_SOCK_TYPE) return 0;
     return fcntl((int)fd, F_SETFD, flags | FD_CLOEXEC) == 0;
 #endif
 }

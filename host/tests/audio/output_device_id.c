@@ -6,8 +6,6 @@
 #include <stddef.h>
 #include "host/audio_output_devices.h"
 #include "gpu/vk/vk_api.h"
-_Static_assert(MKWVK_API_VERSION >= 26, "performance info needs a new ABI version");
-_Static_assert(MKWVK_API_VERSION >= 30, "opt-in pose sampling extends the performance ABI");
 _Static_assert(offsetof(MkwVkHost, options_path) == offsetof(MkwVkHost, take_text) + sizeof(((MkwVkHost *)0)->take_text),
                "keep the version-23 settings path after text input");
 _Static_assert(offsetof(MkwVkHost, perf_info) == offsetof(MkwVkHost, options_path) + sizeof(((MkwVkHost *)0)->options_path),

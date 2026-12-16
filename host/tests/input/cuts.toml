@@ -48,6 +48,7 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {between = ["static int pause_space_reserved;", "\n"]},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
+         {block = "static uint64_t flight_climb("}, {block = "static int flight_takes_input("},
          {block = "static void read_input("}]
 
 [[input_hid_read.mutant]]
@@ -252,15 +253,47 @@ block = "static int keyboard_counts("
 source = "host/display.c"
 between = ["        const int first = !(lp & (1 << 30));\n        const int counts", "if (first && !counts && !way_out)"]
 
+[kmo_alt]
+source = "host/display.c"
+between = ["        if (wp == VK_MENU) {   /* (Alt alone", "        if (wp == VK_F10 && !(lp & (1 << 29)))"]
+
+[[kmo_alt.mutant]]
+name = "Alt alone no press for Fast-forward on Windows"
+replace = [["hos_fast_forward_key_down(VK_MENU);", ";"]]
+
+[[kmo_alt.mutant]]
+name = "Alt's repeat a press on Windows"
+replace = [["if (!(lp & (1 << 30)) && hos_keyboard_counts(VK_MENU))", "if (hos_keyboard_counts(VK_MENU))"]]
+
+[[kpq_key_down.mutant]]
+name = "Alt alone no press for Fast-forward on Linux"
+replace = [["(!(mod & 0x300) || alt_key)", "!(mod & 0x300)"]]
+
 [[kmo_record.mutant]]
 name = "a refused press recorded for the drain to judge"
 replace = [["if (first && (counts || way_out)) hos_vk_note_key_press", "if (first) hos_vk_note_key_press"]]
+
+[[kmo_record.mutant]]
+name = "Insert the way out whatever the Open menu key"
+replace = [["(int)wp == HOS_SETTING(menu_shortcut, VK_INSERT)", "wp == VK_INSERT"]]
 
 # (batch 29-30, flight_shortcut: the buttons and the flight's double-tap)
 [input_flight]
 source = "host/nn_hid.c"
 parts = [{between = ["enum { B_A = 0", "};"]}, {between = ["static int flight_mode(void)", "/* Menu, capture, focus and rebinding"]}]
 replace = [["static int flight_mode(void)", "};\nstatic int flight_mode(void)"]]
+
+[[input_flight.mutant]]
+name = "the flight's Jump always X, whatever the game's Swap Jump Controls"
+replace = [["    const uint64_t jump = game_jump_button();", "    const uint64_t jump = 1ULL << B_X;"]]
+
+[[input_flight.mutant]]
+name = "the flight's climb always X, whatever the game's Swap Jump Controls"
+replace = [["    return game_jump_button() | (1ULL << B_R);", "    return (1ULL << B_X) | (1ULL << B_R);"]]
+
+[[input_flight.mutant]]
+name = "the flight takes B, L, R and the stick from the game's pause menu"
+replace = [["    return flying && !menu_open && !game_note_wait() && !game_menu_screen_up();", "    return flying && !menu_open && !game_note_wait();"]]
 
 # (batch 31-32: input recordings, issue 1113: the glue with its platform stubbed)
 [input_movie_glue]
@@ -305,6 +338,26 @@ parts = [{block = "int hos_sdl_pad_has_effect(void) {"}, {block = "int hos_sdl_p
 [input_gyro_rearm]
 source = "host/pad_sdl.c"
 between = ["    /* (a gyroscope reading the very same values for over a second has stopped", "            same_since = 0;\n        }\n    }\n"]
+
+[[input_gyro_rearm.mutant]]
+name = "a fresh pad's all-zero startup readings re-arm"
+replace = [["all_zero && !pads[pick].motion_live && now - pads[pick].motion_on_ns < MOTION_STARTUP_GRACE_NS", "0"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the frozen-sensor timer carries across a pad change"
+replace = [["pick != same_pick || pads[pick].motion_on_ns != same_on_ns", "pads[pick].motion_on_ns != same_on_ns"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the frozen-sensor timer carries across an enable session"
+replace = [["pick != same_pick || pads[pick].motion_on_ns != same_on_ns", "pick != same_pick"]]
+
+[[input_gyro_rearm.mutant]]
+name = "a fresh pad's first nonzero reading leaves it waiting for a real report"
+replace = [["if (read && !all_zero) pads[pick].motion_live = 1;", "if (0) pads[pick].motion_live = 1;"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the re-arm cooldown starts at the poll's entry time, before the sensor calls finish"
+replace = [["hos_now_ns() + 3000000000LL", "now + 3000000000LL"]]
 
 # (hid_bias: the learned biases kept by device)
 [input_hid_bias]
@@ -478,6 +531,14 @@ parts = [{block = "static int key("},
          {block = "static uint64_t pads_touch_buttons("},
          {block = "static int pads_in_background("}]
 
+[input_pad_player]
+source = "host/nn_hid.c"
+between = ["/* (longshot) What the mods' chords read", "uint32_t hos_pad_raw_player("]
+
+[[input_pad_player.mutant]]
+name = "a replay's word not the chords'"
+replace = [["(uint64_t)kind << 32", "(uint64_t)(kind == PAD_PLAYER_GIVEN ? PAD_PLAYER_NONE : kind) << 32"]]
+
 [walk_read_input]
 source = "host/nn_hid.c"
 block = "static void read_input("
@@ -509,8 +570,12 @@ source = "host/nn_hid.c"
 between = ["static uint64_t ff_events;", "/* Fast-forward trigger/key state (#2800)."]
 
 [[ff_latch.mutant]]
+name = "Shift by its side is not a Shift keybind's key"
+replace = [["!ff_key_is(vk, ff_key())", "vk != ff_key()"]]
+
+[[ff_latch.mutant]]
 name = "the toggle works with Enable cheats off"
-replace = [["HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? mode : 0", "HOS_SETTING(fast_forward_toggle, 0) ? mode : 0"]]
+replace = [["HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? trigger : 0", "HOS_SETTING(fast_forward_toggle, 0) ? trigger : 0"]]
 
 [[ff_latch.mutant]]
 name = "a focus lost between two presents leaves it on"
@@ -538,7 +603,7 @@ replace = [["if (changed) ff_toggle_for = trigger;", "if (changed) ff_toggle_for
 
 [[ff_latch.mutant]]
 name = "a pad's press while the menu holds input counts"
-replace = [["mode <= 3 && !menu) ff_press(", "mode <= 3) ff_press("]]
+replace = [["mode && !menu) ff_press(", "mode) ff_press("]]
 
 [[ff_latch.mutant]]
 name = "three presses within one frame leave it as it was"
@@ -554,7 +619,7 @@ replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its press
 
 [[ff_held.mutant]]
 name = "the hold works with Enable cheats off"
-replace = [["if (mode <= 0 || hos_input_held() || !ff_cheats_on()) return 0;", "if (mode <= 0 || hos_input_held()) return 0;"]]
+replace = [["if ((!vk && !chord) || hos_input_held() || !ff_cheats_on()) return 0;", "if ((!vk && !chord) || hos_input_held()) return 0;"]]
 
 # (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
 [motion_filter]

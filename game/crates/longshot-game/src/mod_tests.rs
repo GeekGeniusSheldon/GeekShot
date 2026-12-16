@@ -23,6 +23,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use api::ModId;
 use api::loader::TestRow;
+use build_base::game_args::{GameArgs, mod_tests_folder};
 use game_sites::MainThread;
 use host_sys::paths::{self, Dir};
 use script::ReportPoll;
@@ -177,19 +178,13 @@ pub unsafe extern "C" fn game_start_args(argc: c_int, argv: *const *mut c_char) 
 
 /// [`game_start_args`] over the arguments read.
 fn start(args: &[String]) -> c_int {
-    if args.iter().skip(1).any(|a| a == "--mod-dev") {
+    let a = GameArgs::read(args.get(1..).unwrap_or_default());
+    if a.mod_dev {
         crate::runtime::set_dev_mode(true);
     }
-    let asked = args
-        .iter()
-        .skip(1)
-        .zip(args.iter().skip(2))
-        .filter(|(a, _)| *a == "--mod-tests")
-        .map(|(_, v)| v.clone())
-        .next_back()
-        .or_else(|| paths::switch("HOS_MOD_TESTS"));
-    let Some(asked) = asked.filter(|a| !a.is_empty() && a != "0") else { return -1 };
-    let whole = made_whole(&asked);
+    let env = paths::switch("HOS_MOD_TESTS");
+    let Some(asked) = mod_tests_folder(a.mod_tests.as_deref(), env.as_deref()) else { return -1 };
+    let whole = made_whole(asked);
     let dir = Path::new(trimmed(&whole));
     let inside = (!api::manifest::file::has(dir)).then(|| mods_in(dir));
     let game_dir = paths::dir(Dir::Game).map_or_else(String::new, |g| g.to_string_lossy().into_owned());
@@ -409,6 +404,16 @@ mod tests {
         let out = "o".repeat(OUT_MAX + 1);
         assert_eq!(plan("/t", None, "/g", Some(&out)).unwrap_err().what, "HOS_MOD_TESTS_OUT");
         assert!(plan(&format!("/{}", "x".repeat(FOLDER_MAX - 1)), None, "/g", None).is_ok());
+    }
+
+    /// A value that reads as a switch is the value, as the builder's sandboxes read it: they grant no folder for it, so
+    /// the game must not start its test mode on one.
+    #[test]
+    fn a_folder_named_as_a_switch_starts_no_test_mode() {
+        host_sys::fake::reset();
+        let args = ["longshot", "--user", "--mod-tests", "/t/mods"].map(str::to_owned);
+        assert_eq!(start(&args), -1);
+        assert!(!on(), "the folder after --user's value is no folder to test");
     }
 
     #[test]

@@ -672,11 +672,13 @@ pub enum ReadJob {
         /// The map.
         map: String,
     },
-    /// A page of the maps file ([`content::read::map_param`]).
+    /// A page of the maps files ([`content::read::map_param_in`]).
     MapParam {
         /// The page (a map's name).
         page: String,
     },
+    /// Every page of the maps files, with each one's file, place and capture ([`super::served::map_pages`]).
+    MapPages,
 }
 
 /// The bytes of a part of an answer a reader sends in parts, about (a part ends after the member that passes them).
@@ -744,7 +746,8 @@ pub trait ContentReader: Send + Sync {
     }
 }
 
-/// What the content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read with, at the call:
+/// What the content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) read
+/// with, at the call:
 /// the loader's ordered view in the game (`crate::loader::view`, the game's files with the changes of the mods above
 /// the running one), a fake game's data in a mod's tests ([`ReaderStage`]). On the thread the stage runs on.
 pub trait StageReader {
@@ -768,7 +771,9 @@ impl StageReader for ReaderStage {
 pub trait InPlace: Send + Sync {
     /// Row `row`'s visit (a slot's first row: its whole chain) told now: the site's answer, `visit` holding the values
     /// to write back and the answer passed on. `None`: missed (inside the phase's run, inside another visit, or the
-    /// runtime in use further up this thread: a script's host call reached the game's code), not told, answering 0.
+    /// runtime in use further up this thread: a script's host call reached the game's code), not told: the caller
+    /// decides the site's answer (at a slot: its rules', else what leaves the game's code as it was; at one of the
+    /// game's sites: the rest of its chain's).
     fn visit(&self, row: usize, visit: &mut super::hooks::HookVisit) -> Option<game_sites::modsite::Answer>;
 }
 
@@ -966,10 +971,11 @@ impl super::Services {
     /// The host's parts, given once at start by `longshot-game`.
     pub fn set_hosts(&self, hosts: Hosts) {
         self.perms.borrow_mut().set_prompts_drawn(hosts.drawn.prompts);
-        *self.hosts.borrow_mut() = hosts;
+        *self.hosts.borrow_mut() = std::rc::Rc::new(hosts);
+        self.features_changed();
     }
 
-    pub(crate) fn hosts(&self) -> Hosts {
-        self.hosts.borrow().clone()
+    pub(crate) fn hosts(&self) -> std::rc::Rc<Hosts> {
+        std::rc::Rc::clone(&self.hosts.borrow())
     }
 }

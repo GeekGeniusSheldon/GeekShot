@@ -4,7 +4,7 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::mem::{align_of, size_of};
-use core::sync::atomic::Ordering::SeqCst;
+use core::sync::atomic::Ordering::{Relaxed, SeqCst};
 
 use crate::{GuestError, Pod, checked};
 
@@ -98,7 +98,8 @@ impl<T: Pod> GuestPtr<T> {
 
 /// Atomic accesses of a guest word, for values other threads read and write at the same time: the game's own atomics
 /// (a counter, a flag word another thread ORs into) and the SDK's sync words (a mutex's owner, an event's counter, a
-/// queue's count), which the host's sync objects keep their state in. Each is sequentially consistent, as the game's
+/// queue's count), which the host's sync objects keep their state in. Each but the `_relaxed` two is sequentially
+/// consistent, as the game's
 /// `ldaxr`/`stlxr` loops and the lifted code's atomics are at least; each checks the address as [`GuestPtr::read`] does
 /// (not in the null page, aligned, inside the window), and every write marks its pages, so a word on a page the GPU
 /// maps is captured with its value. A failed exchange writes nothing and marks nothing.
@@ -124,6 +125,20 @@ macro_rules! guest_atomics {
             /// The value now, read atomically.
             pub fn load_atomic(self) -> Result<$t, GuestError> {
                 Ok(self.atomic()?.load(SeqCst))
+            }
+
+            /// The value now, read whole and in no order with other memory: a word of the game's that its lifted
+            /// threads store as they run (a plain aligned store there, one instruction, beside which the hardware
+            /// keeps this load whole).
+            pub fn load_relaxed(self) -> Result<$t, GuestError> {
+                Ok(self.atomic()?.load(Relaxed))
+            }
+
+            /// Writes `value` whole and in no order with other memory, and marks its pages.
+            pub fn store_relaxed(self, value: $t) -> Result<(), GuestError> {
+                self.atomic()?.store(value, Relaxed);
+                self.written();
+                Ok(())
             }
 
             /// Writes `value` atomically, and marks its pages.
@@ -210,13 +225,6 @@ impl GuestPtr<u32> {
         self.atomic()?;
         host_sys::mem::wake32(self.addr, true);
         Ok(())
-    }
-}
-
-impl<T: 'static> GuestPtr<GuestPtr<T>> {
-    /// The pointer stored at the address, followed: `None` when it is null.
-    pub fn read_non_null(self) -> Result<Option<GuestPtr<T>>, GuestError> {
-        Ok(self.read()?.non_null())
     }
 }
 
@@ -351,9 +359,9 @@ mod tests {
         fake::write_u64(BASE, BASE + 0x40);
         fake::write_u32(BASE + 0x48, 7);
         let holder = GuestPtr::<GuestPtr<[u32; 4]>>::new(BASE);
-        let obj = holder.read_non_null().unwrap().unwrap();
+        let obj = holder.read().unwrap().non_null().unwrap();
         assert_eq!(obj.field::<u32>(8).read(), Ok(7));
-        assert_eq!(GuestPtr::<GuestPtr<u8>>::new(BASE + 0x80).read_non_null(), Ok(None));
+        assert_eq!(GuestPtr::<GuestPtr<u8>>::new(BASE + 0x80).read().map(GuestPtr::non_null), Ok(None));
         assert_eq!(GuestPtr::<u32>::new(BASE + 0x40).index(2).addr(), BASE + 0x48);
     }
 }

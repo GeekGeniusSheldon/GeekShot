@@ -77,7 +77,7 @@ fn a_module_whose_string_table_wraps_does_not_stop_the_build_with_a_panic() {
     let raw = module(0x40, &[(DT_SYMTAB, u64::MAX), (DT_STRTAB, u64::MAX), (DT_STRSZ, 0x10)], None);
     let nso = Nso::parse("main".into(), &raw).expect("the module parses: a string table it never reads");
     match Main::new(&nso) {
-        Err(build_core::Error::Format { what, detail }) => {
+        Err(build_base::Error::Format { what, detail }) => {
             assert_eq!(what, "main");
             assert_eq!(detail, "the strings table 0xffffffffffffffff for 0x10 bytes is outside the module");
         }

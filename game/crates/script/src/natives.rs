@@ -390,6 +390,7 @@ fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiR
     };
     let element = match name.as_str() {
         "minimap" => api::services::camera::HudElement::Minimap,
+        "lockOn" => api::services::camera::HudElement::LockOn,
         name => api::services::camera::DpadHudDirection::parse(name)
             .map(api::services::camera::HudElement::Dpad)
             .ok_or_else(|| ApiError::argument("unknown HUD element"))?,
@@ -656,6 +657,21 @@ fn define_settings(m: &ModState, native: &Val) -> JsResult<()> {
         cx.string(&json)
     })?;
     cx.define(&s, "spec", spec, JS_PROP_ENUMERABLE)?;
+    // (`<SettingRow id>`'s state now, beside its help: its option's line, why it is locked and the value it shows then,
+    // as JSON text; the kit reads it each frame through useFrame)
+    let w = m.weak();
+    let state = cx.new_function("state", 1, move |cx, _this, args| {
+        let Some(m) = w.upgrade() else { return cx.string("null") };
+        let id = match args.first().filter(|a| cx.is_string(a)) {
+            Some(a) => cx.to_text(a)?.ok(),
+            None => None,
+        };
+        let json = id
+            .and_then(|id| m.shared.full.with(|s| s.and_then(|s| s.setting_state_json(m.id.as_str(), &id))))
+            .unwrap_or_else(|| "null".to_owned());
+        cx.string(&json)
+    })?;
+    cx.define(&s, "state", state, JS_PROP_ENUMERABLE)?;
     cx.define(&s, "get", cx.get(&ns, "get")?, JS_PROP_ENUMERABLE)?;
     cx.define(&s, "set", cx.get(&ns, "set")?, JS_PROP_ENUMERABLE)?;
     cx.freeze(&s)?;
@@ -663,7 +679,7 @@ fn define_settings(m: &ModState, native: &Val) -> JsResult<()> {
 }
 
 /// A declared setting of the manifest as `<SettingRow>` reads it (`native.settings.spec`): `{id, type, label, help,
-/// options, min, max, step, unit, maxLength, secret, restart}` as JSON (a field the type has not is null); `None` for an
+/// options, min, max, step, unit, displayScale, maxLength, secret, restart}` as JSON (a field the type has not is null); `None` for an
 /// id the manifest does not declare (or a native mod's button, which has no row).
 #[must_use]
 pub fn setting_spec_json(man: &api::manifest::ModManifest, id: &str) -> Option<String> {
@@ -685,7 +701,8 @@ pub fn setting_spec_json(man: &api::manifest::ModManifest, id: &str) -> Option<S
     Some(
         json!({
             "id": s.id, "type": kind, "label": s.label, "help": s.help, "options": options, "min": min, "max": max,
-            "step": step, "unit": unit, "maxLength": max_length, "secret": s.secret(), "restart": s.restart,
+            "step": step, "unit": unit, "displayScale": s.display_scale, "maxLength": max_length, "secret": s.secret(),
+            "restart": s.restart,
         })
         .to_string(),
     )
@@ -869,6 +886,8 @@ mod tests {
             {"id": "loud", "type": "toggle", "label": "Loud"},
             {"id": "corner", "type": "choice", "label": "Corner", "options": ["Left", "Right"]},
             {"id": "scale", "type": "slider", "label": "Size", "min": 50, "max": 200, "step": 10, "unit": "%"},
+            {"id": "speed", "type": "slider", "label": "Speed", "min": 5, "max": 20, "step": 1, "unit": "x",
+             "displayScale": 0.1},
             {"id": "token", "type": "text", "label": "Token", "secret": true, "maxLength": 32, "restart": true},
             {"id": "open", "type": "keybind", "label": "Open"}]}"##;
         let man = api::manifest::parse(text.as_bytes(), api::manifest::Reader::Player).expect("a manifest");
@@ -885,6 +904,8 @@ mod tests {
             (Some(50.0), Some(200.0), Some(10.0))
         );
         assert_eq!(scale["unit"].as_str(), Some("%"));
+        assert!(scale["displayScale"].is_null(), "its value itself");
+        assert_eq!(spec("speed")["displayScale"].as_f64(), Some(0.1), "shown in tenths");
         let token = spec("token");
         assert_eq!(
             (token["secret"].as_bool(), token["restart"].as_bool(), token["maxLength"].as_u64()),
@@ -909,7 +930,6 @@ mod tests {
         let shared = crate::runtime::Shared::new(
             crate::bind::tables::fake::tables(Vec::new(), Vec::new()),
             &[],
-            Box::new(crate::runtime::ServiceHooks),
             std::sync::Arc::new(api::call::Settlements::default()),
         );
         let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");

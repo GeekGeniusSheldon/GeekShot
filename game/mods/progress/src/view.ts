@@ -5,7 +5,7 @@
 // The list is the launcher's Progress page's: the story's next steps first, then area by area (the area Link is in
 // first, then those with something feasible, then the story's order), each area's lines by kind, what is done or
 // feasible first. What it shows is one choice of three (Show: what is feasible now, what is left, or all of the game
-// with what is done); the first two stop at the current chapter. Each line's value cell says the one thing to know
+// with what is done), whatever the line's chapter. Each line's value cell says the one thing to know
 // about it, by what it is (cell()).
 
 import type { IconName } from "longshot/ui";
@@ -148,15 +148,19 @@ export function mapIconOf(c: Catalogue, l: Line): MapIcon | null {
   return KIND_MAP_ICONS[kind] ?? NAMED_MAP_ICONS.find(([k, part]) => (k === "*" || k === kind) && name.includes(part))?.[2] ?? null;
 }
 
-/** The lines worth a mark in the world now: feasible, not done, with a placement in `positions` (by its id); at most
- *  `max`, the nearest to `from` first when it is known, and none farther than `reach` metres from it */
+/** The lines worth a mark in the world now: feasible, not done, with a placement in `positions` (by its id), not
+ *  `shown` otherwise (a line marked, with its gold label); at most `max`, the nearest to `from` first when it is known,
+ *  and none farther than `reach` metres from it */
 export function marks(c: Catalogue, states: State[], positions: ReadonlyMap<string, [number, number, number]>,
-  from: [number, number, number] | null, max: number, reach = Infinity): { line: number; at: [number, number, number] }[] {
+  from: [number, number, number] | null, max: number, reach = Infinity, shown: (line: number) => boolean = () => false):
+  { line: number; at: [number, number, number] }[] {
   // (each one's distance worked out once, not at every comparison of the sort; none farther than reach from `from`)
   const out: { line: number; at: [number, number, number]; d: number }[] = [];
   const far = from ? reach * reach : Infinity;
   for (let i = 0; i < c.lines.length; i++) {
-    if (states[i] !== "available")
+    // (the Big Poes' points are for the Progress map: the save does not tell a Poe sold from one left, so a label
+    // over a spawn could name one already gone)
+    if (states[i] !== "available" || c.lines[i].kind === "poe" || shown(i))
       continue;
     // (a Gold Skulltula's placement is its second id (+2), not the first: both are listed)
     for (const id of c.lines[i].placements) {
@@ -194,6 +198,8 @@ export class PlacementReads {
   /** The map whose placements were read last (or are being read), and their positions by id */
   private map = "";
   private positions = new Map<string, [number, number, number]>();
+  /** Whether that map's read came (none of the catalogue's placements in it, as well as some) */
+  private done = false;
   /** When a read refused is asked again, and the refusals in a row since the last load */
   private retryAt = 0;
   private refused = 0;
@@ -212,6 +218,7 @@ export class PlacementReads {
     if (map && map !== this.map && this.clock() >= this.retryAt) {
       this.map = map;
       this.positions = new Map();
+      this.done = false;
       const got = this.positions, wanted = new Set(c.lines.flatMap((l) => l.placements));
       let asked: Promise<readonly { id: string; position: [number, number, number] }[] | null>;
       try {
@@ -226,6 +233,7 @@ export class PlacementReads {
         for (const p of list ?? [])
           if (wanted.has(p.id))
             got.set(p.id, p.position);
+        this.done = true;
         this.read();
       }, (e: unknown) => {
         if (this.positions !== got)
@@ -241,10 +249,16 @@ export class PlacementReads {
     return this.positions;
   }
 
+  /** Whether `map`'s placements were read (asked by `of`): its positions are all there is, none included */
+  readOf(map: string | null): boolean {
+    return !!map && this.map === map && this.done;
+  }
+
   /** A map loaded: what was read or refused before goes, its next read asked at once */
   reset(): void {
     this.map = "";
     this.positions = new Map();
+    this.done = false;
     this.retryAt = 0;
     this.refused = 0;
   }
@@ -292,11 +306,38 @@ export interface Frame {
   bottom: number;
 }
 
-/** A point of the map: a line, and where on the picture its first placement found lies (0 to 1 across and down) */
+/** A point of the map: a line, and where on the picture its first placement found lies (0 to 1 across and down);
+ *  `spot`, for a Big Poe's spawn (poeSpots), the line whose placement it is */
 export interface MapPoint {
   line: number;
   x: number;
   y: number;
+  spot?: number;
+}
+
+/** The Big Poes on the map: the save tells how many were sold (the Poe Collector's points), never which of the spawns
+ *  their Poes were caught at, so while one is left each spawn of its area shows, all of them for the next one (`line`,
+ *  the first of `lines` not done; `from`, the lines whose placements are the spawns). Null with none of `lines` left */
+export function poeSpots(c: Catalogue, states: readonly State[], lines: readonly number[]): { line: number; from: number[] } | null {
+  const left = lines.filter((i) => c.lines[i].kind === "poe" && states[i] !== "done");
+  if (!left.length)
+    return null;
+  const line = Math.min(...left), area = c.lines[line].area;
+  return { line, from: c.lines.flatMap((l, i) => (l.kind === "poe" && l.area === area ? [i] : [])) };
+}
+
+/** The spawn a line's mark on the spot is at, for a line shown at several (a Big Poe: poeSpots): marked from the List,
+ *  at its own line's spawn; from the map, at the spawn picked (`spot`) */
+export const spotOf = (c: Catalogue, line: number, spot?: number): number | undefined =>
+  spot ?? (c.lines[line].kind === "poe" ? line : undefined);
+
+/** Whether a map point carries a pin: its line marked, or for a Big Poe's spawn, any Big Poe of its area marked at that
+ *  spawn. `mark`: a line's mark by its id, its spawn (spotOf) or null when it has none */
+export function pointMarked(c: Catalogue, p: MapPoint, mark: (id: string) => number | undefined | null): boolean {
+  if (p.spot === undefined)
+    return mark(c.lines[p.line].id) !== null;
+  const area = c.lines[p.line].area;
+  return c.lines.some((l) => l.kind === "poe" && l.area === area && mark(l.id) === p.spot);
 }
 
 /** Where a point of the world lies on a frame's picture: 0 to 1 across and down (outside: off the picture) */
@@ -304,15 +345,98 @@ export function onFrame(f: Frame, at: readonly [number, number, number]): [numbe
   return [(at[0] - f.left) / (f.right - f.left), (at[2] - f.top) / (f.bottom - f.top)];
 }
 
+type XZ = readonly [number, number];
+
+/** The Lost Woods as a player finds their way through them, drawn over their map (the game's picture shows only the
+ *  treetops of a maze): world metres, X and Z, measured in play. `view` is the part shown, `clearings` the clearings,
+ *  `way` the way from Kokiri Forest to the Sacred Forest Meadow, `goron` and `zora` the ways off it to Goron City and
+ *  to Zora's River, `side` the ways to the other places, `back` the exits that lead back to Kokiri Forest. `theater`
+ *  is the Deku Theater, a grotto drawn as no place (no grotto is): `stage`, under the ground just west of its hole,
+ *  where its lines are done (the leader of the Deku Scrubs) and Link stands on the map when there. `labels`: a name, where it is, its colour, the side of the place it sits on and
+ *  its distance from it in pixels, and the place a `{place}` in the name is (its name in the game's language).
+ *  `locked`: the ways off the way through a save can't take without one of their items, by the place their label
+ *  names, hidden until it has one: Goron City's (its boulder: bombs or the hammer), Zora's River's (a dive: a scale
+ *  that dives deeper than the one Link starts with). */
+export const WOODS = {
+  view: { left: -62, right: 84, top: -104, bottom: 80 },
+  clearings: [[0, 0], [24, 0], [24, -24], [48, -26], [48, -48], [48, -72], [24, -72], [14, -47], [-34, -4], [44, 10],
+    [-40, 62]] as XZ[],
+  way: [[0, 7], [0, 0], [24, 0], [24, -24], [48, -26], [48, -48], [48, -72], [24, -72], [24, -84]] as XZ[],
+  goron: [[24, -24], [24, -36]] as XZ[],
+  zora: [[48, -26], [69, -26]] as XZ[],
+  side: [[[0, 0], [-34, -4]], [[-34, -4], [-38, 12], [-33, 31], [-31, 49], [-40, 62]], [[24, 0], [40, 2], [48, 16]],
+    [[48, -48], [14, -47]]] as XZ[][],
+  back: [[0, -9], [24, 10], [15, -24], [48, -14], [58, -48], [58, -72], [48, -81], [15, -72], [24, -62]] as XZ[],
+  theater: { stage: [-10, -54.5] as XZ, lines: ["minigame.lost_wood.forest_stage_skull_mask",
+      "minigame.lost_wood.forest_stage_mask_of_truth"] },
+  labels: [[24, -84, "{place}", "#7fe08a", "up", 14, "SacredForestMeadow"],
+    [24, -31, "{place}", "#f5b450", "left", 8, "GoronCity"], [69, -26, "{place}", "#6cbcf5", "right", 10, "ZoraRiver"],
+    [0, 7, "{place}", "#ffffff", "down", 14, "KokiriForest"], [-34, -4, "Skull Kid", "#e8dfc8", "up", 14],
+    [44, 10, "Skull Kids", "#e8dfc8", "right", 36], [-40, 62, "Bridge", "#e8dfc8", "right", 14],
+  ] as [number, number, string, string, "up" | "down" | "left" | "right", number, string?][],
+  locked: {
+    GoronCity: ["IsGet.Item_BombBag_Small", "IsGet.Item_BombBag_Medium", "IsGet.Item_BombBag_Large", "IsGet.Item_Hammer"],
+    ZoraRiver: ["IsGet.Item_Scale_Silver", "IsGet.Item_Scale_Gold"],
+  } as Record<string, readonly string[]>,
+};
+
+/** The places WOODS.locked keeps hidden for a save, `has` telling whether it has an item (its IsGet flag set) */
+export function woodsHidden(has: (flag: string) => boolean): Set<string> {
+  return new Set(Object.entries(WOODS.locked).filter(([, items]) => !items.some(has)).map(([place]) => place));
+}
+
+/** The item flags WOODS.locked reads, each once: what the Lost Woods' map follows to redraw when one changes */
+export function woodsFlags(): string[] {
+  return [...new Set(Object.values(WOODS.locked).flat())];
+}
+
+/** The room a Lost Woods name has beside its point `(px, py)` in a `box`: its left edge, top and width (at most `wide`,
+ *  `high` tall), on the `side` of the point at `gap` from it, within the box whatever its size: a name that has less room
+ *  on its side than the other takes the other, and is narrowed to the room there is */
+export function woodsLabelBox(side: "up" | "down" | "left" | "right", px: number, py: number, gap: number,
+  box: { width: number; height: number }, wide = 400, high = 26): { left: number; top: number; width: number;
+    align: "flexStart" | "flexEnd" | "center" } {
+  const room = { left: px - gap, right: box.width - px - gap };
+  // (a side with little room, 120 px, and more on the other: the other)
+  if (side === "left" && room.left < 120 && room.right > room.left)
+    side = "right";
+  else if (side === "right" && room.right < 120 && room.left > room.right)
+    side = "left";
+  const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+  const top = clamp(side === "up" ? py - gap - high : side === "down" ? py + gap : py - high / 2, 0, Math.max(0, box.height - high));
+  if (side === "left") {
+    const width = clamp(room.left, 0, wide);
+    return { left: px - gap - width, top, width, align: "flexEnd" };
+  }
+  if (side === "right") {
+    const width = clamp(room.right, 0, wide);
+    return { left: px + gap, top, width, align: "flexStart" };
+  }
+  const width = clamp(2 * Math.min(px, box.width - px), 0, wide);
+  return { left: px - width / 2, top, width, align: "center" };
+}
+
+/** The map's area key the Lost Woods' drawing is for */
+export const WOODS_AREA = "LostWood";
+
+/** Where `frame`'s picture is drawn in a `w` x `h` box for WOODS.view to fill it, proportions kept */
+export function woodsFit(frame: Frame, w: number, h: number): { x: number; y: number; w: number; h: number } {
+  const v = WOODS.view, k = Math.min(w / (v.right - v.left), h / (v.bottom - v.top));
+  const ox = (w - (v.right - v.left) * k) / 2, oy = (h - (v.bottom - v.top) * k) / 2;
+  return { x: ox - (v.left - frame.left) * k, y: oy - (v.top - frame.top) * k, w: k * (frame.right - frame.left),
+    h: k * (frame.bottom - frame.top) };
+}
+
 /** The lines done inside a building, a game or a fairy's fountain, which have no placement on their area's map: by
  *  line id, the facility the game's map screen shows its icon for at the door (its `MapIconFacilityAnchor`, named by
  *  its `MapIconFacilityIsOpen`), in the area's maps */
 export const DOORS: Readonly<Record<string, string>> = (() => {
   const at: Record<string, string[]> = {
-    Market_HappyMaskShop_FirstTalk: ["trade.market.happy_mask_shop_pay_for_the_keaton_mask",
-      "trade.market.happy_mask_shop_pay_for_the_skull_mask", "trade.market.happy_mask_shop_pay_for_the_spooky_mask",
+    Market_HappyMaskShop_FirstTalk: ["trade.market.happy_mask_shop_borrow_the_keaton_mask",
+      "trade.market.happy_mask_shop_pay_for_the_keaton_mask", "trade.market.happy_mask_shop_borrow_the_skull_mask",
+      "trade.market.happy_mask_shop_pay_for_the_skull_mask", "trade.market.happy_mask_shop_borrow_the_spooky_mask",
+      "trade.market.happy_mask_shop_pay_for_the_spooky_mask", "trade.market.happy_mask_shop_borrow_the_bunny_hood",
       "trade.market.happy_mask_shop_pay_for_the_bunny_hood", "trade.market.trade_5_of_8_mask_of_truth",
-      "trade.market.trade_6_of_8_goron_mask", "trade.market.trade_7_of_8_zora_mask", "trade.market.trade_8_of_8_gerudo_mask",
       "quest.market.happy_mask_shopkeeper"],
     Market_MiniGame_HitTarget_FirstTalk: ["minigame.market.castle_town_shooting_gallery"],
     Market_MiniGame_BombchuBowling_FirstTalk: ["minigame.market.bombchu_bowling_level_1",
@@ -338,6 +462,7 @@ export const DOORS: Readonly<Record<string, string>> = (() => {
     LostWood_ScrubForestStage_SurfaceFairPlayed: ["minigame.lost_wood.forest_stage_skull_mask",
       "minigame.lost_wood.forest_stage_mask_of_truth"],
     Npc_SkullKid_Child_02_Talked: ["heart.lost_wood.skull_kids_gift", "trade.lost_wood.trade_2_of_8_skull_mask"],
+    "HaveTalked_Special.Npc_Hylia_RunningMan_Adult_Talk_Event4": ["quest.hyrule_field.the_race"],
     "HavePlayedEvent.Dm_FairyFountain_Din": ["fairy.death_mountain_trail.dins_fire"],
     "HavePlayedEvent.Dm_FairyFountain_Wisdom": ["fairy.death_mountain_crater.gift_of_doubled_magic"],
     "HavePlayedEvent.Dm_FairyFountain_Nayru": ["fairy.desert_colossus.nayrus_love"],
@@ -390,18 +515,25 @@ export function placeIn<P extends { map: string }>(l: Line, places: ReadonlyMap<
   return best;
 }
 
-/** The points of `lines` with a place (`at`, placeIn's) on the frame's picture; top to bottom, then left to right */
+/** The points of `lines` with a place (`at`, placeIn's) on the frame's picture; top to bottom, then left to right.
+ *  With `spots` (poeSpots'), the Big Poes' lines show at no place of their own: each spawn shows for the next one */
 export function mapPoints(c: Catalogue, lines: readonly number[],
-  at: (l: Line) => readonly [number, number, number] | undefined, f: Frame): MapPoint[] {
+  at: (l: Line) => readonly [number, number, number] | undefined, f: Frame,
+  spots: { line: number; from: readonly number[] } | null = null): MapPoint[] {
   const out: MapPoint[] = [];
-  for (const line of lines) {
-    const p = at(c.lines[line]);
+  const put = (line: number, of: number, spot?: number): void => {
+    const p = at(c.lines[of]);
     if (!p)
-      continue;
+      return;
     const [x, y] = onFrame(f, p);
     if (x >= 0 && x <= 1 && y >= 0 && y <= 1)
-      out.push({ line, x, y });
-  }
+      out.push(spot === undefined ? { line, x, y } : { line, x, y, spot });
+  };
+  for (const line of lines)
+    if (!spots?.from.includes(line))
+      put(line, line);
+  for (const of of spots?.from ?? [])
+    put(spots!.line, of, of);
   return out.sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
@@ -620,9 +752,9 @@ export interface Group {
 }
 
 /** An area's lines (STORY: the story's) as shown, kind by kind: what is feasible first, then what is not yet, then what
- *  is done; the rewards switched off left out. "feasible" and "left" stop at the current chapter */
+ *  is done; the rewards switched off left out. "left" is every line not done, from any chapter, except a line that needs a
+ *  bean not yet planted (waitsForBean): the bean's own line shows instead. "all" is every line, as the launcher's All */
 export function groups(c: Catalogue, states: State[], zone: string, show: Show, rewardsOff: ReadonlySet<string>): Group[] {
-  const cur = current(c, states);
   const by = new Map<string, Group>();
   c.lines.forEach((l, i) => {
     if ((zone === STORY) !== (l.place === STORY) || (zone !== STORY && l.area !== zone))
@@ -633,16 +765,36 @@ export function groups(c: Catalogue, states: State[], zone: string, show: Show, 
     const s = states[i];
     g.total++;
     g.done += s === "done" ? 1 : 0;
-    // (what is feasible now is, whatever its chapter, so the area's count and its list agree; what is left stops at the
-    // current chapter)
-    const shown = show === "all" || (show === "left" ? s !== "done" && l.chapter <= cur : s === "available");
-    // (a line a bean must be planted for shows once it is: the bean's own line shows until then)
-    if (shown && !rewardsOff.has(l.reward) && !waitsForBean(c, states, i))
+    // (whatever its chapter: what is feasible now is, so the area's count and its list agree, and what is left is all
+    // that is not done, so it holds what is feasible)
+    const shown = show === "all" || (show === "left" ? s !== "done" : s === "available");
+    // (on Left, a line a bean must be planted for shows once it is: the bean's own line shows until then, and the line
+    // behind it would send the player to a place they cannot yet reach, as the Gold Skulltula on the bean platform;
+    // Feasible needs no wait, a feasible line has its bean planted)
+    if (shown && !rewardsOff.has(l.reward) && !(show === "left" && waitsForBean(c, states, i)))
       g.lines.push(i);
   });
   for (const g of by.values())
     g.lines.sort((a, b) => ORDER[states[a]] - ORDER[states[b]] || c.lines[a].chapter - c.lines[b].chapter);
   return [...by.values()].filter((g) => g.lines.length).sort((a, b) => rank(c.kinds, a.kind) - rank(c.kinds, b.kind));
+}
+
+/** What the corner panel shows in `area` at its `page`: `feasible`, how many of the area's lines are feasible; `lines`,
+ *  the pinned lines not done (by `pinned`'s order, `pinnedMax` at most, from any area), then a page of the rest (the
+ *  pins past `pinnedMax`, then the area's feasible lines not pinned), `max` lines in all; `pages`, how many pages the
+ *  rest takes (the page asked wraps round) */
+export function cornerLines(c: Catalogue, states: State[], area: string, pinned: readonly string[], max: number,
+  pinnedMax: number, page: number): { feasible: number; lines: number[]; pages: number } {
+  const index = new Map(c.lines.map((l, i) => [l.id, i]));
+  const all = pinned.map((id) => index.get(id)).filter((i): i is number => i !== undefined && states[i] !== "done");
+  const pins = all.slice(0, pinnedMax);
+  const here = c.lines.map((_, i) => i).filter((i) => c.lines[i].area === area && c.lines[i].place !== STORY
+    && states[i] === "available");
+  const rest = [...all.slice(pinnedMax), ...here.filter((i) => !all.includes(i))];
+  const room = Math.max(1, max - pins.length);
+  const pages = Math.max(1, Math.ceil(rest.length / room));
+  const from = (page % pages) * room;
+  return { feasible: here.length, lines: [...pins, ...rest.slice(from, from + room)], pages };
 }
 
 /** The story's next step: its first line not done, what is feasible first (-1 when all is done) */
@@ -718,37 +870,15 @@ export class Texts {
   }
 }
 
-/** A line's name where nothing beside it says its kind (the corner panel, the labels in the world): the catalogue's
- *  names of a chest, a Piece of Heart, a Heart Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade (its
- *  item) or the Skulltula House's rewards are short (the list's icon and group say the rest), so the word of their kind
- *  (`named.<kind>`, the catalogue's) goes before them, in `form` (the menu's language's "{kind}: {name}"); the others'
- *  as they are */
-export function fullName(c: Catalogue, tx: Texts, l: Line, form: (kind: string, name: string) => string): string {
-  const name = tx.name(l), house = l.kind === "quest" && (l.id.split(".")[2] ?? "").startsWith("skulltula_house");
-  const word = tx.get(`named.${house ? "skulltula_house" : kindOf(c, l)}`);
-  return word ? form(word, name) : name;
-}
-
-/** The most bytes (UTF-8) of a mark's label the game's marker layer takes: a mark with a longer one is not drawn */
-export const MARK_LABEL_BYTES = 64;
-
-/** A mark's label (its line's fullName) as the marker layer takes it: the letters its font lacks (it has ASCII and
- *  Latin-1 only) written with those it has, "œ" as "oe" and a full-width "：" as ":"; as it is when it fits
- *  MARK_LABEL_BYTES, else cut at the end of a character, "..." after it, the whole within them */
-export function markLabel(text: string): string {
-  const label = text.replace(/[œŒ]/g, (c) => (c === "œ" ? "oe" : "OE"))
-    .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
-  // (its bytes counted character by character: `kept` the length of those that fit with "...", 3 bytes, after them)
-  let n = 0, kept = 0;
-  for (const ch of label) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    if (n <= MARK_LABEL_BYTES - 3)
-      kept += ch.length;
-    else if (n > MARK_LABEL_BYTES)
-      return label.slice(0, kept).trimEnd() + "...";
+/** A line's name under its area's (the corner panel, the pause menu's page): the area's name and its separator at its
+ *  start are not said again ("Lost Woods, bridge" under Lost Woods: "Bridge"); as it is when nothing follows them */
+export function withoutPlace(name: string, places: string[]): string {
+  for (const p of places) {
+    if (!p || !name.toLowerCase().startsWith(p.toLowerCase())) continue;
+    const rest = name.slice(p.length).replace(/^\s*[,:\-–·：，、]\s*/, "");
+    if (rest && rest.length < name.length - p.length) return capital(rest);
   }
-  return label;
+  return name;
 }
 
 /** What a value cell says, and how it reads */

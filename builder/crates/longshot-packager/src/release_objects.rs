@@ -115,7 +115,7 @@ fn take(
     let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let pack = build_driver::sources::find_pack(&bytes).ok_or("its program carries no pack this reads")?;
     let into = l.out.join("objects");
-    let _ = build_core::fsx::remove_tree(&into);
+    let _ = build_base::fsx::remove_tree(&into);
     let n = build_driver::sources::unpack_member(pack, MEMBER, &into).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&file);
     let dir = into.join("third_party_objects");
@@ -165,7 +165,7 @@ mod tests {
     fn world(signed_by: &trust::tests::SigningKey, tamper: bool) -> World {
         let full = full_file();
         let sums =
-            format!("{}  longshot-builder-nightly-1-a-linux-x64\n", build_core::key::to_hex(&Sha256::digest(&full)));
+            format!("{}  longshot-builder-nightly-1-a-linux-x64\n", build_base::key::to_hex(&Sha256::digest(&full)));
         let sig = trust::tests::sign(signed_by, sums.as_bytes());
         let mut served = full.clone();
         if tamper {
@@ -196,7 +196,7 @@ mod tests {
         let bytes = |u: &str, _: u64| w.files.get(u).cloned().ok_or_else(|| format!("{u}: 404"));
         let file = |u: &str, to: &Path, sha: &str, size: u64| {
             let b = w.files.get(u).ok_or("404")?;
-            if build_core::key::to_hex(&Sha256::digest(b)) != sha || b.len() as u64 != size {
+            if build_base::key::to_hex(&Sha256::digest(b)) != sha || b.len() as u64 != size {
                 return Err("other bytes".to_string());
             }
             std::fs::write(to, b).map_err(|e| e.to_string())

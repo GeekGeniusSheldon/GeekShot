@@ -3,7 +3,7 @@
 //! write the file over each other. Not the playing lock (`.longshot.lock`, held while the game runs): a profile that
 //! plays can be edited.
 //!
-//! It is an operating-system advisory lock on the lock file (`std::fs::File::try_lock`, as build-core's locks are):
+//! It is an operating-system advisory lock on the lock file (`std::fs::File::try_lock`, as build-base's locks are):
 //! one holder at a time, freed when the holder drops the guard or its process ends however it ends, so a crashed edit
 //! never leaves a file that keeps the next one out. [`edit_lock`] waits up to [`WAIT`] for a held lock, then
 //! [`LockError::Busy`].

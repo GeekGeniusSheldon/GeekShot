@@ -8,8 +8,6 @@ parts = [
   { between = ["struct FallbackBuffers {", "thread_local VkBuffer fallback_draw_records"] },
   { block = "uint64_t fallback_buffer_address(" },
   { block = "bool fallback_buffers_of(" },
-  { between = ["struct FallbackRetired {", "uint32_t fallback_overlap_draws();"] },
-  { block = "bool fallback_slot_buffers_of(" },
 ]
 
 [fallback_hold]

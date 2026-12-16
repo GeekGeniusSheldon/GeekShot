@@ -22,6 +22,8 @@ typedef struct { int unused; } fake_pthread_t, fake_mutex_t, fake_cond_t, fake_a
 #define pid_t pid_t_fake
 #define H_THREAD 7
 #define CREATE_SUSPENDED 4
+#define STACK_SIZE_PARAM_IS_A_RESERVATION 0x10000
+#define ERROR_NOT_SUPPORTED 50L
 #define ERROR_NOT_ENOUGH_MEMORY 8L
 #define ERROR_INVALID_PARAMETER 87L
 #define EINVAL 22   /* (errno's, as windows.h brings it in the real file) */
@@ -47,6 +49,8 @@ static int pthread_create(fake_pthread_t *th, const fake_attr_t *a, void *(*fn)(
     return 0;
 }
 static void sched_yield(void) {}
+static int pthread_mutex_destroy(fake_mutex_t *m) { (void)m; return 0; }   /* (a refused create's monitor, given back) */
+static int pthread_cond_destroy(fake_cond_t *c) { (void)c; return 0; }
 #define calloc fake_calloc
 #include "cut/alloc_thread_oom.inc"
 } HThread;
@@ -57,6 +61,8 @@ static DWORD fn(void *arg) { (void)arg; return 0; }
 
 int main(int argc, char **argv) {
     scenario = argc > 1 ? argv[1] : "posix-thread";
+    CHECK(CreateThread(NULL, 0, fn, NULL, CREATE_SUSPENDED, NULL) == NULL);   /* (no suspended start: refused, not run at once) */
+    CHECK(last_error == ERROR_NOT_SUPPORTED && creates == 0);
     refuse_calloc = 1;
     CHECK(CreateThread(NULL, 0, fn, NULL, 0, NULL) == NULL);
     CHECK(last_error == ERROR_NOT_ENOUGH_MEMORY && creates == 0 && inits == 0);

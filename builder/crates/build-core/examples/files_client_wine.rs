@@ -5,7 +5,7 @@
 #![allow(missing_docs)]
 
 #[cfg(windows)]
-pub use build_core::frame;
+pub use wire::frame;
 
 /// (no channel: no `reconnect`)
 #[cfg(windows)]

@@ -19,6 +19,8 @@
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (longshot)
 #include "shader_recompiler/backend/spirv/mma_software.h"   // (longshot: the Dot2 form's capability)
+#include "shader_recompiler/backend/spirv/msl_depth.h"   // (longshot)
+#include "shader_recompiler/backend/spirv/msl_scope.h"   // (longshot)
 
 namespace Shader::Backend::SPIRV {
 namespace {
@@ -165,10 +167,22 @@ void Traverse(EmitContext& ctx, IR::Program& program) {
                 if (!probed && inst.GetOpcode() != IR::Opcode::Phi) {   // (after the phis: they must lead the block)
                     probed = true;
                     const u32 at{128U + std::min<u32>(block_index(node.data.block), 4000U)};
-                    const Id counter{ctx.OpAccessChain(ctx.storage_types.U32.element, ctx.probe_log, ctx.u32_zero_value,
-                                                       ctx.Const(at))};
-                    ctx.OpAtomicIAdd(ctx.U32[1], counter, ctx.Const(static_cast<u32>(spv::Scope::Device)), ctx.u32_zero_value,
-                                     ctx.Const(1U));
+                    if (ctx.profile.emulate_null_descriptors) {   // (longshot, NullShader: the log may be a 1-byte dummy: guarded)
+                        ctx.SegmentedStorageCall(
+                            static_cast<u32>(ctx.probe_log_index), ctx.storage_types.U32, &StorageDefinitions::U32, "atomic_iadd",
+                            ctx.U32[1], ctx.Const(at), {{ctx.U32[1], ctx.Const(1U)}},
+                            [](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id> params) {
+                                const Id pointer{c.OpAccessChain(c.storage_types.U32.element, piece.pointer, c.u32_zero_value,
+                                                                 piece.index)};
+                                return c.OpAtomicIAdd(c.U32[1], pointer, c.Const(static_cast<u32>(spv::Scope::Device)),
+                                                      c.u32_zero_value, params[0]);
+                            });
+                    } else {
+                        const Id counter{ctx.OpAccessChain(ctx.storage_types.U32.element, ctx.probe_log, ctx.u32_zero_value,
+                                                           ctx.Const(at))};
+                        ctx.OpAtomicIAdd(ctx.U32[1], counter, ctx.Const(static_cast<u32>(spv::Scope::Device)), ctx.u32_zero_value,
+                                         ctx.Const(1U));
+                    }
                 }
                 if (ctx.wmma16_fused.active) {
                     if (ctx.wmma16_fused.skip_insts.contains(&inst)) continue;
@@ -256,11 +270,55 @@ void Traverse(EmitContext& ctx, IR::Program& program) {
     }
 }
 
+/// (longshot, LocalMemBuffer: EmitContext::local_memory_zero_loop) A block of its own opens main and zeroes local memory's words
+/// in a loop, then branches to the program's first block: every word is 0 there, as the OpConstantNull initializer leaves it,
+/// and nothing the program does comes before. The counter is a Function variable (a function's variables open its first block)
+void ZeroLocalMemory(EmitContext& ctx, const IR::Program& program, bool labelled = false) {
+    if (program.syntax_list.empty() || program.syntax_list.front().type != IR::AbstractSyntaxNode::Type::Block) {
+        throw LogicError("A program that does not start with a block");
+    }
+    const Id first{program.syntax_list.front().data.block->Definition<Id>()};
+    if (!labelled) ctx.AddLabel();
+    const Id counter{ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]),
+                                          spv::StorageClass::Function, ctx.u32_zero_value)};
+    const Id header{ctx.OpLabel()};
+    const Id check{ctx.OpLabel()};
+    const Id body{ctx.OpLabel()};
+    const Id next{ctx.OpLabel()};
+    const Id merge{ctx.OpLabel()};
+    ctx.OpBranch(header);
+    ctx.AddLabel(header);
+    ctx.OpLoopMerge(merge, next, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(check);
+    ctx.AddLabel(check);
+    const Id word{ctx.OpLoad(ctx.U32[1], counter)};
+    ctx.OpBranchConditional(ctx.OpULessThan(ctx.U1, word, ctx.Const(ctx.local_memory_words)), body, merge);
+    ctx.AddLabel(body);
+    ctx.OpStore(ctx.OpAccessChain(ctx.private_u32, ctx.local_memory, word, ctx.u32_zero_value), ctx.u32_zero_value);
+    ctx.OpBranch(next);
+    ctx.AddLabel(next);
+    ctx.OpStore(counter, ctx.OpIAdd(ctx.U32[1], word, ctx.Const(1U)));
+    ctx.OpBranch(header);
+    ctx.AddLabel(merge);
+    ctx.OpBranch(first);
+}
+
 Id DefineMain(EmitContext& ctx, IR::Program& program) {
     const Id void_function{ctx.TypeFunction(ctx.void_id)};
     const Id main{ctx.OpFunction(ctx.void_id, spv::FunctionControlMask::MaskNone, void_function)};
     for (IR::Block* const block : program.blocks) {
         block->SetDefinition(ctx.OpLabel());
+    }
+    // (longshot, mma_layout.h demote_guard) a fragment that demotes: a Function bool, false until a demote sets it
+    const bool guard{ctx.stage == Stage::Fragment && ctx.demote_guarded};
+    if (guard) {
+        ctx.AddLabel();
+        ctx.demoted_var = ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, ctx.U1),
+                                               spv::StorageClass::Function, ctx.false_value);
+        if (!ctx.local_memory_zero_loop) ctx.OpBranch(program.syntax_list.front().data.block->Definition<Id>());
+    }
+    if (ctx.local_memory_zero_loop) {
+        ZeroLocalMemory(ctx, program, guard);
     }
     Traverse(ctx, program);
     ctx.OpFunctionEnd();
@@ -516,7 +574,8 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
     if ((!profile.support_vertex_instance_id &&
          (info.loads[IR::Attribute::InstanceId] || info.loads[IR::Attribute::VertexId])) ||
         info.loads[IR::Attribute::BaseInstance] || info.loads[IR::Attribute::BaseVertex] ||
-        info.loads[IR::Attribute::DrawID] || (ctx.wants_mesh_first && !ctx.mesh_fallback)) {
+        (info.loads[IR::Attribute::DrawID] && !ctx.mesh_fallback) ||   // (MeshCountDraws: a fallback stage's is pushed)
+        (ctx.wants_mesh_first && !ctx.mesh_fallback)) {
         ctx.AddExtension("SPV_KHR_shader_draw_parameters");
         ctx.AddCapability(spv::Capability::DrawParameters);
     }
@@ -718,6 +777,7 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     } else {
         main = DefineMain(ctx, program);
     }
+    ctx.DefineSegmentedHelpers();   // (longshot: RuntimeInfo::segmented's helpers, which main's calls name; none without it)
     DefineEntryPoint(program, ctx, main);
     if (profile.support_float_controls) {
         ctx.AddExtension("SPV_KHR_float_controls");
@@ -728,8 +788,15 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     SetupTransformFeedbackCapabilities(ctx, main);
     PatchPhiNodes(program, ctx);
     std::vector<u32> code{ctx.Assemble()};
+    ctx.PatchSegmentedCalls(code);
     RewriteOpcodes(code, ctx.opcode_rewrites);
     PatchMeshInstructions(code, ctx);
+    if (profile.bound_forwarded_depth) {   // (longshot: MoltenVK, Metal's 256 nested brackets)
+        BoundForwardedDepth(code, MSL_NESTING_LEVELS, profile.bound_forwarded_conservative);
+    }
+    if (profile.bound_scope_nesting) {   // (longshot: MoltenVK, Metal's 256 nested braces; after the expressions' bound)
+        BoundScopeNesting(code, profile.bound_forwarded_conservative ? MSL_SCOPE_LEVELS_CONSERVATIVE : MSL_SCOPE_LEVELS);
+    }
     return code;
 }
 

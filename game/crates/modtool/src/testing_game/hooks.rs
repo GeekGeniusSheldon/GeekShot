@@ -271,6 +271,13 @@ fn pause_tab(tab: pause_menu::Page) -> J {
     }
 }
 
+/// What the fake build has changed (another version, or a site it lacks now): the features asked again.
+fn build_changed(services: Option<&Services>) {
+    if let Some(s) = services {
+        s.features_changed();
+    }
+}
+
 /// One call of the fake game's.
 fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op: &str, a: &J) -> Result<J, String> {
     if let Some(r) = super::beside::call(g, op, a) {
@@ -357,6 +364,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let longshot = a["longshot"].as_str().map_or_else(host_sys::info::version, str::to_owned);
             let build = a["gameBuild"].as_str().map_or_else(host_sys::info::build_id, str::to_owned);
             host_sys::fake::set_build(&longshot, &build);
+            build_changed(services);
             Ok(J::Null)
         }
         "toTitle" => {
@@ -541,7 +549,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         true,
                     );
                     if !ok {
-                        return Err(format!("setSetting(\"{key}\", {value}): not one of the setting's values"));
+                        return Err(format!(
+                            "setSetting(\"{key}\", {value}): not one of the setting's values, or its row is locked"
+                        ));
                     }
                 }
                 _ => {
@@ -570,7 +580,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         true,
                     );
                     if !ok {
-                        return Err(format!("setSetting(\"{id}\", {value}): not one of the setting's values"));
+                        return Err(format!(
+                            "setSetting(\"{id}\", {value}): not one of the setting's values, or its row is locked"
+                        ));
                     }
                 }
                 _ => {
@@ -666,6 +678,16 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 None => None,
                 Some(name) => Some(lift_of(name).ok_or_else(|| format!("setActor: \"{name}\" is no lift state"))?),
             };
+            // (given, a whole number from 0 to 4294967295; null is refused too, as JSON writes NaN and the infinities
+            // as null: only a serial left out is none)
+            let serial = match s.get("serial") {
+                None => None,
+                Some(n) => Some(
+                    n.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or("setActor: serial, a whole number from 0 to 4294967295")?,
+                ),
+            };
             let spec = ActorSpec {
                 visible,
                 movable,
@@ -680,6 +702,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 velocity: vec3("velocity"),
                 lift,
                 thrown_velocity: vec3("thrownVelocity"),
+                serial,
             };
             g.world.set_actor(key, &spec);
             Ok(J::Null)
@@ -694,6 +717,15 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Err(format!("setTarget: no actor {:?} (setActor first)", key.unwrap_or_default()));
             }
             Ok(J::Null)
+        }
+        "lockOn" => {
+            // (the game locking Link on: its candidates' keys, its own first first; the key locked on to)
+            let Some(list) = a.as_array() else { return Err("lockOn(keys): a list of actors' keys".into()) };
+            let mut keys = Vec::with_capacity(list.len());
+            for k in list {
+                keys.push(k.as_str().ok_or("lockOn(keys): a list of actors' keys")?.to_owned());
+            }
+            Ok(g.world.lock_on(&keys)?.map_or(J::Null, J::String))
         }
         "setAttention" => {
             // (what Navi attends to: an actor's key, or null for nothing, and the game's kind for it)
@@ -832,6 +864,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     .collect(),
             ))
         }
+        "lockOnHidden" => Ok(json!(game_core::hud::lock_on::hidden())),
         "actionPrompt" => Ok(game_core::action_prompt::shown()
             .map_or(J::Null, |(button, command)| json!({ "button": button, "command": command }))),
         // (the Insert menu: the renderer's declarations and the Mods tab a test gives, testing_game::menu)
@@ -966,21 +999,24 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "frameStatsAsked" => Ok(super::menu::stats_asked()),
         "modsTabPut" => super::menu::put(a),
         "modsTabEdits" => Ok(super::menu::edits()),
-        "allowPause" => {
-            if a.as_bool() == Some(false) {
-                World::lack(game_core::locations::Location::pause_request);
-                World::lack(game_core::locations::Location::pause_release);
+        "allowPause" | "allowHideHud" | "allowActionPrompt" => {
+            use game_core::locations::Location;
+            let lacking = a.as_bool() == Some(false);
+            match op {
+                "allowPause" if lacking => {
+                    World::lack(Location::pause_request);
+                    World::lack(Location::pause_release);
+                }
+                "allowHideHud" if lacking => World::lack(Location::pause_layerSetVisible),
+                "allowActionPrompt" => game_core::action_prompt::lack_for_tests(lacking),
+                _ => {}
             }
+            build_changed(services);
             Ok(J::Null)
         }
-        "allowHideHud" => {
-            if a.as_bool() == Some(false) {
-                World::lack(game_core::locations::Location::pause_layerSetVisible);
-            }
-            Ok(J::Null)
-        }
-        "allowActionPrompt" => {
-            game_core::action_prompt::lack_for_tests(a.as_bool() == Some(false));
+        "allowHideLockOn" => {
+            game_core::hud::lock_on::lack_for_tests(a.as_bool() == Some(false));
+            build_changed(services);
             Ok(J::Null)
         }
         "audio" => {
@@ -1030,6 +1066,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let key = str_of(a, "animation(key): the actor's key")?;
             g.world.animation(key).ok_or_else(|| format!("animation: no actor {key:?} (setActor first)"))
         }
+        "setSounds" => {
+            let key = str_of(&a["key"], "setSounds(key, keys): the actor's key")?;
+            let keys: Vec<String> = a
+                .get("keys")
+                .and_then(|n| n.as_array())
+                .ok_or("setSounds(key, keys): keys is a list of strings")?
+                .iter()
+                .map(|n| n.as_str().map(str::to_owned).ok_or("setSounds(key, keys): keys is a list of strings"))
+                .collect::<Result<_, _>>()?;
+            g.world.set_sounds(key, &keys)?;
+            Ok(J::Null)
+        }
         "setFaces" => {
             let key = str_of(&a["key"], "setFaces(key, names): the actor's key")?;
             let names: Vec<String> = a
@@ -1073,6 +1121,36 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "rulesPublished" => Ok(json!(g.world.rules_published)),
         // (Link's speed rate as his update takes it: the Cheats mod's Movement speed times a mod's player.setSpeedRate)
         "speedRate" => Ok(json!(game_core::debug::speed_rate())),
+        // (Link's gait as the speed sites would class it, from now: player.state().gait, and the rate for it)
+        "setGait" => {
+            use game_core::debug::Gait;
+            let gait = match a.as_str() {
+                None if a.is_null() => None,
+                Some("walk") => Some(Gait::Walk),
+                Some("run") => Some(Gait::Run),
+                Some("sprint") => Some(Gait::Sprint),
+                _ => return Err("setGait(gait): \"walk\", \"run\", \"sprint\" or null".into()),
+            };
+            game_core::debug::set_gait_for_test(gait);
+            Ok(J::Null)
+        }
+        // (what Link wears in a slot: its PlayerStatus flag, and for the accessory and the boots whether it is on)
+        "setEquipment" => {
+            const SLOTS: [&str; 5] = ["weapon", "shield", "tunic", "accessory", "boots"];
+            let usage = "setEquipment(slot, item, { worn }): slot one of weapon, shield, tunic, accessory, boots; item \
+                         an actor's name or null";
+            let slot = a["slot"].as_str().and_then(|s| SLOTS.iter().position(|n| *n == s)).ok_or(usage)?;
+            let item = match &a["item"] {
+                J::Null => "",
+                J::String(s) if s.len() < 64 => s.as_str(),
+                _ => return Err(usage.into()),
+            };
+            let worn = a["worn"].as_bool().unwrap_or(true);
+            g.world.set_equipment(slot, item, worn);
+            Ok(J::Null)
+        }
+        // (Link's lock-on held invalid now, as the game reads it: a mod's player.blockLockOn)
+        "lockOnBlocked" => Ok(json!(g.world.lock_on_blocked())),
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };
@@ -1336,6 +1414,23 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Err(format!("setNoRoom(item): \"{item}\" is no item name (1 to 63 of A-Z, a-z, 0-9, _)"));
             }
             World::set_no_room(item, a["none"].as_bool().unwrap_or(true));
+            Ok(J::Null)
+        }
+        "setMost" => {
+            let item = str_of(&a["item"], "setMost(item, most): the item's name")?;
+            if !game_core::items::name_ok(item) {
+                return Err(format!("setMost(item): \"{item}\" is no item name (1 to 63 of A-Z, a-z, 0-9, _)"));
+            }
+            let most = match &a["most"] {
+                J::Null => None,
+                n => Some(
+                    n.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|n| (0..=999).contains(n))
+                        .ok_or("setMost(item, most): most is a whole number of 0 to 999, or null")?,
+                ),
+            };
+            World::set_most(item, most);
             Ok(J::Null)
         }
         "takeItem" | "setHeld" => {

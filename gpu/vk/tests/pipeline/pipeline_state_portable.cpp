@@ -34,8 +34,10 @@ struct Program {
     struct Answer { uint16_t stage, desc; uint8_t type; bool image = false; };
     std::vector<Answer> answers;
     uint64_t variant = 0;
+    struct { uint64_t hash = 0; } seg;   // (a segmented variant's signature: none here)
 };
 namespace Shader { enum class AttributeType : uint8_t { Float, SignedInt, UnsignedInt, Disabled }; }
+static uint64_t seg_variant(uint64_t plain, uint64_t seg_hash) { return seg_hash ? plain ^ seg_hash ^ (1ull << 63) : plain; }   // (no segmented variant here)
 #include "cut/portable_astc.inc"
 namespace {
 #include "cut/portable_r5g5.inc"

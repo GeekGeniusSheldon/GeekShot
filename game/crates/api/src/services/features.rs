@@ -6,6 +6,9 @@
 //! says it is there. A namespace's feature is false whenever its members all are; a member's is false whenever its
 //! namespace's is (the generated thunks check the member's alone).
 
+use std::cell::Ref;
+use std::sync::OnceLock;
+
 use game_core::actors::Features as Actors;
 
 use crate::bindings::{Feature, FeatureKind};
@@ -73,7 +76,7 @@ const UI_MAP_SURFACES: [&str; 2] = ["ui.surface.map", "ui.surface.minimap"];
 
 /// A member of `longshot/map` or `longshot/navi` (or one of the two namespaces), or the UI's map surfaces.
 fn is_map(name: &str) -> bool {
-    let member = |prefix: &str| name == prefix || name.starts_with(prefix) && name[prefix.len()..].starts_with('.');
+    let member = |prefix: &str| is_member(name, prefix);
     member("map") || member("navi") || UI_MAP_SURFACES.contains(&name)
 }
 
@@ -97,38 +100,133 @@ fn scale_has(k: game_core::rules::ScaleKind) -> bool {
 }
 
 impl Services {
-    /// Whether this game build has the feature (the generated thunks' `has`).
+    /// Whether this game build has the feature (the generated thunks' `has`, on every call): a bit kept from the first
+    /// ask after an input changed ([`Services::features_changed`]); the content stage's declarations and the
+    /// [`live`] features asked each time.
     #[must_use]
     pub fn feature(&self, f: Feature) -> bool {
-        if is_stage_declaration(f.name()) && !self.content_staged() {
+        let fixed = fixed();
+        if fixed.stage.get(f) && !self.content_staged() {
             return false;
         }
-        if self.removed_feature(f.name()) {
-            return false;
+        if fixed.live.get(f) {
+            return self.asked().has(f);
         }
-        let previews = self.previews_on.borrow();
-        named_with(f.name(), f.kind(), self.audio_groups_known(), self.hosts().drawn, &previews)
+        if let Some(here) = &*self.features_here.borrow() {
+            return here.get(f);
+        }
+        let asked = self.asked();
+        let here = FeatureBits::of(|g| !fixed.live.get(g) && asked.has(g));
+        drop(asked);
+        let has = here.get(f);
+        *self.features_here.borrow_mut() = Some(here);
+        has
+    }
+
+    /// The kept answers of [`Services::feature`] dropped: one of their inputs changed. The services' own inputs (the
+    /// hosts, the previews, the removed features) call it; what the game build has is fixed for a run, so only a fake
+    /// game whose build changes (another version, or a site taken away: `allowPause(false)` and the like) calls it
+    /// from outside.
+    pub fn features_changed(&self) {
+        self.features_here.borrow_mut().take();
     }
 
     /// Preview features a fake game has (`Longshot.exe mod test`, a test's `allowTextShown`): here, as a game run that
     /// showed them would make them. Never the game's own: its previews are absent until a run shows them.
     pub fn set_previews_on(&self, names: Vec<String>) {
         *self.previews_on.borrow_mut() = names;
+        self.features_changed();
     }
 
     /// Features this game lacks whatever it has, as a build lacks a feature whose hook site is not placed yet: a fake
     /// game's (`Longshot.exe mod test`, a test's `game.removeFeature`). A namespace's members go with it.
     pub fn set_removed_features(&self, names: Vec<String>) {
         *self.removed_features.borrow_mut() = names;
+        self.features_changed();
     }
 
-    fn removed_feature(&self, name: &str) -> bool {
-        self.removed_features
-            .borrow()
-            .iter()
-            .any(|r| name == r || (name.starts_with(r.as_str()) && name[r.len()..].starts_with('.')))
+    /// The inputs of [`named_with`] the services hold, read once for many features.
+    fn asked(&self) -> Asked<'_> {
+        let hosts = self.hosts.borrow();
+        Asked {
+            removed: self.removed_features.borrow(),
+            previews: self.previews_on.borrow(),
+            audio_groups: hosts.audio.as_ref().is_some_and(|a| a.groups_known()),
+            drawn: hosts.drawn,
+        }
     }
 }
+
+/// What a feature's answer is made of besides the game build: the features a fake game took away and its previews,
+/// whether the audio mix knows the game's groups, what the renderer draws.
+struct Asked<'a> {
+    removed: Ref<'a, Vec<String>>,
+    previews: Ref<'a, Vec<String>>,
+    audio_groups: bool,
+    drawn: Drawn,
+}
+
+impl Asked<'_> {
+    fn has(&self, f: Feature) -> bool {
+        let name = f.name();
+        let removed = self.removed.iter().any(|r| is_member(name, r));
+        !removed && named_with(name, f.kind(), self.audio_groups, self.drawn, &self.previews)
+    }
+}
+
+/// Whether `name` is `prefix` or one of its members (`prefix.*`).
+fn is_member(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|t| t.is_empty() || t.starts_with('.'))
+}
+
+/// One bit a feature, at its place in [`Feature::ALL`].
+pub(super) struct FeatureBits(Box<[u64]>);
+
+impl FeatureBits {
+    fn of(mut has: impl FnMut(Feature) -> bool) -> Self {
+        let mut words = vec![0u64; Feature::ALL.len().div_ceil(64)];
+        for f in Feature::ALL {
+            if has(f) {
+                let i = f as usize;
+                words[i / 64] |= 1 << (i % 64);
+            }
+        }
+        Self(words.into_boxed_slice())
+    }
+
+    fn get(&self, f: Feature) -> bool {
+        let i = f as usize;
+        (self.0[i / 64] >> (i % 64)) & 1 != 0
+    }
+}
+
+/// What a feature is, whatever the run: a content stage's declaration, or one asked each time.
+struct Fixed {
+    stage: FeatureBits,
+    live: FeatureBits,
+}
+
+fn fixed() -> &'static Fixed {
+    static FIXED: OnceLock<Fixed> = OnceLock::new();
+    FIXED.get_or_init(|| Fixed {
+        stage: FeatureBits::of(|f| is_stage_declaration(f.name())),
+        // (a namespace or a module may answer by its members: asked each time when one of them is)
+        live: FeatureBits::of(|f| {
+            live(f.name())
+                || matches!(f.kind(), FeatureKind::Namespace | FeatureKind::Module)
+                    && Feature::ALL.iter().any(|m| is_member(m.name(), f.name()) && live(m.name()))
+        }),
+    })
+}
+
+/// Features whose answer can change at any time: the network's (the host says whether its engine is up) and the
+/// shape casts' (their classes are read from the game's memory, there once the game has made them: `game_core::rays`).
+fn live(name: &str) -> bool {
+    is_member(name, "net") || is_member(name, "ipc") || SHAPE_CASTS.contains(&name)
+}
+
+/// The casts and overlaps of a shape (`game_core::rays::SHAPES`).
+const SHAPE_CASTS: [&str; 2] = ["world.cast", "world.overlap"];
 
 /// The names of the features this game build has, given whether the audio mix knows the game's groups and what the
 /// renderer draws: what the loader's resolve is given at the start, before the services are made (`Hosts::audio`'s
@@ -166,7 +264,7 @@ fn drawn_for(name: &str, drawn: Drawn) -> bool {
 /// The hook sites a feature works through, any one of them enough (a feature its build's site table places none of
 /// is absent: its functions may be in the build, but no hook calls them). Empty: it needs none of these.
 fn sites_of(name: &str) -> &'static [&'static str] {
-    let member = |prefix: &str| name == prefix || name.starts_with(prefix) && name[prefix.len()..].starts_with('.');
+    let member = |prefix: &str| is_member(name, prefix);
     match name {
         _ if member("map.layer") || member("map.add") => &MAP_LAYER_SITES,
         _ if member("map.override") => &MAP_OVERRIDE_SITES,
@@ -198,7 +296,9 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "actors.setMaterialVisible" => &["actors.material"],
         // (Link's speed rate scales the speeds the game sets on his controller at these sites, as Movement speed does:
         //  all four are needed, `named_with` checks that; any one here only lets that check run)
-        "player.setSpeedRate" | "player.clearSpeedRate" => &SPEED_SITES,
+        "player.setSpeedRate" | "player.clearSpeedRate" | "player.state.gait" => &SPEED_SITES,
+        // (the mods' preferred target is taken where the attention system picks Link's lock-on)
+        "player.preferTarget" | "player.clearPreferredTarget" => &["player.lockOnPick"],
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => &["actors.animate"],
         "actors.setAnimRate" | "actors.clearAnimRate" => &["actors.animAdvance"],
         "actors.setAnimationRules" | "actors.clearAnimationRules" | "actors.animated" => &["actors.animPlay"],
@@ -215,6 +315,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "camera.override.lens" => &["camera.lens", "jitter.viewRows", "jitter.viewRowX", "jitter.viewRowY"],
         "camera.override.collide" => &["physics.stepped", "physics.steppedOther"],
         "game.songPlayed" => &["ocarina.melody"],
+        // (the lock-on cursor's arrows: the attention system's own hide, game_core::hud::lock_on)
+        "ui.hud.lockOn" => &[game_core::hud::lock_on::SITE, game_core::hud::lock_on::SCREEN_SITE],
         _ => &[],
     }
 }
@@ -251,6 +353,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     // (the UI's map surfaces: the UI's own, but there only with the map screen's engine, before the UI's own prefix)
     if UI_MAP_SURFACES.contains(&name) {
         return game_core::map::available();
+    }
+    // (the lock-on cursor's hide: its two sites, before the UI's own prefix)
+    if name == "ui.hud.lockOn" {
+        return game_core::hud::lock_on::available();
     }
     if let Some(own) = host_own(name) {
         return own;
@@ -304,10 +410,20 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.state.skulltulas" => player_has(game_core::player::field::TOKENS),
         "player.state.heartPieces" => player_has(game_core::player::field::PIECES),
         "player.state.airPeakY" => player_has(game_core::player::field::AIR_PEAK),
+        // (Link's actor, named through the list)
+        "player.actor" => player_has(game_core::player::field::PRESENT) && actors_have(Actors::LIST),
         // (the attention system's variable named in this build; the actor named through the list)
         "player.target" => player_has(game_core::player::field::TARGET) && actors_have(Actors::LIST),
         // (Navi's owner and class named in this build; the actor named through the list)
         "player.attention" => player_has(game_core::player::field::ATTENTION) && actors_have(Actors::LIST),
+        // (the attention component's class and the game's clear of its candidates named in this build)
+        "player.blockLockOn" => {
+            player_has(game_core::player::field::PRESENT) && game_core::player::block_lock_on_available()
+        }
+        // (the attention system's update named in this build; the actor named through the list)
+        "player.preferTarget" | "player.clearPreferredTarget" => {
+            game_core::player::prefer_target_available() && actors_have(Actors::LIST)
+        }
         "player.resetAirPeak" => player_has(game_core::player::field::PRESENT | game_core::player::field::AIR_PEAK),
         "player.set" => {
             use game_core::player::field as p;
@@ -318,6 +434,13 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.setSpeedRate" | "player.clearSpeedRate" => {
             player_has(game_core::player::field::PRESENT) && SPEED_SITES.iter().all(|s| placed(s))
         }
+        // (his gait is classed at the same four sites, against his run: the build's speeds known)
+        "player.state.gait" => {
+            player_has(game_core::player::field::PRESENT)
+                && game_core::debug::speeds_known()
+                && SPEED_SITES.iter().all(|s| placed(s))
+        }
+        "player.speeds" => player_has(game_core::player::field::PRESENT) && game_core::debug::speeds_known(),
         "player.setAge" | "world" | "world.destinations" | "world.travel" | "world.states" | "world.state"
         | "world.setState" => true,
         // (the closest-point call, the manager's variable and the update's site found in this build: game_core::nav)
@@ -326,15 +449,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "world.ray" => game_core::rays::features() & game_core::rays::ON != 0,
         // (and the game's every-hit ray query: its constructor, its hit list's vtable and clear)
         "world.rayAll" => game_core::rays::features() & game_core::rays::ALL != 0,
-        "world.sphereCast"
-        | "world.sphereCastAll"
-        | "world.capsuleCast"
-        | "world.capsuleCastAll"
-        | "world.boxCast"
-        | "world.boxCastAll"
-        | "world.overlapSphere"
-        | "world.overlapCapsule"
-        | "world.overlapBox" => game_core::rays::features() & game_core::rays::SHAPES != 0,
+        _ if SHAPE_CASTS.contains(&name) => game_core::rays::features() & game_core::rays::SHAPES != 0,
         // (the catalogue ships with Longshot; its states read flags every build has)
         "progress" | "progress.catalogue" | "progress.lists" | "progress.details" | "progress.text"
         | "progress.states" | "progress.changed" => true,
@@ -344,7 +459,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.grant" | "items.pending" | "items.remove" => items.give,
         "items.held" => items.held,
         "items.equipmentEligible" | "items.setEquipment" | "items.clearEquipment" => game_core::gear::available(),
-        "items.equipmentWorn" => game_core::gear::available(),
+        "items.equipmentWorn" | "items.equipmentChanged" => game_core::gear::available(),
         "items.setEquipmentWorn" | "items.setAccessoryWorn" => game_core::gear::wear_available(),
         "items.nativeItemEligible" | "items.nativeItemSelected" | "items.selectNativeItem" => {
             game_core::quick_select::selection_available()
@@ -394,6 +509,9 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         }
         "actors.freeze" => game_core::pose::features().hold && actors_have(Actors::LIST),
         "actors.animation" | "actors.faceNames" => game_core::anim::features().read && actors_have(Actors::LIST),
+        // (the keys are read of the live table; a play is a write of its own, made through the game's play by name)
+        "actors.sounds" => actors_have(Actors::LIST),
+        "actors.playSound" => actors_have(Actors::LIST | Actors::SOUND),
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => {
             game_core::anim::features().ask && actors_have(Actors::LIST)
         }
@@ -540,6 +658,16 @@ mod tests {
         }
         // (Movement speed's own sites are the same four: a build placing all of them has both)
         assert!(with_placed(|s| SPEED_SITES.contains(&s), || here("player.setSpeedRate")));
+        // (his gait is classed at the same sites against the build's speeds: all four, and the build whose speeds are
+        //  known; his speeds need no site)
+        host_sys::fake::set_build("t", game_core::layout::debug::SPEEDS_BUILD);
+        let field = |name| named(name, FeatureKind::Field, false, Drawn::default());
+        assert!(with_placed(|_| true, || field("player.state.gait")), "all four placed, the build's speeds known");
+        assert!(!with_placed(|s| s != "player.speedSet", || field("player.state.gait")), "three of four");
+        assert!(with_placed(|_| false, || here("player.speeds")), "no site needed");
+        host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
+        assert!(!with_placed(|_| true, || field("player.state.gait")), "another build");
+        assert!(!here("player.speeds"), "another build");
     }
 
     #[test]
@@ -576,6 +704,9 @@ mod tests {
         //  a build placing some of them has the feature absent)
         assert_eq!(sites_of("player.setSpeedRate"), SPEED_SITES);
         assert_eq!(sites_of("player.clearSpeedRate"), SPEED_SITES);
+        // (Link's preferred lock-on target: the attention system's pick)
+        assert_eq!(sites_of("player.preferTarget"), ["player.lockOnPick"]);
+        assert_eq!(sites_of("player.clearPreferredTarget"), ["player.lockOnPick"]);
         assert!(sites_of("actors.spawn").is_empty() && sites_of("log.info").is_empty());
         // (a blocked hit is told from the game's guard function alone, not the actors' update)
         assert_eq!(sites_of("actors.guarded"), ["actors.guard"]);
@@ -588,10 +719,25 @@ mod tests {
             "player.kill",
             "player.resetAirPeak",
             "player.setSpeedRate",
+            "player.preferTarget",
         ] {
             assert!(!named(name, FeatureKind::Function, false, Drawn::default()), "{name}");
         }
         assert!(!named("actors.guarded", FeatureKind::Event, false, Drawn::default()), "no guard site placed");
+    }
+
+    /// The lock-on cursor's hide (`setHudVisibility("lockOn", ...)`) is here only where the build places its two sites, the
+    /// UI's own prefix notwithstanding.
+    #[test]
+    fn the_lock_on_cursor_is_here_with_its_sites() {
+        assert_eq!(sites_of("ui.hud.lockOn"), ["hud.lockOnHidden", "hud.screenUpdate"]);
+        let kind = Feature::ALL.iter().find(|f| f.name() == "ui.hud.lockOn").expect("the schema's feature").kind();
+        host_sys::fake::reset();
+        host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
+        assert!(!named("ui.hud.lockOn", kind, false, Drawn::default()), "no site placed");
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        assert!(named("ui.hud.lockOn", kind, false, Drawn::default()), "the build places it");
+        host_sys::fake::set_build("", "");
     }
 
     /// `longshot/map` and `longshot/navi` are absent where the build places no map site (the stand-in's), and here
@@ -640,6 +786,52 @@ mod tests {
         let id = crate::call::ModId::new("me/a");
         services.content_added(&id, content::plan::Content::new("me/a", "en"));
         assert!(services.feature(*item), "a stage's declarations were added");
+    }
+
+    /// Every feature's kept answer is the one asked afresh, across each change of its inputs: the removed features, the
+    /// previews, the hosts (what the renderer draws, the map's stand-in), a content stage, the game's build and its
+    /// sites' placement.
+    #[test]
+    fn kept_answers_are_the_ones_asked_afresh() {
+        assert!(Feature::ALL.iter().enumerate().all(|(i, f)| *f as usize == i), "a feature's bit is its place");
+        host_sys::fake::reset();
+        let services = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let check = |what: &str| {
+            let fresh: Vec<bool> = Feature::ALL
+                .iter()
+                .map(|f| (!fixed().stage.get(*f) || services.content_staged()) && services.asked().has(*f))
+                .collect();
+            for (f, want) in Feature::ALL.iter().zip(fresh) {
+                assert_eq!(services.feature(*f), want, "{}: {what}", f.name());
+            }
+        };
+        let log = Feature::ALL.iter().copied().find(|f| f.name() == "log.info").unwrap();
+        check("at the start");
+        assert!(services.feature(log));
+        services.set_removed_features(vec!["log".into(), "actors".into()]);
+        check("features removed");
+        assert!(!services.feature(log), "a removed namespace's member");
+        services.set_previews_on(vec!["game.textShown".into()]);
+        check("a preview on");
+        let drawn = Drawn { map: true, world: true, effects: true, ..Drawn::default() };
+        services.set_hosts(super::super::host::Hosts { drawn, ..Default::default() });
+        check("what the renderer draws");
+        services.content_added(&crate::call::ModId::new("me/a"), content::plan::Content::new("me/a", "en"));
+        check("a content stage");
+        // (a fake game whose build changes: every site of the build placed, its features with them)
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        services.features_changed();
+        check("a build with a site table");
+        with_placed(
+            |s| s != "player.speedMove",
+            || {
+                services.features_changed();
+                check("one site not placed");
+            },
+        );
+        services.set_removed_features(Vec::new());
+        check("nothing removed");
+        assert!(services.feature(log));
     }
 
     /// What a host's renderer does not draw (`Drawn::default()`: the tests' services) is absent, so `has()` says so and

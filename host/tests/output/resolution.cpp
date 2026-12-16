@@ -144,17 +144,62 @@ TEST_CASE("none chosen: the game's 2560x1440, or the screen's own size where tha
     }
 }
 
-TEST_CASE("only a headset's picture is narrower than 5:4 (hos_wide_shown, the widescreen mod's Picture::for_screen's twin)") {
+/* host/hos_wide_size.h's functions as the C calls them: game/crates/wide-size's C ABI, the one copy of the picture's
+   size the host's start, the renderer and the Insert menu share (its own tests check the sizes themselves). */
+TEST_CASE("the picture's size from C: the crate's exports") {
+    struct Shown { unsigned ow, oh; int ultrawide; unsigned sw, sh; double max; unsigned w, h; };
+    const Shown cases[] = {
+        {1920, 1080, 1, 3440, 1440, 0.0, 2584, 1080},      // (2580 exactly, half way between two multiples of 8: up)
+        {1920, 1080, 0, 3440, 1440, 0.0, 1920, 1080},      // (the game's 16:9)
+        {2560, 1440, 1, 1920, 1080, 0.0, 2560, 1440},      // (a 16:9 screen)
+        {3840, 2160, 1, 5120, 1440, 0.0, 6256, 1760},      // (32:9 kept to 5120 x 2160's pixels)
+        {2560, 1440, 1, 7680, 1440, 0.0, 7680, 1440},      // (48:9: a step of 24 rows)
+        {3840, 2160, 1, 7680, 1440, 8294400.0, 6528, 1224},// (HOS_WIDE_MAX_PX at 3840 x 2160's)
+        {7680, 2160, 0, 0, 0, 0.0, 7680, 2160},            // (a native 32:9 output kept)
+        {7680, 2160, 0, 0, 0, 8294400.0, 5400, 1520},      // (HOS_WIDE_MAX_PX caps it too)
+        {2560, 1600, 0, 0, 0, 0.0, 2560, 1600},            // (16:10: its own)
+    };
+    for (const auto& c : cases) {
+        unsigned w = 1, h = 1;
+        hos_wide_shown(c.ow, c.oh, c.ultrawide, 0, c.sw, c.sh, c.max, &w, &h);
+        CAPTURE(c.ow);
+        CAPTURE(c.oh);
+        CAPTURE(c.sw);
+        CAPTURE(c.max);
+        CHECK(w == c.w);
+        CHECK(h == c.h);
+    }
+    CHECK(hos_output_size_valid(7680, 2160) == 1);
+    CHECK(hos_output_size_valid(7680, 4320) == 0);
+    CHECK(hos_output_size_valid(1000, 900) == 0);
+    uint32_t num = 9, den = 9;
+    CHECK(hos_wide_ratio_parse("21:9", &num, &den) == 1);
+    CHECK((num == 7 && den == 3));
+    CHECK(hos_wide_ratio_parse("2.3889", &num, &den) == 1);
+    CHECK((num == 23889 && den == 10000));
+    CHECK(hos_wide_ratio_parse("junk", &num, &den) == 0);
+    CHECK((num == 0 && den == 0));
+    CHECK(hos_wide_ratio_parse(nullptr, &num, &den) == 0);
+    CHECK(hos_wide_ratio_parse("24e-1", &num, &den) == 1);
+    CHECK((num == 12 && den == 5));
+    /* (HOS_WIDE_MAX_PX as the start reads it: a hexadecimal number is none, where atof read 8388608) */
+    CHECK(hos_wide_max_parse("8294400") == 8294400.0);
+    CHECK(hos_wide_max_parse("0x800000") == 0.0);
+    CHECK(hos_wide_max_parse("1e99") == 7680.0 * 2160.0);
+    CHECK(hos_wide_max_parse(nullptr) == 0.0);
+}
+
+TEST_CASE("only a headset's picture is narrower than 5:4 (hos_wide_shown: game/crates/wide-size's picture with headset)") {
     // (a 2560x1440 output, the Aspect ratio at the screen's shape: an eye's 0.9 and a square screen are the game's 16:9 for a
     // screen and their own shape for a headset, at the output's height; 0.5 is kept at 3:4; a 1.1 screen is 5:4 for a screen,
     // its own for a headset; 4:3 and 21:9 the same for both)
-    const struct { int sw, sh, headset; unsigned w, h; } cases[] = {
+    const struct { unsigned sw, sh; int headset; unsigned w, h; } cases[] = {
         {1296, 1440, 0, 2560, 1440}, {1296, 1440, 1, 1296, 1440}, {1440, 1440, 0, 2560, 1440}, {1440, 1440, 1, 1440, 1440},
         {720, 1440, 1, 1080, 1440},  {1584, 1440, 0, 1800, 1440}, {1584, 1440, 1, 1584, 1440}, {1920, 1440, 0, 1920, 1440},
         {1920, 1440, 1, 1920, 1440}, {3440, 1440, 0, 3440, 1440}, {3440, 1440, 1, 3440, 1440}};
     for (const auto& c : cases) {
         unsigned w = 1, h = 1;
-        hos_wide_shown(2560, 1440, 1, c.headset, c.sw, c.sh, 5120.0 * 2160.0, &w, &h);
+        hos_wide_shown(2560, 1440, 1, c.headset, c.sw, c.sh, 0.0, &w, &h);   /* (0: HOS_WIDE_MAX_PX not set) */
         CAPTURE(c.sw);
         CAPTURE(c.headset);
         CHECK(w == c.w);
@@ -171,6 +216,59 @@ TEST_CASE("the renderer is told the picture made where an output is chosen, and 
     CHECK(hos_wide_reported(1, 1, 1296, 1440));
     CHECK(!hos_wide_reported(1, 1, 0, 0));
     CHECK(!hos_wide_reported(0, 1, 0, 0));
+    // (hos_wide_eye: only a headset's shape narrower than 5:4 takes the game's own size; 21:9 and 5:4 keep its 16:9)
+    CHECK(hos_wide_eye(1, 1296, 1440));
+    CHECK(hos_wide_eye(1, 1584, 1440));
+    CHECK(!hos_wide_eye(1, 1800, 1440));
+    CHECK(!hos_wide_eye(1, 3440, 1440));
+    CHECK(!hos_wide_eye(0, 1296, 1440));
+    CHECK(!hos_wide_eye(1, 0, 0));
+    // (hos_wide_start_shape: the renderer's shape is the start's. HOS_ASPECT's whatever the Aspect ratio says, so a
+    // headset at a 1296 x 1440 display with HOS_ASPECT=21:9 keeps the game's own 16:9, as the start does; else the
+    // screen's where the Aspect ratio follows it)
+    {
+        unsigned w = 9, h = 9;
+        CHECK(hos_wide_start_shape("21:9", 1, 1296, 1440, &w, &h) == 1);
+        CHECK(w == 7u);
+        CHECK(h == 3u);
+        CHECK(!hos_wide_eye(1, w, h));
+        CHECK(hos_wide_start_shape("0.9", 0, 3440, 1440, &w, &h) == 1);
+        CHECK(w == 9u);
+        CHECK(h == 10u);
+        CHECK(hos_wide_eye(1, w, h));
+        CHECK(hos_wide_start_shape("0", 1, 3440, 1440, &w, &h) == 0);
+        CHECK(w == 0u);
+        CHECK(h == 0u);
+        CHECK(hos_wide_start_shape(nullptr, 1, 1296, 1440, &w, &h) == 1);
+        CHECK(w == 1296u);
+        CHECK(h == 1440u);
+        CHECK(hos_wide_start_shape(nullptr, 0, 1296, 1440, &w, &h) == 0);
+        CHECK(w == 0u);
+        CHECK(hos_wide_start_shape(nullptr, 1, 0, 0, &w, &h) == 0);
+        // (a shape's sides past an int, whole (BeanBot F20): 2.147483649 is 2147483649 / 10^9; 4294967295:1 the
+        // widest a shape is, held to 48:9 as the start holds it: the picture of a 48:9 screen)
+        CHECK(hos_wide_start_shape("2.147483649", 1, 0, 0, &w, &h) == 1);
+        CHECK(w == 2147483649u);
+        CHECK(h == 1000000000u);
+        CHECK(hos_wide_start_shape_of(1, 4294967295u, 1u, 0, 0, 0, &w, &h) == 1);
+        CHECK(w == 4294967295u);
+        CHECK(h == 1u);
+        {
+            unsigned ww = 0, wh = 0, sw48 = 0, sh48 = 0;
+            hos_wide_shown(1920, 1080, 1, 0, w, h, 0.0, &ww, &wh);
+            hos_wide_shown(1920, 1080, 1, 0, 7680, 1440, 0.0, &sw48, &sh48);
+            CHECK(ww == sw48);
+            CHECK(wh == sh48);
+            CHECK(ww > 1920u);
+        }
+        CHECK(hos_wide_start_shape_of(1, 0, 0, 1, 3440, 1440, &w, &h) == 0);
+        // (HOS_ASPECT=16:9 with the Aspect ratio at a 21:9 monitor's shape: the start's 16:9, not the monitor's)
+        unsigned pw = 0, ph = 0;
+        CHECK(hos_wide_start_shape("16:9", 1, 3440, 1440, &w, &h) == 1);
+        hos_wide_shown(1920, 1080, 1, 0, w, h, 0.0, &pw, &ph);
+        CHECK(pw == 1920u);
+        CHECK(ph == 1080u);
+    }
 }
 
 LS_SELF_MAIN(run_case)

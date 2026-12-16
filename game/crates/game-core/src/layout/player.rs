@@ -57,6 +57,34 @@ pub const POS_AT: u64 = 0x31c;
 /// e0f3ccfa.
 pub const ATTENTION_LOCK_ON: u64 = 0xb68;
 
+/// In his components: his attention component (a pointer), the one f_80992d40 answers for an actor, of the class
+/// `Location::player_attentionClass` names. It keeps the candidates he may lock on to and the time lock-on stays
+/// invalid; the BT action OneShotSetTimerInvalidAttentionLockOn (f_8295dea0) empties the one
+/// (`Location::player_attentionClear`) and sets the other. Build e0f3ccfa.
+pub const COMPONENTS_ATTENTION: Field<u64> = Field::new(0x158);
+/// In his attention component: its actor (him), as f_82de5df0 reads it.
+pub const ATTENTION_ACTOR: Field<u64> = Field::new(0x18);
+/// In his attention component: how many candidates its list holds (the clear sets it to 0, under the list's mutex).
+pub const ATTENTION_CANDIDATES: Field<i32> = Field::new(0x78);
+/// In his attention component: the candidates, an array of [`ATTENTION_CANDIDATES`] node pointers. Each node's first
+/// word is its candidate's record, whose [`CANDIDATE_ACTOR`] is the actor. The attention system's update (f_8022ffc0)
+/// locks on to the first node's actor, read under the list's mutex (+0x98).
+pub const ATTENTION_NODES: Field<u64> = Field::new(0x80);
+/// In a candidate node: its record (a pointer).
+pub const NODE_RECORD: Field<u64> = Field::new(0);
+/// In a candidate's record: its actor (a pointer), the one f_8022ffc0 sets the lock-on link to.
+pub const CANDIDATE_ACTOR: Field<u64> = Field::new(0x8);
+/// The most candidates [`crate::player::site_pick`] looks through (the game's lists hold a few).
+pub const CANDIDATES_MAX: i32 = 64;
+/// In his attention component: the seconds lock-on stays invalid. While it is above about 1e-7, f_82de63f0 (its
+/// class's slot 0x88) does not put the component among the attention system's active receivers. The BT action sets
+/// it, and [`ATTENTION_INVALID_SET`], to its seconds, and [`ATTENTION_INVALID_END`] to -1.
+pub const ATTENTION_INVALID: Field<f32> = Field::new(0x180);
+/// In his attention component: the seconds the BT action set the timer to.
+pub const ATTENTION_INVALID_SET: Field<f32> = Field::new(0x184);
+/// In his attention component: the float the BT action sets to -1 with the timer.
+pub const ATTENTION_INVALID_END: Field<f32> = Field::new(0x188);
+
 /// Navi, as QueryNaviGetAttentionActorLink (f_82a8c810) and QueryNaviAttentionType (f_82a8b6e0) find her through
 /// f_80ccf800: the object `Location::player_naviOwner` holds, its +0x1f0 a parts table whose count (`NAVI_PARTS_COUNT`)
 /// is above `NAVI_PART` and whose array (`NAVI_PARTS`) holds her part at `NAVI_PART`, of the class whose vtable's slot

@@ -179,7 +179,7 @@ fn a_lifted_unit_s_text_made_on_demand_compiles_to_its_file_s_object_and_is_kept
     std::fs::create_dir_all(&gen_dir).unwrap();
     std::fs::create_dir_all(&obj).unwrap();
     let text = "source_filename = \"lifted_80000000.ll\"\ndefine i32 @f_80000000(i32 %a) {\n  %b = add i32 %a, 1\n  ret i32 %b\n}\n";
-    let sha1 = build_core::key::sha1_hex(text.as_bytes());
+    let sha1 = build_base::key::sha1_hex(text.as_bytes());
     let unit = |listed: &str, object: &str| Unit {
         name: "lifted_80000000.ll".into(),
         module: Module::Game,

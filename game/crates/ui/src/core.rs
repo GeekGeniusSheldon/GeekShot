@@ -7,23 +7,26 @@
 //! returns `None` (the renderer draws its last frame again, uploading nothing).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
 use crate::atlas::{Atlas, Miss};
-use crate::doc::{ImageRef, ModDoc};
+use crate::doc::{ImageRef, ModDoc, Node};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
 use crate::input::{Input, Output, PauseNavigation, PopoutAsk, button, flag, nav as navb, out, vk};
 use crate::layout::{self, LayoutCx, RootLayout, TITLE_BAR, TextCache};
 use crate::nav::{self, Dir, Item};
-use crate::ops::{Action, Change, Kind, Surface, want};
+use crate::ops::{Action, Change, Kind, Surface, WINDOW_SIZE, want};
 use crate::paint::{self, Hit, PaintCx, Painted};
 use crate::pause_body::PauseBody;
 use crate::pause_footer::{Footer, Spec as PauseFooter};
-use crate::style::{Direction, Theme, state};
+use crate::style::{Computed, Direction, Inherited, Theme, state};
 use crate::text::{EditOutcome, Editor, Fonts};
-use crate::widgets::{Drag, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, popup_row_at, slider_value};
+use crate::widgets::{
+    Drag, Grip, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, popup_row_at, slider_value,
+};
 
 /// Whether the control under the pointer takes the focus as the pointer moves onto it (as many game menus do), or
 /// only shows its hover while the focus stays where the keys or the controller left it (as a web page does: a click
@@ -32,6 +35,8 @@ use crate::widgets::{Drag, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, 
 const HOVER_FOCUSES: bool = false;
 /// How far past a row the pointer keeps its help, virtual px: the gap to the next row.
 const HELP_GAP: f32 = 16.0;
+/// A resizable window's grip, virtual px: the square at its bottom-right corner that a drag resizes it by.
+const GRIP: f32 = 28.0;
 /// The least a popped-out window is laid out at when the player resizes its system window, virtual px of its own: its
 /// title bar's two boxes (the host keeps its system window bigger: host/posix/display_sdl.c's `POP_MIN_W`).
 const POP_MIN: [f32; 2] = [2.0 * TITLE_BAR, TITLE_BAR];
@@ -204,6 +209,8 @@ pub struct Host {
     /// The banner's action's place, pixels (left, top, right, bottom): a `banner` Choice of the hosted page is drawn
     /// and clicked there (the Insert menu's power menu).
     pub action: Option<[f32; 4]>,
+    /// Room under the banner action for a settings root with `banner`, in pixels (left, top, right, bottom).
+    pub banner_dialog: Option<[f32; 4]>,
     /// The page's density: everything in it and in the banner's titles at this scale (0: 1, the full size; the Insert
     /// menu's compact: [`COMPACT_DENSITY`]). Insert menu changes ease. Pause pages follow the fitted canvas immediately.
     pub density: f32,
@@ -233,11 +240,43 @@ impl Host {
 pub const COMPACT_DENSITY: f32 = 0.625;
 /// The built-in themes, first in the themes' list: a place past them is a mod's theme.
 pub const BUILTIN_THEMES: i32 = 3;
+
+/// The root a node is under (its topmost ancestor, it if it has none), while it is in a tree; `None` for a node not
+/// in one (created, not inserted yet).
+fn top_of(doc: &ModDoc, id: u32) -> Option<u32> {
+    let mut at = id;
+    for _ in 0..crate::caps::DEPTH {
+        let n = doc.nodes.get(&at)?;
+        if n.parent == 0 {
+            return (at != id || doc.roots.contains(&at)).then_some(at);
+        }
+        at = n.parent;
+    }
+    None
+}
+
+/// The topmost ancestor of a node (it if it has none).
+fn topmost(doc: &ModDoc, id: u32) -> u32 {
+    let mut at = id;
+    for _ in 0..crate::caps::DEPTH {
+        match doc.nodes.get(&at) {
+            Some(n) if n.parent != 0 => at = n.parent,
+            _ => break,
+        }
+    }
+    at
+}
+
+/// Roots no longer shown kept laid out to be shown again ([`Core`]'s `parked`), at most.
+const PARKED_ROOTS: usize = 16;
 /// The way back from a mod's theme that cannot be read: this key in the Insert menu (F10), or the compact key or button
 /// pressed [`WAY_BACK_PRESSES`] times within [`WAY_BACK_SECONDS`].
 const WAY_BACK_KEY: u16 = 0x79;
 const WAY_BACK_PRESSES: usize = 5;
 const WAY_BACK_SECONDS: f64 = 3.0;
+/// How long a pad Keybind listens with nothing pressed before it stops, ns: a controller's way out, since every one of
+/// its buttons is one to take.
+const PAD_LISTEN_NS: i64 = 5_000_000_000;
 
 /// How long the hosted page's density eases, seconds (the menu's frame's transitions are the same).
 pub const DENSITY_EASE: f32 = 0.18;
@@ -307,6 +346,8 @@ struct Root {
     /// it was last painted: what a click is tested against until its new props are laid out and painted.
     titled: bool,
     poppable: bool,
+    /// A slot filler's: the width it was last laid out to (its slot's), which a slot only moved or scrolled keeps.
+    laid_width: Option<f32>,
 }
 
 impl Default for Root {
@@ -324,6 +365,7 @@ impl Default for Root {
             shown: false,
             titled: true,
             poppable: true,
+            laid_width: None,
         }
     }
 }
@@ -411,6 +453,10 @@ pub struct Core {
     /// The Canvas with `onPointer` the pointer is over: told "move" as the pointer moves over it, "leave" as it goes.
     canvas_over: Option<Key>,
     press: Option<Key>,
+    /// The List with `clickSelectsFirst` the held click went down on, and the row it may press: the selected row the
+    /// button went down on, none when it went down off it (another row, or no row). Its release presses that row only
+    /// if it is still the selected one. Cleared as the left button goes down.
+    list_chose: Option<(Key, Option<u32>)>,
     /// Briefly show the pressed style when a pause page's button is confirmed by keys or a pad.
     pause_confirm: Option<(Key, f32)>,
     editor: Option<(Key, Editor, Arc<str>)>,
@@ -440,6 +486,9 @@ pub struct Core {
     /// The hosted page's asks for the next output, once: [`out::BACK`], [`out::CLOSE`].
     host_asks: u32,
     cascade: u32,
+    /// A window let go by its grip this tick, and its place when it was taken ([`Grip::before`]): its onResize once it
+    /// is laid out.
+    resize_settle: Option<(Key, Option<Place>, [f32; 2])>,
     /// The windows (and the hosted page) that asked for the focus as they opened, and whether each took the window's
     /// focus already: one painted with no control yet (a page still loading) keeps its ask until a control shows.
     want_focus: Vec<(Key, bool)>,
@@ -459,6 +508,8 @@ pub struct Core {
     hosted_bar: Option<[f32; 4]>,
     /// The host's banner action's place (`Host::action`), while it hosts a page.
     hosted_action: Option<[f32; 4]>,
+    /// The hosted page draws its own card under the banner action this tick.
+    banner_dialog: bool,
     hosted_alpha: f32,
     pause_body: Option<PauseBody>,
     pause_coverage: std::cell::RefCell<Option<pause_input::Coverage>>,
@@ -472,6 +523,14 @@ pub struct Core {
     compacts: u32,
     /// The last present's input was the controller's (a `"grab"` hint is its Y).
     pad: bool,
+    /// The controllers' inputs held in the last present ([`Input::pad`]): those held as a pad Keybind starts listening.
+    pad_held: u32,
+    /// A pad Keybind listening: the inputs pressed since it began (its chord so far), and those held as it began,
+    /// each left out until let go ([`Core::listen_pad`]).
+    chord: [u32; 2],
+    /// Since when (the host's clock, ns) a pad Keybind has listened with nothing pressed: [`PAD_LISTEN_NS`] of it
+    /// stops it.
+    chord_quiet_since: Option<i64>,
     /// The themes there are and the player's place in them.
     themes: Arc<[Theme]>,
     chosen: i32,
@@ -498,12 +557,28 @@ pub struct Core {
     help_over: Option<Key>,
     /// The last control reported to `onHelp`, with the pause visit that owns its clear notification.
     helped: Option<(Key, Option<u64>)>,
+    /// Its label and help as they were told: told again when they change while the player stays at it.
+    helped_texts: (String, String),
+    /// The Boxes that came to ask (`onHelp`) since the last tell: told what shows now though it did not change.
+    help_new: Vec<Key>,
+    /// The Boxes a change of the help had no room for in the event queue: told what their root shows once there is.
+    /// Each with the pause visit of the help its root showed when it was owed: a clear belongs to that visit, as the
+    /// clear told at once does.
+    help_owed: Vec<(Key, Option<u64>)>,
     /// The Scrolls and Lists that follow their end the player scrolled away from it.
     unfollowed: std::collections::HashSet<Key>,
     /// Each Scroll's `selected` child last scrolled into view.
     revealed: HashMap<Key, u32>,
     /// Layouts and paints done (the metrics).
     pub work: Work,
+    /// Roots whose nodes' states moved, to be restyled ([`Self::restyle_pending`]).
+    restyle: HashSet<Key>,
+    /// Roots no longer shown whose nodes are still there (a window closed), kept to be shown again
+    /// ([`Self::mark_dirty`]), oldest first in `parked_order`.
+    parked: HashMap<Key, Root>,
+    parked_order: Vec<Key>,
+    /// The roots a node moved out of since the last tick ([`Self::note_change`]): none of them is parked at it.
+    left: Vec<Key>,
     /// The animations' clock: the presents' seconds added up.
     clock: f64,
     /// The present clock, ms (`Input::now_ns`): what a style's drift moves by.
@@ -550,6 +625,41 @@ pub struct Work {
     pub frames: u64,
     /// Ticks that changed nothing.
     pub idle: u64,
+    /// Roots whose state moved (hover, focus, press) given their new styles in place, painted again, not laid out.
+    pub restyles: u64,
+}
+
+/// The state bits a mod's nodes are laid out and painted in now (hover, focus, press, a Keybind listening, the keys'
+/// mode): `of(id)`, without the node's own (disabled, selected) and those inherited from a control it is in.
+#[derive(Debug, Clone, Copy)]
+struct NodeStates {
+    serial: u32,
+    hover: Option<Key>,
+    focus: Option<Key>,
+    press: Option<Key>,
+    listening: Option<Key>,
+    keys: u8,
+}
+
+impl NodeStates {
+    fn of(&self, id: u32) -> u8 {
+        let key = (self.serial, id);
+        let mut s = self.keys;
+        if self.hover == Some(key) {
+            s |= state::HOVER;
+        }
+        if self.focus == Some(key) {
+            s |= state::FOCUS;
+        }
+        if self.press == Some(key) {
+            s |= state::PRESS;
+        }
+        // (a Keybind waiting for its key is selected: its look says so)
+        if self.listening == Some(key) {
+            s |= state::SELECTED;
+        }
+        s
+    }
 }
 
 impl Default for Core {
@@ -646,6 +756,39 @@ fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]
 }
 
+/// The Boxes a change of the help had no room for (`owed`), each told what its root shows now: `now`'s label and help
+/// in the root of the control shown, with its visit; nothing elsewhere, with the visit the Box was owed under (a pause
+/// page's clear is dropped with its visit, as one told at once is). One `told` this frame, gone or no longer asking is
+/// let go; the ones the queue still has no room for are given back.
+fn tell_owed(
+    mods: &BTreeMap<u32, ModDoc>,
+    events: &mut Vec<Event>,
+    owed: Vec<(Key, Option<u64>)>,
+    now: Option<(Key, Option<u64>)>,
+    (label, help): (&str, &str),
+    told: &[Key],
+) -> Vec<(Key, Option<u64>)> {
+    let mut left: Vec<(Key, Option<u64>)> = Vec::new();
+    for (k, owed_visit) in owed {
+        if told.contains(&k) || left.iter().any(|(l, _)| *l == k) {
+            continue;
+        }
+        let Some(d) = mods.get(&k.0) else { continue };
+        if !d.nodes.get(&k.1).is_some_and(|n| n.props.want & want::HELP != 0) {
+            continue;
+        }
+        if events.len() >= crate::caps::EVENTS {
+            left.push((k, owed_visit));
+            continue;
+        }
+        let shows = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == d.root_of(k.1));
+        let ((label, help), pause_visit) = shows.map_or((("", ""), owed_visit), |(_, visit)| ((label, help), visit));
+        let payload = Payload::Help(label.to_owned(), help.to_owned());
+        events.push(Event { mod_serial: k.0, node: k.1, kind: Ev::Help, payload, pause_visit });
+    }
+    left
+}
+
 impl Core {
     /// An empty UI, the Modern dark theme, the bundled fonts.
     #[must_use]
@@ -678,6 +821,7 @@ impl Core {
             bar_to: 0.0,
             canvas_over: None,
             press: None,
+            list_chose: None,
             pause_confirm: None,
             editor: None,
             widgets: Widgets::default(),
@@ -699,6 +843,7 @@ impl Core {
             copied: None,
             host_asks: 0,
             cascade: 0,
+            resize_settle: None,
             want_focus: Vec::new(),
             world: HashMap::new(),
             map: Arc::default(),
@@ -708,6 +853,7 @@ impl Core {
             hosted: None,
             hosted_bar: None,
             hosted_action: None,
+            banner_dialog: false,
             hosted_alpha: 1.0,
             pause_body: None,
             pause_coverage: std::cell::RefCell::default(),
@@ -716,6 +862,9 @@ impl Core {
             dense_reveal: false,
             compacts: 0,
             pad: false,
+            pad_held: 0,
+            chord: [0; 2],
+            chord_quiet_since: None,
             themes: Theme::built_in().into(),
             chosen: 0,
             language: String::new(),
@@ -730,9 +879,16 @@ impl Core {
             again: false,
             help_over: None,
             helped: None,
+            helped_texts: (String::new(), String::new()),
+            help_new: Vec::new(),
+            help_owed: Vec::new(),
             unfollowed: std::collections::HashSet::new(),
             revealed: HashMap::new(),
             work: Work::default(),
+            restyle: HashSet::new(),
+            parked: HashMap::new(),
+            parked_order: Vec::new(),
+            left: Vec::new(),
             clock: 0.0,
             clock_ms: 0.0,
             anims: HashMap::new(),
@@ -841,7 +997,7 @@ impl Core {
             r.repaint = true;
         }
         if let Some(f) = self.focus {
-            self.dirty_root_of(f); // (its style's focus block)
+            self.restyle_root_of(f); // (its style's focus block)
         }
         let keyed: Vec<Key> = self
             .roots
@@ -849,23 +1005,143 @@ impl Core {
             .filter(|k| self.mods.get(&k.0).is_some_and(|m| m.styles.uses(state::KEYS)))
             .copied()
             .collect();
-        for k in keyed {
-            self.dirty_root_of(k);
-        }
+        self.restyle.extend(keyed);
     }
 
     /// The Keybind waiting for a key (none: none): its look and the one before's laid out again.
     fn set_listening(&mut self, k: Option<Key>) {
         for was in [self.widgets.listening, k].into_iter().flatten() {
-            self.dirty_root_of(was);
+            self.restyle_root_of(was);
         }
         self.widgets.listening = k;
+        // (a pad Keybind's chord starts empty; the inputs held now, the A that started it, wait to be let go)
+        self.chord = [0, self.pad_held];
+        self.chord_quiet_since = None;
     }
 
     fn dirty_root_of(&mut self, k: Key) {
         if let Some(m) = self.mods.get_mut(&k.0) {
             m.touch(k.1);
         }
+    }
+
+    /// `k`'s root painted again, not laid out: what moved changes no size (a Scroll's offset, an open dropdown's list
+    /// and its cursor), so its layout stands. A root not shown yet is laid out as [`Self::dirty_root_of`] does.
+    fn repaint_root_of(&mut self, k: Key) {
+        let Some(m) = self.mods.get(&k.0) else { return };
+        let root = m.root_of(k.1);
+        match self.roots.get_mut(&(k.0, root)) {
+            Some(r) if r.shown => r.repaint = true,
+            _ => self.dirty_root_of(k),
+        }
+    }
+
+    /// The states mod `serial`'s nodes are in now.
+    fn node_states(&self, serial: u32) -> NodeStates {
+        // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
+        let editing = self.editor.as_ref().map(|e| e.0);
+        NodeStates {
+            serial,
+            hover: self.hover,
+            focus: self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f))),
+            press: self.press.or_else(|| self.pause_confirm.map(|(key, _)| key)),
+            listening: self.widgets.listening,
+            keys: if self.ring { state::KEYS } else { 0 },
+        }
+    }
+
+    /// `k`'s root given its nodes' styles in their states now: in place when no size changes, else laid out again
+    /// (the next [`Self::mark_dirty`] does it, [`Self::restyle_in_place`]).
+    fn restyle_root_of(&mut self, k: Key) {
+        if let Some(m) = self.mods.get(&k.0) {
+            let root = m.root_of(k.1);
+            self.restyle.insert((k.0, root));
+        }
+    }
+
+    /// The roots whose state moved restyled in place, or marked to be laid out again where that is not enough.
+    fn restyle_pending(&mut self) {
+        if self.restyle.is_empty() {
+            return;
+        }
+        let pending: Vec<Key> = self.restyle.drain().collect();
+        for k in pending {
+            let laid_anyway = self.mods.get(&k.0).is_none_or(|d| d.all_dirty || d.dirty.contains(&k.1))
+                || self.roots.get(&k).is_none_or(|r| r.dirty || !r.shown);
+            if laid_anyway {
+                self.dirty_root_of(k);
+            } else if self.restyle_in_place(k) {
+                self.work.restyles += 1;
+            } else {
+                self.dirty_root_of(k);
+            }
+        }
+    }
+
+    /// Root `k`'s laid-out nodes given their styles in the states they are in now, when no layout changes with them:
+    /// each node's taffy style and what its text is laid out by (all it inherits but its colour) are the same as laid
+    /// out. Then it is painted again (its looks eased by [`Self::retarget`]) and true; false, nothing changed: it is to
+    /// be laid out again.
+    fn restyle_in_place(&mut self, k: Key) -> bool {
+        let states = self.node_states(k.0);
+        let Some(r) = self.roots.get(&k) else { return false };
+        let Some(doc) = self.mods.get_mut(&k.0) else { return false };
+        let nodes = &r.layout.nodes;
+        if nodes.is_empty() {
+            return false;
+        }
+        let builtin_root = self.chosen >= BUILTIN_THEMES && &*doc.id == "engine:startup";
+        let mut new: Vec<(Rc<Computed>, Inherited, u8)> = Vec::with_capacity(nodes.len());
+        let mut downs: Vec<u8> = Vec::with_capacity(nodes.len());
+        for l in nodes {
+            let (mut inh, up, outer_builtin) = if l.parent == usize::MAX {
+                (Inherited::root(if builtin_root { Theme::builtin() } else { &self.theme }), 0, builtin_root)
+            } else {
+                let Some((_, p_inh, _)) = new.get(l.parent) else { return false };
+                (*p_inh, downs[l.parent], nodes[l.parent].builtin)
+            };
+            if l.builtin && !outer_builtin {
+                let root = Inherited::root(Theme::builtin());
+                inh.color = root.color;
+                inh.font_size = root.font_size;
+            }
+            let theme = if l.builtin { Theme::builtin() } else { &self.theme };
+            let Some(n) = doc.nodes.get(&l.id) else { return false };
+            let disabled = if n.props.disabled { state::DISABLED } else { 0 };
+            let selected = if n.props.selected { state::SELECTED } else { 0 };
+            let st = states.of(l.id) | disabled | selected | up;
+            downs.push(if matches!(n.kind, Kind::Pressable | Kind::Choice | Kind::Slider | Kind::Keybind) {
+                st
+            } else {
+                up
+            });
+            let ids = n.props.style.clone().unwrap_or_else(|| Arc::from([]));
+            let c = doc.styles.resolve(&ids, st, theme);
+            let mine = inh.child(&c);
+            if !Rc::ptr_eq(&c, &l.computed) {
+                let rtl = mine.direction == Direction::Rtl;
+                let old_rtl = l.inh.direction == Direction::Rtl;
+                let sizes = |c: &Computed| c.transition.is_some_and(|t| t.sizes());
+                if layout::taffy_style(&c, rtl, l.kind) != layout::taffy_style(&l.computed, old_rtl, l.kind)
+                    || sizes(&c) != sizes(&l.computed)
+                {
+                    return false;
+                }
+            }
+            if (Inherited { color: l.inh.color, ..mine }) != l.inh {
+                return false;
+            }
+            new.push((c, mine, st));
+        }
+        let Some(r) = self.roots.get_mut(&k) else { return false };
+        for (l, (c, inh, st)) in r.layout.nodes.iter_mut().zip(new) {
+            l.computed = c;
+            l.inh = inh;
+            l.state = st;
+        }
+        r.repaint = true;
+        // (a look that eases eases from where it was; a size that would start easing needs the layout after all)
+        !self.retarget(k)
     }
 
     /// Root `k` unmounted or removed: its exit plays, if its style has one and it shows (a HUD root's, a window's),
@@ -992,7 +1268,7 @@ impl Core {
                 } else if self.mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)) {
                     self.widgets.scroll.insert(k, [0.0, y]);
                 }
-                self.dirty_root_of(k);
+                self.repaint_root_of(k);
             }
             changed = true;
         }
@@ -1008,7 +1284,7 @@ impl Core {
             && pp.ease(dt)
         {
             let k = pp.key;
-            self.dirty_root_of(k);
+            self.repaint_root_of(k);
             changed = true;
         }
         // (stepped before they are laid out: a size animating is laid out at this present's)
@@ -1245,6 +1521,20 @@ impl Core {
     /// when it asks), a root gone leaves, a reset forgets the mod's lifetimes and windows; a mount is no longer
     /// expired.
     fn note_change(&mut self, mod_serial: u32, c: &Change) {
+        // (a node moved out of a parked root: that root's tree no longer holds what it measured (its text may be
+        //  wrapped again elsewhere, in the cache all roots share): laid out from nothing when shown again)
+        //  (one parked already let go now; one closed in this batch, not parked yet, is not parked at the next tick)
+        if let Change::Insert { id, parent, .. } = c
+            && let Some(d) = self.mods.get(&mod_serial)
+            && let Some(top) = top_of(d, *id)
+            && topmost(d, *parent) != top
+        {
+            let k = (mod_serial, top);
+            self.unpark(|p| p == k);
+            if !self.left.contains(&k) {
+                self.left.push(k);
+            }
+        }
         match c {
             Change::Mount(id, Surface::Window { focus }) => {
                 let k = (mod_serial, *id);
@@ -1259,18 +1549,48 @@ impl Core {
             Change::Mount(id, _) => {
                 self.widgets.closed.remove(&(mod_serial, *id));
             }
+            // (a Box that asks now and did not before: a HelpLine drawn after the focus settled, as a debug page draws
+            //  its rows once open; its props set again as it is drawn again ask nothing new)
+            Change::Create(id, _, p) | Change::Props(id, p) if p.want & want::HELP != 0 => {
+                let k = (mod_serial, *id);
+                let asked = matches!(c, Change::Props(..)) && self.props_want(k, want::HELP);
+                if !asked && !self.help_new.contains(&k) {
+                    self.help_new.push(k);
+                }
+            }
             Change::Lifetime(id, secs) => {
                 self.lifetimes.insert((mod_serial, *id), self.clock + f64::from(*secs));
             }
             Change::Unmount(id) | Change::Remove(id) => {
                 let k = (mod_serial, *id);
+                self.cancel_resize(k);
+                if matches!(c, Change::Remove(_)) {
+                    self.unpark(|p| p == k); // (its node gone: nothing to show again)
+                }
                 self.leave(k);
                 self.z.retain(|x| *x != k);
                 if self.window_focus == Some(k) {
                     self.window_focus = None;
                 }
+                // (a window removed for good leaves no place behind; one unmounted keeps it for when it is back)
+                if matches!(c, Change::Remove(_)) {
+                    self.widgets.places.remove(&k);
+                }
             }
             Change::Reset => {
+                if let Some(Drag::Resize(k, _)) = self.widgets.drag
+                    && k.0 == mod_serial
+                {
+                    self.cancel_resize(k);
+                }
+                if let Some((k, ..)) = self.resize_settle
+                    && k.0 == mod_serial
+                {
+                    self.cancel_resize(k);
+                }
+                // (its windows' places go with them: an id is free again)
+                self.widgets.places.retain(|k, _| k.0 != mod_serial);
+                self.unpark(|k| k.0 == mod_serial); // (its ids may be made again for other nodes)
                 self.lifetimes.retain(|k, _| k.0 != mod_serial);
                 self.expired.retain(|k| k.0 != mod_serial);
                 self.z.retain(|x| x.0 != mod_serial);
@@ -1284,6 +1604,12 @@ impl Core {
             self.expired.remove(&(mod_serial, *id));
             self.lifetimes.remove(&(mod_serial, *id));
         }
+    }
+
+    /// Lets go of the parked roots `gone` names ([`Self::mark_dirty`]'s `parked`).
+    fn unpark(&mut self, gone: impl Fn(Key) -> bool) {
+        self.parked.retain(|k, _| !gone(*k));
+        self.parked_order.retain(|k| !gone(*k));
     }
 
     /// A mod stopped: everything of its goes at once, its exits too.
@@ -1300,6 +1626,8 @@ impl Core {
         self.lifetimes.retain(|k, _| k.0 != s);
         self.expired.retain(|k| k.0 != s);
         self.pop_want.retain(|k, _| k.0 != s);
+        self.help_new.retain(|k| k.0 != s);
+        self.help_owed.retain(|(k, _)| k.0 != s);
         self.popped.retain(|k, _| k.0 != s);
         self.pop_sized.retain(|k, _| k.0 != s);
         self.world.retain(|k, _| k.0 != s);
@@ -1310,6 +1638,7 @@ impl Core {
         self.page_in.retain(|k, p| k.0 != s && p.0 != s);
         let shown = self.roots.len();
         self.roots.retain(|k, _| k.0 != s);
+        self.unpark(|k| k.0 == s);
         self.roots_gone |= self.roots.len() != shown;
         self.texts.retain(|k, _| k.0 != s);
         self.z.retain(|k| k.0 != s);
@@ -1488,6 +1817,16 @@ impl Core {
         }
     }
 
+    /// Where a `MapAnchor` or a `MapSide` was last drawn: its box where its map put it, target px (left, top, right,
+    /// bottom); `None` while it is hidden (for `mod test`'s `game.ui.maps`).
+    #[must_use]
+    pub fn map_box(&self, k: Key) -> Option<[f32; 4]> {
+        self.roots
+            .iter()
+            .filter(|(rk, r)| rk.0 == k.0 && r.shown)
+            .find_map(|(_, r)| r.painted.map_boxes.iter().find(|b| b.0 == k.1).map(|b| b.1))
+    }
+
     /// The box of a node as last laid out: x, y, width, height, virtual px of the screen (for `mod test`).
     #[must_use]
     pub fn layout_of(&self, mod_serial: u32, id: u32) -> Option<[f32; 4]> {
@@ -1612,6 +1951,12 @@ impl Core {
             }
         }
         self.pad = input.has(flag::PAD);
+        self.pad_held = input.pad;
+        // (a field disabled while typed into, as a SettingRow's row locking: the edit ends, so the keys type no more
+        //  into it and it shows its value again)
+        if self.editor.as_ref().is_some_and(|(k, _, _)| !self.node_enabled(*k)) {
+            self.end_edit(true);
+        }
         let bar_moved = self.ease_hint_bar(input);
         let previous_host = (self.hosted, self.hosted_alpha, self.pause_body);
         let had_footer_focus = self.pause_footer.focus().is_some();
@@ -1668,6 +2013,14 @@ impl Core {
                 || self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.no_title_bar))
         {
             self.end_drag();
+        }
+        // (likewise a window resized by its grip that loses it (its mod makes it no longer `resizable` or
+        //  `fullscreen`, closes or unmounts it), or whose mod gives it another place or size: the mod's win, no
+        //  onResize, and its place back to the one it had when it was taken)
+        if let Some(Drag::Resize(w, g)) = self.widgets.drag
+            && (!self.has_grip(w) || self.geometry(w) != Some(g.props))
+        {
+            self.cancel_resize(w);
         }
         let stray;
         let input = if self.stray_pointer || self.stray_focus {
@@ -1726,12 +2079,12 @@ impl Core {
         }
         let after = (self.hover, self.focus, self.press, self.window_focus, self.serial);
         if before != after {
-            // (a state moved: the roots it is in are laid out again, its style may change their sizes)
+            // (a state moved: the roots it is in restyled, laid out again where their style changes a size)
             for k in [before.0, before.1, before.2, after.0, after.1, after.2].into_iter().flatten() {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
             for k in [before.3, after.3].into_iter().flatten() {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
         }
         let unhosted = input.host.as_ref().and_then(|h| h.unhosted.as_deref());
@@ -1781,6 +2134,9 @@ impl Core {
         {
             self.reveal(f);
         }
+        // (the resize correction and its repaint end before the atlas updates are taken: a glyph drawn by that repaint
+        //  has its upload in this frame)
+        self.settle_resize(&order, &fillers, hosted);
         let (back, footer_background) = self.pause_footer.paint_backgrounds();
         let footer = self.pause_footer.paint(&mut self.fonts, &mut self.atlas);
         let overlay = crate::pause_tab_preview::paint(&input.pause_overlay, &mut self.fonts, &mut self.atlas);
@@ -1959,6 +2315,7 @@ impl Core {
             self.release_page_captures();
         }
         self.pause_body = next_body;
+        let was_dialog = std::mem::take(&mut self.banner_dialog);
         self.hosted = input.host.as_ref().and_then(|h| {
             let want = match h.pause_page {
                 Some(id) => Surface::Pause { id },
@@ -1967,20 +2324,29 @@ impl Core {
             };
             let root_of = |id: &str| {
                 let (s, d) = self.mods.iter().find(|(_, d)| &*d.id == id)?;
-                let r = d.roots.iter().find(|r| d.nodes.get(r).and_then(|n| n.mount) == Some(want))?;
-                Some((*s, *r))
+                d.roots.iter().find_map(|r| {
+                    let n = d.nodes.get(r)?;
+                    (n.mount == Some(want)).then_some(((*s, *r), n.kind == Kind::Box && n.props.banner))
+                })
             };
-            let (s, r) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
-            let rect = self.pause_body.map_or(h.rect, |body| body.inner(self.scale));
+            let (root, banner) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
+            let dialog = h.banner_dialog.filter(|_| want == Surface::Settings && banner);
+            self.banner_dialog = dialog.is_some();
+            let rect = self.pause_body.map_or(dialog.unwrap_or(h.rect), |body| body.inner(self.scale));
             let v = |i: usize| rect[i] / self.scale.max(1e-3);
             // (its bottom at the hint bar's top while the bar shows: the rows scroll above it, never under it; or the
             //  whole page moved up by it, its card with it)
             let bar = self.bar_in / self.scale.max(1e-3);
-            let (top, bottom) = if h.lift { (v(1) - bar, v(3) - bar) } else { (v(1), v(3) - bar) };
-            Some(((s, r), [v(0), top, (v(2) - v(0)).max(0.0), (bottom - top).max(0.0)]))
+            let top = if h.lift && !self.banner_dialog { v(1) - bar } else { v(1) };
+            let bottom = v(3) - bar;
+            Some((root, [v(0), top, (v(2) - v(0)).max(0.0), (bottom - top).max(0.0)]))
         });
         let hosted = self.hosted.map(|h| h.0);
-        self.host_density(input, was_hosted);
+        if self.banner_dialog || was_dialog {
+            // Never ease a dialog across the screen from the previous page's card.
+            self.dense = None;
+        }
+        self.host_density(input, was_hosted.filter(|_| !self.banner_dialog && !was_dialog));
         let bar = input.host.as_ref().and_then(|h| h.bar).filter(|_| hosted.is_some());
         let action = input.host.as_ref().and_then(|h| h.action).filter(|_| hosted.is_some());
         if action != self.hosted_action {
@@ -2270,6 +2636,33 @@ impl Core {
 
     /// A drag ended before its release (its window brought back, its bar taken away): a slider's value shown while it
     /// was dragged goes back to the mod's, with no change told.
+    /// A window's resize by its grip stops with no onResize, the one under way or the one let go and waiting for its
+    /// settling, and its place goes back to the one it had when it was taken.
+    fn cancel_resize(&mut self, w: Key) {
+        let mut back = None;
+        if let Some(Drag::Resize(k, g)) = self.widgets.drag
+            && k == w
+        {
+            self.widgets.drag = None;
+            back = Some(g.before);
+        }
+        if let Some((k, before, _)) = self.resize_settle
+            && k == w
+        {
+            self.resize_settle = None;
+            back = Some(before);
+        }
+        if let Some(before) = back {
+            match before {
+                Some(pl) => self.widgets.places.insert(w, pl),
+                None => self.widgets.places.remove(&w),
+            };
+            if let Some(r) = self.roots.get_mut(&w) {
+                r.dirty = true;
+            }
+        }
+    }
+
     fn end_drag(&mut self) {
         if let Some(Drag::Slider(k)) = self.widgets.drag.take()
             && self.widgets.pending.remove(&k).is_some()
@@ -2319,6 +2712,29 @@ impl Core {
             hits.push(crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]));
         }
         hits
+    }
+
+    /// The cursor's shape at `p` (target px) under no window: a map root's control's (its own `cursor`, else a hand on a
+    /// Pressable, the arrow on a Canvas), else none over the pause map while the built-in map cursor is on (its reticle
+    /// is the pointer there: the system's beside it was a second one), else the arrow.
+    fn map_cursor_at(&self, p: [f32; 2]) -> u32 {
+        use crate::input::cursor as c;
+        if let Some(h) = self.map_hit_at(p) {
+            return h.props.cursor.unwrap_or(if h.kind == Kind::Pressable { c::POINTER } else { c::DEFAULT });
+        }
+        match self.map.views[usize::from(crate::map::view::PAUSE)].filter(|v| v.cursor.is_some()) {
+            #[allow(clippy::cast_precision_loss)]
+            Some(v)
+                if crate::map::inside(
+                    crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]),
+                    v.round,
+                    p,
+                ) =>
+            {
+                c::NONE
+            }
+            _ => c::DEFAULT,
+        }
     }
 
     /// The top control of the map roots shown at `p` (target px) the pointer reaches: a Pressable, or a Canvas hearing
@@ -2416,6 +2832,39 @@ impl Core {
     #[must_use]
     pub fn has_title_bar(&self, w: Key) -> bool {
         !self.hosted.is_some_and(|h| h.0 == w) && self.roots.get(&w).is_some_and(|r| r.titled)
+    }
+
+    /// Window `w` has a grip the player resizes it by: mounted as a window and open, `resizable`, not `fullscreen`, not
+    /// the hosted page (its host draws its frame), and in the game's picture (a popped-out window's system window has
+    /// no frame and takes its picture's size).
+    #[must_use]
+    pub fn has_grip(&self, w: Key) -> bool {
+        self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| {
+            n.props.resizable && !n.props.fullscreen && matches!(n.mount, Some(Surface::Window { .. }))
+        }) && !self.widgets.closed.get(&w).copied().unwrap_or(false)
+            && !self.hosted.is_some_and(|h| h.0 == w)
+            && !self.popped_out(w)
+    }
+
+    /// Window `w`'s x, y, width and height props.
+    fn geometry(&self, w: Key) -> Option<[Option<f32>; 4]> {
+        let n = self.mods.get(&w.0)?.nodes.get(&w.1)?;
+        Some([n.props.x, n.props.y, n.props.width, n.props.height])
+    }
+
+    /// What window `w`'s frame, as last laid out, has beyond its `width` and `height` props (its own virtual px): its
+    /// title bar, and its padding and borders when its style sizes its content (`boxSizing: "contentBox"`; the bar
+    /// is in its top padding then too, as the layout puts it).
+    fn grip_extra(&self, w: Key) -> Option<[f32; 2]> {
+        let r = self.roots.get(&w)?;
+        let n = r.layout.nodes.get(*r.layout.index.get(&w.1)?)?;
+        let bar = if r.titled { TITLE_BAR } else { 0.0 };
+        if n.computed.layout.box_sizing == taffy::style::BoxSizing::ContentBox {
+            let (p, b) = (n.padding, n.border);
+            Some([p[0] + p[1] + b[0] + b[1], bar + p[2] + p[3] + b[2] + b[3]])
+        } else {
+            Some([0.0, bar])
+        }
     }
 
     /// The pop-out box pressed: window `w` asked of the host popped out, or popped back in.
@@ -2577,7 +3026,10 @@ impl Core {
                 continue;
             }
             for r in &d.roots {
-                if matches!(d.nodes.get(r).and_then(|n| n.mount), Some(Surface::Screen | Surface::ScreenOverHost)) {
+                let surface = d.nodes.get(r).and_then(|n| n.mount);
+                if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost))
+                    || (surface == Some(Surface::MenuCards) && !self.banner_dialog)
+                {
                     order.push((*s, *r));
                 }
             }
@@ -2634,6 +3086,7 @@ impl Core {
     /// Marks the roots to lay out and paint again: those of the documents that changed, and those newly shown; forgets
     /// those no longer shown. True when the frame changes though nothing is dirty (a root hidden).
     fn mark_dirty(&mut self, order: &[Key]) -> bool {
+        self.restyle_pending();
         let mut dirty: Vec<Key> = Vec::new();
         for (s, d) in &mut self.mods {
             let all = std::mem::take(&mut d.all_dirty);
@@ -2645,6 +3098,19 @@ impl Core {
             d.dirty.clear();
         }
         for k in order {
+            // (a root shown again (a window reopened): its taffy tree, its layout and its texts' kept, laid out again
+            //  from them, so what did not change while it was away costs nothing)
+            if !self.roots.contains_key(k)
+                && let Some(mut r) = self.parked.remove(k)
+            {
+                // (its layout kept, its last paint not: what it hit and drew is made again, so a control it brings
+                //  back (an autoFocus one) is new to it, as when it first opened)
+                r.painted = Painted::default();
+                r.short.clear();
+                r.shown = false;
+                r.repaint = false;
+                self.roots.insert(*k, r);
+            }
             let r = self.roots.entry(*k).or_default();
             if !r.shown {
                 r.dirty = true;
@@ -2654,7 +3120,27 @@ impl Core {
             self.roots.entry(*k).or_default().dirty = true;
         }
         let was_shown = self.roots.len();
-        self.roots.retain(|k, _| order.contains(k));
+        // (a root no longer shown whose node its mod still has (a window closed, a page not hosted): parked, a few at
+        //  most, the newest kept)
+        let gone: Vec<Key> = self.roots.keys().filter(|k| !order.contains(k)).copied().collect();
+        for k in gone {
+            let Some(r) = self.roots.remove(&k) else { continue };
+            if r.layout.nodes.is_empty() || !self.mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)) {
+                continue;
+            }
+            self.parked_order.retain(|p| *p != k);
+            self.parked_order.push(k);
+            self.parked.insert(k, r);
+        }
+        let left = std::mem::take(&mut self.left);
+        let mods = &self.mods;
+        self.parked.retain(|k, _| !left.contains(k) && mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)));
+        while self.parked.len() > PARKED_ROOTS {
+            let oldest = self.parked_order.remove(0);
+            self.parked.remove(&oldest);
+        }
+        let parked = &self.parked;
+        self.parked_order.retain(|k| parked.contains_key(k));
         // (a root no longer shown, a HUD root hidden with the game's HUD: the frame changes though nothing is dirty)
         let hidden = std::mem::take(&mut self.roots_gone) || self.roots.len() != was_shown;
         for r in self.roots.values_mut() {
@@ -2731,11 +3217,20 @@ impl Core {
             let at = [sa.rect[0] / s, sa.rect[1] / s];
             let r = self.roots.entry(k).or_default();
             let width = ((sa.rect[2] - sa.rect[0]) / (s * r.density)).max(0.0);
-            if was_dirty || r.at != at || (r.layout.size[0] - width).abs() > 0.5 {
+            // (the width it was laid out to, not the one it came out at: one of its own may be narrower, and a slot
+            //  narrower by a hair can wrap a line elsewhere)
+            if !was_dirty && r.laid_width.is_some_and(|w| (w - width).abs() <= 1e-3) {
+                // (its slot moved, scrolled with its owner, and is as wide: painted where it is now, its layout kept)
+                if r.at != at {
+                    r.at = at;
+                    r.repaint = true;
+                }
+            } else {
                 self.relayout_in(k, surface, [Some(width), None]);
                 let r = self.roots.entry(k).or_default();
                 r.at = at;
                 r.dirty = true;
+                r.laid_width = Some(width);
                 let size = r.layout.size;
                 if self.slot_size.get(&slot) != Some(&size) {
                     self.slot_size.insert(slot, size);
@@ -2747,7 +3242,13 @@ impl Core {
             let rect = self.hosted.map(|h| h.1).unwrap_or_default();
             let r = self.roots.entry(k).or_default();
             let size = [rect[2] / r.density, rect[3] / r.density];
-            if was_dirty || r.at != [rect[0], rect[1]] || r.layout.size != size {
+            if !was_dirty && r.layout.size == size {
+                // (moved alone, as the menu slides in: painted where it is now, its layout kept)
+                if r.at != [rect[0], rect[1]] {
+                    r.at = [rect[0], rect[1]];
+                    r.repaint = true;
+                }
+            } else {
                 self.relayout_in(k, surface, [Some(size[0]), Some(size[1])]);
                 let r = self.roots.entry(k).or_default();
                 r.at = [rect[0], rect[1]];
@@ -2766,7 +3267,10 @@ impl Core {
                     r.dirty = true;
                 }
             }
-        } else if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost | Surface::Map { .. })) {
+        } else if matches!(
+            surface,
+            Some(Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost | Surface::Map { .. })
+        ) {
             // (an engine screen, a map root: the whole screen, laid out again when it changes or the screen does)
             let r = self.roots.entry(k).or_default();
             if was_dirty || r.layout.size != self.screen {
@@ -2868,11 +3372,13 @@ impl Core {
                 let now = SlotAt { rect, visible, scrollers, inert };
                 if self.slot_at.get(&sk) != Some(&now) {
                     self.again |= self.slot_at.insert(sk, now).is_none();
+                    // (painted again where it is now: `layout_root` lays it out again only when its slot's width
+                    //  changed)
                     for (f, s) in fillers {
                         if *s == sk
                             && let Some(fr) = self.roots.get_mut(f)
                         {
-                            fr.dirty = true;
+                            fr.repaint = true;
                         }
                     }
                 }
@@ -3018,8 +3524,9 @@ impl Core {
         let mut inside = Vec::new();
         self.fillers_in(*k, 0, &mut inside);
         for (fk, slot) in inside {
-            if let (Some(fr), Some(sa)) = (self.roots.get(&fk), self.slot_at.get(&slot)) {
-                push(to, &fr.painted.list, Some(sa.visible));
+            // (cut to every slot it is in: a filler's filler to its owner's slot's view too)
+            if let (Some(fr), Some(view)) = (self.roots.get(&fk), self.slot_view(slot)) {
+                push(to, &fr.painted.list, Some(view));
             }
         }
         if let Some((d, p)) = easing {
@@ -3191,11 +3698,10 @@ impl Core {
         if self.popup_hit_at().is_some_and(|r| inside(r, p)) {
             return c::POINTER; // (an open dropdown's options)
         }
-        let Some(w) = self.window_at(p) else { return c::DEFAULT };
+        let Some(w) = self.window_at(p) else { return self.map_cursor_at(p) };
         if !self.hosted.is_some_and(|h| h.0 == w) {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
-            let node = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1));
             let bar = self.has_title_bar(w);
             if bar
                 && (inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
@@ -3206,9 +3712,7 @@ impl Core {
             if bar && inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
                 return c::DEFAULT;
             }
-            if node.is_some_and(|n| n.props.resizable)
-                && inside([frame[2] - 28.0 * s, frame[3] - 28.0 * s, frame[2], frame[3]], p)
-            {
+            if self.has_grip(w) && inside([frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]], p) {
                 return c::NWSE_RESIZE;
             }
         }
@@ -3246,36 +3750,68 @@ impl Core {
             .or_else(|| self.window_focus.and(self.focus))
             .filter(|&k| !self.pause_body.is_some_and(|body| body.input_page.is_none() && self.in_pause_body(k)))
             .map(|k| (k, self.input_visit(k)));
-        if now == self.helped {
+        let mut new = std::mem::take(&mut self.help_new);
+        let owed = std::mem::take(&mut self.help_owed);
+        // (read where they are: nothing is copied on a frame where nothing changed)
+        let (label, help) = now
+            .and_then(|(k, _)| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)))
+            .map_or(("", ""), |n| (n.props.label.as_deref().unwrap_or(""), n.props.help.as_deref().unwrap_or("")));
+        if now == self.helped && self.helped_texts.0 == label && self.helped_texts.1 == help {
+            // (no change: only a Box that came to ask since, in the root of the control shown, is told it; one
+            //  elsewhere has nothing to hear yet. One the full queue has no room for waits for the next frame)
+            if let Some(((serial, id), visit)) = now
+                && let Some(d) = self.mods.get(&serial)
+            {
+                let root = d.root_of(id);
+                let events = &mut self.events;
+                new.retain(|&(s, box_id)| {
+                    let asks = s == serial
+                        && d.nodes.get(&box_id).is_some_and(|n| n.props.want & want::HELP != 0)
+                        && d.root_of(box_id) == root;
+                    if !asks {
+                        return false;
+                    }
+                    if events.len() >= crate::caps::EVENTS {
+                        return true;
+                    }
+                    let payload = Payload::Help(label.to_owned(), help.to_owned());
+                    events.push(Event { mod_serial: s, node: box_id, kind: Ev::Help, payload, pause_visit: visit });
+                    false
+                });
+                self.help_new = new;
+            }
+            self.help_owed = tell_owed(&self.mods, &mut self.events, owed, now, (label, help), &[]);
             return;
         }
+        // (another control, or the same one's label or help changed while the player stays at it: a SettingRow's
+        //  follows the option chosen and its lock)
         let was = std::mem::replace(&mut self.helped, now);
-        let texts = now.and_then(|(k, _)| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1))).map(|n| {
-            (n.props.label.as_deref().unwrap_or("").to_owned(), n.props.help.as_deref().unwrap_or("").to_owned())
-        });
+        self.helped_texts = (label.to_owned(), help.to_owned());
         let mut told = Vec::new();
+        let mut skipped = Vec::new();
         for (k, visit) in [was, now].into_iter().flatten() {
             let Some(d) = self.mods.get(&k.0) else { continue };
             let root = d.root_of(k.1);
             // (the root's: what shows now when it is the root now's control is in, else nothing)
+            let shows = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == root);
             let ((label, help), pause_visit) =
-                if let Some((_, active)) = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == root) {
-                    (texts.clone().unwrap_or_default(), active)
-                } else {
-                    (Default::default(), visit)
-                };
+                if let Some((_, active)) = shows { ((label, help), active) } else { (("", ""), visit) };
             for (id, n) in &d.nodes {
-                if n.props.want & want::HELP != 0
-                    && d.root_of(*id) == root
-                    && !told.contains(&(k.0, *id))
-                    && self.events.len() < crate::caps::EVENTS
-                {
+                if n.props.want & want::HELP != 0 && d.root_of(*id) == root && !told.contains(&(k.0, *id)) {
                     told.push((k.0, *id));
-                    let payload = Payload::Help(label.clone(), help.clone());
-                    self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload, pause_visit });
+                    if self.events.len() < crate::caps::EVENTS {
+                        let payload = Payload::Help(label.to_owned(), help.to_owned());
+                        self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload, pause_visit });
+                    } else {
+                        // (no room: told what its root shows once there is, under the visit it would have had)
+                        skipped.push(((k.0, *id), pause_visit));
+                    }
                 }
             }
         }
+        let mut owed = tell_owed(&self.mods, &mut self.events, owed, now, (label, help), &told);
+        owed.extend(skipped);
+        self.help_owed = owed;
     }
 
     fn finish_output(&mut self, input: &Input) {
@@ -3315,6 +3851,9 @@ impl Core {
         }
         if self.widgets.listening.is_some() {
             f |= out::LISTENS;
+            if self.listens_pad() {
+                f |= out::LISTENS_PAD;
+            }
         }
         #[allow(clippy::float_cmp)]
         if self.widgets.popup.is_some_and(|pp| pp.moving()) {
@@ -3504,33 +4043,30 @@ impl Core {
         // (a popped-out window the player resized: at its system window's size)
         let root_size = self.pop_size_of(k);
         self.fonts.set_density(density);
+        // (a window resized by its grip: that size while its mod's width and height are the ones it was resized
+        //  against; its mod taking that size as its own (onResize's, written back) is the same size, now against
+        //  those; any other size from its mod retires it, so going back to the old props does not bring it back)
+        let geometry = self.geometry(k);
+        let resized = match (surface, self.widgets.places.get_mut(&k), geometry) {
+            (Some(Surface::Window { .. }), Some(pl), Some(props)) if pl.w > 0.0 => {
+                if props[2..] == [Some(pl.w), Some(pl.h)] {
+                    // (its place, then, holds as it did: the window is not re-centred)
+                    pl.against[2..].copy_from_slice(&props[2..]);
+                }
+                if pl.size_holds(props) {
+                    Some([pl.w, pl.h])
+                } else {
+                    (pl.w, pl.h) = (0.0, 0.0);
+                    None
+                }
+            }
+            _ => None,
+        };
+        let states = self.node_states(k.0);
         let Some(doc) = self.mods.get_mut(&k.0) else { return };
         let serial = doc.serial;
-        let hover = self.hover;
-        // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
-        let editing = self.editor.as_ref().map(|e| e.0);
-        let focus = self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f)));
-        let press = self.press.or_else(|| self.pause_confirm.map(|(key, _)| key));
-        let keys = if self.ring { state::KEYS } else { 0 };
         let widgets = &self.widgets;
-        let state = move |id: u32| {
-            let key = (serial, id);
-            let mut s = keys;
-            if hover == Some(key) {
-                s |= state::HOVER;
-            }
-            if focus == Some(key) {
-                s |= state::FOCUS;
-            }
-            if press == Some(key) {
-                s |= state::PRESS;
-            }
-            // (a Keybind waiting for its key is selected: its look says so)
-            if widgets.listening == Some(key) {
-                s |= state::SELECTED;
-            }
-            s
-        };
+        let state = move |id: u32| states.of(id);
         let pending = |id: u32| widgets.pending.get(&(serial, id)).copied();
         let tab = |id: u32, p: &crate::ops::NodeProps| widgets.tab_of((serial, id), p);
         let sizes = &self.slot_size;
@@ -3553,6 +4089,7 @@ impl Core {
             sizing: &sizing,
             glyphs: self.glyphs,
             pending: &pending,
+            resized,
             root_size,
         };
         let rt = &mut self.roots.entry(k).or_default().tree;
@@ -3893,6 +4430,76 @@ impl Core {
         }
     }
 
+    /// Window `k`, as laid out, keeps its bottom-right on the screen: its top-left moves in when it is drawn past it.
+    fn keep_grip_on_screen(&mut self, k: Key) -> bool {
+        let Some(r) = self.roots.get(&k) else { return false };
+        let d = r.density;
+        let at = r.at;
+        let size = [r.layout.size[0] * d, r.layout.size[1] * d];
+        let to = [0, 1].map(|i| at[i].min(self.screen[i] - size[i]).max(0.0));
+        if (0..2).all(|i| (to[i] - at[i]).abs() < 0.01) {
+            return false;
+        }
+        if let Some(pl) = self.widgets.places.get_mut(&k) {
+            pl.x = to[0];
+            pl.y = to[1];
+        }
+        if let Some(r) = self.roots.get_mut(&k) {
+            r.at = to;
+            r.dirty = true;
+        }
+        true
+    }
+
+    fn settle_resize(&mut self, order: &[Key], fillers: &[(Key, Key)], hosted: Option<Key>) {
+        // (a window moved in here is painted again at once, so that this frame draws its grip on the screen)
+        let mut moved = false;
+        // (a window let go by its grip: onResize says its size as laid out, as its `width` and `height` props say it,
+        //  kept as the player's so that the mod writing it back keeps this frame)
+        if let Some((k, before, drawn)) = self.resize_settle.take()
+            && let Some(r) = self.roots.get(&k)
+            && let Some(extra) = self.grip_extra(k)
+        {
+            let size = [0, 1].map(|i| (r.layout.size[i] - extra[i]).clamp(WINDOW_SIZE[0], WINDOW_SIZE[1]));
+            let same = (0..2).all(|i| (r.layout.size[i] - drawn[i]).abs() < 0.01);
+            if same {
+                // (drawn as it was taken: nothing resized, its place as it was, a content-sized window still so)
+                match before {
+                    Some(pl) => self.widgets.places.insert(k, pl),
+                    None => self.widgets.places.remove(&k),
+                };
+                if let Some(r) = self.roots.get_mut(&k) {
+                    r.dirty = true;
+                }
+            } else {
+                // (none for a grip pressed and let go where it was: nothing resized)
+                let now = self.widgets.places.get(&k).copied().filter(|pl| pl.w > 0.0);
+                if let Some(mut pl) = now
+                    && now != before
+                {
+                    (pl.w, pl.h) = (size[0], size[1]);
+                    self.widgets.places.insert(k, pl);
+                    self.post_if(k, want::RESIZE, Ev::Resize, Payload::Size(size[0], size[1]));
+                }
+                // (let go with the last sample the release: the style's limits applied here, its grip kept on the screen)
+                moved |= self.keep_grip_on_screen(k);
+            }
+        }
+        // (a window being resized, or let go, drawn past the screen's edge by its style's limits: its top-left moved in
+        //  so that its grip stays on the screen)
+        let resizing = match self.widgets.drag {
+            Some(Drag::Resize(k, _)) => Some(k),
+            _ => None,
+        };
+        if let Some(k) = resizing {
+            moved |= self.keep_grip_on_screen(k);
+        }
+        if moved {
+            self.place_and_paint(order, fillers, hosted);
+        }
+    }
+
+    /// The layout and range events, from the final painted lists.
     fn events_after_paint(&mut self) {
         let mut posts = Vec::new();
         for (k, r) in &self.roots {
@@ -4008,6 +4615,23 @@ impl Core {
         root == host || self.fills(host, root)
     }
 
+    /// What of slot `slot` shows, target px: its own view, cut by the view of each slot its root fills in turn, as deep
+    /// as [`Core::fillers_in`] follows them (a mod's own page in the Mods tab: the Mods tab's slot in the menu's Scroll
+    /// too, so the page is drawn and reached only inside the menu's card). `None` for a slot not painted.
+    fn slot_view(&self, slot: Key) -> Option<[f32; 4]> {
+        let root_of = |k: Key| self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
+        let mut view = self.slot_at.get(&slot)?.visible;
+        let mut at = root_of(slot);
+        for _ in 0..=3 {
+            let Some(outer) = at.and_then(|r| self.filler_of.get(&r)).copied() else { break };
+            if let Some(sa) = self.slot_at.get(&outer) {
+                view = crate::draw::intersect(view, sa.visible);
+            }
+            at = root_of(outer);
+        }
+        Some(view)
+    }
+
     /// Whether root `r` fills a slot of root `w`, or of a filler of its, as deep as [`Core::fillers_in`] follows them.
     fn fills(&self, w: Key, r: Key) -> bool {
         let mut fillers = Vec::new();
@@ -4018,8 +4642,7 @@ impl Core {
     /// Where a pause widget or slot filler is clipped, including its open dropdown, in target pixels.
     fn drawn_cut(&self, k: Key) -> Option<[f32; 4]> {
         let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)))?;
-        self.pause_clip(root)
-            .or_else(|| self.filler_of.get(&root).and_then(|slot| self.slot_at.get(slot)).map(|sa| sa.visible))
+        self.pause_clip(root).or_else(|| self.filler_of.get(&root).and_then(|slot| self.slot_view(*slot)))
     }
 
     /// The open dropdown's box as the pointer meets it (target px): cut as it is drawn, so the part of a filler's list
@@ -4084,10 +4707,13 @@ impl Core {
         self.fillers_in(w, 0, &mut inside);
         let single = inside.is_empty();
         for (f, slot) in inside {
-            let (Some(r), Some(sa)) = (self.roots.get(&f), self.slot_at.get(&slot)) else { continue };
+            let (Some(r), Some(sa), Some(view)) = (self.roots.get(&f), self.slot_at.get(&slot), self.slot_view(slot))
+            else {
+                continue;
+            };
             for h in &r.painted.hits {
                 let mut h = h.clone();
-                h.visible = crate::draw::intersect(h.visible, sa.visible);
+                h.visible = crate::draw::intersect(h.visible, view);
                 h.scrollers.extend(sa.scrollers.iter().copied());
                 out.push(h);
             }
@@ -4110,6 +4736,10 @@ impl Core {
     }
 
     fn labelled_in<'h>(&self, hits: impl Iterator<Item = &'h Hit>, w: Key, p: [f32; 2]) -> Option<Key> {
+        // The space beside a banner dialog is room for it to grow. Only a direct hit may press its buttons.
+        if self.banner_dialog && self.hosted.is_some_and(|h| h.0 == w) {
+            return None;
+        }
         // A mod page has no prescribed settings rows. Only its actual pointer targets
         // (including any labels wrapped in a Pressable) handle a click, on release.
         if self.pause_clip(w).is_some() {
@@ -4207,7 +4837,7 @@ impl Core {
             self.widgets.easing.remove(&sc);
             if (self.scroll_now(sc) - to).abs() > f32::EPSILON {
                 self.widgets.scroll.entry(sc).or_insert([0.0; 2])[1] = to;
-                self.dirty_root_of(sc);
+                self.repaint_root_of(sc);
                 self.again = true;
             }
         }
@@ -4230,7 +4860,7 @@ impl Core {
         }
         if let Some(was) = self.focus {
             self.post_if(was, want::BLUR, Ev::Blur, Payload::None);
-            self.dirty_root_of(was);
+            self.restyle_root_of(was);
         }
         self.focus = to;
         if self.entered.is_some() && to.and_then(|k| self.enter_row(k)) != self.entered {
@@ -4238,7 +4868,7 @@ impl Core {
         }
         if let Some(now) = to {
             self.post_if(now, want::FOCUS, Ev::Focus, Payload::None);
-            self.dirty_root_of(now);
+            self.restyle_root_of(now);
             // (its page's place: the row it is come back to; a page's Back is no row of it)
             let key = self.mods.get(&now.0).and_then(|d| d.nodes.get(&now.1)).and_then(|n| n.props.focus_key.clone());
             if let Some(key) = key.filter(|k| &**k != "@back")
@@ -4371,7 +5001,7 @@ impl Core {
             return;
         }
         self.widgets.easing.insert(k, m.reveal(to));
-        self.dirty_root_of(k);
+        self.repaint_root_of(k);
         self.follow_note(k, to);
     }
 
@@ -4397,7 +5027,7 @@ impl Core {
             m.fling(units)
         };
         self.widgets.easing.insert(k, m);
-        self.dirty_root_of(k);
+        self.repaint_root_of(k);
         self.follow_note(k, m.rest(self.scroll_now(k)).clamp(0.0, most));
     }
 
@@ -4426,6 +5056,7 @@ impl Core {
         if self.hosted.is_some_and(|h| h.0 == w) {
             self.host_asks |= out::CLOSE;
         }
+        self.cancel_resize(w);
         self.widgets.closed.insert(w, true);
         self.post(w.0, w.1, Ev::Close, Payload::None);
         if self.window_focus == Some(w) {
@@ -4577,8 +5208,17 @@ impl Core {
         self.set_ring(ring && self.pause_footer.focus().is_none());
         self.pointer_at = p;
         // (a Keybind that listened before this tick takes a mouse button pressed now as its key, and the click does
-        //  nothing else; the click that started it is never its key: it began in an earlier tick's pointer)
+        //  nothing else; the click that started it is never its key: it began in an earlier tick's pointer. A pad
+        //  Keybind takes no mouse button: the click stops it and is a click)
         if let Some(k) = self.widgets.listening
+            // During playback any live clicks left by pause_controls belong to independent windows.
+            && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
+            && inp.pressed != 0
+            && self.listens_pad()
+        {
+            self.set_listening(None);
+            self.dirty_root_of(k);
+        } else if let Some(k) = self.widgets.listening
             // During playback any live clicks left by pause_controls belong to independent windows.
             && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
             && let Some(name) =
@@ -4682,7 +5322,7 @@ impl Core {
         if hover_tab != self.hover_tab {
             self.hover_tab = hover_tab;
             if !banner_hover && let Some(k) = hover {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
         }
         if HOVER_FOCUSES
@@ -4709,11 +5349,15 @@ impl Core {
         } else {
             None
         };
+        // (a resize follows the pointer only where it is in the game's picture: a release let go outside it (the host
+        //  gives no place then) leaves the window at its last size)
         if self.pause_drag_blocked(p, over_floating) {
             self.reorder_cancel();
             self.end_drag();
             self.press = None;
-        } else {
+        } else if (inp.has(flag::POINTER_IN) && inp.pointer_in == 0)
+            || !matches!(self.widgets.drag, Some(Drag::Resize(..)))
+        {
             self.drag_to(p);
         }
         // (the pause map under no window and no mod's control: the built-in map cursor's pointer, wheel and click)
@@ -4755,7 +5399,11 @@ impl Core {
             return;
         }
         if let Some(k) = self.widgets.listening {
-            self.listen_key(k, inp);
+            if self.listens_pad() {
+                self.listen_pad(k, inp);
+            } else {
+                self.listen_key(k, inp);
+            }
             return;
         }
         // (a text being typed takes the keys and the text)
@@ -4921,7 +5569,7 @@ impl Core {
         #[allow(clippy::cast_precision_loss)]
         let most = (n as f32 * POPUP_ROW - (r[3] - r[1]) / s).max(0.0);
         if p != self.last.pointer {
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
             // (the pointer over a row: the cursor there)
             if let Some(i) = row_at(pk.scroll * s)
                 && let Some(pp) = self.widgets.popup.as_mut()
@@ -4945,7 +5593,7 @@ impl Core {
                     pp.motion = pp.motion.fling(units);
                 }
             }
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
             took.1 = true;
         }
         // (its scrollbar, as a Scroll's: the thumb dragged 1:1, a press on the track bringing it there)
@@ -4973,7 +5621,7 @@ impl Core {
                     q.motion = crate::scroll::ScrollMotion::default();
                 }
                 self.widgets.drag = Some(Drag::PopupBar(p[1], from));
-                self.dirty_root_of(pk.key);
+                self.repaint_root_of(pk.key);
                 return (true, took.1, took.2);
             }
         }
@@ -5023,7 +5671,7 @@ impl Core {
                 pp.most = most;
                 pp.motion = pp.motion.reveal(to);
             }
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
         } else if nav & (navb::LEFT | navb::RIGHT) == 0 {
             self.close_popup();
             return false;
@@ -5124,10 +5772,43 @@ impl Core {
                 pl.x = (p[0] - grab[0]) / s;
                 pl.y = (p[1] - grab[1]) / s;
                 if let Some(n) = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)) {
-                    pl.against = [n.props.x, n.props.y, n.props.width, n.props.height];
+                    let props = [n.props.x, n.props.y, n.props.width, n.props.height];
+                    // (a size the mod has since replaced is not brought back by the move)
+                    if !pl.size_holds(props) {
+                        (pl.w, pl.h) = (0.0, 0.0);
+                    }
+                    pl.against = props;
                 }
                 if let Some(r) = self.roots.get_mut(&k) {
                     r.at = [pl.x, pl.y];
+                    r.dirty = true;
+                }
+            }
+            Some(Drag::Resize(k, g)) => {
+                let Some(r) = self.roots.get(&k) else { return };
+                let (at, d) = (r.at, r.density);
+                // (its bottom-right under the pointer, as it was taken; its frame, virtual px of the screen, at least
+                //  as wide as its bar's boxes (its grip, with no bar) and as tall as its bar and its grip, at most the
+                //  screen; its top-left moved in when that least does not fit where it is, so its grip stays on it)
+                let Some(extra) = self.grip_extra(k) else { return };
+                let bar = if r.titled { TITLE_BAR } else { 0.0 };
+                let least = [if r.titled { 3.0 * TITLE_BAR } else { GRIP }, bar + GRIP].map(|v| v * d);
+                let want = [0, 1].map(|i| (p[i] + g.grab[i]) / s - at[i]);
+                // (nothing while the pointer asks the size it has: a click keeps a window sized by its contents, and
+                //  one narrower than the least or past the screen's edge as it is)
+                let now = self.widgets.places.get(&k).copied().filter(|pl| pl.size_holds(g.props));
+                let was = now.map_or_else(|| [0, 1].map(|i| r.layout.size[i] - extra[i]), |pl| [pl.w, pl.h]);
+                let same = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+                if same([0, 1].map(|i| want[i] / d - extra[i]), was) {
+                    return;
+                }
+                let frame = [0, 1].map(|i| want[i].min(self.screen[i] - at[i]).max(least[i]));
+                let x = [0, 1].map(|i| at[i].min(self.screen[i] - frame[i]).max(0.0));
+                // (its width and height as its `width` and `height` props say them, its own virtual px: what the props
+                //  take, so that onResize's size written back is this frame)
+                let size = [0, 1].map(|i| (frame[i] / d - extra[i]).clamp(WINDOW_SIZE[0], WINDOW_SIZE[1]));
+                self.widgets.places.insert(k, Place { x: x[0], y: x[1], w: size[0], h: size[1], against: g.props });
+                if let Some(r) = self.roots.get_mut(&k) {
                     r.dirty = true;
                 }
             }
@@ -5137,7 +5818,7 @@ impl Core {
                     let travel = ((track[3] - track[1]) - (thumb[3] - thumb[1])).max(1.0);
                     let to = (from + (p[1] - grab) / travel * most).clamp(0.0, most.max(0.0));
                     self.widgets.scroll.entry(k).or_insert([0.0; 2])[1] = to;
-                    self.dirty_root_of(k);
+                    self.repaint_root_of(k);
                 }
             }
             Some(Drag::PopupBar(grab, from)) => {
@@ -5154,7 +5835,7 @@ impl Core {
                         if let Some(q) = self.widgets.popup.as_mut() {
                             q.scroll = (from + (p[1] - grab) / travel * most).clamp(0.0, most);
                         }
-                        self.dirty_root_of(pp.key);
+                        self.repaint_root_of(pp.key);
                     }
                 }
             }
@@ -5198,6 +5879,8 @@ impl Core {
     /// grip (a resize) or the control under the pointer; outside every window, the input back to the game.
     fn left_press(&mut self, inp: &Input, over_window: Option<Key>) {
         let p = inp.pointer;
+        // (a List's click that chose its row is this press's alone: none kept from a press whose release never came)
+        self.list_chose = None;
         // (a click anywhere ends a hold of the keys')
         if !inp.pause_pointer_isolated() || self.reorder_held().is_none_or(|r| !self.in_pause_body(r.list)) {
             self.reorder_cancel_keys();
@@ -5223,8 +5906,8 @@ impl Core {
                 let frame = self.window_frame(w).unwrap_or_default();
                 let bar = [frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s];
                 let close = [frame[2] - TITLE_BAR * s, frame[1], frame[2], bar[3]];
-                let grip = [frame[2] - 28.0 * s, frame[3] - 28.0 * s, frame[2], frame[3]];
-                let resizable = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.resizable);
+                let grip = [frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]];
+                let resizable = self.has_grip(w);
                 // (the hosted page has no title bar, close box or grip of its own: its host draws its frame, and a
                 //  click at its top is its first row's)
                 let chrome = !self.hosted.is_some_and(|h| h.0 == w);
@@ -5241,7 +5924,12 @@ impl Core {
                 {
                     self.widgets.drag = Some(Drag::Move(w, [p[0] - frame[0], p[1] - frame[1]]));
                 } else if chrome && resizable && inside(grip, p) {
-                    self.widgets.drag = Some(Drag::Resize(w, p));
+                    if let Some(props) = self.geometry(w) {
+                        let grab = [frame[2] - p[0], frame[3] - p[1]];
+                        let before = self.widgets.places.get(&w).copied();
+                        let drawn = self.roots.get(&w).map_or([0.0; 2], |r| r.layout.size);
+                        self.widgets.drag = Some(Drag::Resize(w, Grip { grab, props, before, drawn }));
+                    }
                 } else if let Some((k, thumb, track)) = self.scrollbar_at(w, p) {
                     // (a scrollbar: its thumb dragged from where it was taken; a press on its track brings the
                     //  thumb's middle there first)
@@ -5253,7 +5941,7 @@ impl Core {
                     };
                     self.widgets.easing.remove(&k);
                     self.widgets.scroll.entry(k).or_insert([0.0; 2])[1] = now;
-                    self.dirty_root_of(k);
+                    self.repaint_root_of(k);
                     self.widgets.drag = Some(Drag::Scroll(k, grab, now));
                 } else if let Some(h) = self.top_hit(w, p, &Hit::pointer_target) {
                     let k = (h.serial, h.id);
@@ -5337,16 +6025,21 @@ impl Core {
             }
             Kind::Compare => self.widgets.drag = Some(Drag::Compare(k)),
             Kind::List => {
-                // (the row under the pointer selected; pressed when let go over the list)
+                // (the row under the pointer selected; the selected row pressed when let go over the list, unless with
+                //  `clickSelectsFirst` the button went down anywhere but on it: another row, or no row)
                 let y = (p[1] - h.rect[1]) / h.scale + self.scroll_now(k);
-                if h.props.item_size > 0.0 && y >= 0.0 {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let row = (y / h.props.item_size).floor() as u32;
-                    if row < h.props.count && self.widgets.selected_of(k, &h.props) != Some(row) {
-                        self.select_list_row(k, row, h.props.selected_index);
-                        self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(row)));
-                        self.dirty_root_of(k);
-                    }
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let row = (h.props.item_size > 0.0 && y >= 0.0)
+                    .then(|| (y / h.props.item_size).floor() as u32)
+                    .filter(|&r| r < h.props.count);
+                let selected = self.widgets.selected_of(k, &h.props);
+                if h.props.click_selects_first {
+                    self.list_chose = Some((k, row.filter(|_| row == selected)));
+                }
+                if let Some(row) = row.filter(|&r| Some(r) != selected) {
+                    self.select_list_row(k, row, h.props.selected_index);
+                    self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(row)));
+                    self.dirty_root_of(k);
                 }
             }
             Kind::TextInput if take_focus => {
@@ -5407,6 +6100,7 @@ impl Core {
 
     /// The left button let go: a press over its control, a drag's end.
     fn left_release(&mut self, p: [f32; 2], over_footer: bool) {
+        let chose = self.list_chose.take();
         // A release over an overlapping action cancels a body click. Always finish active drags.
         if let Some(k) = self.press.take().filter(|_| !over_footer) {
             let still = if self.in_pause_body(k) {
@@ -5422,11 +6116,13 @@ impl Core {
             if still && kind == Some(Kind::Pressable) {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::None);
             }
-            // (a List's row: the one selected as it was pressed)
+            // (a List's row: the one selected as it is let go; with `clickSelectsFirst`, only the selected row the
+            //  button went down on, if the selection has not moved meanwhile)
             if still
                 && kind == Some(Kind::List)
                 && let Some(props) = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| Arc::clone(&n.props))
                 && let Some(n) = self.widgets.selected_of(k, &props)
+                && chose.is_none_or(|(c, row)| c != k || row == Some(n))
             {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::Number(f64::from(n)));
             }
@@ -5438,7 +6134,14 @@ impl Core {
                     self.post_if(k, want::MOVE, Ev::Move, Payload::Point(pl.x, pl.y));
                 }
             }
-            Some(Drag::Resize(k, _)) => self.tell_resize(k),
+            Some(Drag::Resize(k, g)) => {
+                // (onResize says the size it is laid out at, its style's limits applied, once this tick's last move
+                //  is laid out: after the paint)
+                self.resize_settle = Some((k, g.before, g.drawn));
+                if let Some(r) = self.roots.get_mut(&k) {
+                    r.dirty = true;
+                }
+            }
             Some(Drag::Slider(k)) => {
                 if let Some(v) = self.widgets.pending.remove(&k) {
                     let n = self
@@ -5471,6 +6174,72 @@ impl Core {
             self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(name));
             self.dirty_root_of(k);
         }
+    }
+
+    /// A pad Keybind waiting (`k`) takes a controller input or a chord of them ([`Input::pad`], the buttons themselves):
+    /// every input pressed while it listens, named once all are let go (`binds::chord::name`, the game's faces by their
+    /// letters); one held as it began (the A that started it) only once let go and pressed again. The controller's moves
+    /// are no moves meanwhile (B, the D-pad and the shoulders are inputs to take), so it stops by itself after
+    /// [`PAD_LISTEN_NS`] with no input down (the A that started it held counts as down); the keyboard's Esc stops it, Delete clears it (`""`), and no other key is
+    /// a button. The game's window no longer in front ([`Input::pad_lost`]) stops it too, with no change: the inputs not
+    /// seen held were not let go.
+    fn listen_pad(&mut self, k: Key, inp: &Input) {
+        let esc = inp.keys.contains(&vk::ESCAPE) || inp.pad_lost;
+        if esc || inp.keys.contains(&vk::DELETE) {
+            self.set_listening(None);
+            if !esc {
+                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(String::new()));
+            }
+            self.dirty_root_of(k);
+            return;
+        }
+        // (one input's Keybind, a game control's: its first input, by its place on the controller)
+        let one = self.listening_node().is_some_and(|n| n.props.pad_one);
+        let faces = if one { [0; 4] } else { inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES) };
+        // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
+        // every input it took go)
+        let mut quiet = true;
+        for pad in inp.pad_trail.iter().chain([inp.pad]) {
+            let pad = pad & binds::chord::INPUTS;
+            let [was, held_before] = self.chord;
+            let held_before = held_before & pad;
+            let held = pad & !held_before;
+            let mut got = was | held;
+            // (one input's: the first pressed, the lowest when several come together; the others only wait to be let go)
+            if one && got != 0 {
+                got = if was != 0 { was } else { got.isolate_lowest_one() };
+            }
+            self.chord = [got, held_before];
+            // (quiet: no input down at all, the one that started it too, which counts again once let go)
+            quiet &= pad == 0;
+            if got != 0 && held == 0 {
+                self.set_listening(None);
+                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name(got, faces)));
+                self.dirty_root_of(k);
+                return;
+            }
+        }
+        // (nothing pressed since it began, and nothing held, the A that started it too: after a while, it stops with no
+        // change)
+        if !quiet || inp.now_ns == 0 {
+            self.chord_quiet_since = None;
+            return;
+        }
+        let since = *self.chord_quiet_since.get_or_insert(inp.now_ns);
+        if inp.now_ns - since >= PAD_LISTEN_NS {
+            self.set_listening(None);
+            self.dirty_root_of(k);
+        }
+    }
+
+    /// The Keybind listening's node, if one listens.
+    fn listening_node(&self) -> Option<&Node> {
+        self.widgets.listening.and_then(|k| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)))
+    }
+
+    /// The Keybind listening is a pad's (`pad`): it takes the controller's buttons, not keys.
+    fn listens_pad(&self) -> bool {
+        self.listening_node().is_some_and(|n| n.props.pad)
     }
 
     /// A text being typed (`k`) takes the keys and the text.
@@ -6101,6 +6870,10 @@ impl Core {
             if !p.options.is_empty() {
                 props.insert("options".into(), p.options.iter().map(|t| serde_json::Value::from(&**t)).collect());
             }
+            // (a Keybind that takes a controller's button or chord: "one" for one input, a game control's)
+            if p.pad {
+                props.insert("pad".into(), if p.pad_one { "one".into() } else { true.into() });
+            }
             if let Some(i) = p.selected_index {
                 props.insert("selected".into(), i.into());
             } else if p.selected {
@@ -6147,7 +6920,7 @@ impl Core {
                     Some(Surface::World) => "world",
                     Some(Surface::Slot { .. }) => "slot",
                     Some(Surface::Map { .. }) => "map",
-                    Some(Surface::Screen | Surface::ScreenOverHost) => "screen",
+                    Some(Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost) => "screen",
                     None => continue,
                 };
                 let laid = self.roots.get(&(*s, *r)).map(|r| &r.layout).filter(|l| !l.nodes.is_empty());
@@ -6304,7 +7077,8 @@ impl Core {
         Some([
             [(f[0] + f[2] - bar) * 0.5, f[1] + bar * 0.5],
             [f[2] - bar * 0.5, f[1] + bar * 0.5],
-            [f[2] - 14.0 * s, f[3] - 14.0 * s],
+            // (the middle of the grip's part on the frame: a window smaller than the grip has the whole of it)
+            [(f[2] - GRIP * s).max(f[0]) * 0.5 + f[2] * 0.5, (f[3] - GRIP * s).max(f[1]) * 0.5 + f[3] * 0.5],
         ])
     }
 

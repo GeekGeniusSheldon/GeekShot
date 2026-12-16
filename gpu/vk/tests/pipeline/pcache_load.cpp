@@ -33,7 +33,7 @@ static BOOL fake_memory_status(MEMORYSTATUSEX* m) {
 #define GlobalMemoryStatusEx fake_memory_status
 #endif
 enum VkDriverId { VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_NVIDIA_PROPRIETARY = 4, VK_DRIVER_ID_MESA_NVK = 24 };
-struct { VkDriverId driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; } dev;
+struct { VkDriverId driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; struct { bool pcache_no_load = false; } policy; } dev;
 static nvidia_cache_limit::Limit nvidia_limit() {
 #ifdef _WIN32
     nvidia_cache_limit::Limit l;

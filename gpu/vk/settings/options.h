@@ -166,7 +166,8 @@ int fill_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns);
 /// The start-up screen's fade to black as it ends: 0 none, 1 black (vk_main.cpp prepare_with_screen)
 void startup_fade_to(float f);
 /// (longshot) The Upscaler row's one-time questions (NGX's start among them) asked on a thread of their own, once a run, as the
-/// start-up screen asks them: for a run with no window, whose start-up screen never shows (vk_temporal.cpp temporal_prewarm)
+/// start-up screen asks them: by the start-up's worker, whether the game or the launcher shows the bar (vk_main.cpp
+/// prepare_with_screen), and for a run with no window, whose start-up screen never shows (vk_temporal.cpp temporal_prewarm)
 void upscalers_probe_start();
 
 } // namespace mkwvk

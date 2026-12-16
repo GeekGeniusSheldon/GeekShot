@@ -145,6 +145,9 @@ pub struct Painted {
     pub banner: Option<BannerTabs>,
     /// Each Tabs' titles' scroll as painted (its id, virtual px), kept for the next paint ([`tab_cells`]).
     pub tab_offs: Vec<(u32, f32)>,
+    /// Each `MapAnchor` and `MapSide` drawn: its id and its box where the map put it, target px (left, top, right,
+    /// bottom).
+    pub map_boxes: Vec<(u32, [f32; 4])>,
 }
 
 /// What painting reads.
@@ -283,6 +286,17 @@ impl P<'_, '_> {
     fn cut_away(&self, clip: u32) -> bool {
         clip != 0
             && self.out.list.clips.get(clip as usize).is_some_and(|c| c.rect[2] <= c.rect[0] || c.rect[3] <= c.rect[1])
+    }
+
+    /// `r` (target px), grown by `grow` above and below, lies wholly above or below clip `clip`'s rect.
+    fn above_or_below_clip(&self, clip: u32, r: [f32; 4], grow: f32) -> bool {
+        clip != 0
+            && self
+                .out
+                .list
+                .clips
+                .get(clip as usize)
+                .is_some_and(|c| r[3] + grow <= c.rect[1] || r[1] - grow >= c.rect[3])
     }
 
     /// A rounded rect: its fill, and its border (`border.0` the widths, left, top, right, bottom) inside its edge.
@@ -651,7 +665,14 @@ impl P<'_, '_> {
             clip
         };
         let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
-        let Some(t) = self.transform(n, shift, look) else {
+        let t = self.transform(n, shift, look);
+        if matches!(n.kind, Kind::MapAnchor | Kind::MapSide) {
+            let (s, o, v) = (self.cx.scale, self.cx.origin, n.rect);
+            let (x0, y0) = (o[0] + (v[0] - shift[0]) * s, o[1] + (v[1] - shift[1]) * s);
+            let laid = [x0, y0, x0 + v[2] * s, y0 + v[3] * s];
+            self.out.map_boxes.push((n.id, t.as_ref().map_or(laid, |t| t.rect(laid))));
+        }
+        let Some(t) = t else {
             self.body(i, shift, alpha, clip, scrollers, look);
             return;
         };
@@ -879,12 +900,19 @@ impl P<'_, '_> {
         }
         match kind {
             Kind::Text => {
-                if let Some(e) = self.cx.texts.get(&(self.doc.serial, id)).filter(|_| !self.cut_away(clip)) {
-                    let padx = padding[0] * s;
-                    let pady = padding[2] * s;
+                let entry = self.cx.texts.get(&(self.doc.serial, id));
+                let padx = padding[0] * s;
+                let pady = padding[2] * s;
+                // (its lines, from where they are drawn as tall as they are laid out (past its box when it is too short
+                //  for them), wholly above or below its clip's view, an em of a glyph's overhang allowed: not a glyph
+                //  of it looked up. Across, a line that does not wrap may run past its box: not culled that way)
+                let top = (inside[1] + pady).round();
+                let lines = [r[0], top, r[2], top + entry.map_or(0.0, |e| e.layout.size().1) * s];
+                let away = self.cut_away(clip) || self.above_or_below_clip(clip, lines, inh.font_size * s);
+                if let Some(e) = entry.filter(|_| !away) {
                     text::paint(
                         &e.layout,
-                        [inside[0] + padx, (inside[1] + pady).round()],
+                        [inside[0] + padx, top],
                         inside[2] - inside[0] - (padding[0] + padding[1]) * s,
                         ink,
                         clip,

@@ -26,6 +26,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice, VkSemaphore,
 static uint64_t completed() { uint64_t v = 0; vkGetSemaphoreCounterValue(dev.device, timeline, &v); return v; }
 enum { FR_VALUE, FR_WAIT };
 static uint64_t queue_flush_for(int, uint64_t = 0) { return 0; }   // (the parts' wait before it: none here)
+static uint64_t time_left(uint64_t timeout_ns, uint64_t spent) { return timeout_ns == UINT64_MAX ? timeout_ns : spent < timeout_ns ? timeout_ns - spent : 0; }
 namespace fps_stats { enum { kGpuWait }; }
 static int fps_gpu_wait_kind() { return fps_stats::kGpuWait; }   // (main's #928: the kind of GPU wait, outside the game's fence wait)
 struct FpsWait { explicit FpsWait(int) {} };

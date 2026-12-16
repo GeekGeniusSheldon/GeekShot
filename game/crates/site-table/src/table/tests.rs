@@ -397,10 +397,18 @@ fn the_rules_over_a_table_read_with_their_arguments() {
         ("reward_rules_content", "rewards.drop", r#"["x19:ptr:node", "x29:ptr:frame"]"#),
         ("reward_rules_gift", "rewards.gift", r#"["x29:ptr:frame", "x19:ptr:node"]"#),
         ("reward_rules_count", "rewards.gift", r#"["x29:ptr:frame", "w3:u32:count"]"#),
+        ("reward_rules_text", "rewards.gift", r#"["x1:ptr:name"]"#),
+        ("reward_rules_text_found", "rewards.gift", r#"["x19:ptr:out", "x20:ptr:name", "w0:u32:found"]"#),
+        (
+            "reward_rules_caption_found",
+            "rewards.gift",
+            r#"["x19:ptr:out", "x21:ptr:name", "w20:u32:second", "w0:u32:found"]"#,
+        ),
         ("price_rules", "rules.prices", r#"["x21:ptr:node", "x22:ptr:shop", "x25:u64:at", "w0:u32:price"]"#),
         ("scale_rules", "rules.heals", r#"["w8:u32:value"]"#),
         ("scale_rules_by", "rules.rupees", r#"["w28:u32:value", "w24:u32:key"]"#),
         ("bottle_rules", "rules.bottles", r#"["w2:u32:content"]"#),
+        ("lock_on_pick", "player.lockOnPick", r#"["x20:ptr:component", "x21:ptr:node"]"#),
     ];
     let names: BTreeSet<&str> = rows.iter().map(|r| r.0).collect();
     let tables: BTreeSet<&str> = Rule::ALL.iter().filter(|r| r.reads_table()).map(|r| r.name()).collect();

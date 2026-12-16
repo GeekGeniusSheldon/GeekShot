@@ -21,7 +21,8 @@ fn fixture(name: &str) -> (Scratch, FakeBuilder) {
                "defaultText": "3 (normal)", "place": {"tab": "gameplay", "order": 5}, "presetExempt": true},
               {"id": "zoom", "type": "toggle", "label": "Zoom", "store": "options"},
               {"id": "lap", "type": "toggle", "label": "Lap", "scope": "save"},
-              {"id": "mode", "type": "choice", "label": "Mode", "options": ["Calm", "Wild"]}]}"#,
+              {"id": "mode", "type": "choice", "label": "Mode", "options": ["Calm", "Wild"]},
+              {"id": "dash", "type": "toggle", "label": "Dash", "store": "run"}]}"#,
         ),
     );
     s.write(
@@ -280,6 +281,16 @@ fn settings_are_shown_and_changed_as_the_mods_tab_does() {
     assert_eq!((r["settings"][3]["value"].as_u64(), r["settings"][3]["text"].as_str()), (Some(1), Some("Wild")));
     let (e, _) = b.run(&["settings", "me/good", "--user", &user, "--set", "mode=Wild"]);
     assert!(e.is_err(), "an option's label is not its value");
+
+    // (--reset with no key: every setting it changes back, a save's and a run's left to the game, not a refusal)
+    let r = result(&b, &["settings", "me/good", "--user", &user, "--reset"]);
+    assert_eq!(r["settings"][1]["value"], false, "{r}");
+    assert_eq!(r["settings"][3]["value"], 0, "{r}");
+    let changed = r["changed"].as_array().unwrap();
+    assert!(
+        changed.contains(&json!("zoom")) && !changed.contains(&json!("lap")) && !changed.contains(&json!("dash")),
+        "{r}"
+    );
 }
 
 #[test]
@@ -349,6 +360,31 @@ fn pack_settings_keep_overrides_private_and_reset_to_the_current_release() {
     assert!(!s.path().join("user/modstore").exists());
 }
 
+/// A launcher shows a slider's value as the game's row does, so the settings give its `displayScale` beside its
+/// unscaled `min`, `max` and `step`, and its `text` shows the value scaled.
+#[test]
+fn settings_give_a_slider_s_display_scale() {
+    let (s, b) = fixture("state-settings-scaled");
+    s.write(
+        "profile/mods/scaled/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/scaled", "name": "Scaled", "version": "1.0.0",
+            "settings": [{"id": "rate", "type": "slider", "label": "Rate", "min": 5, "max": 40, "default": 15,
+                          "unit": "x", "displayScale": 0.1}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/scaled", "--user", &user]);
+    let rate = &r["settings"][0];
+    assert_eq!(rate["displayScale"].as_f64(), Some(0.1));
+    assert_eq!((rate["min"].as_f64(), rate["max"].as_f64(), rate["step"].as_f64()), (Some(5.0), Some(40.0), Some(1.0)));
+    assert_eq!((rate["value"].as_f64(), rate["text"].as_str()), (Some(15.0), Some("1.5x")));
+    let r = result(&b, &["settings", "me/scaled", "--user", &user, "--set", "rate=20"]);
+    assert_eq!((r["settings"][0]["value"].as_f64(), r["settings"][0]["text"].as_str()), (Some(20.0), Some("2.0x")));
+    let r = result(&b, &["settings", "me/good", "--user", &user]);
+    assert_eq!(r["settings"][0].get("displayScale"), Some(&Value::Null), "a slider with none: null");
+}
+
 #[test]
 fn settings_refuse_what_the_game_would_not_take() {
     let (s, b) = fixture("state-settings-refused");
@@ -374,10 +410,10 @@ fn settings_refuse_while_the_game_runs_for_the_profile() {
     let (s, b) = fixture("state-settings-running");
     let user = s.path().join("user").to_string_lossy().into_owned();
     let profile = s.path().join("profile");
-    let _held = build_core::lock::ProfileLock::take(&profile).unwrap().expect("held");
+    let _held = build_base::lock::ProfileLock::take(&profile).unwrap().expect("held");
     // (a lock this process holds reads as held to a second open of it on Linux and Windows alike: flock is per file
     // description)
-    if build_core::lock::ProfileLock::held(&profile) {
+    if build_base::lock::ProfileLock::held(&profile) {
         let (r, text) = b.run(&["settings", "me/good", "--user", &user, "--set", "speed=5"]);
         assert!(r.is_err(), "{text}");
         assert!(text.contains("game_running"), "{text}");

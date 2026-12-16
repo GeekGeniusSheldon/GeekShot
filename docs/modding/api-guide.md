@@ -270,7 +270,11 @@ not 500. The [mod inspector](system-mods.md#the-mod-inspector) (F8) shows each m
 
 A call without its permission throws `PermissionError`, whose `permission` names it. `mod.toml` lists what the mod needs
 (`permissions`: the player is asked for these when turning it on) and what it may ask for while it runs
-(`optionalPermissions`: asked only when a feature of the mod needs it).
+(`optionalPermissions`: asked only when a feature of the mod needs it). A mod whose `permissions` are all of the low
+risk, and that names no way off the PC (`net`, `net.lan`, `ipc`, `discord.status`), is never asked: it is granted
+them as it is turned on, and a low optional one as it requests it
+([the permission prompt](scripting.md#the-permission-prompt)). Its own keys need no permission at all
+([actions](input.md#actions-keys-and-buttons-the-player-binds)).
 
 ```toml
 permissions = ["state.read"]
@@ -289,7 +293,8 @@ showBadge();
 permissions.changed.on(({ permission, granted }) => { /* taken back in the Mods tab, or granted */ });
 ```
 
-`request()` shows the game's prompt and settles at a later frame with the player's answer; the player can take an
+`request()` shows the game's prompt (none for this low `ui.hud` of a mod of low-risk permissions) and settles at a
+later frame with the player's answer; the player can take an
 optional permission back at any time on the mod's Permissions page. Logging, `has`, `version`, the `frame` event,
 settings, `longshot/permissions`, `longshot/dev`, `longshot/time` and `longshot`'s `stopping` need no permission. Ask for as little as you can:
 `Longshot.exe mod check` warns about a permission declared and never used. More: [scripting](scripting.md#permissions),

@@ -87,7 +87,7 @@ TEST_CASE("the host makes the pool and clears its header before each draw's stag
                                         "Shader::Backend::SPIRV::MESH_FALLBACK_POOL_HEADER_BYTES, 0)");
     const size_t first = must_at(record, "send(stages[0]");
     CHECK(record.rfind("full_barrier(cmd);", fill) != std::string::npos);   // (after the draw before)
-    const size_t next = record.find("full_barrier(cmd);", fill);
+    const size_t next = record.find("stage_barrier(cmd,", fill);
     CHECK((next != std::string::npos && next < first));                     // (before this draw's stages)
     CHECK(fill < must_at(record, "vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE"));
 }

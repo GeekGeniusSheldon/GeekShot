@@ -3,8 +3,8 @@
 //! crate's content runtime, and the content crate's outputs. What is the fake game's own is the RomFS the outputs name
 //! (the default one `mod test` has always had: [`ROMFS`]), and that nothing is written: a test reads the
 //! outputs (`game.content`: `{ names, results, plan, outputs, problems, error }`). The module's sync reads
-//! (`read.placementsSync`, `rowSync`, `mapParamSync`) answer from the test's data (`game.contentData`), as its entry's
-//! reads do: the fake game has no list of mods above the module, so they see the data as the test wrote it.
+//! (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) answer from the test's data
+//! (`game.contentData`), as its entry's reads do: the fake game has no list of mods above the module, so they see the data as the test wrote it.
 
 use std::path::Path;
 use std::rc::Rc;

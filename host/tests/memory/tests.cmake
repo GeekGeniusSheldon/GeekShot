@@ -16,7 +16,8 @@ ls_test(low_memory_windows_rule SOURCES low_memory.c NO_DOCTEST CUTS low_memory_
 ls_test(hle_guest_ranges SOURCES hle_ranges.cpp CUTS hle_wb_in_guest hle_guest_name)
 # (batch 29-30: the host's allocations at the commit limit wait, then say out of memory, each case on both sides' code)
 foreach(side 0 1)
-  foreach(c recovers limit commit-first not-limit overflow headless no-thread test-switch renderer renderer-not-limit renderer-switch)
+  foreach(c recovers limit commit-first not-limit overflow headless no-thread test-switch renderer renderer-not-limit renderer-switch rust
+          rust-notice-up)
     ls_test(alloc_wait_${side}_${c} SOURCES alloc_wait.c NO_DOCTEST CUTS alloc_wait ARGS ${c} DEFINES FIXTURE_LINUX=${side}
             FLAGS -std=gnu11 WARN TIMEOUT 30)
   endforeach()

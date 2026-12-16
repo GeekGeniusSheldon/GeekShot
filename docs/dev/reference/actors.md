@@ -116,6 +116,95 @@ Killed with the Kokiri Sword while locked on, twice: in the frame the larva's li
 and `player.target()` still named it (life 0); from the next frame it read null too, and the actor left the list
 about 110 frames later.
 
+### Link's lock-on blocked
+
+`player.blockLockOn()` is `game_core::player::lock_on_link_update`, made by Link's own update (the site `player.update`,
+on his job thread, as [the writes](#writes) are: never from the main thread) while the main thread has published at the
+frame's serial point, after the update listeners (`services.lock_on`, `game_core::player::hold_lock_on_block`), that a
+running mod holding `state.write` has a block. It does what the game's BT action OneShotSetTimerInvalidAttentionLockOn
+(f_8295dea0) does to an actor's attention component, and in the same place, inside the actor's update, for Link's: the
+component is the one f_80992d40 answers (the actor's components at +0x270, its +0x158), taken only when its vtable is
+the named location `player.attentionClass` and its actor (+0x18) is Link. The candidates (count +0x78, an array of nodes
++0x80, a free list +0x88) are emptied by the named function `player.attentionClear` (f_82de62e0), which takes the list's
+own mutex (+0x98); the core calls it in each of his updates while the block holds, and the function reads the count
+itself under that mutex. Then the lock-on invalid timer: +0x180 and +0x184 the seconds (`LOCK_ON_BLOCK_SECS`,
+0.501953125, set again in each of his updates), +0x188 -1.0, as the BT action writes them; a longer time the game set
+itself (+0x184 another number, the timer above the block's) is left to run. A time of the game's own that the block's
+replaces (shorter, or a longer one once counted down below it) is kept apart with its +0x184, less what the game counts
+off the block's timer from one update to the next; a time the game sets while the block holds replaces the one kept,
+as its write would with no block. While the timer is above about 1e-7 the component's registration (its
+vtable slot 0x88, f_82de63f0) leaves it out of the system's active receivers, so nothing is picked for it. The release,
+when +0x184 still holds the block's time and the timer is at most it, writes back what is left of the game's own
+time kept apart (with its own +0x184), else 0 (a timer the game set itself after the block's last update, another
+number, is left to run out): a block never cuts the game's own time short. The block's
+time is half a second and a 512th, exactly an `f32`, so that it tells the block's timer from the game's: the trees' own
+times were not read, and a round 0.5 could be one of them. A block released while Link is absent (a pause, a load: no
+update of his) is given back at his next update. Where the game counts the timer down was not found; the release does
+not wait for it. A frame longer than the block's time (a hitch past half a second) could let the timer run out for a
+frame if the game counts it down by the frame's real time: a press of the button in that frame alone would lock on (not
+seen).
+
+Runs (2026-12-15, `dev.py game-tests` from `kokiri-start`, Windows, this PC's NVIDIA GPU, the block made in Link's
+update as above; Link moved 2.5 m from the
+game's own Saria by the mod, as spawned copies of her have no attention client, then turned with a stick tap until
+Navi attended her): with no block, ZL locked on to her in 5 frames (body animation `LockOnWait`). With a block taken
+before the press and ZL held 90 frames: never locked on, Navi's attention null every frame, the same `LockOnWait`
+stance. Released with ZL still held: no lock-on within 60 frames (the game locks on at a press, so this is its own
+behaviour); a fresh press after it locked on. A block taken while locked on ended the lock-on in the next frame. A
+press in the frame after a release locked on in 5 frames, as with no block. From `castle-gate` with nothing to lock
+on to: ZL gave `Wait` then `LockOnWait` with and without a block. No fault in any run.
+
+On enemies and across a map change (2026-12-16, run 20261216-012516, and again on the rebased code in
+20261216-015328): a test mod took a block at its start, as Kokiri Forest loaded, and took Link Inside the Deku Tree with
+it through the game's own map change, then set him 5 m from three Deku Babas (two of the room's, one it spawned beside
+them), still facing as he arrived. ZL held 90 frames there: no lock-on, Navi's attention null every frame. After the
+release, in the same pose, a fresh press locked on to a Deku Baba in 5 frames; then (Link turned toward them by the mod
+meanwhile) a block taken while locked on to it ended the lock-on in the next frame; 10 frames on, still no target and
+Navi attended nothing. No fault. Not seen: Linux.
+
+### Link's preferred lock-on target
+
+`player.preferTarget(actor)` picks among the game's own candidates where the game picks. The attention system's update
+(the named location `player.attentionUpdate`, f_8022ffc0, on the job threads) looks at Link's attention component (the
+same component as above) once a frame: while its state (+0x108, its low bit aside) is 2, the target button held, it
+takes the list's mutex (+0x98), reads the count (+0x78) and the first node of the array (+0x80), lets the mutex go, and
+sets the system's lock-on link (+0xb68) to the actor that node's record names (+0x8); with no candidate, or another
+state, it clears the link (f_8022b6f0). So the target is picked again in every frame the button is held, from the
+list's first node, and a lock-on that stands moves when that node changes.
+
+The site `player.lockOnPick` is an inline table rule there (`lock_on_pick`, [hook sites](hooks.md)), at the load of
+the first node, before the unlock: `hos_lock_on_pick(table, component, node)` answers the node to take, in the X
+register (its whole 64 bits). `game_core::player::site_pick` looks through the candidates, still under the game's own
+mutex, for the table's entries in order (an actor and its serial, `crate::layout::actors::SERIAL`, so an actor whose
+memory holds another since is not taken), and answers the first one's node, or the game's node when none is there, no
+table is published or the list is unreadable. It writes no game memory: the game sets the link from the node as
+always. The table is `game_core::player::prefer_target`'s, published by the main thread at the frame's serial point
+(`services.lock_on`) from every running mod's preferred actor that holds `state.write`, in the mods' load order, only
+when it changed; the counts (reached, a candidate found, a node other than the game's) are the site's own.
+
+What the candidates are is the game's: a node a candidate the component's registration (on the job threads) adds.
+At a press they were every actor near enough in front of Link; while the lock-on held they narrowed to what was in
+front of him: the target he had faced since the press (once with the other still a candidate about 60 frames), or, a
+few frames after a swap to an actor beside him, the one he still faced, though not the target (the lock-on went back
+to it, the other still preferred). So a held lock-on moves to a preferred actor only while the list holds it, and may
+not stay there.
+
+Runs (2026-12-15, `dev.py game-tests` from `kokiri-start`, Windows, this PC's NVIDIA GPU; Link taken Inside the Deku
+Tree by `world.travel` and set 5 m to the side of two of its Deku Babas, about 6 m apart, on their floor): with
+nothing preferred the button locked on to the one he faced, twice; with the other preferred, a press locked on to the
+other, twice. Held on the other, the first preferred: the lock-on moved in the next frame and stayed 60 frames.
+Preferred back: it moved for 1 to 4 frames, then the game's list held the first alone and the lock-on went back to it.
+Held on the game's own pick, the other preferred 30 frames after the press: the list held the target alone, and the
+lock-on stayed. Nothing preferred, and an actor that was no candidate (82 m away) preferred: the game's own pick. A
+log of the list each frame (a diagnostic, not kept) showed 2 nodes at the press and while the other stood in front of
+him, then 1. No fault.
+
+Three candidates (2026-12-16, the same way; Link 5 m from three Deku Babas Inside the Deku Tree, 6.4 m apart, turned to
+face them): each preferred in turn at a fresh press was locked on to, all three; held, each preferred in turn for 30
+frames was the target from the next frame, all 30; cleared while held, the game's own pick from the next frame. Placed
+6 m away with the third at 45 degrees to his facing, that one was never locked on to, preferred or not: not among the
+game's candidates. No fault. Not seen: Linux.
+
 ### What Navi attends to
 
 `player.attention()` is `game_core::player::attention`, read as the game's QueryNaviGetAttentionActorLink
@@ -165,6 +254,19 @@ in it and makes the write on the thread about to update it, before anything of t
   frame list and the pending table): never merged with another field, so a move that cannot be made does not hold it
   back, and it never joins an entry a table published before it holds (a site could take that entry without it). All
   three destinations are checked before the first store.
+- a sound (`actors.playSound`, a listed actor only): one of the actor's own sound events played by the game's play by
+  name (the location `actors.soundPlay`), in mode 1 (the sound user's event alone), with the actor's sound object
+  (components +0x68) and a cell on the site's stack holding the event's own key text, the 16-byte handle it fills
+  below that (x8). The write carries the text's pointer and the event's index, both read from the live table on the
+  main thread; the site plays only when that index of the table it reads still holds that pointer, so no mod string
+  ever reaches the game. A write of its own, as a hit is: each play its own entry, never merged.
+
+**An actor's sound events** ([`layout::sounds`](../../../game/crates/game-core/src/layout/sounds.rs), from the play by
+name's own search, `f_80460170` in e0f3ccfa): the sound object's user (+0x78) holds at +0x58, then +0x18, a holder of
+two tables, its u32 at +0x18 the live one (2 or more: the first). A table is set up when its byte +0xb0 is 1; its
+header (+0x08) has the count at +0x08 and its events (+0x28) are 0x30 bytes each, the first word the key's text (the
+search compares the texts with `strcmp` through a sorted index at +0x20). `actors.sounds` lists those texts in the
+events' order (at most 4,096, each 1 to 127 printable bytes).
 
 A write not taken within 3 frames (`WRITE_FRAMES`: the actor frozen or gone) is dropped. Each pending write has a
 ticket, `(epoch << 2) | state`, taken by compare-and-swap, so a site holding an older table never takes a write the main
@@ -671,6 +773,8 @@ also after a map change; turned off in play, the next hit landed.
 - `sourceKind` and `damageType` on Linux.
 - `actors.guarded` on Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.
+- Sounds: an event that loops (whether the play's handle ever stops it), and an actor whose table changes with its
+  state.
 - A lit bomb lights, counts down and blows up; an answered `isDead` changes what its tree does, and nothing else.
 - Attaching: which bones follow as expected, each mode, and a child that lasts (an unbreakable one, such as
   `Weapon_DekuStick`).

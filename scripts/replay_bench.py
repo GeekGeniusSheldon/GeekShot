@@ -5,7 +5,11 @@ self-test is a check (`mise run test -- -R replay_bench`). How-to: docs/dev/deve
 the game".
 
     python -I scripts/replay_bench.py --dll A/longshot_vk.dll [--dll-b B/longshot_vk.dll]
-        [--env-a K=V ...] [--env-b K=V ...] [--runs N] [--census] [--cxx C] [--headers H] [-- <bench options>]
+        [--src-a TREE] [--src-b TREE] [--env-a K=V ...] [--env-b K=V ...] [--runs N] [--census] [--cxx C] [--headers H]
+        [-- <bench options>]
+
+Each side's bench is built from the source tree its renderer was (--src-a, --src-b; default this checkout): a renderer
+takes a host of its own interface only, MKWVK_API_VERSION, the hash of gpu/vk/vk_api.h and the headers it includes.
 
 Each run is its own process from an empty folder; A and B alternate. It prints each run's JSON line, then the medians:
 the scene's and the empty frame's replay time, and the replay's time per draw or dispatch: of the fastest frames
@@ -17,6 +21,7 @@ its RX_, HOS_, LONGSHOT_ and GAME_ variables: a switch comes from --env-a and --
 GONE rows are refused.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -39,29 +44,75 @@ VK = ROOT / "gpu" / "vk"
 WINDOWS = sys.platform == "win32"
 
 
-def lists_inc():
+def lists_inc(root=ROOT):
     """vk_loader.h's VKX_DEVICE, VKX_DEVICE2 and VKX_DEVICE3: the device functions the renderer loads"""
-    text = (VK / "vk_loader.h").read_text(encoding="utf-8")
+    text = (root / "gpu" / "vk" / "vk_loader.h").read_text(encoding="utf-8")
     start = text.index("#define VKX_DEVICE(X)")
     return text[start:text.index("\nnamespace vkx {", start)] + "\n"
 
 
-def build(cc, cxx, headers, out, source=None):
-    """The bench, built into out; its path. host/nvn_layout.c with cc (default: cxx as C)"""
+def api_headers(root):
+    """gpu/vk/vk_api.h and every header of the tree it reaches by #include "...", each beside the file that names it:
+    paths from root with /, sorted (builder/crates/build-compile/src/generated/version.rs, api_headers)"""
+    seen, todo = set(), ["gpu/vk/vk_api.h"]
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        for line in (Path(root) / rel).read_bytes().decode("utf-8", "replace").splitlines():
+            m = re.match(r'\s*#include "([^"]*)"', line)
+            if not m:
+                continue
+            parts = folder.split("/") if folder else []
+            for part in m.group(1).split("/"):
+                if part == "..":
+                    if parts:
+                        parts.pop()
+                elif part not in (".", ""):
+                    parts.append(part)
+            if (Path(root) / "/".join(parts)).is_file():
+                todo.append("/".join(parts))
+    return sorted(seen)
+
+
+def api_define(root):
+    """MKWVK_API_VERSION for the tree at root, as the builder gives it to the game and the renderer
+    (builder/crates/build-compile/src/generated/version.rs, api_define): the first 32 bits of the SHA-256 of
+    api_headers' paths and texts, line ends aside, 0 made 1. A bench pairs only with a renderer of the same headers.
+    None for a tree from before the hash, whose vk_api.h writes its version as a number and has no #ifndef for the
+    builder's define (this tree's has one, round its 0u fallback): its bench takes that number"""
+    api = (Path(root) / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8", errors="replace")
+    if not re.search(r"(?m)^#ifndef MKWVK_API_VERSION\b", api):
+        return None
+    h = hashlib.sha256()
+    for rel in api_headers(root):
+        h.update(rel.encode() + b"\0" + (Path(root) / rel).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return "-DMKWVK_API_VERSION=0x%08xu" % max(1, int.from_bytes(h.digest()[:4], "big"))
+
+
+def build(cc, cxx, headers, out, source=None, root=ROOT):
+    """The bench of the tree at root (this checkout by default), built into out; its path. host/nvn_layout.c with cc
+    (default: cxx as C)"""
+    root = Path(root)
     out.mkdir(parents=True, exist_ok=True)
     (out / "cut").mkdir(exist_ok=True)
-    (out / "cut" / "vkx_lists.inc").write_text(lists_inc(), encoding="utf-8")
+    (out / "cut" / "vkx_lists.inc").write_text(lists_inc(root), encoding="utf-8")
     src = out / "replay_bench.cpp"
-    src.write_text(source if source is not None else BENCH.read_text(encoding="utf-8"),
+    bench = root / BENCH.relative_to(ROOT)
+    src.write_text(source if source is not None else bench.read_text(encoding="utf-8"),
                    encoding="utf-8")
     layout = out / "nvn_layout.o"
     exe = out / ("replay_bench.exe" if WINDOWS else "replay_bench")
+    api = api_define(root)   # (None: an older tree writes its version in vk_api.h)
     steps = [
-        (shlex.split(cc) if cc else [cxx, "-x", "c"]) + ["-O2", "-c", str(ROOT / "host" / "nvn_layout.c"), "-o",
+        (shlex.split(cc) if cc else [cxx, "-x", "c"]) + ["-O2", "-c", str(root / "host" / "nvn_layout.c"), "-o",
                                                             str(layout)],
         [cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
-         "-Wno-unused-parameter", "-I" + str(out), "-I" + str(VK), "-I" + str(headers), str(src), str(layout),
-         "-o", str(exe)] + (["-static", "-lshell32"] if WINDOWS else ["-ldl", "-lpthread"]),   # (Windows: no compiler runtime DLLs beside it)
+         "-Wno-unused-parameter"] + ([api] if api else []) + [
+            "-I" + str(out), "-I" + str(root / "gpu" / "vk"), "-I" + str(headers), str(src), str(layout),
+            "-o", str(exe)] + (["-static", "-lshell32"] if WINDOWS else ["-ldl", "-lpthread"]),   # (Windows: no compiler runtime DLLs beside it)
     ]
     for cmd in steps:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -159,6 +210,10 @@ def main():
     ap.add_argument("--headers", help="Vulkan-Headers' include folder")
     ap.add_argument("--dll", help="the renderer to measure (A)")
     ap.add_argument("--dll-b", help="a second renderer (B); default: A again, with --env-b")
+    ap.add_argument("--src-a", default=str(ROOT), metavar="TREE",
+                    help="the source tree A's renderer was built from: its bench is built from it (default: this checkout)")
+    ap.add_argument("--src-b", metavar="TREE", help="B's source tree (default: --src-a); a renderer of other interface "
+                    "headers (gpu/vk/vk_api.h and what it includes) refuses a bench of A's")
     ap.add_argument("--env-a", action="append", default=[], metavar="K=V")
     ap.add_argument("--env-b", action="append", default=[], metavar="K=V")
     ap.add_argument("--runs", type=int, default=5, help="processes per side, alternated (default 5)")
@@ -186,22 +241,24 @@ def main():
     if logs:
         logs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as t:
-        exe = build(a.cc, a.cxx, a.headers, Path(t))
-        sides = {"A": (a.dll, a.env_a)}
+        exes = {}   # (one bench for each source tree: the renderer takes a host of its own interface only)
+        for src in {a.src_a, a.src_b or a.src_a}:
+            exes[src] = build(a.cc, a.cxx, a.headers, Path(t) / ("bench-%d" % len(exes)), root=src)
+        sides = {"A": (a.dll, a.env_a, exes[a.src_a])}
         if ab:
-            sides["B"] = (a.dll_b or a.dll, a.env_b)
+            sides["B"] = (a.dll_b or a.dll, a.env_b, exes[a.src_b or a.src_a])
         results = {s: [] for s in sides}
         for i in range(a.runs):
-            for side, (dll, env) in sides.items():
+            for side, (dll, env, exe) in sides.items():
                 res = run_bench(exe, dll, env, bench_args, keep_log=logs and logs / ("%s-%d.log" % (side, i + 1)))
                 results[side].append(res)
                 print(side, json.dumps(res))
                 if res.get("validation_errors"):
                     print("%s: %d validation errors in the renderer's log" % (side, res["validation_errors"]))
         if a.census and ab:   # (one census run each: the timing runs above leave the census off)
-            ca = run_bench(exe, sides["A"][0], sides["A"][1], bench_args + ["--census", "--frames", "4"],
+            ca = run_bench(sides["A"][2], sides["A"][0], sides["A"][1], bench_args + ["--census", "--frames", "4"],
                            keep_log=logs and logs / "census-A.log")
-            cb = run_bench(exe, sides["B"][0], sides["B"][1], bench_args + ["--census", "--frames", "4"],
+            cb = run_bench(sides["B"][2], sides["B"][0], sides["B"][1], bench_args + ["--census", "--frames", "4"],
                            keep_log=logs and logs / "census-B.log")
             print("census A:", recorded(ca)[0])
             print("census B:", recorded(cb)[0])
@@ -209,7 +266,7 @@ def main():
             print("census: A and B record the same commands and picture" if not diffs else
                   "census: A and B differ:\n  " + "\n  ".join(diffs))
         elif a.census:
-            c = run_bench(exe, a.dll, a.env_a, bench_args + ["--census", "--frames", "4"],
+            c = run_bench(sides["A"][2], a.dll, a.env_a, bench_args + ["--census", "--frames", "4"],
                           keep_log=logs and logs / "census-A.log")
             print("census", json.dumps(c))
             print("census:", recorded(c)[0])

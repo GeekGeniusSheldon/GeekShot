@@ -17,6 +17,10 @@
 namespace mkwvk::target_pool {
 
 inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
+// Under moderate Linux UMA RAM pressure (PressureHold active, not OOM-critical), keep a small working-set cap instead of
+// emptying the pool to 0 MB: emptying forces vkCreateImage/vkDestroyImage every frame for transient targets (~1.4 MB/frame on
+// Steam Deck) while the reaper queue and 16 MB VMA image blocks hold ~19+ MB in flight anyway.
+inline constexpr uint64_t kLinuxPressureCapMB = 48;
 // How long an image waits in the pool for the next target of its shape, in presents (RX_VK_POOL_IDLE). The dead targets come
 // back to the pool every present (dead_targets.h), and a shape the game makes every frame is taken again within a present or two.
 // One that waits longer is a shape that is not coming back: the game gives each character near the camera a depth map whose side it
@@ -31,6 +35,27 @@ inline uint64_t default_mb(uint64_t allowed) {
 
 /// Whether an image put into the pool at present `since` has waited too long at present `now`
 inline bool idle_out(uint64_t now, uint64_t since, uint64_t idle) { return now - since > idle; }
+
+/// Effective pool byte cap under VRAM and Linux UMA pressure: 0 at critical pressure (>=2), halved at VRAM pressure (1), and
+/// further capped at kLinuxPressureCapMB while moderate Linux UMA pressure is active.
+inline uint64_t pressure_cap(uint64_t full_cap, uint8_t pressure, bool linux_cap) {
+    if (pressure >= 2) return 0;
+    const uint64_t cap = (pressure == 1) ? (full_cap / 2) : full_cap;
+    return linux_cap ? std::min(cap, kLinuxPressureCapMB << 20) : cap;
+}
+
+/// Effective idle wait (presents) for pool_trim: tightened to at most kIdlePresents (8) during Linux UMA pressure so only
+/// active-frame transient shapes stay warm.
+inline uint64_t pressure_idle(uint64_t base_idle, bool linux_cap) {
+    return linux_cap ? std::min(base_idle, kIdlePresents) : base_idle;
+}
+
+/// Whether size-class rounding (RX_VK_TARGET_REUSE_MEMORY=2) may allocate new render targets: always at normal pressure (0),
+/// and also under moderate Linux UMA pressure (1) when VRAM itself is not pressed so varying shadow-map sizes keep reusing
+/// pooled memory inside the capped pool.
+inline bool size_classes_allowed(uint8_t pressure, bool linux_cap_vram_ok) {
+    return pressure == 0 || (linux_cap_vram_ok && pressure == 1);
+}
 
 // ---- (longshot, RX_VK_DYNAMIC_TARGET_POOL_HOLD, on unless 0) the dynamic hold: a shape's images kept by its use and size ----
 // The idle rule above lets an image go after 8 presents unused, and the take by size gives its memory to another shape after

@@ -115,7 +115,7 @@ TEST_CASE("the wiring: the flag only with the feature, the cold jobs after the p
                              "pcache_built_since_save += !driver_cache_only && !quick_build;"})
         CHECK_MESSAGE(src_has(build, line), line);
     const std::string warm = fn(draw, "bool warm_libraries(");
-    CHECK(src_at(warm, "pcache_init();") < src_at(warm, "std::thread"));
+    CHECK(src_at(warm, "pcache_init();") < src_at(warm, "thread_stack::thread"));
     const size_t saved = src_at(warm, "const bool saved = pcache_saved_now();");
     CHECK(src_at(warm, "if (!saved) return false;", saved) < src_at(warm, "return true;", saved));
     const std::string prep = fn(draw, "bool prepare_run(");

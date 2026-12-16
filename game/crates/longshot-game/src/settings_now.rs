@@ -131,6 +131,10 @@ impl DocOptions {
         Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
         let legacy_moved = options_store::migrate_legacy_choices(&mut doc, &decls);
+        // (the menu shortcuts' old choices, before OPTIONS_VERSION 10: the keybinds they were)
+        let old =
+            options_store::OldShortcuts::of_lines(&doc, doc.value_text("options_version").map(options_store::atoi));
+        let legacy_moved = old.apply(&mut doc) || legacy_moved;
         let mut values = options_store::read_values(&doc, &decls);
         let had = doc.has_options();
         let version = doc.value_text("options_version").map_or(0, options_store::atoi);
@@ -174,6 +178,10 @@ impl DocOptions {
                 // (the number an older Longshot left: its key, written back)
                 if let Some(name) = r.old_compact_menu_key {
                     r.doc.set("compact_menu_key", name);
+                    repaired = true;
+                }
+                // (the menu shortcuts an older Longshot kept as choices: the keybinds they were, written back)
+                if r.old_shortcuts.apply(&mut r.doc) {
                     repaired = true;
                 }
                 (r.doc, r.owners)
@@ -272,6 +280,50 @@ impl DocOptions {
         doc.read_launcher();
         doc.load_binds();
         doc
+    }
+
+    /// The Aspect ratio a file's Output resolution draws (`api::services::output::pair_move`), where the two part (an
+    /// older Longshot's, a launcher's, one edited by hand) at the shape of the monitor the host widened to (`r`, the
+    /// menu's: the saved fullscreen monitor when Fullscreen is on, else the main one): a size of the monitor's shape
+    /// takes the monitor's shape, the game's own 2048x1152 the game's 16:9. Where the host drew that picture already
+    /// (a size of the monitor's shape, the game's own never widened) it is the run's start, no restart asked
+    /// ([`PAIR_HANDED`]); else the change applies after a restart, as the player's would. A 16:9 size with the
+    /// monitor's shape is left as it is: it follows the monitor each run starts on, and so is any 16:9 size, the game's
+    /// own too, for a headset at an eye's shape (it draws the eye's picture). Not under the Handheld profile or
+    /// `HOS_ASPECT`, nor for a line the run sets. True when a line changed.
+    fn pair_aspect_output(&self, r: api::services::output::Ratio) -> bool {
+        let handheld = self.line("handheld_profile").is_some_and(|t| options_store::atoi(&t) != 0);
+        if handheld
+            || host_sys::paths::switch("HOS_ASPECT").is_some()
+            || self.set_by_run("output_res")
+            || self.set_by_run("ultrawide")
+        {
+            return false;
+        }
+        let Some(line) = self.line("output_res") else { return false };
+        let (w, h) = api::services::output::line_size(&line);
+        let ultrawide = self.line("ultrawide").is_none_or(|t| options_store::atoi(&t) != 0);
+        // (the widening budget as the start read it: game_wide_picture's)
+        let max = wide_size::max_switch(host_sys::paths::switch("HOS_WIDE_MAX_PX").as_deref());
+        let max_px = max.unwrap_or(wide_size::WIDE_MAX_PX);
+        // (the VR Headset row as the run starts: a 16:9 size draws an eye's shape with the monitor's)
+        let headset = self.line("headset").is_some_and(|t| options_store::atoi(&t) != 0);
+        let Some(on) = api::services::output::pair_move((w, h), r, ultrawide, headset, max_px, max.is_some()) else {
+            return false;
+        };
+        if !self.put("ultrawide", if on { "1" } else { "0" }) {
+            return false;
+        }
+        if let Some(u) = pair_handed(on, (w, h)) {
+            let _ = PAIR_HANDED.set(u);
+        }
+        host_sys::log::info(&format!(
+            "game: the Aspect ratio and the Output resolution drew two pictures (a monitor of {:.4}): the Aspect ratio \
+             -> {}, the picture the Output resolution {w}x{h} draws",
+            r.to_f64(),
+            if on { "the monitor's shape" } else { "the game's 16:9" }
+        ));
+        true
     }
 
     /// A launcher's settings ([`settings_file::LAUNCHER_FILE`], beside the file) set over the file's: each line of a
@@ -421,7 +473,10 @@ impl DocOptions {
                 values.insert(d.key.to_string(), v);
             }
         }
-        options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
+        // (the overrides' lock let go first: a binding's edit takes the bindings', then the overrides')
+        drop(overrides);
+        let faces = self.with_binds(binds::Table::faces);
+        options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1), faces)
     }
 
     /// The lines as the renderer and the host read them (never the run's values over them).
@@ -611,10 +666,11 @@ impl DocOptions {
             resolution: i64::from(caps.auto_resolution),
         };
         let mut changed = false;
-        // (a new install's Output resolution, as soon as the capabilities are there)
-        if !output_taken {
+        // (a new install's Output resolution, as soon as the capabilities are there; a file's pair once the monitor
+        // the host widened to is known too)
+        if !output_taken && let Some(c) = self.output_fact(&caps) {
             facts.output_taken.store(true, Ordering::Release);
-            changed |= self.output_fact(&caps);
+            changed |= c;
         }
         // (the card's facts once Auto (this PC)'s profile is made: the window known, auto_settings.h's hardware read)
         if !started && caps.auto_fingerprint == 0 {
@@ -699,8 +755,9 @@ impl DocOptions {
         changed
     }
 
-    /// A new install's Output resolution, once the capabilities are there ([`Self::take_facts`]): true when set.
-    fn output_fact(&self, caps: &host_sys::settings_link::LsCapabilities) -> bool {
+    /// A new install's Output resolution, once the capabilities are there ([`Self::take_facts`]), or a file's pair made
+    /// one picture: true when set; `None` to ask again (the Output not made yet: the monitor it widens to unknown).
+    fn output_fact(&self, caps: &host_sys::settings_link::LsCapabilities) -> Option<bool> {
         let mut changed = false;
         // (a new install's Output resolution: the size the host started at, the game's 2560x1440 or the screen's where
         // smaller, kept from now on so the two never part; the start's, not a change for the restart question. Not
@@ -714,8 +771,14 @@ impl DocOptions {
             host_sys::log::info(&format!(
                 "game: the Output resolution: none chosen, {w}x{h} (the game's 2560x1440, or the screen's where smaller)"
             ));
+        } else if !chosen_by_run(self) && !handheld {
+            // (a file's pair made one picture, at the monitor the menu and the host widen to)
+            if !api::services::devices::output_made() {
+                return None;
+            }
+            changed |= self.pair_aspect_output(api::services::devices::widened_ratio());
         }
-        changed
+        Some(changed)
     }
 
     /// Auto (this PC)'s tuning takes a measurement ([`engine_rules::auto_tune`]): true when a line changed.
@@ -1156,7 +1219,7 @@ fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
         Saved::Int(n) | Saved::Device(n, _) => Some(n.to_string()),
         Saved::Size(w, h) => Some(format!("{w}x{h}")),
         Saved::Preset(_, id) => Some(id),
-        Saved::Key(vk) => Some(key_names::name(vk).unwrap_or_default()),
+        Saved::Key(vk, pad) => Some(options_store::keybind_line(vk, &pad)),
     }
 }
 
@@ -1428,10 +1491,15 @@ static LINES_AT_START: OnceLock<BTreeMap<String, String>> = OnceLock::new();
 static OUTPUT_HANDED: OnceLock<(i32, i32)> = OnceLock::new();
 
 /// A setting's value as a restart compares it: two that run the same are one (the renderer's speaker_restart_value:
-/// Speaker layout's Mono, 3, changes live from Stereo, 1, so it is Stereo's).
+/// Speaker layout's Mono, 3, changes live from Stereo, 1, so it is Stereo's; the Aspect ratio's shapes, 2 on, are the
+/// monitor's shape to the host, which reads `ultrawide != 0`: a shape's size draws that shape whatever the line says).
 #[must_use]
 pub fn restart_value(key: &str, v: i32) -> i32 {
-    if key == "audio_output" && v == 3 { 1 } else { v }
+    match key {
+        "audio_output" if v == 3 => 1,
+        "ultrawide" => i32::from(v != 0),
+        _ => v,
+    }
 }
 
 /// Whether `key` holds another value than at the start, as a restart sees it: a field of the snapshot by its value
@@ -1455,6 +1523,29 @@ fn started_size(start: (i32, i32), handed: Option<(i32, i32)>) -> (i32, i32) {
 /// The start's Output resolution as [`started_size`] takes it, from [`AT_START`] and [`OUTPUT_HANDED`].
 fn started_output(start: &LsSettings) -> (i32, i32) {
     started_size((start.output_res_w, start.output_res_h), OUTPUT_HANDED.get().copied())
+}
+
+/// The run's Output resolution at its start ([`started_output`]), `(0, 0)` before the file was read: for the pipeline
+/// list's "Ultrawide on".
+pub(crate) fn started_output_size() -> (i32, i32) {
+    at_start().map_or((0, 0), started_output)
+}
+
+/// The Aspect ratio a file's pair took at the start (`on`: the monitor's shape; [`DocOptions::pair_aspect_output`])
+/// as the start's own `ultrawide`, only for a picture the host drew already: a size of the monitor's shape (drawn at
+/// its shape whatever the line said), the game's own (never widened) at the game's 16:9; not the game's 16:9 for a
+/// size the host widened (none since the budget is held to what the game draws: `wide_size::max_of`).
+fn pair_handed(on: bool, from: (u32, u32)) -> Option<i32> {
+    (on || from == api::services::output::GAME).then_some(i32::from(on))
+}
+
+/// A file's Aspect ratio set at the start to the picture its Output resolution draws
+/// ([`DocOptions::pair_aspect_output`]): the start's `ultrawide`, as a restart compares it.
+static PAIR_HANDED: OnceLock<i32> = OnceLock::new();
+
+/// Whether the run sets the Output resolution or the Aspect ratio (`LONGSHOT_SET`, a test's): their pair is the run's.
+fn chosen_by_run(doc: &DocOptions) -> bool {
+    doc.set_by_run("output_res") || doc.set_by_run("ultrawide")
 }
 
 /// The start's snapshot beside today's, for the settings service (`api::services::host::SettingsAtStart`).
@@ -1483,6 +1574,9 @@ impl api::services::host::SettingsAtStart for AtStart {
         keys.iter()
             .filter(|k| match **k {
                 "output_res" => (now.output_res_w, now.output_res_h) != started_output(start),
+                "ultrawide" if PAIR_HANDED.get().is_some() => {
+                    Some(restart_value(k, now.ultrawide)) != PAIR_HANDED.get().map(|&u| restart_value(k, u))
+                }
                 k => {
                     let line_now = doc.as_ref().and_then(|d| d.file_line(k));
                     let line_then = lines.and_then(|l| l.get(k)).map(String::as_str);
@@ -1502,7 +1596,8 @@ impl api::services::host::SettingsAtStart for AtStart {
         // SAFETY: as changed_since_start: read at once.
         let now = unsafe { game_settings().as_ref() }?;
         let size = |(w, h): (i32, i32)| (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
-        Some((size(started_output(start)), size((now.output_res_w, now.output_res_h))))
+        let running = started_size((start.output_res_w, start.output_res_h), OUTPUT_HANDED.get().copied());
+        Some((size(running), size((now.output_res_w, now.output_res_h))))
     }
 
     fn reset_controls(&self) -> bool {
@@ -1590,6 +1685,9 @@ mod tests {
         assert!(!changed_from_start("audio_output", (Some(3), Some(1)), (None, None)), "Mono from Stereo");
         assert!(!changed_from_start("audio_output", (Some(1), Some(3)), (None, None)), "Stereo from Mono");
         assert!(changed_from_start("audio_output", (Some(2), Some(1)), (None, None)), "5.1 from Stereo");
+        // (the Aspect ratio's shapes are the monitor's shape to the host: from 2 to 1 and back is no restart)
+        assert!(!changed_from_start("ultrawide", (Some(1), Some(3)), (None, None)), "the monitor's shape from a shape");
+        assert!(changed_from_start("ultrawide", (Some(0), Some(2)), (None, None)), "the game's 16:9 from a shape");
         assert!(!changed_from_start("gpu_device", (Some(1), Some(1)), (None, None)));
         // (a mod's setting the snapshot has no field of, Skip title screen: by its line)
         assert!(changed_from_start("skip_title_screen", (None, None), (Some("true"), None)));
@@ -2176,6 +2274,44 @@ fog_sky_scattering_percent = 150
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A file's Aspect ratio set at the start is the start's own only where the host drew that picture already.
+    #[test]
+    fn a_files_pair_moved_at_the_start_is_the_starts_only_where_the_host_drew_it() {
+        use api::services::output::GAME;
+        assert_eq!(pair_handed(true, (2560, 1080)), Some(1), "its own shape, drawn so");
+        assert_eq!(pair_handed(false, GAME), Some(0), "the game's own, never widened");
+        assert_eq!(pair_handed(false, (5120, 2880)), None, "a 16:9 size the host widened");
+    }
+
+    #[test]
+    fn a_files_aspect_ratio_and_output_resolution_open_as_one_picture() {
+        use api::services::output::Ratio;
+        let open = |name: &str, lines: &str, aspect: Ratio| {
+            let dir = scratch(name);
+            std::fs::write(dir.join(settings_file::LAUNCHER_FILE), lines).expect("written");
+            let d = DocOptions::open(Some(dir.join("settings.toml")), options_store::area_decls(), None, &[]);
+            // (as output_fact does once the monitor is known; HOS_ASPECT's runs know no monitor's shape: NONE)
+            let _ = d.pair_aspect_output(aspect);
+            let got = (d.file_line("output_res"), d.file_line("ultrawide"));
+            drop(d);
+            let _ = std::fs::remove_dir_all(&dir);
+            got
+        };
+        let s = |t: &str| Some(t.to_owned());
+        let wide = Ratio::of((3440, 1440));
+        // (a 16:9 size with the monitor's shape follows the monitor each run starts on: the file keeps it, past the
+        //  widening budget too)
+        assert_eq!(open("pair-wide", "output_res=1920x1080\nultrawide=1\n", wide), (s("1920x1080"), s("1")));
+        assert_eq!(open("pair-16x9", "output_res=1920x1080\nultrawide=0\n", wide), (s("1920x1080"), s("0")));
+        assert_eq!(open("pair-large", "output_res=5120x2880\nultrawide=1\n", wide), (s("5120x2880"), s("1")));
+        assert_eq!(open("pair-own", "output_res=2048x1152\nultrawide=1\n", wide), (s("2048x1152"), s("0")));
+        assert_eq!(open("pair-shape", "output_res=2560x1080\nultrawide=0\n", wide), (s("2560x1080"), s("1")));
+        assert_eq!(open("pair-third", "output_res=1024x768\nultrawide=1\n", wide), (s("1024x768"), s("1")));
+        let monitor_16x9 = Ratio::GAME;
+        assert_eq!(open("pair-tv", "output_res=1920x1080\nultrawide=1\n", monitor_16x9), (s("1920x1080"), s("1")));
+        assert_eq!(open("pair-env", "output_res=1920x1080\nultrawide=1\n", Ratio::NONE), (s("1920x1080"), s("1")));
+    }
+
     /// A launcher that holds the choice a slider was (`stick_dead_zone=2`) and a record of it made before: the same value
     /// as the slider's now, so a number picked in the game since stays.
     #[test]
@@ -2432,7 +2568,7 @@ fog_sky_scattering_percent = 150
                 Saved::Device(n, _) if d.native.codec.has_line() => text.push_str(&format!("{}={n}\n", d.key)),
                 Saved::Device(..) => continue,
                 Saved::Preset(_, id) => text.push_str(&format!("{}={id}\n", d.key)),
-                Saved::Key(vk) => text.push_str(&format!("{}={}\n", d.key, key_names::name(*vk).unwrap_or_default())),
+                Saved::Key(vk, pad) => text.push_str(&format!("{}={}\n", d.key, options_store::keybind_line(*vk, pad))),
             }
             held += 1;
         }
@@ -2456,7 +2592,7 @@ fog_sky_scattering_percent = 150
         text.push_str(
             "audio_output_device_id={0.0.1.00000000}.{abc}\naudio_output_device_name=Speakers\nfullscreen_monitor_id=DISPLAY2\n\
              fullscreen_monitor_name=LG\nmicrophone_device=USB Mic\ngpu_device_id=10de:2204\n\
-             auto_for=00ab00cd00ef0012\nauto_tuned=00ab00cd00ef0012\nauto_steps=2,1\noptions_version=9\n\
+             auto_for=00ab00cd00ef0012\nauto_tuned=00ab00cd00ef0012\nauto_steps=2,1\noptions_version=10\n\
              pad_a=1,2\ntoggle_a=0\nkey_a=65,0\ntoggle_sprint=1\nsprint_auto_bind=3\nfrom_a_mod=hello\n",
         );
         for key in ["autosave:", "amd_anti-lag_2", "output_res", "menu_size", "frame_rate_cap"] {
@@ -2465,6 +2601,30 @@ fog_sky_scattering_percent = 150
         let d = doc(&text, &[]);
         assert!(!d.dirty.load(Ordering::Acquire), "nothing to move");
         assert_eq!(d.text(), text);
+    }
+
+    /// A profile's file an older Longshot wrote keeps the menu shortcuts' choices by their options' names: read as the
+    /// keybinds they were, the Controller menu button's line gone into the Open menu's chord, and written back.
+    #[test]
+    fn a_profiles_old_menu_shortcuts_are_the_keybinds_they_were() {
+        let text = "[\"system/interface\"]\nmenu_shortcut = \"F1 only\"\ncontroller_menu_button = \"Back right (GR)\"\n\
+                    command_palette_key = \"F4\"\n\n[\"system/gameplay\"]\nfast_forward_trigger = \"ZL + ZR\"\n";
+        let d = DocOptions::from_file(text, None, options_store::area_decls(), &[]);
+        let lines: &dyn api::settings::OptionsFile = &d;
+        assert_eq!(lines.line("menu_shortcut").as_deref(), Some("+gr"), "F1 only: no key; GR");
+        assert_eq!(lines.line("menu_esc").as_deref(), Some("0"));
+        assert_eq!(lines.line("command_palette_key").as_deref(), Some("F4"));
+        assert_eq!(lines.line("fast_forward_trigger").as_deref(), Some("+zl+zr"));
+        assert_eq!(lines.line("controller_menu_button"), None);
+        let s = d.snapshot();
+        assert_eq!((s.menu_shortcut, s.menu_shortcut_pad), (0, 1 << 17), "no key; the right back button");
+        assert_eq!((s.command_palette_key, s.fast_forward_trigger_pad), (0x73, 1 << 15 | 1 << 16));
+        assert!(d.dirty.load(Ordering::Acquire), "written back as the keybinds");
+        let again = d.file_text();
+        assert!(again.contains("menu_shortcut = \"+gr\"") && !again.contains("controller_menu_button"), "{again}");
+        let next = DocOptions::from_file(&again, None, options_store::area_decls(), &[]);
+        assert!(!next.dirty.load(Ordering::Acquire), "the next start: nothing to move");
+        assert_eq!(next.snapshot().menu_shortcut_pad, 1 << 17);
     }
 
     #[test]
@@ -2477,8 +2637,9 @@ fog_sky_scattering_percent = 150
             &[],
         );
         for line in [
-            "options_version=9",
-            "menu_shortcut=2",
+            "options_version=10",
+            "menu_shortcut=Insert+home",
+            "menu_esc=1",
             "ultrawide=1",
             "descriptor_reuse=1",
             "toggle_sprint=1",

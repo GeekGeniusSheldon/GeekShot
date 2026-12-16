@@ -5,6 +5,7 @@
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #include "vk_internal.h"
+#include "thread_stack.h"
 #include <vk_mem_alloc.h>
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,10 @@
 #include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
+#if defined(__APPLE__)
+#include "system_memory.h"
+#include "unified_budget.h"
+#endif
 #include "settings/settings.h"   // (settings_start: image_block_mb, image_prealloc_blocks)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
 
@@ -72,7 +77,15 @@ bool vma_init(PFN_vkGetInstanceProcAddr gipa) {
     ci.pVulkanFunctions = &f;
     // (64 MB blocks on > 8 GB cards; 32 MB on <= 8 GB cards to halve fragmentation in default heap 0 blocks)
     ci.preferredLargeHeapBlockSize = device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? (32ull << 20) : (64ull << 20);
-    return vmaCreateAllocator(&ci, &vma) == VK_SUCCESS;
+    VmaAllocator made = nullptr;
+    if (vmaCreateAllocator(&ci, &made) != VK_SUCCESS) return false;
+    vma = made;
+    return true;
+}
+
+void vma_startup_rollback() {
+    if (vma) vmaDestroyAllocator(vma);
+    vma = nullptr;
 }
 
 // Images come from a pool of 128 MB blocks: on their own, VMA gave most of them dedicated memory (the driver prefers it
@@ -119,13 +132,25 @@ VmaPool target_images_pool() {
     target_image_pool_type = type;
     const uint64_t block_size =
         device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
+    const size_t prealloc = [&]() -> size_t {
+        const char* e = getenv("RX_VK_TARGET_PREALLOC");
+        if (e && *e) return (size_t)std::clamp(atoi(e), 0, 32);
+        return 0u;   // (default off: VMA minBlockCount keeps blocks pinned through critical memory pressure)
+    }();
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
     pi.blockSize = block_size;
     pi.priority = memory_tiers().targets;
-    if (vmaCreatePool(vma, &pi, &target_image_pool) != VK_SUCCESS) target_image_pool = VK_NULL_HANDLE;
-    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u)%s", (unsigned long long)(block_size >> 20),
-         type, target_image_pool ? "" : ": not made");
+    pi.minBlockCount = prealloc;
+    size_t made = 0;
+    if (prealloc && vmaCreatePool(vma, &pi, &target_image_pool) == VK_SUCCESS) {
+        made = prealloc;
+    } else {
+        pi.minBlockCount = 0;
+        if (vmaCreatePool(vma, &pi, &target_image_pool) != VK_SUCCESS) target_image_pool = VK_NULL_HANDLE;
+    }
+    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u, %zu at start)%s", (unsigned long long)(block_size >> 20),
+         type, made, target_image_pool ? "" : ": not made");
     return target_image_pool;
 }
 
@@ -137,6 +162,7 @@ VmaPool target_images_pool() {
 static size_t blocks_at_start(bool holds_textures) {
     if (!holds_textures) return 0;
     if (const int set = settings_start().image_prealloc_blocks; set > 0) return (size_t)(set - 1);
+    if (dev.policy.gpu_clock_adapt) return 16u;   // (Steam Deck UMA: 16 x 32 MB = 512 MB, avoids mid-frame amdgpu_bo_alloc stalls)
     return (size_t)vram_compact::blocks_at_start(device_local_heap_bytes(), image_block(), holds_textures,
                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
 }
@@ -436,6 +462,7 @@ struct Reaped {
     // (by ledger, what its free gives back to the driver: its dedicated allocations' bytes. A share of a block leaves the block
     // with VMA, and the sparse chunks' sizes are not known here: 0, so the arbiter goes on asking the other pools)
     uint64_t returns[2]{};
+    uint64_t ring = UINT64_MAX;   // (write-position rec::ring_mark at retirement/hand-over: RetiredCompleted)
     /// Something of it in that ledger: its image, its buffer, or (VRAM) a sparse texture's chunks
     bool in(int l) const { return (image_bytes && ledger == l) || (buffer_bytes && buffer_ledger == l) || (l == 0 && !memory.empty()); }
 };
@@ -445,6 +472,7 @@ uint64_t reap_image_bytes[2]{}, reap_buffer_bytes[2]{};
 uint64_t reap_peak_bytes = 0, reap_peak_count = 0, reaped_n = 0, reaped_bytes = 0, reaped_in_place = 0;
 uint64_t reap_held() { return reap_image_bytes[0] + reap_image_bytes[1] + reap_buffer_bytes[0] + reap_buffer_bytes[1]; }
 void reap(Reaped& r) {   // (destroy_image and destroy_buffer: their counts, mem_account.h, go down with them)
+    rec::RetiredCompleted retired(r.ring);
     for (VkImageView v : r.views) vkDestroyImageView(dev.device, v, nullptr);
     if (r.image) destroy_image(r.image, r.allocation);
     if (r.buffer) destroy_buffer(r.buffer, r.buffer_alloc);
@@ -504,8 +532,9 @@ uint64_t reap_cap() {
 bool reaper_started = false;   // (under reap_mu; false again when no thread could be made)
 }  // namespace
 void destroy_image_later(VkImage image, VmaAllocation allocation, std::vector<VkImageView> views, VkBuffer buffer,
-                         VmaAllocation buffer_alloc, std::vector<VkDeviceMemory> memory) {
+                         VmaAllocation buffer_alloc, std::vector<VkDeviceMemory> memory, uint64_t ring) {
     Reaped r{image, allocation, std::move(views), buffer, buffer_alloc, std::move(memory)};
+    r.ring = (ring != UINT64_MAX) ? ring : rec::ring_mark();
     if (!reaper_on()) {
         reap(r);
         return;
@@ -519,7 +548,7 @@ void destroy_image_later(VkImage image, VmaAllocation allocation, std::vector<Vk
         std::unique_lock lk(reap_mu);
         if (!reaper_started) {
             try {
-                std::thread(reaper).detach();   // (the device lives as long as the process: nothing to join)
+                thread_stack::thread(reaper).detach();   // (the device lives as long as the process: nothing to join)
             } catch (...) {   // (no thread: destroyed here, as before; the next one tries again)
                 lk.unlock();
                 reap(r);
@@ -1074,16 +1103,95 @@ void vma_log_heaps() {
     logf("%s", line);
     vma_log_default_blocks();
 }
+#if defined(__APPLE__)
+// ---- (longshot, macOS) Unified memory: the GPU's memory is the Mac's RAM, and the driver's allowance (Metal's
+// recommendedMaxWorkingSetSize, 53 GB of a 64 GB Mac) does not know what else holds it. vram_usage answers unified_budget.h's
+// allowance instead, so every rule that gives memory back near the allowance (the textures' budget, the render targets' pool, the
+// compaction) goes by it; a "vk: unified memory" line says what it is and what holds the GPU's memory, as it moves.
+// RX_VK_UNIFIED_BUDGET=0: the driver's allowance, as before ----
+static_assert(unified_budget::kHeapDeviceLocal == VK_MEMORY_HEAP_DEVICE_LOCAL_BIT &&
+                  unified_budget::kDeviceLocal == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT &&
+                  unified_budget::kHostVisible == VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT &&
+                  unified_budget::kHostCoherent == VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+              "unified_budget.h's flags are Vulkan's");
+namespace {
+bool unified_on() {
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_UNIFIED_BUDGET");
+        return unified_budget::unified(dev.memory) && !(e && env_value_off(e));
+    }();
+    return on;
+}
+int64_t unified_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+std::mutex unified_mu;
+SystemMemory unified_sys;                  // (unified_mu: the system's memory, read at most every kReadMs)
+unified_budget::Gate unified_read_gate;    // (unified_mu)
+bool unified_lined = false;                // (unified_mu: the line's last numbers)
+uint64_t unified_line_allowed = 0, unified_line_used = 0;
+int64_t unified_line_at = 0;
+std::atomic<uint64_t> unified_used{0}, unified_allowed{0};   // (the last answer: unified_memory_short)
+
+/// The allowance on unified memory for `used` of the device-local heaps and the driver's `driver`; blocks: VMA's own there
+uint64_t unified_allowance(uint64_t used, uint64_t driver, uint64_t blocks) {
+    if (!unified_on()) return driver;
+    std::lock_guard lk(unified_mu);
+    const int64_t now = unified_now_ms();
+    if (unified_read_gate.take(now, unified_budget::kReadMs)) unified_sys = system_memory_read();
+    unified_budget::Inputs in;
+    in.driver = driver, in.used = used, in.known = unified_sys.known;
+    in.physical = unified_sys.physical_mb << 20, in.footprint = unified_sys.footprint_mb << 20;
+    in.available = unified_sys.available_mb << 20;
+    const unified_budget::Budget a = unified_budget::compute(in);
+    unified_used.store(used, std::memory_order_relaxed), unified_allowed.store(a.allowed, std::memory_order_relaxed);
+    if (unified_budget::line_due(!unified_lined, a.allowed, used, unified_line_allowed, unified_line_used, now - unified_line_at)) {
+        unified_lined = true, unified_line_allowed = a.allowed, unified_line_used = used, unified_line_at = now;
+        constexpr uint64_t M = 20;
+        if (!in.known)
+            logf("vk: unified memory: the GPU's memory allowed %llu MB, the driver's allowance (the system's memory unread); in use "
+                 "%llu MB: the renderer's blocks %llu MB, the rest (Metal's and MoltenVK's own) %llu MB",
+                 (unsigned long long)(a.allowed >> M), (unsigned long long)(used >> M), (unsigned long long)(blocks >> M),
+                 (unsigned long long)((used - std::min(used, blocks)) >> M));
+        else
+            logf("vk: unified memory: the GPU's memory allowed %llu MB (the driver allows %llu; RAM %llu less this process's CPU "
+                 "memory %llu and %llu for the rest of the Mac: %llu; %llu in use and %llu available less %llu kept available: %llu); "
+                 "in use %llu MB: the renderer's blocks %llu MB, the rest (Metal's and MoltenVK's own: pipelines, descriptor and "
+                 "command memory, imported guest memory) %llu MB; this process %llu MB, pressure %s, swap %llu of %llu MB%s "
+                 "(RX_VK_UNIFIED_BUDGET=0: the driver's allowance)",
+                 (unsigned long long)(a.allowed >> M), (unsigned long long)(driver >> M), (unsigned long long)(in.physical >> M),
+                 (unsigned long long)(a.cpu >> M), (unsigned long long)(a.reserve >> M), (unsigned long long)(a.by_ram >> M),
+                 (unsigned long long)(used >> M), (unsigned long long)(in.available >> M), (unsigned long long)(a.headroom >> M),
+                 (unsigned long long)(a.by_free >> M), (unsigned long long)(used >> M), (unsigned long long)(blocks >> M),
+                 (unsigned long long)((used - std::min(used, blocks)) >> M), (unsigned long long)unified_sys.footprint_mb,
+                 system_memory_level_name(unified_sys.level), (unsigned long long)unified_sys.swap_used_mb,
+                 (unsigned long long)unified_sys.swap_total_mb,
+                 unified_budget::short_of(used, a.allowed) ? "; short: textures, spare capture buffers and idle staging given back" : "");
+    }
+    return a.allowed;
+}
+}  // namespace
+#endif
+
 bool vram_usage(uint64_t* used, uint64_t* budget, uint64_t* block_free) {
     VmaBudget b[VK_MAX_MEMORY_HEAPS]{};
     vmaGetHeapBudgets(vma, b);
     uint64_t u = 0, t = 0, f = 0;
+#if defined(__APPLE__)
+    uint64_t blocks = 0;   // (VMA's own blocks there: the renderer's part of the count, for the unified memory line)
+#endif
     for (uint32_t h = 0; h < dev.memory.memoryHeapCount; h++)
         if (dev.memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
             u += b[h].usage, t += std::min<uint64_t>(b[h].budget, test_vram_bytes(dev.memory.memoryHeaps[h].size));   // (RX_VK_TEST_VRAM_MB: a smaller card allows no more than it has)
             // (the free space in VMA's blocks: the driver counts it as the process's, new allocations take it first)
             f += b[h].statistics.blockBytes - std::min(b[h].statistics.blockBytes, b[h].statistics.allocationBytes);
+#if defined(__APPLE__)
+            blocks += b[h].statistics.blockBytes;
+#endif
         }
+#if defined(__APPLE__)
+    t = unified_allowance(u, t, blocks);   // (longshot, macOS: on unified memory, unified_budget.h's; elsewhere the driver's)
+#endif
     // (a test: RX_VK_TEST_ALLOWED_MB=<n> reports what the driver allows as at most n MB, so a 16 GB card plays the eviction and
     // keep-rendered paths an 8 GB card takes when its VRAM fills)
     static const uint64_t test_allowed = getenv("RX_VK_TEST_ALLOWED_MB") ? (uint64_t)atoi(getenv("RX_VK_TEST_ALLOWED_MB")) << 20 : 0;
@@ -1143,6 +1251,22 @@ bool vram_usage_now(uint64_t* used, uint64_t* budget) {
     vmaSetCurrentFrameIndex(vma, ++budget_frame);
     return vram_usage(used, budget) && dev.memory_budget;
 }
+#if defined(__APPLE__)
+bool unified_memory_short() {
+    return unified_on() && unified_budget::short_of(unified_used.load(std::memory_order_relaxed), unified_allowed.load(std::memory_order_relaxed));
+}
+void unified_memory_watch() {
+    if (!unified_on()) return;
+    {
+        static std::mutex mu;
+        static unified_budget::Gate gate;
+        std::lock_guard lk(mu);
+        if (!gate.take(unified_now_ms(), unified_budget::kWatchMs)) return;
+    }
+    uint64_t used = 0, allowed = 0;
+    vram_usage_now(&used, &allowed);   // (the driver asked again: the allowance, its answer kept, and the line when it is due)
+}
+#endif
 bool system_heap_usage(uint64_t* used, uint64_t* budget) {
     vmaSetCurrentFrameIndex(vma, ++budget_frame);
     VmaBudget b[VK_MAX_MEMORY_HEAPS]{};

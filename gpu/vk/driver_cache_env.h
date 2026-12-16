@@ -2,8 +2,9 @@
 // RADV files a graphics pipeline under: what the start's "vk: driver shader cache:" lines report. A pipeline built in one
 // environment is found in another only when both give it the same key, and what is in the driver's cache alone (the predicted
 // pipelines) only when both use the same folder. The Builder's preparation and a start from the desktop run with the session's
-// environment, a start from Steam with Steam's (MESA_SHADER_CACHE_DIR at steamapps/shadercache/<app id>; in the Steam Deck's Game
-// Mode also RADV_FORCE_VRS_CONFIG_FILE, for Steam's Half Rate Shading).
+// environment, with Longshot's own folders where it names none (the Builder's build_core::driver_caches, for both), a start
+// from Steam with Steam's (MESA_SHADER_CACHE_DIR at steamapps/shadercache/<app id>; in the Steam Deck's Game Mode also
+// RADV_FORCE_VRS_CONFIG_FILE, for Steam's Half Rate Shading).
 //  - Mesa: MESA_SHADER_CACHE_DIR (MESA_GLSL_CACHE_DIR before it), else $XDG_CACHE_HOME, else ~/.cache; inside it one folder per
 //    layout: mesa_shader_cache (many files), mesa_shader_cache_sf (MESA_DISK_CACHE_SINGLE_FILE), mesa_shader_cache_db
 //    (MESA_DISK_CACHE_DATABASE). Which is Mesa's default has changed between versions, so every one there is counted.

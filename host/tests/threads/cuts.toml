@@ -5,7 +5,7 @@
 source = "host/hos_thread.c"
 between = ["/* The last physical core (its logical processors' mask), kept for the Vulkan back end", "void hos_thread_pin(void *h, const char *name) {"]
 replace = [["uint64_t hos_cache_cpus(void) {\n    static uint64_t mask = ~0ull;\n    if (mask != ~0ull) return mask;", "uint64_t hos_cache_cpus(void) {\n    uint64_t mask = ~0ull;"],
-           ["uint64_t hos_reserved_cpus(void) {\n    static uint64_t mask = ~0ull;\n    if (mask != ~0ull) return mask;", "uint64_t hos_reserved_cpus(void) {\n    uint64_t mask = ~0ull;"]]
+           ["#else\n    static uint64_t mask = ~0ull;\n    if (mask != ~0ull) return mask;\n    mask = 0;\n\n    // Allow explicit", "#else\n    uint64_t mask = 0;\n\n    // Allow explicit"]]
 
 [[rc_hos_region.mutant]]
 name = "pick_reserved_core without the process's mask"
@@ -48,7 +48,7 @@ between = ["    // (on the core the host keeps free of the game's threads, hos_r
 source = "host/posix/win32_posix.c"
 parts = [{whole = true}]
 replace = [["HThread *t = (HThread *)calloc(1, sizeof *t);\n    if (!t) return NULL;", "HThread *t = (HThread *)calloc(1, sizeof *t);\n    if (t) __atomic_add_fetch(&hthread_made, 1, __ATOMIC_RELEASE);\n    if (!t) return NULL;"],
-           ["        pthread_cond_destroy(&t->cv);\n        free(t);", "        pthread_cond_destroy(&t->cv);\n        free(t);\n        __atomic_add_fetch(&hthread_freed, 1, __ATOMIC_RELEASE);"]]
+           ["        pthread_cond_destroy(&t->cv);\n        free(t);\n    }\n}", "        pthread_cond_destroy(&t->cv);\n        free(t);\n        __atomic_add_fetch(&hthread_freed, 1, __ATOMIC_RELEASE);\n    }\n}"]]
 
 [[rc_posix.mutant]]
 name = "a new thread keeps its maker's pin"
@@ -305,5 +305,5 @@ block = "static void dec_acquire(Ctx *c) {"
 # (batch 33-34: the setjmp slots of lifted code, a guest context's)
 [threads_setjmp]
 source = "host/hos_setjmp.c"
-parts = [{between = ["#define DEPTH", "#ifdef _WIN32"]}, {between = ["void **recomp_sj_push(", "void recomp_sj_pop("]},
+parts = [{between = ["#define DEPTH", "/* Darwin arm64's assembly"]}, {between = ["void **recomp_sj_push(", "void recomp_sj_pop("]},
          {block = "void recomp_sj_pop("}]

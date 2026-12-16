@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["state.read", "ui.hud", "ui.window", "gfx.world", "input.read"]
+permissions = ["state.read", "ui.hud", "ui.window", "gfx.world"]
 requires = ["player.state.life", "player.state.maxLife", "player.state.rupees", "player.state.position", "input.action"]
 
 [game]

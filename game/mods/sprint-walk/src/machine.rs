@@ -27,6 +27,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crate::hooks::{StateKind, Stillness};
+use game_core::lock;
 
 /// The left stick's press, as the game's buttons hold it (`host/nn_hid.c`'s `B_LS`).
 pub const BIT_LS: u64 = 1 << 4;
@@ -457,11 +458,6 @@ impl Sprint {
         self.active.store(on, RELAXED);
         (on, said(on, why))
     }
-}
-
-/// A lock whatever a panic left in it: the state is plain numbers, valid at any point.
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

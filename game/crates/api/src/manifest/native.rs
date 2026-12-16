@@ -18,7 +18,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value as J};
 
-use super::{ManifestError, Reader, SettingType, bad, setting};
+use super::{ManifestError, Reader, SettingType, bad};
 use crate::mods::{Enabled, Manifest};
 use crate::settings::decl::decl_of;
 
@@ -61,9 +61,9 @@ pub fn parse(text: &str) -> Result<Native, ManifestError> {
     if !read.id.starts_with("system/") {
         return bad("id", "a built-in mod's id is system/<name>");
     }
-    let description = match root.get("description").and_then(J::as_str) {
-        Some(d) if setting::text_ok(d, 1024) => d.to_owned(),
-        _ => return bad("description", "text of 1 to 1024 bytes, with no control character"),
+    // (the reader has checked it, as any mod's, its line breaks kept: a built-in mod must have one)
+    let Some(description) = read.description else {
+        return bad("description", "missing");
     };
     let (enabled, required) = match &read.system {
         Some(s) => (if s.always { Enabled::Always } else { Enabled::WithMods }, s.required),

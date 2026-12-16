@@ -926,7 +926,7 @@ mod tests {
     fn a_malformed_request_breaks_the_form() {
         let d = dir("frame");
         let s = service(&d);
-        let mut bad = vec![0u8; crate::files_rules::HEAD + 4];
+        let mut bad = vec![0u8; wire::files::HEAD + 4];
         bad[0] = 1;
         bad[1] = 1;
         assert_eq!(s.serve(me(), &bad).0, result::FRAME);

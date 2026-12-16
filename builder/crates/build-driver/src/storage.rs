@@ -288,7 +288,7 @@ fn summary(removed: &[(String, PathBuf, u64)]) -> String {
 /// A file's share of its bytes: the whole for a file of one link, else its part of the links (the rest are another
 /// entry's: a work folder's object and the store's).
 fn share(p: &Path, m: &std::fs::Metadata) -> u64 {
-    m.len() / build_core::fsx::link_count(p, m)
+    m.len() / build_base::fsx::link_count(p, m)
 }
 
 /// The bytes under `p` (a file's, or a folder's files'), each by its [`share`]; links are not followed.
@@ -333,7 +333,7 @@ pub fn locked(path: &Path) -> bool {
 /// A file or a folder's tree removed; nothing there, nothing to do.
 fn remove_any(p: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => build_core::fsx::remove_tree(p).map_err(|e| std::io::Error::other(e.to_string())),
+        Ok(m) if m.is_dir() => build_base::fsx::remove_tree(p).map_err(|e| std::io::Error::other(e.to_string())),
         Ok(_) => std::fs::remove_file(p),
         Err(_) => Ok(()),
     }
@@ -348,7 +348,7 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 
 /// Whether a build holds any work folder of the cache now: then the tools, sources and runtimes it reads are held.
 fn building(cache: &Path) -> bool {
-    children(&cache.join("work")).iter().any(|w| locked(&w.join(build_core::lock::FILE)))
+    children(&cache.join("work")).iter().any(|w| locked(&w.join(build_base::lock::FILE)))
 }
 
 /// Whether `name` is what a stopped write left (an unpack's `.part-`, a save's `.part`, a download's `.tmp`).
@@ -548,7 +548,7 @@ impl Kind for Works {
                 let used = used_of(&p, &["build.log", "build_times.json", crate::layout::GAME_NOTE]);
                 let mut e = Entry::new(p.clone(), bytes_of(&p), used);
                 e.stale = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(crate::layout::GONE));
-                e.held = !e.stale && locked(&p.join(build_core::lock::FILE));
+                e.held = !e.stale && locked(&p.join(build_base::lock::FILE));
                 e
             })
             .collect()
@@ -828,7 +828,7 @@ mod tests {
         put("work/game-1/build.log", 40);
         put("work/game-2/build.log", 60);
         put("mods/m1/a.zip", 10);
-        let lock = build_core::lock::WorkLock::take(&d.join("cache/work/game-1")).unwrap();
+        let lock = build_base::lock::WorkLock::take(&d.join("cache/work/game-1")).unwrap();
         let r = prune_with(&at, 0, SystemTime::now() + Duration::from_secs(7200), &kinds(), true);
         let of = |k: &str| r.kinds.iter().find(|u| u.kind == k).unwrap().clone();
         // (mods: the mod store's versions no profile pins; a file of its folder that is no record is not one)

@@ -39,7 +39,26 @@ const NAMED: &[(&str, &str, bool)] = &[
     ("HosRomfsVisit", "HosRomfsVisit", false),
     ("HosPad", "HosPad", false),
     ("HosNetEvent", "HosNetEvent", false),
+    ("HosInputMovieStatus", "HosInputMovieStatus", false),
+    ("PgStartupPlacement", "PgStartupPlacement", false),
+    ("GameBinds", "GameBinds", false),
 ];
+
+/// The functions of `game/game.h` (`longshot-game`'s exports) that host-sys calls back by their C names: the controls'
+/// bindings, which `longshot-game` keeps and host-sys's `bindings` reads for the game side's other crates.
+const GAME_EXPORTS: &[&str] = &[
+    "game_binds_generation",
+    "game_binds_read",
+    "game_binding",
+    "game_binding_is_default",
+    "game_binding_reset",
+    "game_rebind_control",
+    "game_bind",
+];
+
+/// The cloth kernels' bindings: the file written, the headers' folder, and what the kernels' records are named in Rust.
+pub const CLOTH_OUT: &str = "game/crates/cloth/src/ffi/kernels.rs";
+const CLOTH_HEADERS: &str = "game/crates/cloth/kernels";
 
 /// Rust's keywords a C parameter may be named: such a name gets a `_` after it.
 const KEYWORDS: &[&str] = &[
@@ -57,12 +76,13 @@ enum Item {
     Decl { doc: Vec<String>, windows: bool, rust: String },
 }
 
-/// What the Rust names, for its `use` lines.
+/// What the Rust names, for its `use` lines; and the Rust of the C types not C's own (`None`: [`NAMED`]'s).
 #[derive(Debug, Default)]
 struct Uses {
     ffi: BTreeSet<&'static str>,
     atomic: BTreeSet<&'static str>,
     ctx: bool,
+    named: Option<fn(&str) -> Option<String>>,
 }
 
 /// A C type, parsed: its base (qualifiers apart), whether the base is `const`, and each pointer level outward with
@@ -144,6 +164,9 @@ fn base_rust(base: &str, uses: &mut Uses) -> Result<(String, bool), String> {
         "int32_t" => "i32".to_owned(),
         "uint32_t" => "u32".to_owned(),
         other => {
+            if let Some(named) = uses.named {
+                return named(other).map(|r| (r, false)).ok_or_else(|| format!("the C type {other:?} has no Rust"));
+            }
             let Some((_, rust, is_fn)) = NAMED.iter().find(|(c, _, _)| *c == other) else {
                 return Err(format!("the C type {other:?} is not one ffi-gen knows: add it to host_rs.rs's NAMED"));
             };
@@ -158,8 +181,9 @@ fn base_rust(base: &str, uses: &mut Uses) -> Result<(String, bool), String> {
 fn type_rust(t: &CType, array: bool, uses: &mut Uses) -> Result<String, String> {
     let (mut r, is_fn) = base_rust(&t.base, uses)?;
     let mut pointers = t.pointers.clone();
+    // (an array parameter is a pointer to its first element: the outermost level)
     if array {
-        pointers.insert(0, false);
+        pointers.push(false);
     }
     if is_fn && pointers.is_empty() {
         return Err(format!("the function type {} not through a pointer", t.base));
@@ -309,6 +333,38 @@ fn decl_rust(decl: &str, uses: &mut Uses) -> Result<String, String> {
     Ok(format!("pub fn {name}({params}){ret};"))
 }
 
+/// The stand-in host's body for a function's Rust (`pub fn f(a: T) -> R;`): the same signature, nothing done, 0 or null
+/// back. `None` for a global, or a variadic function (Rust defines none).
+fn stub(rust: &str) -> Option<String> {
+    let sig = rust.strip_prefix("pub fn ")?.strip_suffix(';')?;
+    let open = sig.find('(')?;
+    // (the parameters' closing parenthesis: a pointer to a function among them has its own)
+    let mut depth = 0;
+    let close = sig.char_indices().skip(open).find_map(|(at, c)| {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        (depth == 0).then_some(at)
+    })?;
+    let params = split_top(&sig[open + 1..close]);
+    if params.iter().any(|p| p == "...") {
+        return None;
+    }
+    let params: Vec<String> =
+        params.iter().map(|p| format!("_: {}", p.split_once(": ").map_or(p.as_str(), |t| t.1))).collect();
+    let ret = &sig[close + 1..];
+    let zero = match ret.trim_start_matches(" -> ") {
+        "" => "",
+        t if t.starts_with("*mut") => " core::ptr::null_mut() ",
+        t if t.starts_with("*const") => " core::ptr::null() ",
+        "f32" | "c_double" => " 0.0 ",
+        _ => " 0 ",
+    };
+    Some(format!("pub unsafe extern \"C\" fn {}({}){ret} {{{zero}}}", &sig[..open], params.join(", ")))
+}
+
 /// A comment's lines, its `/*` and `*/` and the continuation lines' indent taken off.
 fn comment_lines(text: &str) -> Vec<String> {
     let inner = text.trim().trim_start_matches("/*").trim_end_matches("*/");
@@ -395,12 +451,97 @@ fn items(header: &str) -> Result<(Vec<Item>, Uses), String> {
     Ok((out, uses))
 }
 
-/// ffi.rs's text, from the header in the repository at `root`.
-pub fn make(root: &Path) -> Result<String, String> {
-    let header =
-        std::fs::read_to_string(root.join(HEADER)).map_err(|e| format!("{HEADER}: {e}"))?.replace("\r\n", "\n");
-    let (items, uses) = items(&header)?;
+/// A header's text, its line ends as Unix's.
+fn read(root: &Path, rel: &str) -> Result<String, String> {
+    Ok(std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?.replace("\r\n", "\n"))
+}
+
+/// The declarations of the functions `wanted` takes, picked by name from a whole header (`at` names it in errors): each
+/// at the start of a line, to its `;`, with the comment just above it (`/* */` or `//` lines; none: no doc). Only
+/// what is picked must be plain C as [`items`] reads it.
+fn pick(text: &str, at: &str, wanted: impl Fn(&str) -> bool, uses: &mut Uses) -> Result<Vec<Item>, String> {
+    let mut out = Vec::new();
+    let mut doc: Vec<String> = Vec::new();
+    let mut lines = text.lines().enumerate();
+    while let Some((k, line)) = lines.next() {
+        if line.starts_with("/*") {
+            let mut comment = line.to_owned();
+            while !comment.contains("*/") {
+                let Some((_, more)) = lines.next() else { return Err(format!("{at}:{}: a comment not closed", k + 1)) };
+                comment = format!("{comment}\n{more}");
+            }
+            doc = comment_lines(&comment);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("//") {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                doc.push(rest.to_owned());
+            }
+            continue;
+        }
+        let name = line.find('(').and_then(|open| words(&line[..open]).pop());
+        if line.starts_with(|c: char| c.is_ascii_alphabetic()) && name.as_deref().is_some_and(&wanted) {
+            let mut decl = line.to_owned();
+            while !decl.contains(';') {
+                let Some((_, more)) = lines.next() else {
+                    return Err(format!("{at}:{}: a declaration with no ';'", k + 1));
+                };
+                decl = format!("{decl} {more}");
+            }
+            let decl = decl[..decl.find(';').unwrap_or(decl.len())].split_whitespace().collect::<Vec<_>>().join(" ");
+            let rust = decl_rust(&decl, uses).map_err(|e| format!("{at}:{}: {e}", k + 1))?;
+            out.push(Item::Decl { doc: std::mem::take(&mut doc), windows: false, rust });
+        }
+        doc.clear();
+    }
+    Ok(out)
+}
+
+/// ffi.rs's text, from the header in the repository at `root`, and the game's own exports it calls from `game_h`
+/// (game.h's text, as ffi-gen makes it).
+pub fn make(root: &Path, game_h: &str) -> Result<String, String> {
+    let (mut items, mut uses) = items(&read(root, HEADER)?)?;
+    items.push(Item::Section(
+        "the game's own exports host-sys calls back by their C names (`game/game.h`, `longshot-game`'s)".to_owned(),
+    ));
+    let exports = pick(game_h, "game/game.h", |n| GAME_EXPORTS.contains(&n), &mut uses)?;
+    if exports.len() != GAME_EXPORTS.len() {
+        return Err(format!("game/game.h: not every one of {GAME_EXPORTS:?} declared once"));
+    }
+    items.extend(exports);
     Ok(render(&items, &uses))
+}
+
+/// The cloth kernels' entry points (`cloth_*`, each `kernels/cloth_*.h`'s), their records named in Rust as in C less
+/// `Cloth` (`ClothBendPass` `BendPass`, cloth's `ffi.rs`).
+pub fn cloth(root: &Path) -> Result<String, String> {
+    let dir = root.join(CLOTH_HEADERS);
+    let mut headers: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{CLOTH_HEADERS}: {e}"))?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("cloth_") && n.ends_with(".h"))
+        .collect();
+    headers.sort();
+    let mut uses = Uses { named: Some(|c| c.strip_prefix("Cloth").map(str::to_owned)), ..Uses::default() };
+    let mut items = Vec::new();
+    for h in &headers {
+        let rel = format!("{CLOTH_HEADERS}/{h}");
+        items.push(Item::Section(h.clone()));
+        items.extend(pick(&read(root, &rel)?, &rel, |n| n.starts_with("cloth_"), &mut uses)?);
+    }
+    let mut s = format!(
+        "// Generated by game/tools/ffi-gen from {CLOTH_HEADERS}/cloth_*.h. Do not edit: change the headers and run\n\
+         // cargo run -p ffi-gen (docs/dev/reference/ffi.md).\n\
+         \n\
+         //! The kernels' entry points, by their own names and signatures, each with its header's comment as its doc. The\n\
+         //! records they take are [`crate::ffi`]'s, laid out by hand and checked against the compiler's layout.\n\
+         \n"
+    );
+    use_line(&mut s, "core::ffi", &uses.ffi);
+    s.push_str("\nuse super::*;\n");
+    blocks(&mut s, &items);
+    Ok(s)
 }
 
 /// A `use` line of `path`'s names (in braces when more than one).
@@ -413,26 +554,9 @@ fn use_line(s: &mut String, path: &str, names: &BTreeSet<&str>) {
     };
 }
 
-/// The Rust file.
-fn render(items: &[Item], uses: &Uses) -> String {
-    let mut s = String::from(
-        "// Generated by game/tools/ffi-gen from host/game_host.h. Do not edit: change the header and run\n\
-         // cargo run -p ffi-gen (docs/dev/reference/ffi.md).\n\
-         \n\
-         //! The C declarations of `host/game_host.h` that the game side calls, by their own names and signatures, each\n\
-         //! with the header's comment as its doc. The C records they take are [`crate::ffi_types`]'s, re-exported here.\n\
-         //!\n\
-         //! Every function here may be called from any thread unless its doc says otherwise. None of them unwinds.\n\
-         \n",
-    );
-    use_line(&mut s, "core::ffi", &uses.ffi);
-    use_line(&mut s, "core::sync::atomic", &uses.atomic);
-    s.push('\n');
-    if uses.ctx {
-        s.push_str("use crate::ctx::Ctx;\n");
-    }
-    s.push_str("pub use crate::ffi_types::*;\n");
-    // (the block open now: whether it is Windows' alone; a new block where that changes)
+/// The items as `unsafe extern "C"` blocks: a new one where a Windows-only part starts or ends.
+fn blocks(s: &mut String, items: &[Item]) {
+    // (the block open now: whether it is Windows' alone)
     let mut open: Option<bool> = None;
     let mut first = true;
     for item in items {
@@ -471,6 +595,43 @@ fn render(items: &[Item], uses: &Uses) -> String {
     if open.is_some() {
         s.push_str("}\n");
     }
+}
+
+/// The Rust file.
+fn render(items: &[Item], uses: &Uses) -> String {
+    let mut s = String::from(
+        "// Generated by game/tools/ffi-gen from host/game_host.h. Do not edit: change the header and run\n\
+         // cargo run -p ffi-gen (docs/dev/reference/ffi.md).\n\
+         \n\
+         //! The C declarations of `host/game_host.h` that the game side calls, by their own names and signatures, each\n\
+         //! with the header's comment as its doc. The C records they take are [`crate::ffi_types`]'s, re-exported here.\n\
+         //!\n\
+         //! Every function here may be called from any thread unless its doc says otherwise. None of them unwinds.\n\
+         \n",
+    );
+    use_line(&mut s, "core::ffi", &uses.ffi);
+    use_line(&mut s, "core::sync::atomic", &uses.atomic);
+    s.push('\n');
+    if uses.ctx {
+        s.push_str("use crate::ctx::Ctx;\n");
+    }
+    s.push_str("pub use crate::ffi_types::*;\n");
+    blocks(&mut s, items);
+    s.push_str(
+        "\n/// The stand-in host's answer to each function above (the feature `fake`): nothing done, 0 or null back. \
+         `fake::host`\n/// puts its own in place of those it plays. A global and a variadic function have none.\n\
+         #[cfg(feature = \"fake\")]\n\
+         #[allow(dead_code, reason = \"the stand-in's own and the functions no wrapper calls\")]\n\
+         pub(crate) mod stub {\n    use super::*;\n\n",
+    );
+    for item in items {
+        if let Item::Decl { windows, rust, .. } = item
+            && let Some(body) = stub(rust)
+        {
+            let _ = writeln!(s, "    {}{body}", if *windows { "#[cfg(windows)] " } else { "" });
+        }
+    }
+    s.push_str("}\n");
     s
 }
 
@@ -517,6 +678,24 @@ mod tests {
             rust("uint64_t recomp_fpe_div32(Ctx *A64_NOESC c, uint64_t a)"),
             "pub fn recomp_fpe_div32(c: *mut Ctx, a: u64) -> u64;"
         );
+    }
+
+    #[test]
+    fn the_stand_ins_bodies() {
+        let stub_of = |decl: &str| stub(&rust(decl));
+        assert_eq!(stub_of("void hos_quit(int code)").unwrap(), "pub unsafe extern \"C\" fn hos_quit(_: c_int) {}");
+        assert_eq!(
+            stub_of("const char *hos_switch(const char *name)").unwrap(),
+            "pub unsafe extern \"C\" fn hos_switch(_: *const c_char) -> *const c_char { core::ptr::null() }"
+        );
+        assert_eq!(stub_of("double f(void)").unwrap(), "pub unsafe extern \"C\" fn f() -> c_double { 0.0 }");
+        assert_eq!(
+            stub_of("int s(int (*fn)(void *arg, size_t n), void *arg)").unwrap(),
+            "pub unsafe extern \"C\" fn s(_: unsafe extern \"C\" fn(arg: *mut c_void, n: usize) -> c_int, _: *mut c_void) \
+             -> c_int { 0 }"
+        );
+        assert_eq!(stub_of("void hos_log_at(int level, const char *fmt, ...)"), None, "variadic");
+        assert_eq!(stub_of("extern uint64_t g"), None, "a global");
     }
 
     #[test]

@@ -64,7 +64,8 @@ update.on(() => {
 // (a new amount or the alarm turned off or on is update's: it reads them each frame, and has already this frame)
 changed.on(async ({ id, by }) => {
   if (id === "badge" && settings.get("badge") && !permissions.has("ui.hud")) {
-    // (an optional permission, asked for when it is needed: the game asks the player, and the answer comes later)
+    // (an optional permission, asked for when it is needed: the answer comes at a later frame. ui.hud is of the low
+    // risk, so the game grants it without asking, but asks the player when they took it back on the mod's page)
     const granted = await permissions.request("ui.hud");
     if (!granted) {
       log.warn("no badge: the ui.hud permission was not granted");

@@ -19,6 +19,8 @@
 #include <cstdlib>
 #include <thread>
 
+#include "thread_stack.h"
+
 namespace mkwvk {
 extern int64_t presents_now;
 
@@ -125,7 +127,7 @@ void hang_watch_start() {
     const char* path = getenv("RX_VK_HANG_DUMP");
     if (!path || !*path || started.exchange(true)) return;
     const int sec = getenv("RX_VK_HANG_SEC") ? std::max(5, atoi(getenv("RX_VK_HANG_SEC"))) : 20;
-    std::thread([path, sec] {
+    thread_stack::thread([path, sec] {
         SetThreadDescription(GetCurrentThread(), L"mkw_vk hang watch");
         int64_t last = -1;
         int still = 0;

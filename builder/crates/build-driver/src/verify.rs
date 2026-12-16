@@ -11,8 +11,8 @@
 //! copies in every file of the note not as it was put there.
 
 use crate::folder::{self, Noted, Record};
+use build_base::{Result, fsx};
 use build_core::report::{Event, Reporter};
-use build_core::{Result, fsx};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -46,7 +46,7 @@ pub const USER_DATA: [&str; 18] = [
 /// its names, an earlier builder's among them).
 const OWN: [&str; 5] = [
     folder::INSTALLED_NOTE,
-    build_core::lock::GAME_FILE,
+    build_base::lock::GAME_FILE,
     folder::RECORD_FILES[0],
     folder::RECORD_FILES[1],
     folder::RECORD_FILES[2],
@@ -193,7 +193,7 @@ fn copies(work: &Path, rel: &str) -> Vec<PathBuf> {
 /// note lists, holding the game folder (`game_folder_busy` while a build writes it): the names put back. Nothing else
 /// in the folder is written; what has no such copy is left for an update.
 pub fn repair(out: &Path, work: &Path, v: &Verified, r: &Reporter) -> Result<Vec<String>> {
-    let _held = build_core::lock::GameLock::take(out)?;
+    let _held = build_base::lock::GameLock::take(out)?;
     let (files, _) = folder::noted(out);
     let mut repaired = Vec::new();
     for rel in v.damaged() {

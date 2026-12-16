@@ -198,6 +198,13 @@ void EmitEpilogue(EmitContext& ctx) {
     }
     if (ctx.stage == Stage::Fragment) {
         AlphaTest(ctx);
+        // (longshot, mma_layout.h demote_guard) a demoted fragment's writes still reach the target on Metal: SampleMask 0
+        // drops every attachment write, whatever the blend state and output types; the shader's own mask kept otherwise
+        if (Sirit::ValidId(ctx.demoted_var) && Sirit::ValidId(ctx.sample_mask)) {
+            const Id pointer{ctx.OpAccessChain(ctx.output_u32, ctx.sample_mask, ctx.u32_zero_value)};
+            const Id mask{ctx.demote_owns_sample_mask ? ctx.Const(~0U) : ctx.OpLoad(ctx.U32[1], pointer)};
+            ctx.OpStore(pointer, ctx.OpSelect(ctx.U32[1], ctx.OpLoad(ctx.U1, ctx.demoted_var), ctx.u32_zero_value, mask));
+        }
     }
 }
 

@@ -16,8 +16,8 @@
 //! [`ask_age`]): one at a time, a later ask replacing one not taken yet; what came of each is kept by its [`Ticket`]
 //! ([`ticket_state`]).
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use guest::GuestCtx;
 use host_sys::log;
@@ -26,11 +26,8 @@ use crate::call::travel as calls;
 use crate::flags::{FlagKind, GameData};
 use crate::layout::travel as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 // ---- the destinations ----
 
@@ -88,9 +85,7 @@ fn first_night_rule(map: &str, child: Option<bool>, set: Option<bool>, event: bo
 fn first_night_fix(g: &mut GuestCtx<'_>, mgr: Option<GameData>, map: &str, child: Option<bool>) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static SAID_NO_SETTER: AtomicBool = AtomicBool::new(false);
-    let on = *ON.get_or_init(|| {
-        !matches!(host_sys::paths::switch("HOS_GAME_FIRST_NIGHT_FIX").as_deref(), Some("0" | "off" | "false" | "no"))
-    });
+    let on = *ON.get_or_init(|| host_sys::paths::switch_on_or("HOS_GAME_FIRST_NIGHT_FIX", true));
     let Some(mgr) = mgr.filter(|_| on && !map.is_empty()) else { return false };
     let set = mgr.bool(FIRST_NIGHT_FLAG);
     let setter = Location::flags_setBool.func().is_some();
@@ -389,22 +384,6 @@ pub fn destination_maps(index: usize) -> Option<(Option<&'static str>, Option<&'
     DESTINATIONS.get(index).map(|d| (d.child.map(|a| a.map), d.adult.map(|a| a.map)))
 }
 
-/// The destination an input recording that starts on `map` is taken to, and the age it starts with (the input movie's
-/// run-time playback, `hos_input_play_start`): the first destination whose map for that age (either, when `child` is
-/// not known) is `map`. A recording of no age takes the age whose map it is, when only one's is.
-#[must_use]
-pub fn destination_of_map(map: &str, child: Option<bool>) -> Option<(usize, Option<bool>)> {
-    if map.is_empty() {
-        return None;
-    }
-    DESTINATIONS.iter().enumerate().find_map(|(i, d)| {
-        let as_child = d.child.is_some_and(|a| a.map == map);
-        let as_adult = d.adult.is_some_and(|a| a.map == map);
-        let hit = (child != Some(false) && as_child) || (child != Some(true) && as_adult);
-        hit.then(|| (i, if child.is_none() && as_child != as_adult { Some(as_child) } else { child }))
-    })
-}
-
 /// The destination the age switch reloads the map through: the first whose map for the other age exists and whose
 /// map for either age is `current`; the Market when none is.
 #[must_use]
@@ -546,15 +525,8 @@ fn text_of(mgr: Option<GameData>, hash: u32) -> String {
     mgr.and_then(|m| m.text(hash)).unwrap_or_default()
 }
 
-/// The event a teleport plays (the C's `HOS_GAME_TELEPORT_EVENT`, a C-era experiment's switch, is gone).
-fn teleport_event() -> &'static str {
-    "Dm_SY_BancChangeGo"
-}
-
-/// Whether a teleport sets the event's starter (the C's `HOS_GAME_TELEPORT_STARTER`, gone with the other).
-fn teleport_with_starter() -> bool {
-    true
-}
+/// The event a teleport plays.
+const TELEPORT_EVENT: &str = "Dm_SY_BancChangeGo";
 
 // ---- the teleport's state and what Link's update does with it ----
 
@@ -689,13 +661,11 @@ impl Traveller {
         let _ = mem::write_bytes(strings, layout::STRINGS_START_AT, &with_nul(to.start));
         let _ = mem::write_bytes(strings, layout::STRINGS_BOOT_AT, &with_nul(to.boot));
 
-        let event = teleport_event();
-        let with_starter = teleport_with_starter();
         let arg = (g.sp().wrapping_sub(layout::EVENT_ARG_SIZE + layout::EVENT_ARG_GAP)) & !0xf;
         let mut ok = calls::make_arg(g, arg).is_ok();
         {
             // the event's name: the arg points at its buffer, with the buffer's capacity beside it
-            let name = with_nul(event);
+            let name = with_nul(TELEPORT_EVENT);
             let buf = layout::ARG_EVENT_NAME.read_ptr(arg).unwrap_or(0);
             let cap = layout::ARG_EVENT_NAME_CAP.read(arg).unwrap_or(0);
             let fits = buf != 0 && name.len() as u64 <= u64::from(cap) && mem::at(buf, 0, name.len() as u64).is_some();
@@ -709,7 +679,7 @@ impl Traveller {
         ok = ok && event_arg(arg, "NextStartPos", EventArg::Text(strings + layout::STRINGS_START_AT));
         ok = ok && event_arg(arg, "BootEventName", EventArg::Text(strings + layout::STRINGS_BOOT_AT));
         ok = ok && event_arg(arg, "IsCheckAir", EventArg::Bool(false));
-        if ok && with_starter {
+        if ok {
             // the starter actor, as OneShotEventMemberRequestEventByEventName sets it
             let _ = calls::set_link(g, arg, arg + layout::ARG_STARTER_LINK, actor);
         }
@@ -754,11 +724,10 @@ impl Traveller {
         self.last.answer = answer;
         self.last.age_wait = None;
         log::info(&format!(
-            "cheats: teleport {age} to {} at {} (boot {}, event {event}, starter {}): request {}, result {answer:#x}",
+            "cheats: teleport {age} to {} at {} (boot {}, event {TELEPORT_EVENT}, starter 1): request {}, result {answer:#x}",
             to.map,
             to.start,
             to.boot,
-            u8::from(with_starter),
             if ok { "sent" } else { "not built" },
         ));
         if ok { Ok(Sent { map: to.map, accepted: answer != 0 }) } else { Err(Refusal::NotBuilt) }
@@ -2005,15 +1974,6 @@ mod tests {
         assert_eq!(age_switch_target("SomewhereElse", false), MARKET);
         // (the first destination with the map: Hyrule Field's, not Lake Hylia's, which shares it)
         assert_eq!(age_switch_target("HyruleField_Adult", false), 1);
-    }
-
-    #[test]
-    fn a_recording_starts_at_its_maps_destination() {
-        assert_eq!(destination_of_map("Market_Child", Some(true)), Some((3, Some(true))));
-        assert_eq!(destination_of_map("Market_Child", Some(false)), None, "the adult's market is another map");
-        assert_eq!(destination_of_map("GerudoFortress_Adult", None), Some((16, Some(false))), "only the adult's");
-        assert_eq!(destination_of_map("ForestTemple", None), Some((22, None)), "both ages' map: no age");
-        assert_eq!(destination_of_map("", None), None);
     }
 
     #[test]

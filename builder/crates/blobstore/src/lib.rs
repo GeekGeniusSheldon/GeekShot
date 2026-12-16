@@ -3,9 +3,9 @@
 //! two versions or two mods share is on the disk once.
 //!
 //! - **Put** ([`Blobs::put`], [`Blobs::put_reader`], [`Blobs::put_file`]): the bytes are written to a temporary file
-//!   of this call's own beside the blobs (`build_core::fsx::temporary`), hashed while they are written, flushed,
+//!   of this call's own beside the blobs (`build_base::fsx::temporary`), hashed while they are written, flushed,
 //!   checked against the hash the caller expects when it gives one, then renamed to their place
-//!   (`build_core::fsx::rename`). A blob is whole or not there; one already there is not written again.
+//!   (`build_base::fsx::rename`). A blob is whole or not there; one already there is not written again.
 //! - **Never changed:** a blob's name is its content. Nothing writes a blob in place; it is only made or removed.
 //! - **Read** ([`Blobs::read`]): with a size cap; the bytes are hashed again only when the caller asks (`verify`),
 //!   as a damaged disk is rare and the record that names the blob was written by the same store.
@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use build_base::key::sha256_hex;
 use sha2::Digest as _;
 
 /// Why a blob could not be put or read.
@@ -84,12 +85,6 @@ pub struct Listed {
     pub modified: SystemTime,
 }
 
-/// The SHA-256 of `bytes`, lower-case hex.
-#[must_use]
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    build_core::key::to_hex(&sha2::Sha256::digest(bytes))
-}
-
 /// Whether `h` is a SHA-256 in lower-case hex (a blob's name).
 #[must_use]
 pub fn hash_ok(h: &str) -> bool {
@@ -154,7 +149,7 @@ impl Blobs {
             return Err(Error::BadHash(want.to_owned()));
         }
         fs::create_dir_all(&self.root).map_err(|e| Error::io(&self.root, e))?;
-        let tmp = build_core::fsx::temporary(&self.root.join(INCOMING));
+        let tmp = build_base::fsx::temporary(&self.root.join(INCOMING));
         let written = (|| -> Result<(String, u64)> {
             // (create_new: a name of this call's own, never a link someone left at it followed)
             let mut f =
@@ -177,7 +172,7 @@ impl Blobs {
                 f.write_all(&buf[..n]).map_err(|e| Error::io(&tmp, e))?;
             }
             f.sync_all().map_err(|e| Error::io(&tmp, e))?;
-            Ok((build_core::key::to_hex(&h.finalize()), size))
+            Ok((build_base::key::to_hex(&h.finalize()), size))
         })();
         let (hash, size) = match written {
             Ok(w) => w,
@@ -201,7 +196,7 @@ impl Blobs {
         let placed = to
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| build_core::fsx::rename(&tmp, &to))
+            .and_then(|()| build_base::fsx::rename(&tmp, &to))
             .map_err(|e| Error::io(&to, e));
         if let Err(e) = placed {
             let _ = fs::remove_file(&tmp);

@@ -398,7 +398,7 @@ TEST_CASE("a walk that failed is not kept") {
 // (the three uses of a start take the references through start_note_refs, only the last takes them, nothing else walks)
 TEST_CASE("the start's uses go through start_note_refs") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-    for (const auto& [marker, call] : {std::pair{"bool notes_lost_by_driver() {", "start_note_refs(false)"},
+    for (const auto& [marker, call] : {std::pair{"bool notes_lost_by_driver(bool prepared) {", "start_note_refs(false)"},
                                        {"void precompile_warm(void (*progress)(size_t done, size_t total)) {", "start_note_refs(false)"},
                                        {"void precompile_at_create(void (*progress)(size_t done, size_t total)) {", "start_note_refs(true)"}}) {
         const std::string body = src_block(draw, marker);

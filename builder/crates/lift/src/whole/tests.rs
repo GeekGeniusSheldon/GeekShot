@@ -361,6 +361,74 @@ fn the_store_gives_a_lift_to_another_folder() {
     assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
 }
 
+/// A scratch folder taken out when the test ends, passed or not.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A store that cannot keep a lift (here a file where its folder goes, which root cannot remove as a folder either; on
+/// Windows, an antivirus holding a file) costs a later build a lift, never the lift that is done: it goes on, says so,
+/// and no part of the save is taken for the lift.
+#[test]
+fn a_store_that_cannot_keep_the_lift_fails_no_lift() {
+    let dir = scratch("store-refuses");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    let key = run(&o, &quiet()).unwrap().key;
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join(&key), "not a folder").unwrap();
+    o.store = Some(store.clone());
+    for n in 2..4 {
+        o.gen_dir = dir.join(format!("gen{n}"));
+        let (done, log) = logged(&o);
+        assert_eq!(done.how, How::Lifted, "lift {n}");
+        assert!(o.gen_dir.join(KEY_FILE).is_file(), "lift {n}: its key written");
+        assert!(log.contains("lift: not kept in the store for other work folders: "), "lift {n}: {log}");
+    }
+    assert!(store.join(&key).is_file(), "nothing of the save left in its place");
+}
+
+/// A store that cannot be used (a file where its folder goes), or whose lift cannot be taken whole (a file in gen/
+/// where one of its folders goes), costs the build a lift, never the build: it lifts, says why, and what a restore
+/// that stopped part way placed is not taken for the lift.
+#[test]
+fn a_store_that_cannot_be_used_or_restored_from_fails_no_lift() {
+    let dir = scratch("store-unusable");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    std::fs::write(dir.join("store-file"), "not a folder").unwrap();
+    o.store = Some(dir.join("store-file"));
+    let (done, log) = logged(&o);
+    assert_eq!(done.how, How::Lifted);
+    assert!(log.contains("lift: the store of lifts not used: "), "{log}");
+    assert!(o.gen_dir.join(KEY_FILE).is_file(), "its key written");
+    // (a store holding this lift, one more file in it under a folder; gen2 has a file where that folder goes: the
+    // restore stops after it took the key out and placed some of the lift's files)
+    let store = dir.join("store");
+    o.store = Some(store.clone());
+    o.force = true;
+    let whole = run(&o, &quiet()).unwrap();
+    o.force = false;
+    std::fs::create_dir_all(store.join(&whole.key).join("zz")).unwrap();
+    std::fs::write(store.join(&whole.key).join("zz").join("f"), "x").unwrap();
+    o.gen_dir = dir.join("gen2");
+    std::fs::create_dir_all(&o.gen_dir).unwrap();
+    std::fs::write(o.gen_dir.join("zz"), "a file").unwrap();
+    let (done, log) = logged(&o);
+    assert_eq!(done.how, How::Lifted);
+    assert!(log.contains("lift: not taken from the store: "), "{log}");
+    for u in &whole.units {
+        let name = format!("{}.ll", u.name);
+        assert_eq!(std::fs::read(dir.join("gen").join(&name)).unwrap(), std::fs::read(o.gen_dir.join(&name)).unwrap());
+    }
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
+}
+
 #[test]
 fn a_site_table_with_no_sites_lifts_the_same_files() {
     // (parity gate 1's game-free half, docs/dev/reference/parity-gates.md: the files written with a site table present
@@ -1722,10 +1790,9 @@ fn the_hot_split_is_in_the_key_only_when_on() {
     // build_driver::stages::lift_options; longshot-builder's tests/hot_split.rs checks that default)
     assert_eq!(o.hot_split, None, "LiftOptions::new: off until the build sets it");
     // (off, the options' text is a lift's without the option, so no unit's key moves)
-    assert_eq!(
-        codegen_text(&o),
-        format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split)
-    );
+    let plain = format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split);
+    let plain = if llvm::ASM_ARCH == "x86_64" { plain } else { format!("{plain} asm={}", llvm::ASM_ARCH) };
+    assert_eq!(codegen_text(&o), plain);
     // (a profile of the made-up build: f0 ran most and is hot, f1 ran once; their words as image_dir has them)
     let hash = profile::code_hash([0x9400_0004, 0x9100_0400, 0xd65f_03c0]);
     let f1_hash = profile::code_hash([0x9100_0400, 0x9400_0003, 0xd65f_03c0]);
@@ -1837,4 +1904,74 @@ fn the_middle_path_and_the_hot_split_are_each_in_the_hot_units_keys_on_their_own
     assert_eq!(by_name(&out.units)[&cold].key, lifts[&(false, false)].1[&cold].key);
     assert_eq!(hot_split_of(&o.gen_dir), Some(Some(BTreeSet::from([F0]))));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The image with f0: `x9 = 5; bl f1; x9 = 6; ret` and f1: `<f1's first word>; ret`, as `o` reads it.
+fn summary_image(o: &LiftOptions, f1_first: u32) {
+    let bin = o.image.join("image.bin");
+    let mut mem = std::fs::read(&bin).unwrap();
+    for (pc, w) in [
+        (F0, 0xd280_00a9u32),   // mov x9, #5
+        (F0 + 4, 0x9400_0003),  // bl f1
+        (F0 + 8, 0xd280_00c9),  // mov x9, #6
+        (F0 + 12, 0xd65f_03c0), // ret
+        (F1, f1_first),
+        (F1 + 4, 0xd65f_03c0), // ret
+    ] {
+        put(&mut mem, pc, &w.to_le_bytes());
+    }
+    std::fs::write(&bin, mem).unwrap();
+}
+
+/// The lines of `function`'s definition in `unit` that store to the context before its call of f1.
+fn stores_before_the_call(unit: &str, function: &str) -> usize {
+    let body = &unit[unit.find(&format!("define void @{function}(")).unwrap()..];
+    let body = &body[..body.find("\n}").unwrap()];
+    let call = body.find(&format!("@f_{F1:08x}(")).unwrap_or_else(|| panic!("no call of f1 in {function}: {body}"));
+    body[..call].lines().filter(|l| l.trim_start().starts_with("store ")).count()
+}
+
+#[test]
+fn a_caller_is_lifted_again_with_a_store_when_its_callee_starts_reading_a_register() {
+    let dir = scratch("summaries");
+    let mut o = options(&dir);
+    o.codegen.slim = llvm::Slim::ON;
+    let add_x0 = 0x9100_0400; // add x0, x0, #1: f1 reads x0, not x9
+    let add_x9 = 0x9100_0520; // add x0, x9, #1: f1 reads x9
+    let unit0 = || std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F0:08x}.ll"))).unwrap();
+    summary_image(&o, add_x0);
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Lifted);
+    let f0 = format!("f_{F0:08x}");
+    let before = stores_before_the_call(&unit0(), &f0);
+    // (f1 alone changed: f0's unit too, with x9 stored for its call)
+    summary_image(&o, add_x9);
+    let out = run(&o, &quiet()).unwrap();
+    assert_eq!(out.units_lifted, 2, "f1's unit and its caller's");
+    assert!(stores_before_the_call(&unit0(), &f0) > before, "x9 stored before the call: {}", unit0());
+
+    // (the call in a switch's version alone: f0 as built has a nop there, the game's own word is the call)
+    let nop = 0xd503_201fu32;
+    let mut table = String::from("# test\nswitch\t0\ta/mod\n");
+    for (i, (game, on)) in 0x9400_0003u32.to_le_bytes().into_iter().zip(nop.to_le_bytes()).enumerate() {
+        let off = F0 + 4 - BASE + i as u64;
+        table.push_str(&format!("write\t{off:x}\t{game:02x}\tgame\nwrite\t{off:x}\t{on:02x}\t0\n"));
+    }
+    o.switches = switches::Switches::parse(&table).unwrap();
+    summary_image(&o, add_x0);
+    let mut mem = std::fs::read(o.image.join("image.bin")).unwrap();
+    put(&mut mem, F0 + 4, &nop.to_le_bytes());
+    std::fs::write(o.image.join("image.bin"), &mem).unwrap();
+    run(&o, &quiet()).unwrap();
+    let version = mir::version_symbol(F0, 0);
+    let before = stores_before_the_call(&unit0(), &version);
+    put(&mut mem, F1, &add_x9.to_le_bytes());
+    std::fs::write(o.image.join("image.bin"), &mem).unwrap();
+    let out = run(&o, &quiet()).unwrap();
+    assert_eq!(out.units_lifted, 2, "f1's unit and the unit of the version that calls it");
+    assert!(stores_before_the_call(&unit0(), &version) > before, "x9 stored before the version's call: {}", unit0());
+    if let Some(cc) = clang() {
+        for u in &out.units {
+            compiles(&cc, &o.gen_dir.join(format!("{}.ll", u.name)), &o.gen_dir.join("rt"));
+        }
+    }
 }

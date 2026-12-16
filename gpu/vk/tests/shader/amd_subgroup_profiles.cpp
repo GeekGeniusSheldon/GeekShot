@@ -27,7 +27,9 @@ using VkBool32 = uint32_t;
 constexpr VkBool32 VK_FALSE = 0;
 enum VkShaderFloatControlsIndependence { VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL = 1, VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE = 2 };
 constexpr uint32_t VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_MESA_RADV = 3;
+constexpr uint32_t VK_DRIVER_ID_MOLTENVK = 14;   // (make_profile reads it: on Apple, Profile::materialize_image_reads; the MSL nesting bound, MoltenVK's driver only)
 #define VK_MAKE_VERSION(major, minor, patch) ((((uint32_t)(major)) << 22U) | (((uint32_t)(minor)) << 12U) | ((uint32_t)(patch)))
+constexpr uint32_t VK_DRIVER_ID_MESA_KOSMICKRISP = 28;   // (make_profile reads it: on Apple, Profile::materialize_image_reads too)
 struct {
     uint32_t sg32_stages = 0, subgroup_size = 32, subgroup_max = 32, driver_id = 0;
     uint32_t max_workgroup_subgroups = 32;   // (pins_32: 32-lane subgroups cover the 64 invocations profile_pinned assumes)
@@ -46,6 +48,7 @@ struct {
         VkBool32 shaderBufferInt64Atomics = 1;
     } vk12;
     bool float_atomic_add = false;
+    bool null_descriptor = false;   // (vk_internal.h: make_profile reads it on Apple, Profile::emulate_null_descriptors)
     // (driverVersion: make_profile's RADV mesh workaround, need_mesh_num_workgroups, reads it)
     struct { uint32_t driverVersion = 0; struct { uint64_t minStorageBufferOffsetAlignment = 16; } limits; } props;
     // (device_policy.h, as make_profile reads it: the long warp path where a subgroup can have more than 32 lanes, the
@@ -53,6 +56,10 @@ struct {
     // which gpu/vk/tests/device/device_policy.cpp holds device_policy() to)
     struct { bool warp64 = false, frag_shuffle_fallback = false, gather_offset = false; } policy;
 } dev;
+bool texel_codecs_on() { return false; }   // (make_profile asks: a GPU that views every texel buffer format)
+bool table_loops_on() { return false; }   // (make_profile asks on Apple: GmLoop's table loops, MoltenVK and KosmicKrisp)
+// (make_profile asks on Apple: LocalMemBuffer's loop-zeroed local memory, MoltenVK; local_zero_loop_wanted's rule without its switch)
+bool local_zero_loop_on() { return dev.driver_id == VK_DRIVER_ID_MOLTENVK; }
 // (the frag_shuffle_fallback setting as the game sets it from RX_VK_FRAG_SHUFFLE_FALLBACK: 0 Auto, an off word Off (1), else On (2))
 struct { int frag_shuffle_fallback = 0; } settings;
 const auto& settings_start() {
@@ -114,6 +121,42 @@ static void run_case(const uint32_t* n) {
     dev.props.limits.minStorageBufferOffsetAlignment = 4;
     check(profile(), number(5));
     assert(profile().min_ssbo_alignment == 16);
+    // (msl_depth.h's bound on MoltenVK only, and in every stage's profile)
+    assert(profile().bound_forwarded_depth == (dev.driver_id == VK_DRIVER_ID_MOLTENVK));
+    assert(profile_pinned().bound_forwarded_depth == profile().bound_forwarded_depth);
+    // (CompileGaps: msl_scope.h's bound on MoltenVK only, and in every stage's profile)
+    assert(profile().bound_scope_nesting == (dev.driver_id == VK_DRIVER_ID_MOLTENVK));
+    assert(profile_pinned().bound_scope_nesting == profile().bound_scope_nesting);
+    assert(profile_graphics(VK_SHADER_STAGE_FRAGMENT_BIT).bound_scope_nesting == profile().bound_scope_nesting);
+    // (SubgroupVertex: one-lane warps in the stages Metal runs as vertex functions, VertexA and VertexB, tessellation evaluation
+    // and geometry, on MoltenVK only where it does not list them; the device here lists every stage (subgroup_stages = 0xff), so
+    // every driver keeps them all, and every stage's profile has it)
+    const uint32_t vertex_functions = 1u << uint32_t(Stage::VertexA) | 1u << uint32_t(Stage::VertexB) |
+                                      1u << uint32_t(Stage::TessellationEval) | 1u << uint32_t(Stage::Geometry);
+    assert((profile().supported_subgroup_stages & vertex_functions) == vertex_functions);
+    assert(profile_pinned().supported_subgroup_stages == profile().supported_subgroup_stages);
+    assert(profile_graphics(VK_SHADER_STAGE_VERTEX_BIT).supported_subgroup_stages == profile().supported_subgroup_stages);
+    assert(profile_graphics(VK_SHADER_STAGE_FRAGMENT_BIT).bound_forwarded_depth == profile().bound_forwarded_depth);
+    // (TexOrder's stored reads and image barriers on Apple, for MoltenVK and KosmicKrisp, and in every stage's profile)
+#if defined(__APPLE__)
+    assert(profile().materialize_image_reads ==
+           (dev.driver_id == VK_DRIVER_ID_MOLTENVK || dev.driver_id == VK_DRIVER_ID_MESA_KOSMICKRISP));
+#else
+    assert(!profile().materialize_image_reads);
+#endif
+    assert(profile_pinned().materialize_image_reads == profile().materialize_image_reads);
+    assert(profile_graphics(VK_SHADER_STAGE_FRAGMENT_BIT).materialize_image_reads == profile().materialize_image_reads);
+    // (LocalMemBuffer: local memory zeroed by a loop on Apple, for MoltenVK only, and in every stage's profile: the compute and
+    // mesh-fallback programs' pinned one and the graphics stages')
+#if defined(__APPLE__)
+    assert(profile().zero_local_memory_by_loop == (dev.driver_id == VK_DRIVER_ID_MOLTENVK));
+#else
+    assert(!profile().zero_local_memory_by_loop);
+#endif
+    assert(profile_pinned().zero_local_memory_by_loop == profile().zero_local_memory_by_loop);
+    for (const auto stage : {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_TASK_BIT_EXT,
+                             VK_SHADER_STAGE_MESH_BIT_EXT})
+        assert(profile_graphics(stage).zero_local_memory_by_loop == profile().zero_local_memory_by_loop);
     check(profile_graphics(VK_SHADER_STAGE_VERTEX_BIT), number(6));
     check(profile_graphics(VK_SHADER_STAGE_FRAGMENT_BIT), number(7));
     check(profile_pinned(), number(8));

@@ -25,6 +25,7 @@ use game_sites::{SiteCx, SiteFn};
 use guest::GuestCtx;
 
 use crate::layout::action_prompt as layout;
+use crate::lock;
 use crate::mem;
 
 /// The held prompt, one word: its name's buffer (16-aligned) with its button's place in [`layout::BUTTONS`], plus 1,
@@ -133,7 +134,7 @@ pub fn shown() -> Option<(String, String)> {
 fn name_buffer(command: &str) -> Result<u64, PromptError> {
     let mut text = [0u8; layout::COMMAND_MAX + 1];
     text[..command.len()].copy_from_slice(command.as_bytes());
-    let mut names = NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut names = lock(&NAMES);
     if let Some(at) = names.iter().position(|(n, _)| n == command) {
         let buffer = names[at].1;
         if name_at(buffer) == Some(text) {
@@ -283,7 +284,7 @@ mod tests {
     }
 
     fn fresh() -> std::sync::MutexGuard<'static, ()> {
-        let one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let one = lock(&ONE);
         fake::reset();
         fake::set_build("fake", crate::layout::queries::BUILD);
         fake::map(SCREEN_AT, 0x1000);
@@ -291,7 +292,7 @@ mod tests {
         lack_for_tests(false);
         clear();
         TAKEN.set(None);
-        NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        lock(&NAMES).clear();
         game_s_own();
         one
     }

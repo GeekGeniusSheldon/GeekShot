@@ -109,6 +109,8 @@ pub struct LayoutCx<'a> {
     pub glyphs: u32,
     /// A Slider's value while it is dragged and not yet the mod's (`commitOnRelease`, or a frame ahead of the mod).
     pub pending: &'a dyn Fn(u32) -> Option<f64>,
+    /// The root window's size as the player left it by its grip (width, body's height), virtual px: over its own.
+    pub resized: Option<[f32; 2]>,
     /// The root's own size, virtual px, whatever its props and style say (a popped-out window whose system window the
     /// player resized); none: its own. Its style's least and most sizes still hold.
     pub root_size: Option<[f32; 2]>,
@@ -401,10 +403,17 @@ impl Build<'_, '_, '_, '_> {
                 {
                     s.size.height = Dimension::length(h + title_bar(p));
                 }
+                if parent == usize::MAX
+                    && let Some([w, h]) = self.cx.resized
+                {
+                    s.size.width = Dimension::length(w);
+                    s.size.height = Dimension::length(h + title_bar(p));
+                }
             }
             Kind::MapAnchor | Kind::MapSide => {
                 // (out of the flow, at its root's top-left as wide and tall as its children: painting moves it to its
-                //  spot, or beside the map, each frame with no layout: crate::map)
+                //  spot, or beside the map, each frame with no layout: crate::map. A map root that is one is sized so
+                //  too, not over the whole screen as a root is: taffy lays an absolute root out as wide as its content)
                 s.position = Position::Absolute;
                 s.inset = Rect { top: length(0.0), left: length(0.0), right: auto(), bottom: auto() };
             }
@@ -416,7 +425,11 @@ impl Build<'_, '_, '_, '_> {
             }
             _ => {}
         }
-        if parent == usize::MAX && self.fill_width && s.size.width.is_auto() {
+        if parent == usize::MAX
+            && self.fill_width
+            && s.size.width.is_auto()
+            && !matches!(n.kind, Kind::MapAnchor | Kind::MapSide)
+        {
             s.size.width = Dimension::percent(1.0);
         }
         if parent == usize::MAX

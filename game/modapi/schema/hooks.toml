@@ -37,7 +37,7 @@ the mods' come in load order, one chain: each filter sees the arguments as the o
 answer so far, and returns its own (true or false) or nothing to pass that one on."""
 params = [
   { name = "site", type = "string", doc = "The site's name, as the mod's `sites.toml` gives it." },
-  { name = "fn", type = "callback", ts = "(args: Record<string, number | bigint | boolean>, answer: boolean) => boolean | void", doc = "The listener: the arguments, and the answer so far (false when none has answered yet)." },
+  { name = "fn", type = "callback", ts = "(args: Record<string, number | bigint | boolean>, answer: boolean) => boolean | void", doc = "The listener: the arguments, and the answer so far (false when none has answered yet). Return nothing to pass it on; a listener's answer is the site's, over the site's rules'. When neither a listener nor a rule answers, the site leaves the game's code as it was (at a branch or allow site, the game's own test decides)." },
 ]
 returns = { type = "subscription", doc = "Stops listening." }
 throws = ["UnknownNameError", "LimitError"]
@@ -74,7 +74,9 @@ doc = """Sets the mod's rules: the text of a `rules.toml` (`format = 1` and its 
 the ones before, its folder's `rules.toml`'s at the start included. Each rule is checked against its site's arguments \
 and the mod's snapshot, and needs the tier of what it reaches: `hooks.observe` to capture a core site's arguments, \
 `hooks.change` to change them or answer, `hooks.unsafe` for a field through a pointer, a string or a site of the mod's \
-own. A rule that fails a check refuses the whole text, and the rules before stay."""
+own. A site of the mod's own is named as its `sites.toml` names it; its rules run on the thread that reached it, after \
+its listeners, and answer only at a serial site that can return. A rule that fails a check refuses the whole text, and \
+the rules before stay."""
 params = [{ name = "text", type = "string", doc = "The rules, as a `rules.toml` has them." }]
 throws = ["ArgumentError"]
 

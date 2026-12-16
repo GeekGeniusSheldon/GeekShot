@@ -28,7 +28,7 @@
 //! docs/dev/reference/world.md has what was read and run.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_sites::chain::{self, Handler};
 use game_sites::{MainThread, SiteCx, SiteId};
@@ -37,6 +37,7 @@ use guest::GuestCtx;
 use crate::call;
 use crate::layout::rays as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 /// Rays waiting or being cast at once, every asker's together.
@@ -759,19 +760,19 @@ impl Slot {
     }
 
     fn put_ask(&self, a: &Ask) {
-        *self.ask.lock().unwrap_or_else(PoisonError::into_inner) = *a;
+        *lock(&self.ask) = *a;
     }
 
     fn get_ask(&self) -> Ask {
-        *self.ask.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.ask)
     }
 
     fn put_answer(&self, a: Answer) {
-        *self.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(a);
+        *lock(&self.answer) = Some(a);
     }
 
     fn get_answer(&self) -> Answer {
-        self.answer.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default()
+        lock(&self.answer).take().unwrap_or_default()
     }
 }
 

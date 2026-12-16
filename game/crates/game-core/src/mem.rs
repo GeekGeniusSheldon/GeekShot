@@ -7,9 +7,9 @@
 //! nothing and is never written. What is read is what the memory held at that moment; the game's own writes are not
 //! locked against.
 //!
-//! This is the C's `game_peek`, `game_peek_at` and `game_guest_at` (host/game/flags.c). Reads copy bytes, as the C's
-//! `memcpy` did, so a field need not be aligned. Offsets are never written as numbers here: they are [`Field`]s of
-//! [`crate::layout`].
+//! This is the C's `game_peek`, `game_peek_at` and `game_guest_at` (host/game/flags.c). A field need not be aligned:
+//! an unaligned one is copied byte by byte, as the C's `memcpy` did. Offsets are never written as numbers here: they
+//! are [`Field`]s of [`crate::layout`].
 
 use core::marker::PhantomData;
 
@@ -87,27 +87,50 @@ pub fn write_bytes(base: u64, off: u64, bytes: &[u8]) -> bool {
 }
 
 /// The number at `base + off`, `None` when it may not be read.
+///
+/// An aligned 2-, 4- or 8-byte number is one relaxed atomic load ([`guest::GuestPtr`]'s `load_relaxed`), so a value
+/// another thread is storing, the lifted code's aligned stores too, comes back old or new, never half of each (as
+/// [`write`] stores it); others are copied byte by byte.
 #[must_use]
 pub fn read<T: Scalar>(base: u64, off: u64) -> Option<T> {
+    // (the guest's own checks refuse the null page and what leaves the window: only the wrap is checked here)
+    let a = base.checked_add(off)?;
     let mut b = [0u8; 8];
     let b = &mut b[..T::SIZE];
-    read_bytes(base, off, b).then(|| T::from_le(b))
+    let ok = match T::SIZE {
+        2 if a.is_multiple_of(2) => {
+            guest::GuestPtr::<u16>::new(a).load_relaxed().map(|v| b.copy_from_slice(&v.to_le_bytes()))
+        }
+        4 if a.is_multiple_of(4) => {
+            guest::GuestPtr::<u32>::new(a).load_relaxed().map(|v| b.copy_from_slice(&v.to_le_bytes()))
+        }
+        8 if a.is_multiple_of(8) => {
+            guest::GuestPtr::<u64>::new(a).load_relaxed().map(|v| b.copy_from_slice(&v.to_le_bytes()))
+        }
+        _ => guest::read_bytes(a, b),
+    };
+    ok.is_ok().then(|| T::from_le(b))
 }
 
 /// Writes the number at `base + off`: `false` when it may not be written.
 ///
-/// An aligned 4- or 8-byte number is one store, so a reader on another thread sees the old value or the new one,
-/// never half of each (the C's relaxed atomic store); others are copied byte by byte.
+/// An aligned 2-, 4- or 8-byte number is one relaxed atomic store, so a reader on another thread sees the old value or the new one,
+/// never half of each; others are copied byte by byte.
 #[must_use]
 pub fn write<T: Scalar>(base: u64, off: u64, v: T) -> bool {
-    let Some(a) = at(base, off, T::SIZE as u64) else { return false };
+    // (as in read: the guest checks the rest)
+    let Some(a) = base.checked_add(off) else { return false };
     let mut b = [0u8; 8];
     v.to_le(&mut b[..T::SIZE]);
     match T::SIZE {
-        4 if a % 4 == 0 => guest::GuestPtr::<u32>::new(a).write(u32::from_le_bytes([b[0], b[1], b[2], b[3]])).is_ok(),
-        8 if a % 8 == 0 => guest::GuestPtr::<u64>::new(a).write(u64::from_le_bytes(b)).is_ok(),
-        _ => guest::write_bytes(a, &b[..T::SIZE]).is_ok(),
+        2 if a.is_multiple_of(2) => guest::GuestPtr::<u16>::new(a).store_relaxed(u16::from_le_bytes([b[0], b[1]])),
+        4 if a.is_multiple_of(4) => {
+            guest::GuestPtr::<u32>::new(a).store_relaxed(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        }
+        8 if a.is_multiple_of(8) => guest::GuestPtr::<u64>::new(a).store_relaxed(u64::from_le_bytes(b)),
+        _ => guest::write_bytes(a, &b[..T::SIZE]),
     }
+    .is_ok()
 }
 
 /// A pointer at `base + off`: `None` when it may not be read or is 0.
@@ -120,15 +143,7 @@ pub fn read_ptr(base: u64, off: u64) -> Option<u64> {
 /// may not be read or is not aligned for its type.
 #[must_use]
 pub fn read_pod<T: guest::Pod>(base: u64, off: u64) -> Option<T> {
-    let a = at(base, off, core::mem::size_of::<T>() as u64)?;
-    guest::GuestPtr::<T>::new(a).read().ok()
-}
-
-/// Writes a mirror of one of the game's structs at `base + off`, and marks its pages: `false` when it may not be.
-#[must_use]
-pub fn write_pod<T: guest::Pod>(base: u64, off: u64, v: T) -> bool {
-    let Some(a) = at(base, off, core::mem::size_of::<T>() as u64) else { return false };
-    guest::GuestPtr::<T>::new(a).write(v).is_ok()
+    guest::GuestPtr::<T>::new(base.checked_add(off)?).read().ok()
 }
 
 /// A field of one of the game's records: its offset and its type. Every offset of the game's is one of these, named
@@ -237,6 +252,40 @@ mod tests {
         const F: Field<u16> = Field::new(0x20);
         assert!(F.write(BASE, 0xbeef));
         assert_eq!(F.read(BASE), Some(0xbeef));
+    }
+
+    /// A number another thread stores while it is read comes back old or new, never half of each. (A race: a byte
+    /// by byte read tears within the first few thousand reads on a multi-core PC, but a pass is no proof.)
+    #[test]
+    #[allow(unsafe_code)]
+    fn an_aligned_number_another_thread_changes_reads_whole() {
+        use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+        fake::reset();
+        fake::map(BASE, 0x100);
+        let words = host_sys::mem::range(BASE, 0x10).unwrap().as_ptr() as usize;
+        let (stop, start) = (AtomicBool::new(false), std::sync::Barrier::new(2));
+        let torn = std::thread::scope(|s| {
+            s.spawn(|| {
+                // SAFETY: aligned words of this test's fake memory, which lives until the test ends, after the scope.
+                let (w64, w32) =
+                    unsafe { (AtomicU64::from_ptr(words as *mut u64), AtomicU32::from_ptr((words + 8) as *mut u32)) };
+                let mut v = 0u64;
+                start.wait();
+                while !stop.load(Relaxed) {
+                    v = !v;
+                    w64.store(v, Relaxed);
+                    w32.store(v as u32, Relaxed);
+                }
+            });
+            start.wait();
+            let torn = (0..1_000_000).find_map(|_| {
+                let (a, b) = (read::<u64>(BASE, 0)?, read::<u32>(BASE, 8)?);
+                (!matches!(a, 0 | u64::MAX) || !matches!(b, 0 | u32::MAX)).then_some((a, b))
+            });
+            stop.store(true, Relaxed);
+            torn
+        });
+        assert_eq!(torn, None, "a read saw half of an old value and half of a new one");
     }
 
     #[test]

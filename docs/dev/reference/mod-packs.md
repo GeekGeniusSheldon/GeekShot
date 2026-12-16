@@ -101,7 +101,7 @@ GameBanana mod only while its files have the content hash its origin was checked
 Optional entries are `README.md`, `settings.toml`, `icon.png` and PNG or JPEG files in `media/`.
 The release's long description comes from `README.md` (UTF-8 Markdown, up to 64 KiB). The builder returns
 its text as `long_description` with the checked package. The short description is a single line up to 1024
-bytes. A summary is at most 200 bytes. The name is at most 128 bytes.
+bytes. A summary is at most 222 bytes. The name is at most 128 bytes.
 Use `icon = "icon.png"` and `screenshots = ["media/1.jpg"]` to name pictures. Only settings declared by the
 listed mods can be presets. Use quoted mod ids as TOML table names, as in the [settings file](profiles.md#the-settings-file).
 The reader caps non-bundle contents at 16 MiB, bundled files at 512 MiB combined and the expanded contents of

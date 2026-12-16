@@ -18,6 +18,7 @@ constexpr uint32_t VK_SHADER_STAGE_VERTEX_BIT = 1;
 constexpr uint32_t VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3;
 namespace Shader { struct Info {}; }
 namespace program_hooks { struct Curve {}; }   // (a mod's CURVE hook: none here)
+struct SegSig { uint64_t hash = 0; };   // (Program::seg: no segmented variant here)
 #include "cut/seed_types.inc"
 ;
 

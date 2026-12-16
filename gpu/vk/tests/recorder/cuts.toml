@@ -450,15 +450,15 @@ replace = [['getenv("RX_VK_BENCH") ? "RX_VK_BENCH" :', 'false ? "RX_VK_BENCH" :'
 
 [[thr_choice.mutant]]
 name = "the mirrors not asked"
-replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (false && !pools_mirrored()) {"]]
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored() && !deck_render_thread_ok()) {", "if (false && !pools_mirrored() && !deck_render_thread_ok()) {"]]
 
 [[thr_choice.mutant]]
 name = "the mirrors asked before the cores"
-replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (!pools_mirrored() && threaded::auto_picked(c)) {"]]
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored() && !deck_render_thread_ok()) {", "if (!pools_mirrored() && !deck_render_thread_ok() && threaded::auto_picked(c)) {"]]
 
 [[thr_choice.mutant]]
 name = "the mirrors inverted"
-replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (threaded::auto_picked(c) && pools_mirrored()) {"]]
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored() && !deck_render_thread_ok()) {", "if (threaded::auto_picked(c) && pools_mirrored() && !deck_render_thread_ok()) {"]]
 
 [[thr_choice.mutant]]
 name = "the unsafe run given the threads"

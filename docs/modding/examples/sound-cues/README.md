@@ -14,7 +14,7 @@ It is TypeScript, laid out as [the guide](../../scripting.md#getting-started) sa
 [src/main.ts](src/main.ts) and its tests in `test/*.test.ts`. The game loads `src/` from this folder and
 compiles it as it loads it: there is nothing to build.
 
-Permissions: `audio`, `actors.read` (the enemies' deaths), `input.read` (the key).
+Permissions: `audio`, `actors.read` (the enemies' deaths); its key, an action of its own keybind setting, needs none.
 
 The two sounds were made for this example with FFmpeg's sine generator (a two-tone chime and a short ping, faded out):
 nothing in them comes from the game.

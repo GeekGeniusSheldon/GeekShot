@@ -298,6 +298,68 @@ name = "coincident arc endpoints fold the fill fan"
 replace = [["!same_point(pts.back(), iv(p))", "true"]]
 output = "folded == 0"
 
+[[ui_round_fill.mutant]]
+name = "a corner's kept cos and sin swapped"
+replace = [["c = arc[k][n][i][0], s = arc[k][n][i][1];", "c = arc[k][n][i][1], s = arc[k][n][i][0];"]]
+output = "differ == 0"
+
+# (an unchanged frame's runs, vk_ui.cpp Runs: a list drawn alone and appended is the list drawn in place)
+[paint_append]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "void List::PushClipRect("}, {block = "void List::PopClipRect("}, {block = "void List::AddGradient("},
+         {block = "void List::append("}]
+
+[[paint_append.mutant]]
+name = "an appended run's indices point at the list's first vertices"
+replace = [["IdxBuffer.v.push_back(from.IdxBuffer[i] + base);", "IdxBuffer.v.push_back(from.IdxBuffer[i]);"]]
+output = "IdxBuffer"
+
+[[paint_append.mutant]]
+name = "an appended run's gradients are the list's first ones"
+replace = [["if (c.gradient >= 0) c.gradient += gbase;", ""]]
+output = "gradient"
+
+[[paint_append.mutant]]
+name = "an appended run's first command never joins the list's last"
+replace = [["last.IdxOffset + last.ElemCount == c.IdxOffset) {", "false) {"]]
+output = "CmdBuffer"
+
+[[paint_append.mutant]]
+name = "an appended run's first command never joins the one before an empty one"
+replace = [["prev.IdxOffset + prev.ElemCount == c.IdxOffset)", "false)"]]
+output = "CmdBuffer"
+
+# (vk_ui.cpp's Runs themselves: a kept run reused while nothing it is drawn from changed, drawn again for each that did,
+#  found again by its groups, and let go when a present no longer draws it)
+[ui_runs]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{between = ["struct Run {", "Runs runs;"]}]
+
+[[ui_runs.mutant]]
+name = "every present draws its runs again"
+replace = [["if (!r.made || r.serial", "if (true || r.serial"]]
+output = "present\\(\\{0, 1\\}\\) == 0"
+
+[[ui_runs.mutant]]
+name = "a texture made or let go under the same serial keeps the run"
+replace = [["r.textures != textures_gen || ", ""]]
+output = "present\\(\\{0, 1\\}\\) == 2"
+
+[[ui_runs.mutant]]
+name = "another target size keeps the run"
+replace = [["|| !same_full ", ""]]
+output = "present\\(\\{0, 1\\}, 300, 100\\) == 2"
+
+[[ui_runs.mutant]]
+name = "a run is found by its place, not its groups"
+replace = [["while (at < kept.size() && kept[at]->roots != roots) at++;", "at = next < kept.size() ? next : kept.size();"]]
+output = "present\\(\\{2, 0, 1\\}, 300, 100\\) == 1"
+
+[[ui_runs.mutant]]
+name = "a run no longer drawn is kept"
+replace = [["if (keep) kept.resize(next);", ""]]
+output = "runs.kept.size\\(\\) == 2"
+
 [mask_paint]
 source = "gpu/vk/vk_paint.cpp"
 parts = [{block = "void List::AddImage("}, {block = "void shade_linear_uv("}]
@@ -306,6 +368,11 @@ parts = [{block = "void List::AddImage("}, {block = "void shade_linear_uv("}]
 source = "gpu/vk/vk_ui.cpp"
 parts = [{block = "Pt lerp("}, {block = "void clip_poly("}, {block = "void box_poly("},
          {block = "Col col_of("}, {block = "void image_poly("}]
+
+[[mask_geometry.mutant]]
+name = "the last colour given again for another of the same alpha"
+replace = [["if (known && std::memcmp(in, last, sizeof in) == 0) return last_col;", "if (known && in[3] == last[3]) return last_col;"]]
+output = "ca != cb"
 
 [[mask_geometry.mutant]]
 name = "a fading tab glyph keeps its full alpha"

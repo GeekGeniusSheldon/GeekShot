@@ -119,7 +119,7 @@ block = "if (!g.in_general"
 [fsr3fi_hud_capture]
 source = "gpu/vk/vk_draw.cpp"
 parts = [
-  { block = "bool gameplay_network(" },
+  { block = "bool gameplay_network(uint64_t key) {" },
   { block = "static Texture* upscale_picture(" },
 ]
 
@@ -326,7 +326,7 @@ replace = [
   ["static bool upscale_program(", "[[maybe_unused]] static bool upscale_program("],
 ]
 parts = [
-  { block = "bool gameplay_network(" },
+  { block = "bool gameplay_network(uint64_t key) {" },
   { block = "static bool upscale_program(" },
   { block = "bool fsr3_stand_in(" },
   { block = "bool temporal_stand_in(" },

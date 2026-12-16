@@ -34,7 +34,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("compact_menu", "&opts.compact_menu"),       // (new with the compact menu's row, 2026-12-02)
     ("compact_menu_key", "&opts.compact_menu_key"),
     ("controller_in_background", "&opts.pad_background"),
-    ("controller_menu_button", "&opts.pad_menu"),
+    ("controller_menu_button", "&opts.pad_menu"), // (RETIRED: the Open menu keybind's chord, menu_shortcut's, since 2026-12)
     ("cpu_and_gpu_lines", "&opts.fps_dev_show[11]"),
     ("render_lines", "&opts.fps_dev_show[12]"),
     ("crt_filter", "&opts.crt_filter"),
@@ -163,7 +163,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("hdr_tone_mapper", "&opts.hdr_tonemap"),
     ("headset", "&opts.headset"),
     ("headset_aim_hand", "&opts.headset_aim_hand"), // (new with the VR controllers' Aim hand, 2026-12-14)
-    ("hud_area_height", "game:WIDESCREEN"), // (new with the widescreen system mod's hidden HUD area)
+    ("hud_area_height", "game:WIDESCREEN"),         // (new with the widescreen system mod's hidden HUD area)
     ("hud_area_width", "game:WIDESCREEN"),
     ("hud_buttons_scale", "&opts.hud_buttons_scale"),
     ("hud_buttons_x", "&opts.hud_buttons_x"),
@@ -188,6 +188,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("ocarina_controls", "&opts.ocarina_controls"), // (new with the Ocarina controls row, kingo's #1303: an area mod's)
     ("layout_preset", "&opts.pad_layout"),
     ("menu_language", "&opts.menu_lang"),
+    ("menu_esc", "&opts.menu_esc"), // (new with the Open menu keybind, 2026-12: the Menu shortcut's Esc, a row of its own)
     ("menu_shortcut", "&opts.menu_shortcut"),
     ("menu_size", "&opts.menu_size"),
     ("menu_theme", "&opts.menu_theme"),
@@ -511,6 +512,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("stick_dead_zone", "&opts.stick_dead_zone"),
     // likewise Dynamic res. target (drs_target_fps)
     ("drs_target", "&opts.drs_target"),
+    // the Controller menu button, a choice, until the menu shortcuts became keybinds (its button is menu_shortcut's chord
+    // now: longshot-game options_store::OldShortcuts reads the old line once)
+    ("controller_menu_button", "&opts.pad_menu"),
 ];
 // (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 // settings.rs PER_RUN), and the HUD's Reset button; the Debug tools' actions, the cheats mod's rows for the run:

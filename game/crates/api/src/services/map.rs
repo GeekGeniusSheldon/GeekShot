@@ -654,13 +654,13 @@ fn placement_id(s: &str) -> ApiResult<String> {
 }
 
 /// What the game draws of an override of a kind's icons ([`MapApi::override`]'s table), or an ArgumentError naming
-/// it: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a tablet's show; nothing of a
-/// facility's or another icon's; a tablet's by its kind only. A placement's icon is checked by its kind when a page
+/// it: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a tablet's show; a facility's
+/// show `never` (or `game`), the game draws them all; nothing of another icon's; a tablet's by its kind only. A placement's icon is checked by its kind when a page
 /// the game loaded this session has it ([`Services::map_placement_kind`]), else taken as it is.
-fn honoured(kind: gm::GameIconKind, done: bool, placement: bool) -> ApiResult<()> {
+fn honoured(kind: gm::GameIconKind, done: bool, placement: bool, show: Option<MapShow>) -> ApiResult<()> {
     use gm::GameIconKind as K;
-    const TABLE: &str = "chest: show and done; skull, heart, boss: show; tablet: show, by kind only; facility, other: \
-                         nothing";
+    const TABLE: &str = "chest: show and done; skull, heart, boss: show; tablet: show, by kind only; facility: \
+                         show never or game; other: nothing";
     match kind {
         K::Chest => Ok(()),
         K::Tablet if placement => {
@@ -670,7 +670,11 @@ fn honoured(kind: gm::GameIconKind, done: bool, placement: bool) -> ApiResult<()
         K::Skull | K::Heart | K::Boss | K::Tablet => {
             Err(arg(format!("the game draws no done look of its own for this kind of icon ({TABLE})")))
         }
-        K::Facility | K::Other => Err(arg(format!("the game's icons of this kind cannot be overridden ({TABLE})"))),
+        K::Facility if !done && !matches!(show, Some(MapShow::Always)) => Ok(()),
+        K::Facility => {
+            Err(arg(format!("the game draws every place: a place's override hides it or lets it go ({TABLE})")))
+        }
+        K::Other => Err(arg(format!("the game's icons of this kind cannot be overridden ({TABLE})"))),
     }
 }
 
@@ -1303,17 +1307,17 @@ impl MapApi for Services {
             }
             _ => return Err(arg("an override selects a kind, { placement: \"<16 hex digits>\" }, or \"counters\"")),
         };
-        if what.is_none() && (options.show.is_some() || options.done.is_some()) {
+        if what.is_none() && (options.show.is_some() || options.done.is_some() || options.screen.is_some()) {
             return Err(arg("the counters' override takes `totals` alone"));
         }
         if what.is_some() && options.totals.is_some() {
             return Err(arg("`totals` is the counters' (override(\"counters\", { totals }))"));
         }
         match &what {
-            Some(gm::IconSelector::Kind(k)) => honoured(*k, options.done.is_some(), false)?,
+            Some(gm::IconSelector::Kind(k)) => honoured(*k, options.done.is_some(), false, options.show)?,
             Some(gm::IconSelector::Placement(p)) => {
                 if let Some(k) = self.map_placement_kind(p) {
-                    honoured(k, options.done.is_some(), true)?;
+                    honoured(k, options.done.is_some(), true, options.show)?;
                 }
             }
             None => {}
@@ -1329,14 +1333,19 @@ impl MapApi for Services {
             match what {
                 None => *totals = options.totals == Some(true),
                 Some(select) => {
-                    list.retain(|o| o.select != select);
+                    // (one for both replaces the selection's every one; one for a screen, that screen's, and stands
+                    //  over one for both there: the list is applied in order)
+                    let on = options.screen.map(kind_g);
+                    list.retain(|o| o.select != select || (on.is_some() && o.on != on));
                     let show = match options.show {
                         None | Some(MapShow::Game) => gm::Show::Game,
                         Some(MapShow::Always) => gm::Show::Always,
                         Some(MapShow::Never) => gm::Show::Never,
                     };
-                    if show != gm::Show::Game || options.done.is_some() {
-                        list.push(gm::Override { select, show, done: options.done });
+                    // (let go on one screen while one for both stands: kept, as the game's own there)
+                    let over_both = on.is_some() && list.iter().any(|o| o.select == select && o.on.is_none());
+                    if show != gm::Show::Game || options.done.is_some() || over_both {
+                        list.push(gm::Override { select, show, done: options.done, on });
                     }
                 }
             }

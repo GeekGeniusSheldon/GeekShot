@@ -3,6 +3,7 @@
 #include "self_run.h"
 #include "std_all.h"
 #include <condition_variable>
+#include <set>
 #include <utility>
 typedef int VkCommandBuffer;
 static bool env1(const char* n) { const char* e = getenv(n); return e && *e == '1'; }
@@ -31,6 +32,13 @@ static std::map<uint64_t, uint64_t> value_rec;   // (value -> its first part)
 static uint64_t in_place = 0;                    // (the newest part that read guest memory in place)
 static uint64_t memory_in_place_part() { return in_place; }
 static std::atomic<int> blocked_n{0};
+// (the render thread's fences per queue, queue_fences.h: the values known as a queue's submission, and those recorded whole)
+static bool queue_fences = false;
+static std::set<uint64_t> known_values, whole_values;
+static bool async_queue_fences_on() { return queue_fences; }
+static struct { bool known(uint64_t f) { return known_values.count(f) != 0; } } fences_;
+static auto& async_fences() { return fences_; }
+static bool async_wait_whole(uint64_t f, uint64_t) { return whole_values.count(f) != 0; }
 // (the render thread's queue: the jobs handed over with their values, and the newest done)
 enum { FR_WAIT = 1 };
 static bool async = false;
@@ -142,6 +150,21 @@ static int run_case(const char* name) {
     EXPECT(skip_tail_wait(5, kLong) == 1, "stopped, no memory read in place since the frame before's part: the frame waited for (1)");
     blocked_n = 0, in_place = 9;
     EXPECT(skip_tail_wait(5, kLong) == 1, "not stopped, read in place before the part: the frame waited for (1)");
+    // the render thread's fences per queue: the frame's own submission stopped still or its tail not recorded yet, its tail's
+    // reads in place not known: the stopped rule, as before only where a part since the frame before's read guest memory in place
+    reset();
+    frame_to_upscale(4, 8);
+    frame_to_upscale(5, 10);
+    gpu_done = 100;
+    queue_fences = true, known_values = {5}, in_place = 9;
+    EXPECT(skip_tail_wait(5, kLong) == -1, "not recorded whole, memory read in place since the frame before's part: as before (-1)");
+    in_place = 7;
+    EXPECT(skip_tail_wait(5, kLong) == 1, "not recorded whole, no memory read in place since the frame before's part: the frame waited for (1)");
+    whole_values = {5}, in_place = 9;
+    EXPECT(skip_tail_wait(5, kLong) == 1, "recorded whole, read in place before the part: the frame waited for (1)");
+    known_values.clear(), whole_values.clear();
+    EXPECT(skip_tail_wait(5, kLong) == 1, "not kept any more, as the main timeline has passed it: the frame waited for (1)");
+    queue_fences = false;
     // the render thread: the frame's jobs handed over and run first
     reset();
     frame_to_upscale(5, 10);

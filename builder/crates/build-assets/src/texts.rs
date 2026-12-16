@@ -24,9 +24,9 @@ use crate::cache::Cache;
 use crate::romfs::Romfs;
 use crate::sarc;
 use crate::zs::{self, Dictionaries};
-use build_core::key::{Key, sha1_hex};
+use build_base::key::{Key, sha1_hex};
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::Reporter;
-use build_core::{Error, IoContext, Result, fsx};
 use std::path::Path;
 
 /// The recipe's version: raised when the same archives would be reworded otherwise ([`crate::cache`]).

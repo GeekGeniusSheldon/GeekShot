@@ -184,7 +184,7 @@ TEST_CASE("a windowed start prepares behind the screen, a close stops the worker
     src_in_order(started, {"prepare_with_screen();", "if (console) CloseHandle(console)"});
     const size_t p = src_at(main_cpp, "void prepare_with_screen() {");
     const std::string screen = main_cpp.substr(p, s - p);
-    src_has_all(screen, {"std::thread worker(", "std::thread painter(", "present_image(nullptr", "PeekMessageA", "dev.swap_resize.store",
+    src_has_all(screen, {"thread_stack::thread worker(", "thread_stack::thread painter(", "present_image(nullptr", "PeekMessageA", "dev.swap_resize.store",
                          "prepare_guess(", "bar.at(", "st.whole"});
     src_has_all(main_cpp, {"void mkwvk_close_asked(void)", "prepare_stop();"});
     for (const char* fn : {"bool prepare_run(", "bool warm_libraries(", "void predict_run(", "void precompile_run("}) {

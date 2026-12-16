@@ -5,8 +5,10 @@
 //! with [`put_romfs`], switches, the clock) and reads back what the code under test did ([`log_lines`], [`taps`],
 //! [`marks`], [`written`]).
 
+use core::ffi::c_int;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -52,41 +54,32 @@ struct Host {
     cpu: i64,
     /// The kernel's part of `cpu`.
     sys: i64,
-    present: i64,
     functions: HashMap<u64, FakeFn>,
     regs_functions: HashMap<u64, FakeRegsFn>,
     callee: u64,
-    own_sp: Option<u64>,
     own_ctx: Option<Box<Ctx>>,
     wakes: Vec<(u64, bool)>,
-    /// Guest mutexes `sync::guest_mutex_lock` locked and `sync::guest_mutex_unlock` has not unlocked yet, in order.
-    guest_mutexes: Vec<u64>,
-    /// Guest mutexes whose next lock finds another thread holding them (`guest_mutex_busy`).
-    guest_mutexes_busy: Vec<u64>,
-    locations: Vec<(String, u64)>,
     sys_next: u64,
     sys_fail: bool,
-    main_image: crate::info::MainImage,
     romfs_dir: Option<String>,
     resolved: HashMap<String, String>,
-    input: InputState,
+    move_stick_held: bool,
     input_events: Vec<InputEvent>,
     movie: MovieState,
     movie_menus: Vec<(u64, crate::movie::MenuChoice)>,
     mouse: MouseState,
-    control_on: bool,
     ab: HashMap<String, i32>,
     dirs: HashMap<crate::paths::Dir, PathBuf>,
     switches: HashMap<String, String>,
     renderer_options: HashMap<i32, i32>,
     render: Render,
     taps: Vec<String>,
-    buttons_given: u64,
     tls: [u64; 32],
     pad: PadHost,
-    keys: HashMap<String, bool>,
+    /// The keys a test set down or up, by virtual key.
+    keys: HashMap<c_int, bool>,
     /// Keys pressed and let go between two reads (a tap): the host's press latch (`hos_key_take_presses`).
-    key_taps: std::collections::HashSet<String>,
+    key_taps: std::collections::HashSet<c_int>,
     input_taken: bool,
     ui_focus: bool,
     romfs: BTreeMap<String, Vec<u8>>,
@@ -100,6 +93,12 @@ struct Host {
     tick: i64,
     /// The textures made for the game's UI, by slot ([`crate::textures::ui_texture_make`]).
     ui_textures: BTreeMap<u32, UiTexture>,
+    /// The last string the stand-in answered with, the host's own until its next (`host::said`).
+    said: CString,
+    /// What the stand-in handed out as the host's allocations, by address, until `hos_free`.
+    given: HashMap<usize, Box<[u8]>>,
+    /// The RomFS files open (`hos_romfs_open`), each by its place one up; `None` once closed.
+    romfs_open: Vec<Option<Vec<u8>>>,
 }
 
 /// A texture made for the game's UI, as the stand-in keeps it.
@@ -125,10 +124,11 @@ fn with<R>(f: impl FnOnce(&mut Host) -> R) -> R {
     HOST.with(|h| f(&mut h.borrow_mut()))
 }
 
+pub(crate) mod host;
 pub mod net;
 mod run;
 pub use run::quit_code;
-pub(crate) use run::{set_quit, switch_set};
+use run::set_quit;
 
 /// Empties this thread's stand-in: no memory, no log, the clock at 0, no network engine, no quit asked.
 pub fn reset() {
@@ -137,33 +137,6 @@ pub fn reset() {
     run::reset();
     crate::movies::fake::reset();
     crate::bindings::fake::reset();
-}
-
-/// The guest mutexes [`crate::sync::guest_mutex_lock`] holds now, in the order they were locked.
-#[must_use]
-pub fn guest_mutexes_held() -> Vec<u64> {
-    with(|h| h.guest_mutexes.clone())
-}
-
-/// The next [`crate::sync::guest_mutex_lock`] of `mutex` finds it held by another thread (it answers that it waited).
-pub fn guest_mutex_busy(mutex: u64) {
-    with(|h| h.guest_mutexes_busy.push(mutex));
-}
-
-pub(crate) fn guest_mutex_locked(mutex: u64) -> bool {
-    with(|h| {
-        h.guest_mutexes.push(mutex);
-        let busy = h.guest_mutexes_busy.iter().position(|&m| m == mutex);
-        busy.map(|i| h.guest_mutexes_busy.remove(i)).is_some()
-    })
-}
-
-pub(crate) fn guest_mutex_unlocked(mutex: u64) {
-    with(|h| {
-        if let Some(i) = h.guest_mutexes.iter().rposition(|&m| m == mutex) {
-            h.guest_mutexes.remove(i);
-        }
-    });
 }
 
 /// Maps `len` bytes of guest memory at `addr`, zeroed.
@@ -227,10 +200,6 @@ pub(crate) fn range(addr: u64, len: u64) -> Option<NonNull<u8>> {
     })
 }
 
-pub(crate) fn mark(addr: u64, len: u64) {
-    with(|h| h.marks.push((addr, len)));
-}
-
 /// The ranges the code under test marked as written, in order.
 #[must_use]
 pub fn marks() -> Vec<(u64, u64)> {
@@ -252,40 +221,10 @@ pub fn add_regs_function(addr: u64, f: impl Fn(u64, &crate::call::Registers) -> 
     });
 }
 
-pub(crate) fn call_regs(addr: u64, sp: u64, regs: &crate::call::Registers) -> Option<crate::call::Returned> {
-    let f = with(|h| h.regs_functions.get(&addr).cloned())?;
-    Some(f(sp, regs))
-}
-
-pub(crate) fn has_function(addr: u64) -> bool {
-    with(|h| h.functions.contains_key(&addr) || h.regs_functions.contains_key(&addr))
-}
-
-pub(crate) fn call(_ctx: *mut Ctx, addr: u64, args: &[u64]) -> Option<CallResult> {
-    let f = with(|h| h.functions.get(&addr).cloned())?;
-    Some(f(args))
-}
-
-/// A run of a function of the fake game on a context, as `call::run_on`: its arguments are the context's x0 to x7, and
-/// its x0, s0 and s1 are written back into the context (the rest left as it was).
-pub(crate) fn run(ctx: *mut Ctx, addr: u64) -> bool {
-    let Some(f) = with(|h| h.functions.get(&addr).cloned()) else { return false };
-    // SAFETY: run_on's contract: ctx is the caller's context, borrowed by nothing else for the call. The fake function
-    // gets a copy of the arguments, so no borrow of the context is held while it runs.
-    let Some(c) = (unsafe { ctx.as_mut() }) else { return false };
-    let args: [u64; 8] = core::array::from_fn(|i| c.x[i]);
-    let r = f(&args);
-    c.x[0] = r.x0;
-    c.vreg[0] = [u64::from(r.s0.to_bits()), 0];
-    c.vreg[1] = [u64::from(r.s1.to_bits()), 0];
-    true
-}
-
 /// Makes the test's thread a guest thread whose own context has this stack pointer (`None`: no guest thread), for
 /// `call::own_thread_sp` and `call::current_ctx` (the context lives until the next `reset` or `set_own_sp`).
 pub fn set_own_sp(sp: Option<u64>) {
     with(|h| {
-        h.own_sp = sp;
         h.own_ctx = sp.map(|sp| {
             let mut c = Box::new(Ctx::zeroed());
             c.x[31] = sp;
@@ -294,45 +233,10 @@ pub fn set_own_sp(sp: Option<u64>) {
     });
 }
 
-pub(crate) fn own_sp() -> Option<u64> {
-    with(|h| h.own_sp)
-}
-
-/// The test thread's own context, as `hos_ctx` gives it: null unless [`set_own_sp`] made the thread a guest thread.
-pub(crate) fn own_ctx() -> *mut Ctx {
-    with(|h| h.own_ctx.as_mut().map_or(core::ptr::null_mut(), |c| core::ptr::from_mut(&mut **c)))
-}
-
-/// The stand-in's wait on a guest word: no other thread wakes it, so `true` (as a wake) when the word does not hold
-/// `expected` already, else `false` (as a time run out). An unmapped word is no word: `false`.
-pub(crate) fn wait32(addr: u64, expected: u32, ms: Option<u32>) -> bool {
-    let _ = ms;
-    if !addr.is_multiple_of(4) {
-        return false;
-    }
-    let Some(p) = range(addr, 4) else { return false };
-    // SAFETY: range checked 4 bytes of this thread's regions; read unaligned, as a test may map at any address.
-    let now = unsafe { core::ptr::read_unaligned(p.as_ptr().cast::<u32>()) };
-    now != expected
-}
-
-pub(crate) fn wake32(addr: u64, all: bool) {
-    with(|h| h.wakes.push((addr, all)));
-}
-
 /// The wakes on guest words the code under test asked for, (address, all), oldest first.
 #[must_use]
 pub fn wakes() -> Vec<(u64, bool)> {
     with(|h| h.wakes.clone())
-}
-
-/// Sets the build's named locations, as the lift's table would give them.
-pub fn set_locations(pairs: &[(&str, u64)]) {
-    with(|h| h.locations = pairs.iter().map(|&(n, a)| (n.to_owned(), a)).collect());
-}
-
-pub(crate) fn locations() -> Vec<(String, u64)> {
-    with(|h| h.locations.clone())
 }
 
 /// Where the stand-in's system region starts (`HOS_SYSTEM_BASE`): each `mem::sys_alloc` maps its block here, upwards.
@@ -357,15 +261,6 @@ pub(crate) fn sys_alloc(size: u64, align: u64) -> Option<u64> {
     Some(at)
 }
 
-/// Sets where main is (`info::main_image`).
-pub fn set_main_image(image: crate::info::MainImage) {
-    with(|h| h.main_image = image);
-}
-
-pub(crate) fn main_image() -> crate::info::MainImage {
-    with(|h| h.main_image)
-}
-
 /// Sets the host folder the RomFS is served from, for `files::romfs_rel` (`None`: no folder, a .nup).
 pub fn set_romfs_dir(dir: Option<&str>) {
     with(|h| h.romfs_dir = dir.map(str::to_owned));
@@ -388,19 +283,6 @@ pub(crate) fn resolve_read(guest: &str) -> Option<String> {
     with(|h| h.resolved.get(guest).cloned())
 }
 
-/// The host's input words the game side reads, as a test sets them.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct InputState {
-    /// `input::flight_axes`.
-    pub flight: u64,
-    /// `input::free_camera_axes`' axes.
-    pub free_camera: u64,
-    /// `input::free_camera_axes`' height.
-    pub free_camera_height: i32,
-    /// `input::move_stick_held`.
-    pub move_stick_held: bool,
-}
-
 /// What the code under test gave the host's input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEvent {
@@ -412,13 +294,9 @@ pub enum InputEvent {
     ClearToggles,
 }
 
-/// Sets the host's input words.
-pub fn set_input(state: InputState) {
-    with(|h| h.input = state);
-}
-
-pub(crate) fn input_state() -> InputState {
-    with(|h| h.input)
+/// Sets whether the move stick is held (`input::move_stick_held`).
+pub fn set_move_stick_held(held: bool) {
+    with(|h| h.move_stick_held = held);
 }
 
 pub(crate) fn input_event(e: InputEvent) {
@@ -449,28 +327,10 @@ pub fn set_movie(state: MovieState) {
     with(|h| h.movie = state);
 }
 
-pub(crate) fn movie_state() -> MovieState {
-    with(|h| h.movie.clone())
-}
-
-pub(crate) fn movie_menu(screen: u64, choice: crate::movie::MenuChoice) {
-    with(|h| h.movie_menus.push((screen, choice)));
-}
-
 /// The menu choices the code under test recorded, oldest first.
 #[must_use]
 pub fn movie_menus() -> Vec<(u64, crate::movie::MenuChoice)> {
     with(|h| h.movie_menus.clone())
-}
-
-pub(crate) fn movie_menu_take(screen: u64, pause: bool) -> Option<crate::movie::MenuChoice> {
-    with(|h| {
-        let i = h.movie.menus.iter().position(|(s, choice)| match choice {
-            crate::movie::MenuChoice::ItemKey(key) if key.starts_with("tab:") => pause,
-            _ => *s == screen,
-        })?;
-        Some(h.movie.menus.remove(i).1)
-    })
 }
 
 /// The free mouse in the game's menus, as a test sets it.
@@ -489,27 +349,6 @@ pub fn set_mouse(state: MouseState) {
     with(|h| h.mouse = state);
 }
 
-pub(crate) fn mouse_state() -> MouseState {
-    with(|h| h.mouse)
-}
-
-pub(crate) fn mouse_item_wheel(notches: i32) {
-    tap(&format!("item-wheel:{notches}"));
-}
-
-pub(crate) fn mouse_wheel_take() -> i32 {
-    with(|h| core::mem::take(&mut h.mouse.wheel))
-}
-
-/// Sets whether the control bridge runs.
-pub fn set_control_on(on: bool) {
-    with(|h| h.control_on = on);
-}
-
-pub(crate) fn control_on() -> bool {
-    with(|h| h.control_on)
-}
-
 /// Runs an A/B's side 1 for a switch: `paths::ab_value` of that name gives `value` (`None`: no A/B for it).
 pub fn set_ab(name: &str, value: Option<i32>) {
     with(|h| match value {
@@ -520,23 +359,6 @@ pub fn set_ab(name: &str, value: Option<i32>) {
             h.ab.remove(name);
         }
     });
-}
-
-pub(crate) fn ab_value(name: &core::ffi::CStr, normal: i32) -> i32 {
-    let name = name.to_string_lossy();
-    with(|h| h.ab.get(name.as_ref()).copied().unwrap_or(normal))
-}
-
-pub(crate) fn site_callee() -> u64 {
-    with(|h| h.callee)
-}
-
-pub(crate) fn set_site_callee(v: u64) {
-    with(|h| h.callee = v);
-}
-
-pub(crate) fn log(level: Level, text: &str) {
-    with(|h| h.log.push((level, text.to_owned())));
 }
 
 /// The lines logged so far, oldest first.
@@ -567,35 +389,6 @@ pub fn set_tick(ns: i64) {
     with(|h| h.tick = ns);
 }
 
-pub(crate) fn now_ns() -> i64 {
-    with(|h| {
-        h.now += h.tick;
-        h.now
-    })
-}
-
-pub(crate) fn cpu_ns() -> i64 {
-    with(|h| {
-        h.cpu += h.tick;
-        h.cpu
-    })
-}
-
-/// User and CPU time as one read: one tick for both.
-pub(crate) fn usage_ns() -> (i64, i64) {
-    with(|h| {
-        h.cpu += h.tick;
-        (h.cpu - h.sys, h.cpu)
-    })
-}
-
-pub(crate) fn user_ns() -> i64 {
-    with(|h| {
-        h.cpu += h.tick;
-        h.cpu - h.sys
-    })
-}
-
 /// Moves the thread's CPU time on by `ns` of user time (the wall clock with it): a script's own work.
 pub fn spend_user(ns: i64) {
     with(|h| {
@@ -618,25 +411,12 @@ pub fn wait(ns: i64) {
     with(|h| h.now += ns);
 }
 
-/// Sets the present count.
-pub fn set_present_count(n: i64) {
-    with(|h| h.present = n);
-}
-
-pub(crate) fn present_count() -> i64 {
-    with(|h| h.present)
-}
-
 /// Sets the version line and the build id.
 pub fn set_build(version: &str, build_id: &str) {
     with(|h| {
         h.version = version.to_owned();
         h.build_id = build_id.to_owned();
     });
-}
-
-pub(crate) fn version() -> String {
-    with(|h| h.version.clone())
 }
 
 pub(crate) fn build_id() -> String {
@@ -647,14 +427,6 @@ pub(crate) fn build_id() -> String {
 /// else `code` again).
 pub fn set_game_language(code: &str, id: &str) {
     with(|h| h.game_language = Some((code.to_owned(), id.to_owned())));
-}
-
-pub(crate) fn game_language() -> Option<String> {
-    with(|h| h.game_language.as_ref().map(|(code, _)| code.clone()))
-}
-
-pub(crate) fn game_language_id() -> Option<String> {
-    with(|h| h.game_language.as_ref().map(|(_, id)| id.clone()))
 }
 
 /// Gives a folder of the game's.
@@ -756,11 +528,6 @@ pub(crate) fn renderer_option(id: i32) -> Option<i32> {
     with(|h| h.renderer_options.get(&id).copied())
 }
 
-/// A TLS slot of the test's one guest thread (32 slots, as the host's).
-pub(crate) fn tls_get(slot: u32) -> u64 {
-    with(|h| h.tls.get(slot as usize).copied().unwrap_or(0))
-}
-
 /// Sets a TLS slot of the test's one guest thread.
 pub fn tls_set(slot: u32, value: u64) {
     with(|h| {
@@ -768,16 +535,6 @@ pub fn tls_set(slot: u32, value: u64) {
             *s = value;
         }
     });
-}
-
-/// The buttons the game was last given, as a test sets them ([`set_buttons_given`]).
-pub(crate) fn buttons_given() -> u64 {
-    with(|h| h.buttons_given)
-}
-
-/// Sets the buttons the game was last given (`hos_hid_given`, HidNpadButton bits).
-pub fn set_buttons_given(bits: u64) {
-    with(|h| h.buttons_given = bits);
 }
 
 pub(crate) fn tap(presses: &str) {
@@ -796,6 +553,12 @@ pub fn taps() -> Vec<String> {
 struct PadHost {
     watching: bool,
     last: Option<HosPad>,
+    /// The controllers' inputs (`hos_pad_raw`'s bits) a test said are held, whatever the game's read is.
+    raw: Option<u32>,
+    /// The game's input is not the pads' (an exclusive source's): `hos_pad_raw_player` says none.
+    excluded: bool,
+    /// A replay's word given to the game (the HID's order): `hos_pad_raw_player` gives it.
+    given: Option<u32>,
     torn: bool,
     set: Option<(Option<HosPad>, u32)>,
     presses: [i64; 16],
@@ -815,29 +578,45 @@ pub fn set_pad(pad: Option<HosPad>) {
     with(|h| h.pad.last = pad);
 }
 
+/// Sets the controllers' inputs held now (`hos_pad_raw`: a bit a `HOS_PAD_*`), the buttons themselves before the
+/// player's bindings; `None`: none said.
+pub fn set_pad_raw(raw: Option<u32>) {
+    with(|h| h.pad.raw = raw);
+}
+
+/// The controllers' inputs held: those a test said ([`set_pad_raw`]), else the inputs of the buttons the game last
+/// read ([`set_pad`]) by the bindings (a test's `setPad({ buttons: { l: true } })` holds the controller's L).
+pub(crate) fn pad_raw() -> u32 {
+    let (raw, last) = with(|h| (h.pad.raw, h.pad.last));
+    raw.unwrap_or_else(|| {
+        let held = last.filter(|p| p.connected != 0).map_or(0, |p| p.buttons);
+        (0..16).filter(|c| held >> c & 1 != 0).fold(0, |all, c| {
+            let at = crate::bindings::pad_input(c);
+            u32::try_from(at).ok().filter(|&a| a < 32).map_or(all, |a| all | 1 << a)
+        })
+    })
+}
+
+/// Sets whether the game's input comes from elsewhere than the pads (an exclusive source, a replay): the chords' read
+/// of them (`hos_pad_raw_player`) is then none, the menu's ([`pad_raw`]) as it was.
+pub fn set_pad_excluded(on: bool) {
+    with(|h| h.pad.excluded = on);
+}
+
+/// Sets the word a replay gives the game (the HID's order; `None`: no replay): what the chords read then.
+pub fn set_pad_given(word: Option<u32>) {
+    with(|h| h.pad.given = word);
+}
+
 /// Sets the motion the game is handed (`hos_pad_motion`); `None`: a controller lying still.
 pub fn set_pad_motion(motion: Option<crate::input::Motion>) {
     with(|h| h.pad.motion = motion);
-}
-
-pub(crate) fn pad_motion(accel: &mut [f32; 3], gyro: &mut [f32; 3]) -> i32 {
-    with(|h| match h.pad.motion {
-        Some(m) => {
-            (*accel, *gyro) = (m.accel, m.gyro);
-            1
-        }
-        None => 0,
-    })
 }
 
 /// Sets the kind of controller the player plays with (`hos_pad_device`'s number, `HOS_PROMPT_*`; 0, the Switch's,
 /// until set).
 pub fn set_pad_device(device: i32) {
     with(|h| h.pad.device = device);
-}
-
-pub(crate) fn pad_device() -> i32 {
-    with(|h| h.pad.device)
 }
 
 /// Makes every read of the last record torn (`hos_pad_last`'s -1), or not.
@@ -851,50 +630,11 @@ pub fn pad_watching() -> bool {
     with(|h| h.pad.watching)
 }
 
-pub(crate) fn pad_watch(on: bool) {
-    with(|h| {
-        h.pad.watching = on;
-        if !on {
-            h.pad.last = None;
-        }
-    });
-}
-
-pub(crate) fn pad_last(out: &mut HosPad) -> i32 {
-    with(|h| match (h.pad.torn, h.pad.last) {
-        (true, _) => -1,
-        (false, Some(p)) => {
-            *out = p;
-            1
-        }
-        (false, None) => 0,
-    })
-}
-
-pub(crate) fn pad_set(pad: Option<HosPad>, consume: u32) {
-    with(|h| h.pad.set = Some((pad, consume)));
-}
-
 /// What the code under test last set for the game to read (`hos_pad_set`): the replacement, if any, and the buttons
 /// kept from the game, both by the HID's bits.
 #[must_use]
 pub fn published_pad() -> Option<(Option<HosPad>, u32)> {
     with(|h| h.pad.set)
-}
-
-pub(crate) fn pad_press(bit: u32, until_ns: i64, exact: bool) {
-    with(|h| {
-        let at = &mut h.pad.presses[bit as usize];
-        *at = if exact { until_ns.max(0) } else { (*at).max(until_ns) };
-    });
-}
-
-pub(crate) fn set_menu_button(slot: i32) {
-    with(|h| h.pad.menu_button = slot);
-}
-
-pub(crate) fn menu_presses(slot: i32) -> u32 {
-    with(|h| usize::try_from(slot - 1).ok().and_then(|i| h.pad.menu_presses.get(i).copied()).unwrap_or(0))
 }
 
 /// A press of A as the host takes one on a mod's pause menu button: counted for the button the cursor is on, true when
@@ -904,10 +644,6 @@ pub fn press_menu_button() -> bool {
         let slot = usize::try_from(h.pad.menu_button - 1).ok();
         slot.and_then(|i| h.pad.menu_presses.get_mut(i)).map(|n| *n += 1).is_some()
     })
-}
-
-pub(crate) fn set_item_use(selected: bool) {
-    with(|h| h.pad.item_use = if selected { 1 } else { 2 });
 }
 
 /// Apply the native item-trigger reservation, including waiting for both buttons to be released.
@@ -930,10 +666,6 @@ pub fn pad_presses() -> [i64; 16] {
     with(|h| h.pad.presses)
 }
 
-pub(crate) fn pointer_hold(on: bool) {
-    with(|h| h.pad.pointer_held = on);
-}
-
 /// Whether a mod's pointer capture holds the mouse (`hos_pointer_hold`).
 #[must_use]
 pub fn pointer_held() -> bool {
@@ -945,57 +677,35 @@ pub fn set_pointer(motion: Option<(f64, f64)>) {
     with(|h| h.pad.pointer = motion);
 }
 
-pub(crate) fn pointer_take(dx: &mut f64, dy: &mut f64) -> bool {
-    with(|h| match &mut h.pad.pointer {
-        Some(m) => {
-            (*dx, *dy) = *m;
-            *m = (0.0, 0.0);
-            true
-        }
-        None => {
-            (*dx, *dy) = (0.0, 0.0);
-            false
-        }
-    })
-}
-
-pub(crate) fn rumble(strength: f64, ms: i32) {
-    with(|h| h.pad.rumbles.push((strength, ms)));
-}
-
 /// The mods' rumbles handed to the host (`hos_rumble_mod`), oldest first: strength and ms (0 ends one).
 #[must_use]
 pub fn rumbles() -> Vec<(f64, i32)> {
     with(|h| h.pad.rumbles.clone())
 }
 
-/// Sets a key down or up.
+/// The virtual key of a key's name (`input::key_vk`).
+///
+/// # Panics
+///
+/// When the name is no key's: a test's mistake.
+fn vk(name: &str) -> c_int {
+    crate::input::key_vk(name).and_then(|v| c_int::try_from(v).ok()).unwrap_or_else(|| panic!("{name:?} is no key"))
+}
+
+/// Sets a key down or up, by its name ([`crate::input::key_vk`]).
 pub fn set_key(name: &str, down: bool) {
+    let vk = vk(name);
     with(|h| {
-        h.keys.insert(name.to_owned(), down);
+        h.keys.insert(vk, down);
     });
 }
 
 /// A key pressed and let go before the game's next read of it (the control bridge's key presses, a quick tap).
 pub fn tap_key(name: &str) {
+    let vk = vk(name);
     with(|h| {
-        h.key_taps.insert(name.to_owned());
+        h.key_taps.insert(vk);
     });
-}
-
-/// As the host's `hos_key_down`: every key reads up while the player's input is taken.
-pub(crate) fn key_down(name: &str) -> Option<bool> {
-    with(|h| h.keys.get(name).map(|d| *d && !(h.input_taken || h.ui_focus)))
-}
-
-/// As the host's `hos_key_held`: the key's own state, taken input or not.
-pub(crate) fn key_held(name: &str) -> Option<bool> {
-    with(|h| h.keys.get(name).copied())
-}
-
-/// As the host's `hos_key_take_presses`: every key's press since the last take, all taken (taken input or not).
-pub(crate) fn key_take_presses() -> Vec<String> {
-    with(|h| h.key_taps.drain().collect())
 }
 
 /// Sets whether the player's input is taken from the game.
@@ -1006,10 +716,6 @@ pub fn set_input_taken(taken: bool) {
 /// Sets whether a UI window has the focus (and the player's input with it), as the renderer's UI tells the host.
 pub fn set_ui_focus(focus: bool) {
     with(|h| h.ui_focus = focus);
-}
-
-pub(crate) fn input_taken() -> bool {
-    with(|h| h.input_taken || h.ui_focus)
 }
 
 /// A file of the game's RomFS.

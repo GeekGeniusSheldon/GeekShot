@@ -12,7 +12,8 @@
 //!   shared by every mod's rules on it, so several mods' factors compose); once every rule has run, each table that
 //!   was touched sets its field to the game's own value times the product. A field never scaled is left alone at a
 //!   product of 1; one scaled before gets the game's value back. When no rule keeps a field any more, its table gives
-//!   every field it still holds the game's value back ([`KeepTable::restore`]);
+//!   every field it still holds the game's value back: when the last [`Program`] holding it goes, once no hit runs it,
+//!   and no program took it meanwhile;
 //! - a **capture** puts places and a bounded string into the rule's [`capture::Buffer`], which the script reads at
 //!   its next frame;
 //! - an **answer** (a serial site whose form reads its answer) becomes the site's answer, over the rest of the chain's.
@@ -21,6 +22,7 @@
 //! Each rule's [`Tier`] is what it reaches: a field, a pointer argument changed or a site of the mod's own is
 //! `hooks.unsafe`; a change or an answer at the game's site `hooks.change`; a capture of arguments `hooks.observe`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use guest::GuestCtx;
@@ -102,9 +104,62 @@ enum Act {
     Answer(Val),
 }
 
+/// Where a rule runs: one of the engine's sites (the core's and the built-in mods'), or a slot of the mods' own sites'
+/// pool ([`crate::modsite`]), which runs its rules in the slot's call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum At {
+    /// One of the engine's sites.
+    Site(SiteId),
+    /// A slot of the mods' own sites.
+    Slot(u32),
+}
+
+impl From<SiteId> for At {
+    fn from(s: SiteId) -> Self {
+        At::Site(s)
+    }
+}
+
+impl At {
+    /// Its key among the keep tables: an engine site's index, a slot's past every engine site's.
+    fn key(self) -> usize {
+        match self {
+            At::Site(s) => s.0,
+            At::Slot(k) => crate::SITE_COUNT + k as usize,
+        }
+    }
+}
+
+/// A site of the mod's own, as the build placed it (a row of the game folder's `mod_sites.txt`): what a rule there is
+/// checked against.
+#[derive(Debug, Clone)]
+pub struct OwnSite {
+    /// Its name in the mod's `sites.toml`.
+    pub name: String,
+    /// Its slot.
+    pub slot: u32,
+    /// Its arguments, as its row names them.
+    pub args: Vec<Arg>,
+    /// Reached on the game's main thread only (`thread = "serial"`): an answer is read there, never on a worker.
+    pub serial: bool,
+    /// Its form reads the answer (`can_return`, a branch, an allow).
+    pub answers: bool,
+}
+
+/// What a rule is checked against: where it runs, its name, its arguments, and whether it takes an answer.
+struct Target {
+    at: At,
+    name: String,
+    args: Vec<Arg>,
+    answers: bool,
+    /// A site of the mod's own (`hooks.unsafe`).
+    own: bool,
+}
+
 /// A rule checked against its site and its mod's snapshot: what a hit runs.
 pub struct Compiled {
-    site: SiteId,
+    at: At,
+    site_name: String,
     snap: Option<SnapshotId>,
     when: Vec<Cond>,
     act: Act,
@@ -113,7 +168,7 @@ pub struct Compiled {
 
 impl core::fmt::Debug for Compiled {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Compiled").field("site", &self.site.name()).field("tier", &self.tier).finish_non_exhaustive()
+        f.debug_struct("Compiled").field("site", &self.site_name).field("tier", &self.tier).finish_non_exhaustive()
     }
 }
 
@@ -131,10 +186,25 @@ pub struct CaptureInfo {
 }
 
 impl Compiled {
-    /// Its site.
+    /// Where it runs.
     #[must_use]
-    pub fn site(&self) -> SiteId {
-        self.site
+    pub fn at(&self) -> At {
+        self.at
+    }
+
+    /// Its engine site, `None` for a site of the mod's own.
+    #[must_use]
+    pub fn site(&self) -> Option<SiteId> {
+        match self.at {
+            At::Site(s) => Some(s),
+            At::Slot(_) => None,
+        }
+    }
+
+    /// Its site's name (a site of the mod's own: as its `sites.toml` names it).
+    #[must_use]
+    pub fn site_name(&self) -> &str {
+        &self.site_name
     }
 
     /// The hooks tier it needs.
@@ -231,9 +301,9 @@ fn val(layout: &Layout, o: &Operand, for_ty: ArgType) -> Result<Val, String> {
 type KeepKey = (usize, u8, [u64; 2], bool, u64);
 static KEEP_TABLES: Mutex<Vec<(KeepKey, Arc<KeepTable>)>> = Mutex::new(Vec::new());
 
-fn keep_table(site: SiteId, l: Loc) -> Option<Arc<KeepTable>> {
+fn keep_table(at: At, l: Loc) -> Option<Arc<KeepTable>> {
     let Loc::Field { root, offsets, deref, clear, .. } = l else { return None };
-    let key = (site.0, root, offsets, deref, clear);
+    let key = (at.key(), root, offsets, deref, clear);
     let mut all = KEEP_TABLES.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, t)) = all.iter().find(|(k, _)| *k == key) {
         return Some(Arc::clone(t));
@@ -243,16 +313,53 @@ fn keep_table(site: SiteId, l: Loc) -> Option<Arc<KeepTable>> {
     Some(t)
 }
 
-/// Every keep table the engine has, for the hooks service to give back the ones no program uses any more.
+/// A kept field's bits: an aligned read, else its bytes (a field `keep` names may be at any address).
+fn read_kept(addr: u64) -> Option<u32> {
+    guest::GuestPtr::<u32>::new(addr).read().ok().or_else(|| {
+        let mut b = [0u8; 4];
+        guest::read_bytes(addr, &mut b).ok().map(|()| u32::from_le_bytes(b))
+    })
+}
+
+/// Every keep table the engine has (each gives its fields back itself, when the last program holding it goes).
 #[must_use]
 pub fn keep_tables() -> Vec<Arc<KeepTable>> {
     KEEP_TABLES.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(_, t)| Arc::clone(t)).collect()
 }
 
 /// A rule of mod `owner` checked against its site and the mod's snapshot (`layout`, published in `snap`): what a hit
-/// runs, or what is wrong, in words for the mod's author.
+/// runs, or what is wrong, in words for the mod's author. Its site is one of the engine's; [`compile_own`] takes a
+/// site of the mod's own too.
 pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<SnapshotId>) -> Result<Compiled, String> {
-    let site = SiteId::by_name(&rule.site).ok_or_else(|| format!("this Longshot has no hook site {}", rule.site))?;
+    compile_own(owner, rule, &[], layout, snap)
+}
+
+/// A rule of mod `owner` checked as [`compile`] does, its site looked up first among `own` (the mod's own sites as
+/// the build placed them, by their `sites.toml` names), then among the engine's. A rule at a site of the mod's own
+/// needs `hooks.unsafe`, and answers only where the site is serial and its form reads an answer.
+pub fn compile_own(
+    owner: &str,
+    rule: &RuleDef,
+    own: &[OwnSite],
+    layout: &Layout,
+    snap: Option<SnapshotId>,
+) -> Result<Compiled, String> {
+    let target = match own.iter().find(|o| o.name == rule.site) {
+        Some(o) => Target {
+            at: At::Slot(o.slot),
+            name: o.name.clone(),
+            args: o.args.clone(),
+            answers: o.serial && o.answers,
+            own: true,
+        },
+        None => engine_target(owner, &rule.site)?,
+    };
+    compile_at(rule, &target, layout, snap)
+}
+
+/// One of the engine's sites as the target of a rule of mod `owner`'s.
+fn engine_target(owner: &str, name: &str) -> Result<Target, String> {
+    let site = SiteId::by_name(name).ok_or_else(|| format!("this Longshot has no hook site {name}"))?;
     if site.is_outcome() {
         return Err(format!(
             "the site {} changes the game's outcome on a worker thread: only its engine callback runs there",
@@ -266,7 +373,18 @@ pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<Snapsh
     if own && site_owner != owner {
         return Err(format!("the site {} is {site_owner}'s: a mod uses the game's sites and its own", site.name()));
     }
-    let mut tier = if own { Tier::Unsafe } else { Tier::Observe };
+    Ok(Target {
+        at: At::Site(site),
+        name: site.name().to_owned(),
+        args,
+        answers: form.serial && form.reads_answer(),
+        own,
+    })
+}
+
+fn compile_at(rule: &RuleDef, t: &Target, layout: &Layout, snap: Option<SnapshotId>) -> Result<Compiled, String> {
+    let args = &t.args[..];
+    let mut tier = if t.own { Tier::Unsafe } else { Tier::Observe };
     let mut reach = |l: Loc, changes: bool| {
         let t = match l {
             Loc::Field { .. } => Tier::Unsafe,
@@ -278,13 +396,13 @@ pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<Snapsh
     };
     let mut when = Vec::new();
     for c in &rule.when {
-        let l = loc(&args, &c.place)?;
+        let l = loc(args, &c.place)?;
         reach(l, false);
         when.push(Cond { loc: l, cmp: c.cmp, with: val(layout, &c.with, l.ty())? });
     }
     let act = match &rule.action {
         Action::Change { op, place, by } => {
-            let l = loc(&args, place)?;
+            let l = loc(args, place)?;
             let fl = float(l.ty());
             if (*op == Op::Scale && !fl) || (matches!(op, Op::Or | Op::And) && fl) {
                 return Err(format!(
@@ -303,26 +421,26 @@ pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<Snapsh
         Action::Keep { fields, by } => {
             let mut out = Vec::new();
             for f in fields {
-                let l = loc(&args, f)?;
+                let l = loc(args, f)?;
                 if l.ty() != ArgType::F32 {
                     return Err(format!("keep: {}: keep scales f32 fields", l.ty().name()));
                 }
                 reach(l, true);
-                out.push((l, keep_table(site, l).ok_or("keep: its places are fields")?));
+                out.push((l, keep_table(t.at, l).ok_or("keep: its places are fields")?));
             }
             Act::Keep { fields: out, by: val(layout, by, ArgType::F32)? }
         }
         Action::Capture { kind, values, text, .. } => {
             let mut v = Vec::new();
             for p in values {
-                let l = loc(&args, p)?;
+                let l = loc(args, p)?;
                 reach(l, false);
                 v.push(l);
             }
             let text = match text {
                 None => None,
                 Some(t) => {
-                    let l = loc(&args, &t.at)?;
+                    let l = loc(args, &t.at)?;
                     if !matches!(l.ty(), ArgType::Ptr | ArgType::U64) {
                         return Err("capture.text.at: a pointer (ptr) to its first character".into());
                     }
@@ -339,11 +457,11 @@ pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<Snapsh
             Act::Capture { buffer: Arc::new(Buffer::new(kind)), values: v, text }
         }
         Action::Answer(o) => {
-            if !form.serial || !form.reads_answer() {
+            if !t.answers {
                 return Err(format!(
                     "the site {} does not take an answer: answer is for a serial site whose form reads one (an entry \
                      that can return, a branch, an allow, a jump)",
-                    site.name()
+                    t.name
                 ));
             }
             tier = tier.max(Tier::Change);
@@ -358,29 +476,52 @@ pub fn compile(owner: &str, rule: &RuleDef, layout: &Layout, snap: Option<Snapsh
     if needs_snap && snap.is_none() {
         return Err("it reads the snapshot, and the mod has none published (\"snapshot\" in mod.toml)".into());
     }
-    Ok(Compiled { site, snap, when, act, tier })
+    Ok(Compiled { at: t.at, site_name: t.name.clone(), snap, when, act, tier })
 }
 
 /// One site's rules, every running mod's in load order: one link of the site's chain.
 pub struct Program {
-    site: SiteId,
+    at: At,
     rules: Vec<Arc<Compiled>>,
     /// The distinct keep tables, and for each rule the places of its keeps in this list.
     keeps: Vec<(Loc, Arc<KeepTable>)>,
     keep_at: Vec<Vec<usize>>,
+    /// What its rules read that must outlive every hit still running them (a mod's snapshot cell's claim): let go
+    /// with the program, which goes only once no hook runs it.
+    holds: Vec<Arc<dyn Send + Sync>>,
+}
+
+impl Drop for Program {
+    /// Each keep table no program holds any more gives the game its fields back. A program goes only once no hit can
+    /// run it (its chain's or slot's readers seen at zero), so no hit of it scales a field after it was given back; a
+    /// program published meanwhile that took the table keeps its fields as they are.
+    fn drop(&mut self) {
+        for (_, t) in &self.keeps {
+            if t.programs.fetch_sub(1, Ordering::AcqRel) == 1 {
+                t.restore_unused();
+            }
+        }
+    }
 }
 
 impl Program {
-    /// The program of these rules, all of `site`'s, in the order they run. `Err` when they keep more than
+    /// The program of these rules, all of `at`'s, in the order they run. `Err` when they keep more than
     /// [`KEEPS`] fields or are more than [`RULES_A_SITE`].
-    pub fn new(site: SiteId, rules: Vec<Arc<Compiled>>) -> Result<Program, String> {
+    pub fn new(at: impl Into<At>, rules: Vec<Arc<Compiled>>) -> Result<Program, String> {
+        let at = at.into();
+        // (a slot two mods share has each mod's name for it: the slot's number says which)
+        let first = rules.first().map_or("", |r| r.site_name.as_str());
+        let name = match at {
+            At::Site(_) => first.to_owned(),
+            At::Slot(k) => format!("{first} (slot {k})"),
+        };
         if rules.len() > RULES_A_SITE {
-            return Err(format!("{} rules at the site {}, at most {RULES_A_SITE}", rules.len(), site.name()));
+            return Err(format!("{} rules at the site {name}, at most {RULES_A_SITE}", rules.len()));
         }
         let mut keeps: Vec<(Loc, Arc<KeepTable>)> = Vec::new();
         let mut keep_at = Vec::new();
         for r in &rules {
-            debug_assert_eq!(r.site, site);
+            debug_assert_eq!(r.at, at);
             let mut at = Vec::new();
             if let Act::Keep { fields, .. } = &r.act {
                 for (l, t) in fields {
@@ -397,18 +538,26 @@ impl Program {
             keep_at.push(at);
         }
         if keeps.len() > KEEPS {
-            return Err(format!("{} fields kept at the site {}, at most {KEEPS}", keeps.len(), site.name()));
+            return Err(format!("{} fields kept at the site {name}, at most {KEEPS}", keeps.len()));
         }
-        Ok(Program { site, rules, keeps, keep_at })
+        for (_, t) in &keeps {
+            t.programs.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(Program { at, rules, keeps, keep_at, holds: Vec::new() })
     }
 
-    /// Its site.
+    /// Where it runs.
     #[must_use]
-    pub fn site(&self) -> SiteId {
-        self.site
+    pub fn at(&self) -> At {
+        self.at
     }
 
-    /// The keep tables it uses.
+    /// Keeps `hold` until the program goes (once no hit runs it any more).
+    pub fn hold(&mut self, hold: Arc<dyn Send + Sync>) {
+        self.holds.push(hold);
+    }
+
+    /// Its keep tables.
     pub fn keep_tables(&self) -> impl Iterator<Item = &Arc<KeepTable>> {
         self.rules.iter().flat_map(|r| r.keeps())
     }
@@ -793,6 +942,8 @@ struct Kepts {
 #[derive(Debug)]
 pub struct KeepTable {
     inner: Mutex<Kepts>,
+    /// The programs holding it: the last one to go gives the fields back.
+    programs: AtomicUsize,
 }
 
 impl Default for KeepTable {
@@ -805,20 +956,20 @@ impl KeepTable {
     /// Nothing remembered.
     #[must_use]
     pub fn new() -> Self {
-        KeepTable { inner: Mutex::new(Kepts { kept: [Kept::default(); KEPT], tick: 0 }) }
+        KeepTable { inner: Mutex::new(Kepts { kept: [Kept::default(); KEPT], tick: 0 }), programs: AtomicUsize::new(0) }
     }
 
     /// The field at `addr` made the game's own value times `factor`. At a factor of 1 a field never scaled is left
     /// alone, and one scaled before gets the game's value back.
     pub fn apply(&self, addr: u64, factor: f32) {
-        let Some(now) = guest::GuestPtr::<u32>::new(addr).read().ok().or_else(|| {
-            let mut b = [0u8; 4];
-            guest::read_bytes(addr, &mut b).ok().map(|()| u32::from_le_bytes(b))
-        }) else {
+        // (the field read, its bookkeeping and its write under one lock: two threads at the same field, each with its
+        // factor, would else leave one's value in the field and the other's in `written`, and the next hit would scale
+        // the scaled value as the game's)
+        let mut k = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(now) = read_kept(addr) else {
             return;
         };
         let v = {
-            let mut k = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             k.tick = k.tick.wrapping_add(1);
             let tick = k.tick;
             let mut oldest = 0usize;
@@ -853,28 +1004,36 @@ impl KeepTable {
             // (a write the window refuses leaves the game's: the next hit tries again)
             let _ = write_field(addr, ArgType::F32, u64::from(v));
         }
+        drop(k);
     }
 
     /// Every field still holding the value written last given the game's own value back; nothing remembered after.
     pub fn restore(&self) {
-        let kept = {
-            let mut k = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let kept = k.kept;
-            *k = Kepts { kept: [Kept::default(); KEPT], tick: 0 };
-            kept
-        };
-        for f in kept {
-            if f.addr != 0 && f.written != f.game && guest::GuestPtr::<u32>::new(f.addr).read().ok() == Some(f.written)
-            {
+        let mut k = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::give_back(&mut k);
+        drop(k);
+    }
+
+    /// [`restore`](Self::restore) when no program holds the table, checked under its lock: a program that took it
+    /// after the last one let go (its count raised before any of its hits, which take the lock) keeps the fields as
+    /// they are and goes on from what is remembered.
+    fn restore_unused(&self) {
+        let mut k = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.programs.load(Ordering::Acquire) == 0 {
+            Self::give_back(&mut k);
+        }
+        drop(k);
+    }
+
+    /// (under the lock, as `apply`: a hit reads the field only once it is the game's again, never the scaled value as
+    /// the game's)
+    fn give_back(k: &mut Kepts) {
+        for f in k.kept {
+            if f.addr != 0 && f.written != f.game && read_kept(f.addr) == Some(f.written) {
                 let _ = write_field(f.addr, ArgType::F32, u64::from(f.game));
             }
         }
-    }
-
-    /// Whether it remembers any field.
-    #[must_use]
-    pub fn holds_any(&self) -> bool {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner).kept.iter().any(|f| f.addr != 0)
+        *k = Kepts { kept: [Kept::default(); KEPT], tick: 0 };
     }
 }
 

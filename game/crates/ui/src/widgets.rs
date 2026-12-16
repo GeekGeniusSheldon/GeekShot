@@ -5,12 +5,13 @@
 
 use std::collections::HashMap;
 
-use crate::ops::{Kind, NodeProps};
+use crate::ops::NodeProps;
 
 /// A node's key: its mod's serial and its id.
 pub type Key = (u32, u32);
 
-/// A window's place as the player left it: its frame's top-left and size, virtual px.
+/// A window's place as the player left it: its frame's top-left (virtual px of the screen) and size (its own virtual
+/// px, as its `width` and `height` props).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Place {
     /// Its frame's top-left.
@@ -25,13 +26,35 @@ pub struct Place {
     pub against: [Option<f32>; 4],
 }
 
+impl Place {
+    /// Whether its size still holds with the window's props now (x, y, width, height): the width and height it was
+    /// resized against, whatever its x and y (a mod that writes `onMove`'s place back keeps the player's size).
+    #[must_use]
+    pub fn size_holds(&self, props: [Option<f32>; 4]) -> bool {
+        self.w > 0.0 && props[2..] == self.against[2..]
+    }
+}
+
+/// A window taken by its grip: what its resize follows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grip {
+    /// Where the pointer took it: its offset from the frame's bottom-right, pixels.
+    pub grab: [f32; 2],
+    /// Its x, y, width and height props when it was taken: when its mod gives others, the resize ends.
+    pub props: [Option<f32>; 4],
+    /// Its place when it was taken: back to it when the resize ends with no onResize.
+    pub before: Option<Place>,
+    /// Its laid-out size when it was taken: a resize let go drawn at it resized nothing.
+    pub drawn: [f32; 2],
+}
+
 /// What the player drags.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Drag {
     /// A window by its title bar, from where the pointer took it (its offset into the frame).
     Move(Key, [f32; 2]),
     /// A window by its grip.
-    Resize(Key, [f32; 2]),
+    Resize(Key, Grip),
     /// A Slider's thumb.
     Slider(Key),
     /// A Compare's divider.
@@ -310,12 +333,6 @@ pub fn list_range(p: &NodeProps, offset: f32, view: f32, spare: u32) -> (u32, u3
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let last = ((offset.max(0.0) + view.max(0.0)) / p.item_size).ceil() as u32;
     (first.saturating_sub(spare), last.saturating_add(spare))
-}
-
-/// Whether a kind's state block applies by the focus being on it or inside it.
-#[must_use]
-pub fn takes_states(kind: Kind) -> bool {
-    kind.focusable() || kind == Kind::List
 }
 
 /// A key's name by its Windows virtual-key code, as a Keybind's value: `key_names::name`, the one table.

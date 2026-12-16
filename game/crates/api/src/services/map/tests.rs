@@ -422,6 +422,37 @@ fn navis_lines_are_by_name() {
     assert!(!NaviApi::say(&s, &mut cx, "hey", &NaviSayOptions::default()).unwrap());
 }
 
+/// `screen` keeps an override to one screen: one for both and one for a screen stand together (the screen's last, so it
+/// wins there), a screen's let go leaves the one for both, one for both replaces them all (#4048).
+#[test]
+fn an_override_for_one_screen_stands_over_one_for_both() {
+    let main = MainThread::for_tests();
+    let (s, stand) = services(&main);
+    let a = ModId::new("app/a");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &a, &mut host);
+    let o =
+        |show: Option<MapShow>, on: Option<MapKind>| MapOverrideOptions { show, done: None, totals: None, screen: on };
+    let set = |cx: &mut CallCx<'_>, opts: MapOverrideOptions| MapApi::r#override(&s, cx, &j(json!("chest")), &opts);
+    let seen = || stand.seen().overrides.0.iter().map(|o| (o.show, o.on)).collect::<Vec<_>>();
+    set(&mut cx, o(Some(MapShow::Never), None)).unwrap();
+    set(&mut cx, o(Some(MapShow::Always), Some(MapKind::Minimap))).unwrap();
+    assert_eq!(seen(), [(gm::Show::Never, None), (gm::Show::Always, Some(gm::MapKind::Minimap))]);
+    set(&mut cx, o(Some(MapShow::Game), Some(MapKind::Minimap))).unwrap();
+    assert_eq!(
+        seen(),
+        [(gm::Show::Never, None), (gm::Show::Game, Some(gm::MapKind::Minimap))],
+        "let go on the minimap: the game's there, the one for both kept"
+    );
+    set(&mut cx, o(Some(MapShow::Always), None)).unwrap();
+    assert_eq!(seen(), [(gm::Show::Always, None)], "one for both replaces every one");
+    set(&mut cx, o(None, None)).unwrap();
+    set(&mut cx, o(None, Some(MapKind::Pause))).unwrap();
+    assert_eq!(seen(), [], "let go everywhere: nothing kept");
+    let e = MapApi::r#override(&s, &mut cx, &j(json!("counters")), &o(None, Some(MapKind::Pause))).unwrap_err();
+    assert_eq!(e.class, ErrorClass::Argument, "the counters are both screens'");
+}
+
 #[test]
 fn an_override_the_game_cannot_draw_is_refused() {
     let main = MainThread::for_tests();
@@ -429,7 +460,8 @@ fn an_override_the_game_cannot_draw_is_refused() {
     let a = ModId::new("app/a");
     let mut host = Host::new();
     let mut cx = CallCx::on_main(&main, &a, &mut host);
-    let opts = |show: MapShow, done: Option<bool>| MapOverrideOptions { show: Some(show), done, totals: None };
+    let opts =
+        |show: MapShow, done: Option<bool>| MapOverrideOptions { show: Some(show), done, totals: None, screen: None };
     for (kind, done, ok) in [
         ("chest", Some(true), true),
         ("skull", None, true),
@@ -437,7 +469,8 @@ fn an_override_the_game_cannot_draw_is_refused() {
         ("boss", Some(false), false),
         ("tablet", None, true),
         ("tablet", Some(true), false),
-        ("facility", None, false),
+        ("facility", None, true),
+        ("facility", Some(true), false),
         ("other", None, false),
     ] {
         let r = MapApi::r#override(&s, &mut cx, &j(json!(kind)), &opts(MapShow::Never, done));

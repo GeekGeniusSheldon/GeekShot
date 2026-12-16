@@ -136,8 +136,12 @@ uint32_t fallback_task_groups(const Program&) { return task_batch; }
 #define SKIP_HERE() return
 enum Path { kDraws, kReturnsEarly, kVertexMissing } path = kDraws;
 uint64_t samples_each = 0;
+struct { int64_t batched = 0, batches = 0; } mesh_tally;   // (MeshCountDraws)
+bool mesh_in_batch = false;
+VkCommandBuffer replay_handoff_cmd(VkCommandBuffer c) { return c; }
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     Program& p = prog;
+    Program& plain = p;
     (void)s;
 #include "cut/occ_batch.inc"
     OccGuard occ(cmd, d);
@@ -633,5 +637,5 @@ TEST_CASE("the wiring: every draw takes its query before it is recorded; each dr
         CHECK(next != calls.end());
         if (next != calls.end()) CHECK(no_way_out(at, *next));
     }
-    src_in_order(src_block(fn, "if (p.fallback_task && !d.indirect) {"), {"batch.occ_pool = VK_NULL_HANDLE", "draw(cmd, s, batch);"});
+    src_in_order(src_block(fn, "if (plain.fallback_task && !d.indirect) {"), {"batch.occ_pool = VK_NULL_HANDLE", "draw(cmd, s, batch);"});
 }

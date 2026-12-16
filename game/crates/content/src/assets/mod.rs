@@ -230,37 +230,6 @@ pub enum AssetsError {
     },
 }
 
-impl AssetsError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            AssetsError::SkinCount { .. } => "assets.skin_count",
-            AssetsError::CopiedModel(_) => "assets.copied_model",
-            AssetsError::SkinNameTooLong => "assets.skin_name_too_long",
-            AssetsError::CopiedModelRename { .. } => "assets.copied_model_rename",
-            AssetsError::ImageUnreadable { .. } => "assets.image_unreadable",
-            AssetsError::Image { .. } => "assets.image",
-            AssetsError::Texture { .. } => "assets.texture",
-            AssetsError::Model(_) => "assets.model",
-            AssetsError::ModelName { .. } => "assets.model_name",
-            AssetsError::NoBones => "assets.no_bones",
-            AssetsError::MissingTexture { .. } => "assets.missing_texture",
-            AssetsError::SkeletonLacks { .. } => "assets.skeleton_lacks",
-            AssetsError::NotBfres => "assets.not_bfres",
-            AssetsError::AnimVersion { .. } => "assets.anim_version",
-            AssetsError::AnimSize => "assets.anim_size",
-            AssetsError::AnimHasModel => "assets.anim_has_model",
-            AssetsError::NoAnims => "assets.no_anims",
-            AssetsError::AnimNotOne { .. } => "assets.anim_not_one",
-            AssetsError::AnimBonesPastEnd { .. } => "assets.anim_bones_past_end",
-            AssetsError::AnimBoneNoName { .. } => "assets.anim_bone_no_name",
-            AssetsError::AnimCurvesPastEnd { .. } => "assets.anim_curves_past_end",
-            AssetsError::AnimCurvePastEnd { .. } => "assets.anim_curve_past_end",
-        }
-    }
-}
-
 use bfres::cut;
 
 /// "s" for more than one, for [`AssetsError::SkeletonLacks`]'s message.

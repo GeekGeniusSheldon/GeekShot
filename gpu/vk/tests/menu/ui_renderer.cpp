@@ -41,8 +41,10 @@ TEST_CASE("the draw's wiring") {
     src_lacks(ui, {"vkCmd", "VkPipeline"});
     std::string end = draw.substr(0, draw.rfind('}'));
     end.erase(end.find_last_not_of(" \n") + 1);
-    CHECK(end.size() >= 50);
-    CHECK(end.substr(end.size() - 50) == "if (ui_modal() && ui_hosted()) draw_hosted(dl, f);");   // (the game's page last)
+    // (the game's page drawn last, then the runs it did not draw let go)
+    const std::string tail = "if (ui_modal() && ui_hosted()) draw_hosted(dl, f);\n    runs.end();";
+    CHECK(end.size() >= tail.size());
+    CHECK(end.substr(end.size() - tail.size()) == tail);
     const std::string menu = renderer_text();
     const std::string record = src_block(menu, "void record_overlays(");
     CHECK(src_has(record, "!start && !ui_has && !test) {"));
@@ -55,7 +57,6 @@ TEST_CASE("the draw's wiring") {
     CHECK(in_order(members, {"engine_text", "text_compose", "text_area", "clipboard_put"}));
     CHECK(in_order(members, {"builder_bug_report", "cursor"}));
     CHECK(in_order(members, {"game_texture_replacements_generation", "popouts_able", "popouts", "popout_show"}));
-    CHECK(api_version(api) >= 99);
     const auto table = host_table(backend);
     for (auto [m, f] : {std::pair{"ui_present", "game_ui_present"}, {"ui_theme", "game_ui_theme"}, {"ui_font", "game_ui_font"},
                         {"engine_text", "game_engine_text"}, {"text_compose", "host_text_compose"}, {"text_area", "host_text_area"},
@@ -85,16 +86,17 @@ TEST_CASE("the cursor shapes") {
         CHECK(src_has(cursor, "pub const " + (*i)[1].str() + ": u32 = " + (*i)[2].str() + ";"));
         shapes.emplace_back(std::stoi((*i)[2]), (*i)[1]);
     }
-    CHECK(shapes.size() == 9);
+    CHECK(shapes.size() == 10);
     std::sort(shapes.begin(), shapes.end());
     CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_ui.cpp"), "void ui_tick() {"),
-                  "if (out.cursor != cursor_told && host->version >= 88 && host->cursor) host->cursor(cursor_told = out.cursor);"));
+                  "if (out.cursor != cursor_told && host->cursor) host->cursor(cursor_told = out.cursor);"));
     const std::map<std::string, std::pair<int, const char*>> of = {   // (SDL's system cursor, Windows' IDC_*)
         {"DEFAULT", {0, "IDC_ARROW"}}, {"POINTER", {11, "IDC_HAND"}}, {"TEXT", {1, "IDC_IBEAM"}}, {"NOT_ALLOWED", {10, "IDC_NO"}},
         {"EW_RESIZE", {7, "IDC_SIZEWE"}}, {"NS_RESIZE", {8, "IDC_SIZENS"}}, {"NWSE_RESIZE", {5, "IDC_SIZENWSE"}},
         {"MOVE", {9, "IDC_SIZEALL"}}, {"CROSSHAIR", {3, "IDC_CROSS"}}};
     std::string sdl_want = "{", idc_want;
     for (auto& [v, name] : shapes) {
+        if (name == "NONE") continue;   // (no system cursor: hidden, below)
         REQUIRE(of.count(name));
         sdl_want += (sdl_want.size() > 1 ? ", " : "") + std::to_string(of.at(name).first);
         idc_want += std::string(of.at(name).second) + " ";
@@ -102,7 +104,7 @@ TEST_CASE("the cursor shapes") {
     const std::string shape = repo_block("host/hos_sdl.c", "void hos_sdl_cursor_shape(int shape) {");
     src_has_all(shape, {(sdl_want + "}").c_str(), "if (!made[shape]) made[shape] =", "SetCursor)(made[shape])"});
     src_has_all(repo_block("host/posix/display_sdl.c", "static void cursor_apply(void) {"),
-                {"hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :", "if (shape != cursor_shape_set)"});
+                {"__atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE) == 9;", "hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :", "if (shape != cursor_shape_set)"});
     const std::string win = read_repo_file("host/display.c");
     const std::string cof = src_block(win, "static HCURSOR cursor_of(LONG shape) {");
     std::string idc_got;
@@ -111,12 +113,13 @@ TEST_CASE("the cursor shapes") {
     for (std::sregex_iterator i(list.begin(), list.end(), idc), e; i != e; ++i) idc_got += i->str() + " ";
     CHECK(idc_got == idc_want);
     CHECK(src_has(cof, "if (!loaded[shape]) loaded[shape] = LoadCursor("));
+    CHECK(src_has(cof, "if (shape == 9) return NULL;"));   // (NONE: the pointer hidden)
     src_in_order(from_to(win, "case WM_SETCURSOR:", "case WM_MOVE:"), {"SetCursor(NULL);", "SetCursor(cursor_of(cursor_shape));"});
 }
 
 TEST_CASE("the pop-out windows") {
     const std::string ui = read_repo_file("gpu/vk/vk_ui.cpp");
-    src_has_all(src_block(ui, "void ui_tick() {"), {"!dev.offscreen && host->version >= 99 && host->popouts",
+    src_has_all(src_block(ui, "void ui_tick() {"), {"!dev.offscreen && host->popouts",
         "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;", "in.pointer_in = pop_ptr->key;",
         "in.focus_in = pop_focus ? pop_focus->key : 0;"});
     const std::string draw = src_block(ui, "static void draw_ui(paint::List* dl, const Vec4* shot) {");

@@ -1090,8 +1090,18 @@ void game_set_sandbox_note(const char *note);
 // `pcm` null or writable for `frames * channels` samples.
 void game_audio_mix(int16_t *pcm, size_t frames, int channels);
 
-// Whether the Debug tab's flight shortcut may act now (Link in play).
+// Whether the Debug tab's flight shortcut may act now: Link in play, no event and none of the game's menus up
+// (`game_core::debug::flight_shortcut_ready`).
 int game_flight_shortcut_ready(void);
+
+// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
+// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`): its
+// Back (B with the game's Swap Jump Controls on), page turns and stick are the menu's. Any thread.
+int game_menu_screen_up(void);
+
+// The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump
+// Controls on (`game_core::controls`). Any thread.
+uint64_t game_jump_button(void);
 
 // The ocarina's note wait as the game's sites left it, for the note controls (`host/nn_hid.c`): 0 none, 1 for the
 // note buttons, 2 another way (the game's own). Any thread.
@@ -1189,7 +1199,8 @@ const struct GameSettingRow *game_control_setting_row(int i);
 // Row `i`, NULL past the last; valid until the generation has changed twice.
 const struct GameSettingRow *game_setting_row(int i);
 
-// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value); 0 for no such row.
+// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value, a number's in the menu's whole
+// numbers of it, as the row's range is); 0 for no such row.
 //
 // # Safety
 //
@@ -1636,16 +1647,22 @@ int game_shadow_res_switch(const char *text);
 // (host/shadow_res.h): the Shadows mod's [`sysmod_shadows::wide::res_wide`].
 uint32_t game_shadow_res_wide(uint32_t w, uint32_t h);
 
-// The picture for a screen of ratio `want` (0: none known) at the Output resolution `output_w` x `output_h`, at most
-// `HOS_WIDE_MAX_PX` pixels: 1 with `*out` filled and the widescreen sites given it, 0 for 16:9 (the game's own
-// picture). `headset`: the VR Headset row as the run started (not 0: on), which lets the picture be narrower than
-// 5:4, an eye's shape. Once, at the start, before the game makes its render targets; logs the picture as the C's
-// boot did.
+// The picture for a screen of shape `want_w` : `want_h` (a monitor's width and height, or `HOS_ASPECT`'s `a:b`; 0 : 0
+// none known) at the Output resolution `output_w` x `output_h`, at most `HOS_WIDE_MAX_PX` pixels: 1 with `*out`
+// filled and the widescreen sites given it, 0 for 16:9 (the game's own picture). Once, at the start, before the game
+// makes its render targets; logs the picture as the C's boot did. The shape is two whole numbers, never a float, so
+// the picture is the Insert menu's to the pixel (`wide_size`). `headset`: the VR Headset row as the run started (not
+// 0: on), which lets the picture be narrower than 5:4, an eye's shape.
 //
 // # Safety
 //
 // `out` null or writable.
-int game_wide_picture(double want, uint32_t output_w, uint32_t output_h, int headset, struct GameWidePicture *out);
+int game_wide_picture(uint32_t want_w,
+                      uint32_t want_h,
+                      uint32_t output_w,
+                      uint32_t output_h,
+                      int headset,
+                      struct GameWidePicture *out);
 
 // Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 // HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene

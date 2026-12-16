@@ -31,9 +31,9 @@ pub mod texture;
 pub mod webm;
 pub mod zs;
 
-use build_core::key::Key;
+use build_base::key::Key;
+use build_base::{Result, fsx};
 use build_core::report::Reporter;
-use build_core::{Result, fsx};
 use cache::Cache;
 use romfs::Romfs;
 use std::path::{Path, PathBuf};

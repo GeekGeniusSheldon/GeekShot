@@ -65,6 +65,11 @@ pub fn target_system(get: impl Fn(&str) -> Option<String>) -> &'static str {
     }
 }
 
+/// A build for macOS on the Mac itself (build-compile's `Settings::macos`): no tools.lock system is its.
+fn native_macos(get: &impl Fn(&str) -> Option<String>) -> bool {
+    cfg!(target_os = "macos") && !get("RX_TARGET").is_some_and(|t| t.eq_ignore_ascii_case("windows"))
+}
+
 /// The builder's tools, by the variable that names each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolVars {
@@ -81,7 +86,15 @@ impl ToolVars {
         let own = build_compile::options::on(env("LONGSHOT_OWN_TOOLS").as_deref());
         let system = target_system(env);
         let mut folders = BTreeMap::new();
+        // (a native macOS build has no tools in tools.lock: the Mac's own Xcode clang and SDK, Homebrew's libraries, by
+        // the variables and the PATH. A checkout's Linux tools, installed for a Linux build, would hand the Darwin plan
+        // an ELF compiler and a Linux sysroot for the Apple SDK)
+        // (the headers are only headers, the same for every system: they stay)
+        let mac = native_macos(&env);
         for (sys, name, var) in TOOLS {
+            if mac && name != "headers" {
+                continue;
+            }
             let here = !(name == "llvm-mingw" && !cfg!(windows));
             let dir = root.join("tools").join(name);
             if sys == system && here && dir.is_dir() && of_system(root, name, system) {
@@ -248,7 +261,9 @@ mod tests {
             std::fs::create_dir_all(d.join("tools").join(n)).unwrap();
         }
         let v = ToolVars::of_tree(&d);
-        if target_system(env) == "linux-x64" {
+        if native_macos(&env) {
+            assert!(v.folders.keys().all(|k| k == "LONGSHOT_HEADERS"), "a Linux tool for a native macOS build");
+        } else if target_system(env) == "linux-x64" {
             assert_eq!(v.folders.get("LONGSHOT_LLVM"), Some(&d.join("tools/llvm")));
             assert_eq!(v.folders.get("LONGSHOT_HEADERS"), Some(&d.join("tools/headers")));
             assert!(!v.folders.contains_key("LONGSHOT_SDL_DIR"), "a Windows tool for a Linux build");

@@ -274,6 +274,7 @@ impl GamePauseMenuApi for Services {
         let label = &options.label;
         label_ok(label)?;
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut p = self.pause_menu.borrow_mut();
             if p.buttons.count_of(&id) != 0 {
@@ -285,7 +286,7 @@ impl GamePauseMenuApi for Services {
                     pause_buttons::SLOTS
                 ))
             };
-            let h = p.buttons.insert(&id, LiveKey::default()).ok_or_else(full)?;
+            let h = p.buttons.insert(&id, live).ok_or_else(full)?;
             if !pause_buttons::add(key_of(h), label) {
                 p.buttons.remove(&id, h);
                 return Err(full());
@@ -293,12 +294,9 @@ impl GamePauseMenuApi for Services {
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "a button on the pause menu (game.pauseMenu)".into(), move |s, _| {
+        self.live_hold(main, &id, live, "a button on the pause menu (game.pauseMenu)".into(), move |s, _| {
             s.pause_button_give(&owner, h);
         });
-        if let Some(k) = self.pause_menu.borrow_mut().buttons.get_mut(&id, h) {
-            *k = live;
-        }
         Ok(h)
     }
 
@@ -369,9 +367,7 @@ impl PauseMenuButtonApi for Services {
 
     fn release(&self, cx: &mut CallCx<'_>, button: Handle) -> ApiResult<()> {
         cx.main()?;
-        if let Some(live) = self.pause_button_give(cx.mod_id, button) {
-            self.live_end(live);
-        }
+        self.live_end(self.pause_button_give(cx.mod_id, button));
         Ok(())
     }
 }
@@ -495,6 +491,16 @@ mod tests {
         assert_eq!(over.unwrap_err().class, crate::error::ErrorClass::Limit);
         assert_eq!(heap.used(), 0);
         assert!(services.journal.borrow_mut().take_live(&owner).is_empty());
+    }
+
+    #[test]
+    fn a_pause_button_ends_given_back_or_with_its_mod() {
+        let _guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        Services::for_tests(Arc::new(crate::disk::MemDisk::new())).live_handle_ends(
+            |s, cx| GamePauseMenuApi::add_button(s, cx, &PauseMenuButtonOptions { label: "Map".into() }).unwrap(),
+            |s, cx, h| PauseMenuButtonApi::release(s, cx, h).unwrap(),
+            |s, id| s.pause_menu.borrow().buttons.count_of(id),
+        );
     }
 
     #[test]

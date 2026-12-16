@@ -1606,16 +1606,16 @@ fn the_state_is_whole_wherever_it_is_read_with_the_stores_at_the_joins_and_witho
     for seed in 0..4000 {
         let f = drawn(seed, 2 + (seed % 9) as u32);
         for callee_saved in [true, false] {
-            let plain = sync::sync(&f, callee_saved, false);
+            let plain = sync::sync(&f, callee_saved, false, None);
             assert!(plain.edges.is_empty());
-            assert_eq!(sync::check(&f, &plain, callee_saved), Ok(()), "{f}");
-            let mut s = sync::sync(&f, callee_saved, true);
-            assert_eq!(sync::check(&f, &s, callee_saved), Ok(()), "{f}");
+            assert_eq!(sync::check(&f, &plain, callee_saved, None), Ok(()), "{f}");
+            let mut s = sync::sync(&f, callee_saved, true, None);
+            assert_eq!(sync::check(&f, &s, callee_saved, None), Ok(()), "{f}");
             // (without one of them, the check finds the stale place, where a run can reach the way with it written)
             edges += s.edges.len();
             for at in s.edges.keys().copied().collect::<Vec<_>>() {
                 let locs = s.edges.remove(&at).unwrap();
-                caught += usize::from(sync::check(&f, &s, callee_saved).is_err());
+                caught += usize::from(sync::check(&f, &s, callee_saved, None).is_err());
                 s.edges.insert(at, locs);
             }
         }
@@ -1843,5 +1843,192 @@ fn each_helper_is_called_by_the_convention_it_is_defined_with() {
             assert_eq!(defined.get(&name(l).unwrap()), Some(&cc(l)), "{l}:\n{text}");
         }
         assert!(calls.iter().all(|l| cc(l) == slim.slow), "{text}");
+    }
+}
+
+/// The summaries of `drawn`'s callee (0x8000_2000): it reads one of the drawn locations, drawn by `seed`.
+fn drawn_summaries(seed: u64) -> sync::Summaries {
+    let locs = [Loc::X(0), Loc::X(9), Loc::X(19), Loc::Sp, Loc::X(30)];
+    let reads =
+        locs[(seed % locs.len() as u64) as usize].bit() | if seed.is_multiple_of(3) { Loc::X(9).bit() } else { 0 };
+    [(0x8000_2000, sync::Summary { reads })].into_iter().collect()
+}
+
+#[test]
+fn with_summaries_the_state_is_whole_wherever_it_is_read_and_a_call_stores_less() {
+    let (mut fewer, mut caught, mut cut) = (0, 0, 0);
+    for seed in 0..4000 {
+        let f = drawn(seed, 2 + (seed % 9) as u32);
+        let sums = drawn_summaries(seed);
+        for (callee_saved, at_joins) in [(true, true), (true, false), (false, true)] {
+            let plain = sync::sync(&f, callee_saved, at_joins, None);
+            let mut s = sync::sync(&f, callee_saved, at_joins, Some(&sums));
+            assert_eq!(sync::check(&f, &s, callee_saved, Some(&sums)), Ok(()), "{f}");
+            // (without the stores at the joins, each call stores what it did or less; with them, a store may move from
+            // a way into a join to the call after it)
+            for (v, (spill, _)) in s.around.iter().filter(|_| !at_joins) {
+                assert!(spill.iter().all(|l| plain.around[v].0.contains(l)), "{f}");
+                fewer += usize::from(spill.len() < plain.around[v].0.len());
+            }
+            // (each location a summarized call stores is one the check needs: without it, it finds a stale place)
+            // (in the blocks a run can reach: the check walks those)
+            let succs = f.succs();
+            let mut reach: Vec<usize> = f.entries.iter().chain([&f.start]).map(|b| b.0 as usize).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some(b) = reach.pop() {
+                if seen.insert(b) {
+                    reach.extend(&succs[b]);
+                }
+            }
+            let calls: Vec<Value> = seen
+                .iter()
+                .flat_map(|&b| f.block(BlockId(b as u32)).insts.clone())
+                .filter(|&v| matches!(f.inst(v).op, Op::Call { .. }))
+                .collect();
+            for v in calls {
+                for i in 0..s.around[&v].0.len() {
+                    let lost = s.around.get_mut(&v).unwrap().0.remove(i);
+                    // (a kept register stored only for a later read of its slot is not needed by the check)
+                    if !matches!(lost, Loc::X(19..=29) | Loc::Sp) || !callee_saved {
+                        cut += 1;
+                        caught += usize::from(sync::check(&f, &s, callee_saved, Some(&sums)).is_err());
+                    }
+                    s.around.get_mut(&v).unwrap().0.insert(i, lost);
+                }
+            }
+        }
+    }
+    assert!(fewer > 500, "{fewer} calls stored less");
+    assert!(cut > 1000 && caught * 10 >= cut * 9, "{caught} of {cut} cut stores found");
+}
+
+#[test]
+fn a_summarized_call_does_not_store_a_value_no_one_reads() {
+    // (x9 = 7; call 0x8000_2000; x9 = 8; return: the 7 is read by no one when the callee does not read x9)
+    let make = |read_after: bool| {
+        let mut f = Function::new(0x8000_1000);
+        let b = f.start;
+        let seven = f.push(b, Op::Const { ty: Type::I64, value: 7 });
+        f.push(b, Op::Set(Loc::X(9), seven));
+        let call = f.push(b, Op::Call { target: 0x8000_2000 });
+        if read_after {
+            f.push(b, Op::Get(Loc::X(9)));
+        }
+        let eight = f.push(b, Op::Const { ty: Type::I64, value: 8 });
+        f.push(b, Op::Set(Loc::X(9), eight));
+        f.terminate(b, Term::Return);
+        (f, call)
+    };
+    let sums = |reads: u128| -> sync::Summaries { [(0x8000_2000, sync::Summary { reads })].into_iter().collect() };
+    let stored = |f: &Function, call: Value, s: Option<&sync::Summaries>| {
+        sync::sync(f, true, true, s).around[&call].0.contains(&Loc::X(9))
+    };
+    let (f, call) = make(false);
+    assert!(stored(&f, call, None), "without summaries every dirty location is stored");
+    assert!(!stored(&f, call, Some(&sums(Loc::X(0).bit()))), "the callee reads x0 alone");
+    assert!(stored(&f, call, Some(&sums(Loc::X(9).bit()))), "the callee reads x9");
+    let (f, call) = make(true);
+    assert!(stored(&f, call, Some(&sums(Loc::X(0).bit()))), "the caller reads x9 after the call");
+}
+
+#[test]
+fn a_summary_is_what_its_function_and_its_callees_may_read_before_writing() {
+    // (f: x1 = 1; if z { call g } else { tail call h }; g reads x2, h reads x3, x1 written first)
+    let mut f = Function::new(0x8000_1000);
+    let (b0, b1, b2) = (f.start, f.add_block(0x8000_1004), f.add_block(0x8000_1008));
+    let one = f.push(b0, Op::Const { ty: Type::I64, value: 1 });
+    f.push(b0, Op::Set(Loc::X(1), one));
+    let z = f.push(b0, Op::Get(Loc::Flag(Flag::Z)));
+    f.terminate(
+        b0,
+        Term::Branch { cond: z, then: Edge::new(Dest::Block(b1), false), otherwise: Edge::new(Dest::Block(b2), false) },
+    );
+    f.push(b1, Op::Call { target: 0x8000_2000 });
+    f.terminate(b1, Term::Return);
+    f.terminate(b2, Term::Jump(Edge::new(Dest::Tail(0x8000_3000), false)));
+    f.verify().unwrap();
+    let r = |locs: &[Loc]| locs.iter().fold(0u128, |acc, l| acc | l.bit());
+    let sums: sync::Summaries = [
+        (0x8000_2000, sync::Summary { reads: r(&[Loc::X(1), Loc::X(2)]) }),
+        (0x8000_3000, sync::Summary { reads: r(&[Loc::X(3)]) }),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(sync::summarize(&f, &sums).reads, r(&[Loc::Flag(Flag::Z), Loc::X(2), Loc::X(3)]));
+    // (a callee without a summary, an indirect call: everything)
+    let none: sync::Summaries = [(0x8000_3000, sync::Summary { reads: 0 })].into_iter().collect();
+    assert_eq!(sync::summarize(&f, &none).reads, sync::every() & !Loc::X(1).bit(), "x1 is written first");
+    let mut g = Function::new(0x8000_4000);
+    let b = g.start;
+    let x5 = g.push(b, Op::Get(Loc::X(5)));
+    g.push(b, Op::CallIndirect { target: x5, usual: None });
+    g.terminate(b, Term::Return);
+    assert_eq!(sync::summarize(&g, &sums).reads, sync::every());
+}
+
+#[test]
+fn a_location_dropped_at_a_call_is_not_stored_on_a_way_into_an_endless_loop() {
+    // (entry -> a or b; a: x9 = 7, call (reads nothing) -> m or l; b: x9 = 6 -> m or return; m -> l or c;
+    // c: x9 = 8, return; l: endless. x9 is dead after a's call: no way on reads it, so no join stores it)
+    let mut f = Function::new(0x8000_1000);
+    let e = f.start;
+    let [a, b, m, c, l, r] = [1, 2, 3, 4, 5, 6].map(|i| f.add_block(0x8000_1000 + 4 * i));
+    let to = |x: BlockId| Edge::new(Dest::Block(x), false);
+    let branch = |f: &mut Function, at: BlockId, then: BlockId, otherwise: BlockId| {
+        let z = f.push(at, Op::Get(Loc::Flag(Flag::Z)));
+        f.terminate(at, Term::Branch { cond: z, then: to(then), otherwise: to(otherwise) });
+    };
+    branch(&mut f, e, a, b);
+    let seven = f.push(a, Op::Const { ty: Type::I64, value: 7 });
+    f.push(a, Op::Set(Loc::X(9), seven));
+    f.push(a, Op::Call { target: 0x8000_2000 });
+    branch(&mut f, a, m, l);
+    let six = f.push(b, Op::Const { ty: Type::I64, value: 6 });
+    f.push(b, Op::Set(Loc::X(9), six));
+    branch(&mut f, b, m, r);
+    branch(&mut f, m, l, c);
+    let eight = f.push(c, Op::Const { ty: Type::I64, value: 8 });
+    f.push(c, Op::Set(Loc::X(9), eight));
+    f.terminate(c, Term::Return);
+    f.terminate(l, Term::Jump(to(l)));
+    f.terminate(r, Term::Return);
+    f.verify().unwrap();
+    let sums: sync::Summaries = [(0x8000_2000, sync::Summary { reads: 0 })].into_iter().collect();
+    for callee_saved in [true, false] {
+        let s = sync::sync(&f, callee_saved, true, Some(&sums));
+        assert_eq!(sync::check(&f, &s, callee_saved, Some(&sums)), Ok(()), "{f}");
+    }
+}
+
+#[test]
+fn a_location_read_after_a_summarized_call_is_stored_on_the_way_into_its_join_that_wrote_it() {
+    // (entry -> a or b; a: x9 = 7 -> j; b -> j; j: call (reads x0), read x9, x9 = 8, return. The call must leave x9 in
+    // the context for the read after it: stored on the way from a, which wrote it, as without the summaries, and not
+    // at the call, which would load it on the way from b only to store it back)
+    let mut f = Function::new(0x8000_1000);
+    let e = f.start;
+    let [a, b, j] = [1, 2, 3].map(|i| f.add_block(0x8000_1000 + 4 * i));
+    let to = |x: BlockId| Edge::new(Dest::Block(x), false);
+    let z = f.push(e, Op::Get(Loc::Flag(Flag::Z)));
+    f.terminate(e, Term::Branch { cond: z, then: to(a), otherwise: to(b) });
+    let seven = f.push(a, Op::Const { ty: Type::I64, value: 7 });
+    f.push(a, Op::Set(Loc::X(9), seven));
+    f.terminate(a, Term::Jump(to(j)));
+    f.terminate(b, Term::Jump(to(j)));
+    let call = f.push(j, Op::Call { target: 0x8000_2000 });
+    let x9 = f.push(j, Op::Get(Loc::X(9)));
+    f.push(j, Op::Set(Loc::X(0), x9));
+    let eight = f.push(j, Op::Const { ty: Type::I64, value: 8 });
+    f.push(j, Op::Set(Loc::X(9), eight));
+    f.terminate(j, Term::Return);
+    f.verify().unwrap();
+    let sums: sync::Summaries = [(0x8000_2000, sync::Summary { reads: Loc::X(0).bit() })].into_iter().collect();
+    for s in [None, Some(&sums)] {
+        let r = sync::sync(&f, true, true, s);
+        assert_eq!(sync::check(&f, &r, true, s), Ok(()), "{f}");
+        let edge = r.edges.get(&(a.0 as usize, j.0 as usize)).cloned().unwrap_or_default();
+        assert!(edge.contains(&Loc::X(9)), "summaries {}: stored on the way from a: {:?}", s.is_some(), r.edges);
+        assert!(!r.around[&call].0.contains(&Loc::X(9)), "summaries {}: not at the call", s.is_some());
+        assert!(!r.entry.contains(&Loc::X(9)), "summaries {}: no way loads x9 to store it back", s.is_some());
     }
 }

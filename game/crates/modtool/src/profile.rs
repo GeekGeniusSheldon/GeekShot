@@ -1121,7 +1121,7 @@ pub fn store_code_mods(cache: &Path, profile: &Path, log: &mut dyn FnMut(String)
         if !manifest::file::has(&dir) {
             let manifest = files.manifest_name().and_then(|n| Ok((n, files.read(n, MANIFEST_MAX)?)));
             let written = manifest.and_then(|(name, m)| {
-                let tmp = build_core::fsx::temporary(&dir);
+                let tmp = build_base::fsx::temporary(&dir);
                 let put = |rel: &str, bytes: &[u8]| -> Result<()> {
                     let path = tmp.join(rel);
                     if let Some(parent) = path.parent() {
@@ -1133,7 +1133,7 @@ pub fn store_code_mods(cache: &Path, profile: &Path, log: &mut dyn FnMut(String)
                 for (rel, bytes) in &info.code {
                     put(rel, bytes)?;
                 }
-                build_core::fsx::rename(&tmp, &dir).map_err(|e| ProfileError::io(&dir, e))
+                build_base::fsx::rename(&tmp, &dir).map_err(|e| ProfileError::io(&dir, e))
             });
             if let Err(err) = written {
                 log(format!("exefs: {id}: its code files could not be put for the build ({err})"));

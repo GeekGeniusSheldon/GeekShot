@@ -14,6 +14,27 @@
 #include "shader_recompiler/frontend/ir/modifiers.h"
 
 namespace Shader::Backend::SPIRV {
+
+// (longshot) Not a NaN into a float storage image either (RX_VK_NAN_GUARD=0: off). The game's volumetric fog keeps its light in a pair
+// of 3D images, each frame's injection reading the last one's: a NaN written once, on the frame a reduction first ran, stayed there
+// for good and the fog's apply pass turned the whole scene black, in some runs and not others.
+// The test is IsNan's (emit_spirv_floating_point.cpp), for four components: with nan_bits a test of the bits, else OpIsNan.
+static Id GuardStoredColor(EmitContext& ctx, Id color) {
+    if (!frag_nan_guard) return color;
+    const Id bvec{ctx.TypeVector(ctx.U1, 4)};
+    Id nan;
+    if (nan_bits) {
+        const Id mask{ctx.ConstantComposite(ctx.U32[4], ctx.Const(0x7fffffffu), ctx.Const(0x7fffffffu),
+                                            ctx.Const(0x7fffffffu), ctx.Const(0x7fffffffu))};
+        const Id inf{ctx.ConstantComposite(ctx.U32[4], ctx.Const(0x7f800000u), ctx.Const(0x7f800000u),
+                                           ctx.Const(0x7f800000u), ctx.Const(0x7f800000u))};
+        nan = ctx.OpUGreaterThan(bvec, ctx.OpBitwiseAnd(ctx.U32[4], ctx.OpBitcast(ctx.U32[4], color), mask), inf);
+    } else {
+        nan = ctx.OpIsNan(bvec, color);
+    }
+    return ctx.OpSelect(ctx.F32[4], nan, ctx.ConstantNull(ctx.F32[4]), color);
+}
+
 namespace {
 
 enum class NonUniformKind {
@@ -272,7 +293,7 @@ Id TextureImage(EmitContext& ctx, IR::TextureInstInfo info, const IR::Value& ind
             }
             return object;
         }
-        return ctx.OpLoad(ctx.image_buffer_type, def.id);
+        return ctx.OpLoad(def.image_type, def.id);   // (longshot: image_buffer_type, or a codec's image: RuntimeInfo::texel_codecs)
     } else {
         const TextureDefinition& def{ctx.textures.at(info.descriptor_index)};
         if (def.count > 1) {
@@ -548,7 +569,182 @@ Id FetchInBounds(EmitContext& ctx, const IR::TextureInstInfo& info, Id image, Id
     }
     return in_bounds;
 }
+
+// (longshot) A texel or image buffer bound as pieces (RuntimeInfo::segmented): a fetch or read through a helper that finds the
+// texel's piece by the pieces' sizes. call(type, sparse) makes that call, its helper returning type: the residency pair when the
+// instruction has a residency result, which is then taken apart here as Emit does
+template <typename Call>
+Id SegmentedRead(EmitContext& ctx, IR::Inst* inst, Id result_type, Call&& call) {
+    IR::Inst* const sparse{inst->GetAssociatedPseudoOperation(IR::Opcode::GetSparseFromOp)};
+    if (!sparse) {
+        return Decorate(ctx, inst, call(result_type, false));
+    }
+    const Id struct_type{ctx.TypeStruct(ctx.U32[1], result_type)};
+    const Id sample{call(struct_type, true)};
+    const Id resident_code{ctx.OpCompositeExtract(ctx.U32[1], sample, 0U)};
+    sparse->SetDefinition(ctx.OpImageSparseTexelsResident(ctx.U1, resident_code));
+    sparse->Invalidate();
+    Decorate(ctx, inst, sample);
+    return ctx.OpCompositeExtract(result_type, sample, 1U);
+}
+
+// (longshot) EmitImageFetch's fetch from a texel buffer bound as pieces: in the piece holding the texel, the fetch the buffer
+// bound whole has, its bounds (FetchInBounds) the piece's: past the last piece, the buffer's end
+Id SegmentedBufferFetch(EmitContext& ctx, IR::Inst* inst, const IR::TextureInstInfo& info, Id result_type, Id coords) {
+    return SegmentedRead(ctx, inst, result_type, [&](Id type, bool sparse) {
+        return ctx.SegmentedTextureBufferCall(
+            info.descriptor_index, sparse ? "fetch_sparse" : "fetch", type, coords, {},
+            [info, result_type, type, sparse](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id>) {
+                Id coord{piece.index};
+                Id lod{};
+                Id sample{};
+                const Id in_bounds{fetch_bounds ? FetchInBounds(c, info, piece.image, coord, lod, sample) : Id{}};
+                if (!sparse) {
+                    const Id color{c.OpImageFetch(result_type, piece.image, coord)};
+                    return Sirit::ValidId(in_bounds) ? c.OpSelect(result_type, in_bounds, color, c.ConstantNull(result_type))
+                                                     : color;
+                }
+                const Id fetched{c.OpImageSparseFetch(type, piece.image, coord, std::nullopt, {})};
+                if (!Sirit::ValidId(in_bounds)) {
+                    return fetched;
+                }
+                const Id color{c.OpSelect(result_type, in_bounds, c.OpCompositeExtract(result_type, fetched, 1U),
+                                          c.ConstantNull(result_type))};
+                return c.OpCompositeConstruct(type, c.OpCompositeExtract(c.U32[1], fetched, 0U), color);
+            });
+    });
+}
+
+// (longshot, NullShader) Profile::emulate_null_descriptors: the presence bit of the element an instruction names (storage: an image
+// buffer or storage image, else a texture buffer or texture), U1 set where a real resource is bound; Id{} without the profile bit
+Id Present(EmitContext& ctx, const IR::TextureInstInfo& info, const IR::Value& index, bool storage) {
+    if (!ctx.profile.emulate_null_descriptors) {
+        return Id{};
+    }
+    using Kind = EmitContext::PresenceKind;
+    const bool buffer{info.type == TextureType::Buffer};
+    return ctx.PresenceBit(storage ? (buffer ? Kind::ImageBuffer : Kind::Image) : (buffer ? Kind::TextureBuffer : Kind::Texture),
+                           info.descriptor_index, index);
+}
+
+// (longshot, NullShader) The coordinates' type of a texel buffer's or storage image's access (the IR's unsigned vectors)
+Id CoordType(EmitContext& ctx, TextureType type) {
+    switch (type) {
+    case TextureType::Buffer:
+    case TextureType::Color1D:
+        return ctx.U32[1];
+    case TextureType::ColorArray1D:
+    case TextureType::Color2D:
+    case TextureType::Color2DRect:
+        return ctx.U32[2];
+    default:
+        return ctx.U32[3];
+    }
+}
+
+// (longshot, TexOrder) Profile::materialize_image_reads (MoltenVK, KosmicKrisp): a storage image's or image buffer's read result, or a
+// read helper's call result, stored to a variable of its own at the read and loaded back. SPIRV-Cross prints an OpImageRead's result,
+// and a pure helper call's, where the value is first used, and nothing orders it against the same invocation's later writes and atomics
+// on that image, so in MSL the read ran after them (reports/2026-11-14-tex-order.md, TO-01); a store is printed where it stands. The
+// variable is Private: a Function variable must lead the function's first block, and the read is mid-body. Off: the value as it is, no
+// new ID
+Id InPlace(EmitContext& ctx, Id type, Id value) {
+    if (!ctx.profile.materialize_image_reads) {
+        return value;
+    }
+    const Id variable{ctx.AddGlobalVariable(ctx.TypePointer(spv::StorageClass::Private, type), spv::StorageClass::Private)};
+    if (ctx.profile.supported_spirv >= 0x00010400) {
+        ctx.interfaces.push_back(variable);   // (SPIR-V 1.4: every global the entry point uses is in its interface)
+    }
+    ctx.OpStore(variable, value);
+    return ctx.OpLoad(type, variable);
+}
+
+// (longshot, NullShader) A guarded write or atomic of an image buffer or storage image bound whole (EmitContext::GuardedImageCall),
+// its descriptor's element passed as Image takes it for a count of more than one
+Id GuardedImage(EmitContext& ctx, const IR::TextureInstInfo& info, const IR::Value& index, std::string_view op, Id result_type,
+                Id coords, Id present, std::initializer_list<EmitContext::SegArg> args, EmitContext::SegAccess access) {
+    const bool buffer{info.type == TextureType::Buffer};
+    const u32 count{buffer ? ctx.image_buffers.at(info.descriptor_index).count : ctx.images.at(info.descriptor_index).count};
+    Id element{};
+    bool non_uniform{};
+    if (count > 1) {
+        element = index.IsImmediate() ? ctx.Const(index.U32()) : ctx.Def(index);
+        non_uniform = MarkNonUniform(ctx, element, index, buffer ? NonUniformKind::StorageTexelBuffer : NonUniformKind::StorageImage);
+    }
+    return ctx.GuardedImageCall(buffer, info.descriptor_index, op, result_type, coords, CoordType(ctx, info.type), element,
+                                non_uniform, present, args, std::move(access));
+}
+
+// (longshot) A texel of texture buffer index (texbuf) or image buffer index with a carrier codec (RuntimeInfo::texel_codecs): its k
+// elements fetched or read from the carrier and decoded (EmitContext::texel_decode), as U32x4 bits; past the last whole texel
+// (0, 0, 0, 0), the elements read at texel 0 instead. Bound as pieces, each element through the helper of the piece holding it.
+// Straight on: no block of the caller's is split. A residency result reads resident. (NullShader) present: the descriptor's presence
+// bit, clear as past the last texel (Id{}: none)
+Id CodecRead(EmitContext& ctx, IR::Inst* inst, bool texbuf, u32 index, Id coords, Id present = {}) {
+    const TexelCodec codec{texbuf ? ctx.texture_buffers.at(index).codec : ctx.image_buffers.at(index).codec};
+    const u32 k{TexelCarrierElements(codec)};
+    const bool segmented{texbuf ? ctx.IsSegmentedTextureBuffer(index) : ctx.IsSegmentedImageBuffer(index)};
+    Id image{};
+    Id size{};
+    if (segmented) {
+        size = texbuf ? ctx.SegmentedTextureBufferSize(index) : ctx.SegmentedImageBufferSize(index);
+    } else {
+        image = texbuf ? ctx.OpLoad(ctx.texture_buffers[index].image_type, ctx.texture_buffers[index].id)
+                       : ctx.OpLoad(ctx.image_buffers[index].image_type, ctx.image_buffers[index].id);
+        size = ctx.OpImageQuerySize(ctx.U32[1], image);
+    }
+    const Id texels{k == 1 ? size : ctx.OpUDiv(ctx.U32[1], size, ctx.Const(k))};
+    Id inside{ctx.OpULessThan(ctx.U1, coords, texels)};
+    if (Sirit::ValidId(present)) {
+        inside = ctx.OpLogicalAnd(ctx.U1, present, inside);
+    }
+    const Id texel{ctx.OpSelect(ctx.U32[1], inside, coords, ctx.u32_zero_value)};
+    const Id first{k == 1 ? texel : ctx.OpIMul(ctx.U32[1], texel, ctx.Const(k))};
+    std::array<Id, 3> elements{};
+    for (u32 j = 0; j < k; ++j) {
+        const Id at{j == 0 ? first : ctx.OpIAdd(ctx.U32[1], first, ctx.Const(j))};
+        Id element{};
+        if (segmented && texbuf) {
+            element = ctx.SegmentedTextureBufferCall(
+                index, "element", ctx.U32[4], at, {},
+                [](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id>) {
+                    return c.OpImageFetch(c.U32[4], piece.image, piece.index);
+                });
+        } else if (segmented) {
+            element = InPlace(ctx, ctx.U32[4], ctx.SegmentedImageBufferCall(
+                                                   index, "read", ctx.U32[4], at, {},
+                                                   [](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id>) {
+                                                       return c.OpImageRead(c.U32[4], piece.image, piece.index);
+                                                   }));
+        } else {
+            element = texbuf ? ctx.OpImageFetch(ctx.U32[4], image, at) : InPlace(ctx, ctx.U32[4], ctx.OpImageRead(ctx.U32[4], image, at));
+        }
+        elements[j] = ctx.OpCompositeExtract(ctx.U32[1], element, 0U);
+    }
+    const Id bits{ctx.OpFunctionCall(ctx.U32[4], ctx.texel_decode[static_cast<size_t>(codec)],
+                                     std::span<const Id>(elements.data(), k))};
+    if (IR::Inst* const sparse{inst->GetAssociatedPseudoOperation(IR::Opcode::GetSparseFromOp)}) {
+        sparse->SetDefinition(ctx.true_value);
+        sparse->Invalidate();
+    }
+    return Decorate(ctx, inst, ctx.OpSelect(ctx.U32[4], inside, bits, ctx.ConstantNull(ctx.U32[4])));
+}
 } // Anonymous namespace
+
+// (longshot, TexOrder) Profile::materialize_image_reads (MoltenVK, KosmicKrisp): an image memory barrier right before each storage
+// image or image buffer write and atomic, or the call of the helper doing it. Metal orders a thread's own accesses to a read_write
+// texture only through a fence, and SPIRV-Cross prints one only before reads: a texture_buffer read stored before a native atomic on
+// the texel still returned the atomic's result (TO-02 on the GPU). Printed as atomic_thread_fence(mem_flags::mem_texture,
+// memory_order_seq_cst, thread_scope_device) (MSL 3.2 and up, no execution scope): texture memory only; device scope, the scope TO-02
+// proved. Plain reads cost nothing. Off: nothing, no new ID
+void OrderImageWrite(EmitContext& ctx) {
+    if (!ctx.profile.materialize_image_reads) {
+        return;
+    }
+    ctx.OpMemoryBarrier(ctx.Const(static_cast<u32>(spv::Scope::Device)),
+                        ctx.Const(static_cast<u32>(spv::MemorySemanticsMask::AcquireRelease | spv::MemorySemanticsMask::ImageMemory)));
+}
 
 Id EmitBindlessImageSampleImplicitLod(EmitContext&) {
     throw LogicError("Unreachable instruction");
@@ -774,19 +970,50 @@ Id EmitImageGatherDref(EmitContext& ctx, IR::Inst* inst, const IR::Value& index,
 Id EmitImageFetch(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id offset,
                   Id lod, Id ms) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
-    const bool is_integer{IsTextureInteger(ctx, info)};
-    const Id result_type{is_integer ? ctx.U32[4] : ctx.F32[4]};
+    // (longshot) a texel buffer with a codec (RuntimeInfo::texel_codecs): an integer format's texels U32 or S32, not F32
+    const TexelCodec codec{info.type == TextureType::Buffer ? ctx.texture_buffers.at(info.descriptor_index).codec
+                                                            : TexelCodec::Native};
+    const bool is_integer{IsTextureInteger(ctx, info) || codec != TexelCodec::Native};
+    const Id result_type{codec == TexelCodec::NativeSint ? ctx.S32[4] : is_integer ? ctx.U32[4] : ctx.F32[4]};
     AddOffsetToCoordinates(ctx, info, coords, offset);
+    Id present{};   // (longshot, NullShader: a texel buffer's presence bit; clear, the fetch reads texel 0 of the dummy and gives 0)
     if (info.type == TextureType::Buffer) {
         lod = Id{};
+        present = Present(ctx, info, index, false);
+        if (IsTexelCarrierCodec(codec)) {   // (longshot: its carrier's elements, decoded)
+            return ctx.OpBitcast(ctx.F32[4], CodecRead(ctx, inst, true, info.descriptor_index, coords, present));
+        }
+        if (Sirit::ValidId(present)) {
+            coords = ctx.OpSelect(ctx.U32[1], present, coords, ctx.u32_zero_value);
+        }
+        if (ctx.IsSegmentedTextureBuffer(info.descriptor_index)) {   // (longshot: bound as pieces, RuntimeInfo::segmented)
+            Id color{SegmentedBufferFetch(ctx, inst, info, result_type, coords)};
+            if (Sirit::ValidId(present)) {
+                color = ctx.OpSelect(result_type, present, color, ctx.ConstantNull(result_type));
+            }
+            return is_integer ? ctx.OpBitcast(ctx.F32[4], color) : color;
+        }
     }
     if (Sirit::ValidId(ms)) {
         // This image is multisampled, lod must be implicit
         lod = Id{};
     }
+    if (!fetch_bounds && Sirit::ValidId(present)) {
+        // (longshot, NullShader: a texel buffer's presence bit without FetchInBounds; the path below stays the old one word for word,
+        // tests/test_vendor_translation.py)
+        const ImageOperands operands(lod, ms);
+        const Id color{Emit(&EmitContext::OpImageSparseFetch, &EmitContext::OpImageFetch, ctx, inst,
+                            result_type, TextureImage(ctx, info, index), coords,
+                            operands.MaskOptional(), operands.Span())};
+        const Id kept{ctx.OpSelect(result_type, present, color, ctx.ConstantNull(result_type))};
+        return is_integer ? ctx.OpBitcast(ctx.F32[4], kept) : kept;
+    }
     if (fetch_bounds) {   // (longshot: FetchInBounds)
         const Id image{TextureImage(ctx, info, index)};
-        const Id in_bounds{FetchInBounds(ctx, info, image, coords, lod, ms)};
+        Id in_bounds{FetchInBounds(ctx, info, image, coords, lod, ms)};
+        if (Sirit::ValidId(present)) {
+            in_bounds = Sirit::ValidId(in_bounds) ? ctx.OpLogicalAnd(ctx.U1, present, in_bounds) : present;
+        }
         const ImageOperands operands(lod, ms);
         Id color{Emit(&EmitContext::OpImageSparseFetch, &EmitContext::OpImageFetch, ctx, inst,
                       result_type, image, coords, operands.MaskOptional(), operands.Span())};
@@ -805,6 +1032,24 @@ Id EmitImageFetch(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id c
 Id EmitImageQueryDimensions(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id lod,
                             const IR::Value& skip_mips_val) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
+    // (longshot, NullShader) a clear presence bit: every word 0, as a null descriptor's size, levels and samples
+    const Id present{Present(ctx, info, index, false)};
+    const auto done{[&](Id result) {
+        return Sirit::ValidId(present) ? ctx.OpSelect(ctx.U32[4], present, result, ctx.ConstantNull(ctx.U32[4])) : result;
+    }};
+    // (longshot) a carrier codec (RuntimeInfo::texel_codecs): the whole texels in its elements
+    const u32 elements{info.type == TextureType::Buffer
+                           ? TexelCarrierElements(ctx.texture_buffers.at(info.descriptor_index).codec)
+                           : 0U};
+    const auto texels{[&](Id size) { return elements > 1 ? ctx.OpUDiv(ctx.U32[1], size, ctx.Const(elements)) : size; }};
+    if (info.type == TextureType::Buffer && ctx.IsSegmentedTextureBuffer(info.descriptor_index)) {
+        // (longshot: bound as pieces, RuntimeInfo::segmented: its size is the pieces' summed)
+        const Id zero{ctx.u32_zero_value};
+        Id first{};
+        const Id size{texels(ctx.SegmentedTextureBufferSize(info.descriptor_index, &first))};
+        const Id mips{skip_mips_val.U1() ? zero : ctx.OpImageQueryLevels(ctx.U32[1], first)};
+        return done(ctx.OpCompositeConstruct(ctx.U32[4], size, zero, zero, mips));
+    }
     const Id image{TextureImage(ctx, info, index)};
     const Id zero{ctx.u32_zero_value};
     const bool skip_mips{skip_mips_val.U1()};
@@ -817,28 +1062,29 @@ Id EmitImageQueryDimensions(EmitContext& ctx, IR::Inst* inst, const IR::Value& i
     }};
     switch (info.type) {
     case TextureType::Color1D:
-        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[1]), zero, zero, mips());
+        return done(ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[1]), zero, zero, mips()));
     case TextureType::ColorArray1D:
     case TextureType::Color2D:
     case TextureType::ColorCube:
     case TextureType::Color2DRect:
-        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[2]), zero, mips());
+        return done(ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[2]), zero, mips()));
     case TextureType::ColorArray2D:
     case TextureType::Color3D:
     case TextureType::ColorArrayCube:
-        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[3]), mips());
+        return done(ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[3]), mips()));
     case TextureType::Buffer:
-        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[1]), zero, zero, mips());
+        return done(ctx.OpCompositeConstruct(ctx.U32[4], texels(query(ctx.U32[1])), zero, zero, mips()));
     }
     throw LogicError("Unspecified image type {}", info.type.Value());
 }
 
 Id EmitImageQueryLod(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id present{Present(ctx, info, index, false)};   // (longshot, NullShader: clear, (0, 0), as a null descriptor's)
     const Id zero{ctx.f32_zero_value};
     const Id sampler{Texture(ctx, info, index)};
-    return ctx.OpCompositeConstruct(ctx.F32[4], ctx.OpImageQueryLod(ctx.F32[2], sampler, coords),
-                                    zero, zero);
+    const Id lod{ctx.OpCompositeConstruct(ctx.F32[4], ctx.OpImageQueryLod(ctx.F32[2], sampler, coords), zero, zero)};
+    return Sirit::ValidId(present) ? ctx.OpSelect(ctx.F32[4], present, lod, ctx.ConstantNull(ctx.F32[4])) : lod;
 }
 
 Id EmitImageGradient(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
@@ -859,14 +1105,50 @@ Id EmitImageGradient(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, I
 
 Id EmitImageRead(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
+    // (longshot, NullShader) a clear presence bit, and an image buffer's texel past its size (R2): 0, the texel read the first
+    const Id present{Present(ctx, info, index, true)};
+    if (info.type == TextureType::Buffer && IsTexelCarrierCodec(ctx.image_buffers.at(info.descriptor_index).codec)) {
+        // (longshot: a carrier codec, RuntimeInfo::texel_codecs: its elements read, a typed read, and decoded)
+        return CodecRead(ctx, inst, false, info.descriptor_index, coords, present);
+    }
     if (info.image_format == ImageFormat::Typeless && !ctx.profile.support_typeless_image_loads) {
         LOG_WARNING(Shader_SPIRV, "Typeless image read not supported by host");
         return ctx.ConstantNull(ctx.U32[4]);
     }
+    if (info.type == TextureType::Buffer && ctx.IsSegmentedImageBuffer(info.descriptor_index)) {
+        // (longshot: bound as pieces, RuntimeInfo::segmented: the read in the piece holding the texel; NullShader: none past the last)
+        const bool is_integer{ctx.image_buffers.at(info.descriptor_index).is_integer};
+        const Id result_type{is_integer ? ctx.U32[4] : ctx.F32[4]};
+        Id color{SegmentedRead(ctx, inst, result_type, [&](Id type, bool sparse) {
+            return ctx.SegmentedImageBufferCall(
+                info.descriptor_index, sparse ? "read_sparse" : "read", type, coords, {},
+                [type, sparse](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id>) {
+                    return sparse ? c.OpImageSparseRead(type, piece.image, piece.index, std::nullopt, {})
+                                  : c.OpImageRead(type, piece.image, piece.index);
+                });
+        })};
+        color = InPlace(ctx, result_type, color);   // (TexOrder: the helper's call result too, or SPIRV-Cross moves the call)
+        if (Sirit::ValidId(present)) {
+            color = ctx.OpSelect(result_type, present, color, ctx.ConstantNull(result_type));
+        }
+        return is_integer ? color : ctx.OpBitcast(ctx.U32[4], color);
+    }
     const auto [image, is_integer] = Image(ctx, index, info);
     const Id result_type{is_integer ? ctx.U32[4] : ctx.F32[4]};
+    Id inside{present};
+    if (Sirit::ValidId(present)) {
+        if (info.type == TextureType::Buffer) {
+            inside = ctx.OpLogicalAnd(ctx.U1, present, ctx.OpULessThan(ctx.U1, coords, ctx.OpImageQuerySize(ctx.U32[1], image)));
+        }
+        const Id coord_type{CoordType(ctx, info.type)};
+        coords = ctx.OpSelect(coord_type, inside, coords, ctx.ConstantNull(coord_type));
+    }
     Id color{Emit(&EmitContext::OpImageSparseRead, &EmitContext::OpImageRead, ctx, inst,
                   result_type, image, coords, std::nullopt, std::span<const Id>{})};
+    color = InPlace(ctx, result_type, color);   // (TexOrder: before the presence select, right at the read)
+    if (Sirit::ValidId(inside)) {
+        color = ctx.OpSelect(result_type, inside, color, ctx.ConstantNull(result_type));
+    }
     if (!is_integer) {
         color = ctx.OpBitcast(ctx.U32[4], color);
     }
@@ -875,10 +1157,56 @@ Id EmitImageRead(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id co
 
 void EmitImageWrite(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id color) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
+    // (longshot, NullShader) a clear presence bit, and an image buffer's texel past its size (R2): nothing written, through a helper
+    const Id present{Present(ctx, info, index, true)};
+    if (info.type == TextureType::Buffer && IsTexelCarrierCodec(ctx.image_buffers.at(info.descriptor_index).codec)) {
+        // (longshot: a carrier codec, RuntimeInfo::texel_codecs: encoded and written by its write function, which drops a texel
+        // past the last, and with a clear presence bit every one)
+        if (!ctx.image_buffers.at(info.descriptor_index).is_integer) {   // (a float texel's bits, guarded as the others)
+            color = ctx.OpBitcast(ctx.U32[4], GuardStoredColor(ctx, ctx.OpBitcast(ctx.F32[4], color)));
+        }
+        OrderImageWrite(ctx);
+        if (Sirit::ValidId(present)) {
+            ctx.OpFunctionCall(ctx.void_id, ctx.texel_write.at(info.descriptor_index), coords, color, present);
+        } else {
+            ctx.OpFunctionCall(ctx.void_id, ctx.texel_write.at(info.descriptor_index), coords, color);
+        }
+        return;
+    }
+    const auto write{[](EmitContext& c, const EmitContext::SegPiece& piece, std::span<const Id> params) {
+        c.OpImageWrite(piece.image, piece.index, params[0]);
+        return Id{};
+    }};
+    if (info.type == TextureType::Buffer && ctx.IsSegmentedImageBuffer(info.descriptor_index)) {
+        // (longshot: bound as pieces, RuntimeInfo::segmented: the write in the piece holding the texel)
+        const bool is_integer{ctx.image_buffers.at(info.descriptor_index).is_integer};
+        if (!is_integer) {
+            color = GuardStoredColor(ctx, ctx.OpBitcast(ctx.F32[4], color));
+        }
+        OrderImageWrite(ctx);
+        ctx.SegmentedImageBufferCall(info.descriptor_index, "write", ctx.void_id, coords,
+                                     {{is_integer ? ctx.U32[4] : ctx.F32[4], color}}, write, present);
+        return;
+    }
+    if (Sirit::ValidId(present)) {
+        const bool buffer{info.type == TextureType::Buffer};
+        const bool is_integer{buffer ? ctx.image_buffers.at(info.descriptor_index).is_integer
+                                     : ctx.images.at(info.descriptor_index).is_integer};
+        if (!is_integer) {
+            color = ctx.OpBitcast(ctx.F32[4], color);
+            color = GuardStoredColor(ctx, color);
+        }
+        OrderImageWrite(ctx);
+        GuardedImage(ctx, info, index, "write", ctx.void_id, coords, present, {{is_integer ? ctx.U32[4] : ctx.F32[4], color}},
+                     write);
+        return;
+    }
     const auto [image, is_integer] = Image(ctx, index, info);
     if (!is_integer) {
         color = ctx.OpBitcast(ctx.F32[4], color);
+        color = GuardStoredColor(ctx, color);
     }
+    OrderImageWrite(ctx);
     ctx.OpImageWrite(image, coords, color);
 }
 

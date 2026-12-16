@@ -179,7 +179,10 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 - **Placements**: the map's `Dynamic` and `Static` files. A map's answer is made in parts and settles in parts; the
   reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go. The
   content stage's `placementsSync` makes one answer instead (`served::placements`), at most
-  `content::read::PLACEMENTS_JSON` (8 MiB) as JSON, past it `LimitError`.
+  `content::read::PLACEMENTS_JSON` (8 MiB) as JSON, past it `LimitError`. Every other answer is one value, which the
+  service parses as a value (`Json::parse`: at most 256 KiB), so each reader keeps it within that (a row, a
+  component, a map page); the fake game's reader sends placements in parts too, so a test's whole map passes as the
+  game's does.
 - **Map frames** (`mapFrame`): the map screen's two lists, `Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml`
   (each place's maps, `BancName`, and their pictures, `TextureName`) and
   `Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml` (the top-down capture of each place, entry for entry:
@@ -197,8 +200,17 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
   of what its map shows on it (`TBox`, `CollectSign`, `Door`..., each item's `InstanceID` a placement's id), and
   `Room` each room's `Floor` numbers (a placement's room is its `DefaultDungeonRoomIndex`). Its lists place a few
   chests and Gold Skulltulas (five, in four dungeons) a floor lower than their height, so the lists come first.
+  A Master Quest map (`<map>_MQ`) that no place of the menu names has its normal quest's map's place, picture and
+  capture (`content::read::map_menu`, `master_quest_base`), and its floors are read from the maps file that has its
+  page (Master Quest's, below).
 - **Map pages** (`mapParam`): one page of the maps file, `Banc/BancBasedResource/MapParam.byml.zs`, decompressed at
-  each call (`content::read::map_param`; some 120 KiB). The file's root is a dictionary of pages by map; the read
+  each call (`content::read::map_param_in`; some 120 KiB); a page that file lacks from Master Quest's,
+  `AoC1/Banc/BancBasedResource/MapParam.byml.zs` (`MAP_PARAM_MQ_FILE`: the same file with Master Quest's dungeons'
+  pages, `<map>_MQ`, beside the normal quest's; `served::map_param_file` picks the file, and the answer's `file` names
+  it). `mapPages` lists both files' pages (`content::read::map_page_names`: the root's keys whose value is a
+  dictionary and that are a page's name, the normal quest's first, a name the second repeats listed once), each with
+  its file, place and capture (`served::map_pages`, `content::read::map_pages_json`); its log line counts each file's
+  pages and names those with no capture. The file's root is a dictionary of pages by map; the read
   gives a fixed set of its keys, each of one type (`content::read`'s `PAGE_VALUES`, `PAGE_LISTS`, `FLOOR_LISTS`,
   `ROOM` and the entries' fields), by their own names so a path read is a typed patch's path; a key of another type is
   left out, and a list's item that is no dictionary is `null`, so indices stay the file's. Its `Door`,
@@ -224,7 +236,7 @@ the layers, the content stage's [ordered view](#the-ordered-view) its own.
 
 ## The ordered view
 
-The content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read at the call, on the thread the
+The content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) read at the call, on the thread the
 stage runs on, through the `StageReader` the stage gives the running module (`Services::content_reads`). In the game it
 is `api::loader::view::StageView`: the game's files as the merge would serve them if only the mods above the module in
 the list were on.

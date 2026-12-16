@@ -78,7 +78,7 @@ impl Converted {
         let parent = to.parent().ok_or_else(|| fail(to, "no folder above it"))?;
         std::fs::create_dir_all(parent).map_err(|e| fail(parent, e))?;
         // (made new: a folder already there is not this import's, and is left alone)
-        let new = build_core::fsx::temporary(to);
+        let new = build_base::fsx::temporary(to);
         std::fs::create_dir(&new).map_err(|e| fail(&new, e))?;
         let staged = crate::service::Staged::new(new.clone(), to);
         self.copy_into(&new)?;
@@ -243,7 +243,7 @@ fn convert_with(dir: &Path, name: Option<&str>, file_max: u64) -> Result<Convert
     let name = name_or_folder(dir, name);
     let slug = slug(&name);
     let id = format!("local/{slug}");
-    let all = build_core::fsx::files_under(dir).map_err(|e| fail(dir, e))?;
+    let all = build_base::fsx::files_under(dir).map_err(|e| fail(dir, e))?;
     let set = code_mods::is_patch_set(&code_mods::Fs, dir);
     let mut files = Vec::new();
     let mut left_out = Vec::new();
@@ -273,7 +273,7 @@ fn convert_with(dir: &Path, name: Option<&str>, file_max: u64) -> Result<Convert
                 }
             }
         };
-        if !build_core::fsx::relative_ok(&target) || target.split('/').any(|p| p.starts_with('.')) {
+        if !build_base::fsx::relative_ok(&target) || target.split('/').any(|p| p.starts_with('.')) {
             left_out.push(rel_s);
             continue;
         }

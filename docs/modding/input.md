@@ -8,16 +8,26 @@ examples. How it works inside the game is [docs/dev/reference/mods-input.md](../
 
 | Permission | Allows |
 |---|---|
-| `input.read` | `action()` (it reads a key) and its events, `pad.state()`, `pointer.capture()` |
+| none | `action()` and its events (the mod's own keys and chords), `pad.device()` (the kind of controller) |
+| `input.read` | `pad.state()`, `pointer.capture()` |
 | `input.write` | `pad.intercept()`, `press()`, `rumble()`, an action's `consume` |
 
-**A mod never sees the keyboard.** It sees its own actions (held or not), the game's buttons and sticks, and the mouse's
-movement only while its own window is open or it holds the camera. It cannot read what the player types, and its input can
+**A mod that only reacts to keys of its own needs no permission.** Declare each key as a keybind setting and take its
+[action](#actions-keys-and-buttons-the-player-binds): that is the way for a hotkey, never `input.read`. With
+`pad.device()` for the glyphs to show, a mod that reads the game, draws and has keys of its own can do without any
+input permission, and so without the permission prompt (its other permissions all of the low risk:
+[the permission table](permissions.md)).
+
+**A mod never reads the keyboard as a whole.** Of the keys it sees only those of its own keybind settings, each as
+held or not (with no permission: at most 128 a mod, each listed on its page and on the **Keybinds** page, and none
+while the Insert menu, a window or another program has the input), and with `input.read` the game's buttons and sticks
+as the player's bindings make them (keys bound to the game's controls included), and the mouse's movement only while
+its own window is open or it holds the camera. It cannot read what the player types into a field, and its input can
 never operate the Insert menu or answer a permission prompt.
 
 ## Actions: keys and buttons the player binds
 
-Declare a **keybind setting** in `mod.toml`, and ask for its action:
+Declare a **keybind setting** in `mod.toml`, and ask for its action (no permission needed):
 
 ```toml
 [[settings]]
@@ -38,12 +48,27 @@ if (turbo.held()) { /* ... */ }
 ```
 
 - The key is the setting's value: what the player picks in the mod's settings page (the `Keybind` element's names: `F6`,
-  `A`, `Num1`, `Space`...), or the `default`. `pad` is a controller button or a chord, `PadButton` names joined with `+`
-  (`"l+r"`, `"minus+rs"`, in any case); the action is held while the key is down or every button of the chord is. A mod
+  `A`, `Num1`, `Space`...), or the `default`. `pad` is a controller button or a chord, names joined with `+`
+  (`"l+r"`, `"minus+rs"`, in any case): the controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them, either of
+  them when the player gave one a second (a paddle as a second Y holds `"y"` too). So a chord
+  stays where it is when the player moves a control, or turns Sprint on (which moves the left stick's press to Sprint):
+  `"ls+rs"` is still both sticks' presses. The action is held while the key is down or every button of the chord is.
+  The Insert menu's own buttons are never an action's: the Open menu shortcut's controller button alone (Controls →
+  Bindings; Home by default), or all of its chord when it is several, or Plus and Minus together, opens the menu, and
+  the log says so once; a face letter whose button is also that one is held by its other button alone. That one button
+  with others is a chord of its own (`"plus+a"` with Start as the menu's button): the menu opens as the button is let
+  go with no other pressed after it, and never after an action's chord on it fired, so Start then A, or A then Start,
+  fires the chord and the menu stays closed. With
+  Touchpad Map and Pause on, the touchpad's click with a finger on it is the game's Map or Pause, not `touchpad`. While
+  the control bridge's exclusive input or a replay drives the game, the chord is read from the buttons the game is
+  given (a replay's recorded ones), not the player's controllers. A mod
   has at most 128 actions at once, and the mods 1,024 together (`LimitError`).
 - `pressed` and `released` fire once a frame at the most, after `update`, on the frame the action changed.
-- `action("turbo", { consume: true })` (needs `input.write`) keeps the chord's buttons from the game while the chord
-  holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's
+- It needs no permission: it tells the mod only whether its own key or chord is down, a key the player sees and
+  rebinds on the mod's page and the **Keybinds** page, and never while the Insert menu or a window has the input (a key
+  typed into a text field is the field's). Only `consume` needs `input.write`.
+- `action("turbo", { consume: true })` (needs `input.write`) keeps from the game the buttons the chord's buttons
+  press (by the player's bindings) while the chord holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's
   own bindings come first, so pick a key the game's controls do not use.
 - The game's log names each action's key and chord as the action is made (`mods: you/turbo: action turbo on key T and
   pad zl+zr`) and its first press (`action turbo pressed, its first time (by key T)`): when a key seems to do nothing,
@@ -79,6 +104,13 @@ if (s.gyro) yaw -= s.gyro.rate.z * dt;     // degrees a second about the control
 - `device` is the kind of controller the player plays with (`PadDevice`: `nintendo` (a Switch controller), `xbox`, `ps4`, `ps5`, `steamDeck`,
   `keyboard`), as the game's own Auto button prompts tell it: the first controller's by its name and type, `keyboard` with
   none. It is the device's kind, not the player's Button prompts setting. A controller the game does not know is `xbox`.
+  **`pad.device()`** gives the same with no permission, for a mod that only shows the right glyphs (its own key's, or
+  the controller's buttons beside a marker it draws): it reads nothing the player presses.
+
+```js
+import { pad } from "longshot/input";
+const glyphs = pad.device() === "keyboard" ? "keys" : pad.device();   // no input.read needed
+```
 - `gyro` is the controller's motion as the game is given it for aiming, or `null` while the game is given a controller
   lying still: Motion controls off, no controller with a gyroscope, or the game's window behind another (unless the
   player lets the controller count there). `rate` is how fast it turns, in degrees a second, and `accel` what it feels, in

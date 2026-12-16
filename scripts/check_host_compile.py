@@ -35,17 +35,39 @@ def synthetic_gen(work):
 DIRS = ("host", "game")
 
 
+def plain(text):
+    """text with every Windows extended-length prefix taken off: \\\\?\\UNC\\server\\share becomes the ordinary UNC
+    \\\\server\\share, \\\\?\\C:\\ becomes C:\\ (the prefix's case as Windows takes it, any)"""
+    out, i, low = [], 0, text.lower()
+    while True:
+        j = low.find("\\\\?\\", i)
+        if j < 0:
+            return "".join(out) + text[i:]
+        out.append(text[i:j])
+        if low.startswith("unc\\", j + 4):
+            out.append("\\\\")
+            i = j + 8
+        else:
+            i = j + 4
+
+
+def norm(path):
+    """The path normalised as the plan's sources are compared: without an extended-length prefix (plain), and on
+    Windows its case"""
+    return os.path.normcase(os.path.normpath(plain(path)))
+
+
 def host_commands(plan_json, dirs=DIRS, root=ROOT):
     """[(source, argv)] of the plan's units (its --json lines) whose source is in one of dirs under root (by default
     the host's C and the game's, game/: its C and C++; gpu/ adds the renderer's own files, not its third-party parts)"""
     out = []
-    dirs = tuple(os.path.join(os.path.normpath(os.path.join(root, d)), "") for d in dirs)   # (normalised as the sources are)
+    dirs = tuple(os.path.join(norm(os.path.join(root, d)), "") for d in dirs)
     for line in plan_json.splitlines():
         if not line.strip():
             continue
         unit = json.loads(line)
         src = unit["source"]
-        if src.endswith((".c", ".cpp")) and os.path.normpath(src).startswith(dirs):
+        if src.endswith((".c", ".cpp")) and norm(src).startswith(dirs):
             out.append((src, list(unit["argv"])))
     return out
 
@@ -59,7 +81,8 @@ def syntax_only(cmd):
         elif a in ("-o", "-MF", "-MT", "-MQ"):
             skip = True
         elif a not in ("-MD", "-MMD", "-c"):
-            out.append(a)
+            # (a \\?\ path on Windows, a source or in an -I: clang finds no header beside or under one named so)
+            out.append(plain(a))
     return out + ["-fsyntax-only"]
 
 
@@ -97,7 +120,7 @@ def main(argv=None):
         for src, rc, said in pool.map(one, units):
             if rc:
                 failed += 1
-                print("FAILED %s\n%s" % (os.path.relpath(src, ROOT), said.strip()[-4000:]), flush=True)
+                print("FAILED %s\n%s" % (os.path.relpath(norm(src), norm(ROOT)), said.strip()[-4000:]), flush=True)
     print("check_host_compile: %d units of %s, %d failed" % (len(units), ", ".join(dirs), failed))
     return 1 if failed else 0
 

@@ -103,7 +103,7 @@ fn state() -> Option<&'static State> {
             let dir = host_sys::paths::switch("HOS_CLOTH_CAPTURE").filter(|d| !d.is_empty()).map(PathBuf::from);
             let nmax = host_sys::paths::switch("HOS_CLOTH_CAPTURE_N");
             let max = nmax.as_deref().and_then(|n| n.trim().parse::<i64>().ok()).filter(|&n| n >= 0).unwrap_or(2000);
-            let on = crate::switch_on("HOS_CLOTH_DECLINES") || dir.is_some();
+            let on = host_sys::paths::switch_on("HOS_CLOTH_DECLINES") || dir.is_some();
             if !on {
                 return None;
             }

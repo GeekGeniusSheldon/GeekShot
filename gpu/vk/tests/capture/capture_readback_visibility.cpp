@@ -21,6 +21,7 @@ bool implicit_host = false;
 int waits = 0, invalidations = 0, pngs = 0;
 [[noreturn]] void device_lost() { std::abort(); }
 struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
+struct PresentSettled { PresentSettled() {} };     // (RX_VK_PRESENT_SETTLED_WAITS: WSI/copy waits skip recorder settle)
 void require(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "%s\n", why); std::exit(1); }
 }

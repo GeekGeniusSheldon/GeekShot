@@ -480,7 +480,7 @@ primitives are Rust's; the kit (`Button`, `Toggle`, `Row`, `Card` ...) is TypeSc
 | `Image` | `src` (a PNG of the mod's folder), `fit` (`"contain"`, `"cover"`, `"fill"`, `"none"`) | none |
 | `Icon` | `name` (a built-in icon) | none |
 | `Pressable` | `disabled`, `selected`, `help`, `focusKey`, `autoFocus`, `onPress`, `onFocus`, `onBlur` | any |
-| `List` | `count`, `itemSize` (virtual px along it), `first` (the index of its first child), `selected`, `onPress`, `onChange`, `onRange` | the items from `first` |
+| `List` | `count`, `itemSize` (virtual px along it), `first` (the index of its first child), `selected`, `onPress`, `onChange`, `onRange`, `clickSelectsFirst` (a click presses only when it went down on the selected row and that row is still selected as it is let go: on another row it only selects it, on the blank it does nothing) | the items from `first` |
 | `Slider` | `value`, `min`, `max`, `step`, `commitOnRelease`, the input props, `onChange` | none |
 | `Choice` | `options` (texts), `value` (an index), the input props, `onChange` | none |
 | `Keybind` | `value` (a key's name), `pad`, the input props, `onChange` | none |

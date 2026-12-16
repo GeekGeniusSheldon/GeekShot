@@ -113,13 +113,14 @@ typedef struct LsCapabilities {
                                                   reason codes, their text keys once the game has them */
     LsLocked locked[LS_CAPS_LOCKS];            /* the settings locked now, and why */
     /* the choice lists the rows made alone: the choices' own data, which the game names */
-    uint16_t n_aspects;       /* the Aspect ratio's values, in its order */
-    uint16_t aspect_monitors; /* a bit a value: that aspect is the monitor's own shape */
+    uint16_t n_aspects;       /* the Aspect ratio's values past its own Game's 16:9: the monitor's shape, then the shapes */
+    uint16_t aspect_monitors; /* a bit a value: that aspect is the monitor's own shape (the first's) */
     uint16_t n_menu_langs;    /* the Menu language's languages, after its Auto */
     uint16_t n_game_langs;    /* the Game language's */
     uint16_t n_nfc_tags;      /* the NFC folder's tags, in the NFC tag's order */
     uint16_t reserved5[3];    /* (to the lists' 8: no padding the mirror must guess) */
-    char aspects[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];   /* each a shape ("21:9"), "" the monitor's when its own is not known */
+    char aspects[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];   /* the monitor's shape ("21:9", "" when it is not known), then the
+                                                         Output resolution's other shapes, narrowest first (values 2 on) */
     char menu_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];   /* each by its own name */
     char game_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];
     char nfc_tags[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];  /* names as the files have them */

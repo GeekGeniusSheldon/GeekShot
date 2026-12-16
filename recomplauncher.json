@@ -27,7 +27,7 @@
     ],
     "args": [
       "--profile",
-      "{config}/Longshot"
+      "{install}/profile"
     ]
   },
   "prepare": {
@@ -40,7 +40,7 @@
       "--game",
       "{input:game}",
       "--profile",
-      "{config}/Longshot",
+      "{install}/profile",
       "--output",
       "recomplauncher",
       "--compile-shaders",
@@ -112,12 +112,13 @@
       "format": "ini",
       "file": [
         {
-          "path": "{config}/Longshot/settings/launcher.ini"
+          "path": "{install}/profile/settings/launcher.ini"
         }
       ]
     }
   ],
   "saves": [
+    "{install}/profile/saves/save",
     "{config}/Longshot/saves/save",
     "{local}/longshot/save",
     "{local}/longshot/mouse_sens.txt",
@@ -126,6 +127,10 @@
   ],
   "folders": {
     "saves": [
+      {
+        "path": "{install}/profile/saves/save",
+        "if": "{install}/profile/saves/save"
+      },
       {
         "path": "{config}/Longshot/saves/save",
         "if": "{config}/Longshot/saves/save"

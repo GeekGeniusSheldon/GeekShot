@@ -7,6 +7,7 @@ use game_sites::{Handler, SiteCx, SiteId};
 use crate::layout::menus::{
     LAYOUT_COUNT, LAYOUT_PANES, LAYOUT_RES, PANE_LAYOUT, PANE_SIZE, PANE_X, PANE_Y, RES_NAME, RES_PANE_NAMES,
 };
+use crate::lock;
 use crate::mem;
 
 const DRAW: &str = "hud.dpadIcon";
@@ -79,7 +80,7 @@ impl Overrides {
     }
 
     fn anchors(&self) -> MutexGuard<'_, [Option<Anchor>; 4]> {
-        self.anchors.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.anchors)
     }
 
     // Report the first hide or final release so the main thread can attach or detach the draw hook.

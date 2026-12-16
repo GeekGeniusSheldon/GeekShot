@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// (longshot, IndirectQuads: quad_draws.h) An indirect quad draw made drawable: its records rewritten into indexed triangle-list records
+// (modes 0, 2), an indexed draw's quads gathered by phase (mode 1) and their triangles made (mode 3).
+// glslangValidator -V --target-env vulkan1.3 --vn QUAD_DRAWS_COMP_SPV -o quad_draws_comp_spv.h quad_draws.comp
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src_words[]; };
+layout(std430, binding = 1) readonly buffer Count { uint count_words[]; };
+layout(std430, binding = 2) writeonly buffer Dst { uint dst_words[]; };
+layout(std430, binding = 3) coherent buffer State { uint state_words[]; };
+layout(std430, binding = 4) coherent buffer Census { uint census_words[]; };
+layout(push_constant) uniform P {
+    uint mode, first, n, src_word, stride_words, count_word, has_count, dst_word, corners, pattern_quads, positions, unit,
+        index_byte, out16, slot_entries, slot, slots, piece_quads, pieces, max_groups, state_word;
+} pc;
+#include "quad_draws_record.glsl"
+void main() {
+    uint t = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64u;
+    if (pc.mode == 0u) quad_plain_record(t);
+    else if (pc.mode == 1u) quad_indexed_span(t);
+    else if (pc.mode == 2u) quad_indexed_record(t);
+    else quad_expand(t);
+}

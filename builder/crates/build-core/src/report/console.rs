@@ -157,7 +157,7 @@ mod tests {
         tracing::info!(target: "build_core::pads::sys", "pads: a line of SDL3's");
         tracing::info!(target: "build_core::switch2", "switch2: a line of the Switch 2 Pro's driver");
         tracing::info!(target: "build_core::gamecube", "gamecube: a line of the GameCube adapter's driver");
-        tracing::info!(target: "build_core::fsx", "fsx: a line of another part of build_core");
+        tracing::info!(target: "build_base::fsx", "fsx: a line of another part of build_core");
         drop(tee);
     }
 

@@ -151,37 +151,6 @@ pub enum AinbError {
     Add(#[from] add::AddError),
 }
 
-impl AinbError {
-    /// A stable code for the kind of error, which never changes meaning (a new nodes' error has its own).
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            AinbError::NotAinb => "ainb.not_ainb",
-            AinbError::TooLarge => "ainb.too_large",
-            AinbError::Version => "ainb.version",
-            AinbError::PastEnd => "ainb.past_end",
-            AinbError::PoolNotAtEnd => "ainb.pool_not_at_end",
-            AinbError::NodeIndex => "ainb.node_index",
-            AinbError::NodeBody => "ainb.node_body",
-            AinbError::NodeName => "ainb.node_name",
-            AinbError::FileName => "ainb.file_name",
-            AinbError::BadOp => "ainb.bad_op",
-            AinbError::Node(_) => "ainb.node",
-            AinbError::Command(_) => "ainb.command",
-            AinbError::Name(_) => "ainb.name",
-            AinbError::Value(_) => "ainb.value",
-            AinbError::NotData(_) => "ainb.not_data",
-            AinbError::Link(_) => "ainb.link",
-            AinbError::Grow { .. } => "ainb.grow",
-            AinbError::SpecNotJson(_) => "ainb.spec_not_json",
-            AinbError::NotTreeChanges => "ainb.not_tree_changes",
-            AinbError::NoMember(_) => "ainb.no_member",
-            AinbError::Patch { .. } => "ainb.patch",
-            AinbError::Add(e) => e.code(),
-        }
-    }
-}
-
 /// A behaviour tree read, to show and change in place.
 #[derive(Debug, Clone)]
 pub struct Ainb {

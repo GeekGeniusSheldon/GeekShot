@@ -194,7 +194,7 @@ pub fn safe_name(s: &str) -> Result<String> {
         }
     }
     if out.len() > 120 {
-        return Ok(format!("~{}", blobstore::sha256_hex(s.as_bytes())));
+        return Ok(format!("~{}", build_base::key::sha256_hex(s.as_bytes())));
     }
     Ok(out)
 }
@@ -361,8 +361,8 @@ impl Store {
         let path = self.record_path(&record.id, &record.version)?;
         let text = serde_json::to_string_pretty(record)
             .map_err(|e| Error::Record { path: path.clone(), why: e.to_string() })?;
-        build_core::fsx::write_atomic(&path, format!("{text}\n").as_bytes()).map_err(|e| match e {
-            build_core::Error::Io { path, source } => Error::Io { path, source },
+        build_base::fsx::write_atomic(&path, format!("{text}\n").as_bytes()).map_err(|e| match e {
+            build_base::Error::Io { path, source } => Error::Io { path, source },
             other => Error::io(&path, std::io::Error::other(other.to_string())),
         })
     }

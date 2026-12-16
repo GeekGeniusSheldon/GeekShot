@@ -3,7 +3,7 @@
 //! Resolve shared block IDs once here, so both RomFS readers need only a run of descriptors per file.
 use super::{CopyError, NONE, Nup, Record, Title, read_at};
 use crate::le::{le32, le64};
-use build_core::{Error, Result};
+use build_base::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,

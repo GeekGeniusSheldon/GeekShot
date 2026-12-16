@@ -698,7 +698,7 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     // settings write would race this one. Held already: the game is running, and changes them itself)
     let parent = profile.as_deref().and_then(crate::packs::parent);
     let _play = match (writes, parent.or(profile.as_deref())) {
-        (true, Some(p)) => match build_core::lock::ProfileLock::take(p) {
+        (true, Some(p)) => match build_base::lock::ProfileLock::take(p) {
             Ok(Some(lock)) => Some(lock),
             Ok(None) => {
                 return Err(OpError::new(
@@ -734,8 +734,16 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     let mut service = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
     let mut changes: Vec<(String, Option<Value>)> = sets.into_iter().map(|(k, v)| (k, Some(v))).collect();
     if a.has("--reset") {
-        let named: Vec<String> =
-            if keys.is_empty() { m.settings.iter().map(|s| s.id.clone()).collect() } else { keys.to_vec() };
+        // (every key: those this changes, a save's and a run's left to the game; a key named of theirs is refused)
+        let named: Vec<String> = if keys.is_empty() {
+            m.settings
+                .iter()
+                .filter(|s| !matches!(s.store, api::settings::Store::Save | api::settings::Store::Run))
+                .map(|s| s.id.clone())
+                .collect()
+        } else {
+            keys.to_vec()
+        };
         changes.extend(named.into_iter().map(|k| (k, None)));
     }
     let mut changed = Vec::new();

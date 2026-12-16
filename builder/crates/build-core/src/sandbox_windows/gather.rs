@@ -61,7 +61,7 @@ fn make_dirs(p: &str) {
 /// A file the game writes in place made with `text` when it is not there, so its grant has a file to name.
 fn prepare_file(path: Option<&str>, text: &str) {
     if let Some(p) = path.filter(|p| !exists(p)) {
-        let _ = crate::fsx::write_atomic(Path::new(p), text.as_bytes());
+        let _ = build_base::fsx::write_atomic(Path::new(p), text.as_bytes());
     }
 }
 
@@ -105,34 +105,7 @@ fn program_files(program: &std::ffi::OsStr, dir: Option<&str>) -> Vec<String> {
     out
 }
 
-/// The game's arguments as host/sandbox_windows.c `found_of` read them: `--user`, `--romfs`, the image.
-#[derive(Default)]
-struct Args {
-    user: Option<String>,
-    romfs: Option<String>,
-    image: Option<String>,
-    /// `--mod-tests <folder>`: the test mode's folder.
-    mod_tests: Option<String>,
-}
-
-fn args_of(args: &[String]) -> Args {
-    let mut a = Args::default();
-    let mut it = args.iter();
-    while let Some(x) = it.next() {
-        match x.as_str() {
-            "--romfs" => a.romfs = it.next().cloned().or(a.romfs),
-            "--user" => a.user = it.next().cloned().or(a.user),
-            "--compile-shaders" => {
-                it.next();
-            }
-            "--mod-tests" => a.mod_tests = it.next().cloned().or(a.mod_tests),
-            _ if x.starts_with("--") => {}
-            _ if a.image.is_none() => a.image = Some(x.clone()),
-            _ => {}
-        }
-    }
-    a
-}
+type Args = build_base::game_args::GameArgs<String>;
 
 /// The profile's saves folder made and tried (host/save_dir.h `hos_save_dir_check_from`): `None` when there is no
 /// profile or it cannot be used (the game then refuses to start, and says why).
@@ -320,7 +293,7 @@ fn prepare_layer(program_dir: &str, resolve: impl Fn(&str, bool) -> Result<Strin
     if std::fs::read(&file).is_ok_and(|had| had == text.as_bytes()) {
         return Some(file);
     }
-    crate::fsx::write_atomic(&file, text.as_bytes()).ok().map(|()| file)
+    build_base::fsx::write_atomic(&file, text.as_bytes()).ok().map(|()| file)
 }
 
 /// NVIDIA's models folder under `program_data`, when it is a folder of its own: any program may write beside it, so one
@@ -347,7 +320,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     let mut notes = Vec::new();
 
     // (the folders, as the game will find them: host/sandbox_windows.c found_of)
-    let a = args_of(&args);
+    let a = Args::read(&args);
     let beside = a.image.is_none()
         && (Path::new(&game).join("image.bin").exists() || Path::new(&game).join("data\\image.bin").exists());
     // (the user folder: the builder's choice, crate::user_folder, an older build's user\ moved in already by the
@@ -402,12 +375,11 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     let settings_dir = settings.and_then(settings_folder_of).filter(|d| is_dir(Some(d)));
     let mods_dir = profile_part(&env, "mods", &cwd).filter(|d| is_dir(Some(d)));
     let dev_list = env.get("LONGSHOT_DEV_MODS"); // (the development mods' folders, read: four at most)
-    // (the test mode's folder, `--mod-tests` else HOS_MOD_TESTS, as the game reads it (mod_tests.rs start): the game
-    // names its mods in LONGSHOT_DEV_MODS only once started, past this plan, so the folder that holds them is read)
-    let tests = a.mod_tests.as_deref().filter(|t| !t.is_empty()).or_else(|| env.get("HOS_MOD_TESTS"));
+    // (the test mode's folder as the game takes it: the game names its mods in LONGSHOT_DEV_MODS only once started,
+    // past this plan, so the folder that holds them is read)
+    let tests = build_base::game_args::mod_tests_folder(a.mod_tests.as_deref(), env.get("HOS_MOD_TESTS"));
     // (first, so the four kept hold it)
     let dev_mods = tests
-        .filter(|t| *t != "0")
         .into_iter()
         .chain(dev_list.unwrap_or("").split(';'))
         .filter(|p| !p.is_empty())

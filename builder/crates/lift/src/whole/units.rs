@@ -15,7 +15,7 @@
 //! counts. A unit whose key is the one `units.txt` gives for it, and whose file is there with its size, is not lifted
 //! again.
 
-use build_core::key::Key;
+use build_base::key::Key;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A function's size in instructions past which its cost is twice its size (an estimate, from compile times measured

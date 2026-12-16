@@ -7,7 +7,7 @@ use api::journal::Live;
 use api::services::LogLevel;
 use api::settings::{Publish, SettingValue};
 use api::{Mod, ModCx, ModError};
-use game_sites::{Handler, SiteFn, SiteId, chain};
+use game_sites::SiteId;
 
 use crate::settings::{
     self, BUTTONS, FILL_TITLE_SCREEN, HEALTH, HUD_AREA, HUD_LAYOUT, MINIMAP, RESET_HUD_PLACEMENT, ULTRAWIDE_MENUS,
@@ -24,48 +24,8 @@ pub const ID: &str = "system/widescreen";
 /// Its handlers' place among a site's handlers (lowest first; the game's own callback runs last, innermost).
 const PRIORITY: i32 = 0;
 
-/// Why the mod did not start.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum WideError {
-    /// A site refused its handler.
-    #[error("the widescreen handler on {site}: {source}")]
-    Site {
-        /// The site.
-        site: &'static str,
-        /// Why.
-        source: game_sites::SiteError,
-    },
-}
-
-impl WideError {
-    /// A stable number for the error.
-    #[must_use]
-    pub fn code(&self) -> u32 {
-        match self {
-            WideError::Site { source, .. } => 100 + source.code(),
-        }
-    }
-}
-
 /// Widescreen UI, as a native system mod.
 pub struct Widescreen;
-
-/// Adds `f` to the site named `site`, taken off again when the mod stops (its journal's live effect). A site this
-/// game build does not have is skipped, logged.
-fn hook(cx: &mut ModCx<'_>, site: &'static str, f: SiteFn) -> Result<(), WideError> {
-    let Some(id) = SiteId::by_name(site) else {
-        log::say(format!("wide ui: this build has no hook site {site}"));
-        return Ok(());
-    };
-    let handle = chain::add(id, PRIORITY, Handler::Fn(f)).map_err(|source| WideError::Site { site, source })?;
-    cx.journal().live(Live {
-        what: format!("the widescreen handler on {site}"),
-        undo: Box::new(move |_, _| {
-            chain::remove(handle);
-        }),
-    });
-    Ok(())
-}
 
 /// A setting's value as a number, `otherwise` when it cannot be read.
 fn setting_i64(cx: &mut ModCx<'_>, key: &str, otherwise: i64) -> i64 {
@@ -119,7 +79,12 @@ impl Mod for Widescreen {
         cx.api.require(api::bindings::Permission::HooksUnsafe)?;
         publish_rows(cx);
         for (site, f) in HANDLERS {
-            hook(cx, site, f).map_err(|e| ModError::Refused(e.to_string()))?;
+            // (taken off when the mod stops; a site this game build does not have is skipped, logged)
+            if SiteId::by_name(site).is_none() {
+                log::say(format!("wide ui: this build has no hook site {site}"));
+                continue;
+            }
+            let _ = cx.api.site_handler_fn(site, PRIORITY, f)?;
         }
         // (the 16:9 cameras' angle follows the ratio the sites give them: the core's lens, as the field of view's)
         game_core::camera::lens::set_picture(picture::ratio());
@@ -178,11 +143,5 @@ mod tests {
         assert!(m.sites.iter().all(|s| s.starts_with("wide.") || s.starts_with("ui.")));
         assert_eq!(m.settings.len(), 15);
         assert_eq!(m.enabled, api::mods::Enabled::Always);
-    }
-
-    #[test]
-    fn an_error_has_a_stable_code() {
-        let e = WideError::Site { site: "wide.hud", source: game_sites::SiteError::Outcome("wide.hud") };
-        assert_eq!(e.code(), 102);
     }
 }

@@ -1,6 +1,6 @@
 //! The C records, function types and constants `host/game_host.h`'s declarations take ([`crate::ffi`], generated from
 //! the header), each laid out as the host's header that defines it says (`game_call.h`, `input_movie.h`, `romfs.h`,
-//! `game_host.h`, `mod_watch.h`).
+//! `game_host.h`, `mod_watch.h`, `prompt_guides.h`).
 
 use core::ffi::{c_char, c_int, c_void};
 
@@ -135,3 +135,54 @@ pub struct HosNetEvent {
     /// Their length.
     pub len: usize,
 }
+
+/// `HosInputMovieStatus` (`input_movie.h`): what is recorded or played now, as `hos_input_movie_status` fills it.
+#[repr(C)]
+#[derive(Debug, Clone)]
+#[allow(missing_docs, reason = "each field is input_movie.h's, which says what it holds")]
+pub struct HosInputMovieStatus {
+    pub mode: c_int,
+    pub started: c_int,
+    pub held: c_int,
+    pub diverged: c_int,
+    pub frame: u32,
+    pub end: u32,
+    pub link_apart: u32,
+    pub link_checked: u32,
+    pub syncs: u32,
+    pub anchors: u32,
+    pub anchors_wanted: u32,
+    pub largest: f32,
+    pub path: [u8; 512],
+    pub why: [u8; 128],
+    pub last_over: c_int,
+    pub last_clean: c_int,
+    pub last_diverged: c_int,
+    pub last_frame: u32,
+    pub last_end: u32,
+    pub last_syncs: u32,
+}
+
+/// `PgStartupPlacement` (`prompt_guides.h`): the System page's Guide's placement, which the prompts mod lays out
+/// (its `guide::Placement`); host-sys hands it through.
+#[repr(C)]
+pub struct PgStartupPlacement {
+    _opaque: [u8; 0],
+}
+
+/// `GameBinds` (game/game.h): the bindings as `longshot-game` publishes them (its binds.rs).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GameBinds {
+    /// Each control's gamepad inputs (`HOS_PAD_*`, -1 none).
+    pub pad: [[i8; 2]; 32],
+    /// Its keys (Windows key codes, 0 none).
+    pub key: [[u8; 2]; 32],
+    /// Moves on when Sprint's control is reset.
+    pub sprint_resets: u32,
+    /// The Sprint row: 1 on.
+    pub sprint: u8,
+    /// Sprint's Toggle: 1 on.
+    pub sprint_toggle: u8,
+}
+const _: () = assert!(size_of::<GameBinds>() == 136);

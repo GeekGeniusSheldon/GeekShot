@@ -112,6 +112,8 @@ source = "host/posix/display_sdl.c"
 parts = [{block = "static int hos_env_set("}, {block = "static const char *window_title("}, {block = "int hos_display_init(void)"},
          {block = "static DWORD WINAPI headless_renderer_main("}, {block = "static void headless_renderer_start("},
          {block = "void hos_display_start(void)"}, {block = "void hos_display_wait_windowless(HANDLE game)"}]
+# (macOS: the Steam checks that use hos_env_set are another platform's branch, so the cut leaves it unused)
+replace = [["static int hos_env_set(", "[[maybe_unused]] static int hos_env_set("]]
 
 [ds_loop]
 source = "host/posix/display_sdl.c"

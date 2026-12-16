@@ -172,6 +172,10 @@ impl Screen {
         host.rect = self.page();
         host.bar = Some(pane.tabs);
         host.action = Some(pane.action);
+        // The banner's dialog sizes itself inside this room, aligned with the right edge of Exit.
+        // Even in compact it stays below the header as the hints slide in at the bottom.
+        let top = pane.height + (12.0 * dp(pane.unit) * self.density()).round();
+        host.banner_dialog = Some([self.edge(), top, pane.action[2], self.h - self.edge()]);
         host.hint_bar = self.hint_bar();
         // In compact the hint bar pushes the whole card up.
         host.lift = self.compact;

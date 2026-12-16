@@ -82,6 +82,11 @@ static int hos_ab_names(const char *name, int *value) {
     if (value) *value = atoi(v);
     return 1;
 }
+#if defined(__APPLE__)
+static void hos_posix_guest_watch_mark(void) {}   /* (host/posix/darwin_mem.c: the guest watch's marks, none here) */
+#endif
+void *hos_xrealloc(void *old, size_t size, const char *what);
+void *hos_xmalloc(size_t size, const char *what) { return hos_xrealloc(NULL, size, what); }   /* (collect_in's list) */
 void *hos_xrealloc(void *old, size_t size, const char *what) {
     void *p = realloc(old, size);
     if (!p) { printf("out of memory: %s\n", what); exit(2); }

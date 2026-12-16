@@ -94,6 +94,9 @@
  "{name} needs:": "{name} richiede:",
  "Open debug page": "Apri pagina di debug",
  "Enter closes the menu and opens {name}'s debug page in play, if it has one. Its key (above) opens and closes it too; Esc closes it.": "Invio chiude il menu e apre la pagina di debug di {name} in gioco, se ne ha una. Anche il suo tasto (sopra) la apre e la chiude; Esc la chiude.",
+ "Sound volume": "Volume dei suoni",
+ "How loud this mod's own sounds are, over the game's (after the Audio tab's Volume).": "Quanto sono forti i suoni di questa mod, sopra quelli del gioco (dopo il Volume della scheda Audio).",
+ "A key that opens this mod's debug page over the game, and closes it again. None until you set one.": "Un tasto che apre la pagina di debug di questa mod sopra il gioco e la richiude. Nessuno finché non ne imposti uno.",
  "Needs your OK": "Serve il tuo OK",
  "Waits for a build": "Attende una build",
  "Starting": "Avvio",
@@ -178,5 +181,6 @@
  "1 mod did not load. See why in the Mods tab.": "1 mod non è stata caricata. Vedi la scheda Mod.",
  "{n} mods did not load. See why in the Mods tab.": "{n} mod non sono state caricate. Vedi la scheda Mod.",
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Può disegnare i propri indicatori sulla mappa e sulla minimappa, mostrare o nascondere le icone della mappa del gioco e spostare il cursore e il piano della mappa",
- "Can make Navi say one of her lines": "Può far dire a Navi una delle sue frasi"
+ "Can make Navi say one of her lines": "Può far dire a Navi una delle sue frasi",
+ "Can make the game's characters and objects play their own sounds": "Può far riprodurre ai personaggi e agli oggetti del gioco i loro suoni"
 }

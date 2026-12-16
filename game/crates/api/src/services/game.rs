@@ -14,9 +14,10 @@ use std::rc::Rc;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorInfo, Age, EventId, FilterId, FlagChange, FlagsChange, GameApi, GameFlagKind, GameFlagsApi, GameMode,
-    GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat,
-    PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
+    ActorInfo, Age, EventId, FilterId, FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode,
+    GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, Permission, PlayerApi, PlayerAttention, PlayerChanges,
+    PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource,
+    SpeedRateOptions, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -207,7 +208,7 @@ fn filter_names(f: &Value) -> Vec<&str> {
 fn watched_hashes(s: &Services, watched: &[(ModId, Option<Value>)]) -> HashSet<u32> {
     watched
         .iter()
-        .filter(|(id, _)| s.holds(id, "state.read"))
+        .filter(|(id, _)| s.holds_p(id, Permission::StateRead))
         .filter_map(|(_, f)| f.as_ref())
         .flat_map(filter_names)
         .map(flag_hash)
@@ -421,7 +422,7 @@ impl Services {
             if !scripts.listened(ev as u16) {
                 return Vec::new();
             }
-            scripts_subs(&*scripts, ev).into_iter().filter(|(id, _)| s.holds(id, "state.read")).collect()
+            scripts_subs(&*scripts, ev).into_iter().filter(|(id, _)| s.holds_p(id, Permission::StateRead)).collect()
         };
         let maps =
             !listens(self, EventId::GameMapLoading).is_empty() || !listens(self, EventId::GameMapLoaded).is_empty();
@@ -905,7 +906,24 @@ impl PlayerApi for Services {
             skulltulas: p.tokens,
             heart_pieces: p.pieces,
             air_peak_y: p.air_peak.map(f64::from),
+            gait: game_core::debug::gait_now().map(|g| match g {
+                game_core::debug::Gait::Walk => Gait::Walk,
+                game_core::debug::Gait::Run => Gait::Run,
+                game_core::debug::Gait::Sprint => Gait::Sprint,
+            }),
         }))
+    }
+
+    fn speeds(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerSpeeds>> {
+        if game_core::player::actor().is_none() {
+            return Ok(None);
+        }
+        Ok(game_core::debug::own_speeds()
+            .map(|(run, sprint)| PlayerSpeeds { run: f64::from(run), sprint: f64::from(sprint) }))
+    }
+
+    fn actor(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        self.player_actor(cx)
     }
 
     fn target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
@@ -914,6 +932,18 @@ impl PlayerApi for Services {
 
     fn attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
         self.player_attention(cx)
+    }
+
+    fn prefer_target(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
+        self.player_prefer_target(cx, Some(actor))
+    }
+
+    fn clear_preferred_target(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        self.player_prefer_target(cx, None).map(|_| ())
+    }
+
+    fn block_lock_on(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
+        self.player_block_lock_on(cx)
     }
 
     fn set(&self, cx: &mut CallCx<'_>, changes: &PlayerChanges) -> ApiResult<bool> {
@@ -933,12 +963,12 @@ impl PlayerApi for Services {
         self.player_reset_air_peak(cx)
     }
 
-    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64) -> ApiResult<bool> {
-        self.player_set_speed_rate(cx, rate)
+    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64, options: &SpeedRateOptions) -> ApiResult<bool> {
+        self.player_set_speed_rate(cx, rate, options.gait)
     }
 
-    fn clear_speed_rate(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
-        Ok(self.player_clear_speed_rate(cx))
+    fn clear_speed_rate(&self, cx: &mut CallCx<'_>, options: &SpeedRateOptions) -> ApiResult<bool> {
+        Ok(self.player_clear_speed_rate(cx, options.gait))
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {
@@ -982,6 +1012,8 @@ impl PlayerApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // (flag reads keep no callback, make no promise and charge no heap)
+    use crate::call::Unasked;
 
     /// Two names of one hash (`Test.S84711` and `Test.S107732`, a murmur3 collision) take one place in the game's
     /// watch, as `on()` counts them: a list of 1,024 names over 1,023 hashes and one single flag more are all watched.
@@ -1054,24 +1086,6 @@ mod tests {
             Some(own.as_str()),
             "a mod's tests name its flags as the mod does"
         );
-    }
-
-    /// Flag reads keep no callback, make no promise and charge no heap.
-    struct Unasked;
-
-    impl crate::call::CallHost for Unasked {
-        fn promise(&mut self) -> Promise {
-            unreachable!()
-        }
-        fn call_now(&mut self, _: CallbackId) -> ApiResult<Value> {
-            unreachable!()
-        }
-        fn keep(&mut self, _: CallbackId) {}
-        fn release(&mut self, _: CallbackId) {}
-        fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> {
-            None
-        }
-        fn fault(&mut self, _: &str, _: &str) {}
     }
 
     /// Text and float reads return null before GameDataMgr exists. A malformed content name still fails.

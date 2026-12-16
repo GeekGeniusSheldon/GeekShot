@@ -56,7 +56,7 @@
 //! with this one's name and key, its frame decompressed to these raw bytes, is taken as it is, the bytes compressing
 //! them again would give, and the rest are compressed.
 
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -382,7 +382,7 @@ pub fn tool_dir(name: &str) -> Option<PathBuf> {
     TOOLS.lock().unwrap_or_else(|p| p.into_inner()).get(name).cloned()
 }
 
-use build_core::key::to_hex as hex;
+use build_base::key::to_hex as hex;
 
 /// An unpacked pack.
 #[derive(Clone, Debug)]
@@ -409,7 +409,7 @@ fn bad(why: impl Into<String>) -> Error {
     )
 }
 
-use build_core::fsx::{link_inside, relative_ok as path_ok, through_link};
+use build_base::fsx::{link_inside, relative_ok as path_ok, through_link};
 
 fn read_exact(r: &mut impl Read, n: usize) -> Result<Vec<u8>> {
     let mut b = vec![0; n];

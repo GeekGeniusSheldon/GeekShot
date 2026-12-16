@@ -10,7 +10,7 @@
 //! list, never a URL or a source of its own, and an `install` or `update` only of a release (id, source, version,
 //! sha256) a `search` or `details` answer listed.
 //!
-//! Every message is a JSON text in `BUILDER_JSON` frames (build_core::frame's format, [`frame`]): one datagram each on
+//! Every message is a JSON text in `BUILDER_JSON` frames (wire::frame's format, [`frame`]): one datagram each on
 //! Linux's SOCK_SEQPACKET socket, a header then its payload on Windows' pipes, a run of them past 16 KiB. Without a channel ([`link`] is `None`: the game was not started by a
 //! builder) nothing can be installed, and the Mods tab writes the profile itself, as before.
 
@@ -28,10 +28,8 @@ pub const LINE_MAX: usize = frame::MESSAGE_MAX;
 
 /// (Windows) The confined game's files through the builder.
 pub mod files;
-/// The channel's frames: build-core's own module, the same file (it is plain std), so both ends frame alike.
-#[allow(dead_code)]
-#[path = "../../../../builder/crates/build-core/src/frame.rs"]
-pub(crate) mod frame;
+/// The channel's frames: the builder's own codec (the wire crate), so both ends frame alike.
+pub(crate) use wire::frame;
 /// The confined game's controllers through the builder.
 pub mod pads;
 /// The builder's connections beside the channel: the pads' and the files'.
@@ -602,7 +600,7 @@ impl Read for PassReader {
             m.msg_iovlen = 1;
             m.msg_control = ctl.as_mut_ptr().cast();
             m.msg_controllen = std::mem::size_of_val(&ctl) as _;
-            let n = libc::recvmsg(self.0.as_raw_fd(), &raw mut m, libc::MSG_CMSG_CLOEXEC);
+            let n = libc::recvmsg(self.0.as_raw_fd(), &raw mut m, CMSG_CLOEXEC);
             if n < 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -612,7 +610,10 @@ impl Read for PassReader {
                     let data = libc::CMSG_DATA(c).cast::<libc::c_int>();
                     let k = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<libc::c_int>();
                     for i in 0..k {
-                        let fd = OwnedFd::from_raw_fd(std::ptr::read_unaligned(data.add(i)));
+                        let raw_fd = std::ptr::read_unaligned(data.add(i));
+                        #[cfg(target_os = "macos")]
+                        libc::fcntl(raw_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                        let fd = OwnedFd::from_raw_fd(raw_fd);
                         let mut q = PASSED_FDS.lock().unwrap_or_else(PoisonError::into_inner);
                         if q.len() < 8 {
                             q.push_back(fd);
@@ -975,7 +976,23 @@ fn send_beside(msg: &str, fd: i32) -> std::io::Result<()> {
         std::ptr::write_unaligned(libc::CMSG_DATA(c).cast::<libc::c_int>(), fd);
         libc::sendmsg(sock, &raw const m, libc::MSG_NOSIGNAL)
     };
-    if w == frame.len() as isize { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    if w < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // (macOS's stream may take part of it: the rest written after, the fd gone with the first part)
+    let mut rest = &frame[w as usize..];
+    while !rest.is_empty() && frame::STREAM && w > 0 {
+        // SAFETY: a plain send of bytes that outlive the call.
+        let k = unsafe { libc::send(sock, rest.as_ptr().cast(), rest.len(), libc::MSG_NOSIGNAL) };
+        if k < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        if k <= 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        rest = &rest[k as usize..];
+    }
+    if rest.is_empty() { Ok(()) } else { Err(std::io::ErrorKind::WriteZero.into()) }
 }
 #[cfg(not(unix))]
 fn send_beside(_msg: &str, _fd: i32) -> std::io::Result<()> {
@@ -1117,14 +1134,43 @@ pub unsafe extern "C" fn game_builder_bug_report(
     }
 }
 
-/// The download's bytes in a file of the game's own: Linux a memory file; Windows a temporary file that goes when its
+/// recvmsg's flag for close-on-exec descriptors: MSG_CMSG_CLOEXEC; macOS has none (each fd received is set after).
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) const CMSG_CLOEXEC: libc::c_int = libc::MSG_CMSG_CLOEXEC;
+#[cfg(target_os = "macos")]
+pub(crate) const CMSG_CLOEXEC: libc::c_int = 0;
+
+/// (macOS) A private regular file, its name unlinked at once: what memfd gives on Linux. XNU's POSIX shared memory has no
+/// read, write or pwrite, and a pid-named one collides within a process; mkstemp's name is unique.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn anonymous_file(stem: &str) -> libc::c_int {
+    use std::os::unix::ffi::OsStrExt;
+    let mut template = std::env::temp_dir().join(format!("{stem}-XXXXXX")).as_os_str().as_bytes().to_vec();
+    template.push(0);
+    // SAFETY: a NUL-terminated, writable template that mkstemp fills in; the name is unlinked once open.
+    unsafe {
+        let fd = libc::mkstemp(template.as_mut_ptr().cast());
+        if fd >= 0 {
+            libc::unlink(template.as_ptr().cast());
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        fd
+    }
+}
+
+/// The download's bytes in a file of the game's own: Linux a memory file; macOS a private unlinked file; Windows a temporary file that goes when its
 /// last handle closes (the builder's copy included).
 #[cfg(unix)]
 #[allow(unsafe_code)]
 fn download_file(bytes: &[u8]) -> Option<std::fs::File> {
     use std::os::fd::FromRawFd;
     // SAFETY: a plain call with a NUL-terminated name; the descriptor is owned by the File below.
+    #[cfg(not(target_os = "macos"))]
     let fd = unsafe { libc::memfd_create(c"longshot-download".as_ptr(), libc::MFD_CLOEXEC) };
+    // (macOS: no memfd; a private file unlinked at once, which write_all and the builder's read take: anonymous_file)
+    #[cfg(target_os = "macos")]
+    let fd = anonymous_file("longshot-download");
     if fd < 0 {
         return None;
     }

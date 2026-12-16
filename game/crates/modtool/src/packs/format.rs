@@ -144,7 +144,7 @@ impl Manifest {
         if m.name.len() > 128 || m.name.chars().any(char::is_control) {
             return Err(failed("pack name must be a single line of at most 128 bytes"));
         }
-        for (label, text, limit) in [("summary", &m.summary, 200), ("description", &m.description, 1024)] {
+        for (label, text, limit) in [("summary", &m.summary, 222), ("description", &m.description, 1024)] {
             if text.len() > limit || text.chars().any(char::is_control) {
                 return Err(failed(format!("pack {label} must be a single line of at most {limit} bytes")));
             }

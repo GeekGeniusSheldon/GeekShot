@@ -24,7 +24,17 @@ use std::sync::{Mutex, OnceLock};
 /// The process's windows (one Slint event loop a process): opened only when one is shown.
 pub fn ui() -> &'static ui::Ui {
     static UI: OnceLock<ui::Ui> = OnceLock::new();
-    UI.get_or_init(ui::Ui::new)
+    UI.get_or_init(|| {
+        ui::before_cancel_exit(stop_before_exit);
+        ui::Ui::new()
+    })
+}
+
+/// What a build cleans up on its way out, done before an exit that skips it (Cancel, a panic): the shader preparation
+/// beside the compile stopped and its staging folder removed, waiting 5 s at most (what is left goes at the next
+/// build's start).
+pub fn stop_before_exit() {
+    build_driver::shaders::stop_early_preparations(std::time::Duration::from_secs(5));
 }
 
 fn output() -> crate::output::Output {

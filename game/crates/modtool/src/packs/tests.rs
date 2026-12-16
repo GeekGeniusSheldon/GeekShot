@@ -1024,3 +1024,13 @@ fn a_pin_changed_since_the_prefetch_is_fetched_again_under_the_lock() {
         assert_eq!(got, hash_of(&two), "the changed pin's files, not the prefetched ones");
     });
 }
+
+#[test]
+fn a_pack_summary_may_be_222_bytes() {
+    // (the same cap as LongshotMods' index, so a summary it publishes is one Longshot reads)
+    let manifest = |summary: &str| {
+        format!("v=1\nid='me/a'\nname='A'\nversion='1.0.0'\nlongshot='>= 4'\nsummary='{summary}'\ndescription=''\n")
+    };
+    assert!(Manifest::parse(manifest(&"a".repeat(222)).as_bytes(), false).is_ok());
+    assert!(Manifest::parse(manifest(&"a".repeat(223)).as_bytes(), false).is_err());
+}

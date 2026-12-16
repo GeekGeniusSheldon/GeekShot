@@ -18,7 +18,7 @@ queue, saved on the PC, and is given at the next frame where the game can take a
 not loading); when the game has taken it, `granted` fires with this mod's id and the key, and the Promise settles \
 `given` at the same frame. With a key, a grant is made once: a second grant with the same key does nothing and settles \
 `known`, in this session and later ones, as a multiworld client needs. A name the game has no pouch content of \
-settles `dropped`: its `PouchActorInfo` read and no row of it (one that cannot be read keeps it waiting). A pouch with no room keeps it waiting (the Promise too). A grant given since the game last saved is given \
+settles `dropped`: its `PouchActorInfo` read and no row of it (one that cannot be read keeps it waiting). Ammunition with no room in its bag keeps it waiting (the Promise too), tried again until there is room. So does a grant a gift (`rules.rewards`) gives ammunition in place of, with no room for that ammunition, even of a name with no pouch content: it is given once there is room, and dropped only while no gift gives an item in its place. A grant given since the game last saved is given \
 again when a save is loaded; its Promise has settled already. A grant waiting from an earlier session has no Promise, \
 and a mod that stops leaves its Promises pending (the grants still wait in the queue)."""
 params = [
@@ -202,6 +202,19 @@ payload = "ItemGrantedEvent"
 doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's \
 `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the \
 items were added. Rupees and hearts are not items here (`player.state()` has them)."""
+
+[[event]]
+name = "equipmentChanged"
+since = "0.1"
+permission = "items.read"
+phase = "acquire"
+order = 43
+payload = "EquipmentChangedEvent"
+doc = """What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on \
+D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after \
+the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the \
+game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save \
+loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`)."""
 
 [[event]]
 name = "checksReset"

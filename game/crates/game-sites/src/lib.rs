@@ -25,7 +25,7 @@
 //! - [`vslot`]: the `vslot` sites, a host thunk put in a vtable's slot at the start;
 //! - [`phase`]: the frame phases, and the [`MainThread`] token only the acquire phase makes (and `phase::in_place`, for
 //!   a mod's serial site reached on that thread between two phases);
-//! - `ffi`: the same as C functions, for the host's own C features on sites, and `game_phase_run`.
+//! - `ffi`: `game_phase_run`, which the host's frame calls.
 //!
 //! A dormant site costs the hook one byte load and a predicted branch, as before. docs/dev/reference/hooks.md has
 //! the whole; game/DESIGN.md, "Site chains", the rules.

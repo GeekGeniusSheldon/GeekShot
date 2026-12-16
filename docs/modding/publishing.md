@@ -166,7 +166,7 @@ patches](files.md#asset-patches), which copy the spans the diff finds from the p
 | Source | What it is | Its releases |
 |---|---|---|
 | **A repo** | an index of many mods, `longshot-repo.json`, signed: at the root of a git repository, or at an HTTPS URL (a static site) | the index's entries |
-| **A single mod in git** | a git repository with `mod.toml` at its root, or at a folder (`--path DIR`, or `?path=sub/dir` in the URL) | its tags: a tag named as a version (`v1.2.0`, `1.2.0`) is that version, any other tag the version its `mod.toml` has there (the newest 32 tags); with "follow the branch" (`--follow-branch`) the default branch's newest commit too, as a pre-release |
+| **A single mod in git** | a git repository with `mod.toml` at its root, or at a folder (`--path DIR`, or `?path=sub/dir` in the URL) | its tags, each the version its `mod.toml` has there (the newest 32 tags); a tag named as a version (`v1.2.0`, `1.2.0`) is one only when its `mod.toml` says that version; with "follow the branch" (`--follow-branch`) the default branch's newest commit too, as a pre-release |
 | **A single `.lsmod`** | an HTTPS URL to a package | one release, a new one when the file at the URL changes |
 
 A git URL is `https://...`, a forge's repository page, `ssh://...` or `git@host:path`; it is fetched shallow, with the
@@ -234,6 +234,14 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 - A mod's `id` is its manifest's; `name`, `summary`, `description`, `source_code`, `tags`, `icon`, `screenshots` and
   `updated` are optional: what a list shows before the mod is installed (the builder downloads the pictures, capped in
   size, and the game never fetches anything itself). The signed index describes the newest live version.
+  A `description` may hold the manifest's [line breaks](manifest.md#line-breaks), but builders before that rule refuse
+  the whole index for one: until every builder players still use reads them, an index carries it on one line (each
+  line break a space). LongshotMods' tools do so
+  ([LongshotMods #43](https://git.magicbean.dev/MagicBeanDev/LongshotMods/pulls/43)): a mod's description given in a
+  submission's `[[release]]` table may have line breaks, and the site's `listing.json` keeps them. The tools still
+  refuse a release whose own `mod.toml` has one in its description (a build leaves it out), until a Longshot release
+  reads them: a player's builder reads that `mod.toml` when it installs the release, and a builder from before the rule
+  refuses it.
   The site uses `listing.json` alongside it to show each version's description, Markdown and gallery. The
   name and icon are shared. For the fields read from a release and how to override them, see
   [submitting a mod](submitting.md#3-submit-it). The installed files still come from the pinned release.

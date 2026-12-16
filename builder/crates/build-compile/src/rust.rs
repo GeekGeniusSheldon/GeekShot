@@ -37,11 +37,18 @@ pub enum Target {
     WindowsGnu,
     /// Windows through MSVC's link (a developer's build without llvm-mingw).
     WindowsMsvc,
+    /// macOS on Apple silicon.
+    MacosArm64,
+    /// macOS on x86-64.
+    MacosX64,
 }
 
 impl Target {
-    /// The target of a game built with `tc`: llvm-mingw's Windows, MSVC's, or Linux.
+    /// The target of a game built with `tc`: macOS's architecture, llvm-mingw's Windows, MSVC's, or Linux.
     pub fn of(tc: &crate::toolchain::Toolchain) -> Target {
+        if tc.macos {
+            return if tc.arch == "arm64" { Target::MacosArm64 } else { Target::MacosX64 };
+        }
         match (tc.windows, tc.mingw.is_some()) {
             (false, _) => Target::Linux,
             (true, true) => Target::WindowsGnu,
@@ -55,6 +62,8 @@ impl Target {
             Target::Linux => "x86_64-unknown-linux-gnu",
             Target::WindowsGnu => "x86_64-pc-windows-gnullvm",
             Target::WindowsMsvc => "x86_64-pc-windows-msvc",
+            Target::MacosArm64 => "aarch64-apple-darwin",
+            Target::MacosX64 => "x86_64-apple-darwin",
         }
     }
 
@@ -64,6 +73,8 @@ impl Target {
             Target::Linux => "linux-x64",
             Target::WindowsGnu => "windows-x64",
             Target::WindowsMsvc => "windows-x64-msvc",
+            Target::MacosArm64 => "macos-arm64",
+            Target::MacosX64 => "macos-x64",
         }
     }
 
@@ -74,7 +85,13 @@ impl Target {
 
     /// The platform a release's program for this system carries the library for (llvm-mingw's Windows, or Linux).
     pub fn this_system() -> Target {
-        if cfg!(windows) { Target::WindowsGnu } else { Target::Linux }
+        if cfg!(windows) {
+            Target::WindowsGnu
+        } else if cfg!(target_os = "macos") {
+            if cfg!(target_arch = "aarch64") { Target::MacosArm64 } else { Target::MacosX64 }
+        } else {
+            Target::Linux
+        }
     }
 
     /// The library's file name.
@@ -88,8 +105,10 @@ impl Target {
     /// What Rust's standard library needs of the system, past what the host already links.
     pub fn system_libs(self) -> &'static [&'static str] {
         match self {
-            Target::Linux => &[],
-            Target::WindowsGnu | Target::WindowsMsvc => &["-lntdll", "-luserenv", "-lws2_32", "-lbcrypt"],
+            Target::Linux | Target::MacosArm64 | Target::MacosX64 => &[],
+            Target::WindowsGnu | Target::WindowsMsvc => {
+                &["-lntdll", "-luserenv", "-lws2_32", "-lbcrypt", "-lsynchronization"]
+            } // (std's WaitOnAddress / WakeByAddress*)
         }
     }
 }
@@ -466,6 +485,8 @@ mod tests {
         crate::toolchain::Toolchain {
             windows: false,
             mingw: None,
+            macos: false,
+            arch: String::new(),
             cc: PathBuf::from("/pinned/llvm/bin/clang"),
             cxx: PathBuf::from("/pinned/llvm/bin/clang"),
             cxx_mode: vec!["--driver-mode=g++".into()],

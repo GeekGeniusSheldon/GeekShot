@@ -139,7 +139,7 @@ the lift writes their symbols into the rules' code. A built-in mod's file and a 
 [[value]]
 name = "frame.seconds"                 # (a rule site's value names it)
 doc = "The frame's real time at the step divides, a float's bits (host/nn_vi.c)"
-type = "uint32_t"                      # (its C type: the rule's, uint32_t for mul_f32 and scale_f32, uint64_t for note_u64)
+type = "uint32_t"                      # (its C type: the rule's, uint32_t for mul_f32, scale_f32 and or_u32, uint64_t for note_u64)
 symbol = "hos_frame_seconds_bits"      # (the host's volatile C variable, defined by the feature that owns it)
 
 [[table]]
@@ -322,22 +322,21 @@ of which one answers. A Rust callback is a `fn(&mut SiteCx) -> i32` (or a shared
 grace below); the host's own C features on sites are `Handler::C` (the zstd decodes, `host/hos_zstd.c`: they wrap the
 native libzstd). The renderer's sites (Native HDR's `render.sceneFormat`, the dynamic resolution's `dynres.*`, the
 fixed scale's `render.fixedScale*`) are Rust too, `game_core::render`, over the renderer's state the host sets at each
-present (`host_sys::render`). The C functions below (`hos_site_set`,
-`hos_site_add`, `hos_site_next` ...) stay, over the same runtime, for that C. Handlers chain
-around the core with `chain::add(site, priority, handler)` (`hos_site_add(name, fn, priority)` from C), as MixinExtras'
-wrap handlers do where a replacement would shut every other out:
+present (`host_sys::render`). Handlers chain around the core with `chain::add(site, priority, handler)`, as
+MixinExtras' wrap handlers do where a replacement would shut every other out:
 
 - they run lowest `priority` first, the earlier added first among equal priorities, and the site's own callback last,
   innermost;
-- each runs the rest with `cx.next()` (`hos_site_next(c)` in C), which returns their answer, and returns the site's answer itself. A wrap
-  of a call (a `replace` site on a `bl`, whose own callback makes the call) or of a return value does its work before
-  and after `hos_site_next`, and a condition (`allow`) is `return ok(c) && hos_site_next(c);`. A handler that does not
-  call `hos_site_next` stops the chain there;
-- `hos_site_remove(handle)` takes one off (`hos_site_add` returns the handle, or 0 for no such site, no handler, a
-  site that changes the outcome on a worker thread ([below](#who-may-change-the-outcome)), or a site that already
-  holds `HOS_SITE_HANDLERS`, 8). With none left, the site's own callback is in its slot itself again.
-  A hook already in the site's chain on another thread may still run the removed handler; `hos_site_remove_then(handle,
-  done, user)` calls `done(user)` once no hook that was in the chain at the removal is left (the site's readers, below), at the acquire phase's reclaim: where what the handler used may go.
+- each runs the rest with `cx.next()`, which returns their answer, and returns the site's answer itself. A wrap of a
+  call (a `replace` site on a `bl`, whose own callback makes the call) or of a return value does its work before and
+  after `cx.next()`, and a condition (`allow`) answers `ok(cx) && cx.next() != 0`. A handler that does not call
+  `next` stops the chain there;
+- `chain::remove(handle)` takes one off (`chain::add` returns the handle, or an error for a site that changes the
+  outcome on a worker thread ([below](#who-may-change-the-outcome)) or one that already holds `chain::HANDLERS`, 8).
+  With none left, the site's own callback is in its slot itself again. A hook already in the site's chain on another
+  thread may still run the removed handler; `chain::remove_retired(handle)` gives a guard that says when no hook that
+  was in the chain at the removal is left (the site's readers, below), at the acquire phase's reclaim: where what the
+  handler used may go.
 
 While no handler is added, nothing changes: the hook calls the site's own callback, and a dormant site costs its flag's
 load and a predicted branch (a C owner sits in the slot itself, a Rust owner behind the site's plain trampoline). One
@@ -370,12 +369,11 @@ does the work in its place), is one of two things:
   retries' replaced calls); or
 - **an inline data rule** (below): the lifter's own code over a host value, no callback at all.
 
-Never a callback set at run time (a site with no `engine`, off until `hos_site_set()`): nothing orders its answer with
+Never a callback set at run time (a site with no `engine`, off until `chain::set_owner`): nothing orders its answer with
 the game's other threads. The reader checks it (`sites::check_site`, with the engine sites, the rows with `engine`,
 when it reads a build's table): a site with one of those forms on a worker thread that is neither stops the lift,
 naming the site. Each such site is an outcome site, read from its row's keys (`site_table::row_decides_on_worker`;
-game-sites' `build.rs` marks it in the site table), and the runtime refuses it an owner, a handler or a subscriber at run time (`SiteError::Outcome`; `hos_site_add`,
-`hos_site_set` answer 0). The other forms
+game-sites' `build.rs` marks it in the site table), and the runtime refuses it an owner, a handler or a subscriber at run time (`SiteError::Outcome`). The other forms
 (`entry` without `can_return`, `return`, `after`, `before`) leave the game's own instructions and branches in place
 (their callbacks may still change the registers the game reads next), and are not checked here; on the `serial` thread
 any form may be any site's.
@@ -392,6 +390,7 @@ table: [the values and tables](#the-values-and-tables-the-rules-read)). Off is a
 | `mul_f32` | `sN:f32:out`, `sM:f32:in` | `uint32_t`, a float's bits | `out = in * value` when the value is not 0 (after a divide: the divide still runs, its flags as before) |
 | `scale_f32` | `sN:f32:out` | `uint32_t`, a float's bits | `out *= value` unless the value is 0 or 1.0 |
 | `note_u64` | `xN:...:what` | `uint64_t` | `value = what`: the game tells the host something with a store, no call |
+| `or_u32` | `wN:u32:out` | `uint32_t` | `out \|= value` (a W write: zero-extended) when the value is not 0; 0 leaves the register as it was: a flag of the game's set while the host holds it (`hud.lockOnHidden`) |
 | `life_rules_hit` | `xN:ptr:target`, `xN:ptr:life`, `wN:u32:old`, `wN:u32:next`, `wN:u32:hit` | a table (`[[table]]`) | for a write that lowers the life (`next < old`, tested first) while a table is published, `next = hos_rules_life(c, table, target, life, old, next, hit)`: the mods' damage rules at an actor's life write |
 | `actor_writes` | `xN:ptr:actor` | a table | while a table is published, `hos_actor_writes(c, table, actor)`: the mods' writes to an actor, made at the entry of its own update |
 | `actor_binds` | `xN:ptr:actor` | a table | while a table is published, `hos_actor_binds(c, table, actor)`: the mods' asked clears and binds of an actor's model bind, made at the entry of its own update |
@@ -402,30 +401,34 @@ table: [the values and tables](#the-values-and-tables-the-rules-read)). Off is a
 | `reward_rules_drop` | `xN:ptr:drop`, `xN:ptr:info` | a table | while a table is published, `hos_rewards_drop(c, table, drop, info)`: the mods' rewards, where a placement's drop was just read |
 | `reward_rules_gift` | `xN:ptr:frame`, `xN:ptr:node` | a table | while a table is published, `hos_rewards_gift(c, table, frame, node)`: the mods' gifts, where an event action is about to give an item by name |
 | `reward_rules_count` | `xN:ptr:frame`, `wN:u32:count` | a table | while a table is published, `count = hos_rewards_gift_count(c, table, frame, count)`: an event gift's count, after `reward_rules_gift` wrote the gift |
+| `reward_rules_text` | `xN:ptr:name` | a table | while a table is published, `hos_rewards_text(c, table, name)`: an item-get label's name (the address of its text pointer) pointed at a gift's item |
+| `reward_rules_text_found` | `xN:ptr:out`, `xN:ptr:name`, `wN:u32:found` | a table | while a table is published, `found = hos_rewards_text_found(c, table, out, name, found)`: the message's label looked up; the name given back, and the builder called again with it when the gift's item has no such label |
+| `reward_rules_caption_found` | `xN:ptr:out`, `xN:ptr:name`, `wN:u32:second`, `wN:u32:found` | a table | as `reward_rules_text_found`, for the caption: `found = hos_rewards_caption_found(c, table, out, name, second, found)`, a second caption the gift's item has not trying its item-get message |
 | `scale_rules`, `scale_rules_by` | `wN:u32:value` (and `wM:u32:key`) | a table | while a table is published, `value = hos_rules_scale(c, table, key, value)` (`scale_rules`: key 0): the mods' scale rules (heals, falls, rupees by their reason) |
 | `bottle_rules` | `wN:u32:content` | a table | while a table is published, `content = hos_rules_bottle(c, table, content)`: the mods' bottles, where an event fills an empty bottle |
 | `price_rules` | `xN:ptr:node`, `xN:ptr:shop`, `xN:u64:at`, `wN:u32:price` | a table | while a table is published, `price = hos_rules_price(c, table, node, shop, at, price)`: the mods' prices, where a shop entry's price was just read |
 | `actor_lights` | `xN:ptr:slot`, `wN:u32:state` | a table | while a table is published, `state = hos_actor_lights(c, table, slot, state)`: a query's answer, 2 (lit) for an actor a mod lit |
 | `spawn_rules_max`, `spawn_rules_life` | `xN:ptr:target`, `xN:ptr:cell`, `wN:u32:value` | a table | while a table is published, `value = hos_rules_spawn_max(...)` / `hos_rules_spawn_life(...)`: the mods' actor-life rules at a life component's set-up |
 | `query_answer` | `xN:ptr:node`, `wN:u32:answer` | a table | while a table is published, `answer = hos_query_answer(c, table, node, answer)`: a behaviour-tree query's answer, the mods' for an actor a mod answered for (one table a query) |
+| `lock_on_pick` | `xN:ptr:component`, `xN:ptr:node` | a table | while a table is published, `node = hos_lock_on_pick(c, table, component, node)`, the whole X register (the one answer that is not 32 bits): the candidate node Link's lock-on takes, the mods' preferred target's when it is among his attention component's candidates |
 
-A table names a template and its registers, never code. Templates are added to `Rule` (`game/crates/site-table/src/table.rs`)
-and their lowering to `builder/crates/edits/src/site.rs` (a value's) or `builder/crates/edits/src/rules.rs` (a table's)
-with their first user. A rule over a table hands the context, the table and its registers to the game side's function
-for it (`game/crates/longshot-game`'s `tables.rs`, each a `#[no_mangle]` export that casts the table back to the `game-core`
-type it was published as); one whose function answers a register's new value writes the answer's 32 bits,
-zero-extended, to that register. Off, it costs one relaxed load of the pointer and a branch (the life rule tests first
-that the write lowers the life, as most of the writes it sits at do not); on, the reader count around the call, as
-below.
+A table names a template and its registers, never code. Templates are added to `Rule`
+(`game/crates/site-table/src/table.rs`) and their lowering to `builder/crates/edits/src/site.rs` (a value's) or
+`builder/crates/edits/src/rules.rs` (a table's) with their first user. A rule over a table hands the context, the table
+and its registers to the game side's function for it (`game/crates/longshot-game`'s `tables.rs`, each a `#[no_mangle]`
+export that casts the table back to the `game-core` type it was published as); one whose function answers a register's
+new value writes the answer's 32 bits, zero-extended, to that register (`lock_on_pick`'s, an X argument's, its whole 64
+bits). Off, it costs one relaxed load of the pointer and a branch (the life rule tests first that the write lowers the
+life, as most of the writes it sits at do not); on, the reader count around the call, as below.
 
 How the game side fills a rule, with no lock on the game's side (`game_sites::rules`):
 
 - a **value** is one word (a `[[value]]`: its name, C type and symbol, the symbol the feature already owns): the host
-  stores it with one atomic store (`hos_value_set`, or the feature's own store), the hook reads it with one load and sees a
+  stores it with one atomic store (`rules::set_value`, or the feature's own store), the hook reads it with one load and sees a
   whole value, old or new;
 - a **table** (a `[[table]]`: its name and symbol, for rules over many keys: rewards, damage by source) is built
   whole by the host, never written again, and published with one atomic exchange of the pointer
-  (`hos_table_publish`); a hook that loaded the old pointer finishes with the old table, so the old one is retired and
+  (`rules::publish`); a hook that loaded the old pointer finishes with the old table, so the old one is retired and
   freed only once no hook can still hold it (below). The rules over a table read it as `hos_table_enter` /
   `hos_table_leave` do, written out in the lifter's own code: the count's sequentially consistent add, the pointer's
   sequentially consistent load, the call, the count's release. The pointer is loaded once inside the count and its
@@ -449,7 +452,7 @@ const T *t = (const T *)hos_table_enter(&hos_table_readers_<ident>, &<symbol>); 
 hos_table_leave(&hos_table_readers_<ident>);                                     /* count - 1 */
 ```
 
-`hos_table_publish` exchanges the pointer and retires the old table with its table's counter; `hos_tables_reclaim` frees
+`rules::publish` exchanges the pointer and retires the old table with its table's counter; `retire::reclaim` frees
 each retired table whose counter it sees at 0, and keeps the others for its next call. Why that is safe: the enter's add
 and load, the publisher's exchange and the reclaim's load of the counter are all sequentially consistent, and the
 publisher's exchange comes before the reclaim (the same thread, or ordered by the retirement's lock). When the reclaim
@@ -457,11 +460,10 @@ reads 0, either it came before a reader's add in that order, so the exchange did
 table, or it read the 0 that reader's leave (a release) wrote, after the reader's last read of the old one. A reader can
 never be left holding a freed table, and no reader waits for anything.
 
-When it runs: `hos_table_publish` calls it, and the first table ever retired adds it to the acquire phase at order 20 (the
+When it runs: `rules::publish` calls it, and the first table ever retired adds it to the acquire phase at order 20 (the
 engine's range, 0 to 99), so a retired table goes within a frame of its last reader leaving. With no table replaced,
-nothing is added to the phase (parity gate 5). Publishing the live table again retires nothing. The game side's tables
-are Rust values (`rules::publish`, a `#[repr(C)]` type in the layout the template reads); a table the host's C publishes
-(`hos_table_publish`) is freed with the host's `free`.
+nothing is added to the phase (parity gate 5). Publishing the live table again retires nothing. The tables are Rust
+values (`rules::publish`, a `#[repr(C)]` type in the layout the template reads).
 
 The cost is on the readers: two atomic adds on a counter all of the table's readers share. A template that reads a table
 on a path many threads run at once is measured before it lands, and moves to a per-thread scheme if the shared counter
@@ -573,9 +575,9 @@ capture = { name = "line", text = { at = "text", max = 64, utf16 = true } }
 |---|---|
 | `set`, `scale`, `add`, `min`, `max`, `or`, `and` | on a place, by an operand: floats in the place's precision (`scale` floats only), whole numbers wrapping at its width (`or`, `and` whole numbers only), written back only when it changed |
 | `when` | an AND of up to four comparisons (`eq`, `ne`, `lt`, `le`, `gt`, `ge`) of places with operands; a place that cannot be read (a null pointer on the way) is false |
-| `keep` | f32 fields scaled from the game's own value, given back when no rule keeps them; one engine table a field of a site (`program::KeepTable`), so several mods' factors multiply |
+| `keep` | f32 fields scaled from the game's own value, given back when no rule keeps them (when the table's last program goes, once no hit runs it); one engine table a field of a site (`program::KeepTable`), so several mods' factors multiply |
 | `capture` | up to four places and a bounded string (UTF-8, or UTF-16 converted; at most 64 bytes, never a cut character) into the capture's buffer: `kind` `last` (the default), `count` or `ring`; the script reads it with `captures(name)` |
-| `answer` | the site's answer, over the rest of the chain's: a serial site whose form reads one only |
+| `answer` | the site's answer, over the rest of the chain's but under a listener's that answered (at one of the game's sites the listeners are outside the rules' link; at a mod's slot they run first): a serial site whose form reads one only |
 
 A **place** is an argument, by its name or its register (`"time"`, `"s0"`), or a field: a pointer argument plus an
 offset, read at a type (`"anim+0x08:u32"`), through one pointer more in brackets at most (`"[anim+0x28]+0x38:f32"`):
@@ -591,8 +593,28 @@ own (a built-in mod's sites are its own; a mod uses the game's sites and its own
 One program a site holds every running mod's rules there in load order (`program::Program`, at most 64 rules and 16
 kept fields), one link of the site's chain inside the mods' listeners (events see the arguments as the game passed
 them) and outside the core. A mod's start, stop or `setRules` makes every site's program again and swaps it in; the
-one before is retired once no hit runs it. The inline value templates (`scale_f32`, the damage rules: a load and a
-branch built into the slot) are unchanged: still the fastest form for the hottest sites.
+one before is retired once no hit runs it.
+
+A rule may name a site of the mod's own, by its name in the mod's `sites.toml` (never `modsite.s<k>`: the build numbers
+the slots in the list's order, and two mods' sites may share one). The hooks service looks the name up among the mod's
+own rows of `mod_sites.txt` first, as `listen` does, then among the game's sites (`program::compile_own`): a slot's row
+gives the rule its arguments (by the row's names, so two mods sharing a slot each use their own); a row naming one of
+the game's sites makes the rule that site's, at that site's tier; a row the build left out, a data rule or a
+`[[function]]` row refuses the rule with why (the mod does not start). A rule at a slot always needs `hooks.unsafe`,
+and `answer` only where the site is serial and its form reads an answer (a worker site's rules change its registers
+and fields, never its answer). A slot's program is not a chain link: it is published per slot (`modsite::set_program`,
+an `Arc<Program>`'s pointer swapped whole, read under the slot's own `SiteReaders` and retired as a chain is) and run in
+`hos_modsite_call` on the thread that reached the slot, after the listeners: as at the game's sites, a listener hears
+the game's values (a serial filter's write-back first), the rules have the last word on the arguments, and the
+answer is a listener's when one gave it, else the rules', else what leaves the game's code as it was: 0, or 1 at an
+`allow` slot, its branch left to its own test (`UNANSWERED`), however many listeners heard it without answering. A
+listener's `false` vetoes it; a rule's `answer = 0` does when no listener answered (the rules run after the listeners'
+write-back, and their answer is the slot's only then). A slot is on while it has a listener or a program, and its call
+takes the hooks service's handler only while it has a listener, so a slot with rules alone records no visits. A hit now
+reads two flags after its stats start (its listener's, acquire, and its program's, relaxed); with a program, the reader
+count around `Program::apply` too. `Longshot.exe mod check` checks such rules against the mod's own `sites.toml` before
+any build. The inline value templates (`scale_f32`, the damage rules: a load and a branch built into the slot) are
+unchanged: still the fastest form for the hottest sites.
 
 ## The site runtime
 

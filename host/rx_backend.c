@@ -21,6 +21,10 @@
 #include "hos_wide_size.h"
 #include "../gpu/vk/dlss_math.h"
 #include "control.h"
+#if defined(__APPLE__)
+#include "posix/darwin_vulkan.h"
+#include "posix/darwin_mem.h"
+#endif
 #include "../gpu/vk/compat/longshot_env.h"   /* (env_value_off: the switches' one rule) */
 #include "../game/game.h"   /* (the game's hooks this file calls) */
 
@@ -225,9 +229,12 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
     }
 #endif
     size_t n = 0, cap = 4096;
-    uint32_t *out = malloc(cap * sizeof *out);
+    /* (the host's fatal allocation path, not a -1: a walk that gave up would lose the marks it had taken, which the
+       renderer never sees again) */
+    uint32_t *out = hos_xmalloc(cap * sizeof *out, "the written pages' list");
     for (int r = 0; r < nranges; r++) {
         const uint64_t lo = ranges[r][0], hi = ranges[r][1] < hos_guest_size() ? ranges[r][1] : hos_guest_size();
+        if (lo >= hi) continue;   /* (an empty range consumes no mark) */
         uint64_t p1 = (hi + 4095) >> 12;
         if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
 #if HOS_MARKS_VECTOR
@@ -275,7 +282,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
                 }
             }
             if (__atomic_load_n(&A64_DIRTY[p], __ATOMIC_RELAXED) && __atomic_exchange_n(&A64_DIRTY[p], 0, __ATOMIC_ACQUIRE)) {
-                if (n == cap) out = realloc(out, (cap *= 2) * sizeof *out);
+                if (n == cap) out = hos_xrealloc(out, (cap *= 2) * sizeof *out, "the written pages' list");
                 out[n++] = (uint32_t)p;
             }
             p++;
@@ -413,12 +420,19 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
 static int64_t host_collect(uint32_t **pages) {
     static uint64_t (*ranges)[2];
     if (!ranges) ranges = malloc(sizeof *ranges * 4096);
+    if (!ranges) { *pages = NULL; return -1; }
+#if defined(__APPLE__)
+    hos_posix_guest_watch_mark();
+#endif
     const int n = hos_gpu_guest_ranges(ranges, 4096);
     return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
 }
 /* (only within the given guest ranges: the submit-time capture of the mirrored pools, a small part of the 20 ms the
    whole collection takes) */
 static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) {
+#if defined(__APPLE__)
+    hos_posix_guest_watch_mark();
+#endif
     return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
 }
 /* (version 97) one page's mark, read and left as it is (the collection reads and clears them: collect_in, collect_sum; a
@@ -465,10 +479,11 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864; else the widescreen
-   picture hos_main.c made where an output is chosen or for a headset (hos_wide_reported), or the Output resolution's size
-   (the game's own, none chosen, 2048 x 1152) widened here where it made none: not run yet (--prepare-shaders), or the
-   picture is 16:9 and this leaves it so. */
+/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864; the game's own
+   2048 x 1152, which keeps its 16:9 for a screen (hos_main.c); else the widescreen picture hos_main.c made where an output
+   is chosen or for a headset (hos_wide_reported), or the Output resolution's size widened here where it made none: not
+   run yet (--prepare-shaders), or the picture is 16:9 and this leaves it so. The shape is the start's: HOS_ASPECT's
+   where it is set, else the screen's where the Aspect ratio follows it (hos_wide_start_shape). */
 static void host_output_picture(uint32_t *width, uint32_t *height) {
     extern volatile uint64_t hos_wide_out;
     int hos_output_chosen(void);   /* nn_applet.c */
@@ -482,11 +497,22 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
         *width = (uint32_t)wide, *height = (uint32_t)(wide >> 32);
         return;
     }
-    const uint32_t ow = chosen ? hos_output_size(0) : 2048, oh = chosen ? hos_output_size(1) : 1152;
     int sw = 0, sh = 0;
     if (!host_screen_size(&sw, &sh)) sw = sh = 0;
+    unsigned ws = 0, hs = 0;
+    uint32_t an = 0, ad = 0;
+    const int aspect_set = hos_wide_aspect_env(&an, &ad);
+    const int follows =
+        hos_wide_start_shape_of(aspect_set, an, ad, HOS_SETTING_START(ultrawide, 1) != 0, sw, sh, &ws, &hs);
+    /* (none chosen: the game's own 2048 x 1152, 16:9; a headset's at an eye's shape from the 2560 x 1440 hos_output_size is
+       then, the picture hos_main.c makes: hos_wide_eye) */
+    if (!chosen && !hos_wide_eye(headset, ws, hs)) {
+        *width = 2048, *height = 1152;
+        return;
+    }
+    const uint32_t ow = hos_output_size(0), oh = hos_output_size(1);
     unsigned w = 0, h = 0;
-    hos_wide_shown(ow, oh, HOS_SETTING_START(ultrawide, 1) != 0, headset, sw, sh, hos_wide_max_px(), &w, &h);
+    hos_wide_shown(ow, oh, follows, headset, ws, hs, hos_wide_max_env(), &w, &h);
     *width = w, *height = h;
 }
 static void host_wide_sides(MkwVkWideSides *out) {   /* (MkwVkHost.wide_sides: the widescreen system mod's) */
@@ -806,6 +832,14 @@ static const MkwVkHost vk_host = {
     .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
     .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
     .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
+#if defined(__APPLE__)
+    /* (macOS: the Vulkan library and extensions SDL loaded, the import pins, and the Metal cache's check; vk_api.h) */
+    .vulkan_library = hos_darwin_vulkan_library,
+    .vulkan_extensions = hos_darwin_vulkan_extensions,
+    .guest_import_pin = hos_posix_guest_import_pin,
+    .guest_import_unpin = hos_posix_guest_import_unpin,
+    .guest_backing_generation = hos_posix_guest_backing_generation,
+#endif
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
@@ -1037,25 +1071,25 @@ static void control_picture_note(const nvn_tex *t, const int crop[4]) {
     __atomic_store_n(&control_picture, value, __ATOMIC_RELAXED);
 }
 
-/* (version 71, #2434) the game's settings as a typed snapshot; what only the renderer knows. A renderer before 71 has none
-   of the three (vk->version, and the members read as null past its table) */
+/* (#2434) the game's settings as a typed snapshot; what only the renderer knows. The renderer is of this host's version
+   (mkwvk_init refuses another), so no member here checks a version: MKWVK_API_VERSION is a hash, never ordered */
 int rx_settings_apply(const LsSettings *now, const LsSettings *at_start) {
-    return vk && vk->version >= 71 && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
+    return vk && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
 }
 int rx_capabilities(LsCapabilities *out) {
-    return vk && vk->version >= 71 && vk->capabilities ? vk->capabilities(out) : 0;
+    return vk && vk->capabilities ? vk->capabilities(out) : 0;
 }
 int rx_renderer_status(LsRendererStatus *out) {
-    return vk && vk->version >= 71 && vk->renderer_status ? vk->renderer_status(out) : 0;
+    return vk && vk->renderer_status ? vk->renderer_status(out) : 0;
 }
 int rx_renderer_action(const LsRendererAction *action) {
-    return vk && vk->version >= 74 && vk->renderer_action ? vk->renderer_action(action) : 0;
+    return vk && vk->renderer_action ? vk->renderer_action(action) : 0;
 }
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap) {
-    return vk && vk->version >= 74 && vk->renderer_effects ? vk->renderer_effects(mod_id, out, cap) : 0;
+    return vk && vk->renderer_effects ? vk->renderer_effects(mod_id, out, cap) : 0;
 }
 int rx_output_preview(int op, uint32_t width, uint32_t height) {
-    return vk && vk->version >= 76 && vk->output_preview ? vk->output_preview(op, width, height) : 0;
+    return vk && vk->output_preview ? vk->output_preview(op, width, height) : 0;
 }
 int rx_pipeline_list(LsPipelineList *out) {
     return vk && vk->pipeline_list ? vk->pipeline_list(out) : 0;
@@ -1065,16 +1099,16 @@ void rx_clipboard_put(const char *utf8, size_t len) {
 }
 int rx_startup_view(LsStartupView *out) {
     const MkwVkRenderer *const r = (const MkwVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
-    return r && r->version >= 78 && r->startup_view ? r->startup_view(out) : 0;
+    return r && r->startup_view ? r->startup_view(out) : 0;
 }
 int rx_frame_stats(LsFrameStats *out, int detail) {
-    return vk && vk->version >= 79 && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
+    return vk && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
 }
 int rx_display_refresh_mhz(void) {
-    return vk && vk->version >= 98 && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
+    return vk && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
 }
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
-    return vk && vk->version >= 87 && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
+    return vk && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
 }
 
 /* The renderer's status as the host's reads take it per use (the menu holding input, HDR, dynamic resolution,
@@ -1308,7 +1342,7 @@ int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int
 }
 int rx_control_shot_pair(const char *path, int64_t after,
                          int (*done)(void*, int64_t, int, const char*), void *ctx) {
-    return vk && vk->version >= 102 && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
+    return vk && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
 }
 /* The mods' screenshots (gfx.screenshot): each asked for is a ticket, its state in a ring of MOD_SHOTS words, the ticket
    times 4 plus its state (0 waiting, 1 written, 2 not written), which the renderer's writing thread sets when it is done.
@@ -1324,7 +1358,7 @@ static void mod_shot_done(void *ctx, int64_t present, int ok) {
                                 __ATOMIC_ACQUIRE);
 }
 int64_t hos_mod_screenshot(const char *path) {
-    if (!path || !*path || !vk || vk->version < 86 || !vk->shot_full) return 0;
+    if (!path || !*path || !vk || !vk->shot_full) return 0;
     const int64_t ticket = __atomic_add_fetch(&mod_shot_next, 1, __ATOMIC_ACQ_REL);
     __atomic_store_n(&mod_shots[ticket % MOD_SHOTS], ticket * 4, __ATOMIC_RELEASE);
     if (!vk->shot_full(path, mod_shot_done, (void *)(intptr_t)ticket)) {
@@ -1379,7 +1413,7 @@ int rx_control_game_setting_set(const char *key, int value, HosControlSetting *o
     return 0;
 }
 int rx_control_turf_stats(MkwVkTurfStats *out) {
-    return vk && vk->version >= 81 && vk->turf_stats && vk->turf_stats(out);
+    return vk && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {
     if (vk && vk->nvn_event_signal) vk->nvn_event_signal(gpu, value);

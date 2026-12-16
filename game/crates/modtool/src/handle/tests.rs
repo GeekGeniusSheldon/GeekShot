@@ -289,6 +289,24 @@ fn request_trust_grants_a_mods_permissions_with_no_code() {
     assert!(events.iter().any(|e| matches!(e, Event::ProfileChanged { .. })));
 }
 
+/// The window says a permission of the unsafe tier is asked for only when one is: a safe one alone (`storage`) is
+/// granted on Accept without that warning.
+#[test]
+fn request_trust_names_the_unsafe_tier_only_for_its_permissions() {
+    let s = with_optional("ops-tier");
+    let b = builder("ops-tier", &s);
+    let (r, _) = game(&b, "request_trust", json!({"id": "me/opt", "permissions": ["storage"]}));
+    assert_eq!(r.unwrap(), json!({"accepted": false}));
+    let (r, _) = game(&b, "request_trust", json!({"id": "me/opt", "permissions": ["memory.write"]}));
+    assert_eq!(r.unwrap(), json!({"accepted": false}));
+    let asked = b.asked.borrow();
+    assert_eq!(asked.len(), 2);
+    let granted = |i: usize| asked[i].facts.iter().find(|(n, _)| n == "Granted on Accept").map(|(_, v)| v.clone());
+    assert_eq!(granted(0).as_deref(), Some("storage"));
+    assert!(!asked[0].body.contains("unsafe tier"), "a safe permission alone: {}", asked[0].body);
+    assert!(asked[1].body.contains("unsafe tier"), "{}", asked[1].body);
+}
+
 #[test]
 fn request_trust_grants_with_code_and_a_decline_writes_nothing() {
     let s = with_optional("ops-grant-code");

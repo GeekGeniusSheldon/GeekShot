@@ -44,7 +44,7 @@ impl Services {
     /// player's switches are applied.
     pub(crate) fn title_menu_check(&mut self) {
         let Some((id, h)) = self.title_menu.get_mut().taken.clone() else { return };
-        if !self.perms.borrow().has(id.as_str(), Permission::UiTitlemenu.name())
+        if !self.holds_p(&id, Permission::UiTitlemenu)
             && let Some(live) = self.title_button_give(&id, h)
         {
             self.live_end(live);
@@ -96,9 +96,10 @@ impl GameTitleMenuApi for Services {
         let main = cx.main()?;
         let id = cx.mod_id.clone();
         let taken = || ApiError::limit("the title screen's Continue is taken already");
+        let live = self.live_key();
         let h = {
             let mut t = self.title_menu.borrow_mut();
-            let h = t.buttons.insert(&id, LiveKey::default()).ok_or_else(taken)?;
+            let h = t.buttons.insert(&id, live).ok_or_else(taken)?;
             if !title_menu::take(title_menu::Owner { key: key_of(h), route }) {
                 t.buttons.remove(&id, h);
                 return Err(taken());
@@ -107,12 +108,9 @@ impl GameTitleMenuApi for Services {
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "the title screen's Continue (game.titleMenu)".into(), move |s, _| {
+        self.live_hold(main, &id, live, "the title screen's Continue (game.titleMenu)".into(), move |s, _| {
             s.title_button_give(&owner, h);
         });
-        if let Some(k) = self.title_menu.borrow_mut().buttons.get_mut(&id, h) {
-            *k = live;
-        }
         Ok(h)
     }
 }
@@ -127,7 +125,7 @@ impl TitleMenuButtonApi for Services {
         if self.title_menu.borrow().buttons.get(cx.mod_id, button).is_none() {
             return Err(ApiError::stale("title menu button"));
         }
-        if !self.perms.borrow().has(cx.mod_id.as_str(), Permission::UiTitlemenu.name()) {
+        if !self.holds_p(cx.mod_id, Permission::UiTitlemenu) {
             return Err(ApiError::permission(Permission::UiTitlemenu.name()));
         }
         if self.game_mode() != GameMode::Title {
@@ -141,9 +139,7 @@ impl TitleMenuButtonApi for Services {
 
     fn release(&self, cx: &mut CallCx<'_>, button: Handle) -> ApiResult<()> {
         cx.main()?;
-        if let Some(live) = self.title_button_give(cx.mod_id, button) {
-            self.live_end(live);
-        }
+        self.live_end(self.title_button_give(cx.mod_id, button));
         Ok(())
     }
 }

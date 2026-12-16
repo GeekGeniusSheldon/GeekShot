@@ -15,7 +15,7 @@
 //! A load needs the Continue button's part to answer with, which a press gives: it works from the mod's own menu, opened
 //! by that press, until the player chooses another button or leaves the title.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_sites::chain::{self, Handler};
 use game_sites::{SiteCx, SiteId};
@@ -24,6 +24,7 @@ use guest::GuestCtx;
 use crate::call::Caller;
 use crate::layout::title as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 use crate::title::{self, Pick};
 
@@ -108,7 +109,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State { owner: None, presses: 0, pressed: None, load: None, patched: None });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&STATE)
 }
 
 /// Adds the press's handler: false when this game build has not the site.

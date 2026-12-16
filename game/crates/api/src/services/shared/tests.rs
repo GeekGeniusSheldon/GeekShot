@@ -54,10 +54,11 @@ fn binding(mod_id: &str, action: &str, key: Option<&str>, pad: Option<&str>) -> 
 #[test]
 fn chords_are_sets_of_buttons() {
     assert_eq!(chord("l+rs"), chord("RS + L"));
-    assert_eq!(chord("zl"), Some(vec!["zl".to_owned()]));
+    assert_eq!(chord("zl"), Some(vec!["zl"]));
+    assert_eq!(chord("zl+q"), None, "a name that is no input");
     assert_eq!(chord(""), None);
     assert_eq!(chord("+"), None);
-    assert_eq!(chord("LStick+Up"), chord("dpadup+ls"), "a setting's Switch labels are PadButton's names");
+    assert_eq!(chord("LStick+Up"), chord("dpadup+ls"), "the Mods tab's old names are the inputs'");
 }
 
 #[test]
@@ -68,12 +69,82 @@ fn a_shared_key_or_chord_is_a_clash() {
         binding("c/c", "z", None, Some("a")),
         binding("d/d", "w", Some("G"), Some("l+r")),
         binding("e/e", "v", None, None),
+        // (the right face button: the game's A under the Nintendo layout, so the same inputs as d's)
+        binding("f/f", "u", None, Some("east+r")),
+        binding("g/g", "t", None, Some("a+r")),
     ];
-    find_clashes(&mut list);
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
     assert_eq!(list[0].clashes, vec![1]);
     assert_eq!(list[1].clashes, vec![0, 2]);
     assert_eq!(list[2].clashes, vec![1]);
     assert!(list[3].clashes.is_empty() && list[4].clashes.is_empty(), "nothing bound clashes with nothing");
+    assert_eq!(list[5].clashes, vec![6], "a+r and east+r: the same inputs");
+    assert_eq!(list[6].clashes, vec![5]);
+    // (the Xbox / PC layout: A is the bottom button, so a+r and east+r no longer share)
+    find_clashes(&mut list, [1 << 0, 1 << 1, 1 << 2, 1 << 3], 1 << 5);
+    assert!(list[5].clashes.is_empty() && list[6].clashes.is_empty());
+}
+
+/// The game's controls and the fixed keys are in the one list: a mod's key on a control's key, or its chord on a
+/// control's one input, clashes, by the controller's inputs (`l` is the left shoulder whatever the face letters); a
+/// chord that only holds a control's input with another does not, nor the controls' own sharing, nor the fixed keys'.
+#[test]
+fn the_games_controls_and_the_fixed_keys_are_in_the_clash_list() {
+    use host_sys::bindings::{Set, fake};
+    fake::reset();
+    fake::bind(Set::Key, 0, 0, i32::from(b'E')); // (A on E)
+    fake::bind(Set::Pad, 6, 0, 9); // (L on the left shoulder)
+    fake::bind(Set::Pad, 26, 1, 9); // (the ocarina's A there too, its second slot)
+    let mut list = vec![
+        binding("a/a", "x", Some("e"), None),
+        binding("b/b", "y", None, Some("L")),
+        binding("c/c", "z", None, Some("l+r")),
+        binding("d/d", "w", Some("F11"), Some("plus+minus")),
+    ];
+    list.extend(longshot_bindings());
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    let at = |m: &str, a: &str| list.iter().position(|b| b.mod_id == m && b.action == a).expect(a);
+    let (a, l, note) = (at(CONTROLS, "bind_a"), at(CONTROLS, "bind_l"), at(CONTROLS, "bind_note_a:2"));
+    let (menu, full) = (at(FIXED, "open_menu"), at(FIXED, "fullscreen"));
+    assert_eq!(list[a].key.as_deref(), Some("E"));
+    assert_eq!(list[l].pad.as_deref(), Some("l"), "a control's input by its place");
+    assert_eq!(list[0].clashes, vec![a]);
+    assert_eq!(list[1].clashes, vec![l, note]);
+    assert!(list[2].clashes.is_empty(), "a chord holding L with R is no clash with L");
+    assert_eq!(list[3].clashes, vec![menu, full]);
+    assert_eq!(list[l].clashes, vec![1], "L and the note share the shoulder: no clash of the controls' own");
+    assert_eq!(list[menu].clashes, vec![3]);
+    assert_eq!(list.iter().filter(|b| b.mod_id == CONTROLS).count(), 3, "only the controls with an input");
+    fake::reset();
+}
+
+#[test]
+fn a_face_also_on_the_menus_button_clashes_as_it_fires() {
+    // (the game's Y on the left face button and on Home, the menu's: y+r fires from the left face button and R alone,
+    // as west+r does)
+    let mut list = vec![binding("a/a", "x", None, Some("y+r")), binding("b/b", "y", None, Some("west+r"))];
+    find_clashes(&mut list, [1 << 1, 1 << 0, 1 << 3, 1 << 2 | 1 << 5], 1 << 5);
+    assert_eq!(list[0].clashes, vec![1], "the same inputs once Home is the menu's");
+    assert_eq!(list[1].clashes, vec![0]);
+    find_clashes(&mut list, [1 << 1, 1 << 0, 1 << 3, 1 << 2 | 1 << 5], 0);
+    assert!(list[0].clashes.is_empty(), "with Home an action's too, y+r also fires from Home and R");
+}
+
+#[test]
+fn the_menus_button_alone_is_the_menus_and_with_another_an_actions() {
+    // (Home the menu's: two home alone fire nothing, so neither is the other's clash; the action says so in the log)
+    let mut list = vec![binding("a/a", "x", None, Some("home")), binding("b/b", "y", None, Some("home"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    assert!(list[0].clashes.is_empty() && list[1].clashes.is_empty());
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 0);
+    assert_eq!(list[0].clashes, vec![1], "with Home an action's: the same chord");
+    // (Home with R fires: the menu opens as its one button is let go alone, so Start then A, Home then R, are chords)
+    let mut list = vec![binding("a/a", "x", None, Some("home+r")), binding("b/b", "y", None, Some("home+r"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    assert_eq!(list[0].clashes, vec![1], "home+r: an action's chord");
+    let mut list = vec![binding("a/a", "x", None, Some("plus+a")), binding("b/b", "y", None, Some("plus+east"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 6);
+    assert_eq!(list[0].clashes, vec![1], "Start the menu's button: plus+a fires, as plus+east");
 }
 
 #[test]
@@ -166,25 +237,38 @@ fn the_keybinds_page_lists_every_mods_keys_and_their_clashes() {
     add(&s, &main, "app/one", "keybinds", json!({"id": "photo", "label": "Photo", "pad": "rs+l"}));
     add(&s, &main, "app/one", "keybinds", json!({"id": "idle", "label": "Idle"}));
     add(&s, &main, "app/two", "keybinds", json!({"id": "bad", "label": "Bad", "key": "NotAKey"}));
-    let v = s.shared_view();
     type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);
-    let list: Vec<Row<'_>> = v
-        .keybinds
-        .iter()
-        .map(|b| (b.mod_id.as_str(), b.action.as_str(), b.key.as_deref(), b.pad.as_deref(), b.setting))
-        .collect();
-    assert_eq!(
-        list,
-        vec![
-            ("app/one", "go", Some("F6"), Some("L"), true),
-            ("app/one", "photo", None, Some("rs+l"), false),
-            ("app/two", "jump", Some("F6"), None, true),
-            ("app/two", "$debugKey", None, None, true),
-        ]
-    );
+    // (the mods' own: the list holds Longshot's after them, for the clashes)
+    fn listed(v: &SharedView) -> Vec<Row<'_>> {
+        v.keybinds
+            .iter()
+            .filter(|b| b.mod_id.starts_with("app/"))
+            .map(|b| (b.mod_id.as_str(), b.action.as_str(), b.key.as_deref(), b.pad.as_deref(), b.setting))
+            .collect()
+    }
+    let mut rows: Vec<Row<'_>> = vec![
+        ("app/one", "go", Some("F6"), Some("L"), true),
+        ("app/one", "photo", None, Some("rs+l"), false),
+        ("app/two", "jump", Some("F6"), None, true),
+    ];
+    // (app/two asks for ui.settings but has no debug page mounted: no Open debug page key to set)
+    let v = s.shared_view();
+    assert_eq!(listed(&v), rows);
     assert_eq!(v.keybinds[0].clashes, vec![2]);
     assert_eq!(v.keybinds[2].clashes, vec![0]);
     assert_eq!(v.refused, 1);
+    // (its debug page mounted: the key's row, after its own)
+    let grants = game_ui::shadow::Grants { hud: false, window: false, settings: true, world: false, pause: false };
+    let mount = json!([["create", 1, "Box", {}], ["mount", 1, "debug", {}]]);
+    s.ui.borrow_mut()
+        .mods
+        .entry(ModId::new("app/two"))
+        .or_default()
+        .shadow
+        .commit(&mount, grants, &|_| Ok(()))
+        .unwrap();
+    rows.push(("app/two", "$debugKey", None, None, true));
+    assert_eq!(listed(&s.shared_view()), rows);
 }
 
 /// A native system mod's keybind setting (the game's settings menu's row) is on the Keybinds page with the mods' keys,

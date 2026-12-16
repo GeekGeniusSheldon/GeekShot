@@ -12,6 +12,7 @@ tracing.workspace = true
 api = { workspace = true, default-features = false }
 build-assets.workspace = true
 build-compile.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 build-tools = { workspace = true, features = ["pack"] }
 # (the game's broker ops, broker.rs: a link or a file opened as the system opens it, the stamp's addresses)
@@ -44,6 +45,7 @@ memmap2.workspace = true
 sha1_smol.workspace = true
 sites.workspace = true
 toml.workspace = true
+wire.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

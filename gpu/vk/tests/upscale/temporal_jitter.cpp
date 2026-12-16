@@ -32,7 +32,6 @@ void AcquireSRWLockExclusive(SRWLOCK* lock) {
   lock->lock();
 }
 void ReleaseSRWLockExclusive(SRWLOCK* lock) { lock->unlock(); }
-static_assert(MKWVK_API_VERSION >= 14);
 static_assert(offsetof(MkwVkRenderer, jitter_sample) > offsetof(MkwVkRenderer, option_set));
 std::atomic<uint64_t> clock_frame{100};
 bool env_off = false;

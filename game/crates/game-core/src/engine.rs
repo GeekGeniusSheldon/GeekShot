@@ -476,7 +476,7 @@ fn impostor_flag_regs() -> (usize, usize) {
 /// Whether the two pools' flags are the PC's (`HOS_POOL_FLAGS_SITES`, on unless 0; read once).
 fn pool_flags_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::fixes::high_fps::switch_on_or("HOS_POOL_FLAGS_SITES", true))
+    *ON.get_or_init(|| host_sys::paths::switch_on_or("HOS_POOL_FLAGS_SITES", true))
 }
 
 /// `pool.descFlags` (replaces `mov w1, #0x22` in f_80966440, #2902): the unmapped descriptor pool is CPU_NO_ACCESS

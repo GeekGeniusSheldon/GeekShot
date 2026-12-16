@@ -270,21 +270,21 @@ and every model is still drawn ([#579](https://git.magicbean.dev/MagicBeanDev/Lo
 
 ### The menu won't open
 
-Press <kbd>F1</kbd>: it always works. <kbd>Insert</kbd> and <kbd>Esc</kbd> do too, unless **Controls → Menu shortcut**
-was changed. On a controller, press Select and Start together, or Home (the default **Controls → Controller menu
-button**). To open it with a DualShock 4's or DualSense's touchpad click, set that row to Touchpad and turn off
-**Touchpad opens Map and Pause**.
+Press <kbd>F1</kbd>: it always works. <kbd>Insert</kbd> and <kbd>Esc</kbd> do too, unless **Open menu** or **Esc opens
+the menu** on **Controls → Bindings** was changed. On a controller, press Select and Start together (that always works),
+or Home (the default **Open menu** button). To open it with a DualShock 4's or DualSense's touchpad click, bind **Open
+menu** to the touchpad and turn off **Touchpad opens Map and Pause**.
 
 [Search menu reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=menu)
 
 ### A and B are swapped, or a button does the wrong thing
 
-1. **Check the layout.** In the menu, open **Controls → Button mapping** and check **Layout preset**. Auto
+1. **Check the layout.** In the menu, open **Controls → Bindings** and check **Layout preset**. Auto
    follows the first controller. `Nintendo` puts A on the right. Xbox / PC and Swap Face put it on the bottom.
 2. **Rebind a button** on that page's **Keyboard** or **Controller** page. For a key, choose its box, press
    <kbd>Enter</kbd>, then the new key (<kbd>Esc</kbd> cancels). For a controller, choose the new input from the list.
    <kbd>Delete</kbd> puts that control's defaults back, and **Reset to defaults** puts them all back.
-3. **Wrong icons?** **Button prompts** on the **Button mapping** page picks the icons the game shows. It doesn't
+3. **Wrong icons?** **Button prompts** on the **Bindings** page picks the icons the game shows. It doesn't
    change what a button does.
 
 The [controls](graphics-and-controls.md#controls) cover the keyboard, the mouse and rumble.
@@ -296,10 +296,12 @@ The [controls](graphics-and-controls.md#controls) cover the keyboard, the mouse 
 Controller software can turn a pad's buttons into keys. Steam Input's **Desktop Layout** does this for a game started
 outside Steam (as a Steam Deck in Desktop Mode does): the pad's A becomes <kbd>Enter</kbd>, B and Menu become
 <kbd>Esc</kbd> and View becomes <kbd>Tab</kbd>, and the game sees them as keys beside the pad. The game's pause (Plus)
-is <kbd>Tab</kbd> and the pad's Start. If you bound Plus to <kbd>Enter</kbd> yourself, choose
-**Controls → Button mapping → Keyboard → Plus** and clear its <kbd>Enter</kbd> binding (<kbd>Enter</kbd> on its box, then
-<kbd>Delete</kbd>), or turn Steam's non-game controller layout off: **Steam → Settings → Controller → Desktop Layout →
-Edit → Disable Steam Input**.
+is <kbd>Tab</kbd> and the pad's Start. If you bound Plus to <kbd>Enter</kbd> yourself, go to **Controls → Bindings →
+Plus** and choose the key field that shows <kbd>Enter</kbd> (on its row, or on the page **…** at the end of the row
+opens); while it waits for a key, press <kbd>Delete</kbd>. That clears that key alone (**Clear** clears every key and
+button of Plus, and <kbd>Delete</kbd> on a field that isn't waiting offers to put all of them back to the defaults). Or
+turn Steam's non-game controller layout off:
+**Steam → Settings → Controller → Desktop Layout → Edit → Disable Steam Input**.
 
 [Search pause menu reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=pause+menu)
 

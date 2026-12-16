@@ -32,6 +32,6 @@ ls_test(ui_texture_upload SOURCES ui_texture_upload.cpp CUTS uit_ring uit_textur
 ls_test(ui_renderer SOURCES ui_renderer.cpp ui_draw_c.c ui_on_top.c ui_pop_size.c CUTS ui_sdl_on_top ui_pop_top ui_pop_size
         FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-function)
 ls_test(ui_round_fill SOURCES ui_round_fill.cpp CUTS ui_round_fill paint_types paint_list_head paint_list paint_convex
-        mask_paint mask_geometry mask_quad INCLUDES "${REPO}/gpu/vk" WARN)
+        mask_paint mask_geometry mask_quad paint_append ui_runs INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(pause_replay SOURCES pause_replay.cpp CUTS paint_types uit_fixture pause_record pause_insert pause_present
         pause_admission pause_route NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers WARN)

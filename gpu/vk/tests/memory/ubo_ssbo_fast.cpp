@@ -429,6 +429,6 @@ TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the enve
     const std::string mod_note = "the grass system mod's Grass distance: game/mods/grass";
     if (ur.find(mod_note) != std::string::npos) ur.erase(ur.find(mod_note), mod_note.size());
     CHECK(!src_has(ur, "grass"));   // (Grass distance from the mods' constant hooks alone)
-    src_has_all(src_block(draw, "void build_descriptors(const NvnState& s, const Program& p) {"), {"reuse_cached_ssbo", "fast_read_bind(base, n)"});
+    src_has_all(src_block(draw, "void build_descriptors(const NvnState& s, const Program& p) {"), {"storage_binding(s, st, d, k, salign, have_cached_addr_size ? cached_words : nullptr)", "fast_read_bind(base, n)"});
     CHECK(!src_has(src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {"), "fast_read_bind("));
 }

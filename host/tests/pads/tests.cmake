@@ -5,7 +5,7 @@ ls_test(pads_headphones SOURCES headphones.c CUTS pads_headphones ${pads_c})
 ls_test(pads_appcontainer_win SOURCES appcontainer.c CUTS pads_start DEFINES TEST_WINDOWS=1 ${pads_c})
 ls_test(pads_appcontainer SOURCES appcontainer.c CUTS pads_start DEFINES TEST_WINDOWS=0 ${pads_c})
 ls_test(pads_after_menu SOURCES after_menu.c CUTS input_api_sw_bind input_api_pad input_api_keys pads_touchpad pads_sprint_enum
-        pads_after_menu pads_menu_block FLAGS -std=c11 -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unused-function NO_DOCTEST WARN)
+        pads_after_menu input_pad_player pads_menu_block FLAGS -std=c11 -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unused-function NO_DOCTEST WARN)
 # (the controller speaker, host/pad_speaker.c included whole: a run a mode)
 foreach(mode off modes menu ride ride_other wrap reject bluetooth play legacy)
   set(env LS_UNUSED=1)

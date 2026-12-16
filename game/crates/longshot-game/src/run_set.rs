@@ -71,7 +71,8 @@ pub fn benchmark_every_run() -> BTreeMap<(String, String), String> {
         ("system/fps-counter", "fps_counter", "5"),
         ("system/controls", "mouse_camera", "2"),
         ("system/developer", "skip_cinematics", "1"),
-        ("system/gameplay", "fast_forward_trigger", "0"),
+        // (the Fast-forward keybind: no key and no chord)
+        ("system/gameplay", "fast_forward_trigger", ""),
     ]
     .into_iter()
     .map(|(id, key, v)| ((id.to_owned(), key.to_owned()), v.to_owned()))
@@ -509,9 +510,9 @@ mod tests {
         let get = |id: &str, key: &str| all.get(&(id.to_owned(), key.to_owned())).map(String::as_str);
         assert_eq!(get("system/graphics", "vsync"), Some("2"), "V-Sync Off");
         assert_eq!(get("system/graphics", "frame_rate_cap"), Some("8"), "Uncapped");
-        assert_eq!(get("system/gameplay", "fast_forward_trigger"), Some("0"), "fast-forward Off");
+        assert_eq!(get("system/gameplay", "fast_forward_trigger"), Some(""), "no fast-forward key or chord");
         // (a player's --set of V-Sync in a run with no preset is beaten, not forwarded: the result says so)
-        let (cli, _) = parse("system/graphics:vsync=1,system/gameplay:fast_forward_trigger=4");
+        let (cli, _) = parse("system/graphics:vsync=1,system/gameplay:fast_forward_trigger=F3");
         let beaten: Vec<_> = cli.iter().filter(|(k, v)| all.get(*k).is_some_and(|w| w != *v)).collect();
         assert_eq!(beaten.len(), 2);
         // (every key exists in its mod: the builder's EVERY_RUN and this table name the same settings)

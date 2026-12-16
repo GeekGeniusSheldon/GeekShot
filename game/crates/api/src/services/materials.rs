@@ -51,13 +51,7 @@ impl Services {
         let main = cx.main()?;
         let id = cx.mod_id.clone();
         if visible {
-            return Ok(match self.hiding_drop(main, &id, actor, material) {
-                Some(k) => {
-                    self.live_end(k);
-                    true
-                }
-                None => false,
-            });
+            return Ok(self.live_end(self.hiding_drop(main, &id, actor, material)));
         }
         {
             let s = self.actors.borrow();

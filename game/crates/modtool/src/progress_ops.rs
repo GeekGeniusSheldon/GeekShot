@@ -154,11 +154,11 @@ fn locked_save(
     profile: &Path,
     slot: u8,
     held_ok: bool,
-) -> Result<(Option<build_core::lock::SaveLock>, PathBuf), OpError> {
+) -> Result<(Option<build_base::lock::SaveLock>, PathBuf), OpError> {
     // (the lock first: the newest save is picked while nothing can write a newer one. A folder that is not there has
     // no save: a pack removed since it was found is not made again)
-    let saves = build_core::lock::SaveLock::take_existing(profile).map_err(|e| match e.code() {
-        build_core::lock::SAVE_FOLDER_GONE => {
+    let saves = build_base::lock::SaveLock::take_existing(profile).map_err(|e| match e.code() {
+        build_base::lock::SAVE_FOLDER_GONE => {
             OpError::new("not_found", format!("no save in slot {slot} of {}", profile.display()))
         }
         _ => failed(e.to_string()),
@@ -205,10 +205,7 @@ fn read_save(file: &Path) -> Result<Vec<u8>, OpError> {
 
 /// Which save `save_progress` read: its file and its bytes, hashed (FNV-1a, 64 bits), as hex. A mark names it.
 fn revision(file: &Path, d: &[u8]) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in file.as_os_str().as_encoded_bytes().iter().chain(&[0]).chain(d) {
-        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-    }
+    let h = content::fnv::mix(content::fnv::mix_part(content::fnv::SEED, file.as_os_str().as_encoded_bytes()), d);
     format!("{h:016x}")
 }
 
@@ -348,20 +345,20 @@ fn marked(backup: &Path, flushed: std::io::Result<()>) -> Value {
 /// of the mark's own, so a cleanup never takes another program's or the player's file.
 const MARK_TEMPORARY: &str = ".progress-mark";
 
-/// `d` written to `path` whole or not at all, as `build_core::fsx::write_atomic` writes, through a temporary file of
+/// `d` written to `path` whole or not at all, as `build_base::fsx::write_atomic` writes, through a temporary file of
 /// the mark's own name ([`MARK_TEMPORARY`]). Its folder is the caller's to flush ([`dir_synced`]): a backup's before
 /// the save is replaced, the save's after, without undoing it.
 fn write_marked(path: &Path, d: &[u8]) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(MARK_TEMPORARY);
-    let tmp = build_core::fsx::temporary(&path.with_file_name(name));
+    let tmp = build_base::fsx::temporary(&path.with_file_name(name));
     let written = (|| {
         // (create_new: a name of this call's own, never a link someone left at it followed)
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         std::io::Write::write_all(&mut f, d)?;
         f.sync_all()
     })()
-    .and_then(|()| build_core::fsx::rename(&tmp, path));
+    .and_then(|()| build_base::fsx::rename(&tmp, path));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -476,6 +473,11 @@ fn any_journal(mut names: impl Iterator<Item = std::io::Result<std::ffi::OsStrin
 mod tests {
     use super::*;
     use crate::testing::Scratch;
+
+    #[test]
+    fn a_saves_revision_stays_fnv_1a() {
+        assert_eq!(revision(Path::new("/s/slot.sav"), b"abc"), "987fb864cecf6fec");
+    }
 
     /// The shipped catalogue's text, its references resolved against made-up placements (no game data).
     static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -911,7 +913,7 @@ mod tests {
         s.write("saves/save/u/slot_00/caption.sav", caption);
         assert_eq!(save_progress(s.path(), &read(0, None)).unwrap()["saved_area"], "GerudoValley");
         // (the game's run holds the lock all along: its save is read, without the caption, maybe another save's)
-        let playing = build_core::lock::SaveLock::take(s.path()).unwrap().expect("the lock");
+        let playing = build_base::lock::SaveLock::take(s.path()).unwrap().expect("the lock");
         let r = save_progress(s.path(), &read(0, None)).expect("read while the game plays");
         assert_eq!(r["saved_area"], Value::Null, "no caption without the lock");
         s.write("saves/save-work/u.journal", b"pending");
@@ -962,7 +964,7 @@ mod tests {
         let file = s.write("saves/save/u/slot_00/progress.sav", progress::blank_save(&every_value(), &[]));
         let before = fs::read(&file).unwrap();
         // (the game's run holds it from the builder's play, and the launcher's import, copy or mark holds it too)
-        let playing = build_core::lock::SaveLock::take(s.path()).unwrap().expect("the lock");
+        let playing = build_base::lock::SaveLock::take(s.path()).unwrap().expect("the lock");
         let a = mark(&s);
         let e = save_progress_mark(s.path(), &a).unwrap_err();
         assert_eq!(e.code, "refused");

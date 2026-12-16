@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 # (the settings file's choices read by the game's own rule, without its runtime)
 api = { path = "../../../game/crates/api", default-features = false }
+build-base.workspace = true
 build-core.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true

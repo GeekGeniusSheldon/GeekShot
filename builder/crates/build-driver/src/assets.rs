@@ -73,7 +73,7 @@ pub const MADE: [&str; 5] =
 /// A staged index, with the identity every file's fingerprint starts with.
 fn indexed(idx: &Path) -> Result<Indexed> {
     let head = std::fs::read(idx).map_err(|e| Error::io(idx, e))?;
-    let identity = build_core::key::sha1_hex(&head[..head.len().min(0x40)]);
+    let identity = build_base::key::sha1_hex(&head[..head.len().min(0x40)]);
     Ok(Indexed { index: Index::open(idx)?, identity })
 }
 

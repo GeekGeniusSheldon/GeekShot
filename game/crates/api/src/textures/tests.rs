@@ -24,6 +24,7 @@ struct FakeGame {
     heads: RefCell<Vec<(String, usize)>>,
     reads: RefCell<Vec<String>>,
     decodes: RefCell<usize>,
+    build: String,
 }
 
 impl Game for FakeGame {
@@ -31,6 +32,9 @@ impl Game for FakeGame {
         let mut v: Vec<(String, u64)> = self.own.iter().map(|(k, b)| (k.clone(), b.len() as u64)).collect();
         v.sort();
         v
+    }
+    fn build(&self) -> String {
+        self.build.clone()
     }
     fn head(&self, rel: &str, want: usize) -> Option<(Vec<u8>, u64)> {
         self.heads.borrow_mut().push((rel.to_owned(), want));
@@ -143,6 +147,18 @@ fn a_pack_s_images_replace_the_textures_they_name() {
     g4.own.insert("Tex/New/New.bntx.zs".into(), tex("New", 4, 4, 1));
     let fourth = start(&disk, &g4, Path::new(CACHE), &[pack(&disk, "a/one", &[]), pack(&disk, "b/two", &[])]);
     assert!(lines(&fourth).contains("the game's files changed: making the texture index"));
+}
+
+#[test]
+fn a_game_update_that_keeps_the_files_sizes_makes_the_index_and_the_numbers_again() {
+    let disk = MemDisk::new();
+    let packs = || [pack(&disk, "a/one", &["Grass_A_Alb.png"])];
+    start(&disk, &FakeGame { build: "0100aaaa".into(), ..game() }, Path::new(CACHE), &packs());
+    // (the update: the same files, each of the same size, of another build)
+    let after = start(&disk, &FakeGame { build: "0100bbbb".into(), ..game() }, Path::new(CACHE), &packs());
+    let log = lines(&after);
+    assert!(log.contains("the game's files changed: making the texture index"), "{log}");
+    assert!(log.contains("1 textures replaced (0 known from the last start)"), "{log}");
 }
 
 #[test]

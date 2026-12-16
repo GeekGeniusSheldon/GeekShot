@@ -3,7 +3,7 @@
 // `Longshot.exe mod test`: game/crates/modtool/src/testing_game/); `Longshot.exe mod types` writes this file into a
 // mod's types/ folder (types/longshot-testing.d.ts). Types only: a test imports them with `import type`.
 declare module "longshot/testing" {
-  import type { ActorInfo, ActorQuery, Age, ErrorName, Feature, GameState, GrantResult, ItemReason, LiftState,
+  import type { ActorInfo, ActorQuery, Age, EquipmentSlot, ErrorName, Feature, Gait, GameState, GrantResult, ItemReason, LiftState,
     PadButton, PadButtons, PauseMenuStockTab, PauseMenuFooterShortcut, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
     Version } from "longshot";
 
@@ -393,6 +393,10 @@ declare module "longshot/testing" {
     behaviour?: string | null;
     /** It can be lit (actors.light), as a bomb. */
     shootable?: boolean;
+    /** The game's own number for it (each new actor has its own), a whole number from 0 to 4294967295 (any other
+     *  value is an error): another number puts another actor in its memory, as when the game makes one where one was
+     *  deleted (the same key and the same entry in `actors.list()`); 0, one whose number cannot be read. */
+    serial?: number;
   }
 
   /** A write to an actor the game made (at the actor's next update): its key and the fields written. */
@@ -404,6 +408,8 @@ declare module "longshot/testing" {
     readonly rotation?: Rotation;
     readonly velocity?: Vec3;
     readonly visible?: boolean;
+    /** One of the actor's sound events played (actors.playSound): its key. */
+    readonly sound?: string;
   }
 
   /** A grant in the game's queue (items.grant): queued, given in play, or kept by a save. */
@@ -520,10 +526,13 @@ declare module "longshot/testing" {
      *  host/game/sites.toml; without a checkout, a test gives it here (before the first frame). */
     define(engine: string, def: { thread: "serial" | "worker"; shape: "event" | "filter" | "data"; at?: string;
       canReturn?: boolean; args?: string[] }): FakeSites;
-    /** The game reaches the site: a serial site's listeners run now, in the order they listened, each filter seeing the
-     *  arguments as the one before left them and the answer so far (`answer`: an earlier mod's, false when left out); the
-     *  changed arguments and the last answer given come back. A worker site's are told at the next frame. `off` when
-     *  nothing listens. */
+    /** The game reaches the site: the site's rules run now and may change its arguments, which come back when they
+     *  did (else null); its listeners, serial or worker, are told at the next frame (the fake game has no in-place
+     *  visit, so a filter neither answers nor changes the arguments of this hit; `options.answer` is not used yet).
+     *  `answer` is the rules' when one answered, else what the game's code would do (true at an `allow` site, its
+     *  branch left to the game's own test). `off` when the site is off (nothing listens and no rule is there) or the
+     *  build left it out: the hook is not in the game's code, so `answer` means nothing (the game's own test decides at
+     *  an `allow`). */
     reach(name: string, args?: { [arg: string]: number | bigint | boolean }, options?: { answer?: boolean }): {
       answer: boolean; args: { [arg: string]: number | bigint | boolean } | null; off?: true };
     /** What hooks.setValue set for a data rule site (0: off). */
@@ -650,6 +659,10 @@ declare module "longshot/testing" {
   export interface UiMapView {
     clip: { x: number; y: number; width: number; height: number }; round: boolean; alpha: number; cursor: boolean;
   }
+  /** Where a MapAnchor or a MapSide is drawn, target px. */
+  export interface UiMapBox {
+    x: number; y: number; width: number; height: number;
+  }
   export interface UiWindow {
     mod: number; root: number; title: string; open: boolean; focused: boolean;
     x: number; y: number; width: number; height: number;
@@ -672,6 +685,11 @@ declare module "longshot/testing" {
     /** The pointer pressed and let go over it. */
     press(target: UiTarget): void;
     click(target: UiTarget): void;
+    /** The pointer's left button pressed over it and held, the frames presenting it held, until up(): a click the mod
+     *  draws between. */
+    down(target: UiTarget): void;
+    /** The left button held since down() let go where it went down. */
+    up(): void;
     /** A control given a value by the player at once: a Slider's or a Choice's number, a Tabs' tab, a List's row, a
      *  TextInput's text, a Keybind's key. */
     change(target: UiTarget, value: number | string): void;
@@ -758,12 +776,13 @@ declare module "longshot/testing" {
     worlds(): { mod: number; root: UiTreeNode; visible: boolean; x: number; y: number; fx: number; fy: number;
       depth: number; alpha: number; point: { x: number; y: number; z: number } | null }[];
     /** The map screens up (clip target px; null while down) and each map root (mount(el, { surface: "map" })): the map
-     *  it shows on now (null: hidden) and its MapAnchors shown, each at its spot's point (target px; one not listed is
-     *  hidden: off the map, another page or floor). */
+     *  it shows on now (null: hidden), its MapAnchors shown, each at its spot's point with the box it is drawn in (one
+     *  not listed is hidden: off the map, another page or floor), and its MapSides drawn with theirs (all target px). */
     maps(): {
       pause: UiMapView | null; minimap: UiMapView | null;
       roots: { mod: number; root: UiTreeNode; on: "pause" | "minimap" | null;
-        anchors: { node: number; x: number; y: number }[] }[];
+        anchors: { node: number; x: number; y: number; box: UiMapBox | null }[];
+        sides: { node: number; box: UiMapBox }[] }[];
     };
     /** A window by its title, open or closed by the player; null none. */
     window(title: string): UiWindow | null;
@@ -773,7 +792,8 @@ declare module "longshot/testing" {
     /** The player drags its title bar by dx, dy target px. A window with titleBar false has none (an error): the
      *  player cannot move it; its place is its x, y or dock. */
     move(window: UiWindow | string, dx: number, dy: number): void;
-    /** The player drags its resize grip by dx, dy target px. */
+    /** The player drags its resize grip by dx, dy target px. Only a resizable window, not fullscreen and not popped
+     *  out, has one (an error otherwise). */
     resize(window: UiWindow | string, dx: number, dy: number): void;
     /** The player clicks where no window is: the input back to the game, the windows left open. */
     clickOutside(): void;
@@ -855,12 +875,18 @@ declare module "longshot/testing" {
     /** The command the action ring shows for a mod (longshot/ui showActionPrompt): its Switch button and its command,
      *  null while none is held (the newest prompt held, of all mods, is the one shown). */
     readonly actionPrompt: { readonly button: "A" | "B" | "X" | "Y"; readonly command: string } | null;
+    /** The game's lock-on cursor (its four arrows and its 2D screen) hidden for a mod: longshot/ui's
+     *  setHudVisibility("lockOn", false), the newest request of all mods' a hide. */
+    readonly lockOnHidden: boolean;
     /** game.pause and hideGameHud there (the default) or not (false: a game build without them). */
     allowPause(on?: boolean): this;
     allowHideHud(on?: boolean): this;
     /** The action ring takes a mod's prompt (showActionPrompt) there (the default) or not (false: a game build without
      *  the ring's sites, where showActionPrompt throws NotAvailableError). */
     allowActionPrompt(on?: boolean): this;
+    /** The lock-on cursor can be hidden (setHudVisibility("lockOn", ...)) there (the default) or not (false: a game
+     *  build without its two sites, where has("ui.hud.lockOn") is false and the call throws NotAvailableError). */
+    allowHideLockOn(on?: boolean): this;
     /** Change the native pause state without building or destroying a menu. game.paused observes it on the next
      *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
      *  closing and reopening. state().mode is the test's to set (setState). */
@@ -900,6 +926,15 @@ declare module "longshot/testing" {
     /** What Link is locked on to with Z-targeting (`player.target()`): an actor's key, or null for nothing. In the real
      *  game, hold the target button on it instead (`game.hold("zl", frames)`). */
     setTarget(key: string | null): this;
+    /** One frame of the game's lock-on pick with the target button held (`player.target()` after), its candidates these
+     *  actors' keys in its own order: it takes the first, or the mods' preferred target (`player.preferTarget`) when
+     *  that is one of them; nothing while a block stands (`player.blockLockOn`). Null, the lock-on left as it is, while
+     *  Link is absent or the game is paused (the game's attention system does not run then). The key locked on to, or
+     *  null. Call it again for each frame the button stays held: the game picks again every frame, so a held lock-on
+     *  moves to a target preferred since when it is among the keys. In the real game, the game chooses the candidates
+     *  (those near Link and in front of him; once he is locked on, fewer: what is in front of him) and the button locks
+     *  on. */
+    lockOn(keys: readonly string[]): string | null;
     /** What Navi attends to (`player.attention()`): an actor's key and the game's kind for it (1 unless given: 1 a
      *  Kokiri, 2 a sign, 3 an enemy in the real game), or null for nothing. In the real game, walk Link near it instead. */
     setAttention(key: string | null, kind?: number): this;
@@ -960,6 +995,9 @@ declare module "longshot/testing" {
       slots: { slot: number; name: string | null; rate: number; blend: number; time: number }[];
       variables: Record<string, number | boolean>;
     };
+    /** The actor's sound user has these sound events, by key, in this order: what `actors.sounds` reads and
+     *  `actors.playSound` takes. Each play the game makes is an `actorWrites` record with its `sound`. */
+    setSounds(key: string, keys: readonly string[]): this;
     /** The actor's animation graph has these states too besides its own (`Idle`, `Walk`, `Roll`): the ones whose names
      *  begin `Face` are its face animations. */
     setFaces(key: string, names: readonly string[]): this;
@@ -979,9 +1017,22 @@ declare module "longshot/testing" {
     readonly rules: { side: string; rule: { [field: string]: unknown } }[];
     /** How many times the game was given a table of rules. */
     readonly rulesPublished: number;
-    /** Link's speed rate as his next update takes it (1: his own): the Cheats mod's Movement speed times the rate a
-     *  mod holds (player.setSpeedRate), 0.25 to 4. */
+    /** Link's speed rate as his next update takes it with his gait now (1: his own): the Cheats mod's Movement speed
+     *  times the mods' rates on every path and their rates for his gait (player.setSpeedRate), 0.25 to 4. */
     readonly speedRate: number;
+    /** Link moves at this gait from now, as the game's speed sites would class it (null: not moving, not steered):
+     *  player.state().gait reads it (while a mod requires player.state.gait or holds a rate for a gait, as in the
+     *  game) and speedRate is the rate for it, until another setGait (on a game build whose speeds Longshot does not
+     *  know, setVersion's, the gait is null whatever this says). */
+    setGait(gait: Gait | null): this;
+    /** What Link wears in a slot from now, as the game's PlayerStatus flags show it: `item` an actor's name, null for
+     *  nothing; for the accessory and the boots, `worn` (true when left out) whether it is on. items.equipmentChanged
+     *  tells the change at the next frame. */
+    setEquipment(slot: EquipmentSlot, item: string | null, options?: { worn?: boolean }): this;
+    /** Whether Link's lock-on is held invalid now (a mod's `player.blockLockOn`), as the game reads it: from the frame
+     *  after the block, a lock-on that stood (setTarget) ends, none starts, and Navi attends to nothing
+     *  (setAttention). */
+    readonly lockOnBlocked: boolean;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */
@@ -999,7 +1050,8 @@ declare module "longshot/testing" {
       texts?: { readonly [code: string]: { readonly [file: string]: { readonly [label: string]: string } } };
       language?: string;
       components?: { readonly [actor: string]: { readonly [reference: string]: unknown } };
-      /** what read.placements(map) answers: the maps' placements (a map not given answers null) */
+      /** what read.placements(map) answers: the maps' placements (a map not given answers null), whole however many:
+       *  handed over in parts as the game's are; one placement past 256 KiB as JSON is LimitError, as in the game */
       placements?: { readonly [map: string]: readonly { readonly id: string; readonly actor: string; readonly layer?: "dynamic" | "static";
         readonly position?: readonly [number, number, number]; readonly links?: readonly string[]; readonly params?: { readonly [key: string]: unknown } }[] };
       /** the Banc/ folder each map's files are in, for read.mapName (a map not given: its placements' folder) */
@@ -1015,8 +1067,10 @@ declare module "longshot/testing" {
         /** the part of its picture the map is drawn on, in fractions of it (left out: all of it) */
         readonly drawn?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } } };
       /** what read.mapParam(page) answers, by page, by the maps file's own keys (`MapMode`, `Facility`, `TBox`, `Floor`,
-       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are, and `menu`,
-       *  `capture` and `dungeon` are null unless given */
+       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are (a Master Quest
+       *  page, `<map>_MQ`, from Master Quest's maps file), and `menu`, `capture` and `dungeon` are null unless given.
+       *  read.mapPages lists them, the normal quest's then Master Quest's, each by name, with its `menu` and
+       *  `capture` */
       mapParams?: { readonly [page: string]: { readonly [key: string]: unknown } };
       /** the map icons `<Icon mapIcon>` shows (made up: one grey, 16 x 16); another name fails */
       mapIcons?: readonly string[];
@@ -1107,7 +1161,9 @@ declare module "longshot/testing" {
      *  `setFlag(name, "Step01", { kind: "enum" })`. */
     setGameDataList(list: { enums?: Record<string, string[]>; boolExps?: Record<string, (string | number)[][]> }): this;
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its
-     *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values: throws. */
+     *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values, or its
+     *  row locked (lockedBy while that setting is on, setLocked): throws, as the Mods tab takes no such change. Given
+     *  before the game starts (or after fresh()), it is the player's stored value: kept whatever locks its row then. */
     setSetting(id: string, value: Value): this;
     /** A declared setting's value now: what settings.get gives the mod. */
     setting(id: string): Value;
@@ -1147,10 +1203,14 @@ declare module "longshot/testing" {
     checkPlace(id: string, options?: { map?: string; resets?: boolean }): this;
     takeItem(item: string, count?: number, reason?: ItemReason): this;
     setHeld(item: string, count: number): this;
-    /** The pouch has no room for the item (`none` false: room again): its add, a grant's, takes none of it, as the
-     *  game's for a full pouch. (The pouch also takes none of a name the PouchActorInfo `contentData` gives has no row
-     *  of, as the game's has no content of it; without that table it takes every name.) */
+    /** The pouch's add of the item, a grant's, is never reached (`none` false: reached again): the action finishes
+     *  having added none, as the game's for a name its add does not take. (The pouch also takes none of a name the
+     *  PouchActorInfo `contentData` gives has no row of, as the game's has no content of it; without that table it
+     *  takes every name.) For ammunition with no room, as the game's bags hold it, use `setMost`. */
     setNoRoom(item: string, none?: boolean): this;
+    /** The most Link holds of the item (`null`, or left out: no most), as the game's bag holds its ammunition: the
+     *  pouch's add past it is taken and adds what fits (none when he holds that many). */
+    setMost(item: string, most?: number | null): this;
     /** Before start(): what `version` says for the session. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;

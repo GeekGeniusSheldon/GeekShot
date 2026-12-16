@@ -212,9 +212,11 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_NO_SDL=1` | No SDL controller thread: no SDL pads |
 | `HOS_TRACE=1` | Log every Horizon call (as `--trace`) |
 | `HOS_FS_TRACE=1` | File opens and writable changes in call order: create, write offset/size/result, resize, delete, rename and close; save Commit counts, open writers, result and milliseconds |
-| `HOS_TEST_ALLOC_REFUSE=<label text>` | Refuse host allocations whose label contains the text, to see what a player sees at the commit limit |
+| `HOS_TEST_ALLOC_REFUSE=<label text>` | Refuse host allocations whose label contains the text, to see what a player sees at the commit limit (`renderer`, `Rust`: one huge C++ or Rust allocation at the 600th present) |
 | `RX_VK_UI_GAME_FONT=0` | The menu, counter and start-up screen in the included Libertinus, even where the game's files have its own fonts |
 | `RX_VK_UI_PROMPTS=pad\|keys` | The menu's button prompts for a controller or the keyboard, whatever was used last (screenshots) |
+| `RX_VK_INDEX8_RAW=0` or `1` | On MoltenVK, a restart-off 8-bit indexed draw draws vertex 255 where an index is 0xFF, as NVN does: its indices are widened zero-extended by LS at the draw and bound as `VK_INDEX_TYPE_UINT16` (`widen8.h`). On by default |
+| `RX_VK_INDEX8_SIZE=0` or `1` | On MoltenVK, a direct draw's 8-bit indices are bound with their own size (`VK_KHR_maintenance5`), so MoltenVK widens only those. On for MoltenVK's driver |
 
 ### Switches that set a setting
 
@@ -395,7 +397,7 @@ took each one's place).
 |---|---|
 | `HOS_FULLSCREEN=0/1` | Fullscreen |
 | `HOS_FULLSCREEN_FRAMED=0` | Windows: the plain borderless fullscreen window. On by default, the fullscreen window keeps its caption's style bits with no frame area: the same picture and the same flips; for AMD's Windows driver, which rested the GPU's clock under the plain fullscreen window ([`host/fullscreen_style.h`](../../../host/fullscreen_style.h)) |
-| `HOS_ASPECT=<ratio>`, `HOS_HANDHELD=1` | Aspect ratio, handheld profile |
+| `HOS_ASPECT=<ratio>` (2.3889 or 21:9), `HOS_HANDHELD=1` | Aspect ratio, handheld profile |
 | `HOS_FPS_MAX=<30, 45 or 61..1000>` | Game frame rate cap |
 | `RX_VK_DEVICE=<n>` | GPU device (the index of `vk: device <n>` in the log) |
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |
@@ -500,7 +502,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | `RX_VK_NOOPT=1` | Build pipelines without the driver's optimizer |
 | `RX_VK_SKIP_PROG=<prefix>,...` | Leave out draws of these programs (`-`: none) |
 | `RX_VK_SKIP_CODE=<prefix>,...` | Leave out draws of programs with a stage whose native code key (the log's "its code:") starts with a prefix. For a task + mesh program, its models go with it: to get past a hang in a culling task shader, `RX_VK_MESH_NOCULL` ([below](#mesh-shaders)) keeps them |
-| `RX_VK_NAN_GUARD=0` | No NaN guard on float colour outputs |
+| `RX_VK_NAN_GUARD=0` | No NaN guard (NaN written as 0) on float colour outputs, float storage-image writes (plain, segmented and codec) and float atomic adds |
 | `RX_VK_INDEX_UINT8=0` | 8-bit index buffers are not asked of the driver, as on a card that lacks them (RADV on GFX6 and GFX7, GCN 1 and 2: Hawaii's R9 290 and 390, for one; a family's name says nothing, as R9 285 and 380 are GCN 3). The draws' 8-bit indices are then widened to 16 bits on the CPU (`u8_indices_widened` in `gpu/vk/vk_draw.cpp`; the log says `vk: 8-bit indices are widened`), as they are on those cards by default, so any GPU can test that path. An indirect draw runs copies of the records the widening read. A draw whose indices or indirect records the GPU writes before it is left out there (`vk: a draw with 8-bit indices left out`), as is one whose indices or records are outside the game's pools |
 
 ### Shaders and pipelines
@@ -665,6 +667,20 @@ They were the switches `RX_VK_SHADOW_BIAS`, `RX_VK_CASCADE_BIAS` (and its log, `
 | `RX_VK_REFLEX_LOG=1`, `RX_VK_DLSS_LOG=1` | NVIDIA Reflex's latency timings, NGX's own lines ([upscalers](upscalers.md#dlsss-log-and-memory)) |
 | `HOS_MIC_LOG=1` | Each microphone stream's frames read and its peak, once a second (`audio in:`) |
 | `HOS_MOTION_DEBUG=1` | The motion sensors: what the game gets, twice a second |
+
+### macOS: Metal's compiler service and preparation
+
+| Switch | What it does |
+|---|---|
+| `RX_VK_DRIVER=moltenvk\|kosmickrisp` | The packaged Vulkan driver the game points the loader at (`VK_DRIVER_FILES`, set in `main` before any thread: `host/posix/darwin_vulkan.c`). Unset: MoltenVK where it is packaged, else KosmicKrisp; a driver not packaged beside the game is not used (the log says so). `VK_DRIVER_FILES` or `VK_ICD_FILENAMES` set by you wins over the default, not over this |
+| `RX_VK_LIBRARY=<path>` | The Vulkan library loaded first, before `libvulkan.1.dylib` and `libMoltenVK.dylib` beside the game and the system's `libvulkan.1.dylib` (`host/posix/darwin_vulkan.c`); the log names the one that loaded |
+| `HOS_NATIVE_CLOTH` | Off on Apple silicon (arm64), whatever it says: the cloth kernels are x86-64 code, so the cloth runs lifted (`game/crates/cloth`); under Rosetta (an x86-64 game) as on Linux |
+| `RX_VK_PRECOMPILE_STALL_S=<s>` | How long the precompile waits with nothing finished, once every item has been handed out, before the game starts and the last builds go on behind it (30; 0: wait for all) |
+| `RX_VK_SKIP_LOG=1` | Off by default. Each dispatch left out is named once per program key and reason: `vk: dispatch of <key> left out: <why> (RX_VK_SKIP_LOG)` (its program did not translate, its compute pipeline is still compiling or waits to be tried again alone, was not made, an earlier pass of a network left out here, ...), at most 512 lines (`gpu/vk/skip_log.h`) |
+| `RX_VK_MESH_CENSUS=0/1` | Read once; on by default on MoltenVK only. The mesh fallback's census: what its stages cut, counted per program in a GPU buffer (the `vk: mesh draws` line names them with `RX_VK_DRAW_REPORTS=1`), and the records area grown past its first 128 MB to the most a draw needed, while the renderer's memory allowance holds it. Off: a fixed 128 MB area, as before, whose overflow is not drawn |
+| `RX_VK_DRAW_REPORTS=1` | Diagnostic, read once: the game's mesh draws (by kind and path, and those left out) and quad draws (direct, indirect, and what their triangles decide) counted, and the `vk: mesh draws` and `vk: quad draws` lines written every 120 presents. Off: nothing is counted or written; a quad draw left out still logs its error line |
+| `RX_VK_MESH_BATCH=0` or `<n>` | MoltenVK only, read once: on by default. The mesh fallback's draws of one render pass drawn in that pass, their dispatches first (`gpu/vk/mesh_batch.h`): the pass is recorded in secondary command buffers and begun in the recording's own once it ends, each later fallback draw that may join recording its argument conversion and dispatches before it, into a records set of its own (one records area each, made as runs need them within the renderer's allowance). The same draws in the same order with the same results; a pass break and a load and store of every attachment fewer for each draw that joins. `0`: off, each fallback draw ends the pass as before. `<n>` (2-64): the fallback draws a batch holds, the first included (default 8); anything else is ignored with a warning. Off with dumps, probes, `RX_VK_DRAW_STATS`, `RX_VK_BARRIER_EVERY_DRAW`, the recorder thread and the parallel replay. The `vk: mesh batch` line (frame statistics) counts what it did |
+| `RX_VK_WORKER_CACHES=0` or `1` | 1: each worker of the mesh fallback's compute build at create, and each compile in play, compiles with a pipeline cache of its own, asked after the start's cache and merged into it (`cache/longshot_vk_pipelines.bin`) when the workers are done, and in play a compile goes into a cache of its own merged into the play generation's at once; 0: every compile with the one shared cache, as before (`gpu/vk/worker_caches.h`, `gpu/vk/device_policy.h`). On by default on MoltenVK only, where the device has `pipelineCreationCacheControl`: MoltenVK holds one lock per pipeline cache across each SPIR-V to MSL conversion and Metal compile, so the workers sharing one cache compiled one pipeline at a time (5 compute variants a second in the Mac's first start; a cache per thread measured 3.0× the pipelines a second at 8 threads and 4.7-4.9× at 16 in a synthetic MoltenVK benchmark on an M4 Max). The pipelines built and the cache file's format are the same either way. Never where `RX_VK_PCACHE_FETCH_LOCK` is on (Intel's Windows driver by default), whatever this says: a merge reads its caches' data as a fetch does, and Intel's compiler is entered by one thread at a time there anyway. Off, none of the caches' locks is taken. On macOS the preparation's first part also runs on every usable CPU instead of half of them (`gpu/vk/prepare_workers.h`; the `vk: preparation:` log line says which, and whether the caches are per worker) |
 
 ## DLSS 5
 

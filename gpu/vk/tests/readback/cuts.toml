@@ -73,7 +73,7 @@ strip = ["tracy"]
 
 [[rb_waits.mutant]]
 name = "the wait on the recordings' timeline sends no held batch first"
-replace = [["queue_flush_for(FR_WAIT);", ""]]
+replace = [["timeout_ns = time_left(timeout_ns, queue_flush_for(FR_WAIT, timeout_ns));", ""]]
 
 [[rb_waits.mutant]]
 name = "a part not submitted yet is not waited for"

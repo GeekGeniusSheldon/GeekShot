@@ -33,27 +33,25 @@ place = { tab = "gameplay", before = "bug_report", order = 300 }
 
 [[settings]]
 id = "fast_forward_trigger"
-type = "choice"
-options = ["Off", "ZL", "ZR", "ZL + ZR", "F3"]
-default = 0
-label = "Fast-forward trigger"
-help = "Hold this trigger or key to speed up gameplay while held, or press it once with Fast-forward toggle on. ZL and ZR also Z-target and use items in this game."
+type = "keybind"
+label = "Fast-forward"
+help = "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on."
 store = "options"
 presetExempt = true
 abi = ["host"]
 shownIf = "system/cheats:debug_tools"
-place = { tab = "cheats", after = "movement_speed", order = 31 }
+place = { tab = "controls_page", section = "shortcuts", order = 40 }
 
 [[settings]]
 id = "fast_forward_toggle"
 type = "toggle"
 label = "Fast-forward toggle"
-help = "A press of the trigger turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the trigger turns it off."
+help = "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off."
 store = "options"
 presetExempt = true
 abi = ["host"]
-shownIf = "fast_forward_trigger"
-place = { tab = "cheats", after = "fast_forward_trigger", order = 32 }
+shownIf = "system/cheats:debug_tools"
+place = { tab = "cheats", after = "movement_speed", order = 31 }
 
 [[settings]]
 id = "fast_forward_speed"

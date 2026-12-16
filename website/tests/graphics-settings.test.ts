@@ -95,9 +95,9 @@ test('the fullscreen monitor selector keeps the table\'s choices and default and
   assert.equal(setting.id, 'setting-fullscreen-monitor');
 });
 
-test('the Button mapping card keeps the anchor it had as Controls', () => {
+test('the Bindings card keeps the anchor it had as Controls and Button mapping', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
-    .find(setting => setting.name === 'Button mapping');
+    .find(setting => setting.name === 'Bindings');
   assert.equal(setting.id, 'setting-controls-controls');
 });
 
@@ -205,11 +205,13 @@ test('the View Distance & Vegetation link, the menu\'s own, has its card in the 
   assert.equal(setting.id, 'setting-view-distance-vegetation');
 });
 
-test('the Volumetric Fog link follows View Distance & Vegetation in Graphics Detail', () => {
+test('the Volumetric Fog link follows View Distance & Vegetation and the fluid switches in Graphics Detail', () => {
   const rows = readMenuRows(menu);
   const turf = rows.findIndex(row => row.key === 'sim_turf_settings');
   assert(turf >= 0);
-  const link = rows[turf + 1];
+  // (the fluid-effects mod places its two switches between them, before the fog link)
+  assert.deepEqual(rows.slice(turf + 1, turf + 3).map(row => row.key), ['fluid_simulation_off', 'ground_mist_off']);
+  const link = rows[turf + 3];
   assert.deepEqual([link.key, link.tab, link.section, link.name, link.link],
     ['fog_settings', 'Graphics', 'detail', 'Volumetric Fog', true]);
   assert.match(page, /^\| \| Volumetric Fog \| Opens volumetric-fog presets:.+Fully clear; Custom\./m);

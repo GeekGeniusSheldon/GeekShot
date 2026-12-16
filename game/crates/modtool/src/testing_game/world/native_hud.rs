@@ -100,6 +100,23 @@ impl World {
         (header, list)
     }
 
+    /// Link wears `item` in the slot (`game.setEquipment`; `SLOTS`' order, the API's): its `PlayerStatus` flag names
+    /// it (`""` none) and, for the accessory and the boots, `worn` says whether it is on (the mask's flag, the boots'
+    /// wear word the game's wear getter reads). False for a slot that is not one.
+    pub(crate) fn set_equipment(&mut self, slot: usize, item: &str, worn: bool) -> bool {
+        let Some(flag) = SLOTS.get(slot) else { return false };
+        self.set_flag(flag, &FlagValue::Text(item.to_owned()));
+        let on = worn && !item.is_empty();
+        match slot {
+            3 => {
+                self.set_flag(WORN, &FlagValue::Bool(on));
+            }
+            4 => fake::write(BOOTS_WORN, &[u8::from(on)]),
+            _ => {}
+        }
+        true
+    }
+
     pub(super) fn make_native_hud(&mut self, pouch: u64, state: u64, manager: u64) {
         self.make_shortcuts(state);
         self.make_equipment(pouch);

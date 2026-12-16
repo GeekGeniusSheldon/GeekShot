@@ -43,46 +43,38 @@ use crate::watchdog::{self, InterruptHandle, Watch};
 /// inspector's service sets (`modinspect_log`).
 pub type InspectLog = Box<dyn Fn(&ModId, host_sys::log::Level, &str)>;
 
-/// What the engine asks of the services beyond the thunks: a filter's claim, and a watched event's refusal. The host
-/// is made with one (`QuickJsHost::new`); every method has a default that asks the services themselves
-/// ([`ServiceHooks`]), so a host overrides only what it answers otherwise (a test, a build without one of them).
-pub trait HostHooks {
-    /// Takes `claim` for mod `id` (an exclusive filter's): `Err` with the holder's id (or why there is no room).
-    fn claim_take(&self, services: &Services, main: &MainThread, id: &ModId, claim: &str) -> Result<(), String> {
-        services.claims.borrow_mut().take(main, id.as_str(), claim).map_err(|e| {
-            // (a ClaimError names its holder as its first field; anything else says why)
-            let [holder, _] = e.fields;
-            holder.unwrap_or(e.message)
-        })
-    }
-    /// Gives one take of `claim` back.
-    fn claim_release(&self, services: &Services, main: &MainThread, id: &ModId, claim: &str) {
-        services.claims.borrow_mut().release(main, id.as_str(), claim);
-    }
-    /// `on()` of a watched event (`filter_required`, by its path) with its filter: the service's own refusal, if any
-    /// (`game.flagChanged`, `game.flagsChanged`: a name too long, one this build lacks, one flag more than the game
-    /// watches). `watched`: every running mod's live subscription to a watched event with its filter, the one asked
-    /// for not among them. `Some`: the filter to keep in place of the one given (`game.flagChanged`'s flag named by its
-    /// id, as its game name; `game.flagsChanged`'s list, by game names, each once).
-    fn watch_refused(
-        &self,
-        services: &Services,
-        id: &ModId,
-        event: &str,
-        filter: &api::Value,
-        watched: &[(ModId, Option<api::Value>)],
-    ) -> api::ApiResult<Option<api::Value>> {
-        match event {
-            "game.flagChanged" => services.flag_watch_refused(id, filter, watched),
-            "game.flagsChanged" => services.flags_watch_refused(id, filter, watched),
-            _ => Ok(None),
-        }
-    }
+/// Takes `claim` for mod `id` (an exclusive filter's): `Err` with the holder's id (or why there is no room).
+pub(crate) fn claim_take(services: &Services, main: &MainThread, id: &ModId, claim: &str) -> Result<(), String> {
+    services.claims.borrow_mut().take(main, id.as_str(), claim).map_err(|e| {
+        // (a ClaimError names its holder as its first field; anything else says why)
+        let [holder, _] = e.fields;
+        holder.unwrap_or(e.message)
+    })
 }
 
-/// The hooks that ask the services for everything: the game's.
-pub struct ServiceHooks;
-impl HostHooks for ServiceHooks {}
+/// Gives one take of `claim` back.
+pub(crate) fn claim_release(services: &Services, main: &MainThread, id: &ModId, claim: &str) {
+    services.claims.borrow_mut().release(main, id.as_str(), claim);
+}
+
+/// `on()` of a watched event (`filter_required`, by its path) with its filter: the service's own refusal, if any
+/// (`game.flagChanged`, `game.flagsChanged`: a name too long, one this build lacks, one flag more than the game
+/// watches). `watched`: every running mod's live subscription to a watched event with its filter, the one asked for
+/// not among them. `Some`: the filter to keep in place of the one given (`game.flagChanged`'s flag named by its id, as
+/// its game name; `game.flagsChanged`'s list, by game names, each once).
+pub(crate) fn watch_refused(
+    services: &Services,
+    id: &ModId,
+    event: &str,
+    filter: &api::Value,
+    watched: &[(ModId, Option<api::Value>)],
+) -> api::ApiResult<Option<api::Value>> {
+    match event {
+        "game.flagChanged" => services.flag_watch_refused(id, filter, watched),
+        "game.flagsChanged" => services.flags_watch_refused(id, filter, watched),
+        _ => Ok(None),
+    }
+}
 
 /// What every runtime of one thread shares.
 pub(crate) struct Shared {
@@ -90,8 +82,6 @@ pub(crate) struct Shared {
     pub tables: &'static crate::bind::tables::Tables,
     /// The native members the services give the host's JavaScript.
     pub natives: &'static [crate::natives::NativeSpec],
-    /// The services' hooks.
-    pub hooks: Box<dyn HostHooks>,
     /// The TypeScript compiler (its cache, the system mods' modules compiled ahead).
     pub ts: Arc<crate::ts::Compiler>,
     /// The API's services as the thunks reach them, lent for the length of one host call (`fire`, `settle`,
@@ -126,13 +116,11 @@ impl Shared {
     pub fn new(
         tables: &'static crate::bind::tables::Tables,
         natives: &'static [crate::natives::NativeSpec],
-        hooks: Box<dyn HostHooks>,
         settlements: Arc<Settlements>,
     ) -> Rc<Self> {
         Rc::new(Self {
             tables,
             natives,
-            hooks,
             ts: Arc::new(crate::ts::Compiler::for_game()),
             services: LentRef::default(),
             full: LentRef::default(),
@@ -1192,10 +1180,10 @@ pub struct QuickJs {
 }
 
 impl QuickJs {
-    /// The engine over the generated tables, with the services' native members and hooks.
+    /// The engine over the generated tables, with the services' native members.
     #[must_use]
-    pub fn new(natives: &'static [crate::natives::NativeSpec], hooks: Box<dyn HostHooks>) -> Self {
-        let shared = Shared::new(crate::bind::tables::tables(), natives, hooks, Arc::new(Settlements::default()));
+    pub fn new(natives: &'static [crate::natives::NativeSpec]) -> Self {
+        let shared = Shared::new(crate::bind::tables::tables(), natives, Arc::new(Settlements::default()));
         Self { shared }
     }
 }
@@ -1325,7 +1313,6 @@ mod tests {
         let shared = Shared::new(
             crate::bind::tables::fake::tables(Vec::new(), Vec::new()),
             &[],
-            Box::new(ServiceHooks),
             Arc::new(Settlements::default()),
         );
         let host = RuntimeHost::for_mod(ModId::new("me/test"), dir.to_path_buf(), false);
@@ -1620,24 +1607,23 @@ mod tests {
     }
 
     #[test]
-    fn the_service_hooks_take_claims_and_refuse_watches_through_the_services() {
+    fn claims_are_taken_and_watches_refused_through_the_services() {
         host_sys::fake::reset();
         let main = MainThread::for_tests();
         let s = Services::for_tests(Arc::new(api::disk::MemDisk::new()));
         let (a, b) = (ModId::new("me/a"), ModId::new("me/b"));
-        let h = ServiceHooks;
-        assert_eq!(h.claim_take(&s, &main, &a, "input.pad"), Ok(()));
-        assert_eq!(h.claim_take(&s, &main, &b, "input.pad"), Err("me/a".to_string()));
-        h.claim_release(&s, &main, &a, "input.pad");
-        assert_eq!(h.claim_take(&s, &main, &b, "input.pad"), Ok(()));
+        assert_eq!(claim_take(&s, &main, &a, "input.pad"), Ok(()));
+        assert_eq!(claim_take(&s, &main, &b, "input.pad"), Err("me/a".to_string()));
+        claim_release(&s, &main, &a, "input.pad");
+        assert_eq!(claim_take(&s, &main, &b, "input.pad"), Ok(()));
         // (game.flagChanged is the service's to check; an event it does not watch is not)
         let empty = api::Value::Record(vec![("flag".into(), api::Value::String(String::new()))]);
-        let r = h.watch_refused(&s, &a, "game.flagChanged", &empty, &[]);
+        let r = watch_refused(&s, &a, "game.flagChanged", &empty, &[]);
         assert_eq!(r.map_err(|e| e.class), Err(api::ErrorClass::Argument));
-        assert!(h.watch_refused(&s, &a, "game.mapLoaded", &empty, &[]).is_ok());
+        assert!(watch_refused(&s, &a, "game.mapLoaded", &empty, &[]).is_ok());
         // (a flag named by its id is kept as its game name, the mod's own or another's; a ":" naming none is refused)
         let named = |n: &str| api::Value::Record(vec![("flag".into(), api::Value::String(n.into()))]);
-        let kept = |n: &str| h.watch_refused(&s, &a, "game.flagChanged", &named(n), &[]);
+        let kept = |n: &str| watch_refused(&s, &a, "game.flagChanged", &named(n), &[]);
         let game_name = |n: &str| api::services::game::flag_name(&a, n).expect("a content flag").into_owned();
         assert_ne!(game_name(":Seen"), ":Seen");
         assert_eq!(kept(":Seen"), Ok(Some(named(&game_name(":Seen")))));
@@ -1651,13 +1637,12 @@ mod tests {
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(api::disk::MemDisk::new()));
         let a = ModId::new("me/a");
-        let h = ServiceHooks;
         let s_ = |n: &str| api::Value::String(n.into());
         let list = |names: &[&str]| {
             api::Value::Record(vec![("flags".into(), api::Value::List(names.iter().map(|n| s_(n)).collect()))])
         };
         let refused = |f: &api::Value, watched: &[(ModId, Option<api::Value>)]| {
-            h.watch_refused(&s, &a, "game.flagsChanged", f, watched).map_err(|e| e.class)
+            watch_refused(&s, &a, "game.flagsChanged", f, watched).map_err(|e| e.class)
         };
         // (each name as flagChanged's: none, an empty one, one too long, one naming no content flag)
         assert_eq!(refused(&list(&[]), &[]), Err(api::ErrorClass::Argument));
@@ -1668,7 +1653,7 @@ mod tests {
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(refused(&list(&many), &[]), Err(api::ErrorClass::Argument), "one more than a list holds");
         // (kept: game names, each once, in the order given; the game's flags not made, every name taken)
-        let kept = h.watch_refused(&s, &a, "game.flagsChanged", &list(&["B", ":Seen", "A", "B"]), &[]);
+        let kept = watch_refused(&s, &a, "game.flagsChanged", &list(&["B", ":Seen", "A", "B"]), &[]);
         let seen = api::services::game::flag_name(&a, ":Seen").expect("a content flag").into_owned();
         let Ok(Some(api::Value::Record(kept))) = kept else { panic!("a filter kept: {kept:?}") };
         let [(field, api::Value::Json(names))] = kept.as_slice() else { panic!("one field: {kept:?}") };
@@ -1684,9 +1669,9 @@ mod tests {
         assert!(refused(&list(&["F0", "F9"]), &watched).is_ok(), "already watched: adds nothing");
         assert_eq!(refused(&list(&["F0", "New"]), &watched), Err(api::ErrorClass::Limit));
         let one = |n: &str| api::Value::Record(vec![("flag".into(), s_(n))]);
-        assert!(h.watch_refused(&s, &a, "game.flagChanged", &one("F3"), &watched).is_ok());
+        assert!(watch_refused(&s, &a, "game.flagChanged", &one("F3"), &watched).is_ok());
         assert_eq!(
-            h.watch_refused(&s, &a, "game.flagChanged", &one("New"), &watched).map_err(|e| e.class),
+            watch_refused(&s, &a, "game.flagChanged", &one("New"), &watched).map_err(|e| e.class),
             Err(api::ErrorClass::Limit),
             "a list's flags count for flagChanged too"
         );

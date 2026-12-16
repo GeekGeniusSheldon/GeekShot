@@ -5,9 +5,10 @@
 //! whole ([`publish`]) after each change, the menu reads a copy ([`rows`], [`row`]), and a switch the player flips is
 //! asked for ([`ask`]) and made by the mod at its next frame ([`take_asked`]), which publishes the list again.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
 use crate::cheats::{CheatKind, Cheats};
+use game_core::lock;
 
 /// One cheat as the Mods tab lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,10 +29,6 @@ pub struct Row {
 static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
 /// The switches asked for since the mod's last frame: a cheat by its place in the list, and on or off.
 static ASKED: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The mod's list published (the main thread).
 pub fn publish(cheats: &Cheats) {

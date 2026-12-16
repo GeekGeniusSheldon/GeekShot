@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.ts"
-permissions = ["gfx.shader", "input.read"]
+permissions = ["gfx.shader"]
 requires = ["gfx.effect", "input.action"]
 
 [game]

@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::profile::{self, Entry, Pin, Profile};
 use crate::{BuilderCx, Out, OutputMode, net, repo, service, sources};
 use api::manifest::{ModManifest, Version};
-use build_core::fsx;
+use build_base::fsx;
 use disk::{installed, metadata, write_json};
 use format::{Manifest, Member, Package};
 use serde_json::{Value, json};

@@ -4,7 +4,7 @@
 //! `romfs::Index`); the finish stage takes anything that can list, read and fingerprint the files, so it does not
 //! depend on how they are stored. [`Folder`] is an unpacked romfs (a developer's dump, the tests).
 
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use std::path::{Path, PathBuf};
 
 /// The game's files.
@@ -105,7 +105,7 @@ pub(crate) mod tests {
             self.0.get(rel).cloned().ok_or_else(|| Error::format("romfs", format!("no file {rel}")))
         }
         fn fingerprint(&self, rel: &str) -> Result<String> {
-            Ok(build_core::key::sha1_hex(&self.read(rel)?))
+            Ok(build_base::key::sha1_hex(&self.read(rel)?))
         }
     }
 
@@ -120,7 +120,7 @@ pub(crate) mod tests {
         assert_eq!(f.files_under("Mals").unwrap(), ["Mals/b.zs"]);
         assert!(f.has("Pack/a") && !f.has("Pack"));
         assert_eq!(f.read("Pack/a").unwrap(), b"a");
-        assert_eq!(f.fingerprint("Pack/a").unwrap(), build_core::key::sha1_hex(b"a"));
+        assert_eq!(f.fingerprint("Pack/a").unwrap(), build_base::key::sha1_hex(b"a"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

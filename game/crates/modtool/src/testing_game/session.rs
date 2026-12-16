@@ -354,7 +354,7 @@ impl Session {
             s.set_log_rings(r);
             Box::new(s) as Box<dyn api::bindings::ApiServices>
         });
-        let scripts = QuickJsHost::new(script::NATIVES, Box::new(script::ServiceHooks), workers);
+        let scripts = QuickJsHost::new(script::NATIVES, workers);
         // (its workers' turns run between the frames only, in the frame's wait: an answer lands at the same frame every run)
         scripts.workers_hold();
         let fault_rings = rings.clone();
@@ -613,6 +613,18 @@ impl Session {
         if self.game.borrow().off {
             return Err(SWITCHED_OFF.into());
         }
+        // (refused as the game's loader refuses it: a permission only Longshot's own mods may hold, a setting under a
+        // line of the options file that is not its own. One it requires and lacks keeps its content stage waiting, as
+        // the game's start checks it before a kept plan is taken; its entry runs here all the same, where the game's
+        // would wait for the player, so a test sees what the mod does without it)
+        let waits = match api::loader::start_grants(&manifest, system, &grants) {
+            Ok(_) => None,
+            Err(no @ api::loader::NoStart::Waits(_)) => Some(no.to_string()),
+            Err(no) => return Err(no.to_string()),
+        };
+        if let Some(why) = self.services.settings.borrow().refused(id.as_str(), &manifest, system) {
+            return Err(why);
+        }
         self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), system);
         self.services.set_mod_root(&id, Some(root.clone()));
         // (the content stage: before the entry, as the loader runs it at the game's start; its module runs with the
@@ -626,17 +638,11 @@ impl Session {
         // once the mod has started)
         let settings: Vec<(String, String)> = settings
             .into_iter()
-            .filter(|(key, json)| !self.services.menu_setting(&self.main, id.as_str(), key, Some(json.as_str())))
+            .filter(|(key, json)| !self.services.start_setting(&self.main, id.as_str(), key, Some(json.as_str())))
             .collect();
-        // (a permission it requires and lacks: checked at each game's start before a kept plan is taken, as the loader
-        // checks it before the plan's key; such a start keeps nothing)
-        let missing: Vec<String> = manifest
-            .all_permissions()
-            .filter(|(p, optional)| !optional && !grants.iter().any(|g| g == *p))
-            .map(|(p, _)| p.to_string())
-            .collect();
+        // (a start that waits for a grant keeps no plan)
         let key =
-            manifest.content.as_ref().filter(|_| missing.is_empty()).map(|_| self.content_key(&id, &manifest, &grants));
+            manifest.content.as_ref().filter(|_| waits.is_none()).map(|_| self.content_key(&id, &manifest, &grants));
         let stage = {
             let g = self.game.borrow();
             g.content.is_none() || (new_game && (key.is_none() || g.content_key != key))
@@ -646,7 +652,7 @@ impl Session {
         {
             // (what an earlier stage declared is let go first: a stage that fails or is refused leaves none of it)
             self.services.content_forget(&id);
-            let report = if missing.is_empty() {
+            let report = if waits.is_none() {
                 self.services.perms.get_mut().started(id.as_str(), grants.clone());
                 let lang = manifest.default_language.clone().unwrap_or_default();
                 let saved = grants.holds(api::bindings::Permission::SaveFlags);
@@ -658,7 +664,7 @@ impl Session {
                 r
             } else {
                 serde_json::json!({ "names": {}, "results": [], "plan": null, "outputs": {}, "problems": [],
-                    "error": format!("it waits for the player to grant: {}", missing.join(", ")) })
+                    "error": waits })
             };
             // (a stage that failed keeps no plan, as the loader saves none: the next game's start runs the module again;
             // its declarations are let go, as the loader lets them go)
@@ -698,7 +704,7 @@ impl Session {
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {
-            self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+            self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         // (the title skip, as game_init arms it: the mod's system.titleSkip toggle as the game starts)
         // (the built-in mods' loading set, `api::system::set_loading`, is the game's alone and one for the process: a
@@ -760,7 +766,7 @@ impl Session {
             self.services.set_mod_root(&id, Some(root.clone()));
             self.services.mod_starting(&self.main, &id, &m, &grants, true);
             for (key, json) in settings {
-                self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+                self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
             }
             if let Err(e) =
                 self.services.rules_start(&id).and_then(|()| self.services.handlers_start(&id, &mut self.scripts))
@@ -832,7 +838,7 @@ impl Session {
         self.services.set_mod_root(id, Some(root.clone()));
         self.services.mod_starting(&self.main, id, m, &Grants::from_names(names.iter().copied()), system);
         for (key, json) in settings {
-            self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+            self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         if let Err(e) = self.services.rules_start(id).and_then(|()| self.services.handlers_start(id, &mut self.scripts))
         {

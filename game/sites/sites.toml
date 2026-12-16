@@ -3524,6 +3524,26 @@ guards = [
 builds.e0f3ccfa = { fn = "f_82b03400", offset = 0xa4 }
 builds.b2881798 = { fn = "f_82ad6250", offset = 0xa4 }
 
+# Link's preferred lock-on target (player.preferTarget; docs/dev/reference/actors.md#links-preferred-lock-on-target).
+[[site]]
+name = "player.lockOnPick"
+doc = "The attention system is about to lock Link on to his candidates' first node (x21), the list's mutex still held (x20 his attention component): the mods' preferred target, when it is a candidate"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "lock_on_pick"
+value = "player.lockOnPick"
+args = ["x20:ptr:component", "x21:ptr:node"]
+# (the list's lock, its count and first node read, the unlock, then the node's record's actor to the lock-on link: the
+# lock and the list alone are a pattern the game repeats, the link at +0xb68 is the attention system's)
+signature_offset = 0xaa0
+signature = "91026280 94000000/fc000000 b9407a88 34000008/ff00001f f9404288 91026280 f9400115 94000000/fc000000 b4000015/ff00001f f94002a8 b4000008/ff00001f f9400501 b4000001/ff00001f 912da260 aa1f03e2"   # (add x0, x20, #0x98; bl (the lock); ldr w8, [x20, #0x78]; cbz w8; ldr x8, [x20, #0x80]; add x0, x20, #0x98; ldr x21, [x8]; bl (the unlock); cbz x21; ldr x8, [x21]; cbz x8; ldr x1, [x8, #8]; cbz x1; add x0, x19, #0xb68; mov x2, xzr)
+guards = [
+    { offset = 0x144, signature = "b9410a88 121f7908 7100091f" },   # (ldr w8, [x20, #0x108]; and w8, w8, #~1; cmp w8, #2: his component locking on)
+]
+builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0xabc }
+builds.b2881798 = { fn = "f_80251820", offset = 2756, signature_offset = 2728 }
+
 # The mods' rewards (docs/dev/reference/items.md, "What a placement gives").
 [[site]]
 name = "rewards.drop"
@@ -3602,6 +3622,66 @@ signature_offset = 0x5f0
 signature = "f9401a69 927ef529 b9400123 7100047f 5400000b/ff00001f f85683a8"   # (ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]; cmp w3, #1; b.lt *; ldur x8, [x29, #-0x98])
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x5fc }
 builds.b2881798 = { fn = "f_828a62e0", offset = 0x5fc }
+
+# The item-get texts of a gift's item (docs/dev/reference/items.md, "An event's get text"): the message's tag reads
+# the item's name from the game's data and makes the labels <name>_GetMessage and <name>_GetCaption of the item texts'
+# message file from it; a gift's item is named there instead, and its own label, missing, gives the game's text back.
+[[site]]
+name = "rewards.giftMessage"
+doc = "An item-get message's label is about to be made from an item's name (x1 the address of the name's text pointer): a gift's item is named instead"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text"
+value = "rewards.gift"
+args = ["x1:ptr:name"]
+signature_offset = 0x18
+signature = "d10883ff aa0103f4 f9400021 910443e8 aa0003f3 39086fff"   # (sub sp, sp, #0x220; mov x20, x1; ldr x1, [x1]; add x8, sp, #0x110; mov x19, x0; strb wzr, [sp, #0x21b])
+builds.e0f3ccfa = { fn = "f_80a86480", offset = 0x18 }
+builds.b2881798 = { fn = "f_834044c0", offset = 0x18 }
+
+[[site]]
+name = "rewards.giftMessageFound"
+doc = "That message's label has been looked up (w0 found; x19 the text out, x20 the name's address): a gift's item with no such label gives the game's"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text_found"
+value = "rewards.gift"
+args = ["x19:ptr:out", "x20:ptr:name", "w0:u32:found"]
+signature_offset = 0xac
+signature = "913f8842 910003e0 8b090108 381ff11f f9408be3 94000000/fc000000 90000008/9f00001f 913be508 b9800be9 910063a1 910003e2 aa1303e0 2a1f03e3 f9000fa8 f94003e8 8b090108"   # (add x2, x2, #<the message's label format>; ...; bl format; adrp + add the message file; the lookup's arguments: two other builders of the same shape, for other labels, differ in the format alone)
+guards = [{ offset = 0xec, signature = "381ff11f 94000000/fc000000 12000000 910883ff" }]   # (bl lookup; and w0, w0, #1; add sp, sp, #0x220: the site at the and)
+builds.e0f3ccfa = { fn = "f_80a86480", offset = 0xf4 }
+builds.b2881798 = { fn = "f_834044c0", offset = 0xf4, signature = "9102c442", signature_offset = 0xac }
+
+[[site]]
+name = "rewards.giftCaption"
+doc = "An item-get caption's label is about to be made from an item's name (x1 the address of the name's text pointer, w2 bit 0 the second caption): a gift's item is named instead"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text"
+value = "rewards.gift"
+args = ["x1:ptr:name"]
+signature_offset = 0x18
+signature = "d108c3ff aa0103f5 f9400021 910483e8 2a0203f4 aa0003f3"   # (sub sp, sp, #0x230; mov x21, x1; ldr x1, [x1]; add x8, sp, #0x120; mov w20, w2; mov x19, x0)
+builds.e0f3ccfa = { fn = "f_80a86670", offset = 0x18 }
+builds.b2881798 = { fn = "f_834045e0", offset = 0x18 }
+
+[[site]]
+name = "rewards.giftCaptionFound"
+doc = "That caption's label has been looked up (w0 found; x19 the text out, x21 the name's address, w20 the second-caption bit): a gift's item with no such label gives the game's"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_caption_found"
+value = "rewards.gift"
+args = ["x19:ptr:out", "x21:ptr:name", "w20:u32:second", "w0:u32:found"]
+signature_offset = 0xf4
+signature = "f90007e8 f9400be8 8b090108 381ff11f 94000000/fc000000 12000000 9108c3ff"   # (str x8, [sp, #8]; ...; bl lookup; and w0, w0, #1; add sp, sp, #0x230)
+builds.e0f3ccfa = { fn = "f_80a86670", offset = 0x108 }
+builds.b2881798 = { fn = "f_834045e0", offset = 0x108 }
 
 # The game's dungeon adds, which a dungeon's item by Longshot's name holds (docs/dev/reference/items.md, "A dungeon's
 # item by Longshot's name"). Each is the function every way of getting a dungeon item ends in (the event actions
@@ -4250,6 +4330,36 @@ signature = "f9400260 b9400e61 94000000/fc000000 b940a808 36000008/fff8001f 3608
 builds.e0f3ccfa = { fn = "f_81559dc0", offset = 0x9c }
 builds.b2881798 = { fn = "f_8152d860", offset = 0x9c }
 
+# The lock-on cursor hidden for a mod (game_core::hud::lock_on: longshot/ui's setHudVisibility("lockOn", false)).
+[[site]]
+name = "hud.lockOnHidden"
+doc = "The attention system's update has worked out whether its lock-on cursor is hidden (w28): a mod's hide sets it"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "or_u32"
+value = "hud.lockOnHidden"
+args = ["w28:u32:out"]
+# e0f3ccfa: f_8022ffc0, the attention system's update (x19 the system: the variable player.attention names). w28 is its
+# own "cursor hidden": 1 unless the object it asks is shown, ANDed with a global's bit. The cursor's effects (the
+# handles from +0xbb8: the four arrows round the target) take alpha 0 while it is set (each `cmp w28, #0;
+# fcsel s0, s1(0), s0(the fade at +0xbf0)`), and their fade otherwise; nothing else reads it. Both ways to it (the
+# object found, or none: `mov w28, wzr`) meet at the signature, and its `cbz` (no global) jumps to this load, after the
+# bit's AND: every way in passes the site.
+signature_offset = 0x2b0
+signature = "f9400328 f9406108 b4000068 39445108 0a481f9c f9400308"   # (ldr x8, [x25]; ldr x8, [x8, #0xc0]; cbz x8, the site (whole, not masked: its third way in); ldrb w8, [x8, #0x114]; and w28, w28, w8, lsr #7; ldr x8, [x24])
+guards = [
+    { offset = 0x298, signature = "39469808 7100011f 39469408 13001d08 7a400900 1a9fd7fc" },   # (ldrb w8, [x0, #0x1a6]; cmp w8, #0; ldrb w8, [x0, #0x1a5]; sxtb w8, w8; ccmp w8, #0, #0, eq; csinc w28, wzr, wzr, le)
+    { offset = 0xae4, signature = "2a1f03fc 17fffdf2" },   # (mov w28, wzr; b: no object. The branch whole, not masked: its target is the signature's first word)
+    { offset = 0xf04, signature = "7100039f 1e201c20" },   # (cmp w28, #0; fcsel s0, s1, s0, ne: the arrows' alpha)
+]
+builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0x2c4 }
+builds.b2881798 = { fn = "f_80251820", offset = 708, guards = [
+    { offset = 664, signature = "39469808 7100011f 39469408 13001d08 7a400900 1a9fd7fc" },
+    { offset = 2788, signature = "97faf0bf 17fffd9d" },
+    { offset = 3844, signature = "bc5bc3a0 bc5cc3a1" },
+] }
+
 # ---- The named locations: a function or a datum of the game's that the game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
 # locations").
@@ -4266,6 +4376,10 @@ builds.b2881798 = { fn = "f_828a62e0" }
 name = "items.pouchCount"         # (the pouch manager's count of one content)
 builds.e0f3ccfa = { fn = "f_805b63e0" }
 builds.b2881798 = { fn = "f_8059e920" }
+[[location]]
+name = "items.pouchMax"           # (the most of one content Link can hold: what the pouch's add cuts its count to)
+builds.e0f3ccfa = { fn = "f_805b5cf0" }
+builds.b2881798 = { fn = "f_8059e230" }
 [[location]]
 name = "items.pouch"              # (the pouch's slot: the add's x0)
 builds.e0f3ccfa = { data = 0x84c9e0d0 }
@@ -4470,6 +4584,10 @@ builds.b2881798 = { fn = "f_806ba380" }
 name = "actors.registerDamage"    # (registers an internal hit)
 builds.e0f3ccfa = { fn = "f_804a58d0" }
 builds.b2881798 = { fn = "f_80532890" }
+[[location]]
+name = "actors.soundPlay"         # (plays an actor's sound event by its key: game_core::sounds; Navi's navi.voicePlay too)
+builds.e0f3ccfa = { fn = "f_8045fbd0" }
+builds.b2881798 = { fn = "f_8046c480" }
 [[location]]
 name = "actors.shootableState"    # (the Shootable query's execute: the site actors.lights's function)
 builds.e0f3ccfa = { fn = "f_82b03400" }
@@ -4774,6 +4892,14 @@ name = "rewards.dropRead"
 builds.e0f3ccfa = { fn = "f_80bf1c00" }
 builds.b2881798 = { fn = "f_80be8f20" }
 [[location]]
+name = "rewards.messageLabel"     # (an item-get message's text (out, &name): the site rewards.giftMessage's function)
+builds.e0f3ccfa = { fn = "f_80a86480" }
+builds.b2881798 = { fn = "f_834044c0" }
+[[location]]
+name = "rewards.captionLabel"     # (an item-get caption's text (out, &name, second): rewards.giftCaption's function)
+builds.e0f3ccfa = { fn = "f_80a86670" }
+builds.b2881798 = { fn = "f_834045e0" }
+[[location]]
 name = "rules.lifeApply"          # (the life component's apply of the frame's hits: the site rules.lifeHit's function)
 builds.e0f3ccfa = { fn = "f_804bd8c0" }
 builds.b2881798 = { fn = "f_80539a60" }
@@ -4795,6 +4921,21 @@ builds.b2881798 = { fn = "f_808a0bd0" }
 name = "player.attention"         # (the variable holding the attention system: its +0xb68 the actor link of what Link is locked on to; QueryAttentionSenderGetCheckIsLockedOn's f_80b52560 and QueryAttentionSystemLockOnCursorInfo's f_829d85d0 read it)
 builds.e0f3ccfa = { data = 0x84e44b28 }
 builds.b2881798 = { data = 0x84e24b28 }
+# Link's lock-on blocked (game_core::player::lock_on_link_update)
+[[location]]
+name = "player.attentionClear"    # (empties an attention component's list of candidates under the list's own mutex: what the BT action OneShotSetTimerInvalidAttentionLockOn, f_8295dea0, calls before it sets the component's lock-on invalid timer)
+builds.e0f3ccfa = { fn = "f_82de62e0" }
+builds.b2881798 = { fn = "f_82db9f00" }
+[[location]]
+name = "player.attentionClass"    # (the attention component's class, the one f_80992d40 answers for an actor: its vtable)
+builds.e0f3ccfa = { data = 0x84b67608 }
+builds.b2881798 = { data = 0x84b48610 }
+# Link's preferred lock-on target (game_core::player::site_pick)
+[[location]]
+name = "player.attentionUpdate"   # (the attention system's update, its class's slot 0x10 through f_8022ffa0: it locks Link on to his attention component's first candidate, where player.lockOnPick is)
+builds.e0f3ccfa = { fn = "f_8022ffc0" }
+builds.b2881798 = { fn = "f_80251820" }
+
 # What Navi attends to (game_core::player::attention)
 [[location]]
 name = "player.naviOwner"         # (the variable whose object's +0x1f0 parts table holds Navi's part at 34: QueryNaviGetAttentionActorLink's f_82a8c810 passes it to f_80ccf800)
@@ -4929,6 +5070,11 @@ name = "frame.stepObject"
 doc = "The object the step probe saw last (host/nn_vi.c)"
 type = "uint64_t"
 symbol = "hos_step_probe"
+[[value]]
+name = "hud.lockOnHidden"
+doc = "1 while a mod hides the lock-on cursor, 0 otherwise (host/game_host.c; game_core::hud::lock_on sets it)"
+type = "uint32_t"
+symbol = "hos_hud_lock_on_hidden"
 
 # The tables the data rules read (a rule site's `value` that names one): each a `const void *volatile` the game side
 # publishes whole (game_sites::Tables), with its readers' counter hos_table_readers_<name's identifier>; game-sites'
@@ -4999,6 +5145,9 @@ symbol = "hos_rules_prices_table"
 [[table]]
 name = "rules.bottles"
 symbol = "hos_rules_bottles_table"
+[[table]]
+name = "player.lockOnPick"
+symbol = "hos_player_lock_on_pick_table"
 
 # the save slots mod (game/mods/save-slots: its README says what each is for)
 [[location]]

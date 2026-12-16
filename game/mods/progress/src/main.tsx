@@ -20,20 +20,21 @@ import type { Draw, UiNode } from "longshot/ui";
 import { Divider, HintBar, Tabs } from "longshot/ui/kit";
 import { t } from "longshot/i18n";
 import { action } from "longshot/input";
-import { state as gameState } from "longshot/game";
+import { flags, flagsChanged, state as gameState } from "longshot/game";
 import { state as playerState } from "longshot/player";
 import { state as cameraState } from "longshot/camera";
 import { global as store } from "longshot/storage";
 import { every } from "longshot/time";
 import { areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy, catalogueNow, clearMarks, closeWindow, follow, hereNow,
-  isMarked, load, markCount, onChange, onMarks, openWindow, placeName, statesNow, textsNow, toggleMark, windowOpen }
+  isMarked, load, markCount, markedSpot, onChange, onMarks, openWindow, placeName, statesNow, textsNow, toggleMark, windowOpen }
   from "./shared.ts";
 import type { AreaMap, Place } from "./shared.ts";
-import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf, fullName,
-  groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, pointsIn, zones }
+import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf,
+  groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, poeSpots, pointMarked, pointsIn, spotOf, WOODS, WOODS_AREA, woodsFit, woodsFlags, woodsHidden, woodsLabelBox, zones }
   from "./view.ts";
 import type { Catalogue, MapPoint, Show, State, Zone } from "./view.ts";
-import { hideCorner, named } from "./companions.tsx";
+import { hideCorner } from "./companions.tsx";
+import { pausePage } from "./pause.tsx";
 
 const ZONE_ROW = 44;
 /** How often the open window looks at Link's age, seconds */
@@ -397,6 +398,9 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
   const area = list.find((x) => x.key === chosen);
   const markIn = (line: number) => markOf(c, states, chosen, placed?.key === chosen ? placed.places : null, line);
   const pickedLine = pickRow < 0 ? -1 : (rows[pickRow] as { line: number }).line;
+  // (what A does on the row chosen, in the hint bar, in its card's button's word: on the first heading (the way out
+  //  above the list), or a line with nothing to mark, nothing, and no hint)
+  const pickMark = pickedLine < 0 || sel !== pickRow ? null : markIn(pickedLine);
   return (
     <>
       <Head c={c} states={states} list={list} kept={kept} off={off} keep={keep} marks={marks} />
@@ -421,6 +425,7 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
             <Box style={s.panel}>
               {kept.map ? null : <>
                 <Lines c={c} states={states} rows={rows} sel={sel} pickRow={pickRow} arrive={arrive} arrived={arrived}
+                  onMark={(line) => markIn(line)?.press()}
                   onPick={(i, r) => {
                     // (a kind's heading is no stop: the line past it, the way the cursor went; the first heading is,
                     //  on the way up out of the list)
@@ -442,7 +447,9 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
       <HintBar inset={EDGE} hints={[
         { action: "tabs", label: t("List / Map") },
         ...(kept.map ? [{ action: "updown" as const, also: "leftright" as const, label: t("Points") }]
-          : [{ action: "updown" as const, label: t("Line") }, { action: "leftright" as const, label: t("Areas and lines") }]),
+          : [{ action: "updown" as const, label: t("Line") }, { action: "leftright" as const, label: t("Areas and lines") },
+            ...(pickMark ? [{ action: "confirm" as const,
+              label: pickMark.on ? t("Remove the mark") : pickMark.spot ? t("Mark") : t("Pin") }] : [])]),
         { action: "back", label: t("Close") },
       ]} />
     </>
@@ -540,8 +547,9 @@ function Zones({ c, states, list, chosen, link, onChoose }: { c: Catalogue; stat
 }
 
 /** The area chosen's lines kind by kind, each with its icon (its state), name and value cell */
-function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: Catalogue; states: State[]; rows: Row[];
-  sel: number; pickRow: number; arrive: boolean; arrived: () => void; onPick: (i: number, r: Row) => void }): UiNode {
+function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick, onMark }: { c: Catalogue; states: State[];
+  rows: Row[]; sel: number; pickRow: number; arrive: boolean; arrived: () => void; onPick: (i: number, r: Row) => void;
+  onMark: (line: number) => void }): UiNode {
   const tx = textsNow();
   return (
     <>
@@ -550,6 +558,13 @@ function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: 
         <List items={rows} itemSize={ROW} style={s.list} focusKey="lines" selected={sel} autoFocus={arrive} onFocus={arrived}
           keyOf={rowKey}
           onChange={onPick}
+          // (A on the line chosen marks it, or pins it, as its card's button; a click on the line chosen marks it as A
+          //  does. A click on another row only chooses it: the List presses only the row selected before the click)
+          clickSelectsFirst
+          onPress={(r) => {
+            if ("line" in r)
+              onMark(r.line);
+          }}
           render={(r, i) => {
             if (!("line" in r))
               return (
@@ -624,6 +639,19 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onPi
   };
   const [read, setRead] = useState<MapRead | null>(known);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  // (the Lost Woods' ways follow the save's items: drawn again when one of those flags changes, though no line's state
+  //  nor Link's age does, as in a window popped out beside the game)
+  const [items, setItems] = useState(0);
+  useEffect(() => {
+    if (chosen !== WOODS_AREA)
+      return;
+    try {
+      const sub = flagsChanged.on(() => setItems((n) => n + 1), { flags: woodsFlags() });
+      return () => sub.off();
+    } catch {
+      // (a build lacking one of the flags: the ways stay as drawn until the window reads again)
+    }
+  }, [chosen]);
   // (0: the whole dungeon; i: its floor i - 1)
   const [shownFloor, setShownFloor] = useState({ key: "", i: 0 });
   useEffect(() => {
@@ -645,17 +673,21 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onPi
   const lines = useMemo(() => rows.flatMap((r) => ("line" in r ? [r.line] : [])), [rows]);
   // (the maps Link's age and his map give the places; the points worked out again when the map read or they change)
   const maps = areaMaps(mapAreaOf(chosen), adult, g.map ?? null);
+  // (the Big Poes: every spawn for the next one, poeSpots)
   const pointsOn = (f: AreaMap["frame"], of: readonly number[]): MapPoint[] => (here
-    ? mapPoints(c, of, (l) => placeIn(l, here.places, maps)?.at, f) : []);
+    ? mapPoints(c, of, (l) => placeIn(l, here.places, maps)?.at, f, poeSpots(c, states, of)) : []);
   // (of the area's maps, the one that draws most of the area's points, every line's (bestMap): the same picture
   //  whatever the list shows or the rewards filter leaves out)
   const all = useMemo(() => c.lines.flatMap((l, i) => (l.area === chosen ? [i] : [])), [chosen]);
   const frame = useMemo(() => (here?.maps.length
     ? here.maps[bestMap(here.maps.map((m) => m.frame), (f) => pointsOn(f, all))].frame : null),
     [here?.maps, here?.places, all, maps.join("|")]);
-  const points = useMemo(() => (frame ? pointsOn(frame, lines) : []), [frame, here?.places, lines, maps.join("|")]);
+  const points = useMemo(() => (frame ? pointsOn(frame, lines) : []), [frame, here?.places, lines, states, maps.join("|")]);
   const pickedLine = (rows[pickRow] as { line?: number } | undefined)?.line;
-  const picked = points.find((p) => p.line === pickedLine) ?? points[0];
+  // (the spawn clicked, of a line shown at several: poeSpots)
+  const [spot, setSpot] = useState<number | undefined>(undefined);
+  const picked = points.find((p) => p.line === pickedLine && p.spot === spot) ?? points.find((p) => p.line === pickedLine)
+    ?? points[0];
   const floors = frame?.floors ?? [];
   const me = playerState()?.position;
   const floor = shownFloor.key === chosen ? shownFloor.i : firstView(frame?.picture ?? null, floors,
@@ -663,10 +695,10 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onPi
   const setFloor = (i: number): void => setShownFloor({ key: chosen, i });
   // (a floor shown: its own points)
   const shown = floor && here ? points.filter((p) => {
-    const l = c.lines[p.line];
+    const l = c.lines[p.spot ?? p.line];
     return floorOf(floors, l.placements, placeIn(l, here.places, maps)?.room) === floor - 1;
   }) : points;
-  const mark = picked ? markOf(c, states, chosen, here?.places ?? null, picked.line) : null;
+  const mark = picked ? markOf(c, states, chosen, here?.places ?? null, picked.line, picked.spot) : null;
   if (!here || !frame)
     return (
       <Box style={s.mapBox}>
@@ -683,8 +715,12 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onPi
           : null}
         <Box style={s.map} onLayout={(z) => setBox({ width: z.width, height: z.height })}>
           {box ? <MapPicture c={c} states={states} chosen={chosen} frame={frame} floor={floor - 1}
-            box={box} points={shown} picked={picked} arrive={arrive} arrived={arrived} onPick={onPick}
-            marked={shown.filter((p) => isMarked(c.lines[p.line].id)).map((p) => p.line)} /> : null}
+            box={box} points={shown} picked={picked} arrive={arrive} arrived={arrived} onPick={(line, at) => {
+              setSpot(at);
+              onPick(line);
+            }}
+            marked={shown.filter((p) => pointMarked(c, p, (id) => (isMarked(id) ? markedSpot(id) : null)))
+              .map(pointKey)} items={items} /> : null}
           {!floor && floors.length > 0 && !frame.picture
             ? <Text style={[s.muted, s.note]}>{t("The game has no picture of the whole dungeon: its floors have.")}</Text>
             : null}
@@ -721,10 +757,21 @@ function Floors({ names, at, onFloor }: { names: readonly string[]; at: number; 
 function MapPicture({ c, states, chosen, frame, floor, box, points, picked, arrive, arrived, onPick, marked }: {
   c: Catalogue; states: State[]; chosen: string; frame: AreaMap["frame"]; floor: number;
   box: { width: number; height: number }; points: MapPoint[]; picked: MapPoint | undefined; arrive: boolean;
-  arrived: () => void; onPick: (line: number) => void; marked: readonly number[] }): UiNode {
+  arrived: () => void; onPick: (line: number, spot?: number) => void; marked: readonly string[];
+  // (the Lost Woods' item flags' changes, counted: a picture whose other props are the same draws its ways again)
+  items: number }): UiNode {
   const tx = textsNow();
-  const r = fitted(box.width, box.height, Math.abs((frame.right - frame.left) / (frame.bottom - frame.top)),
-    drawnWith(frame.drawn, points));
+  const woods = chosen === WOODS_AREA && floor < 0;
+  const r = woods ? woodsFit(frame, box.width, box.height)
+    : fitted(box.width, box.height, Math.abs((frame.right - frame.left) / (frame.bottom - frame.top)),
+      drawnWith(frame.drawn, points));
+  const hidden = woods ? woodsHidden(hasItem) : undefined;
+  if (woods) {
+    // (the Deku Theater's lines are done on its stage, under the ground west of its hole, not at the hole)
+    const [sx, sz] = WOODS.theater.stage, [u, v] = onFrame(frame, [sx, 0, sz]);
+    points = points.map((p) => (WOODS.theater.lines.includes(c.lines[p.line].id) ? { ...p, x: u, y: v } : p));
+    picked = points.find((p) => p.line === picked?.line && p.spot === picked?.spot) ?? picked;
+  }
   const place = { left: r.x, top: r.y };
   const level = frame.floors[floor];
   const pictures = level ? [frame.picture, level.back, level.main] : [frame.picture];
@@ -736,17 +783,24 @@ function MapPicture({ c, states, chosen, frame, floor, box, points, picked, arri
         <Image key={`${i}:${name}`} map={name} fit="fill" style={[s.abs, { inset: place, size: { width: r.w, height: r.h } },
           level && i === 0 ? { opacity: OTHER_FLOORS } : null]} />
       ) : null)}
+      {woods ? (
+        <Box inert style={[s.abs, { inset: { left: 0, top: 0 }, size: { width: box.width, height: box.height } }]}>
+          <Canvas style={{ size: { width: box.width, height: box.height } }} onDraw={(d) => drawWoods(d, frame, r, hidden!)} />
+        </Box>
+      ) : null}
+      {woods ? woodsLabels(frame, r, box, hidden!) : null}
       {points.map((p, i) => {
         const [x, y] = at[i], l = c.lines[p.line], on = p === picked;
         return (
-          <Pressable key={l.id} focusKey={`point:${l.id}`} label={tx.name(l)} selected={on} autoFocus={arrive && on}
+          <Pressable key={`${l.id}:${p.spot ?? ""}`} focusKey={`point:${l.id}${p.spot === undefined ? "" : `:${p.spot}`}`}
+            label={tx.name(l)} selected={on} autoFocus={arrive && on}
             onFocus={() => {
               arrived();
-              onPick(p.line);
-            }} onPress={() => onPick(p.line)}
+              onPick(p.line, p.spot);
+            }} onPress={() => onPick(p.line, p.spot)}
             style={[s.point, { inset: { left: x - POINT / 2, top: y - POINT / 2 } }, on ? s.pointOn : null]}>
             <LineIcon c={c} line={p.line} st={states[p.line]} size={POINT_ICON} />
-            {marked.includes(p.line) ? <Box style={s.pin} /> : null}
+            {marked.includes(pointKey(p)) ? <Box style={s.pin} /> : null}
           </Pressable>
         );
       })}
@@ -767,6 +821,74 @@ function MapPicture({ c, states, chosen, frame, floor, box, points, picked, arri
         );
       })() : null}
     </>
+  );
+}
+
+/** WOODS drawn over the Lost Woods' picture laid at `r`: the picture darkened, the clearings, the ways off the way
+ *  through in grey, the exits back to Kokiri Forest crossed in red, then the ways to
+ *  Goron City and Zora's River (each unless `hidden`, WOODS.locked) and the way through */
+function drawWoods(d: Draw, frame: AreaMap["frame"], r: { x: number; y: number; w: number; h: number },
+  hidden: ReadonlySet<string>): void {
+  const P = ([x, z]: readonly [number, number]): [number, number] => {
+    const [u, v] = onFrame(frame, [x, 0, z]);
+    return [r.x + u * r.w, r.y + v * r.h];
+  };
+  const line = (pts: readonly (readonly [number, number])[], color: string, w: number): void => {
+    d.path({ points: pts.map(P), stroke: "#1b140b", lineWidth: w + 4 });
+    d.path({ points: pts.map(P), stroke: color, lineWidth: w });
+  };
+  d.rect({ x: 0, y: 0, w: 4000, h: 4000, fill: "#1b140b80" });
+  for (const at of WOODS.clearings) {
+    const [px, py] = P(at), [qx] = P([at[0] + 7, at[1]]);
+    d.circle({ x: px, y: py, r: qx - px, fill: "#2c4420", stroke: "#a8c98a", lineWidth: 2 });
+  }
+  for (const way of WOODS.side)
+    line(way, "#cfc6b0", 3);
+  for (const at of WOODS.back) {
+    const [px, py] = P(at), k = 5;
+    d.line({ x1: px - k, y1: py - k, x2: px + k, y2: py + k, color: "#e0483e", lineWidth: 3 });
+    d.line({ x1: px - k, y1: py + k, x2: px + k, y2: py - k, color: "#e0483e", lineWidth: 3 });
+  }
+  if (!hidden.has("GoronCity"))
+    line(WOODS.goron, "#f0a030", 5);
+  if (!hidden.has("ZoraRiver"))
+    line(WOODS.zora, "#4aa8f0", 5);
+  line(WOODS.way, "#5ed36a", 5);
+}
+
+const WOODS_PILL = { padding: { left: 8, right: 8, top: 1, bottom: 2 }, borderRadius: 6, background: "#1b140b", border: 1,
+  borderColor: "#6b5a3a" };
+
+/** Whether the save played has an item: its IsGet flag set (false when the game can't tell) */
+function hasItem(flag: string): boolean {
+  try {
+    return flags.has(flag) && flags.get(flag) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+/** WOODS' names beside their places but those `hidden`, and what a red cross is, over the picture laid at `r` in `box` */
+function woodsLabels(frame: AreaMap["frame"], r: { x: number; y: number; w: number; h: number },
+  box: { width: number; height: number }, hidden: ReadonlySet<string>): UiNode {
+  return (
+    <Box inert style={[s.abs, { inset: { left: 0, top: 0 }, size: { width: box.width, height: box.height } }]}>
+      {WOODS.labels.filter((l) => !hidden.has(l[6] ?? "")).map(([x, z, name, color, side, gap, place]) => {
+        const [u, v] = onFrame(frame, [x, 0, z]);
+        const b = woodsLabelBox(side, r.x + u * r.w, r.y + v * r.h, gap, box);
+        return (
+          <Box key={`${x}:${z}`} style={{ position: "absolute", inset: { left: b.left, top: b.top }, size: { width: b.width },
+            flexDirection: "column", alignItems: b.align }}>
+            <Box style={[WOODS_PILL, { maxSize: { width: b.width } }]}><Text style={{ fontSize: 16, fontWeight: "bold", color }} maxLines={1}>{place ? placeName(place) : t(name)}</Text></Box>
+          </Box>
+        );
+      })}
+      <Box style={[WOODS_PILL, { position: "absolute", inset: { left: 10, top: 10 }, flexDirection: "row", alignItems: "center",
+        gap: 6 }]}>
+        <Text style={{ fontSize: 16, fontWeight: "bold", color: "#e8564c" }}>X</Text>
+        <Text style={{ fontSize: 16, color: "#e8dfc8" }} maxLines={1}>{t("An exit that leads back to {place}", { place: placeName("KokiriForest") })}</Text>
+      </Box>
+    </Box>
   );
 }
 
@@ -807,25 +929,33 @@ function drawLink(d: Draw, angle: number | null): void {
   d.text(t("Link"), { x: LINK.x, y: LINK.y + 14, size: 15, weight: "bold", align: "center", color: "#9fd3ff", shadow: "#1b140b" });
 }
 
+/** A map point's key: its line, and its spawn for a Big Poe's (poeSpots) */
+const pointKey = (p: MapPoint): string => `${p.line}:${p.spot ?? ""}`;
+
 /** The mark on the spot of `line`, the same in the List and on the map: at its place among `places` (the area's, read by
  *  areaPlaces) in the maps of `chosen` for Link's age and the map he is in, the place its point shows (the window
- *  draws again once it is set or taken away: Atlas's onMarks). None for a line done or placed nowhere, unless it is marked (A then takes it away) */
+ *  draws again once it is set or taken away: Atlas's onMarks). A line placed nowhere in them is pinned alone (`spot`
+ *  false: the corner panel shows it first). None for a line done, or while the area's places are being read, unless it
+ *  is marked (A then takes it away) */
 function markOf(c: Catalogue, states: State[], chosen: string, places: ReadonlyMap<string, readonly Place[]> | null,
-  line: number): { on: boolean; press: () => void } | null {
+  line: number, spot?: number): { on: boolean; spot: boolean; press: () => void } | null {
   const l = c.lines[line], on = isMarked(l.id), g = gameState();
-  const p = places ? placeIn(l, places, areaMaps(mapAreaOf(chosen), g.age === "adult", g.map ?? null)) : undefined;
-  if (!on && (states[line] === "done" || !p))
+  // (a Big Poe's mark at the spawn picked on the map: poeSpots)
+  const p = places ? placeIn(c.lines[spot ?? line], places, areaMaps(mapAreaOf(chosen), g.age === "adult", g.map ?? null))
+    : undefined;
+  if (!on && (states[line] === "done" || !places))
     return null;
   return {
     on,
-    press: () => toggleMark(l.id, p ?? null, fullName(c, textsNow(), l, named)),
+    spot: p !== undefined,
+    press: () => toggleMark(l.id, p ?? null, spotOf(c, line, spot)),
   };
 }
 
 /** The line chosen, in full, under the list: its icon, name, what it gives and needs, how to do it;
  *  its mark on the spot (A on its button, or a click) */
 function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line: number;
-  mark?: { on: boolean; press: () => void } | null }): UiNode {
+  mark?: { on: boolean; spot: boolean; press: () => void } | null }): UiNode {
   const l = c.lines[line], tx = textsNow();
   const [gives, needs, how] = tx.parts(l);
   return (
@@ -839,7 +969,7 @@ function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line
         </Box>
         {mark ? (
           <Pressable style={s.markButton} focusKey="mark" onPress={mark.press}>
-            <Text style={s.markText} maxLines={1}>{mark.on ? t("Remove the mark") : t("Mark on the spot")}</Text>
+            <Text style={s.markText} maxLines={1}>{mark.on ? t("Remove the mark") : mark.spot ? t("Mark on the spot") : t("Pin")}</Text>
           </Pressable>
         ) : null}
       </Box>
@@ -847,12 +977,20 @@ function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line
   );
 }
 
-// The window's key opens and closes it; the corner panel goes first, at once (it would show through the window's card)
+/** The window opened; the corner panel goes first, at once (it would show through the window's card) */
+function open(): void {
+  hideCorner();
+  openWindow(<Progress onClose={closeWindow} />);
+}
+
+// The window's key opens and closes it; the pause menu's Progress page opens it too (X)
 action("progress_open").pressed.on(() => {
   if (windowOpen())
     closeWindow();
-  else {
-    hideCorner();
-    openWindow(<Progress onClose={closeWindow} />);
-  }
+  else
+    open();
+});
+pausePage(() => {
+  if (!windowOpen())
+    open();
 });

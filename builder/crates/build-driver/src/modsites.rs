@@ -141,7 +141,7 @@ mod tests {
         put("mods/c/mod.toml", b"id = \"x/c\"\npermissions = [\"hooks.unsafe\"]\n");
         put("mods/c/sites.toml", table);
         put("mods/plain/mod.toml", b"id = \"x/plain\"\n");
-        let hash = format!("sha256:{}", build_core::key::to_hex(&sha2::Sha256::digest(table)));
+        let hash = format!("sha256:{}", build_base::key::to_hex(&sha2::Sha256::digest(table)));
         put(
             "trust.json",
             format!(
@@ -182,7 +182,7 @@ mod tests {
         put("mods/a/sites.toml", table);
         put("mods/b/mod.toml", b"id = \"x/b\"\npermissions = [\"state.read\"]\n");
         put("mods/b/sites.toml", table);
-        let hash = format!("sha256:{}", build_core::key::to_hex(&sha2::Sha256::digest(table)));
+        let hash = format!("sha256:{}", build_base::key::to_hex(&sha2::Sha256::digest(table)));
         let a = from_of(&d.join("mods/a"));
         put("trust.json", format!(r#"{{"mods":[{{"id":"x/a","from":"{a}","accepted":"{hash}"}}]}}"#).as_bytes());
         let found = collect(Some(&d), None, &mut |_| {});

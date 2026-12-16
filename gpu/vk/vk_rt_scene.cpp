@@ -65,6 +65,7 @@
 #include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 #include "settings/settings.h"   // (settings_start().rt_*: the Graphics tab's Ray tracing rows, rt::mode)
 
+#include <climits>
 #include <algorithm>
 #include <atomic>
 #include <deque>
@@ -88,6 +89,7 @@
 #include "vk_jobs.h"
 #include "settings/options.h"   // (scene_rgba16f: the scene buffer's format, rt::scene_format)
 #include "rt_budget.h"
+#include "rt_fetch_rule.h"
 #include "rt_refit.h"
 #include "rt_remember.h"
 #include "vk_rt_emitters.h"
@@ -1995,12 +1997,12 @@ void capture_static_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
     if (S.pool_reset) vkCmdFillBuffer(cmd, S.pool, 0, 16, 16), S.pool_reset = false;   // (the bytes used: after this word and its row)
     full_barrier(cmd, "barrier (rt scene: before a static mesh draw's records are read)");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.mesh);
-    mp.header = 8 | 0x40000000u | 0x20000000u, mp.cap = e.cards ? omm_words * 4 + 8 : 0;   // (the reservation)
+    mp.header = hit::kMeshRecordsHeader | 0x40000000u | 0x20000000u, mp.cap = e.cards ? omm_words * 4 + 8 : 0;   // (the reservation)
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
     checkpoint_mark(cmd, p.key, 'M');   // (RX_VK_CHECKPOINTS: the static shadow map's draw, by its program)
     vkCmdDispatch(cmd, 1, 1, 1);
     full_barrier(cmd, "barrier (rt scene: a static mesh draw's place taken)");
-    mp.header = 8 | 0x40000000u, mp.cap = kStaticCorners;
+    mp.header = hit::kMeshRecordsHeader | 0x40000000u, mp.cap = kStaticCorners;
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
     rt_mark(cmd, "rt scene: a static mesh draw's triangles");
     vkCmdDispatch(cmd, (kStaticCorners + 63) / 64, 1, 1);
@@ -2009,7 +2011,7 @@ void capture_static_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
         constexpr float threshold = kOmmAlpha;
         OmmPush op{};
         op.records = records, op.data = S.pool_address, op.triangles = slot;
-        op.words = record_words(p), op.count = kStaticCorners / 3, op.uv = S.mesh_uv, op.header = 8 | 0x8000u | mesh_omm_level() << 16;
+        op.words = record_words(p), op.count = kStaticCorners / 3, op.uv = S.mesh_uv, op.header = hit::kMeshRecordsHeader | 0x8000u | mesh_omm_level() << 16;
         op.lod = 0.0f, op.threshold = shape ? S.mesh_threshold : threshold;
         if (shape) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.omm_shape);
@@ -2151,7 +2153,7 @@ void capture_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
     e.alpha = {};   // (made again below with this capture's triangles)
     e.alpha_why = cards ? hit::Why::kNotBaked : S.mesh_uv ? hit::Why::kNoTexture : hit::Why::kSolidMesh;
     mp.records = records, mp.result = S.mesh_arena_address + S.mesh_arena_used, mp.count = S.mesh_counts_address + (uint64_t)e.slot * kMeshSlotWords * 4;
-    mp.words = record_words(p), mp.cap = e.cap, mp.header = 8;
+    mp.words = record_words(p), mp.cap = e.cap, mp.header = hit::kMeshRecordsHeader;
     mp.pos = 1;   // (the lines are in attribute order, the position's first: after the validity word)
     // (called from scene_fallback_recorded: outside any pass, right after the barrier that follows the fallback's stages, so
     // the records are written and visible. No barrier after: what this writes (its range of the mesh arena, its count slot, the
@@ -2187,7 +2189,7 @@ void capture_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
         constexpr float threshold = kOmmAlpha;
         OmmPush op{};
         op.records = records, op.data = S.omm_arena_address + ostart, op.triangles = omm_triangles_at(op.data, (uint64_t)e.cap / 3, omm_words);
-        op.words = record_words(p), op.count = e.cap / 3, op.uv = S.mesh_uv, op.header = 8 | mesh_omm_level() << 16, op.lod = 0.0f;
+        op.words = record_words(p), op.count = e.cap / 3, op.uv = S.mesh_uv, op.header = hit::kMeshRecordsHeader | mesh_omm_level() << 16, op.lod = 0.0f;
         op.threshold = shape ? S.mesh_threshold : threshold;
         if (shape) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.omm_shape);
@@ -2912,7 +2914,19 @@ void scene_device_made() {
         RT_LOAD(mm_sizes, vkGetMicromapBuildSizesEXT);
         omm_ok = mm_create && mm_destroy && mm_build && mm_sizes;
     }
-    fetch_ok = fetch_asked && f_fetch.rayTracingPositionFetch;
+    {
+        // (#3625: AMD's Windows driver with the proprietary shader compiler loses the device in the fetch shaders: off by
+        // default there, in the device policy; RX_VK_RT_FETCH=1 forces it)
+        // (read through env_int, as the extension request is: one parse, so a value is on or off the same in both)
+        const int env = env_int("RX_VK_RT_FETCH", INT_MIN);
+        const bool env_set = env != INT_MIN;
+        fetch_ok = rt_fetch_rule::wanted(fetch_asked && f_fetch.rayTracingPositionFetch, env_set, env_set ? env : 0,
+                                         dev.policy.rt_fetch_default_off);
+        if (fetch_asked && f_fetch.rayTracingPositionFetch && !env_set && !fetch_ok)
+            logf("vk: rt: position fetch off by default on this driver (%s). RX_VK_RT_FETCH=1 forces it", dev.facts.driver_info);
+        else if (fetch_asked && f_fetch.rayTracingPositionFetch && env_set && fetch_ok && dev.policy.rt_fetch_default_off)
+            logf("vk: rt: position fetch forced on by RX_VK_RT_FETCH=%d over the default for this driver (%s)", env, dev.facts.driver_info);
+    }
 #undef RT_LOAD
     VkPhysicalDeviceAccelerationStructurePropertiesKHR ap{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};

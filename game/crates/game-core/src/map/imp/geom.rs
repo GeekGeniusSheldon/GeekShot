@@ -142,9 +142,76 @@ pub fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then_some(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
 }
 
+/// The pane the icons are placed in, as it was drawn: the one uniform scale and the offset that take each icon's place
+/// in the icons' pane (`local`) to where the game drew it (`drawn`, the layout's canvas). The scale is the median of
+/// every pair's, the offset the median of what is left, and the fit stands only when at least two icons and half of
+/// them lie within [`FIT_TOLERANCE`] of it (a slot the game has not laid out yet left out). `None` with fewer than two
+/// icons placed apart, or no fit.
+#[must_use]
+pub fn fit_drawn(pairs: &[([f32; 2], [f32; 2])]) -> Option<Affine> {
+    let mut scales = Vec::new();
+    for (i, (li, di)) in pairs.iter().enumerate() {
+        for (lj, dj) in &pairs[i + 1..] {
+            let dl = [lj[0] - li[0], lj[1] - li[1]];
+            let len2 = dl[0] * dl[0] + dl[1] * dl[1];
+            if len2 > FIT_APART * FIT_APART {
+                scales.push(((dj[0] - di[0]) * dl[0] + (dj[1] - di[1]) * dl[1]) / len2);
+            }
+        }
+    }
+    let median = |v: &mut Vec<f32>| -> Option<f32> {
+        v.retain(|x| x.is_finite());
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied()
+    };
+    let s = median(&mut scales)?;
+    if s <= 0.0 {
+        return None;
+    }
+    let tx = median(&mut pairs.iter().map(|(l, d)| d[0] - s * l[0]).collect())?;
+    let ty = median(&mut pairs.iter().map(|(l, d)| d[1] - s * l[1]).collect())?;
+    let fit = Affine { a: s, b: 0.0, c: 0.0, d: s, tx, ty };
+    let near = pairs
+        .iter()
+        .filter(|(l, d)| {
+            let p = fit.apply(*l);
+            (p[0] - d[0]).abs() < FIT_TOLERANCE && (p[1] - d[1]).abs() < FIT_TOLERANCE
+        })
+        .count();
+    (near >= 2 && 2 * near >= pairs.len()).then_some(fit)
+}
+
+/// How far apart two icons' places must be, in the icons' pane, for their pair to give a scale.
+const FIT_APART: f32 = 4.0;
+/// How far from the fit an icon may be drawn, in the layout's canvas, and still count as drawn by it.
+const FIT_TOLERANCE: f32 = 3.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drawn_pane_is_fitted_from_the_icons_where_the_game_drew_them() {
+        // (the minimap of #4048's run: the pane drawn at twice the scale its parent pane says, about its own offset)
+        let drawn = Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 1370.0, ty: -768.0 };
+        let local = [[-57.0, -47.0], [15.4, -47.0], [-129.5, -47.0], [-57.0, -119.5], [-57.0, 25.4], [87.9, -192.0]];
+        let mut pairs: Vec<_> = local.iter().map(|&l| (l, drawn.apply(l))).collect();
+        assert!(close(fit_drawn(&pairs).unwrap().apply([10.0, 20.0]), drawn.apply([10.0, 20.0])));
+        // (a slot not laid out yet, drawn at the canvas' middle: left out)
+        pairs[1].1 = [0.0, 0.9];
+        assert!(close(fit_drawn(&pairs).unwrap().apply([10.0, 20.0]), drawn.apply([10.0, 20.0])));
+        // (one icon, or two at one place: no scale to fit)
+        assert_eq!(fit_drawn(&pairs[..1]), None);
+        assert_eq!(fit_drawn(&[pairs[0], pairs[0]]), None);
+        // (drawn nowhere near one pane: no fit)
+        let scattered = [
+            ([0.0, 0.0], [0.0, 0.0]),
+            ([10.0, 0.0], [10.0, 0.0]),
+            ([20.0, 0.0], [90.0, 70.0]),
+            ([30.0, 0.0], [-50.0, 9.0]),
+        ];
+        assert_eq!(fit_drawn(&scattered), None);
+    }
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3

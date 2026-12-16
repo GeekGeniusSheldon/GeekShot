@@ -33,8 +33,8 @@
 //! - `[15]` (B on the list) closes and unloads the list (`save.listClose`), the overlay's own guide is put back, and the
 //!   Save is over.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use game_core::call;
 use game_core::locations::Location;
@@ -47,6 +47,7 @@ use crate::layout as l;
 use crate::log;
 use crate::slots;
 use crate::switch::{self, Progress};
+use game_core::lock;
 
 /// One caption record, as the entries read it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -153,7 +154,7 @@ struct Entries {
 static ENTRIES: Mutex<Entries> = Mutex::new(Entries { records: Vec::new(), slots: Vec::new(), new_slot: -1 });
 
 fn entries_lock() -> std::sync::MutexGuard<'static, Entries> {
-    ENTRIES.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&ENTRIES)
 }
 
 /// The new save's slot of the Save under way, -1 none (read on the list's threads: one relaxed load).
@@ -182,12 +183,6 @@ pub const NEW_SAVE: &str = crate::newsave::SAVE_AS_NEW;
 
 fn pad(bit: u32) -> bool {
     host_sys::input::buttons_given() >> bit & 1 != 0
-}
-
-/// Whether the New Save prompt is shown: the list open for a Save, with room for one.
-#[must_use]
-pub fn new_prompt_shown() -> bool {
-    now() == State::Open && NEW_SLOT.load(Ordering::Relaxed) >= 0
 }
 
 // ---- reading the game

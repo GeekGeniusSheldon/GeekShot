@@ -21,16 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::phase::{self, Phase};
 
-/// What is let go once its readers are seen at zero.
-pub(crate) enum Gone {
-    /// Something the game side owns (a chain, a Rust table): dropped.
-    Owned(Box<dyn Send>),
-    /// A table the host's C allocated (published through `hos_table_publish`): freed with the host's `free`.
-    Host(*mut core::ffi::c_void),
-}
-
-// SAFETY: a host table's pointer is only ever passed to the host's free, once, from whichever thread reclaims.
-unsafe impl Send for Gone {}
+/// What is let go once its readers are seen at zero (a chain, a table): dropped.
+pub(crate) type Gone = Box<dyn Send>;
 
 /// A count on a cache line of its own (128 bytes: two lines on x86, which the adjacent-line prefetcher pairs), so the
 /// readers of one site do not share a line with another's.
@@ -198,13 +190,7 @@ pub fn reclaim() {
     };
     // (outside the lock: a `then` may remove or publish again, which retires more)
     for r in free {
-        match r.gone {
-            Gone::Owned(b) => drop(b),
-            Gone::Host(p) => {
-                // SAFETY: a table the host allocated and handed over with hos_table_publish, freed once, here.
-                unsafe { host_sys::mem::free_host(p) };
-            }
-        }
+        drop(r.gone);
         if let Some(then) = r.then {
             then();
         }
@@ -228,7 +214,7 @@ mod tests {
         static READERS: AtomicU32 = AtomicU32::new(1);
         static DONE: AtomicUsize = AtomicUsize::new(0);
         retire(
-            Gone::Owned(Box::new(7u32)),
+            Box::new(7u32),
             &READERS,
             Some(Box::new(|| {
                 DONE.fetch_add(1, Ordering::SeqCst);
@@ -251,7 +237,7 @@ mod tests {
         // (a reader in from before the retirement, then readers that overlap so that one is always in)
         let mut held = SITE.enter();
         retire_site(
-            Gone::Owned(Box::new(7u32)),
+            Box::new(7u32),
             &SITE,
             Some(Box::new(|| {
                 DONE.fetch_add(1, Ordering::SeqCst);
@@ -277,7 +263,7 @@ mod tests {
         static DONE: AtomicUsize = AtomicUsize::new(0);
         let old = SITE.enter();
         retire_site(
-            Gone::Owned(Box::new(1u8)),
+            Box::new(1u8),
             &SITE,
             Some(Box::new(|| {
                 DONE.fetch_add(1, Ordering::SeqCst);
@@ -344,7 +330,7 @@ mod tests {
             let old = CUR.swap(Box::into_raw(Box::new(42u64)), Ordering::SeqCst);
             // SAFETY: old came from Box::into_raw and was just taken out; retired, never used here again.
             let b = unsafe { Box::from_raw(old) };
-            retire_site(Gone::Owned(Box::new(Poison(Box::into_raw(b)))), &SITE, None);
+            retire_site(Box::new(Poison(Box::into_raw(b))), &SITE, None);
             reclaim();
         }
         STOP.store(true, Ordering::Relaxed);

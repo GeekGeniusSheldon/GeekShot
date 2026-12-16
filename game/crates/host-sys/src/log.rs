@@ -15,16 +15,11 @@ pub enum Level {
 
 /// One line of the log. The host redacts it (user names, paths) before it is written.
 pub fn line(level: Level, text: &str) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let text = crate::c_string(text);
-        // SAFETY: a printf-style call with the format "%s" and one NUL-terminated string argument.
-        unsafe {
-            crate::ffi::hos_log_at(level as i32, c"%s".as_ptr(), text.as_ptr());
-        }
+    let text = crate::c_string(text);
+    // SAFETY: a printf-style call with the format "%s" and one NUL-terminated string argument.
+    unsafe {
+        crate::host::hos_log_at(level as i32, c"%s".as_ptr(), text.as_ptr());
     }
-    #[cfg(feature = "fake")]
-    crate::fake::log(level, text);
 }
 
 /// A line at the error level.

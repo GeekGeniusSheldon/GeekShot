@@ -181,12 +181,12 @@ pub fn take(u: &Unit, key: &str, store: &Store) -> Result<bool> {
 /// goes before the object is replaced and the new one is written after it is in: a run stopped between the two leaves
 /// an object with no stamp (compiled or taken again next time), never one stamped with another object's key.
 fn stamped(obj: &Path, key: Option<&str>, place: impl FnOnce() -> Result<bool>) -> Result<bool> {
-    build_core::fsx::remove_file(&stamp_of(obj))?;
+    build_base::fsx::remove_file(&stamp_of(obj))?;
     if !place()? {
         return Ok(false);
     }
     if let Some(k) = key {
-        build_core::fsx::write_atomic(&stamp_of(obj), k.as_bytes())?;
+        build_base::fsx::write_atomic(&stamp_of(obj), k.as_bytes())?;
     }
     Ok(true)
 }
@@ -304,7 +304,7 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
         _ => None,
     };
     let owned_base;
-    let text_key = made_text.as_ref().map(|t| build_core::key::sha1_hex(t.as_bytes()));
+    let text_key = made_text.as_ref().map(|t| build_base::key::sha1_hex(t.as_bytes()));
     let base = match (&text_key, base) {
         (Some(text_key), _) => {
             owned_base = keys.base_of(u, text_key);
@@ -423,7 +423,7 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
         _ => None,
     };
     stamped(&u.object, key, || {
-        build_core::fsx::rename(&tmp, &u.object).map(|()| true).map_err(|e| {
+        build_base::fsx::rename(&tmp, &u.object).map(|()| true).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             Error::io(&u.object, e)
         })
@@ -486,10 +486,15 @@ pub fn mem_need(u: &Unit, size: u64, measured: Option<u64>) -> u64 {
         Kind::LiftedIr => (400.0 + 16.0 * mb(size)) as u64,
         Kind::LiftedHotIr => (800.0 + 16.0 * mb(size)) as u64,
         Kind::LiftedColdIr => (300.0 + 8.0 * mb(size)) as u64,
-        _ if u.source.extension().is_some_and(|e| e == "cpp") => 1000,
+        _ if u.source.extension().is_some_and(|e| e == "cpp") => CXX_MB,
         _ => 400,
     }
 }
+
+/// [`mem_need`]'s estimate for a C++ unit, the largest it gives without a measure or the unit's size: what the shader
+/// preparation beside the compile keeps free for each compiler the gate's floor lets in whatever the room
+/// (build-driver's shaders.rs, Windows).
+pub const CXX_MB: u64 = 1000;
 
 /// A unit's expected compile time, in seconds: what it took last time, else the rates a first build on the
 /// development PC showed at 23 jobs (what orders a first build, longest first, so no long unit starts last): a lifted

@@ -8,7 +8,7 @@
 
 import {
   Box, ButtonPrompt, ChoiceBase, Icon, KeybindBase, Pressable, Scroll, SliderBase, TabsBase, Text, TextInputBase,
-  settingSpec, styles, memo, useEffect, useRef, useSetting, useState,
+  settingSpec, settingState, styles, memo, useEffect, useFrame, useRef, useSetting, useState,
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
 
@@ -208,7 +208,12 @@ const s = styles({
   wellTall: { ...WELL, minSize: { width: 0, height: 180 } },
   // (a Keybind: its key's name bold in the middle; while it waits for a key (selected), "Press a key" in the accent)
   keybind: { ...WELL, justifyContent: "center" },
+  // (a BindingRow's two Keybinds: halves of its control's room, each giving way to the label; its … the size it is)
+  bindCells: { flexDirection: "row", alignItems: "center", gap: "$space.2" },
+  bindCell: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  bindMore: { flexShrink: 0 },
   keyName: { fontWeight: "bold", textWrapMode: "noWrap", selected: { display: "none" } },
+  keyWarn: { color: "$warn" },
   keyWait: {
     display: "none", fontWeight: "bold", color: "$accent", textWrapMode: "noWrap", selected: { display: "flex" },
   },
@@ -231,6 +236,9 @@ const s = styles({
   fieldCompact: { flexDirection: "column", flexShrink: 0, margin: { left: "auto", right: "$space.3" } },
   // (a Field with no label: its control across the whole row, from where the labels start to where the controls end)
   fieldWhole: { flexDirection: "column", flexGrow: 1, minSize: { width: 0 } },
+  // (what a Field draws behind its row: out of the row's flow, over all of it inside its edge, cut to its corners; its
+  //  label and control drawn after it, over it)
+  fieldBehind: { position: "absolute", inset: 0, overflow: "clip", borderRadius: "$radius" },
   // (a PickList's button: its name at the start, the check of the value chosen at its end)
   pickName: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, textWrapMode: "noWrap" },
   pickMark: { color: "$good", fontSize: "$icon", flexShrink: 0 },
@@ -486,8 +494,8 @@ export function Pages(p: { at: string; keep?: readonly string[]; style?: StyleRe
 
 /** A page: the room its surface gives it, whole, its children down (a `Tabs` filling it, or a `PageBody`); `hints`:
  *  what the controller bar shows while the focus is in it */
-export function Page(p: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode {
-  return <Box style={withStyle(s.page, p.style)} hints={p.hints}>{p.children}</Box>;
+export function Page(p: { style?: StyleRef; hints?: readonly Hint[]; banner?: boolean; children?: UiNode }): UiNode {
+  return <Box style={withStyle(s.page, p.style)} hints={p.hints} banner={p.banner}>{p.children}</Box>;
 }
 
 /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
@@ -695,11 +703,25 @@ const SliderFace = memo(function SliderFace(p: { text: boolean }): UiNode {
   );
 });
 
-const KeybindFace = memo(function KeybindFace(p: { name: string }): UiNode {
+/** The labels of a controller chord's names (`binds::chord`'s, any case), as the controller's buttons say them. */
+const CHORD_LABELS: Readonly<Record<string, string>> = {
+  a: "A", b: "B", x: "X", y: "Y", l: "L", r: "R", zl: "ZL", zr: "ZR", plus: "Plus", minus: "Minus", ls: "L3", rs: "R3",
+  dpadleft: "D-pad Left", dpadup: "D-pad Up", dpadright: "D-pad Right", dpaddown: "D-pad Down", home: "Home", gl: "GL",
+  gr: "GR", gl2: "GL2", gr2: "GR2", touchpad: "Touchpad", south: "Bottom button", east: "Right button",
+  west: "Left button", north: "Top button", lstick: "L3", rstick: "R3",
+};
+
+/** A controller chord's text (`ls+rs`, as a keybind setting's `pad` holds it) as the player reads it: `L3 + R3`. A
+ *  name it does not know, or a text with no `+` that is no name (a label already), is kept as it is. */
+export function chordLabel(text: string): string {
+  return text.split("+").map((n) => CHORD_LABELS[n.trim().toLowerCase()] ?? n).join(" + ");
+}
+
+const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean | "one" }): UiNode {
   return (
     <>
-      <Text style={s.keyName} maxLines={1}>{p.name}</Text>
-      <Text style={s.keyWait} maxLines={1}>Press a key</Text>
+      <Text style={s.keyName} maxLines={1}>{p.pad ? chordLabel(p.name) : p.name}</Text>
+      <Text style={s.keyWait} maxLines={1}>{p.pad ? "Press a button" : "Press a key"}</Text>
     </>
   );
 });
@@ -717,10 +739,48 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 }
 
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
- *  ("Press a key"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
-export function Keybind(p: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode {
+ *  ("Press a key", "Press a button": the controller's own buttons, held together for a chord; five seconds with none
+ *  pressed stops it), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
+export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; onChange?: (key: string) => void }): UiNode {
   return (
-    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} /></KeybindBase>
+    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
+  );
+}
+
+/** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
+ *  controller's button or chord (`pad: "one"`: one input, a game control's), and with onMore a … button that opens
+ *  the rest of it (a second key, a Toggle, Reset). Each cell listens as a Keybind does; Delete on one clears it, or
+ *  with onReset puts the default back. Its focus keys are `focusKey` (the key's cell), `<focusKey>:pad` and
+ *  `<focusKey>:more`; `keyOff` or `padOff` shows that cell's value, not focusable (a binding with no such input). */
+export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
+  keyValue: string; padValue: string; pad?: true | "one"; keyOff?: boolean; padOff?: boolean; moreLabel?: string;
+  warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+  onMore?: () => void; style?: StyleRef }): UiNode {
+  // (a cell with no Keybind: its value read-only, in the warning colour with warn, as it has no focus to show its help)
+  const off = (value: string) => (
+    <Box style={[s.keybind, s.bindCell]}>
+      <Text style={p.warn ? [s.keyName, s.keyWarn] : s.keyName} maxLines={1}>{value || "-"}</Text>
+    </Box>
+  );
+  // (a chord's names as their buttons' labels, as the cell that listens shows them)
+  return (
+    <Field label={p.label} style={p.style}>
+      <Box style={s.bindCells}>
+        {p.keyOff ? off(p.keyValue) : (
+          <Keybind label={p.label} focusKey={p.focusKey} help={p.help} disabled={p.disabled} autoFocus={p.autoFocus}
+            style={s.bindCell} value={p.keyValue} onChange={p.onKey} onReset={p.onReset} />
+        )}
+        {p.padOff ? off(chordLabel(p.padValue)) : (
+          <Keybind label={p.label} focusKey={`${p.focusKey}:pad`} help={p.help} disabled={p.disabled}
+            autoFocus={p.keyOff ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true} value={p.padValue}
+            onChange={p.onPad} onReset={p.onReset} />
+        )}
+        {p.onMore ? (
+          <Button label={p.moreLabel ?? p.label} focusKey={`${p.focusKey}:more`} help={p.help} variant="ghost"
+            style={s.bindMore} onPress={p.onMore}><Text>{"…"}</Text></Button>
+        ) : null}
+      </Box>
+    </Field>
   );
 }
 
@@ -753,17 +813,22 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
 }
 
 /** A labelled row: the label at the start, the control at the end, the menu's row height. With no label, its control
- *  spans the row: from where the other rows' labels start to where their controls end */
-export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; children?: UiNode }):
-  UiNode {
+ *  spans the row: from where the other rows' labels start to where their controls end. `behind`: what is drawn
+ *  behind the row's label and control, across the row inside its edge and cut to its corners (a bar of progress, a
+ *  tint), so a mod fills a row and keeps the kit's layout */
+export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; behind?: UiNode;
+  children?: UiNode }): UiNode {
+  const behind = p.behind === undefined || p.behind === null ? null : <Box style={s.fieldBehind}>{p.behind}</Box>;
   if (p.label === undefined)
     return (
       <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+        {behind}
         <Box style={s.fieldWhole}>{p.children}</Box>
       </Box>
     );
   return (
     <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+      {behind}
       <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>
       <Box style={p.compact ? s.fieldCompact : s.fieldControl}>{p.children}</Box>
     </Box>
@@ -773,65 +838,174 @@ export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; 
 /** A declared setting's value as it is kept (longshot/settings): a keybind's is an object */
 type Kept = boolean | number | string | { key: string | null; pad: string | null } | null;
 
+/** The most bytes of UTF-8 a control's help takes (the UI refuses more: the commit faults) */
+const HELP_BYTES = 1024;
+
+/** `s`'s length in bytes of UTF-8, as the UI counts it */
+function utf8Bytes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** `s` in `max` bytes: whole when it fits, else cut on a character (on a space when one is in its second half) and
+ *  ended with "…" */
+function cutTo(s: string, max: number): string {
+  if (utf8Bytes(s) <= max)
+    return s;
+  let out = "", n = 0;
+  for (const ch of s) {
+    const b = utf8Bytes(ch);
+    if (n + b > max - 3)   // (room for the "…", 3 bytes)
+      break;
+    out += ch;
+    n += b;
+  }
+  const space = out.search(/\s\S*$/);
+  return (space > out.length / 2 ? out.slice(0, space) : out).trimEnd() + "…";
+}
+
+/** A control's help: the `parts` (the empty ones left out), each after a blank line, in {@link HELP_BYTES}; too long,
+ *  the later ones are kept first: why it is locked whole, the option's line cut to the room that leaves, then the help
+ *  (a part with less room than a few words left out) */
+function fitHelp(parts: readonly string[]): string {
+  const given = parts.filter((t) => t !== "");
+  const all = given.join("\n\n");
+  // (a UTF-16 unit is 3 bytes of UTF-8 at most, a pair 4: short text fits uncounted)
+  if (all.length * 3 <= HELP_BYTES || utf8Bytes(all) <= HELP_BYTES)
+    return all;
+  const out: string[] = [];
+  let room = HELP_BYTES;
+  for (let i = given.length - 1; i >= 0; i--) {
+    const space = room - (out.length === 0 ? 0 : 2);
+    if (space < 32)
+      break;
+    const part = cutTo(given[i]!, space);
+    out.unshift(part);
+    room = space - utf8Bytes(part);
+  }
+  return out.join("\n\n");
+}
+
+/** A row's state beside its help (settingState's), the same when its texts and its shown value are */
+type RowState = { readonly hint: string; readonly locked: string; readonly shown: unknown } | null;
+const sameState = (a: RowState, b: RowState) =>
+  a === b || (a !== null && b !== null && a.hint === b.hint && a.locked === b.locked
+    && JSON.stringify(a.shown) === JSON.stringify(b.shown));
+
 /** One of the mod's declared settings (its manifest's "settings", by id) as its standard row, bound to its value as
- *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider, a keybind a Keybind; a number, a text
- *  and a colour a TextInput whose Enter sets it */
+ *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider (its value times its `displayScale`,
+ *  its unit beside it), a keybind a BindingRow (its key and its controller's button or chord); a number, a text and a
+ *  colour a TextInput whose Enter sets it. Its control is named by the setting's label and says what the Insert menu's
+ *  row says: its help, then a choice's line of help of the option shown (`hints`, `setHints`), then why it is locked
+ *  (`lockedBy`, `setLocked`), that last kept whole when they are too long; while locked it is greyed out, takes no change
+ *  of the player's (one already on its way too) and shows the lock's value (a HelpLine shows them in a window of the
+ *  mod's own) */
 export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
   const spec = settingSpec(p.id);
-  const [value, set] = useSetting(p.id) as [Kept, (v: Kept) => void];
+  const [kept, set] = useSetting(p.id) as [Kept, (v: Kept) => void];
+  // (read again each frame, which needs no permission: its mod's setHints and setLocked, and another mod's setting
+  // that locks it, tell no event)
+  const [state, setState] = useState<RowState>(() => settingState(p.id));
   const [draft, setDraft] = useState<string | null>(null);
+  useFrame(() => {
+    const now = settingState(p.id);
+    if (!sameState(state, now))
+      setState(now);
+    // (locked while typed into: what was typed is let go, the field shows the lock's value)
+    if ((now?.locked ?? "") !== "" && draft !== null)
+      setDraft(null);
+  });
+  // (the player's change: refused when the row is locked as it comes, though the row has not shown it yet, a press
+  // queued before its frame's read; the mod's own settings.set is its own)
+  const playerSet = (v: Kept) => {
+    const now = settingState(p.id);
+    if ((now?.locked ?? "") !== "") {
+      setDraft(null);
+      if (!sameState(state, now))
+        setState(now);
+      return;
+    }
+    set(v);
+  };
   if (spec === null)
     throw new TypeError(`<SettingRow id="${p.id}">: its manifest (mod.toml) declares no setting "${p.id}"`);
-  const help = spec.help ?? undefined;
-  const typed = (parse: (t: string) => Kept | undefined, hidden: boolean) => (
-    <Field label={spec.label} style={p.style}>
-      <TextInput help={help} maxLength={spec.maxLength ?? undefined}
-        placeholder={hidden && value ? "(set)" : undefined}
-        value={draft ?? (hidden || value === null || value === undefined ? "" : String(value))}
-        onChange={(t: string) => setDraft(t)}
-        onSubmit={(t: string) => {
-          setDraft(null);
-          const v = parse(t);
-          if (v === undefined) return;
-          try {
-            set(v);
-          } catch {
-            // (not one of its values: the row shows the value it keeps)
-          }
-        }} />
-    </Field>
-  );
+  const disabled = (state?.locked ?? "") !== "";
+  const value = state !== null && state.shown !== null && state.shown !== undefined ? state.shown as Kept : kept;
+  const help = fitHelp([spec.help ?? "", state?.hint ?? "", state?.locked ?? ""]) || undefined;
+  const label = spec.label;
+  const typed = (parse: (t: string) => Kept | undefined, hidden: boolean, show: (v: Kept) => string = String) => {
+    const shown = hidden || value === null || value === undefined ? "" : show(value);
+    return (
+      <Field label={label} style={p.style}>
+        <TextInput label={label} help={help} disabled={disabled} maxLength={spec.maxLength ?? undefined}
+          placeholder={hidden && value ? "(set)" : undefined}
+          value={!disabled && draft !== null ? draft : shown}
+          onChange={(t: string) => setDraft(t)}
+          onSubmit={(t: string) => {
+            setDraft(null);
+            // (Enter on the value as it shows sets nothing: a scaled number's places are not its whole value)
+            if (!hidden && t === shown)
+              return;
+            const v = parse(t);
+            if (v === undefined) return;
+            try {
+              playerSet(v);
+            } catch {
+              // (not one of its values: the row shows the value it keeps)
+            }
+          }} />
+      </Field>
+    );
+  };
   switch (spec.type) {
     case "toggle":
-      return <Checkbox label={spec.label} help={help} value={value === true} onChange={(v) => set(v)} style={p.style} />;
+      return (
+        <Checkbox label={label} help={help} disabled={disabled} value={value === true} onChange={(v) => playerSet(v)}
+          style={p.style} />
+      );
     case "choice":
       return (
-        <Field label={spec.label} style={p.style}>
-          <Choice help={help} options={spec.options ?? []} value={typeof value === "number" ? value : 0}
-            onChange={(i: number) => set(i)} />
+        <Field label={label} style={p.style}>
+          <Choice label={label} help={help} disabled={disabled} options={spec.options ?? []}
+            value={typeof value === "number" ? value : 0} onChange={(i: number) => playerSet(i)} />
         </Field>
       );
     case "slider":
       return (
-        <Field label={spec.label} style={p.style}>
-          <Slider help={help} min={spec.min ?? 0} max={spec.max ?? 1} step={spec.step ?? undefined}
-            value={typeof value === "number" ? value : spec.min ?? 0} onChange={(v: number) => set(v)} />
+        <Field label={label} style={p.style}>
+          <Slider label={label} help={help} disabled={disabled} min={spec.min ?? 0} max={spec.max ?? 1}
+            step={spec.step ?? undefined} unit={spec.unit ?? undefined} displayScale={spec.displayScale ?? undefined}
+            value={typeof value === "number" ? value : spec.min ?? 0} onChange={(v: number) => playerSet(v)} />
         </Field>
       );
     case "keybind": {
-      const kept = value !== null && typeof value === "object" ? value : null;
+      const bound = value !== null && typeof value === "object" ? value : null;
       return (
-        <Field label={spec.label} style={p.style}>
-          <Keybind help={help} value={kept && kept.key ? kept.key : ""}
-            onChange={(k: string) => set({ key: k === "" ? null : k, pad: kept ? kept.pad : null })} />
-        </Field>
+        // (its key and its controller's button or chord, as the Bindings page shows it)
+        <BindingRow label={label} focusKey={`@setting:${p.id}`} help={help} disabled={disabled} style={p.style}
+          keyValue={bound && bound.key ? bound.key : ""} padValue={bound && bound.pad ? bound.pad : ""}
+          onKey={(k: string) => playerSet({ key: k === "" ? null : k, pad: bound ? bound.pad : null })}
+          onPad={(b: string) => playerSet({ key: bound ? bound.key : null, pad: b === "" ? null : b })} />
       );
     }
-    case "number":
+    case "number": {
+      // (shown times its displayScale with as many places as it has, as the Insert menu shows it: 40 at 0.1 is 4.0;
+      // what is typed is read back so, 1.5 keeping 15)
+      const scale = spec.displayScale ?? null;
+      const places = scale === null ? 0 : (String(scale).split(".")[1] ?? "").length;
       return typed((t) => {
         const n = Number(t);
-        return t.trim() !== "" && Number.isFinite(n) ? n : undefined;
-      }, false);
+        if (t.trim() === "" || !Number.isFinite(n))
+          return undefined;
+        // (to 15 significant places, as many as a number holds exactly: 1.5 / 0.1 keeps 15, not 15.000000000000002,
+        // and 1.25 / 1000000 or 1234567890.123 / 0.001 every place)
+        return scale === null ? n : Number((n / scale).toPrecision(15));
+      }, false, (v) => scale !== null && typeof v === "number" ? (v * scale).toFixed(places) : String(v));
+    }
     case "color":
       return typed((t) => t, false);
     default:

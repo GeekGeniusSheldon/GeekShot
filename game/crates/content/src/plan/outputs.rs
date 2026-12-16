@@ -12,7 +12,7 @@ use super::declare::{
 use super::raw::Src;
 use super::{Content, Decl, Kind, WAIT_FRAMES, anchor_hash, count, path_hash, path_point_hash, place_hash, str_field};
 use crate::byml::{Document, Node};
-use crate::json::Json;
+use crate::json::{self, Escapes, Json, fmt_g};
 
 /// What the outputs read of the player's game: the files their patches target, as this game has them, and a reader
 /// of its files.
@@ -219,19 +219,6 @@ pub enum OutputError {
     },
 }
 
-impl OutputError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            OutputError::NoPouchTable { .. } => "plan.no_pouch_table",
-            OutputError::NoSlot { .. } => "plan.no_slot",
-            OutputError::ModelOf { .. } => "plan.model_of",
-            OutputError::Patrol { .. } => "plan.patrol",
-        }
-    }
-}
-
 // ---- text out
 
 /// A file being written.
@@ -245,16 +232,7 @@ impl Buf {
     /// A JSON string, escaped as the C wrote them: `"` and `\` with a backslash, a line break `\n`, another control
     /// character `\u00XX`, every other byte as it is.
     pub(super) fn jstr(&mut self, s: &[u8]) {
-        self.0.push(b'"');
-        for &c in s {
-            match c {
-                b'"' | b'\\' => self.0.extend_from_slice(&[b'\\', c]),
-                b'\n' => self.0.extend_from_slice(b"\\n"),
-                c if c < 0x20 => self.s(&format!("\\u{c:04x}")),
-                c => self.0.push(c),
-            }
-        }
-        self.0.push(b'"');
+        json::put_string(&mut self.0, s, Escapes::LineBreak);
     }
     fn js(&mut self, s: &str) {
         self.jstr(s.as_bytes());
@@ -268,28 +246,7 @@ impl Buf {
 
 /// A string as the C's JSON writer wrote it.
 pub(super) fn json_str(s: &[u8]) -> String {
-    let mut b = Buf::default();
-    b.jstr(s);
-    String::from_utf8_lossy(&b.0).into_owned()
-}
-
-/// A number as C's `%.9g` writes it: 9 significant digits, the shorter of the fixed and the exponent forms, trailing
-/// zeros dropped.
-fn fmt_g9(x: f64) -> String {
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0".to_owned() } else { "0".to_owned() };
-    }
-    let e = format!("{x:.8e}");
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let strip = |s: &str| -> String {
-        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s.to_owned() }
-    };
-    if !(-4..9).contains(&exp) {
-        format!("{}e{}{:02}", strip(mant), if exp < 0 { '-' } else { '+' }, exp.unsigned_abs())
-    } else {
-        strip(&format!("{:.*}", (8 - exp) as usize, x))
-    }
+    json::string(s, Escapes::LineBreak)
 }
 
 /// A flag's op of the flags patch: its name, kind and the declaration's default, values and reset as written.
@@ -849,7 +806,7 @@ impl Content {
                     }
                     for (key, d) in [("PrevDistance", p.prev), ("NextDistance", p.next)] {
                         if let Some(d) = d {
-                            b.s(&format!(", \"{key}\": {}", fmt_g9(d)));
+                            b.s(&format!(", \"{key}\": {}", fmt_g(d, 9)));
                         }
                     }
                     if let Some(stop) = stops.get(i).copied().flatten() {
@@ -865,7 +822,7 @@ impl Content {
                             b.js(animation);
                             b.s(", ");
                         }
-                        b.s(&format!("\"WaitFrame\": {}}}", fmt_g9(stop.wait * WAIT_FRAMES)));
+                        b.s(&format!("\"WaitFrame\": {}}}", fmt_g(stop.wait * WAIT_FRAMES, 9)));
                     }
                     b.s("}");
                 }
@@ -1636,9 +1593,7 @@ fn sound_from(e: &Decl) -> String {
 /// The game's SRTHash of a placement is not known (docs/dev/reference/content.md): this is the FNV-1a 32 of its scale,
 /// rotation and position as floats' bytes.
 fn srt_hash(v: &[f64; 9]) -> u32 {
-    v.iter()
-        .flat_map(|x| (*x as f32).to_le_bytes())
-        .fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    v.iter().fold(crate::fnv::SEED32, |h, x| crate::fnv::mix32(h, &(*x as f32).to_le_bytes()))
 }
 
 /// Three numbers of a list (scaled), the missing ones `dflt`.
@@ -1651,7 +1606,7 @@ fn numbers(v: Option<&Json>, scale: f64, dflt: f64) -> [f64; 3] {
 }
 
 fn triple(v: &[f64; 3]) -> String {
-    format!("[{}, {}, {}]", fmt_g9(v[0]), fmt_g9(v[1]), fmt_g9(v[2]))
+    format!("[{}, {}, {}]", fmt_g(v[0], 9), fmt_g(v[1], 9), fmt_g(v[2], 9))
 }
 
 #[cfg(test)]
@@ -1659,17 +1614,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_srt_hash_stays_fnv_1a() {
+        assert_eq!(srt_hash(&[1.0, 1.0, 1.0, 0.0, 90.0, 0.0, 10.0, -5.5, 3.25]), 0xdb57_5295);
+    }
+
+    #[test]
     fn numbers_as_printf_writes_them() {
-        assert_eq!(fmt_g9(1.0), "1");
-        assert_eq!(fmt_g9(-2.5), "-2.5");
-        assert_eq!(fmt_g9(0.1), "0.1");
-        assert_eq!(fmt_g9(1.0 / 3.0), "0.333333333");
-        assert_eq!(fmt_g9(123_456_789.0), "123456789");
-        assert_eq!(fmt_g9(1_234_567_890.0), "1.23456789e+09");
-        assert_eq!(fmt_g9(0.000_012_5), "1.25e-05");
-        assert_eq!(fmt_g9(0.0001), "0.0001");
-        assert_eq!(fmt_g9(-0.0), "-0");
-        assert_eq!(fmt_g9(90.0 * PI / 180.0), "1.57079633");
+        assert_eq!(fmt_g(1.0, 9), "1");
+        assert_eq!(fmt_g(-2.5, 9), "-2.5");
+        assert_eq!(fmt_g(0.1, 9), "0.1");
+        assert_eq!(fmt_g(1.0 / 3.0, 9), "0.333333333");
+        assert_eq!(fmt_g(123_456_789.0, 9), "123456789");
+        assert_eq!(fmt_g(1_234_567_890.0, 9), "1.23456789e+09");
+        assert_eq!(fmt_g(0.000_012_5, 9), "1.25e-05");
+        assert_eq!(fmt_g(0.0001, 9), "0.0001");
+        assert_eq!(fmt_g(-0.0, 9), "-0");
+        assert_eq!(fmt_g(90.0 * PI / 180.0, 9), "1.57079633");
     }
 
     #[test]
@@ -2012,7 +1972,7 @@ mod tests {
         // (a villager with no run clip: refused, with what to do)
         game.runs = false;
         let e = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap_err();
-        assert_eq!(e.code(), "plan.patrol");
+        assert!(matches!(e, OutputError::Patrol { .. }), "{e:?}");
         assert!(
             e.to_string().ends_with(
                 "Npc_Villager has no run (its animations have no Def_Move_Run clip): leave gait out for its walk"
@@ -2028,7 +1988,7 @@ mod tests {
         let game = village();
         let g = Game { files: Some(&game), ..Game::default() };
         let e = patrol_content("Npc_Villager", "00a1b2c3d4e5f608", "").outputs(&g).unwrap_err();
-        assert_eq!(e.code(), "plan.patrol");
+        assert!(matches!(e, OutputError::Patrol { .. }), "{e:?}");
         assert_eq!(
             e.to_string(),
             "content.patrol of the placement 0x00a1b2c3d4e5f608: Banc/Village/Village_Adult_Static.bcett.byml.zs has \
@@ -2044,7 +2004,7 @@ mod tests {
         let e = patrol_content("Npc_Villager", "00a1b2c3d4e5f607", "")
             .outputs(&Game { files: Some(&unread), ..Game::default() })
             .unwrap_err();
-        assert_eq!(e.code(), "plan.patrol");
+        assert!(matches!(e, OutputError::Patrol { .. }), "{e:?}");
         assert!(e.to_string().contains("Village_Adult_Static.bcett.byml.zs cannot be read: "), "{e}");
         let mut c = Content::new("a/b", "");
         let rail = c
@@ -2112,7 +2072,7 @@ mod tests {
         let g = Game { files: Some(&game), ..Game::default() };
         let (c, actor) = walker(false);
         let e = c.outputs(&g).unwrap_err();
-        assert_eq!(e.code(), "plan.patrol");
+        assert!(matches!(e, OutputError::Patrol { .. }), "{e:?}");
         let how = format!("not {actor}: place {actor} with place(), or change this placement's actor to it");
         assert!(e.to_string().ends_with(&format!("the placement is Npc_Villager, {how}")), "{e}");
         let (mut c, actor) = walker(true);
@@ -2452,7 +2412,7 @@ mod tests {
         };
         let refused = |game: &Village, why: &str| {
             let e = made(game).unwrap_err();
-            assert_eq!(e.code(), "plan.patrol");
+            assert!(matches!(e, OutputError::Patrol { .. }), "{e:?}");
             assert!(e.to_string().contains("too many states and settings for one patch"), "{e}");
             assert!(e.to_string().contains(why), "{e}");
         };
@@ -2487,7 +2447,7 @@ mod tests {
         let mut c = Content::new("a/b", "");
         c.declare("item", br#"{"id": "I", "from": "Item_A", "slot": {"with": "Item_B"}}"#).unwrap();
         let e = c.outputs(&Game::default()).unwrap_err();
-        assert_eq!(e.code(), "plan.no_pouch_table");
+        assert!(matches!(e, OutputError::NoPouchTable { .. }), "{e:?}");
         assert!(e.to_string().contains("UI/Pouch/PouchTable"), "{e}");
     }
 

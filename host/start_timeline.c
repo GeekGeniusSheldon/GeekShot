@@ -50,6 +50,22 @@ static int64_t mono_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
+#if defined(__APPLE__)
+/* (macOS: no /proc. The process's start time from sysctl's kinfo_proc, against the wall clock it is given in) */
+#include <sys/sysctl.h>
+#include <sys/time.h>
+static int64_t age_ms(void) {
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)getpid()};
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0) return 0;
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    const int64_t s = (int64_t)kp.kp_proc.p_starttime.tv_sec * 1000 + kp.kp_proc.p_starttime.tv_usec / 1000;
+    const int64_t n = (int64_t)now.tv_sec * 1000 + now.tv_usec / 1000;
+    return n > s ? n - s : 0;
+}
+#else
 static int64_t age_ms(void) {
     /* (field 22 of /proc/self/stat, after the command's closing parenthesis: clock ticks since the boot) */
     FILE *f = fopen("/proc/self/stat", "r");
@@ -72,6 +88,7 @@ static int64_t age_ms(void) {
     const int64_t start_ms = hz > 0 ? (int64_t)(start * 1000ULL / (unsigned long long)hz) : now_ms;
     return now_ms > start_ms ? now_ms - start_ms : 0;
 }
+#endif   /* __APPLE__ */
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)

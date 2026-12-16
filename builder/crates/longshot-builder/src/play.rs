@@ -401,6 +401,36 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
     Ok(p)
 }
 
+/// Profile `dir`'s game from RecompLauncher's earlier profile ([`build_driver::play::former_profile`]) when `dir` names
+/// none: the earlier profile.json's copy, when it is still there. A profile with a game already is kept as it is.
+pub fn seed_from_former(dir: &Path, get: &dyn Fn(&str) -> Option<String>) {
+    let Some(former) = build_driver::play::former_profile(get) else { return };
+    if std::path::absolute(&former).ok() == std::path::absolute(dir).ok() {
+        return;
+    }
+    let had = Profile::read(dir).ok().flatten();
+    if had.as_ref().is_some_and(|p| p.game.is_some()) {
+        return;
+    }
+    let Ok(Some(old)) = Profile::read(&former) else { return };
+    let Some(game) = old.game_in(&former).filter(|g| g.exists()) else { return };
+    let _lock = match launcher_profile::edit_lock(dir) {
+        Ok(l) => l,
+        Err(_) => return,
+    };
+    // (read again under the lock: a profile that got a game meanwhile is kept)
+    let mut p = match Profile::read(dir) {
+        Ok(Some(p)) if p.game.is_some() => return,
+        Ok(Some(p)) => p,
+        Ok(None) => Profile { game: None, ..old.clone() },
+        Err(_) => return,
+    };
+    p.game = Some(game);
+    if std::fs::create_dir_all(dir).is_ok() {
+        let _ = p.write(dir);
+    }
+}
+
 /// main.rs's build or update with options `o`, said in a format on stdout and in the logs, every event told to an
 /// observer when one is given: the error's text when it stopped.
 pub type RunBuild = fn(&BuildOptions, Format, Option<build_core::report::Observer>, bool) -> Result<(), String>;
@@ -638,13 +668,7 @@ impl Host for Player<'_> {
         // (a benchmark start's result and stopped lines, from this child's own stream: the log file it shares with any
         // other start of the folder (another profile's) may be another run's by the time it is read)
         let benchmark_lines = stderr_tee.as_ref().filter(|_| benchmark).map(|t| t.keep_lines(crate::benchmark::TAG));
-        // (the crash block: a crashing game writes its numbers there and waits; the builder reads the game from outside
-        // and writes the record after the run, build_core::crash_block, crash::record)
-        let block = build_core::crash_block::Block::new()
-            .map_err(|e| {
-                crate::output::log(format!("the crash block could not be made ({e}): a crash is not recorded"))
-            })
-            .ok();
+        let block = crash_block(crate::output::log);
         // (the channel to the builder: its game ends given to this one child, the builder's served on a thread)
         let mut channel = self.open_channel(&mut c, profile);
         let mut run = None;
@@ -671,11 +695,9 @@ impl Host for Player<'_> {
                 if foreground {
                     build_core::allow_game_foreground(pid);
                 }
-                // (started: the builder's copies of the game's ends close first, before the watch starts anything, so the
-                // game's closing is the end of the stream)
+                // (before the watch starts anything)
                 if let Some(ch) = &mut channel {
-                    ch.child = None;
-                    ch.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+                    ch.started(pid);
                 }
                 reporter.send(build_core::report::Event::GameStarted);
                 run = Some((pid, crate::after::watch(pid)));
@@ -735,6 +757,15 @@ impl Host for Player<'_> {
             true,
         );
     }
+}
+
+/// The crash block of one start: a crashing game writes its numbers there and waits; the builder reads the game from
+/// outside and writes the record after the run (build_core::crash_block, crash::record). None when it can't be made,
+/// said through `say`: a crash is then not recorded.
+pub(crate) fn crash_block(say: impl FnOnce(String)) -> Option<build_core::crash_block::Block> {
+    build_core::crash_block::Block::new()
+        .map_err(|e| say(format!("the crash block could not be made ({e}): a crash is not recorded")))
+        .ok()
 }
 
 /// The game's standard error relayed through the builder until dropped, each line without the player's home folder and
@@ -863,6 +894,13 @@ pub(crate) struct GameChannel {
 }
 
 impl GameChannel {
+    /// The game is started as `pid`: the builder's copies of its ends closed, so that the game's closing is the end of
+    /// the stream, and its process id passed on.
+    pub(crate) fn started(&mut self, pid: u32) {
+        self.child = None;
+        self.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The game ended: nothing more is served. What it asked of its next start (`restart`).
     pub(crate) fn end(self) -> build_driver::channel::RestartRequest {
         self.end_settled().0
@@ -1090,6 +1128,9 @@ pub fn run_with(
     };
     // (a person looking: the builder's setup window, the player's .nup and the optional modules)
     let pick = || crate::after::setup(&version, upscalers.as_deref());
+    // (RecompLauncher without Easy Setup starts the program with no prepare step: an install set up under the earlier
+    // profile, `{config}/Longshot`, names its copy there only)
+    seed_from_former(&profile, &|k| std::env::var(k).ok());
     let mut p = match profile_for(&profile, &Settings::default(), &pick) {
         Ok(p) => p,
         Err((CANCELLED, _)) => return CANCELLED,
@@ -1477,6 +1518,35 @@ mod tests {
         assert_eq!(status, FAILED);
         assert!(!prof.join(play::PROFILE_FILE).exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_profile_with_no_game_takes_the_one_the_earlier_launcher_profile_names() {
+        let root = std::env::temp_dir().join(format!("seed-former-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (cfg, nup) = (root.join(".config/Longshot"), root.join("g.nup"));
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(&nup, b"x").unwrap();
+        let home = root.to_string_lossy().into_owned();
+        let get = |k: &str| match k {
+            "HOME" | "APPDATA" => Some(home.clone()),
+            _ => None,
+        };
+        if cfg!(windows) {
+            return; // (APPDATA's Longshot: the Linux layout is the one the fixture makes)
+        }
+        Profile::new(nup.clone()).write(&cfg).unwrap();
+        let (new, other) = (root.join("profile"), root.join("other"));
+        seed_from_former(&new, &get);
+        assert_eq!(Profile::read(&new).unwrap().unwrap().game, Some(nup.clone()));
+        // (one that names a game already is kept)
+        let kept = root.join("g2.nup");
+        std::fs::write(&kept, b"y").unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        Profile::new(kept.clone()).write(&other).unwrap();
+        seed_from_former(&other, &get);
+        assert_eq!(Profile::read(&other).unwrap().unwrap().game, Some(kept));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

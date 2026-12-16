@@ -134,6 +134,10 @@ pub mod out {
     /// A Keybind listens for its key: the host sends every key (Shift, Ctrl, Alt and Caps Lock too, which it keeps for
     /// itself otherwise). Every present while it holds.
     pub const LISTENS: u32 = 2048;
+    /// With [`LISTENS`]: the Keybind listening is a pad's, which takes the controller's buttons
+    /// ([`super::Input::pad`]): none of them is the menu's meanwhile (the menu's Select and Start do not close it).
+    /// Every present while it holds.
+    pub const LISTENS_PAD: u32 = 4096;
 }
 
 /// `MKW_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the
@@ -159,6 +163,9 @@ pub mod cursor {
     pub const MOVE: u32 = 7;
     /// A cross: aiming, drawing (a Canvas's).
     pub const CROSSHAIR: u32 = 8;
+    /// None: the pointer hidden, over the pause map while the built-in map cursor is on (its reticle is the pointer
+    /// there). The UI's own, not a `cursor` prop's.
+    pub const NONE: u32 = 9;
     /// Each shape by its name in a `cursor` prop (CSS's names).
     pub const NAMES: [(&str, u32); 9] = [
         ("default", DEFAULT),
@@ -493,6 +500,51 @@ impl Output {
     }
 }
 
+/// The controls held in presents merged into one ([`Input::pad_trail`]), oldest first, each change once. At most
+/// [`PadTrail::N`] changes: the UI's handoff keeps a present apart rather than fill it past them
+/// ([`Input::pads_apart`]); past them (an `absorb` of its own) the last kept is the newest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PadTrail {
+    held: [u32; PadTrail::N],
+    n: u8,
+}
+
+impl PadTrail {
+    /// The changes kept.
+    pub const N: usize = 16;
+
+    /// `pad` held after those kept (once while it does not change).
+    pub fn push(&mut self, pad: u32) {
+        let n = usize::from(self.n);
+        if n > 0 && self.held[n - 1] == pad {
+            return;
+        }
+        if n < Self::N {
+            self.held[n] = pad;
+            self.n += 1;
+        } else {
+            self.held[Self::N - 1] = pad;
+        }
+    }
+
+    /// The changes kept.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        usize::from(self.n)
+    }
+
+    /// The controls held, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.held[..usize::from(self.n)].iter().copied()
+    }
+
+    /// Nothing merged.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+}
+
 /// One present's input, as the UI reads it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Input {
@@ -516,6 +568,19 @@ pub struct Input {
     pub now_ns: i64,
     /// The controller's glyphs.
     pub glyphs: u32,
+    /// The controllers' inputs held now, the buttons themselves whatever the game's controls are bound to (a bit a
+    /// `HOS_PAD_*`, `hos_pad_raw`'s): what a pad Keybind takes. Not the renderer's: the game fills it (`longshot-game`
+    /// `menu_input.rs`).
+    pub pad: u32,
+    /// Where the game's A, B, X and Y are now (`binds::chord::Faces`; `None`: the Switch's own layout): a pad Keybind
+    /// names those inputs by their letters.
+    pub pad_faces: Option<binds::chord::Faces>,
+    /// The controls held in the earlier presents the UI did not take yet ([`Input::absorb`]), oldest first: so presses
+    /// and let-gos between two ticks keep their order ([`Input::pad`] is the last present's).
+    pub pad_trail: PadTrail,
+    /// The game's window is not in front: the controller is not the player's here (not that every control was let go).
+    /// The game says it (`longshot-game` `menu_input.rs`).
+    pub pad_lost: bool,
     /// Keys pressed, virtual-key codes.
     pub keys: Vec<u16>,
     /// Pop-out navigation repeats, kept apart from keys that a Keybind or text editor can take.
@@ -604,7 +669,20 @@ impl Input {
         self.pause_visit() == earlier.pause_visit() && self.pause_playback() == earlier.pause_playback()
     }
 
-    fn has_pause_navigation(&self) -> bool {
+    /// Whether the player acted in this input (a key, a button, the wheel, the pointer moved from `pointer_was`): what
+    /// it changes is what the player waits to see ([`crate::thread`]'s wait for its tick).
+    pub(crate) fn acts(&self, pointer_was: [f32; 2]) -> bool {
+        self.pressed != 0
+            || self.released != 0
+            || self.has_keys()
+            || self.has_pause_navigation()
+            || self.wheel != [0.0, 0.0]
+            || self.pointer != pointer_was
+    }
+
+    /// The game's own controls routed to the hosted pause page (its tab turns, a Down, Back): the player is in its
+    /// menu, though the UI reports `PASS_INPUT` rather than its focus then.
+    pub(crate) fn has_pause_navigation(&self) -> bool {
         self.host.as_ref().is_some_and(|host| {
             host.pause_cancel || host.pause_nav.unwrap_or(0) != 0 || !host.pause_shortcuts.is_empty()
         })
@@ -683,10 +761,19 @@ impl Input {
         if self.wheel == [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && same_pointer {
             self.wheel_at = Some(earlier.wheel_point());
         }
-        // Across visits the handoff ticks the previous pointer edges separately.
+        // (a release is kept across visits only as main's handoff allows: a press held must still end)
         if same_page || (same_pointer && self.pointer_in != 0) {
             self.released |= earlier.released;
         }
+        // (the controls held in each present, in their order: a tap between two ticks is still taken, and a press after
+        //  a let-go is not one chord with the press before it; the front lost in any of them is lost)
+        let mut trail = earlier.pad_trail;
+        trail.push(earlier.pad);
+        for p in self.pad_trail.iter() {
+            trail.push(p);
+        }
+        self.pad_trail = trail;
+        self.pad_lost |= earlier.pad_lost;
         if same_pointer {
             self.pressed |= earlier.pressed;
             self.wheel = [self.wheel[0] + earlier.wheel[0], self.wheel[1] + earlier.wheel[1]];
@@ -755,30 +842,18 @@ impl Input {
         self.wheel_at.unwrap_or(self.pointer)
     }
 
+    /// Taking `earlier` into this one ([`Self::absorb`]) could fill [`Self::pad_trail`] past [`PadTrail::N`]: they are
+    /// two ticks, so no change of the controls (the let-go that ends a pad Keybind's chord) is written over.
+    #[must_use]
+    pub fn pads_apart(&self, earlier: &Input) -> bool {
+        earlier.pad_trail.len() + 1 + self.pad_trail.len() > PadTrail::N
+    }
+
     /// This one and `earlier` both turned the wheel, at two points: each scrolls what it turned over, so they are not
     /// taken as one ([`Self::absorb`]).
     #[must_use]
     pub fn wheels_apart(&self, earlier: &Input) -> bool {
         self.wheel != [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && self.wheel_point() != earlier.wheel_point()
-    }
-
-    /// Nothing at all happened: no tick is needed for it.
-    #[must_use]
-    pub fn is_idle(&self, last: &Input) -> bool {
-        self.pressed == 0
-            && self.released == 0
-            && !self.has_keys()
-            && !self.has_pause_navigation()
-            && self.wheel == [0.0, 0.0]
-            && self.compose == last.compose
-            && self.pointer == last.pointer
-            && self.buttons == last.buttons
-            && self.flags == last.flags
-            && self.host == last.host
-            && self.pause_overlay == last.pause_overlay
-            && self.popouts == last.popouts
-            && self.pointer_in == last.pointer_in
-            && self.focus_in == last.focus_in
     }
 
     /// Held: a [`flag`].

@@ -742,7 +742,7 @@ mod os {
 
     fn write_record(path: &str, dir: &str, r: &Record) -> bool {
         std::fs::create_dir_all(dir).is_ok()
-            && crate::fsx::write_atomic(std::path::Path::new(path), r.write().as_bytes()).is_ok()
+            && build_base::fsx::write_atomic(std::path::Path::new(path), r.write().as_bytes()).is_ok()
     }
 
     /// `longshot-builder sandbox-revoke`: the record's grants taken back from the container (its SID derived from
@@ -1774,13 +1774,13 @@ mod os {
     pub(crate) mod serve {
         use super::{SLOTS, pipe_pair};
         use crate::files_rules::result;
-        use crate::frame;
         use std::io::{Read, Write};
         use std::os::windows::io::{AsRawHandle, OwnedHandle};
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::{Arc, Mutex, PoisonError};
         use windows_sys::Win32::Foundation::{DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        use wire::frame;
 
         /// The slots (builder_link's slots.rs `PADS_SLOT`, `FILES_SLOT`): the pads'.
         pub const PADS: usize = 0;

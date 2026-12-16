@@ -549,7 +549,7 @@ program's files, devices and sockets, and what the system's libraries open thems
 - **The count**: the game logs `files: <n> served by the builder, <k> refused (<when>)` when the title is left for a
   load, at the first frame in play and 60 s after it.
 
-The messages on a connection of the builder's are `build_core::frame`'s (the game's side: `builder_link/slots.rs`, one
+The messages on a connection of the builder's are `wire::frame`'s (the game's side: `builder_link/slots.rs`, one
 Rust client for every connection, its buffers its own): framed messages of at most 16 KiB, a peer
 that sends a malformed frame, an empty one or a descriptor beside a request loses its connection (a descriptor goes the other
 way only, beside the files' reply that gives one). Co-op does not exist yet; its
@@ -698,6 +698,16 @@ Steam's, as it does on SteamOS; `/run/pressure-vessel` and `/run/host` are bound
 
 The log, near its top: `sandbox: the private folders: /run, /tmp hidden ...`, then one `sandbox: bound back <path>` line
 a path; or the held line saying why not.
+
+## macOS
+
+macOS has no sandbox for the game yet (`host/sandbox_darwin.c`); `HOS_SANDBOX` is read with the same words as on Linux,
+in any case:
+
+| Value | What happens on macOS |
+|---|---|
+| unset, `0`, or `1` (or `on`, `true`, `yes`) | The game starts **unconfined**: `1` does not confine it. The log says `sandbox: not confined (no macOS sandbox yet)`, and a player's script mods are held, as on a Linux that could not confine them, so they never run with everything your user can do. |
+| `strict` | The game does not start. It says why on stderr before it ends (`sandbox: HOS_SANDBOX=strict and macOS has no sandbox for the game yet ...`): the log is not open that early. |
 
 ## Windows
 

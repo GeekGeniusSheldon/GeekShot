@@ -1,8 +1,11 @@
 //! `profile.json`'s `"mods"` list as the game's channel may change it (`set_mods`): the order of its entries, each one's
 //! `on` and its `granted` (the player's yes to a permission in the Mods tab: profile.json is the builder's to write, the
-//! confined game reads it alone). Never a permission of the unsafe tier ([`UNSAFE_TIER`], the trust file's), another
-//! key, or what trust has accepted (a mod's network is held to the trust file's `"net"`, which only the builder's own
-//! window confirms): the entries that are there are kept whole but for `on`, whatever the request carries. A mod that is not in
+//! confined game reads it alone), with its `unasked` and `takenBack` (#4048: what the game gave without asking, kept
+//! apart from `granted` so that an older Longshot never reads it as the player's yes, and which only a mod of low-risk
+//! permissions with no way off the PC holds, so it grants nothing a prompt would ask for; and what the player took
+//! back). Never a permission of the unsafe tier
+//! ([`UNSAFE_TIER`], the trust file's), another key, or what trust has accepted (a mod's network is held to the trust
+//! file's `"net"`, which only the builder's own window confirms): the entries that are there are kept whole but for `on`, whatever the request carries. A mod that is not in
 //! the profile can't be added here (adding one is an install).
 
 use crate::Profile;
@@ -25,15 +28,20 @@ fn refused(code: &'static str, text: impl Into<String>) -> ModsError {
     ModsError { code, text: text.into() }
 }
 
+/// An entry's lists as a request sets them: each key given (`granted`, `unasked`, `takenBack`) with its text, `None` to
+/// take the key out.
+type Lists<'a> = Vec<(&'a str, Option<String>)>;
+
 /// `incoming` (a JSON array of objects, each a string `id` and a boolean `on`; every other key ignored) applied to the
-/// profile's `"mods"`: its entries in `incoming`'s order, each its existing entry with `on` set. An existing entry
+/// profile's `"mods"`: its entries in `incoming`'s order, each its existing entry with `on` set, and the lists given
+/// ([`Lists`]: `granted`, `unasked`, `takenBack`; an empty `unasked` or `takenBack` takes its key out). An existing entry
 /// `incoming` leaves out stays, after the others, as it was.
 ///
 /// # Errors
 /// `bad_args` for anything that is not that shape (or an id twice), `not_found` for an id the profile does not have.
 pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(), ModsError> {
     let list = incoming.as_array().ok_or_else(|| refused("bad_args", "mods is a list"))?;
-    let mut wanted: Vec<(&str, bool, Option<String>)> = Vec::new();
+    let mut wanted: Vec<(&str, bool, Lists<'static>)> = Vec::new();
     for entry in list {
         let id = entry.get("id").and_then(|v| v.as_str());
         let on = entry.get("on").and_then(|v| v.as_bool());
@@ -43,11 +51,15 @@ pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(
         if wanted.iter().any(|(w, _, _)| *w == id) {
             return Err(refused("bad_args", format!("{id} is in the list twice")));
         }
-        let granted = match entry.get("granted") {
-            None => None,
-            Some(g) => Some(granted_text(id, g)?),
-        };
-        wanted.push((id, on, granted));
+        // (each list given set, an empty unasked or takenBack taking its key out; one not given left as it is)
+        let mut lists = Vec::new();
+        for key in ["granted", "unasked", "takenBack"] {
+            if let Some(g) = entry.get(key) {
+                let text = granted_text(id, g)?;
+                lists.push((key, (key == "granted" || text != "[]").then_some(text)));
+            }
+        }
+        wanted.push((id, on, lists));
     }
     // (the entries now: each one's text, its id when it has one)
     let have: Vec<Box<RawValue>> = match profile.raw("mods") {
@@ -80,11 +92,15 @@ pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(
             Some((_, v)) => *v = flag,
             None => m.push(("on".into(), flag)),
         }
-        if let Some(g) = granted {
+        for (key, list) in granted {
+            let Some(g) = list else {
+                m.retain(|(k, _)| k != *key);
+                continue;
+            };
             let g = RawValue::from_string(g.clone()).map_err(|e| refused("bad_args", e.to_string()))?;
-            match m.iter_mut().find(|(k, _)| k == "granted") {
+            match m.iter_mut().find(|(k, _)| k == *key) {
                 Some((_, v)) => *v = g,
-                None => m.push(("granted".into(), g)),
+                None => m.push(((*key).into(), g)),
             }
         }
         out.push(object_text(&m));
@@ -170,6 +186,32 @@ mod tests {
             "refused"
         );
         assert_eq!(set_mods(&mut p, &json!([{"id":"a","on":true,"granted":["a\"b"]}])).unwrap_err().code, "bad_args");
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn the_unasked_and_taken_back_lists_are_set_and_an_empty_one_taken_out() {
+        let mut p = ana();
+        set_mods(
+            &mut p,
+            &json!([{"id":"a","on":true,"granted":["state.read"],"unasked":["state.read"],"takenBack":["ui.hud"]}]),
+        )
+        .unwrap();
+        assert_eq!(
+            mods_of(&p)[0],
+            json!({"id":"a","on":true,"granted":["state.read"],"x":{"k":1},"unasked":["state.read"],"takenBack":["ui.hud"]})
+        );
+        // (the player's yes now: unasked empty, its key out; takenBack not given, kept)
+        set_mods(&mut p, &json!([{"id":"a","on":true,"granted":["state.read"],"unasked":[]}])).unwrap();
+        assert_eq!(
+            mods_of(&p)[0],
+            json!({"id":"a","on":true,"granted":["state.read"],"x":{"k":1},"takenBack":["ui.hud"]})
+        );
+        // (given without asking alone: no granted written, an older Longshot sees no yes)
+        set_mods(&mut p, &json!([{"id":"b","on":true,"unasked":["state.read"],"takenBack":[]}])).unwrap();
+        assert_eq!(mods_of(&p)[0], json!({"id":"b","on":true,"unasked":["state.read"]}));
+        let before = p.clone();
+        assert_eq!(set_mods(&mut p, &json!([{"id":"a","on":true,"unasked":"x"}])).unwrap_err().code, "bad_args");
         assert_eq!(p, before);
     }
 

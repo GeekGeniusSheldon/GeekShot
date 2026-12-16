@@ -12,8 +12,11 @@
    the game gets none of it; the capture it had comes back when the menu closes. */
 #include "../hos.h"
 void hos_input_clear_toggles(void);
-void hos_fast_forward_key_down(void), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
+void hos_fast_forward_key_down(int vk), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
 #include "../hos_sdl.h"
+#if defined(__APPLE__)
+#include "darwin_vulkan.h"
+#endif
 
 /* (the window's app id: an applications menu entry for the game names it as its StartupWMClass) */
 #define HOS_APP_ID "dev.magicbean.Longshot"
@@ -270,7 +273,9 @@ static int cursor_shape_set;
 void hos_display_cursor(uint32_t shape) { __atomic_store_n(&cursor_wanted, (int)shape, __ATOMIC_RELEASE); }
 static void cursor_apply(void) {
     gm_idle_tick();
-    const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
+    /* (MKW_UI_CURSOR_NONE, 9: hidden while UI asks, the pause map's own cursor shown in its place) */
+    const int hide = (!menu_open && hos_posix_window[0] && !gm_cursor_shown()) ||
+                     __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE) == 9;
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
     const int shape = hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?
                       0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
@@ -711,6 +716,10 @@ int hos_display_init(void) {
        Under gamescope (XDG_CURRENT_DESKTOP names it: Steam Deck game mode) SDL keeps its own order.) */
     const char* desktop = getenv("XDG_CURRENT_DESKTOP");
     const int gamescope = desktop && strstr(desktop, "gamescope");
+#if defined(__APPLE__)
+    if (!getenv("SDL_VIDEODRIVER") && !getenv("SDL_VIDEO_DRIVER") && !gamescope)
+        hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", "cocoa");
+#else
     /* (started by Steam on a Steam Deck's desktop session, ask for an X11 window first. Steam is an X11 client and
        does not follow the focus of a native Wayland window, so it keeps the desktop layout bound to the controller and
        the player's presses arrive as the desktop's keys (a controller button opening the in-game menu, L2 sending
@@ -723,6 +732,7 @@ int hos_display_init(void) {
     const char* order = hos_sdl_video_order(steam_launch, gamescope, hos_sdl_is_deck());
     if (!hos_env_set("SDL_VIDEODRIVER") && !hos_env_set("SDL_VIDEO_DRIVER") && order)
         hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", order);
+#endif
     /* (SDL2 on Wayland: libdecor from the start. SDL2 2.32 asks for the compositor's decorations before the window's first
        configure, and a compositor that answers "the client draws them" (COSMIC) has it unmap and map the window again
        with libdecor inside that wait, which then waits forever on a field the switch cleared: no window, no renderer.
@@ -1311,6 +1321,15 @@ void hos_display_loop(void) {
         ExitProcess(1);
     }
     vk_window.window = window;
+#if defined(__APPLE__)
+    if (!hos_darwin_vulkan_capture(window)) {
+        hos_log("display: no Vulkan instance extensions for the SDL window");
+        hos_log_flush();
+        void hos_crash_clean_end(void);
+        hos_crash_clean_end();
+        ExitProcess(1);
+    }
+#endif
     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
     {   /* the window's icon: longshot.png in the game folder (longshot-builder puts the compact mark there),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not
@@ -1432,9 +1451,10 @@ void hos_display_loop(void) {
                            bridge's only once SDL has said the window has the focus (focus_reported): pressed unfocused,
                            or while the window is still hidden at startup, it would turn on with no focus loss to come
                            and turn it off) */
-                        if (!e.repeat && counts && !(mod & 0x300) && (!e.bridge || focus_reported) &&
-                            ui_key_vk(e.key, scancode) == VK_F3)
-                            hos_fast_forward_key_down();
+                        const int ff_vk = ui_key_vk(e.key, scancode);   /* (Alt+ a key is no press of it; Alt itself is) */
+                        const int alt_key = ff_vk == VK_LMENU || ff_vk == VK_RMENU;
+                        if (!e.repeat && counts && (!(mod & 0x300) || alt_key) && (!e.bridge || focus_reported))
+                            hos_fast_forward_key_down(ff_vk);
                         if (ui_key_vk(e.key, scancode) == VK_ESCAPE && counts) {   /* Esc, a remapped one too (it may open the Insert menu: the capture comes back) */
                             if (!menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
                             mouse_capture(0);

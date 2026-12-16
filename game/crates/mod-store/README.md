@@ -11,7 +11,7 @@ The mod store: every installed version of a source's mod, as a record over conte
 
 ## Used by / uses
 
-Used by `api`, `build-driver` and `modtool`. Uses `blobstore`, `build-core`, `content` and `mods-stamp`.
+Used by `api`, `build-driver` and `modtool`. Uses `blobstore`, `build-base`, `content` and `mods-stamp`.
 
 ## Tests
 

@@ -371,13 +371,13 @@ mod tests {
             h.update((b.len() as u64).to_le_bytes());
             h.update(b);
         }
-        assert_eq!(both, format!("sha256:{}", build_core::key::to_hex(&h.finalize())));
+        assert_eq!(both, format!("sha256:{}", build_base::key::to_hex(&h.finalize())));
         // (with its sites alone: the SHA-256 of that file, as the game hashes it)
         std::fs::write(d.join("mods/m/mod.toml"), b"id = \"a/b\"\npermissions = [\"hooks.unsafe\"]\n").unwrap();
         let m = &ordered(Some(&d), None, &Choices::default())[0];
         assert_eq!(
             code_hash(&m.files),
-            format!("sha256:{}", build_core::key::to_hex(&Sha256::digest(b"format = 1\n")))
+            format!("sha256:{}", build_base::key::to_hex(&Sha256::digest(b"format = 1\n")))
         );
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -437,7 +437,7 @@ mod tests {
         ]);
         std::fs::create_dir_all(d.join("mods")).unwrap();
         std::fs::write(d.join("mods/p.lsmod"), zip).unwrap();
-        let hash = format!("sha256:{}", build_core::key::to_hex(&Sha256::digest(b"format = 1\n")));
+        let hash = format!("sha256:{}", build_base::key::to_hex(&Sha256::digest(b"format = 1\n")));
         let from = ordered(Some(&d), None, &Choices::default())[0].from.clone();
         assert!(from.starts_with("content:sha256:"), "a package is bound to its content");
         std::fs::write(d.join("trust.json"), format!(r#"{{"mods":[{{"id":"a/packed","accepted":"{hash}"}}]}}"#))

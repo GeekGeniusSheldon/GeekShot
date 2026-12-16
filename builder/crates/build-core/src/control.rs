@@ -157,6 +157,16 @@ mod os {
         unsafe { libc::getuid() }
     }
 
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    fn peer_uid(s: &UnixStream) -> Option<u32> {
+        use std::os::fd::AsRawFd;
+        let (mut uid, mut gid) = (u32::MAX, 0);
+        // SAFETY: getpeereid writes the two ids.
+        (unsafe { libc::getpeereid(s.as_raw_fd(), &raw mut uid, &raw mut gid) } == 0).then_some(uid)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[allow(unsafe_code)]
     fn peer_uid(s: &UnixStream) -> Option<u32> {
         use std::os::fd::AsRawFd;

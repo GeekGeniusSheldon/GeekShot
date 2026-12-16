@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 a64.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 cfg.workspace = true
 edits.workspace = true

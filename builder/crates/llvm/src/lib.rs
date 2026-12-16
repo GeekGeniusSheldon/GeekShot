@@ -26,6 +26,8 @@ use std::fmt::Write;
 mod hotsplit_tests;
 mod sync;
 
+pub use sync::{Shape, Summaries, Summary, every as sync_every, summarize};
+
 /// The context's layout (builder/rt/a64.h's `GuestContext`, which asserts it): byte offsets of its fields.
 pub mod ctx {
     /// `x[0]`; `x[n]` is at `8 * n`, and `x[31]` is SP.
@@ -66,6 +68,11 @@ pub mod abi {
     /// Where guest address 0 is in the host (A64_HOST_BASE).
     pub const MEMORY_BASE: u64 = 0x1000_0000_0000;
 }
+
+/// The architecture the IR's inline assembly is written for (an empty `asm` in a vector register: `=x` on x86-64, `=w`
+/// on arm64): the builder's own, as the module's target is. IR made for one does not compile for the other, so a lift's
+/// keys carry it wherever it is not x86-64 (lift's `codegen_text`; x86-64's keys stay as they were).
+pub const ASM_ARCH: &str = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
 
 /// What the build asks of the lifted code, decided when the IR is written. The ABI's part (polls, the bitmap, the
 /// pages, the base) is fixed for a game module ([`abi`], [`Options::abi_differs`]); a test's standalone IR may differ.
@@ -110,13 +117,16 @@ pub struct Slim {
     pub slow: bool,
     /// A location written on some ways into a block and not on others is stored on those ways (sync.rs).
     pub sync: bool,
+    /// The lift works out the program's summaries ([`summarize`], [`Module::set_summaries`]): a direct call stores only
+    /// the dirty locations its callee or the caller after it may read (sync.rs).
+    pub summaries: bool,
 }
 
 impl Slim {
     /// The parts a switch that is on asks for: each mark's test stays inline.
-    pub const ON: Slim = Slim { marks: true, mark_calls: false, slow: true, sync: true };
+    pub const ON: Slim = Slim { marks: true, mark_calls: false, slow: true, sync: true, summaries: true };
 
-    /// The parts named in `list` (`marks`, `mark_calls`, `slow`, `sync`, with commas between).
+    /// The parts named in `list` (`marks`, `mark_calls`, `slow`, `sync`, `summaries`, with commas between).
     pub fn parse(list: &str) -> Result<Slim, String> {
         let mut s = Slim::default();
         for part in list.split(',').map(str::trim) {
@@ -125,7 +135,8 @@ impl Slim {
                 "mark_calls" => &mut s.mark_calls,
                 "slow" => &mut s.slow,
                 "sync" => &mut s.sync,
-                _ => return Err(format!("no part {part:?}: marks, mark_calls, slow, sync")),
+                "summaries" => &mut s.summaries,
+                _ => return Err(format!("no part {part:?}: marks, mark_calls, slow, sync, summaries")),
             } = true;
         }
         s.marks |= s.mark_calls; // (the same code either way, so one key)
@@ -198,6 +209,9 @@ pub struct Module {
     symbols: BTreeSet<String>,
     /// The host's functions the IR calls or takes the address of, by name: their declarations.
     host_functions: BTreeMap<String, String>,
+    /// The program's summaries ([`Module::set_summaries`]): a direct call of a function with one stores only what it
+    /// or the caller may read (sync.rs). None: every dirty location is stored at every call.
+    summaries: Option<std::sync::Arc<Summaries>>,
     /// The host's globals the IR reads or writes, by name: their declarations.
     host_globals: BTreeMap<String, String>,
     /// The module's `source_filename`, when given.
@@ -263,10 +277,17 @@ impl Module {
             unlikely: None,
             symbols: BTreeSet::new(),
             host_functions: BTreeMap::new(),
+            summaries: None,
             host_globals: BTreeMap::new(),
             source_filename: None,
             split: None,
         }
+    }
+
+    /// The program's summaries for its functions' direct calls ([`summarize`]): each call stores only the dirty
+    /// locations its callee or the caller after it may read.
+    pub fn set_summaries(&mut self, summaries: std::sync::Arc<Summaries>) {
+        self.summaries = Some(summaries);
     }
 
     /// The module made for LLVM's hot-cold splitting (a hot unit's, unless `LONGSHOT_HOT_SPLIT=0`; the compile's
@@ -733,7 +754,7 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 }
             }
         }
-        let sync = sync::sync(f, m.opts.callee_saved, m.opts.slim.sync);
+        let sync = sync::sync(f, m.opts.callee_saved, m.opts.slim.sync, m.summaries.as_deref());
         FnWriter {
             m,
             f,
@@ -1647,7 +1668,9 @@ impl<'m, 'f> FnWriter<'m, 'f> {
             v = b;
         }
         let o = self.temp();
-        self.line(format!("{o} = call {carrier} asm \"\", \"=x,0\"({carrier} {v}) #6"));
+        // (x86-64: an SSE register; arm64: its FP/SIMD register class `w`. Either way an empty asm, so LLVM cannot see the bits.)
+        let reg = if ASM_ARCH == "x86_64" { "=x,0" } else { "=w,0" };
+        self.line(format!("{o} = call {carrier} asm \"\", \"{reg}\"({carrier} {v}) #6"));
         if carrier == t {
             return format!("{t} {o}");
         }

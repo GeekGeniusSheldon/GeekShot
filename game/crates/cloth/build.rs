@@ -47,8 +47,13 @@ fn main() {
         "the compiler's default".to_string()
     };
     println!("cargo:rustc-env=CLOTH_KERNELS_CPU={level}");
-    for k in KERNELS {
-        b.file(format!("kernels/{k}.cpp"));
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        for k in KERNELS {
+            b.file(format!("kernels/{k}.cpp"));
+        }
+    } else {
+        // (macOS arm64: the kernels are x86-64 code; stand-ins nothing calls, the cloth left lifted: lib.rs read_mode)
+        b.file("kernels/stubs_not_x86.cpp");
     }
     // (the interfaces' sizes and offsets, which the Rust side's structs are checked against: src/ffi.rs)
     b.file("kernels/layout.cpp");

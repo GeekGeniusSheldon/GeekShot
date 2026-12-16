@@ -13,7 +13,7 @@ ls_test(coop_spirv SOURCES coop_spirv.cpp CUTS coop_test_shader eden_coop_setup 
 ls_test(cas_loop_ceiling SOURCES cas_loop_ceiling.cpp CUTS cas_loop_max_tries)
 ls_test(float_add_subgroup SOURCES float_add_subgroup.cpp CUTS fadd_cas fadd_storage fadd_atomic LIBS ls_sirit
         INCLUDES ${eden_sirit_inc} NEEDS spirv_headers spirv_val)
-ls_test(guest_page_fast32 SOURCES guest_page_fast32.cpp CUTS gp_constants gp_psb_load gp_lookups gp_page_load LIBS ls_sirit
+ls_test(guest_page_fast32 SOURCES guest_page_fast32.cpp CUTS gp_constants gp_psb_load gp_lookups gp_word_load gp_page_load LIBS ls_sirit
         INCLUDES "${REPO}/gpu/vk/eden/shader_recompiler/backend/spirv" "${REPO}/gpu/vk" NEEDS spirv_headers spirv_val unix
         FLAGS -O2 TIMEOUT 300)
 # The Ampere -> Maxwell lowering (header only: lower_to_maxwell.h), one check per instruction form

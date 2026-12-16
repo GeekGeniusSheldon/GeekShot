@@ -21,7 +21,8 @@ struct Texture {
 static uint64_t destroy_gen = 1, total_bytes = 0, cap = 256ull << 20;
 static uint64_t pool_cap() { return cap; }
 static std::set<VkImage> freed, pooled;
-static void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView>, VkBuffer, VmaAllocation, std::vector<VkDeviceMemory>) {
+namespace rec { inline uint64_t ring_mark() { return UINT64_MAX; } }
+static void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView>, VkBuffer, VmaAllocation, std::vector<VkDeviceMemory>, uint64_t = UINT64_MAX) {
   freed.insert(i);
 }
 struct { bool in_pass = false; } compact;

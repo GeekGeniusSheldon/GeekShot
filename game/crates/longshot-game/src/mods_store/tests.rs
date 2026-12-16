@@ -85,7 +85,10 @@ fn without_a_channel_the_page_is_read_only() {
     assert!(p.failed && p.status.contains("only when Longshot starts the game"), "{}", p.status);
     p.remove(None, "owner.grass");
     assert!(p.failed);
-    assert!(!set_mods(&[("owner.grass".into(), false, None)]), "the loader writes the profile itself");
+    assert!(
+        !set_mods(&[("owner.grass".into(), false, None, api::perms::GrantExtras::default())]),
+        "the loader writes the profile itself"
+    );
     assert!(p.asked.is_empty(), "nothing was sent");
 }
 

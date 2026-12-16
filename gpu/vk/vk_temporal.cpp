@@ -75,6 +75,7 @@
 #include "hidden_mesh.h"
 #include "pre_bloom.h"
 #include "temporal_jitter.h"
+#include "span_xfer.h"   // (SegXfer: a skinned draw's reads across a segment's cut, per piece)
 #include "vk_sgsr2.h"
 #include "upscaler_rows.h"
 #include "vk_dlss.h"
@@ -140,7 +141,17 @@ bool temporal_env_chosen() {
     return env_xess() > 0 && xess_why() == XESS_OK;
 }
 
-int temporal_row() { return dlssg_upscaler(opts.dlss); }
+// (longshot, dev.policy.game_row_fsr3: the row's "Game's own" is FSR 3.1. The fixed shares' upscale networks are left out where
+// they would run as software multiplies or networks_left_out holds (vk_shader.cpp network_left_out, vk_draw.cpp
+// fixed_share_network), and without them the game's own was a typed stand-in (upscale_stub),
+// each frame on its own: the 50% scene's one-pixel highlights (sun glints in the water, leaf edges) stayed single white pixels
+// stretched to the output, a sparkle over the picture that the console's temporal network smooths away. FSR 3.1 runs on any
+// GPU and is temporal, as the console's is. The row keeps its value: a saved "Game's own" is still that on another PC)
+int temporal_row() {
+    const int v = dlssg_upscaler(opts.dlss);
+    if (v == ur::GAME && dev.policy.game_row_fsr3) return ur::FSR3;
+    return v;
+}
 
 int temporal_mode() {
     const int dlss = env_dlss(), fsr4 = env_fsr4(), xess = env_xess();
@@ -814,6 +825,47 @@ uint64_t device_address(const BufferRef& r) {
 
 constexpr uint64_t kPoseBytes = 4 << 20;   // (a pose buffer: 280 bones of 48 bytes are 13 KB a draw, 300 of them)
 
+/// (longshot) What actor_motion binds of guest memory for one skinned draw, in its order: its bones, its origin (at the object's
+/// 0x40), its vertices and its indices. The first two only when it copies the pose from the game's memory (pose_read_at_draw
+/// false). actor_motion's, and the operation resolver's (temporal_actor_demands, admitted with the dispatch whose stand-in
+/// runs it)
+struct ActorReads { uint64_t gpu[4], size[4]; };
+ActorReads actor_reads(const State::Skin& k) {
+    return {{k.k.bones, k.k.object + 0x40, k.k.vbuf, k.k.ibuf},
+            {(uint64_t)k.nbones * 48, 12, k.k.vsize, (uint64_t)k.k.count << k.k.itype}};
+}
+/// (longshot) Whether actor_motion takes a draw's pose as the draw read it (temporal_note_skinned_draw), through the stage, in
+/// place of a copy from the game's memory: read at the draw, kept in pose_bytes, and a stage to put it in (staged).
+/// actor_motion's, and the operation resolver's
+bool pose_read_at_draw(const State& s, const State::Skin& k, bool staged) {
+    return k.pose != State::Skin::kNoPose && staged && (size_t)k.pose + 16 + (size_t)k.nbones * 48 <= s.pose_bytes.size();
+}
+
+// ---- (longshot) SegXfer: a skinned draw's reads across a segment's cut (docs/dev/reference/segmented-binding.md). gpu_buffer_bind returns such
+// a range empty; actor_motion's failure branches bind it piece by piece (gpu_span_bind, after the dispatch's admission, which
+// demanded it: temporal_actor_demands). Only where a domain exists (gpu_span_any: macOS) ----
+// (a refused read: seg_xfer_refused, vk_internal.h)
+/// The pose's bytes of s (its bones, or its origin) into the pose buffer at at: one copy per piece, in order
+void pose_pieces(VkCommandBuffer cmd, const SpanRef& s, VkBuffer pose, uint64_t at) {
+    span_xfer::split(s, 0, s.size, [&](uint32_t, const SpanPiece& q, uint64_t offset, uint64_t from, uint64_t bytes) {
+        const VkBufferCopy c{offset, at + from, bytes};
+        vkCmdCopyBuffer(cmd, q.buffer, pose, 1, &c);
+    });
+}
+/// A skinned draw's vertices or indices across a cut: gathered into the recording's arena (outside any pass: the actor's opens
+/// after the poses' barrier, which orders this copy before its vertex shader), and the address they are read at there. 0 (the
+/// draw is skipped): no pieces (a piece in no live import), or no room in the arena (refused, loudly)
+uint64_t actor_gather(VkCommandBuffer cmd, const SpanRef& s, const char* what) {
+    if (!s.count) return 0;
+    const SegArenaRef r = seg_arena_take(s.size, 16);
+    if (!r || !r.address) {
+        seg_xfer_refused(what, s.guest, s.size, r ? "the arena has no device address" : "no room in the arena");
+        return 0;
+    }
+    seg_gather(cmd, s, r, 0);
+    return r.address;
+}
+
 /// The skinned draws into the scene (cam's depth) with a pose of the frame before (the engine's last), drawn into the motion
 /// image over the camera's motion. Each one's pose (bones and origin), as its draw read it (temporal_note_skinned_draw),
 /// else copied on the GPU from where the game has it, goes into this frame's pose buffer, for this frame and the next.
@@ -885,9 +937,7 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
                                : std::chrono::duration<double>(taken - s.poses_time).count();
     s.poses_time = taken;
     const float reach = speed * (float)std::clamp(between, 1.0 / 60.0, 1.0 / 30.0);
-    const auto read_at_draw = [&](const State::Skin& k) {
-        return k.pose != State::Skin::kNoPose && stage.map && (size_t)k.pose + 16 + (size_t)k.nbones * 48 <= s.pose_bytes.size();
-    };
+    const auto read_at_draw = [&](const State::Skin& k) { return pose_read_at_draw(s, k, stage.map != nullptr); };
     struct Copies {
         std::vector<dlss_actor::Placed> now, then;
         std::vector<size_t> skin;    // (now's: its index in skins)
@@ -928,21 +978,37 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
         if (at + bytes > kPoseBytes) break;
         const bool placed = read_at_draw(k);
         const float* place = &places[i * 3];
+        const ActorReads reads = actor_reads(k);
         if (placed) {
             std::memcpy((uint8_t*)stage.map + at, s.pose_bytes.data() + k.pose, bytes);
             staged.push_back({at, at, bytes});
             s.poses_read++;
         } else {
             // (this frame's pose, from where the game has it now: its bones, then its origin at the object's 0x40)
-            const BufferRef bones = gpu_buffer_bind(k.k.bones, (uint64_t)k.nbones * 48, false);
-            const BufferRef origin = gpu_buffer_bind(k.k.object + 0x40, 12, false);
-            if (!bones || !origin) {
-                s.actor_skipped++;
-                continue;
+            const BufferRef bones = gpu_buffer_bind(reads.gpu[0], reads.size[0], false);
+            const BufferRef origin = gpu_buffer_bind(reads.gpu[1], reads.size[1], false);
+            if (!bones || !origin) {   // (longshot, SegXfer: one across a segment's cut is copied piece by piece, the other whole)
+                bool copied = false;
+                if (gpu_span_any()) {
+                    const SpanRef b = bones ? span_xfer::whole<SpanRef>(bones, reads.gpu[0], reads.size[0])
+                                            : gpu_span_bind(reads.gpu[0], reads.size[0], false);
+                    const SpanRef o = origin ? span_xfer::whole<SpanRef>(origin, reads.gpu[1], reads.size[1])
+                                             : gpu_span_bind(reads.gpu[1], reads.size[1], false);
+                    if (b.count && o.count) {
+                        pose_pieces(cmd, o, here.buffer, at);
+                        pose_pieces(cmd, b, here.buffer, at + 16);
+                        copied = true;
+                    }
+                }
+                if (!copied) {
+                    s.actor_skipped++;
+                    continue;
+                }
+            } else {
+                const VkBufferCopy c0{origin.offset, at, 12}, c1{bones.offset, at + 16, (uint64_t)k.nbones * 48};
+                vkCmdCopyBuffer(cmd, origin.buffer, here.buffer, 1, &c0);
+                vkCmdCopyBuffer(cmd, bones.buffer, here.buffer, 1, &c1);
             }
-            const VkBufferCopy c0{origin.offset, at, 12}, c1{bones.offset, at + 16, (uint64_t)k.nbones * 48};
-            vkCmdCopyBuffer(cmd, origin.buffer, here.buffer, 1, &c0);
-            vkCmdCopyBuffer(cmd, bones.buffer, here.buffer, 1, &c1);
             s.poses_copied++;
         }
         State::Pose& kept = s.poses[k.key];
@@ -963,8 +1029,16 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
             continue;
         }
         // (the vertices and indices where the game has them: its buffers as this recording binds them)
-        const uint64_t va = device_address(gpu_buffer_bind(k.k.vbuf, k.k.vsize, false));
-        const uint64_t ia = device_address(gpu_buffer_bind(k.k.ibuf, (uint64_t)k.k.count << k.k.itype, false));
+        const BufferRef vb = gpu_buffer_bind(reads.gpu[2], reads.size[2], false);
+        uint64_t va = device_address(vb);
+        const BufferRef ib = gpu_buffer_bind(reads.gpu[3], reads.size[3], false);
+        uint64_t ia = device_address(ib);
+        // (longshot, SegXfer) either across a segment's cut: gathered into the recording's arena, and read there by address
+        if ((!vb || !ib) && gpu_span_any() && k.k.count > 0 && k.k.itype >= 0 && k.k.itype <= 2) {
+            if (!vb && reads.size[2] && !(reads.gpu[2] & 3))   // (a vertex buffer not 4-aligned is skipped, bound whole or not)
+                va = actor_gather(cmd, gpu_span_bind(reads.gpu[2], reads.size[2], false), "a skinned draw's vertices");
+            if (!ib && reads.size[3]) ia = actor_gather(cmd, gpu_span_bind(reads.gpu[3], reads.size[3], false), "a skinned draw's indices");
+        }
         if (!va || !ia || va % 4 || k.k.count <= 0 || k.k.itype < 0 || k.k.itype > 2) {
             s.actor_skipped++;
             continue;
@@ -1968,6 +2042,23 @@ void temporal_note_skinned_draw(const SkinnedDraw& k) {
     d.key = dlss_actor::key(k.vbuf, k.ibuf, k.count, k.base_vertex, k.program, nth);
     s.skins.push_back(std::move(d));
     spent();
+}
+
+void temporal_actor_demands(DemandList& out) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!s.cam.valid) return;   // (temporal_upscale stops before its actor motion without this frame's camera)
+    // (the stage actor_motion takes next. When it has none yet, actor_motion makes it, so a pose read at its draw may still
+    // be copied from the game's memory if that fails: its bones and origin are demanded then)
+    const bool staged = s.pose_stages[s.pose_stage_at].map != nullptr;
+    for (const State::Skin& k : s.skins) {
+        if (k.k.depth != s.cam.depth) continue;   // (actor_motion's own: the skinned draws into the scene's depth)
+        const ActorReads r = actor_reads(k);
+        // (its bones and origin only when actor_motion copies the pose from the game's memory: #59 takes a pose read at its
+        // draw through the stage, and binds only the vertices and indices for it)
+        for (int i = pose_read_at_draw(s, k, staged) ? 2 : 0; i < 4; i++)
+            out.push_back({r.gpu[i], r.size[i], DemandClass::Gather, false});
+    }
 }
 
 // ---- (longshot, #1449) the motion capture: which draws, and their room in the frame's arena (vk_draw.cpp asks) ----

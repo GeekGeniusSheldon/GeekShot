@@ -144,6 +144,7 @@ void vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*)
 #include "cut/sampler_book.inc"
 struct Program { bool push = true; VkPipelineLayout layout{}; VkDescriptorSetLayout set_layout{}; };
 struct DescWriter { std::vector<VkWriteDescriptorSet> writes; std::vector<uint8_t> tpl_data; } descriptor_writes;   // (bind_descriptors names the type)
+VkDescriptorSet last_desc_set = VK_NULL_HANDLE;   // (MeshBatch: the graphics set bind_descriptors bound last)
 DescWriter& dw() { return descriptor_writes; }
 bool cmd_fast_on() { return false; }
 void vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer, VkDescriptorUpdateTemplate, VkPipelineLayout, uint32_t, const void*) {}

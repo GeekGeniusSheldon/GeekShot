@@ -127,10 +127,16 @@ Why these names:
 
 ## Generated files
 
-Generated files are committed, like the SPIR-V headers in `gpu/vk/shaders/`: each names the schema's SHA-256 (over
-every `game/modapi/schema/*.toml`, LF line endings) in its first lines, and `cargo run -p schema-gen -- --check` fails
-when one differs from what the schema makes now. Never edit one: change the schema and run the generator. The Rust
-bindings are not committed: `api`'s `build.rs` makes them again at each build.
+The generated Markdown is committed, and `cargo run -p schema-gen -- --check` fails when it differs from what the
+schema makes now. Never edit it: change the schema and run the generator. It does not name the schema's SHA-256 (over
+every `game/modapi/schema/*.toml`, LF line endings): that line would change with every schema change, and any two pull
+requests changing the schema would conflict on it. The Rust bindings and the TypeScript declarations name it; neither
+is committed: `api`'s `build.rs` makes the bindings again at each build.
+
+After a rebase, resolve a conflict in a fully generated file (the reference, the permission table) or in one of
+`scripting.md`'s marked generated blocks by taking either side, then running `cargo run -p schema-gen` on the merged
+schema. Merge a conflict in `scripting.md`'s hand-written prose by hand: the generator rewrites only the marked
+blocks, so it cannot restore prose, and `--check` still passes without it.
 
 | File | What it is |
 |---|---|
@@ -624,8 +630,9 @@ emitter's own comment (`game/crates/schema/src/emit/rust.rs`).
   `HandleType` and each interface's `<Interface>Binding`, with their names and tables (`ALL`, `name()`, `by_name()`).
 - **Traits**: one `<Namespace>Api` a namespace, one `<Interface>Api` an interface, one `<Handle>Api` a handle type
   with methods of its own; each method takes `&self` and the call's `&mut CallCx`, its arguments typed, and returns
-  `ApiResult<_>`. `ApiServices` has one accessor a trait, plus `granted(mod, permission)` and `has(feature)`;
-  `api::services::Services` implements them all (one file of `services/` a namespace, `frame.rs` the accessors).
+  `ApiResult<_>`. `ApiServices` has every one of these traits as a supertrait, plus `granted(mod, permission)` and
+  `has(feature)`; `api::services::Services` implements them all (one file of `services/` a namespace, `frame.rs`
+  `ApiServices`' own two).
 - **Tables**: `FUNCTIONS` (path, namespace, permission, contexts, feature, since, cached per frame, asynchronous, its
   callback argument, its handles, its structured and record arguments, and its thunk), `EVENTS` (path, permission,
   phase order, scope, payload, filter), `FILTERS`, `CONSTANTS` (a text, or a record's getter), `MODULES` (specifier,
@@ -738,10 +745,10 @@ library's `mod.d.ts` with `--lib`, from its exports' isolated declarations (oxc'
 2. `cargo run -p schema-gen`.
 3. When a service reads a part of the game the fake game does not have yet, add it under
    `game/crates/modtool/src/testing_game/` (and a setter in `fake.js` when a test sets it up).
-4. Build `api`: its `build.rs` makes the bindings again, and the new namespace's trait (`<Namespace>Api`, with the
-   accessor of `ApiServices`) or the new methods of an existing one fail the build until `Services` implements them.
+4. Build `api`: its `build.rs` makes the bindings again, and the new namespace's trait (`<Namespace>Api`, one of
+   `ApiServices`' supertraits) or the new methods of an existing one fail the build until `Services` implements them.
    Write them in a file of `game/crates/api/src/services/` (`game.rs` for `longshot/game`'s; a new namespace gets a
-   file of its own, a `mod` line in `services/mod.rs` and its accessor in `services/frame.rs`); a service that reads
+   file of its own and a `mod` line in `services/mod.rs`); a service that reads
    or writes the game does it through `game-core`, never by an address of its own. Turn its feature on in
    `api::services::features` once the game gives what it needs: until then the function throws `NotAvailableError`
    and its feature stays absent. A service with events fires them from its step in `Services::frame`, at its order.

@@ -16,9 +16,9 @@
 //!   `--to` build's code once and its guards hold: its function there, which `--write` writes as the build's entry
 //!   (with the other entry's offset, signature and guards when the signature was that entry's);
 //! - else, with `--from` (the image of a build the site has an entry for), its code there grown into a longer signature,
-//!   the words after its signature in that build, up to [`sites::MAX_WORDS`], when that finds it once: written as the
-//!   entry's own signature;
-//! - else for a person: not there, or there several times.
+//!   the words after its signature in that build, up to [`sites::MAX_WORDS`], when that finds it once and its guards
+//!   hold: written as the entry's own signature;
+//! - else for a person: not there, there several times, or found once where a guard differs.
 //!
 //! A function the mod calls (`[[function]]`) is looked for the same way, and what is found must also be the entry of a
 //! function of the `--to` build, as the lift works them out from the image (and not an import's stub): the build takes
@@ -348,7 +348,7 @@ fn port(
             if let Some((space, id)) = old
                 && let Some(e) = build_entry(row, id)
                 && let Ok(Some((merged, _))) = for_build(row, id)
-                && let Ok(site) = as_site(merged)
+                && let Ok(site) = as_site(merged.clone())
                 && let Ok((at_old, _)) = find_one(&site, true, space)
                 && let Some(c) = site.code()
                 && let Some(sig) = &c.signature
@@ -357,10 +357,19 @@ fn port(
                 && held(&function(entry)).is_ok()
             {
                 let text = s.to_string();
-                r.entry = Some(entry_text(entry, Some(e), Some(&text)));
-                r.suggest = Some((text, function(entry)));
-                r.found = Ok(function(entry));
-            } else {
+                // (found by the longer signature as the build will look for it: its guards hold there too)
+                let mut grown = merged;
+                grown.insert("signature".into(), toml::Value::String(text.clone()));
+                match as_site(grown).and_then(|g| find_one(&g, false, new.0)) {
+                    Ok((_, entry)) => {
+                        r.entry = Some(entry_text(entry, Some(e), Some(&text)));
+                        r.suggest = Some((text, function(entry)));
+                        r.found = Ok(function(entry));
+                    }
+                    Err(why_grown) => why.push(format!("a longer signature, {text}: {why_grown}")),
+                }
+            }
+            if r.found.is_err() {
                 r.found = Err(if why.is_empty() {
                     "no signature to find it by (none of its own, and no entry's)".into()
                 } else {
@@ -568,6 +577,33 @@ mod tests {
         let (_, text) = b.run(&["sites", "port", &dir, "--to", &new, "--write"]);
         assert!(text.contains("  there  one: f_80000000"), "{text}");
         assert_eq!(std::fs::read_to_string(s.path().join("mod/sites.toml")).expect("there"), written);
+    }
+
+    /// A longer signature from the `--from` build finds the site once, but its guard's word changed in the new build:
+    /// not found (the build would refuse the entry), nothing written.
+    #[test]
+    fn a_longer_signature_is_found_only_where_its_guards_hold() {
+        let s = Scratch::new("sites-guard");
+        image(&s.path().join("new"), BUILD, &[A, B, C, 0, A, B, E, 0x0bad_0007]);
+        image(&s.path().join("old/sa/image"), OTHER, &[9, 9, A, B, E, 0xf0f0_0006, 0, 0]);
+        let old_key = &OTHER[..8];
+        let table = format!(
+            "format = 1\n\n{}",
+            row(
+                "two",
+                "guards = [{ offset = 0xc, signature = \"f0f00006\" }]\n",
+                &format!("builds.{old_key} = {{ fn = \"f_80000008\", signature = \"aaaa0001 bbbb0002\" }}\n")
+            )
+        );
+        s.write("mod/sites.toml", &table);
+        let dir = s.path().join("mod").to_string_lossy().into_owned();
+        let new = s.path().join("new").to_string_lossy().into_owned();
+        let old = s.path().join("old").to_string_lossy().into_owned();
+        let b = FakeBuilder::new("sites-guard");
+        let (r, text) = b.run(&["sites", "port", &dir, "--to", &new, "--from", &old, "--write"]);
+        assert!(matches!(r, Err(Error::Failed(_))), "{text}");
+        assert!(text.contains("  needs a person  two:") && text.contains("guard at +0xc"), "{text}");
+        assert_eq!(std::fs::read_to_string(s.path().join("mod/sites.toml")).expect("there"), table, "nothing written");
     }
 
     #[test]

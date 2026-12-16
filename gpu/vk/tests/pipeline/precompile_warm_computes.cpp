@@ -2,6 +2,8 @@
 // some, every kept one where it does not (#1344: 4,059 on an Iris Xe, Linux killed the game for memory); and its .built marker.
 #include "check.h"
 #include "std_all.h"
+#include "gpu/vk/pcache_stamp.h"
+#include "gpu/vk/warm_bounded.h"
 
 namespace mkwvk {
 #include "cut/computes_mix.inc"
@@ -149,4 +151,38 @@ TEST_CASE("the warm's compute programs and its marker") {
     preparing = false;
     CHECK_MESSAGE(precompile_covers_notes(), "ordinary start discarded its legacy marker");
 
+}
+
+TEST_CASE("a --prepare-shaders run leaves the marker from its warm alone") {
+    TempDir tmp;
+    built_path = tmp / pcache_stamp::kBuiltFile;   // (its name: pcache_stamp.h finished_for reads it by it)
+    plan_now = {};
+    plan_now.keys = {22};
+    const auto there = [] { return std::filesystem::exists(built_path); };
+    preparing = true;
+    precompile_built_write(3, plan_now.coverage());
+    CHECK_MESSAGE(!there(), "the preparation left the marker by another writer than its warm (the give-up, RX_VK_LOAD=start's)");
+    precompile_built_write(3, plan_now.coverage(), true);
+    CHECK_MESSAGE((there() && precompile_covers_notes()), "the preparation's warm left no marker that covers its notes");
+    const auto words = [] {
+        std::vector<uint64_t> w(8);
+        FILE* f = std::fopen(precompile_built_path().c_str(), "rb");
+        w.resize(f ? std::fread(w.data(), sizeof(uint64_t), w.size(), f) : 0);
+        if (f) std::fclose(f);
+        return w;
+    };
+    // (its whole record at once, told as a preparation's; and what a build before it reads there: its stamp, the whole word)
+    std::vector<uint64_t> w = words();
+    CHECK_MESSAGE(warm_bounded::by_preparation(w.data(), w.size(), pcache_stamp::kBuiltWhole), "not a preparation's record");
+    CHECK((w.size() == 5 && w[0] == 42 && w[1] == 3 && w[2] == plan_now.coverage()));
+    CHECK(pcache_stamp::finished_for(tmp.path.string() + "/", 42));
+    CHECK_MESSAGE(!std::filesystem::exists(built_path + ".part"), "the record's part left behind");
+    // (a play process's warm after it rewrites it as its own: three words, then the whole word)
+    preparing = false;
+    precompile_built_write(3, plan_now.coverage());
+    w = words();
+    CHECK((w.size() == 3 && !warm_bounded::by_preparation(w.data(), w.size(), pcache_stamp::kBuiltWhole)));
+    std::filesystem::remove(built_path);
+    precompile_built_write(3, plan_now.coverage());
+    CHECK_MESSAGE((there() && precompile_covers_notes()), "a play process left no marker");
 }

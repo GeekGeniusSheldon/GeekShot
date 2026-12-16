@@ -16,8 +16,6 @@
  "Progress: the area's corner": "Voortgang: zijpaneel van het gebied",
  "Skulltulas": "Skulltula's",
  "hearts": "harten",
- "Story: {step}": "Verhaal: {step}",
- "{kind}: {name}": "{kind}: {name}",
  "Line": "Regel",
  "Areas and lines": "Gebieden en regels",
  "List": "Lijst",
@@ -25,6 +23,12 @@
  "List / Map": "Lijst / Kaart",
  "Points": "Punten",
  "Mark on the spot": "Ter plekke markeren",
+ "Pin": "Vastzetten",
+ "Progress": "Voortgang",
+ "Open the Progress window": "Voortgangsvenster openen",
+ "Reading the save…": "Opslag wordt gelezen…",
+ "Nothing feasible here now.": "Hier is nu niets haalbaar.",
+ "Mark": "Markeren",
  "Remove the mark": "Markering weghalen",
  "Remove the marks ({n})": "Markeringen weghalen ({n})",
  "Floors": "Verdiepingen",
@@ -36,5 +40,9 @@
  "Close": "Sluiten",
  "{n} feasible": "{n} haalbaar",
  "{n} done": "{n} gedaan",
- "{n} total": "{n} in totaal"
+ "{n} total": "{n} in totaal",
+ "Skull Kid": "Skull Kid",
+ "Skull Kids": "Skull Kids",
+ "Bridge": "Brug",
+ "An exit that leads back to {place}": "Uitgang terug naar {place}"
 }

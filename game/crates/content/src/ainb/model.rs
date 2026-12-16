@@ -128,18 +128,6 @@ pub enum ModelError {
     },
 }
 
-impl ModelError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            ModelError::NotAinb => "ainb_model.not_ainb",
-            ModelError::TooLarge => "ainb_model.too_large",
-            ModelError::Broken { .. } => "ainb_model.broken",
-        }
-    }
-}
-
 /// One node: its record, its body and how many link entries the body ends with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {

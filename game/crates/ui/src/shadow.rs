@@ -37,7 +37,7 @@ impl Grants {
             Surface::World => self.world,
             Surface::Pause { .. } => self.pause,
             Surface::Slot { .. } => self.hud || self.window || self.settings,
-            Surface::Screen | Surface::ScreenOverHost => false,
+            Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost => false,
         }
     }
 }
@@ -457,8 +457,7 @@ impl Shadow {
                     Surface::World => (caps::WORLD_ROOTS, count(&|s| s == Surface::World)),
                     Surface::Map { .. } => (caps::MAP_ROOTS, count(&|s| matches!(s, Surface::Map { .. }))),
                     Surface::Slot { .. } => (caps::SLOT_FILLS, count(&|s| matches!(s, Surface::Slot { .. }))),
-                    Surface::Screen => (1, count(&|s| s == Surface::Screen)),
-                    Surface::ScreenOverHost => (1, count(&|s| s == Surface::ScreenOverHost)),
+                    Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost => (1, count(&|s| s == surface)),
                 };
                 if many >= most {
                     return Err(format!("a mod has at most {most} {} mounted", surface_name(surface)));
@@ -515,7 +514,7 @@ fn surface_name(s: Surface) -> &'static str {
         Surface::Settings => "settings page",
         Surface::Debug => "debug page",
         Surface::Pause { .. } => "pause page",
-        Surface::Screen | Surface::ScreenOverHost => "screen",
+        Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost => "screen",
     }
 }
 

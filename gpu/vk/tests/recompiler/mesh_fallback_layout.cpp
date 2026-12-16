@@ -268,8 +268,9 @@ TEST_CASE("every layout's modules validate; aos is the unset layout's, soa and p
             return c.op == u32(spv::Op::OpConstant) && c.args.size() == 3 && c.args[1] == div.args[3] && c.args[2] == 3;
         }));
     }
-    CHECK(spv_count(vertex, u32(spv::Op::OpSelect)) == 1);
-    CHECK(spv_count(primitive, u32(spv::Op::OpSelect)) == 2);
+    // (longshot, MeshCountDraws: the census's area need adds one select to each)
+    CHECK(spv_count(vertex, u32(spv::Op::OpSelect)) == 2);
+    CHECK(spv_count(primitive, u32(spv::Op::OpSelect)) == 3);
     for (const char* shape : {"tri-pos-first", "tri-pos-later-prim", "tri-wide", "tri-task", "lines", "points"})
         for (const char* stage : {"mesh", "vertex"}) {
             const auto m = [&](const char* layout) { return std::string(shape) + "-" + layout + "-" + stage + ".spv"; };

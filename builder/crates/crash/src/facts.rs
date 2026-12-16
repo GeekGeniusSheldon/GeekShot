@@ -247,6 +247,10 @@ impl LogFacts {
             self.window = true;
         }
         if has("] mem: Windows is out of memory")
+            || has("] mem: out of memory (RAM and swap)")
+            // (the host's out-of-memory FATAL, host/mkw_glue.c alloc_gave_up: alone at Linux's Rust end, which waits
+            // for no line, when another thread claimed the line above and had not written it yet)
+            || has("] FATAL: out of memory (RAM plus ")
             || after("] mem: commit of ").is_some_and(|a| a.contains(" failed (error "))
         {
             self.memory = true;

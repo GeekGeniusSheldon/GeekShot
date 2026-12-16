@@ -665,6 +665,10 @@ static int fd_try(Pipe *p, const uint8_t *frame, size_t n) {
         const ssize_t w = send(p->fd, frame, n, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (w == (ssize_t)n) return 1;
         if (w < 0 && errno == EINTR) continue;
+#ifdef __APPLE__
+        /* (macOS: the channel is a SOCK_DGRAM pair, and a full one refuses a datagram with ENOBUFS, not EAGAIN) */
+        if (w < 0 && errno == ENOBUFS) return 0;
+#endif
         return w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
     }
 }
@@ -691,8 +695,23 @@ static int fd_put(Pipe *p, const uint8_t *frame, size_t n) {
     int ok;
     if (!p->nonblock) {
         ssize_t w;
+#ifdef __APPLE__
+        /* (macOS: a full SOCK_DGRAM pair refuses at once with ENOBUFS rather than blocking: retried briefly, up to the
+           same ENGINE_SEND_WAIT_MS a blocking send waits) */
+        const uint64_t until = now_ms() + ENGINE_SEND_WAIT_MS;
+        for (;;) {
+            w = send(p->fd, frame, n, MSG_NOSIGNAL);
+            if (w < 0 && errno == EINTR) continue;
+            if (w < 0 && errno == ENOBUFS && !flag_get(&p->gone) && now_ms() < until) {
+                sleep_ms(1);
+                continue;
+            }
+            break;
+        }
+#else
         do w = send(p->fd, frame, n, MSG_NOSIGNAL);
         while (w < 0 && errno == EINTR);
+#endif
         ok = w == (ssize_t)n;
     } else if (!fd_flush_locked(p)) {
         ok = 0;
@@ -1317,13 +1336,30 @@ static int engine_ready(void) {
 /* The options every connection has: no proxy (it would resolve the host itself, past the address rule), the address
    pinned (bnet_resolve_entry: the address bnet_hop_check checked), no signals, the one protocol */
 /* The connection's socket, opened for libcurl and kept (Conn.sock) while it connects; none once the connection is closing */
+#if defined(__APPLE__)
+#include <fcntl.h>
+#endif
+/* (longshot) A socket closed on exec, non-blocking if asked: SOCK_CLOEXEC and SOCK_NONBLOCK where the system has them;
+   macOS has neither, so they are set with fcntl after */
+static int net_socket(int family, int type, int protocol, int nonblock) {
+#if defined(__APPLE__)
+    const int s = socket(family, type, protocol);
+    if (s >= 0) {
+        fcntl(s, F_SETFD, FD_CLOEXEC);
+        if (nonblock) fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
+    }
+    return s;
+#else
+    return socket(family, type | SOCK_CLOEXEC | (nonblock ? SOCK_NONBLOCK : 0), protocol);
+#endif
+}
 static int on_open_socket(void *ud, int purpose, CurlSockaddr *a) {
     (void)purpose;
     Conn *c = (Conn *)ud;
     lock(&c->e->lk);
     int s = -1;   /* (CURL_SOCKET_BAD: libcurl's connect fails) */
     if (!conn_closing(c)) {
-        s = socket(a->family, a->socktype | SOCK_CLOEXEC, a->protocol);
+        s = net_socket(a->family, a->socktype, a->protocol, 0);
         if (s >= 0) c->sock = s;
     }
     unlock(&c->e->lk);
@@ -2125,7 +2161,7 @@ static void ipc_main(void *arg) {
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
     memcpy(a.sun_path, path, strlen(path));
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    fd = net_socket(AF_UNIX, SOCK_STREAM, 0, 1);
     buf = (uint8_t *)malloc(BNET_IPC_MESSAGE_MAX);
     if (fd < 0 || !buf) {
         result = BNET_E_FAILED, snprintf(why, sizeof why, "no socket (out of descriptors or memory)");

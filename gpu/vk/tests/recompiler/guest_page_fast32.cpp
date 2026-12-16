@@ -101,6 +101,7 @@ struct Ctx : Sirit::Module {
     u32 guest_pages_member_index{0};
     bool follow_pointers{true}, wants_guest_pages{true};
     int gp_level{3};
+    bool table_split_vector_loads{false};   // (mma_layout.h: off, a vector loaded whole)
     Id Const(u32 value) { return Constant(U32[1], value); }
 
     std::vector<u32> build() {
@@ -121,6 +122,8 @@ struct Ctx : Sirit::Module {
         const Id zero{Const(0U)};
 #include "cut/gp_psb_load.inc"
 #include "cut/gp_lookups.inc"
+#include "cut/gp_word_load.inc"
+;
 #include "cut/gp_page_load.inc"
 ;
         std::vector<Id> helpers;

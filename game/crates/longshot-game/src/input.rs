@@ -9,10 +9,26 @@ use std::sync::OnceLock;
 
 // ---- input (host/nn_hid.c) ----
 
-/// Whether the Debug tab's flight shortcut may act now (Link in play).
+/// Whether the Debug tab's flight shortcut may act now: Link in play, no event and none of the game's menus up
+/// (`game_core::debug::flight_shortcut_ready`).
 #[unsafe(no_mangle)]
 pub extern "C" fn game_flight_shortcut_ready() -> c_int {
     c_int::from(game_core::debug::flight_shortcut_ready())
+}
+
+/// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
+/// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`): its
+/// Back (B with the game's Swap Jump Controls on), page turns and stick are the menu's. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_menu_screen_up() -> c_int {
+    c_int::from(game_core::menus::up_now())
+}
+
+/// The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump
+/// Controls on (`game_core::controls`). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_jump_button() -> u64 {
+    game_core::controls::button(game_core::controls::Role::Jump)
 }
 
 /// The ocarina's note wait as the game's sites left it, for the note controls (`host/nn_hid.c`): 0 none, 1 for the
@@ -141,6 +157,8 @@ pub extern "C" fn game_set_fast_forward(percent: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_presented(now_ns: i64, cap: u32) {
     game_core::video::presented(now_ns, cap);
+    // (HOS_TEST_ALLOC_REFUSE's Rust allocation at the 600th present: one atomic add when the switch is off)
+    host_sys::alloc::refuse_test();
 }
 
 // ---- the input movie (host/input_movie.c) ----
@@ -237,6 +255,28 @@ pub extern "C" fn game_movie_setting(legacy_id: c_int, value: c_int) -> c_int {
 mod tests {
     use super::*;
     use game_core::debug;
+
+    /// host/nn_hid.c's flight cheat takes off, lands and climbs on what this answers: the game's Jump, X, or B with
+    /// its Swap Jump Controls on.
+    #[test]
+    fn the_flight_s_jump_is_the_game_s_with_its_swap_jump_controls() {
+        use game_core::controls::{B, X};
+        use host_sys::fake;
+        let game = |swapped: Option<bool>| {
+            fake::reset();
+            game_core::locations::fake::reset();
+            if let Some(on) = swapped {
+                let swap = game_core::flags::hash(b"OptionData.IsChangeJumpButton");
+                game_core::flags::fake_bools(0x8010_0000, &[(swap, on)]);
+            }
+        };
+        game(Some(false));
+        assert_eq!(game_jump_button(), X, "the swap off");
+        game(Some(true));
+        assert_eq!(game_jump_button(), B, "the swap on");
+        game(None);
+        assert_eq!(game_jump_button(), X, "no game data: the game's own layout");
+    }
 
     fn value(legacy_id: c_int) -> Option<c_int> {
         let mut v = 0;

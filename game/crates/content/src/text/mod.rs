@@ -279,6 +279,6 @@ mod tests {
     #[test]
     fn checks_with_the_game_table() {
         assert!(tagged_check("{icon:A} to jump").is_ok());
-        assert_eq!(tagged_check("{name}").unwrap_err().code(), "text.tag_not_in_build");
+        assert!(matches!(tagged_check("{name}"), Err(TagError::NotInBuild { .. })));
     }
 }

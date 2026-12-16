@@ -6,7 +6,7 @@
 //! The image ([`apply`]) writes the patches it takes into
 //! main before it relocates it, as emulators and Atmosphere apply a patch file before the dynamic linker runs. The code
 //! is then translated from the patched instructions, and the image holds the patched data. The game lists what was
-//! applied in the Insert menu's Mods tab (the game's loader, api::loader::exefs, reads `exefs_patches.txt`: [`write_list`]).
+//! applied in the Insert menu's Mods tab (the game's loader, api::loader::exefs, reads `exefs_patches.txt`: [`list_text`]).
 //!
 //! The mods are the profile's code mods, manifest mods and mods in the emulators' layout alike: the Mod API's layer
 //! finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
@@ -35,7 +35,7 @@
 //! Dzerakh), through Longshot's earlier Python builder.
 
 use crate::nso::{Nso, RelocKind};
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -766,11 +766,6 @@ pub fn list_text(files: &[PatchFile]) -> String {
         format!("{}\t{}\t{}\t{}\t{}", f.mod_name, f.file, f.hash, f.kind.word(), note.replace(['\t', '\r', '\n'], " "))
     }));
     lines.join("\n") + "\n"
-}
-
-/// The list written (only when it changed).
-pub fn write_list(files: &[PatchFile], path: &Path) -> Result<()> {
-    build_core::fsx::write_if_changed(path, list_text(files).as_bytes()).map(|_| ())
 }
 
 /// The applied files as the JSON the lift's key and the image read (the code and data files only: the rest change

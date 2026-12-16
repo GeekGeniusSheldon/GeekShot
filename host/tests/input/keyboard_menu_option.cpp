@@ -7,10 +7,12 @@
 using LONG = int;
 using WPARAM = uintptr_t;
 using LPARAM = intptr_t;
-enum { VK_INSERT = 45, VK_UP = 38, VK_ESCAPE = 27, VK_F1 = 112, VK_RETURN = 13, VK_TAB = 9 };
+enum { VK_INSERT = 45, VK_UP = 38, VK_ESCAPE = 27, VK_F1 = 112, VK_F6 = 117, VK_RETURN = 13, VK_TAB = 9, VK_MENU = 18 };
 static LONG pad_count_now;
-static int row_mode, pending_key;
-#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode)
+static int row_mode, pending_key, menu_key = VK_INSERT;   /* (Controls > Keyboard; the Open menu keybind's key) */
+#define SETTING_keyboard row_mode
+#define SETTING_menu_shortcut menu_key
+#define HOS_SETTING(field, otherwise) ((void)(otherwise), SETTING_##field)
 static int hos_input_held() { return 0; }
 #include "cut/kmo_policy.inc"
 static int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
@@ -22,6 +24,12 @@ static void win_keydown(int key) {
 #include "cut/kmo_record.inc"
 }
 static int take() { const int key = pending_key; pending_key = 0; return key; }
+static int ff_alt;   /* (host/nn_hid.c's Fast-forward toggle: the Alt presses the window gave it) */
+static void hos_fast_forward_key_down(int vk) { ff_alt += vk == VK_MENU; }
+static void win_syskeydown(int key, LPARAM lp) {
+    const WPARAM wp = (WPARAM)key;
+#include "cut/kmo_alt.inc"
+}
 
 TEST_CASE("the row is judged at the key's event") {
     for (int key : {VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP}) {
@@ -40,6 +48,22 @@ TEST_CASE("the row is judged at the key's event") {
         win_keydown(key);
         CHECK(take() == key);   // (ways out recorded either way)
     }
+    menu_key = VK_F6;   // (Open menu rebound: its key is the way out, and Insert is a key like any other)
+    win_keydown(VK_F6);
+    CHECK(take() == VK_F6);
+    win_keydown(VK_INSERT);
+    CHECK(take() == 0);
+    menu_key = VK_INSERT, row_mode = 0, pad_count_now = 0;
+}
+
+TEST_CASE("Alt alone, a WM_SYSKEYDOWN, is a press for Fast-forward: once, and as the row lets the keyboard count") {
+    win_syskeydown(VK_MENU, 0);
+    CHECK(ff_alt == 1);
+    win_syskeydown(VK_MENU, 1 << 30);   // (its repeat)
+    win_syskeydown(VK_F1, 0);
+    CHECK(ff_alt == 1);
+    row_mode = 2, pad_count_now = 1, win_syskeydown(VK_MENU, 0), row_mode = 0, pad_count_now = 0;
+    CHECK(ff_alt == 1);                 // (Off refused it)
 }
 
 TEST_CASE("only a taken press repeats") {

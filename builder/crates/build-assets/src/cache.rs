@@ -10,8 +10,8 @@
 //! Files are hashed by their contents (SHA-1), and the hashes kept by path, size and modification time, so a file
 //! that has not been touched is not read again: the shader list's inputs are 280 MB of the romfs.
 
-use build_core::key::Key;
-use build_core::{IoContext, Result, fsx};
+use build_base::key::Key;
+use build_base::{IoContext, Result, fsx};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;

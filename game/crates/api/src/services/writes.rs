@@ -913,7 +913,7 @@ impl UndoGame for GameUndo<'_> {
         // gift's in its place)
         match game_core::items::give_back(self.main, item, count) {
             Ok(Given::Taken(_)) => Ask::Asked,
-            Ok(Given::Full) | Err(GiveError::Refused) => Ask::No,
+            Ok(Given::Full { .. }) | Err(GiveError::Refused) => Ask::No,
             Err(GiveError::NotNow) => Ask::NotNow,
         }
     }

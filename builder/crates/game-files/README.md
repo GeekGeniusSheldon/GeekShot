@@ -26,7 +26,7 @@ exefs, `longshot_romfs.idx` and the checks' answers to `build-driver` and `image
 
 ## Used by / uses
 
-Used by `image`, `build-assets`, `build-driver`, `modtool`, `mods-stamp`, `profile-mods`, `longshot-builder` and `synthetic-game` (with `testkit`). Uses `build-core`, lz4_flex,
+Used by `image`, `build-assets`, `build-driver`, `modtool`, `mods-stamp`, `profile-mods`, `longshot-builder` and `synthetic-game` (with `testkit`). Uses `build-base`, lz4_flex,
 ruzstd, serde, serde_json, sha2; libc on Unix, windows-sys on Windows.
 
 ## Rules it keeps
@@ -34,7 +34,7 @@ ruzstd, serde, serde_json, sha2; libc on Unix, windows-sys on Windows.
 - **Every input is untrusted.** A field past the bytes is `None`; a module's sizes are bounded (`nso::MAX_MODULE`)
   before anything is allocated; a zstd block decodes to no more than its maximum nor past its limit; a damaged or
   hostile patch or .nup is said as an error, never a panic or a huge allocation.
-- Every failure a player can act on is a `build_core::Error::Player` with a stable code.
+- Every failure a player can act on is a `build_base::Error::Player` with a stable code.
 - `ROMFS_SOURCES` ([`build.rs`](build.rs), the files [`recipe_hash.rs`](recipe_hash.rs) names) is a hash of the sources
   that decide what an index holds, in `romfs::RECIPE`: an index made by other code is made again. A source that changes
   what an index holds belongs in that list.

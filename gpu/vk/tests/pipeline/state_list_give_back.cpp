@@ -1,6 +1,8 @@
 // The programs a start reads in to note the state lists' pipelines are let go once noted, their records back in the program
 // cache's list (vk_draw.cpp state_list_prepare, vk_progcache.cpp program_cache_give_back, cut, on a real cache file): a first
 // start on a Steam Machine held 4.7 GB of their modules and made their pipelines in play. RX_VK_STATE_GIVE_BACK=0 keeps them.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include <array>
 #include "std_all.h"
@@ -67,7 +69,9 @@ namespace mkwvk {
 
 struct Dev {
     uintptr_t device = 1;
+    struct { bool set_for_lengths = false; } policy;   // (device_policy.h: no array lengths here)
 } dev;
+inline uint32_t program_cache_format() { return 6; }   // (vk_progcache.cpp: MoltenVK's format, so every field is written and read)
 
 struct UseCounters {
     int64_t loads = 0, load_ns = 0;
@@ -104,6 +108,7 @@ void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {
     --active_modules;
 }
 
+struct SegSig { uint64_t hash = 0; };   // (Program::seg: no segmented variant here)
 #include "cut/seed_types.inc"
 ;
 #include "cut/give_back_given.inc"

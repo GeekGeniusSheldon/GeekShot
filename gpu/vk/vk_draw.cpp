@@ -7,6 +7,7 @@
 //
 // Pipelines persist in a VkPipelineCache in the game folder's cache/ (longshot_vk_pipelines.bin).
 #include <algorithm>
+#include "thread_stack.h"
 #include <cmath>
 #include <filesystem>
 #include <iterator>
@@ -36,6 +37,8 @@
 #if defined(__GLIBC__)
 #include <malloc.h>   // (malloc_trim: compute_gate.h trims)
 #endif
+#if defined(__APPLE__)
+#endif
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
@@ -62,6 +65,7 @@
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
 #include "hidden_mesh.h"      // (longshot: a hidden mesh's depth draws left out, hidden_depth_draw)
+#include "span_xfer.h"   // (SegXfer: the side readers' copies of a range across a segment's cut, per piece)
 #include "vk_rt.h"
 #include "vk_temporal.h"
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
@@ -80,8 +84,10 @@
 #include "upscaler_rows.h"
 #include "linux_pressure.h"
 #include "pcache_stamp.h"
+#include "worker_caches.h"     // (a pipeline cache per preparation worker: dev.policy.worker_caches)
 #include "pcache_load.h"     // (longshot: whether the pipeline cache file is read)
 #include "nvidia_cache_limit.h"   // (longshot: how big NVIDIA's own shader cache may grow)
+#include "skip_log.h"   // (RX_VK_SKIP_LOG: each dispatch left out named once, dispatch's skip_named)
 #ifndef _WIN32
 #include <unistd.h>          // (sysconf: the RAM, pcache_load_off)
 #endif
@@ -91,6 +97,7 @@
 #include "vk_jobs.h"
 #include "vk_shader.h"
 #include "vk_texture.h"
+#include "null_dummies.h"   // (TexelDesc: the null descriptors' stand-ins and the texel zero views' formats)
 #include "movie_upscale_policy.h"
 #include "skip_code.h"
 #include "driver_faults.h"
@@ -104,6 +111,16 @@
 #include "bounded_wait.h"   // (the load-at-create start's wait for its builds, bounded by their progress)
 #include "start_steps.h"    // (a first start's warm and load at create on the bar as one count)
 #include "quick_pipe.h"
+#include "mode_census.h"   // (ModeCensus: polygon modes and restart-off strips counted for the Apple drivers; log-only)
+#include "count_draws.h"   // (CountDraws: a count draw's records rewritten where the device has no drawIndirectCount)
+#include "drawid_direct.h"   // (DrawIdDirect: on MoltenVK a direct draw of a program reading the draw index drawn as one indirect record)
+#include "provoking.h"   // (ProvokingFirst: draws depending on the provoking vertex, on a device without provokingVertexLast)
+#include "fan_key.h"   // (FanKey: on MoltenVK, fans and other triangle draws against the static topology of the pipeline they bind)
+#include "mesh_area.h"     // (MeshCountDraws: the mesh fallback's records area, grown on demand within the allowance)
+#include "fan_indirect.h"   // (FanIndirect: on MoltenVK, the indirect fan draws of more than one record)
+#include "quad_draws.h"   // (IndirectQuads: the triangles a quad becomes)
+#include "widen8.h"   // (Widen8: restart-off 8-bit draws' indices widened zero-extended by LS at the draw, MoltenVK only: index8_raw)
+#include "mesh_batch.h"   // (MeshBatch: on MoltenVK, a pass's mesh fallback draws in that pass, their dispatches first)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/clear_f_frag_spv.h"
@@ -115,6 +132,9 @@
 #include "shaders/history_blend_comp_spv.h"
 #include "shaders/fixed_share_upscale_comp_spv.h"
 #include "shaders/movie_upscale_comp_spv.h"
+#include "shaders/count_draws_comp_spv.h"
+#include "shaders/quad_draws_comp_spv.h"
+#include "shaders/widen8_comp_spv.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 namespace Shader::Optimization {   // (collect_shader_info_pass.cpp: RX_VK_GP_TABLE=2's programs left unchecked)
 extern std::atomic<uint32_t> g_table_check_unchecked;
@@ -136,6 +156,9 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_dlssg.h"        // (dlssg_loaded for temporal scene gating)
 #include "xess_rules.h"      // (xess_rules::env_mode for temporal scene gating)
 #include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: inline draw/descriptor/pass lean guards)
+#include "vk_draw_quirks.h"   // (the draw-side driver workarounds, vk_draw_quirks.cpp)
+#include "vk_draw_mesh_batch.h"   // (MeshBatch's switch and tally, vk_draw_mesh_batch.cpp)
+#include "vk_draw_resolver.h"   // (the operation's resolver: draw_demands and the rest, vk_draw_resolver.cpp)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -356,8 +379,16 @@ VkDescriptorBufferInfo miss_binding(uint64_t prog) {
     std::lock_guard lk(miss_mu);
     if (!miss_buf) {
         void* m = nullptr;
-        if (!create_buffer((uint64_t)kMissSlice * kMissSlices, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, miss_buf, miss_mem, &m))
+        if (!create_buffer((uint64_t)kMissSlice * kMissSlices, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, miss_buf, miss_mem, &m)) {
+#if defined(__APPLE__)
+            // (SegBind, null design row M: no nullDescriptor on MoltenVK; the zero-length storage range, never VK_NULL_HANDLE)
+            if (!dev.null_descriptor && span_unused_piece) {
+                const SpanPiece z = span_unused_piece(storage_binding_align());
+                return {z.buffer, z.offset, z.size};
+            }
+#endif
             return {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
+        }
         miss_map = (uint32_t*)m;
         std::memset(miss_map, 0, (size_t)kMissSlice * kMissSlices);
     }
@@ -795,6 +826,17 @@ struct RecordingRes {
     VmaAllocation sim_turf_readback_mem = nullptr;
     uint32_t* sim_turf_readback_map = nullptr;
     std::vector<SimTurfSample> sim_turf_samples;
+    // (longshot, SegBind) the gather arena (vk_internal.h SegArena): device-local buffers made on demand, the first at the first take
+    struct Arena { VkBuffer buffer; VmaAllocation alloc; uint64_t size; VkDeviceAddress address; };
+    std::vector<Arena> arenas;     // (the ones made: kept for the slot's next recordings, given back as the streams are)
+    size_t ai = 0;                 // (the one in use)
+    uint64_t arena_used = 0;       // (what the recording took of it)
+    uint32_t arena_idle = 0;       // (recordings of the slot that stayed in the first arena)
+    // (MeshBatch: the secondary command buffers a batch of mesh fallback draws records its pass into, a segment each, from a pool of
+    // the slot's own, reset with the slot as its descriptor pool is: the slot's last submission is done)
+    VkCommandPool batch_pool = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> batch_cbs;
+    size_t batch_used = 0;
 };
 // (a recording's first stream: one for each of the kRecordings slots. RX_VK_STREAM_KB=<n>: that size, 512 by default (or
 // RX_VK_STREAM_MB=<n> in MB); a recording that needs more is given a bigger stream for the rest of it; the most a recording used
@@ -833,6 +875,9 @@ VkDescriptorPool make_pool(uint32_t shift = 0) {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768 / div}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4096 / div},
         {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 2048 / div}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 2048 / div}};
     VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    // (longshot, set_for_tables: MoltenVK's program sets are update-after-bind layouts, ensure_layout, which only such a pool may
+    // hold; it takes the others too)
+    if (dev.policy.set_for_tables) ci.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
     ci.maxSets = 8192 / div;
     ci.poolSizeCount = (uint32_t)std::size(sizes);
     ci.pPoolSizes = sizes;
@@ -844,13 +889,16 @@ constexpr VkBufferUsageFlags kStreamUse = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | V
                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |   // (vertex too: a binding served from a copy, gpu_buffer_bind)
                                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;  // (and indirect: records copied for widened 8-bit indices)
+/// (longshot, DrawIdDirect: drawid_direct.h) the stream also holds the one-record indirect draws draw() makes of direct draws that
+/// read the draw index on MoltenVK: kStreamUse has the indirect bit for every driver now (main's widened 8-bit indices' records)
+VkBufferUsageFlags stream_usage() { return kStreamUse; }
 // Commit ownership only after the complete mapping and its container entry exist.
 bool stream_insert(RecordingRes& r, size_t index, uint64_t bytes) {
     if (!bytes || index > r.streams.size()) return false;
     RecordingRes::Stream s{};
     s.size = bytes;
     void* mapped = nullptr;
-    if (!create_buffer(bytes, kStreamUse, true, s.buffer, s.alloc, &mapped, true) || !s.buffer || !s.alloc || !mapped) {
+    if (!create_buffer(bytes, stream_usage(), true, s.buffer, s.alloc, &mapped, true) || !s.buffer || !s.alloc || !mapped) {
         if (s.buffer || s.alloc) destroy_buffer(s.buffer, s.alloc);
         return false;
     }
@@ -909,9 +957,157 @@ uint64_t stream_alloc(uint64_t n, uint64_t align) {
     cur->used = at + n;
     return at;
 }
+// ---- (longshot) SegArena (vk_internal.h: the contract), SegBind's: each recording slot's own (RecordingRes::arenas, the thread's
+// cur, no lock), device-local, made at the first take and grown on demand: a buffer twice the last one's size, or the size asked,
+// each growth logged and counted. Reset at the slot's reuse (draw_begin_recording, whose last submission is fenced: vk_replay.cpp
+// recording_wait); the buffers grown into are given back after 120 recordings of the slot that stayed in the first. Counters: the
+// bytes gathered, the gathers and the pass breaks they cost ----
+constexpr uint64_t kSegArenaFirst = 4ull << 20;
+std::atomic<int64_t> st_seg_arena_unrecorded{0}, st_seg_arena_full{0}, st_seg_arena_grown{0}, st_seg_gathers{0},
+    st_seg_gather_bytes{0}, st_seg_scatters{0}, st_seg_gather_breaks{0};
+std::atomic<uint64_t> seg_arena_made{0};   // (bytes of arena buffers alive, every slot)
+void seg_arena_unrecorded(const char* what, const SpanRef& span, uint64_t at) {
+    const int64_t n = ++st_seg_arena_unrecorded;
+    if (n <= 16 || n % 1000 == 0)
+        logf_at(log_error, "vk: %s of %#llx+%#llx at %llu not recorded: an empty span or arena ref, a range past it, a piece "
+                "without a buffer or no command buffer (%lld so far)", what, (unsigned long long)span.guest,
+                (unsigned long long)span.size, (unsigned long long)at, (long long)n);
+}
+VkBufferUsageFlags seg_arena_usage() {
+    VkBufferUsageFlags u = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                           VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
+                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (dev.vk12.bufferDeviceAddress) u |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    return u;
+}
+/// One more arena buffer of `bytes` at the end of r's (false: not made, nothing changed)
+bool seg_arena_add(RecordingRes& r, uint64_t bytes) {
+    RecordingRes::Arena a{VK_NULL_HANDLE, nullptr, bytes, 0};
+    if (!create_device_buffer(bytes, seg_arena_usage(), a.buffer, a.alloc, true) || !a.buffer) {
+        if (a.buffer || a.alloc) destroy_buffer(a.buffer, a.alloc);
+        return false;
+    }
+    if (dev.vk12.bufferDeviceAddress) {
+        VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        da.buffer = a.buffer;
+        a.address = vkGetBufferDeviceAddress(dev.device, &da);
+    }
+    try {
+        r.arenas.push_back(a);
+    } catch (const std::exception&) {
+        destroy_buffer(a.buffer, a.alloc);
+        return false;
+    }
+    seg_arena_made += bytes;
+    return true;
+}
+} // namespace
+SegArenaRef seg_arena_take(uint64_t n, uint64_t align) {
+    if (!cur || !n || !align || (align & (align - 1)) || n > (UINT64_MAX >> 2)) return {};
+    RecordingRes& r = *cur;
+    for (;;) {
+        if (r.ai < r.arenas.size()) {
+            const RecordingRes::Arena& a = r.arenas[r.ai];
+            const uint64_t at = (r.arena_used + align - 1) & ~(align - 1);
+            if (at <= a.size && n <= a.size - at) {
+                r.arena_used = at + n;
+                return {a.buffer, at, n, a.address ? a.address + at : 0};
+            }
+            if (r.ai + 1 < r.arenas.size()) {   // (the next one kept from an earlier recording of the slot)
+                r.ai++, r.arena_used = 0;
+                continue;
+            }
+        }
+        constexpr uint64_t mb = 1ull << 20;
+        const uint64_t last = r.arenas.empty() ? 0 : r.arenas.back().size;
+        const uint64_t bytes = std::max<uint64_t>((n + align + mb - 1) & ~(mb - 1), std::max<uint64_t>(kSegArenaFirst, last * 2));
+        if (!seg_arena_add(r, bytes)) {
+            const int64_t k = ++st_seg_arena_full;
+            if (k <= 16 || k % 1000 == 0)
+                logf_at(log_error, "vk: segment gather: no room for %llu bytes in the recording's arena (%llu MB made, a buffer of %llu "
+                        "MB not made): its operation is left out (%lld so far)", (unsigned long long)n,
+                        (unsigned long long)(seg_arena_made.load() >> 20), (unsigned long long)(bytes >> 20), (long long)k);
+            return {};
+        }
+        r.ai = r.arenas.size() - 1, r.arena_used = 0;
+        const int64_t g = ++st_seg_arena_grown;
+        if (g <= 16 || g % 1000 == 0)
+            logf("vk: segment gather: an arena buffer of %llu MB made for a recording (%llu MB of them in all, %lld made)",
+                 (unsigned long long)(bytes >> 20), (unsigned long long)(seg_arena_made.load() >> 20), (long long)g);
+    }
+}
+void seg_gather(VkCommandBuffer cmd, const SpanRef& src, const SegArenaRef& dst, uint64_t at) {
+    uint64_t sum = 0;
+    bool whole = cmd && src && dst && at <= dst.size && src.size <= dst.size - at;
+    for (uint32_t i = 0; whole && i < src.count; i++) whole = src.at(i).buffer && src.at(i).size, sum += src.at(i).size;
+    if (!whole || sum != src.size) return seg_arena_unrecorded("seg_gather", src, at);
+    for (uint32_t i = 0; i < src.count; i++) {
+        const SpanPiece& pc = src.at(i);
+        const VkBufferCopy c{pc.offset, dst.offset + at, pc.size};
+        vkCmdCopyBuffer(cmd, pc.buffer, dst.buffer, 1, &c);
+        at += pc.size;
+    }
+    st_seg_gathers++, st_seg_gather_bytes += (int64_t)src.size;
+}
+void seg_scatter(VkCommandBuffer cmd, const SegArenaRef& src, uint64_t at, const SpanRef& dst) {
+    uint64_t sum = 0;
+    bool whole = cmd && src && dst && at <= src.size && dst.size <= src.size - at;
+    for (uint32_t i = 0; whole && i < dst.count; i++) whole = dst.at(i).buffer && dst.at(i).size, sum += dst.at(i).size;
+    if (!whole || sum != dst.size) return seg_arena_unrecorded("seg_scatter", dst, at);
+    for (uint32_t i = 0; i < dst.count; i++) {
+        const SpanPiece& pc = dst.at(i);
+        const VkBufferCopy c{src.offset + at, pc.offset, pc.size};
+        vkCmdCopyBuffer(cmd, src.buffer, pc.buffer, 1, &c);
+        at += pc.size;
+    }
+    st_seg_scatters++;
+}
+namespace {
 
 VkBuffer zero_buffer = VK_NULL_HANDLE;   // (attributes the program reads that no stream supplies; 64 KB of zeros)
 VmaAllocation zero_alloc = nullptr;
+#if defined(__APPLE__)
+// (longshot, SegBind: reports/2026-11-14-null-descriptors-design.md 3.2, plan O4; MoltenVK 1.4.2 has no nullDescriptor) The storage
+// buffer an unbound storage descriptor, a failed miss log and an unused piece slot of a segmented storage array take, bound with a
+// 1-byte range: OpArrayLength is 0 in every view the shaders measure, so their searches pass it over (exact in a descriptor set;
+// MoltenVK reads every pushed length as 0 anyway: NullRangeProbe). 64 KiB of zeros, STORAGE only, so a direct access before
+// NullShader's guard reads zeros as zero_buffer's did; and never zero_buffer itself, which the vertex streams and uniform buffers read
+VkBuffer null_storage = VK_NULL_HANDLE;
+VmaAllocation null_storage_alloc = nullptr;
+SpanPiece null_storage_piece(uint64_t) {   // (span_unused_piece: offset 0 meets any alignment)
+    return {null_storage, 0, 1, 0, 0};
+}
+void null_storage_make() {
+    void* mapped = nullptr;
+    if (create_buffer(65536, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, null_storage, null_storage_alloc, &mapped) && null_storage &&
+        mapped) {
+        std::memset(mapped, 0, 65536);
+        span_unused_piece = null_storage_piece;
+        return;
+    }
+    logf_at(log_error, "vk: the zero-length storage buffer (null_storage) was not made: unbound storage descriptors bind nothing, and "
+            "segmented storage arrays with an unused piece slot are refused");
+}
+#endif
+/// An unbound storage descriptor's: VK_NULL_HANDLE where the device has nullDescriptor; on Apple (SegBind) null_storage's zero-length
+/// range; elsewhere 16 bytes of zero_buffer, as before
+VkDescriptorBufferInfo storage_absent() {
+    if (dev.null_descriptor) return {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
+#if defined(__APPLE__)
+    return {null_storage, 0, null_storage ? 1u : VK_WHOLE_SIZE};
+#else
+    return {zero_buffer, 0, 16};
+#endif
+}
+/// An unbound or unfilled uniform buffer's: on Apple without nullDescriptor (SegBind, null design 3.4) 64 KiB of zero_buffer, all of
+/// the constant buffer array the shaders declare; elsewhere VK_NULL_HANDLE, as before
+VkDescriptorBufferInfo null_ubo() {
+#if defined(__APPLE__)
+    if (!dev.null_descriptor && zero_buffer) return {zero_buffer, 0, 65536};
+#endif
+    return {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
+}
 
 // ---- NVN state to Vulkan ----
 /// 3-component 8/16-bit vertex formats are not vertex formats everywhere: read 4 (the 4th past the attribute)
@@ -946,9 +1142,162 @@ VkFormat supported_vertex_format(VkFormat f) {
     return out;
 }
 
+// ---- (longshot, SegBind) a segmented variant's piece arrays (vk_shader.h SegSig; reports/2026-11-14-full-range-design.md 4.3) ----
+/// The pieces descriptor d (one of p's stages' storage buffer or texel buffer descriptors, by address) is bound as in p: its SegSig
+/// entry's (a table's: each entry's), 0 when it has none, as in every plain variant
+uint32_t seg_pieces_at(const Program& p, const void* d) {
+    if (!kMacPaths) return 0;   // (mac_paths.h: segmented variants are made only while seg_variants_on, never off Apple)
+    for (const SegSig::Entry& e : p.seg.entries) {
+        if (e.stage >= p.stages.size()) continue;
+        const Shader::Info& info = p.stages[e.stage].info;
+        const void* at = nullptr;
+        switch (e.e.kind) {
+        case Shader::SegEntry::Kind::Storage:
+        case Shader::SegEntry::Kind::Table:
+            if (e.e.desc < info.storage_buffers_descriptors.size()) at = &info.storage_buffers_descriptors[e.e.desc];
+            break;
+        case Shader::SegEntry::Kind::TexBuf:
+            if (e.e.desc < info.texture_buffer_descriptors.size()) at = &info.texture_buffer_descriptors[e.e.desc];
+            break;
+        case Shader::SegEntry::Kind::ImgBuf:
+            if (e.e.desc < info.image_buffer_descriptors.size()) at = &info.image_buffer_descriptors[e.e.desc];
+            break;
+        }
+        if (at == d) return e.e.pieces;
+    }
+    return 0;
+}
+/// The descriptors descriptor d's binding holds in p's layout: its count, or bound as pieces (design 4.3) count * pieces for a table
+/// (entry k's piece j at element k * pieces + j) and pieces for a single storage buffer or a texel buffer
+uint32_t seg_layout_count(const Program& p, const void* d, uint32_t count) {
+    const uint32_t pieces = !kMacPaths || p.seg.entries.empty() ? 0 : seg_pieces_at(p, d);
+    return pieces ? (count > 1 ? count * pieces : pieces) : count;
+}
+
 // ---- pipeline layouts and pipelines ----
 // (+ the guest page table's address, a task draw's first, and the fallback's two buffer addresses)
 constexpr uint32_t kPushSize = Shader::Backend::SPIRV::MESH_FALLBACK_PUSH_END;
+
+/// (longshot) The programs given a set for their storage buffer lengths (set_for_lengths): all of them, and those of them decided
+/// before their code was read; and those given one for their read_write textures, and for a stage's buffers, textures or samplers
+/// past a Metal function's argument tables (set_for_tables). draw_layouts_report logs them at close
+std::atomic<int64_t> st_sets_for_lengths{0}, st_sets_for_lengths_unread{0}, st_sets_for_rw_textures{0}, st_sets_for_buffers{0},
+    st_sets_for_textures{0}, st_sets_for_samplers{0};
+
+/// (longshot) The read_write textures a Metal function takes outside an argument buffer: its compiler refuses a ninth ("number of
+/// textures with read_write access exceeds maximum supported (8)": a GPU check on an M4 Max with MoltenVK 1.4.2, 40 storage images
+/// and 9 storage texel buffers in one compute stage, reports/2026-11-14-texel-desc.md TD5), where maxPerStageDescriptorStorageImages
+/// says 256 (MoltenVK reports its argument buffers' texture count for it: MVKDevice.mm maxPerStageStorageTextureCount)
+constexpr uint64_t kPushReadWriteTextures = 8;
+
+/// (longshot) The textures and samplers a pushed set may give one of MoltenVK's stages. MoltenVK 1.4.2 binds a pushed set's
+/// descriptors into the Metal function's own argument tables (MVKPipeline.mm MVKPipelineLayout::Create and
+/// populateShaderConversionConfig): per MoltenVK stage, which is per Vulkan stage bit, it numbers every binding of the stage in
+/// binding order, used or not, a combined image sampler a texture and a sampler, a texel buffer or a storage image a texture, a
+/// uniform or storage buffer a buffer (by its descriptor count each). The mesh fallback's task and mesh stages, both compute, are
+/// numbered in one sequence, the mesh stage's after the task stage's. Metal's compiler refuses a texture index past 127 and a
+/// sampler index past 15 ("'sampler' attribute parameter is out of bounds: must be between 0 and 15", MoltenVK issue 2094), and
+/// MoltenVK binds nothing past them (boundsCheckBindOp), where its limits say 256 sampled images and 287 push descriptors: its
+/// argument buffers' counts
+constexpr uint64_t kPushTextures = 128, kPushSamplers = 16;
+/// (longshot) The buffers a pushed set may give a MoltenVK stage, the push constants' first (index 0 in every stage:
+/// ensure_layout's range covers them all): Metal's 31 less the indexes MoltenVK gives, from the top down and whether the shader
+/// needs them or not (MVKPipeline.mm:2070-2103, 2523-2529), the stage's implicit buffers and, in a vertex stage, before them its
+/// vertex buffers (one a binding up to the highest, MVKPipeline.mm:2190; pipeline()'s bindings 0 to 15): a compute stage's four
+/// (dynamic offsets, buffer sizes, swizzles, dispatch base), a fragment stage's eight, a vertex stage's sixteen and eight. A
+/// descriptor past them takes the index of an implicit buffer, and the pipeline fails if the shader needs that one ("no free slot
+/// to pass it"), or of a vertex buffer, which MoltenVK does not check at all, or an index past 30, which does not compile
+uint64_t push_buffers(VkShaderStageFlags stage) {
+    return stage == VK_SHADER_STAGE_VERTEX_BIT ? 31 - 16 - 8 : stage == VK_SHADER_STAGE_FRAGMENT_BIT ? 31 - 8 : 31 - 4;
+}
+
+/// Whether a program's set is pushed (VK_KHR_push_descriptor) or allocated from the recording's pool (bind_descriptors): pushed
+/// where the device pushes and the set fits its limit, but not, with dev.policy.set_for_tables (MoltenVK: device_policy.h), a
+/// set whose shape a pushed set cannot take there, where it is bound outside an argument buffer and the pipeline fails:
+///  - a set that has an array of storage buffers. The SPIR-V back end declares each storage buffer array once per typed view at its
+///    one binding (spirv_emit_context.cpp DefineSsbos), the only arrays it aliases: a texture array is one variable at its binding,
+///    and a constant buffer one variable whatever its count;
+///  - a stage with more than kPushReadWriteTextures storage images and storage texel buffers, counted by their descriptors (a
+///    descriptor array or pieces, each). The back end decorates none NonWritable or NonReadable, so SPIRV-Cross declares every one
+///    access::read_write (spirv_msl.cpp image_type_glsl); sampled images and uniform texel buffers are read-only. Per stage: each
+///    is a Metal function of its own (the mesh fallback's task and mesh stages too, both compute);
+///  - a MoltenVK stage with more buffers than push_buffers, more textures than kPushTextures or more samplers than kPushSamplers.
+///    Per Vulkan stage bit: the indexes are numbered by it (the mesh fallback's task and mesh stages together).
+/// Nor, with dev.policy.set_for_lengths (MoltenVK), a program whose SPIR-V reads a storage buffer's length in any stage
+/// (Stage::array_length). A stage whose SPIR-V has not been seen yet, a compute program read from the cache without its code, is
+/// taken to read one where it uses global memory: the back end measures storage buffers only in its global memory search
+/// (spirv_emit_context.cpp DefineGlobalMemoryFunctions) and in segmented variants, which the cache never keeps (vk_progcache.cpp
+/// program_cache_save). p: the program; bindings: its set's, as ensure_layout makes them, stage_first: where each stage's begin;
+/// total: their descriptors
+bool layout_pushes(const Program& p, const std::vector<VkDescriptorSetLayoutBinding>& bindings, const std::vector<size_t>& stage_first,
+                   uint64_t total) {
+    if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR || total > dev.max_push_descriptors) return false;
+    if (dev.policy.set_for_tables) {
+        for (const VkDescriptorSetLayoutBinding& b : bindings)
+            if (b.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && b.descriptorCount > 1) return false;
+        for (size_t s = 0; s < stage_first.size(); s++) {
+            const size_t end = s + 1 < stage_first.size() ? stage_first[s + 1] : bindings.size();
+            uint64_t read_write = 0;
+            for (size_t i = stage_first[s]; i < end && i < bindings.size(); i++)
+                if (bindings[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+                    bindings[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)
+                    read_write += bindings[i].descriptorCount;
+            if (read_write > kPushReadWriteTextures) {
+                st_sets_for_rw_textures++;
+                return false;
+            }
+        }
+        struct ArgTables {   // (a MoltenVK stage's: the push constants' buffer first)
+            VkShaderStageFlags stage;
+            uint64_t buffers, textures, samplers;
+        };
+        std::vector<ArgTables> tables;
+        for (const VkDescriptorSetLayoutBinding& b : bindings) {
+            size_t t = 0;
+            while (t < tables.size() && tables[t].stage != b.stageFlags) t++;
+            if (t == tables.size()) tables.push_back({b.stageFlags, 1, 0, 0});
+            switch (b.descriptorType) {
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: tables[t].buffers += b.descriptorCount; break;
+            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+                tables[t].samplers += b.descriptorCount;
+                tables[t].textures += b.descriptorCount;
+                break;
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: tables[t].textures += b.descriptorCount; break;
+            default: break;
+            }
+        }
+        for (const ArgTables& t : tables) {
+            if (t.buffers > push_buffers(t.stage)) {
+                st_sets_for_buffers++;
+                return false;
+            }
+            if (t.textures > kPushTextures) {
+                st_sets_for_textures++;
+                return false;
+            }
+            if (t.samplers > kPushSamplers) {
+                st_sets_for_samplers++;
+                return false;
+            }
+        }
+    }
+    if (dev.policy.set_for_lengths) {
+        bool seen = false, unread = false;
+        for (const Stage& st : p.stages) {
+            seen |= st.array_length > 0;
+            unread |= st.array_length < 0 && st.info.uses_global_memory;
+        }
+        if (seen || unread) {
+            st_sets_for_lengths++;
+            if (!seen) st_sets_for_lengths_unread++;
+            return false;
+        }
+    }
+    return true;
+}
 
 struct DescTemplate {
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -1030,15 +1379,18 @@ void ensure_layout(Program& p) {
     std::lock_guard layout_lk(layout_mu);
     if (p.layout) return;
     std::vector<VkDescriptorSetLayoutBinding> bindings;
+    std::vector<size_t> stage_first;   // (where each stage's bindings begin: layout_pushes counts by stage)
     uint64_t total = 0;   // (64-bit: a sum of 32-bit counts)
     auto add = [&](VkDescriptorType type, VkShaderStageFlags stage, const auto& descriptors) {
         for (const auto& d : descriptors) {
-            bindings.push_back({(uint32_t)bindings.size(), type, d.count, stage, nullptr});
+            const uint32_t count = seg_layout_count(p, &d, d.count);   // (SegBind: a segmented variant's pieces; else d.count)
+            bindings.push_back({(uint32_t)bindings.size(), type, count, stage, nullptr});
             p.binding_types.push_back(type);
-            total += d.count;
+            total += count;
         }
     };
     for (const Stage& st : p.stages) {   // (Eden's order, as the SPIR-V back end numbered them)
+        stage_first.push_back(bindings.size());
         add(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, st.vk_stage, st.info.constant_buffer_descriptors);
         add(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, st.vk_stage, st.info.storage_buffers_descriptors);
         add(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, st.vk_stage, st.info.texture_buffer_descriptors);
@@ -1046,15 +1398,24 @@ void ensure_layout(Program& p) {
         add(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, st.vk_stage, st.info.texture_descriptors);
         add(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, st.vk_stage, st.info.image_descriptors);
     }
-    p.push = dev.push_descriptor && vkCmdPushDescriptorSetKHR && total <= dev.max_push_descriptors;
+    p.push = layout_pushes(p, bindings, stage_first, total);
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    // (longshot) With dev.policy.set_for_tables (MoltenVK), a set is an update-after-bind layout, so that Vulkan's per-stage
+    // limits for it are the update-after-bind ones (VUID-VkPipelineLayoutCreateInfo-descriptorType-03016 and the like count only
+    // the others), which MoltenVK sets to what its argument buffers hold (MVKDevice.mm:860-873: 500000 samplers a stage on an M4
+    // Max, 1e6 of the rest, with Tier 2), where the others are a Metal function's (16 samplers, 31 buffers). A stage given a set
+    // for more samplers than 16 (layout_pushes), or one with more storage buffers than 31, keeps within them. MoltenVK 1.4.2
+    // reads neither this flag nor the pool's (MVKDescriptorSet.mm: only push, host-only and free-descriptor-set): what is bound
+    // is the same
     if (p.push) li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    else if (dev.policy.set_for_tables) li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
     li.bindingCount = (uint32_t)bindings.size();
     li.pBindings = bindings.data();
     vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &p.set_layout);
     VkShaderStageFlags stages = 0;
     for (const Stage& st : p.stages) stages |= st.vk_stage;
-    const VkPushConstantRange range{stages, 0, kPushSize};
+    // (SegBind: and the presence words NullShader's stages read, at PRESENCE_PUSH_OFFSET = kPushSize; 0 off Apple: as before)
+    const VkPushConstantRange range{stages, 0, kPushSize + 4u * p.presence_words};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount = 1;
     pi.pSetLayouts = &p.set_layout;
@@ -1113,6 +1474,15 @@ void ensure_layout(Program& p) {
     for (const Stage& st : p.stages) p.uses_push |= st.info.uses_global_memory;
     for (const Stage& st : p.stages) p.uses_push |= (st.vk_stage & VK_SHADER_STAGE_TASK_BIT_EXT) != 0;   // (its first workgroup)
     if (p.fallback) p.uses_push = true;   // (its records' and payloads' addresses)
+    if (p.presence_words) p.uses_push = true;   // (SegBind: TexelDesc's push_constants writes them each draw)
+    // (DrawBase: a stage that reads the draw index reads its base, spirv_emit_context.cpp wants_draw_base; not a fallback's
+    // generated vertex stage, and task and mesh stages read none)
+    p.draw_base = false;
+    for (const Stage& st : p.stages)
+        p.draw_base |= st.info.loads[Shader::IR::Attribute::DrawID] &&
+                       (st.vk_stage & (VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT)) == 0;
+    if (p.fallback) p.draw_base = false;
+    if (p.draw_base) p.uses_push = true;
     std::atomic_thread_fence(std::memory_order_release);   // (the layout last: a thread that sees it sees the rest)
     p.layout = layout;
 }
@@ -1133,6 +1503,50 @@ std::atomic<int64_t> pcache_built_since_save{0};
 std::atomic<size_t> pcache_saved_size{0};
 bool pcache_no_save = false;   // (RX_VK_PCACHE_LOAD=0: pcache_init)
 bool pcache_file_rejected = false;   // (pcache_init: the cache's file was there but not for this device and driver)
+// (longshot) Held alone by a merge into pcache (a preparation phase's worker caches, worker_caches.h: vkMergePipelineCaches needs
+// its destination to itself, vk.xml: dstCache externsync), and shared by what uses pcache once other threads may (create_cached;
+// a fetch of its data): the asks of pcache by a phase's stragglers go on beside the merge of a phase left running. Only where the
+// worker caches are on (pcache_use_held): elsewhere no merge into pcache runs beside its users, and nothing is taken
+std::shared_mutex pcache_mu;
+bool pcache_fetch_lock_on();   // (below: #190's fetch lock, PcacheFetch)
+/// (longshot) The preparation's workers compile with pipeline caches of their own, merged into pcache after the join, and play's
+/// compiles with caches of their own merged into the generation's at once (worker_caches.h): dev.policy.worker_caches (MoltenVK,
+/// RX_VK_WORKER_CACHES), with pipelineCreationCacheControl, which lets pcache be asked first without compiling. Never with the
+/// fetch lock (pcache_fetch_lock_on: Intel's Windows driver, RX_VK_PCACHE_FETCH_LOCK=1): a merge reads its caches' data as a
+/// fetch does, which that lock keeps apart from the builds there, and Intel's compiler is entered by one thread at a time there
+/// anyway (IntelDriverGate), which is what a cache per worker would undo
+bool worker_caches_on() { return dev.policy.worker_caches && dev.vk13.pipelineCreationCacheControl && !pcache_fetch_lock_on(); }
+/// (longshot) pcache_mu, held shared for one use of pcache, where the worker caches are on; an empty lock elsewhere. The order
+/// of the locks: Intel's gate (IntelDriverGate), then this, then the fetch lock (PcacheFetch, PcacheUse); a merge takes this
+/// alone and no other
+std::shared_lock<std::shared_mutex> pcache_use_held() {
+    return worker_caches_on() ? std::shared_lock<std::shared_mutex>(pcache_mu) : std::shared_lock<std::shared_mutex>();
+}
+/// (longshot) The Vulkan calls of worker_caches.h's sets, made here, after vk_work.h: a cache's destruction is a recorder boundary
+const worker_caches::Calls worker_cache_calls{
+    [](VkPipelineCache* out) {
+        const VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        return vkCreatePipelineCache(dev.device, &ci, nullptr, out);
+    },
+    [](VkPipelineCache cache) { vkDestroyPipelineCache(dev.device, cache, nullptr); },
+    [](VkPipelineCache dst, uint32_t count, const VkPipelineCache* src) { return vkMergePipelineCaches(dev.device, dst, count, src); },
+};
+/// (longshot) A phase's worker caches merged into pcache in their slot order, alone with it; what: the phase, for the log. Only
+/// where the worker caches are on, so no fetch lock is ever held with it (worker_caches_on)
+void worker_caches_merge(const worker_caches::Set& set, const char* what) {
+    const auto t0 = std::chrono::steady_clock::now();
+    VkResult r;
+    {
+        std::unique_lock lk(pcache_mu);
+        r = set.merge_into(pcache);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (r == VK_SUCCESS)
+        logf("vk: pipeline cache: %s: the caches of its %zu workers merged into it in %.1f ms", what, set.claimed(), ms);
+    else
+        logf("vk: pipeline cache: %s: the caches of its %zu workers could not be merged into it (%d): what they built is not "
+             "saved, and is compiled again at the next start", what, set.claimed(), (int)r);
+}
 /// A pipeline cache file's data, or nothing when it cannot be read or was made by another device or driver
 PipelineCacheFile pcache_file_read(const std::string& path) {
     return PipelineCacheFile::read(path, [](const uint8_t* head, uint64_t size) {
@@ -1226,6 +1640,11 @@ struct PlayCache {
     std::atomic<int64_t> built{0};   // (pipelines put into it)
     // (of play's pipelines while it was the generation: from the driver's own cache, compiled, from pcache)
     std::atomic<int64_t> from_driver{0}, compiled{0}, from_start{0};
+    // (longshot, worker_caches_on) each compile into a cache of its own, merged into this one at once under mu, which the asks of
+    // this one hold shared (worker_caches.h made_alone): with one cache for every play thread, MoltenVK held its lock across each
+    // thread's compile, and the asks waited behind it too
+    bool alone = false;
+    std::shared_mutex mu;
 };
 std::atomic<PlayCache*> play_cache{nullptr};   // (null before play, and without pipelineCreationCacheControl)
 uint32_t play_seq = 0;                         // (the highest play file number read or written)
@@ -1310,8 +1729,10 @@ PlayCache* play_cache_make() {
         delete g;   // (never published)
         return nullptr;
     }
+    g->alone = worker_caches_on();
     return g;
 }
+bool pcache_files_unused();  // (below, with pcache_load_off)
 /// (the start-up done, vk_main's start) play begins: what is made from now on goes into the play generations
 void play_cache_begin() {
     static const bool off = getenv("RX_VK_PLAY_CACHE") && atoi(getenv("RX_VK_PLAY_CACHE")) == 0;
@@ -1319,7 +1740,11 @@ void play_cache_begin() {
     // left unread by the automatic rule (pcache_load.h) keeps them: what play makes goes into them and play_cache_save lets
     // each go at a save, not written
     static const bool switched_off = [] { const char* e = getenv("RX_VK_PCACHE_LOAD"); return e && *e && env_value_off(e); }();
-    if ((pcache_no_save && switched_off) || off || !pcache || !dev.vk13.pipelineCreationCacheControl || play_cache.load()) return;
+    // (but where the files are not used at all, MoltenVK's pcache_files_unused, play still makes its pipelines into a generation,
+    // in memory, for its compiles in caches of their own (alone), and play_cache_save writes none of it)
+    if ((pcache_no_save && switched_off && !pcache_files_unused()) || off || !pcache || !dev.vk13.pipelineCreationCacheControl ||
+        play_cache.load())
+        return;
     if (PlayCache* g = play_cache_make()) {
         play_cache.store(g);
         logf("vk: pipeline cache: what play makes goes into play files (RX_VK_PLAY_CACHE=0: into the one cache)");
@@ -1331,8 +1756,12 @@ void predicted_use_log();   // (below, with the predicted pipelines)
 /// (PcacheFetch), which is never held across the wait for a generation's users. With the fetch lock on, a bounded save (the
 /// window's close, the background save's poll) waits for the users that long too: a build stuck in the driver leaves its
 /// generation for a next save, and neither the save nor a close behind it (mu) hangs. With the lock off the users are waited
-/// for as before. The close's worst case: wait_ms for the users, then wait_ms for each of play_file_write's two fetches
+/// for as before. The close's worst case: wait_ms for the users, then wait_ms for each of play_file_write's two fetches.
+/// Where the cache's files are not used (pcache_files_unused: MoltenVK), nothing: the generation stays as it is, in memory, and
+/// no play file is written, as no start reads one (written, they would pile up: they are taken into the main file only where
+/// they are read, play_files_merge)
 void play_cache_save(int wait_ms = -1, bool queue = true) {
+    if (pcache_files_unused()) return;
     static std::mutex mu;   // (a save's thread and the window's close, pipeline_cache_close)
     std::lock_guard lk(mu);
     static std::vector<PlayCache*> unsaved;
@@ -1401,8 +1830,21 @@ void play_cache_save(int wait_ms = -1, bool queue = true) {
 thread_local bool ask_start_first = false;
 template <class CI>
 VkResult create_cached(VkResult (*create)(VkPipelineCache, const CI*, VkPipeline*), const CI* ci, VkPipeline* pl) {
+    // (pcache under pcache_mu, held shared where the worker caches are on: a merge into it waits for the pipeline,
+    // worker_caches_merge; pcache_use_held, taken before create's fetch lock, PcacheUse)
+    const auto start = [&](const CI* c) {
+        const auto merges = pcache_use_held();
+        return create(pcache, c, pl);
+    };
     PlayCache* g = play_cache.load();
-    if (!g) return create(pcache, ci, pl);
+    if (!g) {
+        // (longshot) a preparation worker with a cache of its own (worker_caches.h): pcache asked first, without compiling, so
+        // that what it holds is found there; one it lacks made with the worker's own, merged into pcache after the workers join
+        if (worker_caches::Set* w = worker_caches::current())
+            if (const VkPipelineCache own = w->mine())
+                return worker_caches::create(ci, pl, start, [&](const CI* c) { return create(own, c, pl); });
+        return start(ci);
+    }
     const bool ask_only = (ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
     // (counted in before it is used: a save takes the generation away only once its count is back to 0)
     for (;;) {
@@ -1411,33 +1853,50 @@ VkResult create_cached(VkResult (*create)(VkPipelineCache, const CI*, VkPipeline
         if (play_cache.load() == g) break;
         g->users.fetch_sub(1);
     }
+    // (the generation's cache under its lock, held shared where a compile goes into a cache of its own and is merged into it at
+    // once, alone; elsewhere nothing is merged into it while it is in use, and no lock is taken)
+    const auto generation = [&](const CI* c) {
+        std::shared_lock lk(g->mu, std::defer_lock);
+        if (g->alone) lk.lock();
+        return create(g->cache, c, pl);
+    };
+    const auto compile = [&](const CI* c) -> VkResult {
+        if (!g->alone) return generation(c);
+        return worker_caches::made_alone(
+            worker_cache_calls, [&](VkPipelineCache own) { return create(own, c, pl); },
+            [&](VkPipelineCache own) {
+                std::unique_lock lk(g->mu);
+                vkMergePipelineCaches(dev.device, g->cache, 1, &own);
+            },
+            [&] { return generation(c); });
+    };
     CI ask = *ci;
     ask.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-    if (ask_only && ((ci->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) || ask_start_first)) {
-        VkResult r = create(pcache, &ask, pl);
+    if (ask_only && (((ci->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)) || ask_start_first)) {
+        VkResult r = start(&ask);
         // (the census counts what a draw or dispatch asked for; what the load at create asks for is counted there)
         if (r == VK_SUCCESS) {
             g->from_start.fetch_add(1), census.play_from_start += !ask_start_first, use_counters.made_how = 2;
         } else if (r == VK_PIPELINE_COMPILE_REQUIRED) {
             *pl = VK_NULL_HANDLE;
-            r = create(g->cache, &ask, pl);   // (one play compiled into this generation)
+            r = generation(&ask);   // (one play compiled into this generation)
             if (r == VK_SUCCESS)
                 g->built.fetch_add(1), g->from_driver.fetch_add(1), census.play_from_driver += !ask_start_first, use_counters.made_how = 1;
         }
         g->users.fetch_sub(1);
         return r;
     }
-    VkResult r = create(g->cache, &ask, pl);
+    VkResult r = generation(&ask);
     if (r == VK_SUCCESS) {
         g->built.fetch_add(1), g->from_driver.fetch_add(1), census.play_from_driver++, use_counters.made_how = 1;
     } else if (r == VK_PIPELINE_COMPILE_REQUIRED) {
         *pl = VK_NULL_HANDLE;
-        r = create(pcache, &ask, pl);
+        r = start(&ask);
         if (r == VK_SUCCESS) {
             g->from_start.fetch_add(1), census.play_from_start++, use_counters.made_how = 2;
         } else if (r == VK_PIPELINE_COMPILE_REQUIRED && !ask_only) {
             *pl = VK_NULL_HANDLE;
-            r = create(g->cache, ci, pl);
+            r = compile(ci);
             if (r == VK_SUCCESS) g->built.fetch_add(1), g->compiled.fetch_add(1), census.play_compiled++, use_counters.made_how = 3;
         }
     }
@@ -1466,7 +1925,10 @@ static nvidia_cache_limit::Limit nvidia_limit() {
 // not read either on a Linux PC with NVIDIA's own driver, RAM with no room for it (ram_budget.h) and programs loaded at
 // their create calls,
 // where NVIDIA's own shader cache is on and not nearly empty: the driver's copy of the file is most of a gigabyte of a 16 GB
-// PC's swap (pcache_load.h). RX_VK_PCACHE_LOAD=1 reads it there too. One log line gives the answer and why, on every PC
+// PC's swap (pcache_load.h). RX_VK_PCACHE_LOAD=1 reads it there too. One log line gives the answer and why, on every PC.
+// (longshot) On MoltenVK the device's default is not to read it at all (device_policy.h pcache_no_load): its own cache keeps
+// MSL, not GPU code, and reading a file compiles every stored library one after another. RX_VK_PCACHE_LOAD=1 there reads it
+// too. Read once, after the device is made (pcache_drop_stale and pcache_init ask)
 /// The pipeline cache file's size for the RAM rule, in MB rounded up (0: no file there to measure)
 static uint32_t pcache_file_mb() {
     const uint64_t bytes = PipelineCacheFile::size_of(cache_path("longshot_vk_pipelines.bin"));
@@ -1477,6 +1939,7 @@ bool pcache_load_off() {
     static const bool off = [] {
         const char* e = getenv("RX_VK_PCACHE_LOAD");
         const int sw = e && *e ? (env_value_off(e) ? 0 : 1) : -1;   // (longshot_env.h: 0/off/false/no)
+        if (sw < 0 && dev.policy.pcache_no_load) return true;   // (device_policy.h: MoltenVK's default, the files not used)
         const bool preparing = env_on("LONGSHOT_PREPARE_ONLY"), at_create = programs_load_at_create();
 #ifdef _WIN32
         const bool linux_nvidia = false;
@@ -1524,6 +1987,16 @@ bool pcache_load_off() {
     }();
     return off;
 }
+/// (longshot) The files not read, on a driver whose own cache carries nothing across runs that a cache-only ask finds (MoltenVK,
+/// device_policy.h pcache_no_load): then nothing at all goes from one start to the next through the pipeline cache. Neither the main
+/// file nor the play files are read, neither is written (pcache_no_save; play_cache_save), the stamp is left alone
+/// (pcache_drop_stale), and RX_VK_LOAD=create's marker that the notes are in the cache does not hold at a later start
+/// (precompile_run). Saving was kept nowhere it is still read: the prepare's record (prepared_for, its own file and stamp),
+/// --prepare-shaders (whose saved cache only a play start that reads it would use) and the warm pass's libraries
+/// (pcache_saved_now, graphics pipeline libraries, which MoltenVK does not have) read nothing of it; a start with
+/// RX_VK_PCACHE_LOAD=1 makes and saves its own, and its stamp, as on every other driver. Elsewhere RX_VK_PCACHE_LOAD=0 keeps its
+/// meaning: the driver's own cache answers there, nothing is read or saved and play makes no generation (play_cache_begin)
+bool pcache_files_unused() { return pcache_load_off() && dev.policy.pcache_no_load; }
 /// (longshot) The pipeline cache's files judged against this translator (pcache_stamp.h check, program_cache_stamp): kept when
 /// they were made for it (or for it under an earlier program cache format, pipelines_stamp_ok, as their stamp file says, so a
 /// build of that format keeps them too); another translator's carried within their bound, as most of their pipelines are this
@@ -1749,6 +2222,9 @@ void pcache_init() {
     }
     logf("vk: pipeline cache %s (%zu KB)", pcache_path.c_str(), data.size() >> 10);
     data = {};
+    if (pcache_files_unused())
+        logf("vk: pipeline cache: its files are neither read nor written on MoltenVK, play files neither: a cache read in is compiled "
+             "again one library after another, slower than its pipelines compiled anew (RX_VK_PCACHE_LOAD=1: read and written)");
     if (pcache && !off) play_files_merge();
     // (what it holds as read, the play files too: a save of data that size has nothing to add to the files)
     size_t held = 0;
@@ -1809,6 +2285,7 @@ struct PipeEntry {
     std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};   // (a fast-linked one first, the worker's full build over it)
     std::atomic<uint8_t> how{0};   // (the census: how play made it, UseCounters::made_how; 0: before play, or not made)
     std::atomic<uint8_t> quick{0};   // (longshot: quick_pipeline's, before the full build: quick_pipe.h's kNone, kMaking, kTried)
+    std::atomic<uint8_t> fan_drawn{0};   // (longshot, FanKey's census on MoltenVK: drawn by a fan 1, by another triangle draw 2)
 };
 std::unordered_map<uint64_t, std::unique_ptr<PipeEntry>> pipelines;   // (the replay thread's)
 // (longshot) Pipelines made ahead of their first draw by the load at a program's create call (vk_programs.cpp), by their keys.
@@ -2007,6 +2484,13 @@ VkResult guarded_compute(VkPipelineCache cache, const VkComputePipelineCreateInf
 #endif
 VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part = -1,
                           bool* cold = nullptr);
+void census_fan_made(VkPipeline pl, VkPrimitiveTopology topo);   // (FanKey's census: a whole graphics pipeline built, below)
+/// (longshot) What this thread's last build_graphics came to: the driver's VkResult, VK_ERROR_UNKNOWN for a build refused before
+/// the driver (targets out of range, the program faulted on), VK_ERROR_OUT_OF_HOST_MEMORY for one whose modules were let go for
+/// memory. The preparation's warm reads it to tell a passing failure from a permanent one (warm_bounded.h failure_passes)
+thread_local VkResult build_graphics_result = VK_SUCCESS;
+static_assert(warm_bounded::kOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY && warm_bounded::kOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              warm_bounded::kDeviceLost == VK_ERROR_DEVICE_LOST && warm_bounded::kCompileRequired == VK_PIPELINE_COMPILE_REQUIRED);
 bool gpl_libs_cached() {
     static const bool on = !env_on("RX_VK_GPL_NO_CACHE");
     return on;
@@ -2169,6 +2653,17 @@ uint64_t journal_program(const VkGraphicsPipelineCreateInfo* ci) {
     return 0;
 }
 uint64_t journal_program(const VkComputePipelineCreateInfo* ci) { return journal_wanted() ? journal_module_of(ci->stage.module) : 0; }
+/// (--prepare-skip) How many programs this preparation left out that play still hands to the driver: those the supervisor
+/// gave up waiting for (left out "for this preparation only", supervisor.rs), and a crash's that longshot_driver_faults.txt
+/// could not take. A crash's that it took is kept out of the driver in play too (fault_quarantine). Their notes were walked
+/// by the warm, not built (warm_bounded.h leaves_marker)
+size_t journal_left_out_for_now() {
+    if (!journal_wanted()) return 0;
+    size_t n = 0;
+    for (const uint64_t k : journal().asked.skip)
+        if (!driver_faults_on() || !fault_quarantine().contains(k)) n++;
+    return n;
+}
 /// One driver call of the preparation, from before it to after it. skip: the supervisor named its program (--prepare-skip):
 /// the caller answers kPrepareSkip without entering the driver
 struct JournalEntry {
@@ -2366,7 +2861,7 @@ void compute_compiled_log(const ComputeCompiling& c, int64_t ms) {
          : u.shared_memory ? "held to 32 lanes, for its shared memory in one warp" : "held to 32 lanes",
          c.of.workgroup[0], c.of.workgroup[1], c.of.workgroup[2], u.shared_memory);
     if (asked_ms >= 0) {   // (diagnosis: when it ended, by the boot clock /proc/uptime reads, to match memory samples to it)
-#ifndef _WIN32
+#if defined(__linux__)
         timespec ts{};
         clock_gettime(CLOCK_BOOTTIME, &ts);
         logf("vk: compute pipeline of %016llx: ended at %.2f after %.2f s", (unsigned long long)c.of.key, ts.tv_sec + ts.tv_nsec / 1e9,
@@ -2600,11 +3095,27 @@ std::string pipe_notes_path() { return cache_path("longshot_pipelines.bin"); }
 /// (its stamp, note count and compute coverage). RX_VK_LOAD=create loads pipelines from the caches alone, and only once this says they are there.
 /// What adds notes without building them (state_list_prepare) removes it; a note play adds was built by play, into its cache
 std::string precompile_built_path() { return pipe_notes_path() + ".built"; }
-void precompile_built_write(size_t notes, uint64_t compute_coverage) {
-    // (not by a --prepare-shaders run: on NVIDIA the pipeline cache that process writes does not answer the play process
-    // ("kept 0 of 32"), so the first play after a preparation found none of the noted pipelines in a cache and compiled them
-    // in play with draws left out. Left unwritten, the first play start builds them itself, and its cache does answer)
-    if (env_on("LONGSHOT_PREPARE_ONLY")) return;
+/// prepared: the preparation's own warm, which got to its end and saved the cache (precompile_warm, warm_bounded.h
+/// leaves_marker). No other writer leaves it in a --prepare-shaders run: not the warm that gave up after two starts that
+/// crashed in it (a record that says only "don't build these again"), nor RX_VK_LOAD=start's precompile. Its record is the
+/// whole one, kBuiltWhole and warm_bounded::kByPreparation with it, put in place at once: a record cut short is never taken
+/// for a play process's
+void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepared = false) {
+    if (env_on("LONGSHOT_PREPARE_ONLY") && !prepared) return;
+    if (prepared) {
+        const std::string path = precompile_built_path(), part = path + ".part";
+        const uint64_t rec[warm_bounded::kPreparedWords] = {program_cache_stamp(), (uint64_t)notes, compute_coverage,
+                                                            pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};
+        bool ok = false;
+        if (FILE* f = fopen(part.c_str(), "wb")) {
+            ok = fwrite(rec, sizeof rec, 1, f) == 1;
+            ok = fclose(f) == 0 && ok;
+        }
+        std::error_code ec;
+        if (ok) std::filesystem::rename(part, path, ec);
+        if (!ok || ec) remove(part.c_str()), remove(path.c_str());
+        return;
+    }
     if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) {
         const uint64_t rec[] = {program_cache_stamp(), (uint64_t)notes, compute_coverage};
         fwrite(rec, sizeof rec, 1, f);
@@ -2612,7 +3123,8 @@ void precompile_built_write(size_t notes, uint64_t compute_coverage) {
     }
 }
 /// The record just written also says the cache's file holds what it counts (pcache_stamp::kBuiltWhole), so that its size can be the
-/// carry's base. Not said by a start that gave up on building them, nor before the file was written
+/// carry's base. Not said by a start that gave up on building them, nor before the file was written. (A preparation's record
+/// has it already: precompile_built_write)
 void precompile_built_whole() {
     if (env_on("LONGSHOT_PREPARE_ONLY")) return;
     const std::string path = precompile_built_path();
@@ -2623,6 +3135,16 @@ void precompile_built_whole() {
         fwrite(&whole, sizeof whole, 1, f);
         fclose(f);
     }
+}
+/// Whether the marker there is a preparation's record (warm_bounded::by_preparation): made in another process, which may have
+/// had other driver cache folders or keys than this one (notes_lost_by_driver)
+bool precompile_marker_by_preparation() {
+    uint64_t rec[warm_bounded::kPreparedWords + 1]{};   // (one more: a longer record is no preparation's)
+    FILE* f = fopen(precompile_built_path().c_str(), "rb");
+    if (!f) return false;
+    const size_t n = fread(rec, sizeof *rec, warm_bounded::kPreparedWords + 1, f);
+    fclose(f);
+    return warm_bounded::by_preparation(rec, n, pcache_stamp::kBuiltWhole);
 }
 /// The notes of this build (longshot_pipelines.bin), each pipeline once
 /// (longshot) Targets a pipeline can be made with: at most 8 colour targets, a sample count Vulkan has, a topology it has.
@@ -2859,6 +3381,9 @@ bool pipeline_note(uint64_t key, const Program& p, const NvnState& s, const Targ
                    const uint8_t* color_types = nullptr) {
     static const bool off = env_on("RX_VK_NO_PROGRAM_CACHE");
     if (off) return false;
+    // (SegBind) a segmented variant (program_segmented's: descriptors bound as pieces) is never kept: not in the notes, not in the
+    // pipeline state list. Its draws are never predicted (graphics_pipeline: fresh only feeds predicted)
+    if (p.seg.hash != 0) return false;
     if (color_types) state_record(p, s, at, topo, color_types);
     auto rec = std::make_unique<PipeNote>();
     rec->key = key, rec->prog = p.key, rec->variant = p.variant, rec->topo = (uint32_t)topo, rec->n = (uint32_t)at.n;
@@ -3434,9 +3959,9 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
             report_done();
         }
     };
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     for (unsigned i = 0; i < std::clamp(half_cpus(), 1u, 32u); i++) threads.emplace_back(worker);
-    for (std::thread& t : threads) t.join();
+    for (thread_stack::thread& t : threads) t.join();
     // then each pipeline, noted as a draw would note it
     std::unordered_set<uint64_t> keys;
     for (const Want& w : want)
@@ -3493,7 +4018,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
     };
     threads.clear();
     for (unsigned i = 0; i < std::clamp(half_cpus(), 1u, 32u); i++) threads.emplace_back(variant_worker);
-    for (std::thread& t : threads) t.join();
+    for (thread_stack::thread& t : threads) t.join();
     std::unordered_map<uint64_t, const Program*> plain_of;   // (by program key: the variant nothing bound makes)
     for (size_t i = 0; i < variant_of.size(); i++)
         if (made_plain[i]) plain_of.emplace(want[rec_program[variant_of[i]]].key, made_plain[i]);
@@ -3620,7 +4145,7 @@ VkPipeline gpl_link(const Program& p, const NvnState& s, const Targets& at, VkPr
 #endif
     if (at.n < 0 || at.n > 8) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
     const uint64_t program = mix(p.key, p.variant);
-    uint64_t input = (uint64_t)topology_class(topo) + 1;
+    uint64_t input = (uint64_t)pipeline_class(topo) + 1;   // (FanKey: its input assembly's topology is the library's)
     if (!p.mesh && !p.fallback) {
         const Shader::Info& vs = p.stages[0].info;
         for (int i = 0; i < 16; i++)
@@ -3647,6 +4172,7 @@ VkPipeline gpl_link(const Program& p, const NvnState& s, const Targets& at, VkPr
     VkPipeline pl = VK_NULL_HANDLE;
     IntelDriverGate gate;
     if (guarded_graphics(VK_NULL_HANDLE, &ci, &pl) != VK_SUCCESS) return VK_NULL_HANDLE;
+    census_fan_made(pl, topo);   // (FanKey: its vertex input library's topology)
     return pl;
 }
 
@@ -3776,7 +4302,7 @@ const Shader::Info* vertex_info(const Program& p) {
 KeyInputs key_inputs(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {
     KeyInputs k;
     k.prog = p.key, k.variant = p.variant;
-    k.topo_class = (uint64_t)topology_class(topo), k.samples = (uint64_t)at.samples;
+    k.topo_class = (uint64_t)pipeline_class(topo), k.samples = (uint64_t)at.samples;   // (FanKey: fans apart on MoltenVK)
     k.vertex_input = !p.mesh && !p.fallback;
     if (k.vertex_input) {
         const Shader::Info& vs = *vertex_info(p);
@@ -3805,6 +4331,69 @@ uint64_t pipeline_key(const Program& p, const NvnState& s, const Targets& at, Vk
     return pipeline_key(key_inputs(p, s, at, topo));
 }
 
+// ---- (longshot, ModeCensus) polygon modes and restart-off strip draws, counted for the Apple drivers' gaps (mode_census.h). Log-only:
+// what is built and drawn is not changed. Reported with the frame statistics and at close (draw_mode_census_report) ----
+static_assert(mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_LINE_STRIP) && mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP) &&
+              mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) &&
+              mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY) &&
+              mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY) &&
+              !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_POINT_LIST) && !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_LINE_LIST) &&
+              !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) &&
+              !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY) &&
+              !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY) &&
+              !mode_census::strip_or_fan(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST));
+mode_census::Census mode_tally;
+thread_local mode_census::DrawCounts* mode_mine = nullptr;   // (this thread's, joined at its first draw)
+mode_census::DrawCounts& mode_counts() {
+    return mode_mine ? *mode_mine : *(mode_mine = mode_tally.join());
+}
+/// A whole graphics pipeline built (where st_pipelines counts it), by NVN's mode; the first LINE and POINT ones by key
+void census_pipeline(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {
+    if (!mode_census::kOn) return;
+    mode_tally.pipeline(mode_census::mode_of(s.poly.mode), p.key, (int)topo, [&] { return pipeline_key(p, s, at, topo); });
+}
+/// A draw recorded (where st_draws counts it), by NVN's mode (RX_VK_FOOTPRINT_LINES's diagnostic wireframes are counted as asked)
+void census_draw(const NvnState& s, uint64_t prog) {
+    if (!mode_census::kOn) return;
+    mode_tally.draw(mode_counts(), mode_census::mode_of(s.poly.mode), prog);
+}
+/// An indexed draw about to be recorded: a strip or fan with restart off has its indices read on the CPU for the all-ones index
+/// (indirect: counted as not scanned). Any other draw: restart_off_strip's compares, nothing read
+void census_restart(const NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo, uint64_t prog) {
+    if (!mode_census::kOn || !mode_census::restart_off_strip(d.indexed, d.mesh, (int)topo, s.restart)) return;
+    mode_tally.restart(mode_counts(), {d.indexed, d.mesh, s.restart, d.indirect != 0, (int)topo, d.itype, d.ibuf, (uint32_t)d.count, prog},
+                       memory_read_as_submitted);
+}
+
+// ---- (longshot, FanKey: fan_key.h, reports/2026-11-14-fan-key.md) On MoltenVK, the draws in the triangle class against the static
+// topology of the pipeline each binds: MoltenVK 1.4.2 converts a fan by that, not by the topology set per draw. Log-only: what is
+// built and drawn is not changed. Reported with the frame statistics and at close (draw_fan_census_report). Every other driver
+// counts nothing and prints nothing ----
+fan_key::Census fan_tally;
+/// A whole graphics pipeline built (build_graphics, gpl_link), by its handle and static topology
+void census_fan_made(VkPipeline pl, VkPrimitiveTopology topo) {
+    if (!kMacPaths || !dev.policy.driver_census) return;   // (mac_paths.h: MoltenVK's census)
+    fan_tally.made((uint64_t)pl, (int)topo);
+}
+/// A draw recorded (where st_draws counts it) with pl, the pipeline of entry e, in topology topo; prim: NVN's
+void census_fan_draw(PipeEntry& e, VkPipeline pl, VkPrimitiveTopology topo, int prim) {
+    if (!kMacPaths || !dev.policy.driver_census) return;   // (mac_paths.h: MoltenVK's census)
+    fan_tally.draw((uint64_t)pl, e.fan_drawn, (int)topo, prim == NVN_DRAW_PRIMITIVE_POLYGON);
+}
+static_assert(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN == fan_key::kTriangleFan && fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) &&
+                  fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP) &&
+                  fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) &&
+                  fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY) &&
+                  fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY) &&
+                  !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_POINT_LIST) && !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_LINE_LIST) &&
+                  !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_LINE_STRIP) &&
+                  !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY) &&
+                  !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY) &&
+                  !fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST),
+              "fan_key.h's topologies are VkPrimitiveTopology's");
+static_assert(kFanKeyClass == fan_key::kFanClass, "draw_key.h's fan class is fan_key.h's");
+
+
 bool predicted_key(uint64_t key);   // (the predicted pipelines' keys, below)
 void predicted_use(int how);
 PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, const uint8_t color_types[8]) {
@@ -3812,7 +4401,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     // (longshot: and which variant: p.key is the same for all the variants of a program by its textures' types, and a draw of
     // one ran another's shaders under its own descriptors)
     const int mode = pipe_fast_mode;
-    const int topo_c = topology_class(topo);
+    const int topo_c = pipeline_class(topo);   // (FanKey: as pipeline_key)
     uint8_t eds_mask = 0;
     uint16_t vloads_mask = 0;
     uint32_t fs_write_mask = 0;
@@ -4072,7 +4661,9 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
 #ifdef TRACY_ENABLE
     HT_SCOPE("build_graphics (pipeline)");
 #endif
-    if (at.n < 0 || at.n > 8 || program_modules_dropped(p)) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    build_graphics_result = VK_ERROR_UNKNOWN;   // (a return before the driver's answer: refused here)
+    if (at.n < 0 || at.n > 8) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    if (program_modules_dropped(p)) return build_graphics_result = VK_ERROR_OUT_OF_HOST_MEMORY, VK_NULL_HANDLE;
     const Shader::Info& vs = *vertex_info(p);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<VkPipelineShaderStageCreateInfo> stages;
@@ -4105,7 +4696,7 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
                 zero_used = true;
                 continue;
             }
-            va.push_back({i, a.stream, supported_vertex_format(f), a.offset & 0x3FFF});
+            va.push_back({i, a.stream, supported_vertex_format(f), static_cast<uint32_t>(a.offset & 0x3FFF)});
             stream_used[a.stream] = true;
         }
     for (uint32_t b = 0; b < 15; b++)
@@ -4319,6 +4910,7 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         if (r == VK_SUCCESS)
             logf("vk: graphics pipeline for %016llx recovered with optimization disabled", (unsigned long long)p.key);
     }
+    build_graphics_result = r;
     if (gated && fault_quarantine().end(p.key, r == kDriverFault)) {
         logf("vk: the driver faulted building a pipeline of %016llx: that program is not asked of it again (%s)",
              (unsigned long long)p.key, driver_faults_path().c_str());
@@ -4342,8 +4934,10 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
     pcache_built_since_save += !driver_cache_only && !quick_build;
     if (!quick_build) {   // (longshot: quick builds are counted apart, in quick_pipeline's log line)
         st_pipelines++;
+        census_pipeline(p, s, at, topo);   // (ModeCensus)
         st_pipeline_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     }
+    census_fan_made(pl, topo);   // (FanKey: whole pipelines, quick ones too; a null one is not counted)
     return pl;
 }
 
@@ -4810,11 +5404,34 @@ VkFormat image_format(Shader::ImageFormat f) {
     }
 }
 
-// Dummy descriptors for what does not resolve (the null descriptor where the device has it)
-struct Dummies {
-    Texture* tex[7]{};
-    VkImageView view[7]{}, depth_view[7]{};
-} dummies;
+// Dummy descriptors for what does not resolve (the null descriptor where the device has it). (TexelDesc) On Apple without
+// nullDescriptor: zero stand-ins by view type and class (null_dummies.h; vk_texture.cpp null_dummies_make, at make_stand_ins); made is
+// false elsewhere. Every device without nullDescriptor also has make_dummies' generic RGBA8 views (view[]): bound where no stand-in is
+NullDummies dummies;
+std::atomic<int64_t> st_stand_in_missing{0};
+/// A stand-in the device could not make (logged at startup): the descriptor stays VK_NULL_HANDLE, counted and logged
+void stand_in_missing(const char* kind, uint32_t a, uint32_t b) {
+    const int64_t n = ++st_stand_in_missing;
+    if (n <= 16 || n % 1000 == 0)
+        logf_at(log_error, "vk: null descriptors: no %s stand-in (%u, %u): VK_NULL_HANDLE bound (%lld so far)", kind, a, b, (long long)n);
+}
+/// The sampled stand-in of a texture descriptor: its view type, class (float, uint, depth) and multisample
+VkImageView dummy_sampled(const Shader::TextureDescriptor& d) {
+    const VkImageViewType vt = null_dummies::view_type(d.type);
+    const null_dummies::SampledClass c = null_dummies::sampled_class(d.is_depth, d.is_integer, d.type);
+    const bool ms = null_dummies::sampled_multisample(d.is_multisample, d.type);
+    const VkImageView v = null_dummies::sampled_exists(vt, c, ms) ? dummies.sampled[(int)vt][(int)c][ms ? 1 : 0] : VK_NULL_HANDLE;
+    if (!v) stand_in_missing("sampled image", (uint32_t)vt, (uint32_t)c << 1 | (ms ? 1u : 0u));
+    return v;
+}
+/// The storage image stand-in of an image descriptor: its view type and the format it declares (Typeless: by is_integer)
+VkImageView dummy_storage(const Shader::ImageDescriptor& d) {
+    const VkImageViewType vt = null_dummies::view_type(d.type);
+    const uint32_t f = null_dummies::storage_index(d.format, d.is_integer);
+    const VkImageView v = null_dummies::storage_exists(vt) && f < null_dummies::kStorageFormats ? dummies.storage[(int)vt][f] : VK_NULL_HANDLE;
+    if (!v) stand_in_missing("storage image", (uint32_t)vt, f);
+    return v;
+}
 
 VkFormatFeatureFlags2 depth_compare_features(VkFormat format) {
     struct Entry {
@@ -5026,6 +5643,21 @@ thread_local uint64_t grid_patch_at = UINT64_MAX;
 thread_local VkBuffer grid_patch_buf = VK_NULL_HANDLE;   // (the stream c0 went to: the streams can move on)
 
 int desc_reuse_level();   // (below: RX_VK_DESC_REUSE and the Descriptor reuse row)
+/// (longshot) The bytes a stage's program reads of its constant buffer index: its own size, and the descriptor words the global
+/// fallbacks read (added after the IR's constant-bank usage was collected). uniform_range's, and the resolver's (draw_demands)
+uint32_t uniform_used(const Stage& st, uint32_t index) {
+    uint32_t used = index < Shader::Info::MAX_CBUFS ? st.info.constant_buffer_used_sizes[index] : 0;
+    if (st.info.uses_global_memory)
+        for (const auto& d : st.info.storage_buffers_descriptors)
+            if (d.cbuf_index == index) used = std::max(used, Shader::SimTurfStorageOrig(d) + d.count * 16u);
+    return used;
+}
+/// (longshot) The bytes uniform_range binds of a game uniform buffer u (index 3 and up) its program reads `used` bytes of
+uint64_t uniform_bind_size(const nvn_p_bind_buf& u, uint32_t used) {
+    const uint64_t want = used ? std::max<uint64_t>(used, 16) : std::max<uint64_t>(u.size, 16);
+    return std::min<uint64_t>(std::min<uint64_t>(want, u.size ? std::max<uint64_t>(u.size, 16) : want),
+                              dev.props.limits.maxUniformBufferRange);
+}
 /// (longshot) Whether a uniform buffer is copied into the stream as submitted rather than bound where the game keeps it
 /// (ub_snapshot; the reason in uniform_range). On by default on Intel, its iGPUs and its discrete Arc cards alike
 bool ub_snapshot_wanted() {
@@ -5260,14 +5892,61 @@ void draw_overhead_lean_begin_recording() {
     const int v = host && host->ab_value ? host->ab_value("RX_VK_DRAW_OVERHEAD_LEAN", env) : env;
     draw_overhead_lean_mode = std::clamp(v, 0, 2);
 }
+/// (longshot, SegBind) What the descriptors being built (build_descriptors, reset at its start) did with segmented domains: the gathers
+/// queued for the operation's pre-pass point (a uniform buffer across a cut, gathered into the recording's arena; draw() and dispatch()
+/// add their fixed-function inputs' and record them all between two full barriers, outside any pass), whether the build holds such a
+/// gather (a snapshot: its set is never reused) or a piece array (stale once gpu_bind_stamp() moves: the stamp it was made at), and
+/// whether something could not be bound as the variant needs (no arena room, a refused piece array): the operation is then left out,
+/// counted, never drawn with something else in its place. The thread's own, as the descriptor writer is
+struct SegGather {
+    SpanRef src;       // (the pieces, bound for reading)
+    SegArenaRef dst;   // (where they land, piece after piece)
+};
+struct SegBuild {
+    std::vector<SegGather> pending;
+    bool gathered = false, pieces = false, lost = false;
+    uint64_t stamp = 0;   // (gpu_bind_stamp() at the build, when it bound pieces)
+    void reset() { pending.clear(), gathered = pieces = lost = false, stamp = 0; }
+};
+TLS_OBJECT(seg_build, SegBuild)
+// (SegBind: what the graphics set last pushed or bound holds, draw()'s descriptor reuse: a gathered snapshot is never reused, a set
+std::atomic<int64_t> st_seg_split_words{0};
+/// (SegBind) Records copy regions whose source offsets are relative to span src's start (draw()'s mesh-args rewrite: 4-byte words) from
+/// the piece holding each, one vkCmdCopyBuffer a piece. A region across a piece's end cannot happen (a word on a 4-byte boundary never
+/// crosses a cut, on 16 KiB): one is not copied, and logged and counted
+void seg_copy_regions(VkCommandBuffer cmd, const SpanRef& src, VkBuffer dst, const std::vector<VkBufferCopy>& regions) {
+    static thread_local std::vector<VkBufferCopy> part;
+    uint64_t lo = 0;
+    for (uint32_t j = 0; j < src.count; j++) {
+        const SpanPiece& pc = src.at(j);
+        part.clear();
+        for (const VkBufferCopy& r : regions) {
+            if (r.srcOffset < lo || r.srcOffset >= lo + pc.size) continue;
+            if (r.size > lo + pc.size - r.srcOffset) {
+                const int64_t n = ++st_seg_split_words;
+                if (n <= 16) logf_at(log_error, "vk: a copied word at +%#llx crosses a segment's cut: not copied (%lld so far)",
+                                     (unsigned long long)r.srcOffset, (long long)n);
+                continue;
+            }
+            part.push_back({pc.offset + (r.srcOffset - lo), r.dstOffset, r.size});
+        }
+        if (!part.empty()) vkCmdCopyBuffer(cmd, pc.buffer, dst, (uint32_t)part.size(), part.data());
+        lo += pc.size;
+    }
+}
+std::atomic<int64_t> st_seg_lost{0}, st_seg_variant_skips{0};
+/// (SegBind) An operation left out because a segmented binding could not be made as its variant needs: logged and counted
+void seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size) {
+    seg_build().lost = true;
+    const int64_t n = ++st_seg_lost;
+    if (n <= 30 || n % 1000 == 0)
+        logf_at(log_error, "vk: program %016llx: %s at %#llx+%#llx: its draw or dispatch is left out (%lld so far)", (unsigned long long)prog,
+                what, (unsigned long long)gpu, (unsigned long long)size, (long long)n);
+}
 VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {
-    VkDescriptorBufferInfo bi{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo bi = null_ubo();   // (SegBind: on Apple without nullDescriptor 64 KiB of zero_buffer; else VK_NULL_HANDLE)
     const uint64_t align = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
-    uint32_t used = index < Shader::Info::MAX_CBUFS ? st.info.constant_buffer_used_sizes[index] : 0;
-    // Global fallbacks read descriptor words added after the IR's constant-bank usage was collected.
-    if (st.info.uses_global_memory)
-        for (const auto& d : st.info.storage_buffers_descriptors)
-            if (d.cbuf_index == index) used = std::max(used, Shader::SimTurfStorageOrig(d) + d.count * 16u);
+    const uint32_t used = uniform_used(st, index);
     if (index == 0 || index == 2) {   // the driver's banks: only what the program reads of them
         FINE_SCOPE(FT_BANK);
         FINE_N(FC_BANK_CALLS, 1);
@@ -5413,6 +6092,22 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         static std::atomic<int64_t> after_gpu[2][2];
         if (gpu_written) after_gpu[gpu_written - 1][b && !(b.offset & (align - 1)) ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
         if (b && !(b.offset & (align - 1))) return {b.buffer, b.offset, n};   // (a power of two: Vulkan's, and stream_reserve asks it)
+        // (longshot, SegBind) a uniform buffer across a segment's cut: its pieces gathered into the recording's arena, a copy of
+        // its own (not with the snapshot on: a range the snapshot unbinds is copied, as below)
+        if (!b && !snapshot && gpu_span_any()) {
+            const SpanRef sp = gpu_span_bind(u.addr, n, false);
+            if (sp.count == 1 && sp.at(0).offset % align == 0) return {sp.at(0).buffer, sp.at(0).offset, n};   // (one memory now)
+            if (sp.count > 1) {
+                const SegArenaRef a = seg_arena_take(n, align);
+                if (!a) {
+                    seg_lost("a uniform buffer across a segment's cut found no arena room", 0, u.addr, n);
+                    return bi;
+                }
+                seg_build().pending.push_back({sp, a});   // (recorded at the operation's pre-pass point)
+                seg_build().gathered = true;
+                return {a.buffer, a.offset, n};
+            }
+        }
         // (the sharing and the batched reads are the snapshot's alone: with it off, a range that can't be bound in place, unaligned
         // or outside the pools, is read and copied at its binding as before, and bind_descriptors keeps its delta push)
         static const int dedup = snapshot ? ub_snap_dedup_mode() : 0;   // (the recording's earlier copy of the range: ub_snap_slot)
@@ -5468,6 +6163,14 @@ struct DescWriter {
     std::vector<UboEntry> ubo_entries;
     std::vector<uint32_t> dirty_ubo_writes;
     const Program* prog = nullptr;   // (the program they were built for: a dispatch builds its own over a draw's)
+    // (TexelDesc) the presence bits of the build (shader_recompiler/backend/bindings.h: one per element of the texel, sampled and
+    // storage image descriptors, in build order; set: a real resource, clear: a null stand-in), which push_constants pushes at
+    // PRESENCE_PUSH_OFFSET for a program whose shaders read them (Program::presence_words)
+    std::vector<uint32_t> presence;
+    uint32_t presence_bits = 0;
+    // (TexelDesc) each texel write's first view (writes index, views index): a segmented variant's piece views can make views
+    // outgrow what desc_counts reserved, so the writes' pointers into views are set once the build is whole
+    std::vector<std::pair<uint32_t, uint32_t>> texel_firsts;
     uint64_t build_id = 0;
     bool ubo_delta_safe = false;
     bool unbindable_image = false;   // (an image bind_descriptors refuses: draw_overhead_lean::image_unbindable)
@@ -5488,12 +6191,29 @@ struct DescWriter {
         build_id = 0;
         ubo_delta_safe = false;
         unbindable_image = false;
+        presence.clear(), presence_bits = 0, texel_firsts.clear();
+    }
+    void present(bool real) {   // (the next element's bit; none off Apple, where nothing reads them: push_presence, mac_paths.h)
+        if constexpr (!kMacPaths) return;
+        if (presence_bits % 32 == 0) presence.push_back(0);
+        if (real) presence.back() |= 1u << (presence_bits % 32);
+        presence_bits++;
     }
 };
 TLS_OBJECT(dw, DescWriter)
 TLS_OBJECT(draw_sampled, std::vector<const Texture*>)   // (the textures the descriptors being built sample or store)
 TLS_OBJECT(gfx_sampled, std::vector<const Texture*>)    // (the last draw's: kept while its descriptors are reused)
 TLS_OBJECT(gfx_depth_sampled, std::vector<Texture*>)    // (the last graphics draw's sampled depth/stencil textures)
+// (TexelDesc) The last graphics build's presence words (built: at its build's end), and the ones its draw pushed (pushed): a dispatch
+// between two draws builds its own descriptors over dw(), and a draw that reuses its descriptors builds nothing, so push_constants
+// takes a graphics program's words from here, the build's while it is that program's, else the last pushed ones of that program
+struct GfxPresence {
+    const Program* prog = nullptr;
+    uint64_t gen = 0;   // (each graphics build's number: pushed copies built's words once a build)
+    std::vector<uint32_t> words;
+};
+TLS_OBJECT(gfx_presence_built, GfxPresence)
+TLS_OBJECT(gfx_presence_pushed, GfxPresence)
 
 /// Fills dw with the program's descriptors for the bound state (bindings in Eden's order). Storage the program
 /// writes is noted: textures it stores into are GPU-written, buffers it stores into are stamped (vk_memory.cpp).
@@ -5692,6 +6412,89 @@ void dump_ssbos(VkCommandBuffer cmd, const Program& p, const char* when) {
     }
 }
 
+
+// (cached: the address and size the descriptor memo already read, tex_desc_memo; #3328's reuse with ubo_ssbo_fast_mode 1,
+// and with mode 2 checked against the banks)
+StorageBinding storage_binding(const NvnState& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k,
+                               uint64_t salign, const uint64_t* cached = nullptr) {
+    StorageBinding b;
+    const Shader::Info& info = st.info;
+    // (a simulated-turf descriptor's flags are in its offset's high bits: its words are at the original offset, as
+    // build_descriptors reads them for the private buffer, so with no private one the game's own buffer is bound)
+    const uint32_t off = Shader::SimTurfStorageOrig(d) + k * 16;
+    // (AyyBeeDee20738, PR 138; EvilOOT the same before it, for the game's culling tables in c4) through the stage's banks as
+    // its program reads them (c1 from the program, c3+ from the bound uniform buffer with the stream's inline updates):
+    // a storage buffer named there read 0 from the driver banks and was bound to nothing
+    const bool reuse_cached_ssbo = ubo_ssbo_fast_mode == 1 && cached;
+    b.addr = reuse_cached_ssbo ? cached[0]
+                               : stage_cbuf_word(s, st, d.cbuf_index, off) | (uint64_t)stage_cbuf_word(s, st, d.cbuf_index, off + 4) << 32;
+    b.size = reuse_cached_ssbo ? cached[1] : stage_cbuf_word(s, st, d.cbuf_index, off + 8);
+    if (ubo_ssbo_fast_mode == 2 && cached) {
+        ubo_ssbo_fast_checks++;
+        if (cached[0] != b.addr || cached[1] != b.size) {
+            ubo_ssbo_fast_mismatches++;
+            if (ubo_ssbo_fast_mismatches <= 20)
+                logf("vk: ubo_ssbo_fast ssbo addr/size mismatch (c%u+%#x): cached=(%#llx,%#llx) actual=(%#llx,%#llx)",
+                     (unsigned)d.cbuf_index, off, (unsigned long long)cached[0], (unsigned long long)cached[1],
+                     (unsigned long long)b.addr, (unsigned long long)b.size);
+        }
+        ubo_ssbo_fast_log_summary_if_due();
+    }
+    // (EvilOOT) a table entry that is a bare pointer (its size word 0, as the game's culling setup keeps them): bound up to
+    // 1 MB of its pool, as the mesh pointer table's regions are; the shader takes the binding's length as its end.
+    // Not marked written: the 1 MB is a guess past the real buffer, and its copy back to guest memory overwrote
+    // the CPU's own data beside it (a pool header's pointer, the game crashed). What the GPU writes there (the
+    // culling passes' group counts) is read by later GPU work, which binds the same mirror.
+    // (Fritchii 8193f926f, jpkto, Lichii #351) A read-only one is the base of an object pool the shader reads
+    // anywhere in: bound to the pool's end, as far as a storage buffer reaches (at most 1 GB). The game's froxel fog
+    // finds its light probes this way, up to ~130 MB past the pointer: the probes past the binding read 0 and the
+    // fog took an overbright constant from them (the white haze, zones overexposed or too dark). Written ones keep
+    // 1 MB. RX_VK_BARE_READ_MB=<MB> caps it (1: as before)
+    static const uint64_t bare_read = [] {
+        const uint64_t reach = std::min<uint64_t>(dev.props.limits.maxStorageBufferRange, 1ull << 30);
+        const uint64_t cap = settings_start().bare_read_mb > 0 ? (uint64_t)settings_start().bare_read_mb << 20 : reach;   // (RX_VK_BARE_READ_MB; 0 Auto)
+        return std::max<uint64_t>(1ull << 20, std::min(cap, reach - std::min<uint64_t>(reach, 64ull << 10)));
+    }();
+    if (d.count > 1 && !b.size && b.addr && !(b.addr & 3) && host->gpu_guest(b.addr))
+        if (const uint64_t end = gpu_pool_end(b.addr); end > b.addr)
+            b.size = std::min<uint64_t>(end - b.addr, d.is_written ? (1ull << 20) : bare_read) & ~3ull, b.bare = true;
+    // (EvilOOT) the pointer table's regions (c0+0x880, vk_bank.cpp pointer_table) are guesses too: GPU-only, as above
+    if (d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3) b.bare = true;
+    // (Fritchii's storage buffer pass, Info::native_global_bounds) a program whose accesses pick among candidate
+    // pointers at run time: those are bare 8-byte arguments, the word after one another argument (a stride, a
+    // handle), not an NVN size. Unless that word looks like this pointer's size (its high half 0, inside the
+    // pool), bound to the pool's end, 8 MB at most (Fritchii's limit), 1 MB and GPU-only if written, as the
+    // bare table entries above; the shaders take the binding's length as the end
+    if (info.native_global_bounds && d.count == 1 && d.cbuf_index != 0 && b.addr && !(b.addr & 3) && host->gpu_guest(b.addr)) {
+        const uint64_t end = gpu_pool_end(b.addr);
+        const bool sized = b.size && !stage_cbuf_word(s, st, d.cbuf_index, off + 12) && end > b.addr && b.size <= end - b.addr;
+        if (!sized && end > b.addr)
+            b.size = std::min<uint64_t>(end - b.addr, d.is_written ? (1ull << 20) : (8ull << 20)) & ~3ull, b.bare = true;
+    }
+    b.base = b.addr & ~(salign - 1);
+    b.n = std::max<uint64_t>(((b.size + (b.addr - b.base)) + 3) & ~3ull, 16);
+    {   // (longshot, RX_VK_SSBO_STRETCH=1: a read-only buffer bound to its pool's end, up to 64 MB. Lichii bf3f395c9: the grass's
+        // task and mesh programs read records 12-18 MB past a base whose size word said less, read 0 and culled every blade)
+        static const bool stretch = env_on("RX_VK_SSBO_STRETCH");
+        if (stretch && !d.is_written && b.addr && d.count == 1 && !Shader::IsSimTurfStorage(d))
+            if (const uint64_t end = gpu_pool_end(b.base); end > b.base + b.n)
+                b.n = std::max<uint64_t>(b.n, std::min<uint64_t>(end - b.base, 64ull << 20) & ~uint64_t{3});
+    }
+    // (EvilOOT) RX_VK_SSBO_WIDE=<MB>, experiment: single storage buffers bound from their base to the end of their
+    // pool (that many MB at most), so that a pointer loaded through the buffer and used with the buffer's binding
+    // (the pointer pass's split accesses) reads its target instead of 0 past the descriptor's size. Only the
+    // descriptor's own range is marked written (copied back to guest memory): the rest stays the GPU's.
+    {
+        static const uint64_t wide = getenv("RX_VK_SSBO_WIDE") ? (uint64_t)atoll(getenv("RX_VK_SSBO_WIDE")) << 20 : 0;
+        if (wide && d.count == 1 && b.addr && !Shader::IsSimTurfStorage(d))
+            if (const uint64_t end = gpu_pool_end(b.base); end > b.base + b.n) b.wide_n = std::min(end - b.base, wide) & ~3ull;
+    }
+    // (longshot) a storage buffer table's entries (count > 1, Info::global_tables): the ones past the table's
+    // end are whatever the constant buffer holds there, bound only when they look like a buffer
+    b.plausible = d.count == 1 || (b.size && b.size <= (256ull << 20) && host->gpu_guest(b.base));
+    return b;
+}
+
 TLS_OBJECT(tex_desc_memo_tls, tex_desc_memo::State)
 thread_local int tex_desc_memo_mode = 1;
 thread_local bool desc_span_fast_mode = true;
@@ -5759,7 +6562,10 @@ void tex_desc_memo_begin_recording() {
 VkSampler tex_desc_zero_sampler(bool is_depth) { return sampler_for(0, is_depth, false); }
 
 bool program_ubo_delta_safe(const Program& p) {
-    if (p.stages.size() > 8) return false;
+    const int8_t cached = p.ubo_delta_safe.load(std::memory_order_relaxed);
+    if (cached >= 0) return cached != 0;
+    bool ok = true;
+    if (p.stages.size() > 8) ok = false;
     auto bad_tex = [](const auto& list) {
         for (const auto& d : list) {
             if (d.cbuf_index >= 3 || d.handle_program != ~0U) return true;
@@ -5769,20 +6575,25 @@ bool program_ubo_delta_safe(const Program& p) {
         return false;
     };
     for (const Stage& st : p.stages) {
-        if (st.nvn_stage == 5 || st.nvn_stage < 0 || st.nvn_stage >= 8) return false;
+        if (!ok) break;
+        if (st.nvn_stage == 5 || st.nvn_stage < 0 || st.nvn_stage >= 8) { ok = false; break; }
         const Shader::Info& info = st.info;
-        if (info.native_global_bounds) return false;
+        if (info.native_global_bounds) { ok = false; break; }
         for (const auto& d : info.storage_buffers_descriptors) {
             if (d.is_written || d.cbuf_index >= 3 || (d.cbuf_index == 0 && d.cbuf_offset == 0xff0) ||
-                Shader::IsSimTurfStorage(d))
-                return false;
+                Shader::IsSimTurfStorage(d)) {
+                ok = false;
+                break;
+            }
         }
-        if (bad_tex(info.texture_buffer_descriptors) || bad_tex(info.image_buffer_descriptors) ||
-            bad_tex(info.texture_descriptors))
-            return false;
-        if (!info.image_descriptors.empty()) return false;
+        if (!ok || bad_tex(info.texture_buffer_descriptors) || bad_tex(info.image_buffer_descriptors) ||
+            bad_tex(info.texture_descriptors) || !info.image_descriptors.empty()) {
+            ok = false;
+            break;
+        }
     }
-    return true;
+    p.ubo_delta_safe.store(ok ? 1 : 0, std::memory_order_relaxed);
+    return ok;
 }
 
 void build_descriptors(const NvnState& s, const Program& p) {
@@ -5808,6 +6619,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
     dump_inputs().clear();
     // (longshot) how many of each the program has: its own, the same at every build. Counted once and kept with the program
     // (desc_counts): every build walked six lists a stage only for these three numbers
+    if (kMacPaths) seg_build().reset();   // (SegBind: this build's gathers, pieces and refusals; mac_paths.h: none off Apple)
     size_t nbuf = 0, nimg = 0, nview = 0;
     const uint64_t kept = p.desc_counts.load(std::memory_order_relaxed);
     if (kept != ~0ull) {
@@ -5815,9 +6627,9 @@ void build_descriptors(const NvnState& s, const Program& p) {
     } else {
         for (const Stage& st : p.stages) {
             for (const auto& d : st.info.constant_buffer_descriptors) nbuf += d.count;
-            for (const auto& d : st.info.storage_buffers_descriptors) nbuf += d.count;
-            for (const auto& d : st.info.texture_buffer_descriptors) nview += d.count;
-            for (const auto& d : st.info.image_buffer_descriptors) nview += d.count;
+            for (const auto& d : st.info.storage_buffers_descriptors) nbuf += seg_layout_count(p, &d, d.count);   // (SegBind: pieces)
+            for (const auto& d : st.info.texture_buffer_descriptors) nview += seg_layout_count(p, &d, d.count);
+            for (const auto& d : st.info.image_buffer_descriptors) nview += seg_layout_count(p, &d, d.count);
             for (const auto& d : st.info.texture_descriptors) nimg += d.count;
             for (const auto& d : st.info.image_descriptors) nimg += d.count;
         }
@@ -5875,7 +6687,10 @@ void build_descriptors(const NvnState& s, const Program& p) {
         for (const auto& d : info.storage_buffers_descriptors) {
             FINE_SCOPE(FT_STORAGE);
             FINE_N(FC_SSBO_DESCS, d.count);
-            VkWriteDescriptorSet w = write(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, d.count);
+            // (SegBind) a segmented variant's descriptor: P slots an entry (a table's entry k at k * P .. k * P + P - 1); P 0: bound whole
+            const uint32_t P = seg_pieces_at(p, &d);
+            VkWriteDescriptorSet w = write(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, seg_layout_count(p, &d, d.count));
+            bool refused = false;   // (SegBind: a piece array that cannot be written as the variant needs: no write for it at all)
             const size_t first = out.bufs.size();
             for (uint32_t k = 0; k < d.count; k++) {
                 const uint32_t off = Shader::SimTurfStorageOrig(d) + k * 16;
@@ -5934,95 +6749,48 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         continue;
                     }
                 }
-                // (as EvilOOT, for the game's culling tables in c4) through the stage's banks as
-                // its program reads them (c1 from the program, c3+ from the bound uniform buffer with the stream's inline updates):
-                // a storage buffer named there read 0 from the driver banks and was bound to nothing
-                const bool reuse_cached_ssbo = ubo_ssbo_fast_mode == 1 && have_cached_addr_size;
-                const uint64_t addr = reuse_cached_ssbo
-                                          ? cached_addr
-                                          : (stage_cbuf_word(s, st, d.cbuf_index, off) |
-                                             (uint64_t)stage_cbuf_word(s, st, d.cbuf_index, off + 4) << 32);
-                uint64_t size = reuse_cached_ssbo
-                                    ? cached_size
-                                    : stage_cbuf_word(s, st, d.cbuf_index, off + 8);
-                if (ubo_ssbo_fast_mode == 2 && have_cached_addr_size) {
-                    ubo_ssbo_fast_checks++;
-                    if (cached_addr != addr || cached_size != size) {
-                        ubo_ssbo_fast_mismatches++;
-                        if (ubo_ssbo_fast_mismatches <= 20)
-                            logf("vk: ubo_ssbo_fast ssbo addr/size mismatch (c%u+%#x): cached=(%#llx,%#llx) actual=(%#llx,%#llx)",
-                                 (unsigned)d.cbuf_index, off, (unsigned long long)cached_addr,
-                                 (unsigned long long)cached_size, (unsigned long long)addr,
-                                 (unsigned long long)size);
-                    }
-                    ubo_ssbo_fast_log_summary_if_due();
-                }
-                // (EvilOOT) a table entry that is a bare pointer (its size word 0, as the game's culling setup keeps them): bound up to
-                // 1 MB of its pool, as the mesh pointer table's regions are; the shader takes the binding's length as its end.
-                // Not marked written: the 1 MB is a guess past the real buffer, and its copy back to guest memory overwrote
-                // the CPU's own data beside it (a pool header's pointer, the game crashed). What the GPU writes there (the
-                // culling passes' group counts) is read by later GPU work, which binds the same mirror.
-                bool bare = false;
-                // A read-only one is the base of an object pool the shader reads
-                // anywhere in: bound to the pool's end, as far as a storage buffer reaches (at most 1 GB). The game's froxel fog
-                // finds its light probes this way, up to ~130 MB past the pointer: the probes past the binding read 0 and the
-                // fog took an overbright constant from them (the white haze, zones overexposed or too dark). Written ones keep
-                // 1 MB. bare_read_mb=<MB> caps it (1: the written ones' 1 MB)
-                static const uint64_t bare_read = [] {
-                    const uint64_t reach = std::min<uint64_t>(dev.props.limits.maxStorageBufferRange, 1ull << 30);
-                    const uint64_t cap = settings_start().bare_read_mb > 0 ? (uint64_t)settings_start().bare_read_mb << 20 : reach;   // (0 Auto)
-                    return std::max<uint64_t>(1ull << 20, std::min(cap, reach - std::min<uint64_t>(reach, 64ull << 10)));
-                }();
-                if (d.count > 1 && !size && addr && !(addr & 3) && host->gpu_guest(addr))
-                    if (const uint64_t end = gpu_pool_end(addr); end > addr)
-                        size = std::min<uint64_t>(end - addr, d.is_written ? (1ull << 20) : bare_read) & ~3ull, bare = true;
-                // (EvilOOT) the pointer table's regions (c0+0x880, vk_bank.cpp pointer_table) are guesses too: GPU-only, as above
-                if (d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3) bare = true;
-                // (Fritchii's storage buffer pass, Info::native_global_bounds) a program whose accesses pick among candidate
-                // pointers at run time: those are bare 8-byte arguments, the word after one another argument (a stride, a
-                // handle), not an NVN size. Unless that word looks like this pointer's size (its high half 0, inside the
-                // pool), bound to the pool's end, 8 MB at most (Fritchii's limit), 1 MB and GPU-only if written, as the
-                // bare table entries above; the shaders take the binding's length as the end
-                if (info.native_global_bounds && d.count == 1 && d.cbuf_index != 0 && addr && !(addr & 3) &&
-                    host->gpu_guest(addr)) {
-                    const uint64_t end = gpu_pool_end(addr);
-                    const bool sized = size && !stage_cbuf_word(s, st, d.cbuf_index, off + 12) && end > addr && size <= end - addr;
-                    if (!sized && end > addr)
-                        size = std::min<uint64_t>(end - addr, d.is_written ? (1ull << 20) : (8ull << 20)) & ~3ull, bare = true;
-                }
+                // (the binding as the stage's banks name it, with every guess about its reach: storage_binding, the resolver's too)
+                const uint64_t cached_words[2] = {cached_addr, cached_size};
+                const StorageBinding sb = storage_binding(s, st, d, k, salign, have_cached_addr_size ? cached_words : nullptr);
+                const uint64_t addr = sb.addr, size = sb.size, base = sb.base, wide_n = sb.wide_n;
+                uint64_t n = sb.n;
+                const bool bare = sb.bare;
                 if (d.is_written) memory_writer_key(p.key);   // (RX_VK_LOG_RB_WRITERS: the program a written page is from)
-                const uint64_t base = addr & ~(salign - 1);
-                uint64_t n = std::max<uint64_t>(((size + (addr - base)) + 3) & ~3ull, 16);
-                {   // (longshot, RX_VK_SSBO_STRETCH=1: a read-only buffer bound to its pool's end, up to 64 MB. Lichii bf3f395c9: the grass's
-                    // task and mesh programs read records 12-18 MB past a base whose size word said less, read 0 and culled every blade)
-                    static const bool stretch = env_on("RX_VK_SSBO_STRETCH");
-                    if (stretch && !d.is_written && addr && d.count == 1 && !Shader::IsSimTurfStorage(d))
-                        if (const uint64_t end = gpu_pool_end(base); end > base + n)
-                            n = std::max<uint64_t>(n, std::min<uint64_t>(end - base, 64ull << 20) & ~uint64_t{3});
-                }
-                // (EvilOOT) RX_VK_SSBO_WIDE=<MB>, experiment: single storage buffers bound from their base to the end of their
-                // pool (that many MB at most), so that a pointer loaded through the buffer and used with the buffer's binding
-                // (the pointer pass's split accesses) reads its target instead of 0 past the descriptor's size. Only the
-                // descriptor's own range is marked written (copied back to guest memory): the rest stays the GPU's.
-                uint64_t wide_n = 0;
-                {
-                    static const uint64_t wide = getenv("RX_VK_SSBO_WIDE") ? (uint64_t)atoll(getenv("RX_VK_SSBO_WIDE")) << 20 : 0;
-                    if (wide && d.count == 1 && addr && !Shader::IsSimTurfStorage(d))
-                        if (const uint64_t end = gpu_pool_end(base); end > base + n) wide_n = std::min(end - base, wide) & ~3ull;
-                }
                 const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 // (longshot) a storage buffer table's entries (count > 1, Info::global_tables): the ones past the table's
                 // end are whatever the constant buffer holds there, bound only when they look like a buffer
-                const bool plausible = d.count == 1 || (size && size <= (256ull << 20) && host->gpu_guest(base));
+                const bool plausible = sb.plausible;
                 BufferRef b = addr && plausible
                                   ? (ubo_ssbo_fast_mode != 0 && !d.is_written && !bare && !wide_n
                                          ? fast_read_bind(base, n)
                                          : gpu_buffer_bind(base, n, d.is_written && !bare))
                                   : BufferRef{};
+                // (SegBind) an entry of a segmented variant whose bytes lie across a segment's cut: bound as its pieces (gpu_span_bind,
+                // all or none), never by the shrink loop below. Should they not bind, the longest run of whole pieces from piece 0 that
+                // does (the prefix rule, null design 3.3: a real piece after a hole would shift every later one); past it the search
+                // goes on to the page table, as past a shrunk binding
+                const bool straddle = P && !b && addr && plausible && gpu_span_pieces(base, n) > 1;
+                SpanRef sp;
+                if (straddle) {
+                    sp = gpu_span_bind(base, n, d.is_written && !bare);
+                    SpanLayout l;
+                    if (!sp && gpu_span_layout(base, n, &l))
+                        for (auto c = std::lower_bound(l.cuts.begin(), l.cuts.end(), base + n); !b && !sp && c != l.cuts.begin();) {
+                            if (*--c <= base) break;
+                            const uint64_t m = *c - base;
+                            b = gpu_buffer_bind(base, m, d.is_written && !bare);
+                            if (!b) sp = gpu_span_bind(base, m, d.is_written && !bare);
+                            if (b || sp) n = m;
+                        }
+                }
+                const auto each_piece = [&](const auto& fn) {   // (SegBind: each piece with the GPU address it starts at)
+                    uint64_t at = base;
+                    for (uint32_t j = 0; j < sp.count; j++) fn(at, sp.at(j)), at += sp.at(j).size;
+                };
                 // a table entry's region that does not fit its pool this moment is bound smaller, down to 1 MB, rather than to
                 // nothing: bound to nothing, then bound again the next frame, its reads flip between the data and 0 and the picture
                 // between bright and dark (past what is bound the shaders' search goes on to the page table)
-                if (!b.buffer && d.count > 1 && addr && plausible) {
+                if (!b.buffer && d.count > 1 && addr && plausible && !straddle) {
                     uint64_t m = n;
                     if (const uint64_t end = gpu_pool_end(base); end > base) m = std::min<uint64_t>(m, end - base);
                     for (; !b.buffer && m >= (1ull << 20); m = (m / 2) & ~3ull) {
@@ -6037,22 +6805,33 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 // the counts and records the culling setup writes there survive the mirror's syncs from guest memory and go
                 // back to it, as on the console; the rest of the guessed 1 MB stays the GPU's (copied back whole, it
                 // overwrote the CPU's own data beside it)
-                if (b && bare && d.is_written && d.cbuf_offset != 0x880) {
+                if ((b || sp) && bare && d.is_written && d.cbuf_offset != 0x880) {
                     const uint64_t head = std::min<uint64_t>(n, (addr - base) + 0x40);
-                    (void)gpu_buffer_bind(base, (head + 3) & ~3ull, true);
+                    if (!gpu_buffer_bind(base, (head + 3) & ~3ull, true) && sp)   // (SegBind: a head across a cut, piece by piece)
+                        (void)gpu_span_bind(base, (head + 3) & ~3ull, true);
                 }
                 // (RX_VK_PROTECT_BARE=1: the whole range kept for the GPU against the CPU's page syncs, vk_memory.cpp prot_pages)
                 if (b && bare && d.is_written)
                     if (const uint64_t guest = host->gpu_guest(base)) memory_protect_gpu(guest, n);
-                if (b && wide_n) {   // (the same buffer, its binding longer, nothing more marked written)
+                if (sp && bare && d.is_written)   // (SegBind: piece by piece)
+                    each_piece([&](uint64_t at, const SpanPiece& pc) {
+                        if (const uint64_t guest = host->gpu_guest(at)) memory_protect_gpu(guest, pc.size);
+                    });
+                if ((b || sp) && wide_n) {   // (the same buffer, its binding longer, nothing more marked written)
                     const BufferRef w = gpu_buffer_bind(base, wide_n, false);
-                    if (w && w.buffer == b.buffer && w.offset == b.offset) b = w, n = wide_n;
+                    if (b && w && w.buffer == b.buffer && w.offset == b.offset) b = w, n = wide_n;
+                    else if (P && !w) {   // (SegBind: the longer binding across a cut, its pieces from the same first one)
+                        const SpanRef sw = gpu_span_bind(base, wide_n, false);
+                        if (sw && sw.at(0).buffer == (b ? b.buffer : sp.at(0).buffer) && sw.at(0).offset == (b ? b.offset : sp.at(0).offset))
+                            sp = sw, b = BufferRef{}, n = wide_n;
+                    }
                 }
                 // (longshot) all a program may write through it, past what is marked written (a bare entry's guessed range, the
                 // pointer table's, a wide binding's): not copied back, but a GPU write hazard for the readback refresh of a later
                 // recording in the submission (vk_memory.cpp memory_rb_refresh)
                 if (b && d.is_written && (bare || wide_n)) memory_note_gpu_write(base, n);
                 if (b) gp_table_cover(p.key, st, base, n, b);   // (as bound at last, the smaller retry's and the wide one's)
+                if (sp && d.is_written && (bare || wide_n)) each_piece([&](uint64_t at, const SpanPiece& pc) { memory_note_gpu_write(at, pc.size); });
                 {   // (EvilOOT) the wanted programs' storage descriptors in order, once: descriptor n = the IR's "#n"
                     static std::mutex lm;
                     static std::unordered_set<uint64_t> told;
@@ -6148,62 +6927,82 @@ void build_descriptors(const NvnState& s, const Program& p) {
                              (unsigned long long)ptr, ok2 ? "" : "(unreadable) ", q[0], q[1], q[2], q[3], q[4], q[5]);
                     }
                 }
-                if (addr && plausible && !b) {   // (a storage buffer that could not be bound: the program reads zeros from it)
+                if (addr && plausible && !b && !sp) {   // (a storage buffer that could not be bound: the program reads zeros from it)
                     static std::atomic<int> unbound{0};
                     if (unbound++ < 40)
                         logf("vk: storage buffer NOT bound (reads zeros): program %016llx stage %d c%u+%#x addr %#llx size "
                              "%#llx%s", (unsigned long long)p.key, ns, (unsigned)d.cbuf_index, off,
                              (unsigned long long)addr, (unsigned long long)size, d.is_written ? " (written)" : "");
                 }
-                const VkDescriptorBufferInfo actual_buf =
-                    b ? VkDescriptorBufferInfo{b.buffer, b.offset, n}
-                      : VkDescriptorBufferInfo{dev.null_descriptor ? VK_NULL_HANDLE : zero_buffer, 0,
-                                               dev.null_descriptor ? VK_WHOLE_SIZE : 16};
-                out.bufs.push_back(actual_buf);
-                if (sm_mode != 0 && !d.is_written && !Shader::IsSimTurfStorage(d) &&
-                    !(d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3) && !bare && !wide_n) {
-                    if (sm_mode == 2) {
-                        if (tex_desc_memo::c0_ssbo_can_read(ns, d.cbuf_index, off)) {
-                            uint64_t ca = 0, cs = 0;
-                            tex_desc_memo::c0_ssbo_read(s, ns, off, &ca, &cs);
-                            tex_desc_checks++;
-                            if (ca != addr || cs != size) {
-                                tex_desc_mismatches++;
-                                if (tex_desc_mismatches <= 20)
-                                    logf("vk: tex_desc_memo ssbo c0 mismatch (off=%#x): read=(%#llx,%#llx) actual=(%#llx,%#llx)",
-                                         off, (unsigned long long)ca, (unsigned long long)cs,
-                                         (unsigned long long)addr, (unsigned long long)size);
-                            } else {
-                                tex_desc_hits++;
-                            }
-                        }
-                        if (size != 0 && size <= (256ull << 20) &&
-                            (!info.native_global_bounds || d.count > 1 || d.cbuf_index == 0)) {
-                            BufferRef check_ref;
-                            if (tex_desc_memo::ssbo_lookup(*sm_st, base, n, sm_stamp, check_ref)) {
+                if (!P) {
+                    const VkDescriptorBufferInfo actual_buf = b ? VkDescriptorBufferInfo{b.buffer, b.offset, n} : storage_absent();
+                    out.bufs.push_back(actual_buf);
+                    // (#3328's descriptor memo: a plain read-only binding stored for the next draw's lookup; with mode 2 each one
+                    // checked against what the memo would have given)
+                    if (sm_mode != 0 && sm_st && !d.is_written && !Shader::IsSimTurfStorage(d) &&
+                        !(d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3) && !bare && !wide_n) {
+                        if (sm_mode == 2) {
+                            if (tex_desc_memo::c0_ssbo_can_read(ns, d.cbuf_index, off)) {
+                                uint64_t ca = 0, cs = 0;
+                                tex_desc_memo::c0_ssbo_read(s, ns, off, &ca, &cs);
                                 tex_desc_checks++;
-                                if (check_ref.buffer != actual_buf.buffer || check_ref.offset != actual_buf.offset) {
+                                if (ca != addr || cs != size) {
                                     tex_desc_mismatches++;
                                     if (tex_desc_mismatches <= 20)
-                                        logf("vk: tex_desc_memo ssbo lookup mismatch (base=%#llx n=%#llx): memo=(%p,%#llx) actual=(%p,%#llx)",
-                                             (unsigned long long)base, (unsigned long long)n, (void*)check_ref.buffer,
-                                             (unsigned long long)check_ref.offset, (void*)actual_buf.buffer,
-                                             (unsigned long long)actual_buf.offset);
+                                        logf("vk: tex_desc_memo ssbo c0 mismatch (off=%#x): read=(%#llx,%#llx) actual=(%#llx,%#llx)",
+                                             off, (unsigned long long)ca, (unsigned long long)cs,
+                                             (unsigned long long)addr, (unsigned long long)size);
                                 } else {
                                     tex_desc_hits++;
                                 }
-                            } else {
+                            }
+                            if (size != 0 && size <= (256ull << 20) &&
+                                (!info.native_global_bounds || d.count > 1 || d.cbuf_index == 0)) {
+                                BufferRef check_ref;
                                 tex_desc_checks++;
-                                tex_desc_misses++;
+                                if (tex_desc_memo::ssbo_lookup(*sm_st, base, n, sm_stamp, check_ref)) {
+                                    if (check_ref.buffer != actual_buf.buffer || check_ref.offset != actual_buf.offset) {
+                                        tex_desc_mismatches++;
+                                        if (tex_desc_mismatches <= 20)
+                                            logf("vk: tex_desc_memo ssbo lookup mismatch (base=%#llx n=%#llx): memo=(%p,%#llx) actual=(%p,%#llx)",
+                                                 (unsigned long long)base, (unsigned long long)n, (void*)check_ref.buffer,
+                                                 (unsigned long long)check_ref.offset, (void*)actual_buf.buffer,
+                                                 (unsigned long long)actual_buf.offset);
+                                    } else {
+                                        tex_desc_hits++;
+                                    }
+                                } else {
+                                    tex_desc_misses++;
+                                }
                             }
                         }
+                        const uint64_t stamp_now = lean_bind_stamp();
+                        if (stamp_now != sm_stamp) sm_stamp = stamp_now;
+                        if (b.buffer && size != 0 && size <= (256ull << 20) &&
+                            (!info.native_global_bounds || d.count > 1 || d.cbuf_index == 0)) {
+                            tex_desc_memo::ssbo_store(*sm_st, base, n, sm_stamp, b);
+                        }
                     }
-                    const uint64_t stamp_now = lean_bind_stamp();
-                    if (stamp_now != sm_stamp) sm_stamp = stamp_now;
-                    if (b.buffer && size != 0 && size <= (256ull << 20) &&
-                        (!info.native_global_bounds || d.count > 1 || d.cbuf_index == 0)) {
-                        tex_desc_memo::ssbo_store(*sm_st, base, n, sm_stamp, b);
+                } else {   // (SegBind: the entry's P slots: its pieces in order, piece 0 at the storage-aligned base and later ones at offset
+                           // 0 (gpu_span_bind's), the ranges summing to n; past them the zero-length range (span_unused_piece))
+                    const uint32_t real = b ? 1u : sp.count;
+                    if (real > P || (real < P && !span_unused_piece)) {
+                        seg_lost(real > P ? "a storage buffer in more pieces than its segmented variant's array"
+                                          : "a segmented storage array's unused slot with no zero-length range (span_unused_piece null)",
+                                 p.key, base, n);
+                        refused = true;
+                        break;
                     }
+                    for (uint32_t j = 0; j < P; j++) {
+                        if (j < real) {
+                            out.bufs.push_back(b ? VkDescriptorBufferInfo{b.buffer, b.offset, n}
+                                                 : VkDescriptorBufferInfo{sp.at(j).buffer, sp.at(j).offset, sp.at(j).size});
+                        } else {
+                            const SpanPiece z = span_unused_piece(salign);
+                            out.bufs.push_back({z.buffer, z.offset, z.size});
+                        }
+                    }
+                    if (sp) seg_build().pieces = true, seg_build().stamp = gpu_bind_stamp();
                 }
                 {   // (RX_VK_LOG_WRITTEN=1: every storage buffer range a program writes, once, 300 of them)
                     static const bool on = env_on("RX_VK_LOG_WRITTEN");
@@ -6223,27 +7022,75 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     if (guest) memory_stamp_gpu(guest, n);
                     if (slow_desc_timing()) slow_descriptor(t1, "stamp", base, n);
                 }
+                if (sp && d.is_written)   // (SegBind: piece by piece)
+                    each_piece([&](uint64_t at, const SpanPiece& pc) {
+                        if (const uint64_t guest = host->gpu_guest(at)) memory_stamp_gpu(guest, pc.size);
+                    });
+            }
+            if (refused) {   // (SegBind: no write for it, never a null or invented one; the operation is left out: seg_lost)
+                out.bufs.resize(first);
+                continue;
             }
             w.pBufferInfo = &out.bufs[first];
             out.writes.push_back(w);
         }
+        // (TexelDesc) each element's view as the variant's shader reads it: texel_plan's (texel_codec.h; a count-1 descriptor may
+        // take a codec, an array never: texel_plan_native), as pieces where the variant binds it as pieces (its SegSig entry), and,
+        // where it is absent (unbound, no view, a zero plan, a piece that failed), the stand-in of the format its shader declares
+        // (null_dummies.h texel_zero_format, from the variant's texel answer) with its presence bit clear; on a device with
+        // nullDescriptor, or off Apple, an absent one stays VK_NULL_HANDLE as before
         auto texel_views = [&](const auto& list, VkDescriptorType type, bool storage) {
-            for (const auto& d : list) {
-                VkWriteDescriptorSet w = write(type, d.count);
-                const size_t first = out.views.size();
+            const uint16_t stage_index = (uint16_t)(&st - p.stages.data());
+            const Shader::SegEntry::Kind kind = storage ? Shader::SegEntry::Kind::ImgBuf : Shader::SegEntry::Kind::TexBuf;
+            for (size_t index = 0; index < list.size(); index++) {
+                const auto& d = list[index];
+                uint32_t pieces = 1;
+                if (kMacPaths && d.count == 1 && p.seg.hash)   // (mac_paths.h: no segmented variant off Apple)
+                    for (const SegSig::Entry& e : p.seg.entries)
+                        if (e.stage == stage_index && e.e.kind == kind && e.e.desc == index) pieces = std::max<uint32_t>(e.e.pieces, 1);
+                uint8_t answer = null_dummies::kNoAnswer;   // (the variant's codec for it: its texel answer, desc | kTexelAnswer)
+                for (const Program::Answer& a : p.answers)
+                    if ((a.desc & Program::kTexelAnswer) && (size_t)(a.desc & ~Program::kTexelAnswer) == index && a.image == storage &&
+                        a.stage == stage_index)
+                        answer = a.type;
+                Shader::ImageFormat declared = Shader::ImageFormat::Typeless;   // (a uniform texel buffer's accesses declare none)
+                bool is_integer = false;
+                if constexpr (requires { d.format; }) declared = d.format, is_integer = d.is_integer;
+                VkWriteDescriptorSet w = write(type, d.count == 1 ? pieces : d.count);
+                out.texel_firsts.push_back({(uint32_t)out.writes.size(), (uint32_t)out.views.size()});
                 for (uint32_t k = 0; k < d.count; k++) {
                     const uint32_t handle = handle_of(s, st, d, k);
                     desc_fp_note(handle);   // (Descriptor reuse)
                     nvn_tex t;
                     nvn_view v;
                     bool has_view = false;
-                    VkBufferView bv = VK_NULL_HANDLE;
-                    if (handle && texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view))
-                        bv = texel_buffer_view(&t, has_view ? &v : nullptr, storage);
-                    out.views.push_back(bv);
+                    const uint32_t slots = d.count == 1 ? pieces : 1;
+                    const size_t at = out.views.size();
+                    out.views.resize(at + slots, VK_NULL_HANDLE);
+                    bool real = false;
+                    if (handle && texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view)) {
+                        const nvn_view* vp = has_view ? &v : nullptr;
+                        const VkFormat native = vk_format(view_nvn_format(&t, vp)).format;
+                        const texel_codec::Plan plan = d.count == 1 ? texel_plan(native, declared, storage)
+                                                                    : texel_plan_native(native, declared, storage);
+                        if (slots > 1)
+                            real = texel_piece_views(&t, vp, storage, plan, slots, &out.views[at]);
+                        else
+                            real = (out.views[at] = texel_buffer_view(&t, vp, storage, plan)) != VK_NULL_HANDLE;
+                        real = real && !plan.zero;   // (a zero view on a bound slot is read as absent: consumer plan R3c)
+                    }
+                    if (!real) {   // (absent: every slot the stand-in, or VK_NULL_HANDLE where none are made; never a partial array)
+                        VkBufferView z = VK_NULL_HANDLE;
+                        if (kMacPaths && dummies.made) {   // (mac_paths.h: the stand-ins are Metal's alone, null_dummies_on)
+                            const VkFormat zf = null_dummies::texel_zero_format(storage, answer, declared, is_integer);
+                            z = texel_zero_view(zf, storage);
+                            if (!z) stand_in_missing(storage ? "storage texel" : "uniform texel", (uint32_t)zf, (uint32_t)index);
+                        }
+                        for (uint32_t j = 0; j < slots; j++) out.views[at + j] = z;
+                    }
+                    out.present(real);
                 }
-                w.pTexelBufferView = &out.views[first];
-                out.writes.push_back(w);
+                out.writes.push_back(w);   // (pTexelBufferView set at the build's end: texel_firsts)
             }
         };
         texel_views(info.texture_buffer_descriptors, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, false);
@@ -6308,6 +7155,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         if (hr.nonzero_dummy) st_dummy_textures++;
                         if (draw_overhead_lean::image_unbindable(hr.img, dev.null_descriptor)) out.unbindable_image = true;
                         out.imgs.push_back(hr.img);
+                        out.present(!hr.fp_dummy && !hr.nonzero_dummy);   // (TexelDesc: the element's presence bit, as the plain path sets it)
                         continue;
                     }
                     const uint32_t pre_slot_ver = texture_slot_version((int)(handle & 0xFFFFF));
@@ -6327,6 +7175,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
                     if (draw_overhead_lean::image_unbindable(img, dev.null_descriptor)) out.unbindable_image = true;
                     out.imgs.push_back(img);
+                    out.present(raw_view != VK_NULL_HANDLE);   // (TexelDesc: the element's presence bit, as the plain path sets it)
                     const uint64_t r_now = registrations_generation();
                     const uint64_t d_now = texture_destroy_generation();
                     const uint64_t s_now = sampler_registrations_generation();
@@ -6438,14 +7287,32 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 const VkImageView raw_view = view;
                 const bool depth_img = view && is_depth_texture(tex);
                 if (view && tex && tex->gpu_written) draw_sampled().push_back(tex);
+                // (TexelDesc) a stand-in where nothing real is bound: the zero image of its view type and class, sampled through the
+                // null samplers (a depth one comparing NEVER: 0); a real view whose sampler could not be made takes the default one
+                // (VUID-VkWriteDescriptorSet-descriptorType-00325). Only where the stand-ins are made (dummies.made)
+                const bool real = view != VK_NULL_HANDLE;
+                VkSampler sampler = VK_NULL_HANDLE;
+                if (!real) {
+                    st_dummy_textures += handle != 0;
+                    if (kMacPaths && dummies.made) {   // (mac_paths.h: the stand-ins are Metal's alone, null_dummies_on)
+                        view = dummy_sampled(d);
+                        sampler = null_dummies::sampled_class(d.is_depth, d.is_integer, d.type) == null_dummies::SampledClass::Depth
+                                      ? dummies.null_compare_sampler
+                                      : dummies.null_sampler;
+                    }
+                    if (!view) view = dummy_view;   // (#403's generic view, a depth one for a depth sampler, without nullDescriptor and where a stand-in is missing)
+                }
+                if (!sampler) {
+                    // (an image of one level: no anisotropy of the row's, sampler_make)
+                    sampler = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
+                    if (!sampler && real && kMacPaths && dummies.made) sampler = d.is_depth ? dummies.default_compare_sampler : dummies.default_sampler;
+                }
                 if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
-                if (!view) view = dummy_view, st_dummy_textures += handle != 0;
-                // (an image of one level: no anisotropy of the row's, sampler_make)
-                const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
-                const VkDescriptorImageInfo actual_img{samp, view,
+                const VkDescriptorImageInfo actual_img{sampler, view,
                     depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
                 if (draw_overhead_lean::image_unbindable(actual_img, dev.null_descriptor)) out.unbindable_image = true;
                 out.imgs.push_back(actual_img);
+                out.present(real);
                 if (tm_mode == 2 && !is_table) {
                     tex_desc_checks++;
                     const bool touch_expected = peek_res.hit && peek_res.tex && peek_res.tex_epoch != tm_epoch;
@@ -6481,11 +7348,11 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         tm_reg = r_now, tm_sgen = s_now;
                         tex_desc_memo::sync_generations(*tm_st, tm_reg, tm_sgen, texture_slot_version, desc_span_fast_on());
                     }
-                    if (handle == 0 && samp != VK_NULL_HANDLE) {
-                        tm_st->zero_sampler[d.is_depth ? 1 : 0] = samp;
-                    } else if (handle != 0 && samp != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
+                    if (handle == 0 && sampler != VK_NULL_HANDLE) {
+                        tm_st->zero_sampler[d.is_depth ? 1 : 0] = sampler;
+                    } else if (handle != 0 && sampler != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
                                texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver) {
-                        tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, samp, raw_view, tex, depth_img,
+                        tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, sampler, raw_view, tex, depth_img,
                                              tm_dgen, pre_slot_ver, tm_epoch);
                     }
                 }
@@ -6502,7 +7369,13 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 desc_fp_note(handle);   // (Descriptor reuse)
                 Texture* tex = nullptr;
                 uint32_t level = 0;
-                VkImageView view = handle ? texture_view_of(handle, vt, ViewUse::Storage, image_format(d.format), &tex, &level)
+                // (longshot, MoltenVK: no storage writes without a format, so a typeless image takes its texture's format, and a
+                // shader's integer stores into it (the game's tiled lighting packs RGB9E5 into its R11G11B10 scene) were converted, not
+                // kept as bits: the 3D a field of noise. An integer view keeps the bits, as the formatless store does elsewhere)
+                static const bool int_typeless = kMacPaths && dev.policy.typeless_int_view;   // (mac_paths.h: MoltenVK's)
+                const VkFormat want_fmt = int_typeless && d.format == Shader::ImageFormat::Typeless && d.is_integer
+                                              ? VK_FORMAT_R32_UINT : image_format(d.format);
+                VkImageView view = handle ? texture_view_of(handle, vt, ViewUse::Storage, want_fmt, &tex, &level)
                                           : VK_NULL_HANDLE;
                 if (view && tex && d.is_written) texture_written(tex, "a storage image of a draw");
                 if (view && tex) draw_sampled().push_back(tex);
@@ -6523,12 +7396,21 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 }
                 if (view && tex && d.is_written && (dump_on() || probe_on())) dump_written().push_back({tex, level});
                 if (dump_on()) dump_input(d.is_written ? 'W' : 'R', (uint32_t)out.imgs.size(), handle, view ? tex : nullptr);
-                if (!view && !dev.null_descriptor) view = dummies.view[(int)vt];
+                const bool real = view != VK_NULL_HANDLE;
+                if (!real && kMacPaths && dummies.made) view = dummy_storage(d);   // (TexelDesc: the zero image of its view type and format)
+                if (!view && !dev.null_descriptor) view = dummies.view[(int)vt];   // (#403's generic view, and where a stand-in is missing)
                 out.imgs.push_back({VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL});
+                out.present(real);
             }
             w.pImageInfo = &out.imgs[first];
             out.writes.push_back(w);
         }
+    }
+    // (TexelDesc) the texel writes' views, now that no more are added; and a graphics build's presence words kept for its draws
+    for (const auto& [wi, vi] : out.texel_firsts) out.writes[wi].pTexelBufferView = out.views.data() + vi;
+    if (kMacPaths && !p.compute) {   // (mac_paths.h: presence words are pushed only on Apple, Program::presence_words)
+        GfxPresence& g = gfx_presence_built();
+        g.prog = &p, g.gen++, g.words = out.presence;
     }
 }
 
@@ -6583,6 +7465,7 @@ struct Pushed {
     std::vector<uint32_t> at;
 };
 TLS_OBJECT(pushed, std::array<Pushed, 2>)   // [graphics, compute]
+thread_local VkDescriptorSet last_desc_set = VK_NULL_HANDLE;   // (the set a draw last bound at the graphics bind point: MeshBatch's desc_carry)
 
 void pack_template_data(const DescWriter& wr, uint8_t* dst) {
     for (const VkWriteDescriptorSet& w : wr.writes) {
@@ -6765,11 +7648,189 @@ std::atomic<bool> st_left_workers{false};
 void prepare_left_workers_note() { st_left_workers.store(true); }
 bool prepare_left_workers() { return st_left_workers.load(); }
 void draw_skip_report(double frames) { skip_report_impl(frames), fine_report(frames); }
+void draw_mode_census_report(const char* when) {
+    if (!mode_census::kOn) return;
+    for (const std::string& line : mode_tally.report(when, !dev.eds3_polygon)) logf("%s", line.c_str());
+}
+// ---- (longshot, device_policy.h index8_size) A MoltenVK device's 8-bit indexed draws, which MoltenVK widens to 16 bits on the GPU into its
+// command pools' temporary buffers: counted, with the bytes a direct draw's bind gives and what each draw's pool holds from its
+// indices to its end (all MoltenVK widens of a buffer bound to its end). Log-only: what is bound and drawn is not changed. Reported
+// with the frame statistics (draw_index8_report). Quads are not counted: draw() makes their indices 32-bit ----
+struct Index8Tally {
+    std::atomic<int64_t> direct{0}, indirect{0}, rest_known{0};
+    std::atomic<uint64_t> direct_bytes{0}, rest_bytes{0}, rest_max{0};
+};
+Index8Tally index8_tally;
+void index8_note(const DrawArgs& d) {
+    if (!kMacPaths) return;   // (mac_paths.h: dev.policy.driver_census, MoltenVK's, is the caller's gate)
+    Index8Tally& t = index8_tally;
+    (d.indirect ? t.indirect : t.direct).fetch_add(1, std::memory_order_relaxed);
+    if (!d.indirect) t.direct_bytes.fetch_add((uint64_t)std::max(d.count, 1), std::memory_order_relaxed);   // (index_bytes, a byte each)
+    const uint64_t end = d.ibuf < (1ull << 40) ? gpu_pool_end(d.ibuf) : 0;   // (guest addresses only: a pool's end there is its own)
+    if (end <= d.ibuf) return;
+    const uint64_t rest = end - d.ibuf;
+    t.rest_known.fetch_add(1, std::memory_order_relaxed);
+    t.rest_bytes.fetch_add(rest, std::memory_order_relaxed);
+    for (uint64_t m = t.rest_max.load(std::memory_order_relaxed); rest > m && !t.rest_max.compare_exchange_weak(m, rest);) {
+    }
+}
+void widen8_report(const char* when);
+void draw_index8_report(const char* when) {
+    if (!dev.policy.driver_census) return;
+    const Index8Tally& t = index8_tally;
+    const int64_t direct = t.direct.load(), indirect = t.indirect.load(), known = t.rest_known.load();
+    logf("vk: 8-bit indices (%s; MoltenVK widens them to 16 bits on the GPU, in its command pools' temporary buffers): %lld direct draws "
+         "bound %s (%.1f KB of indices in all), %lld indirect draws bound to their pool's end; their pools held %.1f MB from the "
+         "indices to their end a draw on average, %.1f MB at most (%lld draws in a pool; bound to the end, MoltenVK's temporary is "
+         "the next power of two over twice that)",
+         when, (long long)direct, dev.index8_size ? "with their own size" : "to their pool's end", t.direct_bytes.load() / 1024.0,
+         (long long)indirect, known ? (double)t.rest_bytes.load() / known / 1048576.0 : 0.0, t.rest_max.load() / 1048576.0,
+         (long long)known);
+    widen8_report(when);
+}
+/// (FanKey) Only on MoltenVK: the census's line, totals so far. Log-only
+void draw_fan_census_report(const char* when) {
+    if (!dev.policy.driver_census) return;
+    logf("%s", fan_tally.report(when).c_str());
+}
 void pipe_fast_close() { pipe_fast_log("close"); }
 void push_constants_disturbed();
 void descriptors_disturbed() {
     pushed()[0].cmd = pushed()[1].cmd = VK_NULL_HANDLE;
     push_constants_disturbed();
+}
+
+// ---- (longshot, device_policy.h index8_raw: widen8.h) Restart-off 8-bit draws given NVN's 0xFF (vertex 255), not MoltenVK's 0xFFFF (a
+// restart). A restart-off 8-bit indexed draw no range of the open pass serves has its indices widened zero-extended by LS on the GPU,
+// from its own binding, its pass ended for it (widen8_before_draw); begin_pass records that widening between its pass-start barrier and
+// the pass (widen8_before_pass), and draw() binds a range's 16-bit indices (widen8_range) only where widen8::Table::find allows: the
+// same pass instance, the same binding, no draw before it in the pass that may write memory. Everything else binds its 8-bit indices
+// as before ----
+struct W8Pipe {
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkBuffer census = VK_NULL_HANDLE;   // (widen8::kCensusWords words, host-visible, zero at first: the 0xFF the widenings met)
+    VmaAllocation census_alloc = nullptr;
+    volatile uint32_t* census_words = nullptr;
+};
+const W8Pipe& w8_pipe() {
+    static const W8Pipe made = [] {
+        W8Pipe c;
+        void* mapped = nullptr;
+        const uint64_t census_bytes = 4 * widen8::kCensusWords;
+        if (dev.push_descriptor && vkCmdPushDescriptorSetKHR &&
+            create_buffer_cached(census_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, c.census, c.census_alloc, &mapped, false) && mapped) {
+            std::memset(mapped, 0, census_bytes);
+            flush_mapped(c.census_alloc, census_bytes);
+            c.census_words = (volatile uint32_t*)mapped;
+            VkDescriptorSetLayoutBinding b[3];
+            for (uint32_t i = 0; i < 3; i++) b[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+            li.bindingCount = 3, li.pBindings = b;
+            VkDescriptorSetLayout set = VK_NULL_HANDLE;
+            const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(widen8::Push)};
+            VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pi.setLayoutCount = 1, pi.pSetLayouts = &set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            mi.codeSize = sizeof WIDEN8_COMP_SPV, mi.pCode = WIDEN8_COMP_SPV;
+            VkShaderModule m = VK_NULL_HANDLE;
+            if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set) == VK_SUCCESS &&
+                vkCreatePipelineLayout(dev.device, &pi, nullptr, &c.layout) == VK_SUCCESS &&
+                vkCreateShaderModule(dev.device, &mi, nullptr, &m) == VK_SUCCESS) {
+                VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+                ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+                ci.layout = c.layout;
+                if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &c.pipe) != VK_SUCCESS) c.pipe = VK_NULL_HANDLE;
+            }
+            if (m) vkDestroyShaderModule(dev.device, m, nullptr);
+        }
+        logf("vk: 8-bit indices widened by LS: %s", c.pipe ? "the pipeline is ready"
+                                                           : "the pipeline was not made, MoltenVK widens every 8-bit index buffer as before");
+        return c;
+    }();
+    return made;
+}
+/// The census as the GPU has left it so far (the report only: no fence is waited on)
+uint32_t w8_census(const W8Pipe& wp) {
+    if (!wp.census_words) return 0;
+    invalidate_mapped(wp.census_alloc, 4 * widen8::kCensusWords);
+    return wp.census_words[0];
+}
+namespace {   // (this file's own: the tallies, and each thread's table, pass serial, draw flag and at-draw request)
+struct W8Tally {
+    // (the draws with restart off by how they were bound: from a range widened at the draw (their own, or an earlier draw's of their
+    // pass), 8-bit (MoltenVK's 0xFF to 0xFFFF); the ranges widened, the passes ended for them, and those asked for but not made)
+    std::atomic<int64_t> off_at_draw{0}, off_8bit{0}, at_draw_ranges{0}, at_draw_splits{0}, at_draw_unbound{0};
+};
+W8Tally w8_tally;
+TLS_OBJECT(w8_table, widen8::Table)
+thread_local uint64_t w8_serial = 0;    // (this thread's pass instances begun: begin_pass's)
+/// A restart-off 8-bit draw's request, for the pass instance `serial` begun for it on cmd: its own binding (src) and its indices (n),
+/// widened zero-extended into dst (widen8_before_draw takes it before its pass ends; widen8_before_pass records it)
+struct W8AtDraw {
+    uint64_t serial = 0, cmd = 0;
+    widen8::Want want;
+    BufferRef src;
+    SegArenaRef dst;
+    uint64_t n = 0;
+};
+thread_local W8AtDraw w8_at_draw;
+} // namespace
+/// The pass instance `serial` about to begin on cmd (begin_pass, after its pass-start barrier): the range of the restart-off draw that
+/// asked for it (widen8_before_draw), widened zero-extended from the draw's own binding into the recording's arena, after a full
+/// barrier (every earlier write, as MoltenVK's widening at the draw sees them), with one barrier from the widening to the index reads.
+/// Nothing is recorded without one
+void widen8_before_pass(VkCommandBuffer cmd, uint64_t serial) {
+    widen8::Table& t = w8_table();
+    const uint64_t c = (uint64_t)(uintptr_t)cmd;
+    t.begin(serial, c);
+    const W8AtDraw ask = std::exchange(w8_at_draw, W8AtDraw{});   // (the draw beginning this pass again, if it asked for its range)
+    if (ask.serial != serial || ask.cmd != c || !ask.dst || cmd != rec_cmd || !cur) return;
+    const W8Pipe& wp = w8_pipe();
+    if (!wp.pipe) return;
+    const uint64_t align = std::max<uint64_t>(dev.props.limits.minStorageBufferOffsetAlignment, 4);
+    t.ranges.push_back({ask.want.ibuf, ask.n, ask.want.indirect, (uint64_t)(uintptr_t)ask.src.buffer, ask.src.offset,
+                        (uint64_t)(uintptr_t)ask.dst.buffer, ask.dst.offset});
+    w8_tally.at_draw_ranges.fetch_add(1, std::memory_order_relaxed);
+    full_barrier(cmd, "barrier (before a draw's 8-bit indices are widened)");
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp.pipe);
+    count_draws::Window sw = count_draws::window(ask.src.offset, ask.n, align);
+    sw.range = (sw.range + 3) & ~3ull;   // (whole words: a pool's buffer ends on a page)
+    const VkDescriptorBufferInfo bi[3] = {{ask.src.buffer, sw.offset, sw.range},
+                                          {ask.dst.buffer, ask.dst.offset, widen8::dst_bytes(ask.n)},
+                                          {wp.census, 0, 4 * widen8::kCensusWords}};
+    VkWriteDescriptorSet wr[3]{};
+    for (uint32_t k = 0; k < 3; k++) {
+        wr[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, wr[k].dstBinding = k, wr[k].descriptorCount = 1;
+        wr[k].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, wr[k].pBufferInfo = &bi[k];
+    }
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp.layout, 0, 3, wr);
+    const widen8::Push pc{(uint32_t)(ask.src.offset - sw.offset), (uint32_t)ask.n};
+    vkCmdPushConstants(cmd, wp.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vkCmdDispatch(cmd, widen8::groups(ask.n), 1, 1);
+    descriptors_disturbed();   // (what bind_descriptors remembers pushing at the compute bind point is not what is bound now)
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT;
+    b.dstAccessMask = VK_ACCESS_2_INDEX_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1, dep.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
+/// (with draw_index8_report's line, MoltenVK only, with index8_raw on or once a widening was made) how the restart-off draws were bound,
+/// with the GPU's census of the 0xFF their widened indices held (no fence waited on)
+void widen8_report(const char* when) {
+    const W8Tally& t = w8_tally;
+    const bool made = t.at_draw_ranges.load() != 0;
+    if (!dev.index8_raw && !made) return;
+    const uint32_t ff = made ? w8_census(w8_pipe()) : 0;
+    logf("vk: 8-bit indices widened by LS (%s; RX_VK_INDEX8_RAW): draws with restart off: %lld bound with indices widened zero-extended "
+         "at the draw (%lld ranges widened, %lld passes ended for them, %lld not widened there: not in the recording, past the limit, "
+         "no pipeline or no arena room), %lld bound 8-bit (MoltenVK's 0xFF to 0xFFFF, a restart); the GPU's census of the 0xFF met: %u",
+         when, (long long)t.off_at_draw.load(), (long long)t.at_draw_ranges.load(), (long long)t.at_draw_splits.load(),
+         (long long)t.at_draw_unbound.load(), (long long)t.off_8bit.load(), ff);
 }
 bool stream_holds(const uint8_t* base, uint64_t at, uint64_t n) {
     return cur && cur->mapped == base && n && at + n >= at && at + n <= cur->used;
@@ -6912,6 +7973,7 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
         vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
         vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
     }
+    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) last_desc_set = set;   // (MeshBatch's desc_carry)
     return true;
 }
 
@@ -7433,6 +8495,7 @@ struct DescBound {
     uint64_t build_id = 0;
     uint64_t tex_gen[8]{}, ssbo_gen[8]{}, ubo_gen[8]{};
     uint8_t stage_mask = 0;
+    bool depth_sampled = false;   // (a depth texture pushed in its read-only layout: desc_carry pushes GENERAL, so none is carried)
     // (Descriptor reuse: the versions of the slots the last build resolved, the samplers' generation it saw, and whether it
     // sampled an unregistered slot; the same draw keeps its descriptors while none of those moved)
     std::vector<uint64_t> fp;
@@ -7440,6 +8503,9 @@ struct DescBound {
     bool fp_on = false;   // (the last build recorded its handles: one made with the row off has none to check)
     uint64_t samp = 0, destroy = 0;
     bool depth_feedback = false;
+    // (SegBind: the set held a gathered snapshot, or piece arrays, and gpu_bind_stamp() as it was built)
+    bool seg_gathered = false, seg_pieces = false;
+    uint64_t seg_stamp = 0;
 };
 int64_t st_desc_slotgen_saves;   // (reuses the global registrations' generation check would have rebuilt for)
 struct LastVb { VkBuffer b[16]; VkDeviceSize o[16], z[16], s[16]; };
@@ -7452,11 +8518,170 @@ struct VertexSet {
     bool on = false;
 };
 struct IndexBind {
-    uint64_t buffer = 0, offset = 0;
+    uint64_t buffer = 0, offset = 0, size = VK_WHOLE_SIZE;
     uint32_t type = 0;
     bool on = false;
 };
 int64_t st_desc_reused;
+
+// ---- (longshot, MeshBatch: mesh_batch.h) on MoltenVK, a pass's mesh fallback draws drawn in that pass, their dispatches first. The open
+// batch's pass is recorded into secondary command buffers, a segment a member (MeshBatchPass::segs), and emitted into the primary as it
+// ends (end_pass: mesh_batch_emit); its members' argument conversions and dispatches go into the primary before it ----
+struct MeshBatchPass {
+    mesh_batch::State st;
+    VkCommandBuffer primary = VK_NULL_HANDLE;   // (the recording's command buffer: the members' dispatches, then the pass)
+    std::vector<VkCommandBuffer> segs;          // (the segments in order; the last is being recorded)
+    VkRenderingAttachmentInfo ca[8]{}, da{}, sa{};   // (depth and stencil apart: a depth-only clear leaves stencil)
+    VkRenderingInfo ri{};                       // (the pass's attachments as begin_pass made them: its rendering, begun at the emission)
+    VkFormat cf[8]{};
+    VkCommandBufferInheritanceRenderingInfo inh{};   // (what each segment continues: those attachments' formats and samples)
+};
+TLS_OBJECT(mesh_bp, MeshBatchPass)   // (the thread's batch: vectors inside, so made on first use, as test_tls_objects asks)
+/// Whether the thread's batch is open. Off Apple a constant false (mac_paths.h): a batch opens only with mesh_batch_on, MoltenVK's alone
+bool mesh_bp_open() { return kMacPaths && mesh_bp().st.open; }
+thread_local bool mesh_batch_opens = false;   // (draw(): its fallback draw's dispatches are recorded, and its begin_pass may open a batch)
+// (a pass end the replay without batching makes at this draw, for its argument conversion or its dispatches, not made because they went
+// before the open batch's pass: made at the draw's end unless the draw joined (its segment's virtual split is that end) or the pass ended)
+thread_local bool mesh_batch_owed = false;
+struct MeshBatchOwed {   // (the draw's, on every way out of it)
+    ~MeshBatchOwed() {
+        if (!kMacPaths || !mesh_batch_owed) return;   // (mac_paths.h: never owed off Apple)
+        mesh_batch_owed = false;
+        if (!mesh_bp().st.open) return;
+        end_pass(mesh_bp().primary);
+    }
+};
+bool desc_carry(VkCommandBuffer to, bool record);   // (below: the graphics descriptors a draw may keep, bound again in another command buffer)
+void draw_binds_carry(VkCommandBuffer to);          // (below: what the old command buffer had bound, forgotten or bound again in `to`)
+
+/// The command buffer a draw or a clear in the open pass records into: the batch's segment where cmd is its primary
+VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) {
+    if (!mesh_bp_open()) return cmd;
+    const MeshBatchPass& b = mesh_bp();
+    return b.st.open && cmd == b.primary ? b.segs.back() : cmd;
+}
+/// Whether what cmd records reaches the GPU in the thread's recording, so that it may read the recording's stream: the recording's own
+/// command buffer, or the open batch's segment while its primary is that command buffer (mesh_batch_emit executes the segments there,
+/// in the same submission, after the stream is flushed: draw_flush_recording)
+bool records_into_recording(VkCommandBuffer cmd) {
+    if (!cur || !cmd) return false;
+    if (cmd == rec_cmd) return true;
+    if (!mesh_bp_open()) return false;
+    const MeshBatchPass& b = mesh_bp();
+    return b.st.open && b.primary == rec_cmd && !b.segs.empty() && cmd == b.segs.back();
+}
+/// Whether a fallback draw's argument conversion may be recorded into cmd before the open batch's pass, which then stays open: cmd is its
+/// primary and no draw of the pass may write memory (the game's records the conversion reads)
+bool mesh_batch_holds(VkCommandBuffer cmd) {
+    if (!kMacPaths) return false;   // (mac_paths.h: no batch opens off Apple)
+    const MeshBatchPass& b = mesh_bp();
+    return b.st.holds() && cmd == b.primary;
+}
+/// A segment begun and made the one recorded: a secondary command buffer of the recording slot's pool, continuing the pass's rendering
+/// (false: none could be had)
+bool mesh_batch_segment_begin() {
+    RecordingRes& r = *cur;
+    if (!r.batch_pool) {
+        VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = dev.queue_family;
+        pi.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        if (vkCreateCommandPool(dev.device, &pi, nullptr, &r.batch_pool) != VK_SUCCESS) {
+            r.batch_pool = VK_NULL_HANDLE;
+            return false;
+        }
+    }
+    if (r.batch_used == r.batch_cbs.size()) {
+        VkCommandBuffer more[8]{};
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = r.batch_pool, ai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY, ai.commandBufferCount = 8;
+        if (vkAllocateCommandBuffers(dev.device, &ai, more) != VK_SUCCESS) return false;
+        r.batch_cbs.insert(r.batch_cbs.end(), more, more + 8);
+    }
+    const VkCommandBuffer cb = r.batch_cbs[r.batch_used];
+    VkCommandBufferInheritanceInfo ii{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+    ii.pNext = &mesh_bp().inh;
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+    bi.pInheritanceInfo = &ii;
+    if (vkBeginCommandBuffer(cb, &bi) != VK_SUCCESS) return false;
+    r.batch_used++;
+    std::vector<VkCommandBuffer>& segs = mesh_bp().segs;
+    if (!segs.empty()) vkEndCommandBuffer(segs.back());   // (the segment before it is complete)
+    segs.push_back(cb);
+    draw_binds_carry(cb);   // (a secondary command buffer begins with nothing bound)
+    return true;
+}
+/// begin_pass: a batch opened on cmd for the fallback draw whose dispatches draw() just recorded (mesh_batch_opens), ri kept for the
+/// emission and its first segment begun. False: an ordinary pass (BC targets' block images and passes with no attachment are not batched)
+bool mesh_batch_open(VkCommandBuffer cmd, const Targets& at, const VkRenderingInfo& ri) {
+    if (!kMacPaths || !mesh_batch_opens || cmd != rec_cmd || !cur || at.has_block_images || (!at.n && !at.depth) || !mesh_batch_on() ||
+        !desc_carry(VK_NULL_HANDLE, false))
+        return false;
+    MeshBatchPass& b = mesh_bp();
+    for (int i = 0; i < 8; i++) {
+        b.ca[i] = i < (int)ri.colorAttachmentCount ? ri.pColorAttachments[i] : VkRenderingAttachmentInfo{};
+        b.cf[i] = i < at.n && at.color_view[i] ? at.color_format[i] : VK_FORMAT_UNDEFINED;
+    }
+    b.da = ri.pDepthAttachment ? *ri.pDepthAttachment : VkRenderingAttachmentInfo{};
+    b.sa = ri.pStencilAttachment ? *ri.pStencilAttachment : VkRenderingAttachmentInfo{};
+    b.ri = ri;
+    b.ri.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+    b.ri.pColorAttachments = b.ca;
+    b.ri.pDepthAttachment = ri.pDepthAttachment ? &b.da : nullptr;
+    b.ri.pStencilAttachment = ri.pStencilAttachment ? &b.sa : nullptr;
+    b.inh = VkCommandBufferInheritanceRenderingInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
+    b.inh.colorAttachmentCount = (uint32_t)at.n;
+    b.inh.pColorAttachmentFormats = b.cf;
+    b.inh.depthAttachmentFormat = ri.pDepthAttachment ? at.depth_format : VK_FORMAT_UNDEFINED;
+    b.inh.stencilAttachmentFormat = ri.pStencilAttachment ? at.depth_format : VK_FORMAT_UNDEFINED;
+    b.inh.rasterizationSamples = at.samples;
+    b.primary = cmd;
+    b.segs.clear();
+    if (!mesh_batch_segment_begin()) return false;
+    b.st.begin();
+    mesh_batch_tally.batches++, mesh_batch_tally.members++;
+    return true;
+}
+/// end_pass: the open batch's pass into its primary, whose rendering begins only now: each run of segments (mesh_batch::State::runs)
+/// its own rendering with those segments executed in it, a run after the first after a full barrier, as the replay's own pass after
+/// work begins (pass_start_barrier). The last run's rendering is left for end_pass to end (and what draws find bound, carried into the
+/// primary after it: draw_binds_carry). Returns the primary, whatever command buffer end_pass was given (the primary or a segment)
+VkCommandBuffer mesh_batch_emit() {
+    MeshBatchPass& b = mesh_bp();
+    const VkCommandBuffer cmd = b.primary;
+    vkEndCommandBuffer(b.segs.back());   // (the earlier segments were ended as the next began)
+    gprof_begin(cmd);
+    bool first = true;
+    b.st.runs([&](size_t from, size_t to) {
+        if (!first) {
+            vkCmdEndRendering(cmd);
+            full_barrier(cmd, "barrier (pass start)");
+            st_passes++;
+        }
+        vkCmdBeginRendering(cmd, &b.ri);
+        vkCmdExecuteCommands(cmd, (uint32_t)(to - from), b.segs.data() + from);
+        if (first) {   // (the pass's clears are the first run's: a later run loads what the earlier ones drew)
+            for (VkRenderingAttachmentInfo& a : b.ca) a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            b.da.loadOp = b.sa.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
+        first = false;
+    });
+    mesh_batch_tally.splits += b.st.splits();
+    b.st.close(), b.segs.clear();
+    return cmd;
+}
+/// draw_begin_recording: the slot's segments back to their pool, its last submission done. No batch is open here: a recording ends its
+/// pass, and with it the batch, before it is submitted
+void mesh_batch_recording_begun(RecordingRes& r) {
+    if (r.batch_pool) vkResetCommandPool(dev.device, r.batch_pool, 0);
+    r.batch_used = 0;
+    MeshBatchPass& b = mesh_bp();
+    if (b.st.open) {
+        logf_at(log_error, "vk: mesh batch: a batch left open at a recording's begin (%zu segments): not drawn", b.segs.size());
+        b.st.close(), b.segs.clear();
+    }
+    mesh_batch_owed = false;
+}
 
 thread_local uint64_t targets_serial = ~0ull;   // (the state's render targets resolved once per NOP_SET_RT)
 thread_local Targets cached_targets;
@@ -7557,6 +8782,17 @@ bool pending_targets_match(const PendingClears& p, const Targets& b) {
     return true;
 }
 
+
+/// Whether begin_pass keeps the open pass for at: the same attachments and extent, in the depth layout begin_pass would give it
+/// (Widen8's widen8_before_draw asks it first too)
+bool pass_keeps(const Pass& ps, const Targets& at) {
+    bool same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+                ps.n == at.n && ps.width == at.width && ps.height == at.height;
+    for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+    return same;
+}
+
+/// depth_clear_aspect: a whole clear that opens the pass is the depth's and/or the stencil's load op (clear_depth_stencil)
 void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth_clear_aspect = 0,
                 VkClearDepthStencilValue depth_clear_val = VkClearDepthStencilValue(),
                 uint8_t color_clear_mask = 0, const VkClearColorValue* color_clear_val = nullptr) {
@@ -7565,9 +8801,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     if (cmd_fast_on() && ps.open && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial) {
         same = (!at.depth || ps.depth_layout == at.depth_layout) && !depth_clear_aspect && !color_clear_mask;
     } else {
-        same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
-               ps.n == at.n && ps.width == at.width && ps.height == at.height && !depth_clear_aspect && !color_clear_mask;
-        for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+        same = pass_keeps(ps, at) && !depth_clear_aspect && !color_clear_mask;
     }
     if (same) return;
     int consumed_clears = 0;
@@ -7594,6 +8828,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
                              at.width == at.depth->width && at.height == at.depth->height;
         texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
     }
+    widen8_before_pass(cmd, ++w8_serial);   // (Widen8: the 8-bit indices of the draws ahead widened for this pass, MoltenVK only)
     work_since_barrier = true;
     VkRenderingAttachmentInfo ca[8]{};
     for (int i = 0; i < at.n; i++) {
@@ -7641,14 +8876,17 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     ri.pColorAttachments = ca;
     if (at.depth && depth_aspect(at.depth_format)) ri.pDepthAttachment = &da;
     if (at.depth && has_stencil(at.depth_format)) ri.pStencilAttachment = &sa;
-    gprof_begin(cmd);
+    // (MeshBatch: the fallback draw's pass opened in a segment, its rendering begun in cmd at the emission. The span and the gprof pass
+    // asked of the segment are none (neither knows it): mesh_batch_emit begins them in cmd)
+    const VkCommandBuffer rec = mesh_batch_open(cmd, at, ri) ? mesh_bp().segs.back() : cmd;
+    gprof_begin(rec);
     ps.draws = 0, ps.format0 = at.n ? at.color_format[0] : at.depth_format;
     ps.wm_or = 0, ps.wm_n = 0;
     ps.clears = consumed_clears, ps.first_prog = 0;
     ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0;
     if (color_clear_mask) ps.written |= (uint16_t)color_clear_mask;
     if (depth_clear_aspect) ps.written |= 1u << 8;
-    vkCmdBeginRendering(cmd, &ri);
+    if (rec == cmd) vkCmdBeginRendering(cmd, &ri);
     ps.open = true;
     st_passes++;
 }
@@ -7754,6 +8992,36 @@ thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0
 thread_local uint32_t fallback_fit_shift = 0;
 thread_local uint64_t fallback_indirect_input = 0;
 
+// (MeshCountDraws) the draw index a fallback stage reads (emit_spirv.h MESH_DRAW_ID_PUSH_OFFSET): 0, or record i of a count draw
+thread_local uint32_t fallback_draw_id = 0;
+
+/// (TexelDesc) A program's presence words (Program::presence_words of them) pushed at PRESENCE_PUSH_OFFSET, after the push block: a
+/// dispatch's from the build it just made (dw()), a draw's from its graphics build (gfx_presence_built, which a dispatch in between
+/// leaves alone), or, when the draw reused its descriptors, the words its program last pushed. Words the build lacks are 0 (absent)
+void push_presence(VkCommandBuffer cmd, const Program& p) {
+    static_assert(Shader::Backend::SPIRV::PRESENCE_PUSH_OFFSET == kPushSize, "the presence words follow the push block");
+    if (!kMacPaths) return;   // (mac_paths.h: Program::presence_words is 0 off Apple, its null emulation Metal's alone)
+    const std::vector<uint32_t>* words = nullptr;
+    if (p.compute) {
+        if (dw().prog == &p) words = &dw().presence;
+    } else {
+        const GfxPresence& built = gfx_presence_built();
+        GfxPresence& pushed = gfx_presence_pushed();
+        if (built.prog == &p && (pushed.prog != &p || pushed.gen != built.gen)) pushed.prog = &p, pushed.gen = built.gen, pushed.words = built.words;
+        if (pushed.prog == &p) words = &pushed.words;
+    }
+    if (!words) {
+        static std::atomic<int> told{0};
+        if (told++ < 16)
+            logf_at(log_error, "vk: program %016llx: no presence words built for its push: every element pushed as absent",
+                    (unsigned long long)p.key);
+    }
+    static thread_local std::vector<uint32_t> data;
+    data.assign(p.presence_words, 0u);
+    if (words) std::copy_n(words->begin(), std::min<size_t>(words->size(), p.presence_words), data.begin());
+    vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::PRESENCE_PUSH_OFFSET, 4u * p.presence_words, data.data());
+}
+
 void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, uint32_t fallback_first = 0) {
     checkpoint(cmd, p, at ? 'd' : 'c');
     {   // (frame overlap, vk_replay.cpp: each draw and dispatch counted here, where every one comes by whatever it pushes.
@@ -7783,6 +9051,11 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
         std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_PUSH_OFFSET, &fallback_records_address, 8);
         std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET, &fallback_indirect_input, 8);
         std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET, &fallback_fit_shift, 4);
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_DRAW_ID_PUSH_OFFSET, &fallback_draw_id, 4);   // (MeshCountDraws)
+    }
+    if (p.draw_base) {   // (DrawBase: 0, whatever a task program's firsts above left there; draw() pushes a split call's own)
+        static_assert(Shader::Backend::SPIRV::DRAW_BASE_PUSH_OFFSET == Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET + 4);
+        std::memset(data + Shader::Backend::SPIRV::DRAW_BASE_PUSH_OFFSET, 0, 4);
     }
     if (p.uses_render_area && at) {
         // (at the block's own offset, 0, as Eden pushes it: the SPIR-V back end declares RenderAreaInfo at offset 0,
@@ -7792,6 +9065,7 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
         const float ra[4] = {(float)at->width, (float)at->height, 0.0f, 0.0f};
         std::memcpy(data + Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET, ra, sizeof ra);
     }
+    if (p.presence_words) push_presence(cmd, p);   // (TexelDesc: its own range past the block, whatever the cache below)
     CmdBound& cb = bound();
     if (cmd_fast_on() && cb.push_valid && cb.push_layout == p.layout && cb.push_stages == p.push_stages &&
         std::memcmp(cb.push_data, data, kPushSize) == 0)
@@ -7828,6 +9102,85 @@ bool desc_slots_kept(const DescBound& k, uint64_t reg_gen) {
     for (const uint64_t e : k.fp)
         if (texture_slot_version((int)(e & 0xFFFFF)) != (uint32_t)(e >> 20)) return false;
     return true;
+}
+/// (MeshBatch) The graphics descriptors the last draw bound, as bind_descriptors kept them (bound().desc: what a draw whose same_desc
+/// holds keeps), bound again in `to` (record), or only asked whether they can be. Pushed again from the words bind_descriptors kept of
+/// the push (each write's type and binding, then each descriptor's buffer, offset and range, sampler and view, or texel view; images in
+/// the general layout, as every write's are), or the set bound again. True also when nothing is kept (bound().desc.valid off)
+bool desc_carry(VkCommandBuffer to, bool record) {
+    CmdBound& cb = bound();
+    if (!cb.desc.valid || !cb.desc.prog) return true;
+    const Program& p = *cb.desc.prog;
+    if (!p.push) {
+        if (!last_desc_set) return false;
+        if (record) vkCmdBindDescriptorSets(to, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &last_desc_set, 0, nullptr);
+        return true;
+    }
+    Pushed& g = pushed()[0];
+    // (the words keep no layout and the push below is GENERAL: a sampled depth texture's read-only layout would be lost)
+    if (cb.desc.depth_sampled) return false;
+    if (g.layout != p.layout || !g.n || g.at.size() != g.n) return false;
+    const auto span = [&](size_t i, const uint64_t*& b, const uint64_t*& e) {
+        b = g.words.data() + g.at[i], e = g.words.data() + (i + 1 < g.n ? g.at[i + 1] : g.words.size());
+    };
+    const auto per = [](VkDescriptorType t) -> size_t {
+        switch (t) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: return 3;
+        case VK_DESCRIPTOR_TYPE_SAMPLER: case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: return 2;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: return 1;
+        default: return 0;
+        }
+    };
+    size_t nb = 0, ni = 0, nv = 0;
+    for (size_t i = 0; i < g.n; i++) {
+        const uint64_t *b, *e;
+        span(i, b, e);
+        const size_t k = b < e ? per((VkDescriptorType)(*b >> 32)) : 0;
+        if (!k || (size_t)(e - b - 1) % k) return false;
+        (k == 3 ? nb : k == 2 ? ni : nv) += (size_t)(e - b - 1) / k;
+    }
+    if (!record) return true;
+    static thread_local std::vector<VkWriteDescriptorSet> w;
+    static thread_local std::vector<VkDescriptorBufferInfo> bufs;
+    static thread_local std::vector<VkDescriptorImageInfo> imgs;
+    static thread_local std::vector<VkBufferView> views;
+    w.assign(g.n, VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET});
+    bufs.clear(), imgs.clear(), views.clear();
+    bufs.reserve(nb), imgs.reserve(ni), views.reserve(nv);   // (no reallocation below: the writes point into them)
+    for (size_t i = 0; i < g.n; i++) {
+        const uint64_t *b, *e;
+        span(i, b, e);
+        const VkDescriptorType t = (VkDescriptorType)(*b >> 32);
+        const size_t k = per(t), count = (size_t)(e - b - 1) / k;
+        w[i].dstBinding = (uint32_t)*b, w[i].descriptorType = t, w[i].descriptorCount = (uint32_t)count;
+        const uint64_t* q = b + 1;
+        if (k == 3) w[i].pBufferInfo = bufs.data() + bufs.size();
+        else if (k == 2) w[i].pImageInfo = imgs.data() + imgs.size();
+        else w[i].pTexelBufferView = views.data() + views.size();
+        for (size_t j = 0; j < count; j++, q += k) {
+            if (k == 3) bufs.push_back({(VkBuffer)(uintptr_t)q[0], q[1], q[2]});
+            else if (k == 2) imgs.push_back({(VkSampler)(uintptr_t)q[0], (VkImageView)(uintptr_t)q[1], VK_IMAGE_LAYOUT_GENERAL});
+            else views.push_back((VkBufferView)(uintptr_t)q[0]);
+        }
+    }
+    vkCmdPushDescriptorSetKHR(to, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, (uint32_t)g.n, w.data());
+    g.cmd = to;   // (the next draw's changes go to it as deltas)
+    return true;
+}
+/// (MeshBatch) The command buffer draws record into changed (a segment begun; the batch's segments executed in its primary): what the
+/// old one had bound is not in the new one. The pipeline, dynamic state, vertex streams and index buffer are forgotten (draw() binds them
+/// again after its begin_pass, where it asks); the compute bind point's pushes too (bound again in full); the graphics descriptors are
+/// bound again in `to` (desc_carry), since a draw keeping them decided so before its pass began. Where they could not be (never, once
+/// mesh_batch_open and mesh_batch_join have asked desc_carry), none is kept
+void draw_binds_carry(VkCommandBuffer to) {
+    CmdBound& cb = bound();
+    cb.dyn_valid = false, cb.vb_valid = false, cb.pipeline = VK_NULL_HANDLE;
+    cb.vertex_set.on = false, cb.ib.on = false;
+    pushed()[1].cmd = VK_NULL_HANDLE;
+    if (!desc_carry(to, true)) cb.desc.valid = false, pushed()[0].cmd = VK_NULL_HANDLE;
+    else if (!cb.desc.valid) pushed()[0].cmd = VK_NULL_HANDLE;
 }
 void desc_stages_record(DescBound& k, const NvnState& s, const Program& p) {
     uint8_t mask = 0;
@@ -8320,6 +9673,15 @@ void make_dummies() {
     }
 }
 
+#if defined(__APPLE__)
+/// (TexelDesc) The typed stand-ins (null_dummies.h), once, where null_dummies_on (Apple without nullDescriptor): build_descriptors
+/// binds them first, and make_dummies' generic views where one is missing
+void make_stand_ins() {
+    if (dummies.made || !null_dummies_on()) return;
+    null_dummies_make(&dummies);
+}
+#endif
+
 
 // ---- clears: between the draws of a pass, cut by scissor 0 (as deko3d programs every clear), a channel mask with
 // a full-screen triangle (vkCmdClearAttachments has no write mask; TOTK's maxwell.md 1.3) ----
@@ -8612,7 +9974,9 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
         }
     }
     begin_pass(cmd, at);
+    cmd = mesh_batch_cmd(cmd);   // (MeshBatch: in the open batch's segment)
     if (!rect.extent.width || !rect.extent.height) return;
+    if (kMacPaths) mesh_bp().st.draw(0, (uint16_t)(1u << index), false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
     st_clears++, pass().clears++;
     if (mask == 0xF) {
         VkClearAttachment ca{};
@@ -8655,7 +10019,7 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
     clear_after_draws(cmd);
     const VkRect2D rect = clear_rect(s, at.width, at.height);
     if (!rect.extent.width || !rect.extent.height) return;
-    at.depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    at.depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;   // (a clear writes the depth: the pass is in the attachment layout)
     const VkClearDepthStencilValue val{std::clamp(depth, 0.0f, 1.0f), stencil & 0xFF};
     Pass& ps = pass();
     bool same_open = ps.open && ps.depth == at.depth_view &&
@@ -8680,6 +10044,8 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
         st_load_op_clears++;   // (RX_VK_CLEAR_LOAD_OP=0: this pass's load op clears it, as on main: counted for what it is)
     } else {
         begin_pass(cmd, at);
+        cmd = mesh_batch_cmd(cmd);   // (MeshBatch: in the open batch's segment)
+        if (kMacPaths) mesh_bp().st.draw(0, 1u << 8, false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
         VkClearAttachment ca{};
         ca.aspectMask = aspect;
         ca.clearValue.depthStencil = val;
@@ -8826,6 +10192,17 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
                 r.streams.resize(1);
             }
         }
+        // (SegBind: the arena buffers grown into, the same way: given back after 120 recordings of the slot that stayed in the first)
+        if (r.arenas.size() > 1) {
+            if (r.ai > 0) r.arena_idle = 0;
+            else if (++r.arena_idle >= 120) {
+                for (size_t i = 1; i < r.arenas.size(); i++) {
+                    seg_arena_made -= r.arenas[i].size;
+                    destroy_buffer(r.arenas[i].buffer, r.arenas[i].alloc);
+                }
+                r.arenas.resize(1);
+            }
+        }
     }
     if (r.streams.empty()) stream_insert(r, 0, kStream);
     if (!r.streams.empty()) {
@@ -8854,9 +10231,11 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
              (unsigned long long)pools_grown.load(std::memory_order_relaxed), sets_peak.load(), descs_peak[0].load(), descs_peak[1].load(), descs_peak[2].load(), descs_peak[3].load(),
              descs_peak[4].load(), descs_peak[5].load());
     r.used = 0, r.before = 0;
+    r.ai = 0, r.arena_used = 0;   // (SegBind: the arena from its start: the slot's last recording is done, recording_wait)
     r.c1_at.reset();   // (its array kept: emptied at every recording's start, it fills again to about the same size)
     static std::atomic<uint64_t> ub_snap_epochs{0};   // (every recording a number of its own: ub_snap_slot gives out only its copies)
     r.ub_snap_epoch = ++ub_snap_epochs;   // (the uniform copies of the slot's last recording are no longer given out)
+    mesh_batch_recording_begun(r);   // (MeshBatch: the slot's segments back to their pool)
     cur = &r;
     pass() = Pass{};
     work_since_barrier = false;
@@ -8872,9 +10251,18 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
         for (BankCache& c : row) c = BankCache{}, c.at = UINT64_MAX;
     if (!zero_buffer) {
         void* mapped = nullptr;
+#if defined(__APPLE__)
+        // (SegBind: zero_buffer is a vertex stand-in and the uniform null only; null_storage is the storage buffer an unbound one takes)
+        create_buffer(65536, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, zero_buffer, zero_alloc, &mapped);
+#else
         create_buffer(65536, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, zero_buffer, zero_alloc, &mapped);
+#endif
         if (mapped) std::memset(mapped, 0, 65536);
+#if defined(__APPLE__)
+        null_storage_make();   // (and span_unused_piece set, before any recording reads it)
+        make_stand_ins();
+#endif
         make_dummies();
     }
     make_depth_dummies();
@@ -9105,7 +10493,35 @@ void probe_log(uint64_t f) {
 // the pass, where no copy can be recorded) and copied out once the pass ends ("dump buffer ... mesh indirect")
 namespace {
 TLS_OBJECT(dump_mesh_indirect, std::vector<std::pair<uint64_t, uint64_t>>)   // (program key, indirect address)
+// ---- (longshot) SegXfer: the side readers of a range across a segment's cut (docs/dev/reference/segmented-binding.md): the frame dump's mesh
+// arguments, the draw statistics' copies, the mesh-indirect convert and the mesh fallback's indirect input. gpu_buffer_bind returns
+// such a range empty; their failure branches bind it piece by piece (gpu_span_bind, after the operation's admission, which
+// demanded it) and copy per piece. Only where a domain exists (gpu_span_any: macOS) ----
+/// The bytes of s into dst at at: one vkCmdCopyBuffer per piece, in order (the caller records the barriers around them). False,
+/// nothing recorded: no pieces (a piece in no live import, reported as the empty binding is)
+bool copy_span_into(VkCommandBuffer cmd, const SpanRef& s, VkBuffer dst, uint64_t at) {
+    return span_xfer::split(s, 0, s.size, [&](uint32_t, const SpanPiece& q, uint64_t offset, uint64_t from, uint64_t bytes) {
+        const VkBufferCopy c{offset, at + from, bytes};
+        vkCmdCopyBuffer(cmd, q.buffer, dst, 1, &c);
+    });
+}
+/// The frame dump of s: one dump per piece, labelled what and its piece
+void dump_pieces(VkCommandBuffer cmd, const SpanRef& s, const char* what) {
+    span_xfer::split(s, 0, s.size, [&](uint32_t i, const SpanPiece& q, uint64_t offset, uint64_t, uint64_t bytes) {
+        char label[120];
+        snprintf(label, sizeof label, "%s, piece %u of %u", what, i + 1, s.count);
+        dump_buffer(cmd, q.buffer, offset, bytes, label);
+    });
+}
 } // namespace
+/// (vk_internal.h) A side read across a segment's cut that cannot be recorded; vk_temporal.cpp's skinned draws use it too
+std::atomic<int64_t> st_seg_xfer_refused{0};
+void seg_xfer_refused(const char* what, uint64_t gpu, uint64_t size, const char* why) {
+    const int64_t n = ++st_seg_xfer_refused;
+    if (n <= 16 || n % 1000 == 0)
+        logf_at(log_error, "vk: %s of %#llx+%#llx across a segment's cut: %s: left out (%lld so far)", what, (unsigned long long)gpu,
+                (unsigned long long)size, why, (long long)n);
+}
 void end_pass(VkCommandBuffer cmd) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
     if (ps.pending.active) {
@@ -9115,7 +10531,12 @@ void end_pass(VkCommandBuffer cmd) {
         ps.clears += pend.count;
     }
     if (!ps.open) return;
+    mesh_batch_owed = false;   // (MeshBatch: the pass end this draw owed is this one)
+    // (MeshBatch: a batch's pass emitted into its primary first; then the rendering ended there, and what the segments had bound carried)
+    const bool batch = mesh_bp_open();
+    if (batch) cmd = mesh_batch_emit();
     vkCmdEndRendering(cmd);
+    if (batch) draw_binds_carry(cmd);
     ps.open = false;
     ps.depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (ps.has_block_images) {
@@ -9131,6 +10552,7 @@ void end_pass(VkCommandBuffer cmd) {
             char what[80];
             snprintf(what, sizeof what, "mesh indirect prog %016llx at %#llx", (unsigned long long)key, (unsigned long long)addr);
             if (r.buffer) dump_buffer(cmd, r.buffer, r.offset, 16, what);
+            else if (gpu_span_any()) dump_pieces(cmd, gpu_span_bind(addr, 16, false), what);   // (longshot, SegXfer)
         }
         dump_mesh_indirect().clear();
     }
@@ -10164,6 +11586,10 @@ void stats_tick() {
     logf("vk: draw stats: frame %lld, %u draws of %zu programs -> %s", (long long)at, n, rows.size(), path.c_str());
     stats_frame.store(-1);   // (ready for another trigger)
 }
+/// (StatsQuery::begin's test before it takes a query; the resolver's too, stats_demands: what the query then copies is admitted)
+bool stats_query_may_begin() {
+    return stats_pool && stats_frame_now();
+}
 /// One draw's query, ended on every way out of draw()
 struct StatsQuery {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -10228,7 +11654,10 @@ void StatsQuery::copy_watch(VkCommandBuffer cmd, uint32_t index) {
     vkCmdPipelineBarrier2(cmd, &di);
     for (size_t k = 0; k < w.size(); k++) {
         const BufferRef r = gpu_buffer_bind(w[k], 16, false);
-        if (!r) continue;
+        if (!r) {   // (longshot, SegXfer: across a segment's cut, a copy per piece)
+            if (gpu_span_any()) copy_span_into(cmd, gpu_span_bind(w[k], 16, false), stats_watch, ((VkDeviceSize)index * kWatchMax + k) * 16);
+            continue;
+        }
         VkBufferCopy c{r.offset, ((VkDeviceSize)index * kWatchMax + k) * 16, 16};
         vkCmdCopyBuffer(cmd, r.buffer, stats_watch, 1, &c);
     }
@@ -10261,10 +11690,14 @@ void StatsQuery::gpu_dump(VkCommandBuffer cmd, const NvnState& s, uint64_t prog,
             if (!b.addr || !b.size || stats_gpu_recs.size() >= kGpuDumpSlots) continue;
             const uint32_t bytes = (uint32_t)std::min<uint64_t>(b.size, kGpuDumpSlot) & ~3u;
             const BufferRef r = gpu_buffer_bind(b.addr, bytes, false);
-            if (!r) continue;
             const uint32_t slot = (uint32_t)stats_gpu_recs.size();
-            VkBufferCopy c{r.offset, (VkDeviceSize)slot * kGpuDumpSlot, bytes};
-            vkCmdCopyBuffer(cmd, r.buffer, stats_gpu, 1, &c);
+            if (r) {
+                VkBufferCopy c{r.offset, (VkDeviceSize)slot * kGpuDumpSlot, bytes};
+                vkCmdCopyBuffer(cmd, r.buffer, stats_gpu, 1, &c);
+            } else if (!gpu_span_any() ||   // (longshot, SegXfer: across a segment's cut, a copy per piece)
+                       !copy_span_into(cmd, gpu_span_bind(b.addr, bytes, false), stats_gpu, (VkDeviceSize)slot * kGpuDumpSlot)) {
+                continue;
+            }
             stats_gpu_recs.push_back({prog, b.addr, slot, bytes, stage, i});
         }
     mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -10319,8 +11752,14 @@ void StatsQuery::copy_args(VkCommandBuffer cmd, const DrawArgs& d, uint32_t inde
         if (!d.indirect || !stats_args) return;
         const BufferRef args = gpu_buffer_bind(d.indirect, 16, false);
         const BufferRef cnt = d.count_addr ? gpu_buffer_bind(d.count_addr, 4, false) : BufferRef{};
-        if (!args) return;
-        stats_meta[index].args_vkbuf = (uint64_t)(uintptr_t)args.buffer, stats_meta[index].args_vkoff = args.offset;
+        // (longshot, SegXfer) either across a segment's cut: bound piece by piece, a copy per piece (only where a domain exists)
+        const bool spans = (!args || (d.count_addr && !cnt)) && gpu_span_any();
+        const SpanRef args_pieces = !args && spans ? gpu_span_bind(d.indirect, 16, false) : SpanRef{};
+        const SpanRef cnt_pieces = d.count_addr && !cnt && spans ? gpu_span_bind(d.count_addr, 4, false) : SpanRef{};
+        if (!args && !args_pieces) return;
+        const VkBuffer args_buffer = args ? args.buffer : args_pieces.at(0).buffer;
+        stats_meta[index].args_vkbuf = (uint64_t)(uintptr_t)args_buffer;
+        stats_meta[index].args_vkoff = args ? args.offset : args_pieces.at(0).offset;
         end_pass(cmd);
         VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -10328,11 +11767,17 @@ void StatsQuery::copy_args(VkCommandBuffer cmd, const DrawArgs& d, uint32_t inde
         VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(cmd, &di);
-        VkBufferCopy c{args.offset, (VkDeviceSize)index * 32, 16};
-        vkCmdCopyBuffer(cmd, args.buffer, stats_args, 1, &c);
+        if (args) {
+            VkBufferCopy c{args.offset, (VkDeviceSize)index * 32, 16};
+            vkCmdCopyBuffer(cmd, args.buffer, stats_args, 1, &c);
+        } else {
+            copy_span_into(cmd, args_pieces, stats_args, (VkDeviceSize)index * 32);
+        }
         if (cnt) {
             VkBufferCopy cc{cnt.offset, (VkDeviceSize)index * 32 + 16, 4};
             vkCmdCopyBuffer(cmd, cnt.buffer, stats_args, 1, &cc);
+        } else if (cnt_pieces) {
+            copy_span_into(cmd, cnt_pieces, stats_args, (VkDeviceSize)index * 32 + 16);
         }
         VkMemoryBarrier2 back{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         back.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, back.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -10382,6 +11827,28 @@ std::atomic<int64_t> st_mc[kMcCount];
 uint32_t mesh_count_word() {
     static const uint32_t word = (uint32_t)settings_start().mesh_ind_count_word & 3;   // (RX_VK_MESH_IND_COUNT_WORD; 0 Auto, word 0)
     return word;
+}
+// (RX_VK_MESH_ARGS=1: an indirect mesh draw's records rewritten {count, 1, 1, first}; sharkiix version: off, as upstream)
+bool mesh_args_rewrite_on() {
+    static const bool v = getenv("RX_VK_MESH_ARGS") && atoi(getenv("RX_VK_MESH_ARGS")) != 0;
+    return v;
+}
+/// (MeshCountDraws) The bytes a mesh count draw on the fallback reads of its records (fallback_record_count; draw_demands too): its
+/// maxDrawCount records, each with its count word and the first its task reads (word 1): {count, first}, 8 bytes, at its stride
+/// (8 when the game gives none, as mesh_convert_bytes)
+uint64_t fallback_count_bytes(const DrawArgs& d) {
+    const uint64_t m = (uint64_t)std::max(d.max, 1), stride = d.stride > 0 ? (uint64_t)d.stride : 8;
+    return (m - 1) * stride + std::max<uint64_t>(8, 4 * (mesh_count_word() + 1));
+}
+uint64_t mesh_convert_bytes(const DrawArgs& d) {   // (mesh_indirect_convert's read of the records, the resolver's too; 0: it does not run)
+    const uint32_t word = mesh_count_word();
+    if (mesh_args_rewrite_on() || !d.mesh || !d.indirect) return 0;
+    // (MeshCountDraws) a count draw where every mesh program takes the fallback (no mesh shaders): fallback_record_count rewrites
+    // its records itself, every one of them. Where only task programs do (Navi 21/22 on Windows) the program decides, after this:
+    // the ring's records are made, and a fallback program's count draw leaves them unused
+    if (d.count_addr && dev.mesh_fallback) return 0;
+    const uint32_t n = (uint32_t)std::clamp(d.max, 1, 4096), stride = d.stride > 0 ? (uint32_t)d.stride : 8;
+    return (uint64_t)(n - 1) * stride + 4 * (word + 1);
 }
 bool mesh_args_rewrite() {
     // (amd-fix: the rewrite with the firsts in the draw does it, RX_VK_MESH_ARGS; this one drew every draw from its first 0)
@@ -10449,7 +11916,6 @@ bool mesh_ring_slot(uint32_t n, uint64_t* off, uint64_t* start) {
 }
 bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {
     mesh_conv_buf = VK_NULL_HANDLE;
-    if (mesh_args_rewrite() || !d.mesh || !d.indirect) return false;
     const int mode = mesh_mode;
     // (longshot) Converted without mesh shaders too: the compute fallback dispatches the draw's workgroups from these records
     // (fallback_record: vkCmdDispatchIndirect from mesh_conv_buf), and leaves out an indirect mesh draw that has none. #1846
@@ -10467,27 +11933,61 @@ bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {
             st_mc[kMcStale].fetch_add(1, std::memory_order_relaxed);   // (the ring came round onto it: converted again below)
         }
     }
+    // (longshot) the records an indirect mesh draw reads (the resolver's mesh bytes too): none where it does not run
+    const uint64_t bytes = mesh_convert_bytes(d);
+    if (!bytes) return false;
     PROF_EXACT();   // (a pass ended and three barriers: not one of the cheap per-draw steps PROF_DRAW samples)
     const uint32_t word = mesh_count_word();
     const uint32_t n = (uint32_t)std::clamp(d.max, 1, (int)mesh_conv::kMaxRecords);
     const uint32_t stride = d.stride > 0 ? (uint32_t)d.stride : 8;
-    const BufferRef args = gpu_buffer_bind(d.indirect, (uint64_t)(n - 1) * stride + 4 * (word + 1), false);
-    if (!args) return false;
+    const BufferRef args = gpu_buffer_bind(d.indirect, bytes, false);
+    // (longshot, SegXfer) records across a segment's cut: bound piece by piece, each count word copied from the piece holding it
+    std::optional<SpanRef> pieces;
+    if (!args && gpu_span_any()) {
+        pieces.emplace(gpu_span_bind(d.indirect, bytes, false));
+        if (!pieces->count) pieces.reset();
+    }
+    if (!args && !pieces) return false;
     uint64_t off = 0, start = 0;
     if (!mesh_ring_slot(n, &off, &start)) return false;
     st_mc[kMcOne].fetch_add(1, std::memory_order_relaxed);
     if (!dev.mesh_shader) st_mc[kMcFallback].fetch_add(1, std::memory_order_relaxed);
-    end_pass(cmd);
+    if (!mesh_batch_holds(cmd)) {   // (MeshBatch: before the open batch's pass, where no draw of it may write the records read here)
+        end_pass(cmd);
+    } else {
+        mesh_batch_owed = true;
+    }
     GprofSpan gp(cmd, "meshconv (an indirect mesh draw's arguments -> {count, 1, 1}, with its barriers)");   // (RX_VK_PASS_TIMING)
     thread_local std::vector<VkBufferCopy> regions;
-    regions.resize(n);
-    for (uint32_t i = 0; i < n; i++) regions[i] = {args.offset + (uint64_t)i * stride + 4 * word, off + (uint64_t)i * mesh_conv::kRecord, 4};
+    if (args) {
+        regions.resize(n);
+        for (uint32_t i = 0; i < n; i++)
+            regions[i] = {args.offset + (uint64_t)i * stride + 4 * word, off + (uint64_t)i * mesh_conv::kRecord, 4};
+    }
+    const auto copy_arguments = [&] {
+        if (args) {
+            vkCmdCopyBuffer(cmd, args.buffer, mesh_ring, n, regions.data());
+            return;
+        }
+        // (longshot, SegXfer: one copy per piece, of the words in it; a word across a cut, which 4-aligned records never have, in two)
+        std::vector<std::vector<VkBufferCopy>> per(pieces->count);
+        for (uint32_t i = 0; i < n; i++)
+            span_xfer::split(*pieces, (uint64_t)i * stride + 4 * word, 4,
+                             [&](uint32_t j, const SpanPiece&, uint64_t offset, uint64_t from, uint64_t part) {
+                                 per[j].push_back({offset, off + (uint64_t)i * mesh_conv::kRecord + from, part});
+                             });
+        for (uint32_t j = 0; j < pieces->count; j++)
+            if (!per[j].empty()) vkCmdCopyBuffer(cmd, pieces->at(j).buffer, mesh_ring, (uint32_t)per[j].size(), per[j].data());
+    };
     if (mode >= 1 && mesh_ring_filled.load(std::memory_order_acquire)) {
-        // (y and z are 1 already: the copy alone, ordered after what wrote the counts and before the draw by full barriers. The
-        // pass the draw opens right after starts with nothing recorded since the second: its barrier is left out)
+        // (y and z are 1 already: the copy alone, ordered after what wrote the counts by a full barrier and before the draw's
+        // indirect read by a narrow transfer->draw_indirect barrier; pass_start_barrier is clean because only mesh_ring changed)
         full_barrier(cmd, "barrier (before an indirect mesh draw's arguments)");
-        vkCmdCopyBuffer(cmd, args.buffer, mesh_ring, n, regions.data());
-        full_barrier(cmd, "barrier (after an indirect mesh draw's arguments)");
+        copy_arguments();
+        stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                      "barrier (after an indirect mesh draw's arguments)");
+        note_pass_start_clean(cmd);
     } else {
         VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -10499,7 +11999,7 @@ bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {
         mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, mb.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier2(cmd, &di);
-        vkCmdCopyBuffer(cmd, args.buffer, mesh_ring, n, regions.data());
+        copy_arguments();
         mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         mb.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, mb.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
         vkCmdPipelineBarrier2(cmd, &di);
@@ -10514,9 +12014,11 @@ void mesh_batch_drop() {
     st_mc[kMcDropped].fetch_add((int64_t)(mesh_batch.e.size() - mesh_batch.next), std::memory_order_relaxed);
     mesh_batch.clear();
 }
+}
 bool fallback_overlap_able();
 int fallback_overlap_asked();
 void fallback_slot_reap();
+namespace {
 // (the draws this recording's batches take, a power of two from 2 to 16, or 0: mesh_conv_begin_recording)
 thread_local uint32_t fallback_overlap_n = 0;
 void mesh_conv_begin_recording() {
@@ -10534,8 +12036,10 @@ void mesh_conv_begin_recording() {
     fallback_slot_reap();   // (slot payloads outgrown, or left by a thread that ended, once their recordings completed)
 }
 } // namespace
-/// (vk_replay.cpp) RX_VK_MESH_CONV=2 on a GPU with mesh shaders: the replay scans after each barrier of the game's
-bool mesh_conv_batching() { return mesh_mode >= 2 && dev.mesh_shader && !mesh_args_rewrite(); }
+/// (vk_replay.cpp) RX_VK_MESH_CONV=2 on native mesh shaders or compute fallback: the replay scans after each barrier of the game's
+bool mesh_conv_batching() {
+    return mesh_mode >= 2 && (dev.mesh_shader || dev.mesh_fallback || dev.task_mesh_fallback) && !mesh_args_rewrite();
+}
 /// this recording's RX_VK_MESH_CONV (the recording thread's)
 int mesh_conv_mode() { return mesh_mode; }
 /// (vk_replay.cpp, right after a barrier of the game's: the pass ended, a full barrier recorded) The indirect mesh draws up to
@@ -10582,7 +12086,10 @@ void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n
         vkCmdCopyBuffer(cmd, c.args.buffer, mesh_ring, c.n, regions.data());
         mesh_batch.e.push_back({c.op, c.off, c.start});
     }
-    full_barrier(cmd, "barrier (after the indirect mesh draws' arguments)");
+    stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                  "barrier (after the indirect mesh draws' arguments)");
+    note_pass_start_clean(cmd);
     mesh_batch.cmd = cmd;
     st_mc[kMcBatches].fetch_add(1, std::memory_order_relaxed);
     st_mc[kMcBatchItems].fetch_add((int64_t)copies.size(), std::memory_order_relaxed);
@@ -10640,6 +12147,228 @@ uint32_t mesh_args_take(uint32_t n) {   // (n entries of the ring, never entry 0
     return at + 1;
 }
 
+// ---- (longshot, MeshCountDraws: reports/2026-11-14-mesh-gap.md section 2) The mesh draws, counted for the frame statistics
+// (draw_mesh_report): the game's by kind (direct, indirect, with a count), those drawn by path (native, the compute fallback), the
+// direct task draws split into batches, count draws' maxDrawCount, the draws left out by reason, and on the fallback what its stages
+// cut on the GPU: the census (emit_spirv.h MESH_FALLBACK_CENSUS_WORD), a row a program in host memory that a fallback stage's atomics
+// reach by address, only where it cut something. Log-only: what is drawn does not change ----
+namespace {
+enum MeshLost : int {
+    kLostRecords, kLostRewrite, kLostDescriptors, kLostBuffers, kLostCompiling, kLostRefused, kLostArena, kLostConverted, kLostBind,
+    kLostHeld, kMeshLostReasons
+};
+const char* const kMeshLostNames[kMeshLostReasons] = {
+    "count draws whose records or count were not bound", "count draws whose records were not rewritten",
+    "descriptors built for another program", "no records or payload buffer", "compute pipelines compiling", "compute pipelines refused",
+    "no arena room", "no converted arguments", "descriptors not bound", "a depth-only draw held behind its colour draw"};
+/// (MeshCountDraws, IndirectQuads) RX_VK_DRAW_REPORTS=1: the mesh and quad draws counted and reported every 120 presents
+/// (draw_mesh_report, draw_quad_report). Off (the default): no count is kept, and no line is written
+struct MeshTally {
+    DiagCount<int64_t> kind[3]{};               // (the game's mesh draws: direct, indirect, with a count)
+    DiagCount<int64_t> drawn[2]{};              // (drawn: native, through the fallback)
+    DiagCount<int64_t> batched, batches;        // (direct task draws on the fallback split into batches, and the batches)
+    DiagCount<int64_t> past_ring;               // (native count draws whose maxDrawCount passes the 4096 records converted)
+    DiagCount<int64_t> groups_past;             // (direct mesh-only fallback draws with more workgroups than the capacity)
+    std::atomic<int64_t> count_dispatches{0};   // (the rewrite's dispatches for the fallback's count draws: fallback_record_count)
+    DiagCount<uint64_t> max_sum, max_most;      // (count draws' maxDrawCount)
+    DiagCount<int64_t> lost[kMeshLostReasons]{};
+};
+MeshTally mesh_tally;
+thread_local bool mesh_in_batch = false;   // (in draw()'s batches of a direct task draw: the game's draw is counted once)
+void mesh_lost(MeshLost why) { mesh_tally.lost[why]++; }
+void mesh_count(const DrawArgs& d) {
+    if (!d.mesh || mesh_in_batch) return;
+    MeshTally& t = mesh_tally;
+    t.kind[d.count_addr ? 2 : d.indirect ? 1 : 0]++;
+    if (!d.count_addr) return;
+    const uint64_t m = (uint64_t)std::max(d.max, 1);
+    t.max_sum += m;
+    for (uint64_t was = t.max_most.load(std::memory_order_relaxed); m > was && !t.max_most.compare_exchange_weak(was, m);) {
+    }
+}
+// (the census: kCensusRows rows of MESH_CENSUS_ROW_WORDS words, a program each from row 1 in the order they first draw; row 0 takes
+// the programs past the table's end. Host memory, cached: read by draw_mesh_report. Made at the first fallback draw)
+constexpr uint32_t kCensusRows = 4096;
+struct MeshCensus {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation alloc = nullptr;
+    const uint32_t* words = nullptr;
+    uint64_t address = 0;
+    std::mutex mu;
+    std::map<std::pair<uint64_t, uint64_t>, uint32_t> rows;   // (mu: a program's key and variant, its row)
+    std::vector<uint64_t> keys = std::vector<uint64_t>(kCensusRows, 0);   // (mu: each row's program key)
+    std::vector<uint8_t> told = std::vector<uint8_t>(kCensusRows, 0);    // (draw_mesh_report's: rows whose cuts were named)
+    std::atomic<uint32_t> used{1};
+};
+MeshCensus& mesh_census() {
+    static MeshCensus c;
+    return c;
+}
+bool mesh_census_ready() {
+    static const bool ok = [] {
+        MeshCensus& c = mesh_census();
+        const uint64_t bytes = (uint64_t)kCensusRows * Shader::Backend::SPIRV::MESH_CENSUS_ROW_WORDS * 4;
+        void* mapped = nullptr;
+        if (!create_buffer_cached(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, c.buffer,
+                                  c.alloc, &mapped, false) ||
+            !mapped) {
+            if (c.buffer) destroy_buffer(c.buffer, c.alloc);
+            c.buffer = VK_NULL_HANDLE, c.alloc = nullptr;
+            logf("vk: mesh fallback census: its buffer was not made; the fallback's cuts are not counted");
+            return false;
+        }
+        std::memset(mapped, 0, bytes);
+        flush_mapped(c.alloc, bytes);
+        VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        da.buffer = c.buffer;
+        c.address = vkGetBufferDeviceAddress(dev.device, &da);
+        c.words = (const uint32_t*)mapped;
+        return c.address != 0;
+    }();
+    return ok;
+}
+/// Whether the mesh fallback's census is kept: what its stages cut counted per program (a row each, found under a lock at a program
+/// change), and the records area grown to what a draw needed (mesh_area.h). On MoltenVK by default; elsewhere RX_VK_MESH_CENSUS=1
+/// (0 turns it off on MoltenVK too). Off: no row, the stages count nothing, and the area is the fixed MESH_FALLBACK_RECORD_WORDS
+bool mesh_census_wanted() {
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_MESH_CENSUS");
+        const bool want = e && *e ? atoi(e) != 0 : dev.policy.mesh_census;
+        logf("vk: mesh fallback census %s%s", want ? "on (the records area grows to what a draw needed)" : "off (a fixed records area)",
+             e && *e ? " (RX_VK_MESH_CENSUS)" : "");
+        return want;
+    }();
+    return on;
+}
+/// The device address of p's census row (0: no census)
+uint64_t mesh_census_row(const Program& p) {
+    if (!mesh_census_wanted() || !mesh_census_ready()) return 0;
+    thread_local const Program* last = nullptr;
+    thread_local uint64_t last_key = 0, last_address = 0;
+    if (&p == last && p.key == last_key) return last_address;
+    MeshCensus& c = mesh_census();
+    uint32_t row;
+    {
+        std::lock_guard lk(c.mu);
+        const auto [it, fresh] = c.rows.try_emplace({p.key, p.variant}, 0u);
+        if (fresh) {
+            const uint32_t next = c.used.load(std::memory_order_relaxed);
+            if (next < kCensusRows) it->second = next, c.keys[next] = p.key, c.used.store(next + 1, std::memory_order_release);
+        }
+        row = it->second;
+    }
+    last = &p, last_key = p.key;
+    last_address = c.address + (uint64_t)row * Shader::Backend::SPIRV::MESH_CENSUS_ROW_WORDS * 4;
+    return last_address;
+}
+/// (MeshCountDraws, mesh_area.h) The most words of records area a draw has needed so far (the census rows' MESH_CENSUS_RECORDS_NEED,
+/// whose GPU writes a fenced recording has made visible), read at most once a frame; 0 before any draw outgrew its area
+uint64_t mesh_area_need() {
+    static std::atomic<uint64_t> need{0}, frame{~0ull};
+    MeshCensus& c = mesh_census();
+    const uint64_t now = texture_frame_no();
+    if (!c.words || frame.exchange(now, std::memory_order_relaxed) == now) return need.load(std::memory_order_relaxed);
+    const uint32_t rows = std::min(c.used.load(std::memory_order_acquire), kCensusRows);
+    invalidate_mapped(c.alloc, (uint64_t)rows * Shader::Backend::SPIRV::MESH_CENSUS_ROW_WORDS * 4);
+    uint64_t most = need.load(std::memory_order_relaxed);
+    for (uint32_t r = 0; r < rows; r++)
+        most = std::max<uint64_t>(most, c.words[(size_t)r * Shader::Backend::SPIRV::MESH_CENSUS_ROW_WORDS +
+                                                Shader::Backend::SPIRV::MESH_CENSUS_RECORDS_NEED]);
+    need.store(most, std::memory_order_relaxed);
+    return most;
+}
+} // namespace
+
+void draw_mesh_batch_report(const char* when, double frames) {
+    if (!dev.policy.mesh_batch || !dev.mesh_fallback) return;
+    const MeshBatchTally& t = mesh_batch_tally;
+    const int64_t batches = t.batches.load(), members = t.members.load(), splits = t.splits.load();
+    if (!mesh_batch_members() && !batches) return;   // (off, and the bench's B arm never ran)
+    static int64_t l_batches, l_members, l_splits, l_refused[mesh_batch::kRefusals];
+    std::string refused;
+    for (int i = 1; i < mesh_batch::kRefusals; i++) {
+        const int64_t n = t.refused[i].load();
+        if (n != l_refused[i]) {
+            char c[96];
+            snprintf(c, sizeof c, "%s%s %.1f", refused.empty() ? "" : ", ", mesh_batch::refuse_name((mesh_batch::Refuse)i), (n - l_refused[i]) / frames);
+            refused += c;
+        }
+        l_refused[i] = n;
+    }
+    const double b = (batches - l_batches) / frames, m = (members - l_members) / frames, r = (splits - l_splits) / frames;
+    logf("vk: mesh batch (RX_VK_MESH_BATCH=%d, %s): %.1f batches a frame of %.1f fallback draws (%.1f joined one, their dispatches before "
+         "its pass), %.1f segments a pass of their own: %.1f pass ends saved a frame; refused to join: %s; records sets %lld (%lld MB); so "
+         "far %lld batches, %lld draws in them", mesh_batch_members(), when, b, m, m - b, r, m - b - r, refused.empty() ? "none" : refused.c_str(),
+         (long long)t.slots.load(), (long long)t.slot_mb.load(), (long long)batches, (long long)members);
+    l_batches = batches, l_members = members, l_splits = splits;
+}
+
+void draw_mesh_report(const char* when, double frames) {
+    if (!draw_reports_on()) return;
+    using namespace Shader::Backend::SPIRV;
+    const MeshTally& t = mesh_tally;
+    const int64_t k[3] = {t.kind[0].load(), t.kind[1].load(), t.kind[2].load()}, drawn[2] = {t.drawn[0].load(), t.drawn[1].load()};
+    if (!dev.mesh_fallback && !dev.task_mesh_fallback && !k[0] && !k[1] && !k[2]) return;
+    static int64_t l_k[3], l_drawn[2], l_batched, l_batches;
+    static uint64_t l_sum;
+    const int64_t batched = t.batched.load(), batches = t.batches.load();
+    const uint64_t sum = t.max_sum.load();
+    std::string lost;
+    for (int r = 0; r < kMeshLostReasons; r++)
+        if (const int64_t n = t.lost[r].load()) {
+            char b[128];
+            snprintf(b, sizeof b, "%s%lld %s", lost.empty() ? "" : ", ", (long long)n, kMeshLostNames[r]);
+            lost += b;
+        }
+    logf("vk: mesh draws (%s): %.1f a frame (%.1f direct, %.1f indirect, %.1f with a count), %.1f drawn native and %.1f through the "
+         "compute fallback; %.1f direct task draws a frame split into %.1f batches; count draws' maxDrawCount %.1f on average, %llu at "
+         "most; so far %lld direct, %lld indirect and %lld with a count, %lld native count draws past the 4096 records converted, %lld "
+         "direct mesh-only fallback draws past the slots, %lld rewrite dispatches for the fallback's count draws; left out so far: %s",
+         when, (k[0] + k[1] + k[2] - l_k[0] - l_k[1] - l_k[2]) / frames, (k[0] - l_k[0]) / frames, (k[1] - l_k[1]) / frames,
+         (k[2] - l_k[2]) / frames, (drawn[0] - l_drawn[0]) / frames, (drawn[1] - l_drawn[1]) / frames, (batched - l_batched) / frames,
+         (batches - l_batches) / frames, k[2] - l_k[2] ? (double)(sum - l_sum) / (double)(k[2] - l_k[2]) : 0.0,
+         (unsigned long long)t.max_most.load(), (long long)k[0], (long long)k[1], (long long)k[2], (long long)t.past_ring.load(),
+         (long long)t.groups_past.load(), (long long)t.count_dispatches.load(), lost.empty() ? "none" : lost.c_str());
+    for (int i = 0; i < 3; i++) l_k[i] = k[i];
+    l_drawn[0] = drawn[0], l_drawn[1] = drawn[1], l_batched = batched, l_batches = batches, l_sum = sum;
+    MeshCensus& c = mesh_census();
+    if (!c.words) return;   // (no fallback draw yet, or no census)
+    const uint32_t rows = std::min(c.used.load(std::memory_order_acquire), kCensusRows);
+    invalidate_mapped(c.alloc, (uint64_t)rows * MESH_CENSUS_ROW_WORDS * 4);   // (what the GPU's atomics wrote)
+    uint64_t total[MESH_CENSUS_ROW_WORDS]{};
+    int named = 0;
+    for (uint32_t r = 0; r < rows; r++) {
+        const uint32_t* w = c.words + (size_t)r * MESH_CENSUS_ROW_WORDS;
+        for (uint32_t i = 0; i < MESH_CENSUS_ROW_WORDS; i++)
+            total[i] = i == MESH_CENSUS_MOST_MESHLETS || i == MESH_CENSUS_RECORDS_NEED ? std::max<uint64_t>(total[i], w[i]) : total[i] + w[i];
+        bool any = false;
+        for (uint32_t i = 0; i < MESH_CENSUS_ROW_WORDS; i++) any |= w[i] != 0;
+        if (!any || c.told[r] || named >= 4) continue;
+        static std::atomic<int> told_programs{0};
+        if (told_programs++ >= 32) continue;
+        c.told[r] = 1, named++;
+        uint64_t key;
+        {
+            std::lock_guard lk(c.mu);
+            key = c.keys[r];
+        }
+        logf("vk: mesh fallback cuts in %s%016llx (so far, %s): %u mesh workgroups past task_cap in %u task workgroups (the most "
+             "one asked: %u), %u meshlets refused past the slots (%u task workgroups wholly past), %u mesh-only workgroups past the "
+             "slots, %u records past the area in %u workgroups (the most a draw needed: %u words of area)",
+             r ? "program " : "the programs past the census's rows, last ", (unsigned long long)key, when, w[MESH_CENSUS_CAPPED_MESHLETS],
+             w[MESH_CENSUS_CAPPED_TASKS], w[MESH_CENSUS_MOST_MESHLETS], w[MESH_CENSUS_SLOTS_PAST], w[MESH_CENSUS_TASKS_PAST],
+             w[MESH_CENSUS_MESH_PAST], w[MESH_CENSUS_RECORDS_PAST], w[MESH_CENSUS_GROUPS_UNFIT], w[MESH_CENSUS_RECORDS_NEED]);
+    }
+    logf("vk: mesh fallback cuts so far (the census, %u programs): %llu mesh workgroups past task_cap in %llu task workgroups (the "
+         "most one asked: %llu), %llu meshlets refused past the slots (%llu task workgroups wholly past), %llu mesh-only workgroups "
+         "past the slots, %llu records past the area in %llu workgroups (the most a draw needed: %llu words of area; it grows to it)",
+         rows - 1, (unsigned long long)total[MESH_CENSUS_CAPPED_MESHLETS], (unsigned long long)total[MESH_CENSUS_CAPPED_TASKS],
+         (unsigned long long)total[MESH_CENSUS_MOST_MESHLETS], (unsigned long long)total[MESH_CENSUS_SLOTS_PAST],
+         (unsigned long long)total[MESH_CENSUS_TASKS_PAST], (unsigned long long)total[MESH_CENSUS_MESH_PAST],
+         (unsigned long long)total[MESH_CENSUS_RECORDS_PAST], (unsigned long long)total[MESH_CENSUS_GROUPS_UNFIT],
+         (unsigned long long)total[MESH_CENSUS_RECORDS_NEED]);
+}
+
 struct KeptVertex {
     uint64_t addr = 0, size = 0, stamp = 0;
     BufferRef ref{};
@@ -10661,13 +12390,19 @@ struct FallbackBuffers {
     VmaAllocation records_mem = nullptr, payload_mem = nullptr;
     uint64_t records_address = 0, payload_address = 0;
     uint64_t records_bytes = 0, payload_bytes = 0;
+    uint64_t area_words = 0;   // (MeshCountDraws: the records area's words past the header, the header's MESH_FALLBACK_AREA_WORD)
     bool warp_counters_cleared = false;   // (mma_layout.h mesh_fallback_shared_warp: its counters past the records, at zero once)
     bool dropped_cleared = false;   // (emit_spirv.h MESH_FALLBACK_DROPPED_WORD, in the payload: set once, fallback_record)
 };
+
 // (grown pairs stay: a command buffer recorded before the growth may still read them)
 TLS_OBJECT(fallback_buffers, std::vector<FallbackBuffers>)
-thread_local VkBuffer fallback_draw_records = VK_NULL_HANDLE;   // (the last fallback_record's: its header is the draw's command)
-thread_local VkDeviceSize fallback_draw_offset = 0;   // (where in it: a slice's, fallback_overlap.h; 0 otherwise)
+// (the last fallback_record's draw commands, which draw() draws: its header's for a single draw; for a count draw (MeshCountDraws)
+// the arena's maxDrawCount commands, record i's covering the records its mesh workgroups took)
+thread_local VkBuffer fallback_draw_records = VK_NULL_HANDLE;
+thread_local uint64_t fallback_draw_offset = 0;
+thread_local uint32_t fallback_draw_count = 1;
+} // namespace
 // (RX_VK_FALLBACK_OVERLAP) Slot payloads let go of, outgrown or their thread ended: each destroyed once the timeline has
 // passed the value the last recording that used it completes at (vk_retirement_value, as sim_turf_retire's). One list for
 // every thread, as a thread that ends cannot wait for its own; never destroyed itself, as a thread may end after the statics
@@ -10696,6 +12431,7 @@ void fallback_slot_reap() {
     });
     fallback_retired_n.store((uint32_t)v.size(), std::memory_order_relaxed);
 }
+namespace {
 /// Hands a slot's payload to the retired list (its records are slot 0's, fallback_buffers', and stay)
 void fallback_slot_retire(FallbackBuffers& f, uint64_t after) {
     if (f.payload) {
@@ -10717,6 +12453,13 @@ struct FallbackSlots {
 };
 TLS_OBJECT(fallback_slot_buffers, FallbackSlots)
 uint32_t fallback_overlap_draws();
+// (ProvokingFirst with MeshCountDraws: provoking_fallback's decision for that draw, which draw() draws and counts: the rotation list
+// its commands are drawn through, indexed, each triangle's last corner first (VK_NULL_HANDLE: drawn as they are) and the corners it
+// covers; why a dependent triangle program's are drawn as they are (logged and counted at the draw); the area words its header
+// carried and its records area's, fewer when the list covers fewer corners than the area holds)
+thread_local FallbackRotation fallback_rotation;
+static_assert(sizeof(VkDrawIndirectCommand) == provoking::fallback_command_bytes(false) &&
+              sizeof(VkDrawIndexedIndirectCommand) == provoking::fallback_command_bytes(true));
 
 /// The task workgroups of a direct draw's batch (draw() splits a longer one): the slots, so that a batch whose every thread
 /// starts a meshlet still fits the map. An indirect draw, which the CPU cannot split, keeps more, MeshFallbackTaskGroups
@@ -10738,36 +12481,75 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
     // (and with mma_layout.h mesh_fallback_global_attributes, the attribute regions' pool past them: ~32 MB)
     // (and with mma_layout.h mesh_fallback_shared_warp or mesh_fallback_global_attributes, their counters past those:
     // emit_spirv.h WARP_COUNTER_BYTES, where the stages find them at MeshFallbackRecordsBytes())
+    // (MeshCountDraws: the area was a fixed 64 MB and what did not fit was not drawn; now it grows to the most a draw needed (the
+    // census, mesh_area.h), while the renderer's allowance holds it (vram_usage: on unified memory, unified_budget.h's). The pool,
+    // the counters and the line-after-line layout are addressed from the fixed area, so it stays MESH_FALLBACK_RECORD_WORDS there)
+    const uint64_t header = Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS;
     const uint64_t warp_counters = Shader::Backend::SPIRV::MeshFallbackCounters() ? Shader::Backend::SPIRV::WARP_COUNTER_BYTES : 0;
-    const uint64_t records = (Shader::Backend::SPIRV::mesh_fallback_global_attributes
-                                  ? Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET + Shader::Backend::SPIRV::MESH_FALLBACK_POOL_BYTES
-                                  : (uint64_t)(Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS +
-                                               Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS) * 4) + warp_counters;
-    // (the most a recording thread's records buffer takes: its size follows the switches only, and emit_spirv.h's static_assert
-    // keeps every layout under it)
-    if (records > Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_LIMIT) return false;
-    // (and 4096 bytes past them: RX_VK_FALLBACK_OVERLAP's slices are each a header and the area >> shift, fallback_overlap.h)
-    const uint64_t records_alloc = records + 4096;
+    const bool fixed_area = Shader::Backend::SPIRV::MeshFallbackCounters() ||
+                            mesh_fallback_layout() == static_cast<uint32_t>(Shader::Backend::SPIRV::MeshFallbackLayout::Soa);
+    const uint64_t wanted = fixed_area ? Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS : mesh_area::words_for(mesh_area_need());
+    uint64_t records = (header + wanted) * 4;   // (the header and the records area)
+    // (the buffer's bytes: those, and the pool or the counters past them where the switches add them)
+    const auto buffer_bytes = [&](uint64_t area) {
+        return (Shader::Backend::SPIRV::mesh_fallback_global_attributes
+                    ? Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET + Shader::Backend::SPIRV::MESH_FALLBACK_POOL_BYTES
+                    : area) + warp_counters;
+    };
+    // (the most a recording thread's records buffer takes: the fixed layout's, which emit_spirv.h's static_assert keeps under the
+    // limit; the growing area is held by the renderer's allowance instead)
+    if (fixed_area && buffer_bytes(records) > Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_LIMIT) return false;
     // (the map, a slot a started mesh workgroup, the meshlets left out, and a payload for each task workgroup a draw keeps, its
     // threads' meshlets sharing it: emit_spirv.h MeshFallbackTaskGroups, more than the slots' 65535 / threads (#3920))
     const uint64_t payload = p.fallback_task ? Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads,
                                                                                                p.fallback_payload_words) : 0;
     auto& sets = fallback_buffers();
     for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
-        if (it->records && it->records_bytes >= records && !(it->records_address & 15) &&
+        if (it->records && it->records_bytes >= buffer_bytes(records) && !(it->records_address & 15) &&
             (!payload || (it->payload && it->payload_bytes >= payload))) {
             out = &*it;
             return true;
         }
     }
+    // (a bigger area than the thread's largest only within the renderer's allowance; else the largest it has, its cuts counted)
+    uint64_t largest = 0;
+    for (const FallbackBuffers& s : sets) largest = std::max(largest, s.records_bytes);
+    if (buffer_bytes(records) > largest && largest) {
+        uint64_t used = 0, allowed = 0;
+        const bool known = vram_usage(&used, &allowed);
+        if (!known || !mesh_area::affordable(records + payload, used, allowed)) {
+            static std::atomic<int> told{0};
+            if (told++ < 8)
+                logf("vk: fallback: the mesh records area stays %llu MB, not %llu MB: %llu MB of the GPU's memory in use, %llu MB "
+                     "allowed%s; what does not fit is cut, and counted (vk: mesh fallback cuts)",
+                     (unsigned long long)(largest >> 20), (unsigned long long)(records >> 20), (unsigned long long)(used >> 20),
+                     (unsigned long long)(allowed >> 20), known ? "" : " (unknown)");
+            records = largest;
+            for (auto it = sets.rbegin(); it != sets.rend(); ++it)
+                if (it->records_bytes >= buffer_bytes(records) && !(it->records_address & 15) &&
+                    (!payload || (it->payload && it->payload_bytes >= payload))) {
+                    out = &*it;
+                    return true;
+                }
+        } else {
+            static std::atomic<int> told{0};
+            if (told++ < 16)
+                logf("vk: fallback: the mesh records area grows from %llu MB to %llu MB for a recording thread (the most a draw needed: "
+                     "%llu MB; %llu MB of the GPU's memory in use, %llu MB allowed)", (unsigned long long)(largest >> 20),
+                     (unsigned long long)(records >> 20), (unsigned long long)((mesh_area_need() * 4) >> 20),
+                     (unsigned long long)(used >> 20), (unsigned long long)(allowed >> 20));
+        }
+    }
     FallbackBuffers f;
     void* mapped = nullptr;
-    // (TRANSFER_SRC: the shared warp's and the pool's counters are copied out of the records, fallback_warp_counters)
+    // (TRANSFER_SRC: the shared warp's and the pool's counters are copied out of the records (fallback_warp_counters), and a count
+    // draw's records copy its allocator word into its draw command and its draw command out (MeshCountDraws))
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | (warp_counters ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     // (only the payload outgrown: the newest pair's records, which every program takes from, go with the bigger payload. Made
     // again, each growth left another records area on the thread for the session, that no draw used again)
-    const bool shared = !sets.empty() && sets.back().records && sets.back().records_bytes >= records &&
+    const uint64_t bytes = buffer_bytes(records);
+    const bool shared = !sets.empty() && sets.back().records && sets.back().records_bytes >= bytes &&
                         !(sets.back().records_address & 15);
     const auto drop_records = [&] {
         if (!shared) destroy_buffer(f.records, f.records_mem);
@@ -10776,6 +12558,7 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
         const FallbackBuffers& last = sets.back();
         f.records = last.records, f.records_mem = last.records_mem;
         f.records_address = last.records_address, f.records_bytes = last.records_bytes;
+        f.area_words = last.area_words;   // (the header's area word is that buffer's, which the draw writes)
         f.warp_counters_cleared = last.warp_counters_cleared;   // (the shared warp's counters are in those records: not zeroed again)
     } else {
         // (the records' header is the vertex stage's indirect draw and the mesh stage's indirect dispatch). Demand 16-byte
@@ -10783,14 +12566,16 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
         // arithmetic lands every vector access at (records base + 16k), so the promise is only as good as the base. A base
         // that comes back unaligned (a driver not honouring the request) is rejected like a failed allocation: the draw is
         // left out, which is how every other impossible fallback case already reads
-        if (!create_buffer(records_alloc, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, &mapped,
-                           false, 16))
+        // (and 4096 bytes past them: RX_VK_FALLBACK_OVERLAP's slices are each a header and the fixed area >> shift, which the
+        // area, never under MESH_FALLBACK_RECORD_WORDS (mesh_area.h kFirstWords), holds but for their headers; fallback_overlap.h)
+        if (!create_buffer(bytes + 4096, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, &mapped, false, 16))
             return false;
         f.records_address = fallback_buffer_address(f.records);
-        f.records_bytes = records;   // (the slices' room past it is not counted: every buffer has it)
+        f.records_bytes = bytes;
+        f.area_words = records / 4 - header;
         if (!f.records_address || (f.records_address & 15)) {
             static std::atomic<int> told_align{0};
-            if (told_align++ < 2)
+            if (f.records_address && told_align++ < 2)
                 logf("vk: fallback: the records buffer's address %llx is not 16-aligned: draws left out",
                      (unsigned long long)f.records_address);
             drop_records();
@@ -10836,7 +12621,8 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     }
     FallbackBuffers f;
     f.records = first->records, f.records_mem = first->records_mem, f.records_address = first->records_address;
-    f.records_bytes = first->records_bytes, f.warp_counters_cleared = first->warp_counters_cleared;
+    f.records_bytes = first->records_bytes, f.area_words = first->area_words;
+    f.warp_counters_cleared = first->warp_counters_cleared;
     if (need) {
         void* mapped = nullptr;
         if (!create_buffer(need, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
@@ -10858,6 +12644,100 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     slots.used[slot - 1] = now;
     out = &have;
     return true;
+}
+
+// ---- (MeshBatch: mesh_batch.h) a member's records set: a records buffer of its own, the size of the set it would draw from without
+// batching (so the same records area, header area word and rotation decision: provoking_fallback), with that set's payload buffer, which
+// its own mesh dispatch reads before the next member's task dispatch writes it (full barriers between). The first member draws from
+// the set itself ----
+struct BatchRecords {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation mem = nullptr;
+    uint64_t address = 0, bytes = 0;
+};
+TLS_OBJECT(batch_records, std::vector<BatchRecords>)   // (made as runs need them and kept: a recording made before may still read them)
+thread_local FallbackBuffers mesh_batch_set;           // (the joining member's: its set with the member's records buffer)
+thread_local FallbackBuffers* mesh_batch_slot = nullptr;   // (draw() to fallback_record: the joining member's set; null: none)
+
+/// Member j's records buffer (j >= 1) of `bytes`: the j-th of that size this thread made, made within the renderer's allowance (as the
+/// records area grows: mesh_area::affordable over vram_usage). Null: not affordable, or not made
+bool batch_records_of(int j, uint64_t bytes, BatchRecords& out) {
+    auto& all = batch_records();
+    int seen = 0;
+    for (const BatchRecords& r : all)
+        if (r.bytes == bytes && ++seen == j) return out = r, true;
+    for (; seen < j; seen++) {
+        uint64_t used = 0, allowed = 0;
+        if (!vram_usage(&used, &allowed) || !mesh_area::affordable(bytes, used, allowed)) return false;
+        BatchRecords r;
+        void* mapped = nullptr;
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT;   // (as fallback_buffers_of's records)
+        if (!create_buffer(bytes, usage, false, r.buffer, r.mem, &mapped, false, 16)) return false;   // (16-aligned, as the set's)
+        r.address = fallback_buffer_address(r.buffer), r.bytes = bytes;
+        if (!r.address || (r.address & 15)) {
+            destroy_buffer(r.buffer, r.mem);
+            return false;
+        }
+        all.push_back(r);
+        const int64_t n = ++mesh_batch_tally.slots;
+        mesh_batch_tally.slot_mb += (int64_t)(bytes >> 20);
+        if (n <= 16)
+            logf("vk: mesh batch: a records set of %llu MB for a batch's member %d (%lld made, %lld MB; %llu MB of the GPU's memory in use, "
+                 "%llu MB allowed)", (unsigned long long)(bytes >> 20), j, (long long)n, (long long)mesh_batch_tally.slot_mb.load(),
+                 (unsigned long long)(used >> 20), (unsigned long long)(allowed >> 20));
+    }
+    return out = all.back(), true;
+}
+/// The attachments of at that the draw's descriptors sample or load as images, in any of its stages (gfx_sampled: rendered textures and
+/// storage images): colour i bit i, depth bit 8, as Pass::written
+uint16_t attachments_sampled(const Targets& at) {
+    uint16_t bits = 0;
+    for (const Texture* t : gfx_sampled()) {
+        for (int i = 0; i < at.n; i++)
+            if (at.color[i] == t) bits |= (uint16_t)(1u << i);
+        if (at.depth == t) bits |= 1u << 8;
+    }
+    return bits;
+}
+/// draw(): whether the fallback draw of p on at joins the open batch (mesh_batch::State::join; writes: its program may write memory; its
+/// graphics descriptors as the last draw left them can be carried into its segment; a records set). On yes mesh_batch_slot is its set:
+/// fallback_record records its argument conversion and dispatches into the primary, before the pass, into it. Refusals are counted
+/// (draw_mesh_batch_report)
+bool mesh_batch_join(VkCommandBuffer cmd, const Program& p, const Targets& at, bool writes) {
+    using mesh_batch::Refuse;
+    MeshBatchPass& b = mesh_bp();
+    const Pass& ps = pass();
+    const bool same = pass_keeps(ps, at);   // (the pass begin_pass would keep, its depth layout included)
+    Refuse why = cmd != b.primary ? Refuse::Recording : b.st.join(same, writes, attachments_sampled(at), mesh_batch_most());
+    if (why == Refuse::None && !desc_carry(VK_NULL_HANDLE, false)) why = Refuse::Recording;
+    FallbackBuffers* f = nullptr;
+    BatchRecords r;
+    if (why == Refuse::None && (!fallback_buffers_of(p, f) || !batch_records_of(b.st.members, f->records_bytes, r))) why = Refuse::Slot;
+    if (why != Refuse::None) {
+        mesh_batch_tally.refused[(int)why]++;
+        return false;
+    }
+    mesh_batch_set = *f;
+    mesh_batch_set.records = r.buffer, mesh_batch_set.records_mem = r.mem, mesh_batch_set.records_address = r.address;
+    mesh_batch_slot = &mesh_batch_set;
+    return true;
+}
+/// draw(): the joined member's dispatches are recorded (fallback_record); its draw begins a segment: a virtual split (State::split), the
+/// pass's hazard state from nothing, as begin_pass leaves it (draw_hazards then decides as it would without batching). No segment to be
+/// had: the pass ends (it is emitted after the member's dispatches; its draw opens a pass after)
+void mesh_batch_member(VkCommandBuffer cmd) {
+    Pass& ps = pass();
+    if (!mesh_batch_segment_begin()) {
+        end_pass(cmd);
+        return;
+    }
+    mesh_bp().st.split();
+    mesh_batch_owed = false;   // (the virtual split is the pass end its conversion and dispatches made without batching)
+    ps.draws = 0;
+    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0;
+    mesh_batch_tally.members++;
 }
 
 bool fallback_compute_pipelines(Program& p) {
@@ -10976,7 +12856,6 @@ bool fallback_compute_pipelines(Program& p) {
         ci.layout = p.layout;
         if (dev.task_mesh_fallback || env_on("RX_VK_NOOPT"))
             ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-        compute_turn_cancelled = false;
         if (const VkResult r = cached_compute(&ci, &made[i]); r != VK_SUCCESS) {
             if (compute_turn_cancelled) {   // (stopped while it waited for a turn: not refused, play builds it again)
                 for (VkPipeline m : made)
@@ -11161,20 +13040,304 @@ void fallback_dropped(VkCommandBuffer cmd) {
     ready_at = at, copy_frame = frame;
 }
 
+/// (MeshCountDraws: reports/2026-11-14-mesh-gap.md 3.1) A mesh count draw (MultiDrawMeshTasksIndirectCount) on the fallback. It was
+/// left out ("issue 640"): no dispatch takes a count, and each record needs its own draw index. Now, outside the pass:
+/// - its maxDrawCount records' counts are rewritten into dispatch records by the count draws' own shader (count_draws.h mesh()):
+///   {count, 1, 1} under the count the GPU reads now, {0, 0, 0} (a dispatch of nothing) at or past it; records past it are never
+///   read, nor records past maxDrawCount;
+/// - each record i runs its dispatches as a single draw does, from its own dispatch record, with draw index i and its own record as
+///   the task's indirect input (its first), after its draw command was emptied and pointed at the allocator. The allocator is not
+///   reset between records: it only grows, and a workgroup's records fit only if all those taken before them fit, so record i's
+///   drawn records are [the allocator before it, + its vertex count): its draw command, copied into the arena, covers exactly them;
+/// - draw() then draws maxDrawCount commands with one vkCmdDrawIndirect, in record order (fallback_draw_*), in one pass. (ProvokingFirst:
+///   a dependent triangle program's, rot.list, as VkDrawIndexedIndirectCommands through its rotation list, 20 bytes apart: the
+///   header's four words copied as {indexCount, instanceCount, firstIndex, vertexOffset 0} over a first instance of 0, filled first.
+///   Its first index is the record's first corner, a multiple of 3, so it reads the list's own rotation of its triangles)
+/// The count is read on the GPU at the draw's place, after a full barrier. maxDrawCount's records share the records area, as one
+/// draw's workgroups do (the census counts what does not fit); the header carries rot.area, what the rotation list covers where it
+/// covers fewer corners than the area holds. Records and count bound as the native path binds them; records across a segment's cut
+/// are gathered whole into the arena, a count across one is left out (as the native path's)
+bool fallback_record_count(VkCommandBuffer cmd, Program& p, const DrawArgs& d, FallbackBuffers& f, const FallbackRotation& rot) {
+    using namespace Shader::Backend::SPIRV;
+    MeshTally& t = mesh_tally;
+    const auto refused = [&](MeshLost why, const char* what) {
+        static std::atomic<int> told{0};
+        if (told++ < 16)
+            logf_at(log_error, "vk: fallback: a mesh count draw of %016llx left out: %s (records at %#llx, count at %#llx, maxDrawCount %d, "
+                    "stride %d)", (unsigned long long)p.key, what, (unsigned long long)d.indirect, (unsigned long long)d.count_addr,
+                    d.max, d.stride);
+        mesh_lost(why);
+        return false;
+    };
+    if (d.max < 0 || d.stride < 0) return refused(kLostRecords, "a negative maxDrawCount or stride (~4e9 draws)");
+    const uint32_t m = (uint32_t)std::max(d.max, 1), stride = d.stride > 0 ? (uint32_t)d.stride : 8u, word = mesh_count_word();
+    const uint64_t bytes = fallback_count_bytes(d);
+    const BufferRef args = gpu_buffer_bind(d.indirect, bytes, false);
+    std::optional<SpanRef> pieces;   // (SegXfer: records across a segment's cut, gathered once the pass has ended)
+    SegArenaRef gathered;
+    if (!args && gpu_span_any()) {
+        pieces.emplace(gpu_span_bind(d.indirect, bytes, false));
+        if (!pieces->count) {
+            pieces.reset();
+        } else if (!(gathered = seg_arena_take(bytes, 16)) || !gathered.address) {
+            seg_xfer_refused("a mesh count draw's records", d.indirect, bytes, gathered ? "the arena has no device address" : "no room in the arena");
+            return refused(kLostArena, "no arena room for its records across a segment's cut");
+        }
+    }
+    const BufferRef records = args ? args : BufferRef{gathered.buffer, gathered.offset, gathered.size, gathered.address};
+    const uint64_t records_at = args ? fallback_buffer_address(args.buffer) + args.offset : gathered.address;
+    if (!records || (p.fallback_task && !records_at)) return refused(kLostRecords, "its records are not bound");
+    const BufferRef cnt = gpu_buffer_bind(d.count_addr, 4, false);
+    if (!cnt) return refused(kLostRecords, "its count is not bound (or lies across a segment's cut)");
+    const uint64_t command_bytes = provoking::fallback_command_bytes(rot.list != VK_NULL_HANDLE);   // (ProvokingFirst: 20 rotated)
+    const SegArenaRef commands = seg_arena_take((uint64_t)m * command_bytes, 16);
+    if (!commands) return refused(kLostArena, "no arena room for its draw commands");
+    size_t stages[2] = {p.stages.size(), p.stages.size()};
+    for (size_t i = 0; i < p.stages.size(); i++) {
+        if (p.stages[i].vk_stage != VK_SHADER_STAGE_COMPUTE_BIT) continue;
+        if (stages[0] == p.stages.size()) stages[0] = i;
+        else stages[1] = i;
+    }
+    for (int k = 0; k < (p.fallback_task ? 2 : 1); k++)
+        if (stages[k] >= p.fallback_compute.size() || !p.fallback_compute[stages[k]]) return refused(kLostRefused, "a compute stage missing");
+    if (!mesh_batch_slot) {   // (MeshBatch: a member's dispatches go before the open batch's pass, which stays open)
+        end_pass(cmd);
+    } else {
+        mesh_batch_owed = true;
+    }
+    full_barrier(cmd);   // (the shared pair: the last fallback draw on it, of any program of this thread, has read it)
+    if (gathered) seg_gather(cmd, *pieces, gathered, 0);
+    const uint64_t census = mesh_census_row(p);
+    const uint32_t header[16] = {0, 1, 0, 0, 0, 0, 1, 1, (uint32_t)census, (uint32_t)(census >> 32), (uint32_t)rot.area, 0, 0, 0, 0, 0};
+    cmd_update_buffer(cmd, f.records, 0, sizeof header, header);
+    // (ProvokingFirst: each rotated command's first instance, its fifth word, 0; the first barrier below orders this before the copies)
+    if (rot.list) vkCmdFillBuffer(cmd, commands.buffer, commands.offset, (VkDeviceSize)m * command_bytes, 0);
+    // (the dispatch records, between two full barriers: the first orders the gather and the header's update too)
+    BufferRef dispatches;
+    const char* why = nullptr;
+    if (!count_rewrite_records(cmd, records, records.offset + 4 * word, stride, m, cnt, count_draws::mesh(), t.count_dispatches,
+                               dispatches, &why))
+        return refused(kLostRewrite, why);
+    if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) return mesh_lost(kLostBind), false;
+    fallback_payload_address = f.payload_address, fallback_records_address = f.records_address;
+    fallback_indirect_input = p.fallback_task ? records_at : 0;
+    fallback_draw_id = 0;
+    push_constants(cmd, p, nullptr, 0);   // (record 0's: draw index 0, its own record; the task's first read from the record)
+    const auto bind = [&](size_t stage) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.fallback_compute[stage]);
+    };
+    for (uint32_t i = 0; i < m; i++) {
+        if (i) {
+            // (record i's draw command emptied and its first vertex the allocator; the mesh dispatch emptied; the allocator kept)
+            vkCmdFillBuffer(cmd, f.records, MESH_FALLBACK_DRAW_WORD * 4, 4, 0);
+            vkCmdFillBuffer(cmd, f.records, MESH_FALLBACK_DISPATCH_WORD * 4, 4, 0);
+            const VkBufferCopy first{MESH_FALLBACK_ALLOC_WORD * 4, (MESH_FALLBACK_DRAW_WORD + 2) * 4, 4};
+            vkCmdCopyBuffer(cmd, f.records, f.records, 1, &first);
+            full_barrier(cmd);
+            vkCmdPushConstants(cmd, p.layout, p.push_stages, MESH_DRAW_ID_PUSH_OFFSET, 4, &i);
+            if (p.fallback_task) {
+                const uint64_t input = records_at + (uint64_t)i * stride;
+                vkCmdPushConstants(cmd, p.layout, p.push_stages, MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET, 8, &input);
+            }
+        }
+        const VkDeviceSize at = dispatches.offset + (VkDeviceSize)i * count_draws::mesh().record();
+        bind(stages[0]);
+        vkCmdDispatchIndirect(cmd, dispatches.buffer, at);
+        if (p.fallback_task) {   // (the mesh workgroups record i's tasks started, as a single draw's)
+            full_barrier(cmd);
+            bind(stages[1]);
+            vkCmdDispatchIndirect(cmd, f.records, (VkDeviceSize)MESH_FALLBACK_DISPATCH_WORD * 4);
+        }
+        full_barrier(cmd);
+        const VkBufferCopy command{MESH_FALLBACK_DRAW_WORD * 4, commands.offset + (VkDeviceSize)i * command_bytes,
+                                   sizeof(VkDrawIndirectCommand)};   // (rotated, ProvokingFirst: its first four words, over the fill)
+        vkCmdCopyBuffer(cmd, f.records, commands.buffer, 1, &command);
+        full_barrier(cmd);   // (the next record's fills after the copy's read; after the last, the draw's read of the commands)
+    }
+    fallback_draw_id = 0;
+    fallback_draw_records = commands.buffer, fallback_draw_offset = commands.offset, fallback_draw_count = m;
+    return true;
+}
+
+/// The dispatches of a mesh draw, outside any render pass, and the vertex count its graphics draw then covers (a count draw's:
+/// fallback_record_count).
+bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
+    if (dw().prog != &p) {   // (the descriptors built are another program's: draw() rebuilds them for a fallback draw)
+        static std::atomic<int> told{0};
+        if (told++ < 2) logf("vk: fallback: the descriptors built are not %016llx's: its draw is left out", (unsigned long long)p.key);
+        mesh_lost(kLostDescriptors);
+        return false;
+    }
+    FallbackBuffers* f = mesh_batch_slot;   // (MeshBatch: a joining member's own records set, its area the set's: mesh_batch_join)
+    if (!f && !fallback_buffers_of(p, f)) return mesh_lost(kLostBuffers), false;
+    if (!fallback_pipelines_ready(p))
+        return mesh_lost(p.compute_state.load(std::memory_order_acquire) == 2 ? kLostRefused : kLostCompiling), false;
+    // (ProvokingFirst: on a device without provokingVertexLast, a dependent triangle program's commands drawn through a rotation list
+    // that covers what the area holds, or the area cut to it; the area words the header carries. draw() draws and counts it)
+    fallback_rotation = provoking_fallback(p, d, f->area_words);
+    const FallbackRotation& rot = fallback_rotation;
+    if (d.count_addr) return fallback_record_count(cmd, p, d, *f, rot);   // (MeshCountDraws)
+    fallback_draw_id = 0, fallback_draw_offset = 0, fallback_draw_count = 1;
+    const BufferRef input = p.fallback_task && d.indirect ? gpu_buffer_bind(d.indirect, 8, false) : BufferRef{};
+    // (longshot, SegXfer) the 8 bytes across a segment's cut: bound piece by piece, gathered into the recording's arena once the
+    // pass has ended (below), and read there by address. No room: the draw is left out, loudly
+    std::optional<SpanRef> input_pieces;
+    SegArenaRef input_arena;
+    if (p.fallback_task && d.indirect && !input && gpu_span_any()) {
+        input_pieces.emplace(gpu_span_bind(d.indirect, 8, false));
+        if (!input_pieces->count) {
+            input_pieces.reset();
+        } else if (!(input_arena = seg_arena_take(8, 16)) || !input_arena.address) {
+            seg_xfer_refused("a fallback draw's indirect input", d.indirect, 8,
+                             input_arena ? "the arena has no device address" : "no room in the arena");
+            mesh_lost(kLostArena);
+            return false;
+        }
+    }
+    const VkDeviceAddress input_base = input ? fallback_buffer_address(input.buffer) : 0;
+    fallback_indirect_input = input_base ? input_base + input.offset : input_arena.address;
+    fallback_payload_address = f->payload_address;
+    fallback_records_address = f->records_address;
+    fallback_draw_offset = 0, fallback_fit_shift = 0;
+    const uint32_t capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
+    if (!mesh_batch_slot) {   // (MeshBatch: a member's dispatches go before the open batch's pass, which stays open)
+        end_pass(cmd);
+    } else {
+        mesh_batch_owed = true;
+    }
+    // (RX_VK_PASS_TIMING: the fills, barriers and dispatches below as one span of their own, "fallback prog <key>", not glue
+    // between the spans; its barriers are in it, not among the "barrier" spans. After end_pass, which closes the pass's span)
+    char label[32] = "";
+    if (gprof_on()) snprintf(label, sizeof label, "fallback prog %016llx", (unsigned long long)p.key);
+    GprofSpan span(cmd, label);
+    // (the shared pair: the last fallback draw on it, of any program of this thread, has read it before it is reset)
+    full_barrier(cmd);
+    if (input_arena) seg_gather(cmd, *input_pieces, input_arena, 0);   // (longshot, SegXfer: before the barrier after the fills)
+    const uint32_t groups{(uint32_t)std::clamp(d.groups[0], 0, (int)capacity)};
+    if (!p.fallback_task && !d.indirect && d.groups[0] > (int)capacity) mesh_tally.groups_past++;   // (MeshCountDraws: counted)
+    // (the records' header: the draw's command with no vertices and one instance, the allocator at 0, the mesh dispatch with no
+    // workgroups, its y and z 1, and the program's census row (MeshCountDraws). One update of the whole header (cmd_update_buffer:
+    // on MoltenVK a copy from the recording's stream), in place of fills)
+    static_assert(Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD == 5 && Shader::Backend::SPIRV::MESH_FALLBACK_CENSUS_WORD == 8 &&
+                  Shader::Backend::SPIRV::MESH_FALLBACK_AREA_WORD == 10 && Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS == 16);
+    const uint64_t census = mesh_census_row(p);
+    const uint32_t header[16] = {0, 1, 0, 0, 0, 0, 1, 1, (uint32_t)census, (uint32_t)(census >> 32), (uint32_t)rot.area, 0, 0, 0, 0, 0};
+    cmd_update_buffer(cmd, f->records, 0, sizeof header, header);
+    // (the attribute regions' pool, mma_layout.h mesh_fallback_global_attributes: its ticket counter at 0 and every slot free for
+    // the first generation. The draw before handed every slot back, but a wait that gave up may not have: each draw starts clean.
+    // Here, between the barrier after the draw before and the one before this draw's stages: after the stages, with no barrier
+    // between, the clear could land while the mesh stage still takes and hands back slots)
+    if (f->records_bytes >= Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET + Shader::Backend::SPIRV::MESH_FALLBACK_POOL_BYTES)
+        vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET,
+                        Shader::Backend::SPIRV::MESH_FALLBACK_POOL_HEADER_BYTES, 0);
+    // (the shared warp's and the pool's counters past the records, emit_spirv.h WARP_COUNTER_*: at zero once, when the buffer
+    // is first used; from then on they only grow)
+    if (Shader::Backend::SPIRV::MeshFallbackCounters() && !f->warp_counters_cleared &&
+        f->records_bytes >= Shader::Backend::SPIRV::MeshFallbackRecordsBytes() + Shader::Backend::SPIRV::WARP_COUNTER_BYTES) {
+        vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MeshFallbackRecordsBytes(), Shader::Backend::SPIRV::WARP_COUNTER_BYTES, 0);
+        f->warp_counters_cleared = true;
+    }
+    // (the meshlets left out, in the payload past the map: set once, when the buffer is first used; from then on it only grows.
+    // A payload a thread grew to takes the count of the one it outgrew, the newest set before it: a thread's task draws all
+    // take its newest payload from then on (fallback_buffers_of: it is the biggest, and the newest that fits), so the
+    // newest one's count is the thread's whole, and fallback_dropped reads it alone. A copy, as the fills, between this
+    // draw's two full barriers: after the last draw that wrote the one outgrown, and before this draw's task stage)
+    if (f->payload && !f->dropped_cleared) {
+        const VkDeviceSize at = (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4;
+        const FallbackBuffers* outgrown = nullptr;
+        for (const FallbackBuffers& g : fallback_buffers())
+            if (&g != f && g.payload && g.dropped_cleared) outgrown = &g;   // (the newest set before it)
+        if (outgrown) {
+            const VkBufferCopy carry{at, at, 4};
+            vkCmdCopyBuffer(cmd, outgrown->payload, f->payload, 1, &carry);
+        } else {
+            vkCmdFillBuffer(cmd, f->payload, at, 4, 0);
+        }
+        f->dropped_cleared = true;
+    }
+    fallback_draw_records = f->records;
+    stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                  "barrier (fallback header)");
+    if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) return mesh_lost(kLostBind), false;
+    push_constants(cmd, p, nullptr, d.first_task);
+    size_t stages[2] = {p.stages.size(), p.stages.size()};
+    for (size_t i = 0; i < p.stages.size(); i++) {
+        if (p.stages[i].vk_stage != VK_SHADER_STAGE_COMPUTE_BIT) continue;
+        if (stages[0] == p.stages.size()) stages[0] = i;
+        else stages[1] = i;
+    }
+    const bool indirect{d.indirect && mesh_conv_buf != VK_NULL_HANDLE};
+    auto send = [&](size_t stage, bool mesh_stage) {
+        if (stage >= p.fallback_compute.size() || !p.fallback_compute[stage]) return mesh_lost(kLostRefused), false;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.fallback_compute[stage]);
+        if (mesh_stage && p.fallback_task) {
+            // (the mesh workgroups the task's started threads counted into the records' header, each its slot in the map:
+            // direct or indirect, the CPU need not know the task count (DrawMeshTasksIndirect records none))
+            vkCmdDispatchIndirect(cmd, f->records, (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD * 4);
+        } else if (d.indirect) {
+            if (!indirect) {
+                static std::atomic<int> told{0};
+                if (told++ < 2) logf("vk: fallback: an indirect mesh draw with no converted arguments is left out");
+                mesh_lost(kLostConverted);
+                return false;
+            }
+            vkCmdDispatchIndirect(cmd, mesh_conv_buf, mesh_conv_off);
+        } else {
+            const uint32_t most{p.fallback_task ? (uint32_t)std::max(1u, capacity / std::max(1u, p.fallback_task_threads))
+                                                : groups};
+            const uint32_t n{mesh_stage ? groups : std::min(groups, most)};
+            if (!n) return true;
+            vkCmdDispatch(cmd, n, 1, 1);
+        }
+        return true;
+    };
+    if (p.fallback_task) {
+        if (!send(stages[0], false)) return false;
+        stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                      VK_ACCESS_2_UNIFORM_READ_BIT,
+                      "barrier (fallback mesh)");
+        if (!send(stages[1], true)) return false;
+    } else {
+        if (!send(stages[0], true)) return false;
+    }
+    stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                  VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                  VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                  VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  "barrier (fallback draw)");   // (the records and the draw's command, which the draw reads as indirect arguments)
+    if (!writes_memory(p)) note_pass_start_clean(cmd);
+    fallback_warp_counters(cmd, *f);
+    if (p.fallback_task) fallback_dropped(cmd);
+    if (rt::on()) rt::scene_fallback_recorded(cmd, p);   // (the ray tracing scene's capture of these records, if asked: outside the pass)
+    return true;
+}
+
+} // namespace
 /// (longshot) RX_VK_FALLBACK_OVERLAP (fallback_overlap.h): whether the fallback's draws can go in batches at all. Only where
 /// every task and mesh draw takes the fallback (no mesh shaders in use), whatever the switch asks: where some draw natively,
 /// a native draw between two batched ones would go before the batch's. Not with the shared warp's or the attribute pool's
 /// counters (Intel's ANV, some of AMD's Windows drivers), whose fills fallback_record makes and a batch does not, nor with the
-/// Packed4 layout, whose stride is not shifted
+/// Packed4 layout, whose stride is not shifted.
+/// (longshot, the macOS branch) Nor on MoltenVK: there the fallback draws through ProvokingFirst's rotation lists, the header
+/// a cmd_update_buffer copy from the stream, and MeshBatch's runs; the Apple path stays as it was, one draw at a time
 bool fallback_overlap_able() {
     static const bool able = [] {
         const bool all_fallback = !dev.mesh_shader && dev.mesh_fallback;
         const bool counters = Shader::Backend::SPIRV::MeshFallbackCounters() || Shader::Backend::SPIRV::mesh_fallback_global_attributes;
-        const bool ok = all_fallback && !counters && mesh_fallback_layout() != 2;
+        const bool moltenvk = dev.policy.mesh_batch;
+        const bool ok = all_fallback && !counters && mesh_fallback_layout() != 2 && !moltenvk;
         const int asked = fallback_overlap_asked();
         if (ok && asked >= 2)
             logf("vk: the mesh fallback's draws in batches of up to %u, their compute side by side (RX_VK_FALLBACK_OVERLAP=0: one by one)",
                  1u << fallback_overlap::slice_shift((uint32_t)std::min(asked, 16)));
+        else if (all_fallback && moltenvk)
+            logf("vk: RX_VK_FALLBACK_OVERLAP off on MoltenVK: the fallback's draws go one by one");
         else if (all_fallback && !ok)
             logf("vk: RX_VK_FALLBACK_OVERLAP off: the fallback's warp or attribute counters, or the packed4 layout, are on");
         return ok;
@@ -11186,6 +13349,7 @@ int fallback_overlap_asked() {
     static const int asked = std::clamp(env_int("RX_VK_FALLBACK_OVERLAP", !dev.mesh_shader && dev.mesh_fallback ? 8 : 0), 0, 16);
     return asked;
 }
+namespace {
 uint32_t fallback_overlap_draws() { return fallback_overlap_n; }
 uint32_t fallback_slice_shift() { return fallback_overlap::slice_shift(fallback_overlap_draws()); }
 bool fallback_overlap_on() { return fallback_overlap_draws() && !rt::on(); }
@@ -11223,6 +13387,8 @@ struct FallbackCompute {
     std::vector<VkBufferView> views;
     VkDescriptorSet set = VK_NULL_HANDLE;
     uint32_t task_n = 0, mesh_n = 0;   // (direct counts; a task stage's mesh dispatch is the one it counts into the header)
+    uint64_t census = 0;               // (the slice's header: the program's census row, mesh_census_row (MeshCountDraws))
+    uint64_t area = 0;                 // (and its area words, MESH_FALLBACK_AREA_WORD: the slice's)
 };
 /// A batched draw: its state and arguments for draw() at the batch's end, where its records are and what its stages were pushed
 struct FallbackPending {
@@ -11232,12 +13398,15 @@ struct FallbackPending {
     VkDeviceSize offset = 0;
     uint64_t payload_address = 0, records_address = 0, indirect_input = 0;
     uint32_t fit_shift = 0;
+    uint64_t area = 0;
 };
 TLS_OBJECT(fallback_batch, std::vector<FallbackPending>)
 TLS_OBJECT(fallback_computes, std::vector<FallbackCompute>)   // (the batch's computes, by its index)
 TLS_OBJECT(fallback_kept, FallbackCompute)   // (fallback_keep's, for the batch to take)
 thread_local VkBuffer fallback_batch_records = VK_NULL_HANDLE;   // (set while a batched draw is drawn at the batch's end)
+thread_local uint64_t fallback_batch_area = 0;   // (and its slice's area words, its header's: draw()'s FallbackRotation)
 thread_local bool fallback_no_batch = false;   // (a draw made again alone, its compute not kept: fallback_record refused it)
+thread_local uint64_t shader_write_barrier_epoch = UINT64_MAX;   // (last_barrier_epoch when a writes_memory draw last ran)
 std::atomic<int64_t> st_fb_batched{0}, st_fb_batches{0}, st_fb_alone{0};
 
 /// The descriptors draw() built (dw()), copied to outlive the next draw's: false where one is not copied as is
@@ -11336,133 +13505,19 @@ void fallback_push_data(const Program& p, uint32_t first, uint8_t* data) {
     std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_PUSH_OFFSET, &fallback_records_address, 8);
     std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET, &fallback_indirect_input, 8);
     std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET, &fallback_fit_shift, 4);
+    std::memcpy(data + Shader::Backend::SPIRV::MESH_DRAW_ID_PUSH_OFFSET, &fallback_draw_id, 4);   // (0: a single draw's)
 }
 
-/// The dispatches of a mesh draw, outside any render pass, and the vertex count its graphics draw then covers.
-bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
-    if (d.count_addr) {   // (more than one draw in the records: each its own dispatch, not one)
-        static std::atomic<int> told{0};
-        if (told++ < 2) logf("vk: fallback: a mesh draw with a count buffer is left out (issue 640)");
-        return false;
-    }
-    if (dw().prog != &p) {   // (the descriptors built are another program's: draw() rebuilds them for a fallback draw)
-        static std::atomic<int> told{0};
-        if (told++ < 2) logf("vk: fallback: the descriptors built are not %016llx's: its draw is left out", (unsigned long long)p.key);
-        return false;
-    }
-    FallbackBuffers* f = nullptr;
-    if (!fallback_buffers_of(p, f) || !fallback_pipelines_ready(p)) return false;
-    const BufferRef input = p.fallback_task && d.indirect ? gpu_buffer_bind(d.indirect, 8, false) : BufferRef{};
-    const VkDeviceAddress input_base = input ? fallback_buffer_address(input.buffer) : 0;
-    fallback_indirect_input = input_base ? input_base + input.offset : 0;
-    fallback_payload_address = f->payload_address;
-    fallback_records_address = f->records_address;
-    fallback_draw_offset = 0, fallback_fit_shift = 0;
-    const uint32_t capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
-    end_pass(cmd);
-    // (RX_VK_PASS_TIMING: the fills, barriers and dispatches below as one span of their own, "fallback prog <key>", not glue
-    // between the spans; its barriers are in it, not among the "barrier" spans. After end_pass, which closes the pass's span)
-    char label[32] = "";
-    if (gprof_on()) snprintf(label, sizeof label, "fallback prog %016llx", (unsigned long long)p.key);
-    GprofSpan span(cmd, label);
-    // (the shared pair: the last fallback draw on it, of any program of this thread, has read it before it is reset)
-    full_barrier(cmd);
-    const uint32_t groups{(uint32_t)std::clamp(d.groups[0], 0, (int)capacity)};
-    // (the records' header: the draw's command with no vertices and one instance, the allocator at 0, and the mesh dispatch
-    // with no workgroups, its y and z 1. The records past it need nothing: the draw reaches only those taken this time; nor
-    // the payload buffer: the mesh dispatch reads only the map entries and payloads its task wrote. Fills that do not overlap:
-    // two over the same bytes have no order between them without a barrier)
-    static_assert(Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD == 5 && Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS == 8);
-    vkCmdFillBuffer(cmd, f->records, 0, 4, 0);    // (vertexCount)
-    vkCmdFillBuffer(cmd, f->records, 4, 4, 1);    // (instanceCount)
-    vkCmdFillBuffer(cmd, f->records, 8, 16, 0);   // (firstVertex, firstInstance, the allocator, the dispatch's x)
-    vkCmdFillBuffer(cmd, f->records, 24, 8, 1);   // (the dispatch's y and z)
-    // (the attribute regions' pool, mma_layout.h mesh_fallback_global_attributes: its ticket counter at 0 and every slot free for
-    // the first generation. The draw before handed every slot back, but a wait that gave up may not have: each draw starts clean.
-    // Here, between the barrier after the draw before and the one before this draw's stages: after the stages, with no barrier
-    // between, the clear could land while the mesh stage still takes and hands back slots)
-    if (f->records_bytes >= Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET + Shader::Backend::SPIRV::MESH_FALLBACK_POOL_BYTES)
-        vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MESH_FALLBACK_POOL_OFFSET,
-                        Shader::Backend::SPIRV::MESH_FALLBACK_POOL_HEADER_BYTES, 0);
-    // (the shared warp's and the pool's counters past the records, emit_spirv.h WARP_COUNTER_*: at zero once, when the buffer
-    // is first used; from then on they only grow)
-    if (Shader::Backend::SPIRV::MeshFallbackCounters() && !f->warp_counters_cleared &&
-        f->records_bytes >= Shader::Backend::SPIRV::MeshFallbackRecordsBytes() + Shader::Backend::SPIRV::WARP_COUNTER_BYTES) {
-        vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MeshFallbackRecordsBytes(), Shader::Backend::SPIRV::WARP_COUNTER_BYTES, 0);
-        f->warp_counters_cleared = true;
-    }
-    // (the meshlets left out, in the payload past the map: set once, when the buffer is first used; from then on it only grows.
-    // A payload a thread grew to takes the count of the one it outgrew, the newest set before it: a thread's task draws all
-    // take its newest payload from then on (fallback_buffers_of: it is the biggest, and the newest that fits), so the
-    // newest one's count is the thread's whole, and fallback_dropped reads it alone. A copy, as the fills, between this
-    // draw's two full barriers: after the last draw that wrote the one outgrown, and before this draw's task stage)
-    if (f->payload && !f->dropped_cleared) {
-        const VkDeviceSize at = (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4;
-        const FallbackBuffers* outgrown = nullptr;
-        for (const FallbackBuffers& g : fallback_buffers())
-            if (&g != f && g.payload && g.dropped_cleared) outgrown = &g;   // (the newest set before it)
-        if (outgrown) {
-            const VkBufferCopy carry{at, at, 4};
-            vkCmdCopyBuffer(cmd, outgrown->payload, f->payload, 1, &carry);
-        } else {
-            vkCmdFillBuffer(cmd, f->payload, at, 4, 0);
-        }
-        f->dropped_cleared = true;
-    }
-    fallback_draw_records = f->records;
-    full_barrier(cmd);
-    if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) return false;
-    push_constants(cmd, p, nullptr, d.first_task);
-    size_t stages[2] = {p.stages.size(), p.stages.size()};
-    for (size_t i = 0; i < p.stages.size(); i++) {
-        if (p.stages[i].vk_stage != VK_SHADER_STAGE_COMPUTE_BIT) continue;
-        if (stages[0] == p.stages.size()) stages[0] = i;
-        else stages[1] = i;
-    }
-    const bool indirect{d.indirect && mesh_conv_buf != VK_NULL_HANDLE};
-    auto send = [&](size_t stage, bool mesh_stage) {
-        if (stage >= p.fallback_compute.size() || !p.fallback_compute[stage]) return false;
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.fallback_compute[stage]);
-        if (mesh_stage && p.fallback_task) {
-            // (the mesh workgroups the task's started threads counted into the records' header, each its slot in the map:
-            // direct or indirect, the CPU need not know the task count (DrawMeshTasksIndirect records none))
-            vkCmdDispatchIndirect(cmd, f->records, (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD * 4);
-        } else if (d.indirect) {
-            if (!indirect) {
-                static std::atomic<int> told{0};
-                if (told++ < 2) logf("vk: fallback: an indirect mesh draw with no converted arguments is left out");
-                return false;
-            }
-            vkCmdDispatchIndirect(cmd, mesh_conv_buf, mesh_conv_off);
-        } else {
-            const uint32_t most{p.fallback_task ? (uint32_t)std::max(1u, capacity / std::max(1u, p.fallback_task_threads))
-                                                : groups};
-            const uint32_t n{mesh_stage ? groups : std::min(groups, most)};
-            if (!n) return true;
-            vkCmdDispatch(cmd, n, 1, 1);
-        }
-        return true;
-    };
-    if (p.fallback_task) {
-        if (!send(stages[0], false)) return false;
-        full_barrier(cmd);
-        if (!send(stages[1], true)) return false;
-    } else {
-        if (!send(stages[0], true)) return false;
-    }
-    full_barrier(cmd);   // (the records and the draw's command, which the draw reads as indirect arguments)
-    fallback_warp_counters(cmd, *f);
-    if (p.fallback_task) fallback_dropped(cmd);
-    if (rt::on()) rt::scene_fallback_recorded(cmd, p);   // (the ray tracing scene's capture of these records, if asked: outside the pass)
-    return true;
-}
 
 /// (RX_VK_FALLBACK_OVERLAP) A batched draw's compute kept in fallback_kept, on its slot's slice of slot 0's records: nothing is
-/// recorded. false where it cannot be kept (fallback_record's refusals, or its descriptors not copied)
+/// recorded. false where it cannot be kept (fallback_record's refusals, or its descriptors not copied; fallback_record then
+/// says why and counts it). (longshot) Nor a draw ProvokingFirst draws through a rotation list (never off MoltenVK, where the
+/// batch is off): its list covers a whole area, not a slice
 bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
-    if (d.count_addr || dw().prog != &p) return false;   // (fallback_record's refusals: it says why)
+    if (d.count_addr || dw().prog != &p) return false;
     FallbackBuffers* f = nullptr;
     if (!(slot ? fallback_slot_buffers_of(p, f, slot) : fallback_buffers_of(p, f)) || !fallback_pipelines_ready(p)) return false;
+    if (provoking_first() && provoking_fallback(p, d, f->area_words).list) return false;
     const uint32_t capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
     FallbackCompute& c = fallback_kept();
     size_t first = p.stages.size(), second = p.stages.size();
@@ -11485,10 +13540,15 @@ bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
     c.mesh_n = p.fallback_task ? 0 : groups;
     c.offset = slot * fallback_overlap::slice_bytes(Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS,
                                                      Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS, fallback_slice_shift());
+    // (the slice's header as fallback_record's: the census row, and the slice's own area, the fixed area >> shift (the stages'
+    // fit is the fixed one shifted, FallbackFitShifted), not the buffer's grown one)
+    c.census = mesh_census_row(p);
+    c.area = Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS >> fallback_slice_shift();
     fallback_indirect_input = 0;   // (direct draws only)
     fallback_payload_address = f->payload_address;
     fallback_records_address = f->records_address + c.offset;
     fallback_fit_shift = fallback_slice_shift();
+    fallback_draw_id = 0;
     fallback_push_data(p, d.first_task, c.push);
     fallback_draw_records = f->records;
     fallback_draw_offset = c.offset;
@@ -11498,15 +13558,19 @@ bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
 /// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) draw()'s mesh fallback draw, at its compute: kTaken where the batch took it (its
 /// compute kept, its draw put off to the batch's end, fallback_batch_flush), kRedone where it was made again after the batch
 /// was drawn, kNot to go on as without a batch. A draw whose records may not fit a slice, or one the batch has no slice left
-/// for, draws the batch first and is then made again from its start, alone
+/// for, draws the batch first and is then made again from its start, alone. (longshot) Not while a MeshBatch is open: the draw
+/// joins that instead (mesh_batch_join), never both
 enum BatchTake { kNot, kTaken, kRedone };
 BatchTake fallback_batch_take(VkCommandBuffer cmd, NvnState& s, Program& p, const DrawArgs& d) {
     if (fallback_batch_records || !fallback_overlap_on() || fallback_no_batch) return kNot;
     auto& batch = fallback_batch();
-    const bool fits = fallback_compute_batchable(p) && fallback_fits_slice(p, d) && batch.size() < fallback_overlap_draws();
+    const bool mesh_open = mesh_bp_open();   // (MeshBatch's; constant false off Apple)
+    if (mesh_open && batch.empty()) return kNot;
+    const bool fits = !mesh_open && fallback_compute_batchable(p) && fallback_fits_slice(p, d) &&
+                      batch.size() < fallback_overlap_draws();
     if (fits && fallback_keep(p, d, (uint32_t)batch.size())) {
         batch.push_back({s, d, fallback_draw_records, fallback_draw_offset, fallback_payload_address, fallback_records_address,
-                         fallback_indirect_input, fallback_fit_shift});
+                         fallback_indirect_input, fallback_fit_shift, fallback_kept().area});
         auto& comps = fallback_computes();
         if (comps.size() < batch.size()) comps.resize(batch.size());
         std::swap(comps[batch.size() - 1], fallback_kept());
@@ -11523,15 +13587,18 @@ BatchTake fallback_batch_take(VkCommandBuffer cmd, NvnState& s, Program& p, cons
     fallback_no_batch = false;
     return kRedone;
 }
+
 } // namespace
 
-void bind_index(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type) {
+void bind_index(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type, VkDeviceSize size = VK_WHOLE_SIZE) {
     const uint64_t b = (uint64_t)(uintptr_t)buffer;
     CmdBound& cb = bound();
-    if (index_bind_same(b, (uint64_t)offset, (uint32_t)type, cb.ib.buffer, cb.ib.offset, cb.ib.type, cb.ib.on))
+    if (index_bind_same(b, (uint64_t)offset, (uint64_t)size, (uint32_t)type, cb.ib.buffer, cb.ib.offset, cb.ib.size, cb.ib.type,
+                        cb.ib.on))
         return;
-    vkCmdBindIndexBuffer(cmd, buffer, offset, type);
-    cb.ib = {b, (uint64_t)offset, (uint32_t)type, true};
+    if (size == VK_WHOLE_SIZE) vkCmdBindIndexBuffer(cmd, buffer, offset, type);
+    else vkCmdBindIndexBuffer2KHR(cmd, buffer, offset, size, type);
+    cb.ib = {b, (uint64_t)offset, (uint64_t)size, (uint32_t)type, true};
 }
 
 /// (longshot) Whether the GPU writes any of [gpu, gpu + n) in work it has not done, whose bytes guest memory may not have
@@ -12466,6 +14533,178 @@ static bool fallback_list_held(uint64_t list) {
     return false;
 }
 
+// (the operation's resolver: vk_draw_resolver.cpp; the byte helpers draw() binds with, stats_demands and seg_variant_lost stay here)
+DemandList& demand_scratch() {
+    static thread_local DemandList list;
+    return list;
+}
+uint64_t indirect_bytes(const DrawArgs& d) {   // (an indirect draw's records, at the stride it reads them with)
+    return (uint64_t)std::max(d.max, 1) * (uint64_t)std::max(d.stride, d.indexed ? 20 : 16);
+}
+uint64_t index_bytes(const DrawArgs& d) {   // (a direct indexed draw's indices)
+    const uint32_t unit = d.itype == 0 ? 1 : d.itype == 1 ? 2 : 4;
+    return (uint64_t)std::max(d.count, 1) * unit;
+}
+/// (device_policy.h index8_size) The size a draw's index buffer is bound with. on (dev.index8_size: VK_KHR_maintenance5 on for the fix) and a
+/// direct draw of 8-bit indices: its own indices, the count it draws from the bound offset (draw() records firstIndex 0), all that
+/// MoltenVK then widens. Anything else, or no index to draw: VK_WHOLE_SIZE, the buffer to its end, as before
+uint64_t index8_bind_size(bool on, const DrawArgs& d) {
+    return on && d.indexed && !d.indirect && d.itype == 0 && d.count > 0 ? (uint64_t)d.count : VK_WHOLE_SIZE;
+}
+uint64_t mesh_args_bytes(const DrawArgs& d) {   // (an indirect mesh draw's own records)
+    return (uint64_t)std::max(d.max, 1) * (uint64_t)std::max(d.stride, 12);
+}
+uint64_t mesh_rewrite_bytes(const DrawArgs& d) {   // (draw()'s mesh-args rewrite (RX_VK_MESH_ARGS): the records it copies)
+    const uint32_t n = (uint32_t)std::clamp(d.max, 1, (int)(kMeshArgs / 2)), stride = d.stride ? (uint32_t)d.stride : 16u;
+    return (uint64_t)n * stride;
+}
+/// (SegBind, plan O9; design 3 "Index, indirect") The bytes an indexed indirect draw may read of its index buffer: its records are read
+/// on the GPU, so any index in [ibuf, ibuf + 2^33 units) (a 32-bit first index plus a 32-bit count), to the end of the pool holding
+/// ibuf; at least the 4 bytes draw() binds, which is all where no pool holds it. Its admission's demand, and its gather (clipped to
+/// the segmented domain holding ibuf) when that span lies across a segment's cut. Admitted only under alias isolation (macOS)
+uint64_t index_extent(const DrawArgs& d) {
+    const uint32_t unit = d.itype == 0 ? 1 : d.itype == 1 ? 2 : 4;
+    const uint64_t end = gpu_pool_end(d.ibuf);
+    if (end <= d.ibuf) return 4;
+    return std::max<uint64_t>(4, std::min<uint64_t>(end - d.ibuf, (uint64_t)unit << 33));
+}
+/// (EvilOOT, RX_VK_DRAW_STATS) What the operation's StatsQuery copies out of guest memory, when its query may begin: the indirect
+/// arguments and count (copy_args), a dispatch's watched words (copy_watch), a wanted program's storage buffers (gpu_dump)
+void stats_demands(const NvnState& s, uint64_t prog, const DrawArgs& d, bool dispatch, DemandList& out) {
+    if (!stats_query_may_begin()) return;
+    if (stats_args && d.indirect) {
+        out.push_back({d.indirect, 16, DemandClass::Gather, false});
+        if (d.count_addr) out.push_back({d.count_addr, 4, DemandClass::Gather, false});
+    }
+    if (dispatch && stats_watch)
+        for (const uint64_t w : watch_addrs()) out.push_back({w, 16, DemandClass::Gather, false});
+    static const bool gpu_dump_on = env_on("RX_VK_GPU_DUMP");
+    if (gpu_dump_on && stats_prog_wanted(prog))
+        for (const int stage : {7, 6, 5}) {
+            if ((stage == 5) != dispatch) continue;
+            for (int i = 0; i < 16; i++) {
+                const nvn_p_bind_buf& b = s.ssbo[stage][i];
+                if (b.addr && b.size) out.push_back({b.addr, std::min<uint64_t>(b.size, kGpuDumpSlot) & ~3ull, DemandClass::Gather, false});
+            }
+        }
+}
+/// (SegBind) Whether a draw or dispatch asks for its segmented variant (seg_sig_of): on Apple always, since a texel view longer than
+/// maxTexelBufferElements is cut into pieces with no domain at all (TexelDesc's texel_view_pieces, under the parent's Apple gate);
+/// elsewhere only while a segmented domain exists, which never happens off alias isolation: nothing runs there
+bool seg_variants_on() {
+#if defined(__APPLE__)
+    return true;
+#else
+    return gpu_span_any();
+#endif
+}
+/// (SegBind) A draw or dispatch whose segmented variant did not translate (program_segmented null): left out, logged and counted,
+/// never drawn with its plain variant, whose single descriptors would not reach every piece
+void seg_variant_lost(const Program& plain, const SegSig& sig) {
+    const int64_t n = ++st_seg_variant_skips;
+    if (n <= 30 || n % 1000 == 0)
+        logf_at(log_error, "vk: program %016llx: segmented variant not translated (%zu descriptors in pieces, signature %016llx): its "
+                "draw or dispatch is left out (%lld so far)", (unsigned long long)plain.key, sig.entries.size(),
+                (unsigned long long)sig.hash, (long long)n);
+}
+
+
+/// (the fix) The room a made list takes in the stream of the recording its draw is recorded in: its buffer, offset and mapping
+/// (buffer VK_NULL_HANDLE: none)
+/// draw(), after its admission (the last place its recording can change) and before anything else of the draw takes room in the stream:
+/// the room for the list provoking_list made for d, taken in the stream of the recording cmd records into, so that the list is always
+/// written. None (the stream could not grow: RX_VK_STREAM_GROW_OFF, or no buffer made): logged at error level and counted as drawn as
+/// it was, which draw() then does with its own topology's pipeline; never left out
+ProvokingRoom provoking_room(VkCommandBuffer cmd, const DrawArgs& d) {
+    if (!kMacPaths) return {};   // (mac_paths.h: provoking_list makes no list off Apple, so no room is asked)
+    const bool ours = records_into_recording(cmd) && cur->stream && cur->mapped;
+    const uint64_t at = ours ? stream_alloc(provoking::list_bound((uint32_t)d.count) * 4, 4) : UINT64_MAX;
+    if (at == UINT64_MAX) {
+        provoking_kept(d, ours ? "no room in the recording's stream after the admission"
+                               : "outside the recording's command buffer after the admission");
+        return {};
+    }
+    return {cur->stream, at, cur->mapped + at};   // (cur->stream is the stream at's in after stream_alloc; flushed at the submit)
+}
+/// (Widen8) A draw of the open pass, before it is recorded (draw(), after begin_pass): whether it may write memory, once a range was
+/// widened for the pass (the restart-off draws after it are then widened at the draw again)
+void widen8_drawn(VkCommandBuffer cmd, const Program& p) {
+    widen8::Table& t = w8_table();
+    if (t.live(w8_serial, (uint64_t)(uintptr_t)cmd)) t.drawn(writes_memory(p));
+}
+/// (Widen8, index8_raw) Primitive restart as dynamic_state sets it for a draw (its rule word for word, tests/test_widen8.py), asked
+/// before the pass begins
+bool draw_restart(const NvnState& s, VkPrimitiveTopology topo, bool mesh) {
+    return !mesh && restart_in_use(s.restart, topo);
+}
+struct W8Bind {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    uint64_t offset = 0;
+    explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
+};
+
+/// (Widen8, index8_raw) Where a direct or indirect restart-off 8-bit indexed draw binds 16-bit indices instead of its 8-bit ones from ib,
+/// the binding it makes: a range widened zero-extended for its pass (restart: the primitive restart dynamic_state set for it; a restart-on
+/// draw binds its 8-bit indices, which MoltenVK's widening gives NVN's restart). None: it binds its 8-bit indices as before (counted)
+W8Bind widen8_range(VkCommandBuffer cmd, const DrawArgs& d, const BufferRef& ib, bool restart) {
+    if (!dev.index8_raw || restart) return {};
+    const widen8::Table& t = w8_table();
+    const uint64_t c = (uint64_t)(uintptr_t)cmd;
+    const bool indirect = d.indirect != 0;
+    const widen8::Range* r = pass().open ? t.find(w8_serial, c, d.ibuf, indirect ? 0 : (uint64_t)d.count, indirect,
+                                                  (uint64_t)(uintptr_t)ib.buffer, ib.offset)
+                                         : nullptr;
+    (r ? w8_tally.off_at_draw : w8_tally.off_8bit).fetch_add(1, std::memory_order_relaxed);
+    if (!r) return {};
+    return {(VkBuffer)(uintptr_t)r->dst_buffer, r->dst_offset};
+}
+
+/// (Widen8, index8_raw) Before begin_pass, a restart-off 8-bit indexed draw (direct or indirect; not a quad, mesh or ProvokingFirst
+/// draw, which bind no 8-bit indices): unless a range of the open pass, which begin_pass keeps, serves it (widen8::Table::find: its
+/// binding, no memory-writing draw before it), its indices are widened zero-extended at the draw (widen8::at_draw: NVN's 0xFF, vertex
+/// 255): from its own binding (ib, as draw() binds it below: a gathered extent too), a direct draw's count or an indirect one's extent
+/// (a gathered one's; else to the end of the pool buffer bound in place, as MoltenVK widens a binding without a size:
+/// gpu_buffer_bind_imported's, when it is the draw's own binding), into the arena taken here before its pass ends, recorded by the pass begun again for it (widen8_before_pass), as MoltenVK's own widening ends the Metal
+/// pass. Not done (not in the recording, an indirect draw bound elsewhere, past the limit, no pipeline or no arena room): it binds its
+/// 8-bit indices, counted
+void widen8_before_draw(VkCommandBuffer cmd, const NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo, const SegArenaRef& seg_ib,
+                        const Targets& at) {
+    if (!dev.index8_raw) return;
+    const bool restart = draw_restart(s, topo, false);
+    if (restart) return;   // (restart's form is NVN's there, and MoltenVK's own widening makes it)
+    const bool indirect = d.indirect != 0;
+    const BufferRef ib = seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
+                                : gpu_buffer_bind(d.ibuf, indirect ? 4 : index_bytes(d), false);
+    if (!ib) return;   // (left out at its bind)
+    const uint64_t c = (uint64_t)(uintptr_t)cmd;
+    const widen8::Table& t = w8_table();
+    const bool keeps = pass_keeps(pass(), at);
+    const bool served = keeps && !t.last_writes &&   // (widen8_drawn adds the draw before it to the table's writes)
+                        t.find(w8_serial, c, d.ibuf, indirect ? 0 : (uint64_t)d.count, indirect, (uint64_t)(uintptr_t)ib.buffer,
+                               ib.offset);
+    if (!widen8::at_draw(dev.index8_raw, restart, served)) return;
+    uint64_t n = (uint64_t)d.count;
+    if (indirect && seg_ib) {
+        n = seg_ib.size;
+    } else if (indirect) {
+        uint64_t to_end = 0;
+        const BufferRef held = gpu_buffer_bind_imported(d.ibuf, 1, &to_end);
+        n = held.buffer == ib.buffer && held.offset == ib.offset ? to_end : 0;   // (a mirror's or a copy's end is not known here)
+    }
+    const uint64_t align = std::max<uint64_t>(dev.props.limits.minStorageBufferOffsetAlignment, 4);
+    SegArenaRef dst{};
+    if (!n || cmd != rec_cmd || !cur || n > (indirect ? widen8::kMostIndirect : widen8::kMostDirect) || !w8_pipe().pipe ||
+        !(dst = seg_arena_take(widen8::dst_bytes(n), align))) {
+        w8_tally.at_draw_unbound.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (keeps) {
+        w8_tally.at_draw_splits.fetch_add(1, std::memory_order_relaxed);
+        end_pass(cmd);
+    }
+    w8_at_draw = {w8_serial + 1, c, {d.ibuf, indirect ? 0 : (uint64_t)d.count, indirect}, ib, dst, n};
+}
+
 // The painter records its own presents directly. Keep the game's draw and both barriers on this recorder.
 bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
                        uint64_t display, bool after_capture) {
@@ -12545,6 +14784,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // and the performance summary all read PROF_DRAW/DESC/PIPE/PROGRAM/CMDS, and the per-draw phases are sampled already)
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
     CmdBound& cb = bound();   // (once, as the pass: what the command buffer has bound)
+    MeshBatchOwed mesh_owed;   // (MeshBatch: the pass end a conversion or dispatches held back owes, made on the way out: last of all)
     PROF_HOT(PROF_DRAW);
     FINE_N(FC_DRAWS, 1);
     static const bool kHasStatsDir = stats_dir() != nullptr;
@@ -12559,7 +14799,17 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
         stats_tick();
     }
+    // Reserve the fallback before any early return, including unsupported native targets.
+    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
+    mesh_count(d);   // (MeshCountDraws: the game's mesh draws by kind, for draw_mesh_report)
+    if (memory_admission_on())   // (longshot: the records it copies, admitted before they are bound: vk_internal.h memory_admit)
+        if (const uint64_t n = mesh_convert_bytes(d)) {
+            const BufferDemand dm{d.indirect, n, DemandClass::Gather, false};
+            cmd = replay_admit(cmd, &dm, 1);
+        }
+    // (once a draw: the batch gives its slot to the first call, and a second one would convert the draw again on its own)
     if (lean_mode == 1) {
+        mesh_conv_buf = VK_NULL_HANDLE;   // (a draw that converts nothing: not the records of the one before it)
         if (draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]]
             mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
     } else {
@@ -12569,8 +14819,6 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                  (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
         }
     }
-    // Reserve the fallback before any early return, including unsupported native targets.
-    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
     VkPrimitiveTopology topo = kMeshDrawTopology;
     if (!d.mesh && !topology(d.prim, topo)) {
         static int logged[32];
@@ -12866,45 +15114,58 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 cp = variant;
         }
     }
-    Program& p = const_cast<Program&>(*cp);
-    if (p.fallback_task && !d.indirect) {
-        const int batch_size = (int)fallback_task_groups(p);
+    // (the program for the bound state; after the seam, p: it, or its segmented variant, SegBind)
+    Program& plain = const_cast<Program&>(*cp);
+    if (plain.fallback_task && !d.indirect) {
+        const int batch_size = (int)fallback_task_groups(plain);
         if (!batch_size) SKIP_HERE();
         if (d.groups[0] > batch_size) {
             DrawArgs batch = d;
             // (longshot) one draw of the game's in several: one query cannot be begun in each (and a count of the last batch
             // alone could be 0 while an earlier one drew). Not counted: its report stays "visible"
             if (batch.occ_pool) OccGuard(cmd, batch).drop(kOccTaskBatches), batch.occ_pool = VK_NULL_HANDLE;
+            mesh_tally.batched++, mesh_tally.batches += (d.groups[0] + batch_size - 1) / batch_size;   // (MeshCountDraws)
+            const bool was_in_batch = mesh_in_batch;
+            mesh_in_batch = true;
             for (int remaining = d.groups[0]; remaining > 0; remaining -= batch.groups[0]) {
                 batch.groups[0] = std::min(remaining, batch_size);
                 draw(cmd, s, batch);
+                cmd = replay_handoff_cmd(cmd);   // (a batch's admission may have begun a new recording)
                 batch.first_task += (uint32_t)batch.groups[0];
             }
+            mesh_in_batch = was_in_batch;
             return;
         }
     }
-    if (rt_capture_only) return rt_capture_draw(cmd, s, p, d, at);   // (no pipeline, no pass)
-    topo = pipeline_topology(p, topo);   // (the mesh fallback's: its mesh program's points, lines or triangles)
+    if (rt_capture_only) return rt_capture_draw(cmd, s, plain, d, at);   // (no pipeline, no pass)
+    topo = pipeline_topology(plain, topo);   // (the mesh fallback's: its mesh program's points, lines or triangles)
+    // (longshot, ProvokingFirst: provoking.h) on a device without provokingVertexLast, a direct triangle draw whose pipeline depends on
+    // the provoking vertex: decided here and drawn below as a list of its triangles, each one's last vertex first (its room taken in the
+    // stream of the recording it is drawn in after the admission, written there at the draw), with the list's pipeline and dynamic state
+    // (topo). game_topo: the topology the game drew, which is counted
+    const VkPrimitiveTopology game_topo = topo;
+    const ProvokingList pv = provoking_list(cmd, plain, d, topo);
+    if (pv.made) topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     PipeEntry* pe;
     {
         PROF_HOT(PROF_PIPE);
-        if (!p.layout) {
+        if (!plain.layout) {
             PROF_EXACT();
-            ensure_layout(p);
+            ensure_layout(plain);
         }
         const int64_t pipes_new = use.on ? use_counters.pipes_new : 0;   // (another file's thread-local: read for the life log only)
-        pe = graphics_pipeline(p, s, at, topo, types);
+        pe = graphics_pipeline(plain, s, at, topo, types);
         if (use.on) use.pipeline(pe->ready.load(std::memory_order_acquire), use_counters.pipes_new != pipes_new);
     }
     if (!pe->ready.load(std::memory_order_acquire)) {
-        const bool may_skip = !actor_turf && !always_wait && targets_persistent(at) && !writes_memory(p);
+        const bool may_skip = !actor_turf && !always_wait && targets_persistent(at) && !writes_memory(plain);
         // (longshot, from Mako) one to draw with until the full build is done: from the caches, or quick (quick_pipeline). Else a
         // draw that may be left out first waits briefly for its build, moved to the queue's front (RX_VK_PIPE_WAIT_MS, off unless
         // set), and one that may not waits for it, running it here if no worker has (jobs_wait). RX_VK_PIPE_SKIP=0 waits for
         // every full pipeline, as it says: no quick one
         if (always_wait) {
             wait_for(pe->ready);
-        } else if (!pe->pipeline.load(std::memory_order_acquire) && !quick_pipeline(*pe, p, s, at, topo, !may_skip)) {
+        } else if (!pe->pipeline.load(std::memory_order_acquire) && !quick_pipeline(*pe, plain, s, at, topo, !may_skip)) {
             if (may_skip) {
                 static thread_local quick_pipe::FrameBudget wait_budget;
                 const auto now_ms = [] {
@@ -12929,8 +15190,51 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     }
     if (use.on) use.pipeline_made(pe->how.load(std::memory_order_relaxed));
-    const VkPipeline pl = pe->pipeline;
+    VkPipeline pl = pe->pipeline;
     if (!pl) SKIP_HERE();
+    if (memory_admission_on()) {   // (longshot: its buffers admitted before the first is bound: vk_internal.h memory_admit)
+        DemandList& dl = demand_scratch();
+        dl.clear();
+        draw_demands(s, d, plain, dl);
+        cmd = replay_admit(cmd, dl.data(), dl.size());
+    }
+    // (ProvokingFirst: the list's room, taken now in the stream of the recording the draw is recorded in: its admission is the last place
+    // that recording can change, and nothing of the draw has taken room yet. The list is then always written, in this command buffer or
+    // the open mesh batch's segment it records into below. No room (the stream could not grow): drawn as it was, logged and counted, with
+    // its own topology's pipeline, waited for as a segmented variant is)
+    const ProvokingRoom room = pv.made ? provoking_room(cmd, d) : ProvokingRoom{};
+    if (pv.made && !room) {
+        topo = game_topo;
+        pe = graphics_pipeline(plain, s, at, topo, types);
+        if (!pe->ready.load(std::memory_order_acquire)) wait_for(pe->ready);
+        pl = pe->pipeline;
+        if (!pl) SKIP_HERE();
+    }
+    // (longshot, SegBind: after the seam, with the operation's segments as admitted) a draw whose descriptors' bytes lie across a
+    // segmented domain's cut draws with its segmented variant (program_segmented: those descriptors as arrays of their pieces; Info
+    // as the plain one's, so the seam's demands stand), translated now on this thread if new, its layout and pipeline made and waited
+    // for: never left out by the skip rule above (plan R1a: the plain pipeline asked for first is still made). One that does not
+    // translate is left out, logged and counted, never drawn with the plain one in its place
+    Program* seg = nullptr;
+    if (seg_variants_on()) {
+        bool refused = false;
+        const SegSig sig = seg_sig_of(s, plain, &refused);
+        if (refused) SKIP_HERE();
+        if (sig.hash != 0) {
+            const Program* sp = program_segmented(s, plain, sig, types);
+            if (!sp) {
+                seg_variant_lost(plain, sig);
+                SKIP_HERE();
+            }
+            seg = const_cast<Program*>(sp);
+            if (!seg->layout) ensure_layout(*seg);
+            pe = graphics_pipeline(*seg, s, at, topo, types);
+            if (!pe->ready.load(std::memory_order_acquire)) wait_for(pe->ready);   // (a variant is always waited for)
+            pl = pe->pipeline;
+            if (!pl) SKIP_HERE();
+        }
+    }
+    Program& p = seg ? *seg : plain;
     static const bool kHasDlssTrace = getenv("RX_VK_DLSS_TRACE") && atoi(getenv("RX_VK_DLSS_TRACE")) > 0;
     if (lean_mode != 1 || kHasDlssTrace) [[unlikely]]
     dlss_trace_draw(s, p, d, at);
@@ -13101,7 +15405,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
-                           (!p.fallback || dw().prog == &p);
+                           (!p.fallback || dw().prog == &p) &&
+                           // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
+                           (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
     const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !early_rebind &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -13129,6 +15435,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
         build_descriptors(s, p);   // (textures first used here are uploaded by the recording's upload command buffer)
         ub_prog_key = 0;
+        if (kMacPaths && seg_build().lost) SKIP_HERE();   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
         FINE_N(FC_WRITES, (int64_t)dw().writes.size());
         static std::string last_logged;
         if (dump_on()) {
@@ -13237,11 +15544,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // (RX_VK_MESH_ARGS=1: rewritten {count, 1, 1, first}. Off: it did not bring the canopies back, and it ends the pass at each draw)
     // (amd-fix, 11-07: on by default with the firsts (RX_VK_MESH_FIRST), the canopies back; RX_VK_MESH_ARGS=0: off. A single indirect
     // draw has no stride of its own: its entry is NVN's 16 bytes, taken as 8 the first was never copied)
-    static const bool mesh_rewrite = getenv("RX_VK_MESH_ARGS") && atoi(getenv("RX_VK_MESH_ARGS")) != 0;   // (sharkiix version: off, as upstream)
+    const bool mesh_rewrite = mesh_args_rewrite_on();
     if (mesh_rewrite && d.mesh && d.indirect) {   // (out of the pass: a copy cannot be made in one)
         const uint32_t n = (uint32_t)std::clamp(d.max, 1, (int)(kMeshArgs / 2)), stride = d.stride ? (uint32_t)d.stride : 16u;
-        BufferRef src = gpu_buffer_bind(d.indirect, (uint64_t)n * stride, false);
-        if (!src) SKIP_HERE();
+        BufferRef src = gpu_buffer_bind(d.indirect, mesh_rewrite_bytes(d), false);   // ((uint64_t)n * stride)
+        SpanRef src_pieces;   // (SegBind: records across a segment's cut: each word copied from the piece holding it)
+        if (!src && gpu_span_any()) src_pieces = gpu_span_bind(d.indirect, mesh_rewrite_bytes(d), false);
+        if (!src && !src_pieces) SKIP_HERE();
         if (mesh_args_ready()) {
             static const uint32_t word = (uint32_t)settings_start().mesh_count_word;   // (RX_VK_MESH_COUNT_WORD; 0 Auto, word 0)
             end_pass(cmd);
@@ -13292,48 +15601,196 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 static const uint32_t first_word = settings_start().mesh_first_word > 0 ? (uint32_t)settings_start().mesh_first_word - 1 : 1u;
                 if (stride >= 8) copies.push_back({src.offset + i * stride + first_word * 4, (VkDeviceSize)(mesh_args_at + i) * 16 + 12, 4});
             }
-            vkCmdCopyBuffer(cmd, src.buffer, mesh_args_buffer, (uint32_t)copies.size(), copies.data());
+            if (src) vkCmdCopyBuffer(cmd, src.buffer, mesh_args_buffer, (uint32_t)copies.size(), copies.data());
+            else seg_copy_regions(cmd, src_pieces, mesh_args_buffer, copies);   // (src.offset 0: the regions are the records')
             full_barrier(cmd);
             mesh_args = {mesh_args_buffer, (VkDeviceSize)mesh_args_at * 16, (VkDeviceSize)n * 16, 0};
         }
     }
     // (RX_VK_MESH_CONV=2: a draw that may write memory comes before the batch's later draws: their counts are read again)
     if (mesh_batch.live() && writes_memory(p)) mesh_batch_drop();
+    // (longshot, SegBind: the pre-pass point, design 3.1) what the draw reads through fixed function whose bytes lie across a
+    // segmented domain's cut, gathered into the recording's arena: a vertex stream (one bound whole: to its pool's end, clipped to the
+    // domain), the indices (a direct draw's count x unit; an indexed indirect one's whole extent, O9), the indirect or mesh draw
+    // arguments (max x stride). A count is 4 bytes on a 4-byte boundary and never crosses a cut (checked: left out if it did). With the
+    // uniform buffers build_descriptors queued they are recorded here, outside the pass and before the mesh fallback's dispatches,
+    // between two full barriers: exact, for a pass break each (plan R1c). The gathered refs are this draw's: never kept in kept_vb,
+    // bound()'s vertex_set or index buffer
+    SegArenaRef seg_vb[16], seg_ib, seg_args;
+    uint64_t seg_vb_bytes[16]{};
+    bool seg_vertex = false;
+    // (nothing built: no gather, and no refusal, of an earlier build or signature that was left out; its lost flag would leave this
+    // draw out too)
+    if (kMacPaths && same_desc) seg_build().reset();   // (mac_paths.h: nothing of SegBind is built off Apple)
+    if (gpu_span_any() && !(p.fallback && d.mesh)) {
+        const auto gather = [&](uint64_t gpu, uint64_t bytes, const SpanRef& span, uint64_t align, const char* what) -> SegArenaRef {
+            const SegArenaRef a = span ? seg_arena_take(bytes, align) : SegArenaRef{};
+            if (!a) {
+                seg_lost(what, p.key, gpu, bytes);
+                return {};
+            }
+            seg_build().pending.push_back({span, a});
+            return a;
+        };
+        if (!d.mesh) {
+            for (uint32_t b = 0; b < 15; b++) {
+                const uint64_t vx_addr = s.vbuf[b].address, vx_bytes = vertex_gather_bytes(s, b);
+                if (!vx_addr || gpu_span_pieces(vx_addr, vx_bytes) < 2 || gpu_buffer_bind(vx_addr, vx_bytes, false)) continue;
+                seg_vb[b] = gather(vx_addr, vx_bytes, gpu_span_bind(vx_addr, vx_bytes, false), 16,
+                                   "a vertex stream across a segment's cut not gathered (not bound, or no arena room)");
+                seg_vb_bytes[b] = vx_bytes, seg_vertex = true;
+            }
+            const uint32_t unit = d.itype == 0 ? 1 : d.itype == 1 ? 2 : 4;
+            if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && !d.indirect) {   // (its indices are read on the CPU into the stream)
+            } else if (d.indirect && d.max >= 0 && d.stride >= 0) {
+                if (gpu_span_pieces(d.indirect, indirect_bytes(d)) > 1 && !gpu_buffer_bind(d.indirect, indirect_bytes(d), false))
+                    seg_args = gather(d.indirect, indirect_bytes(d), gpu_span_bind(d.indirect, indirect_bytes(d), false), 4,
+                                      "indirect draw arguments across a segment's cut not gathered");
+                if (d.count_addr && gpu_span_pieces(d.count_addr, 4) > 1)
+                    seg_lost("an indirect draw count across a segment's cut (never gathered)", p.key, d.count_addr, 4);
+                if (d.indexed) {
+                    SpanLayout l;
+                    const uint64_t ix_bytes = gpu_span_layout(d.ibuf, 4, &l) && l.hi > d.ibuf ? std::min(index_extent(d), l.hi - d.ibuf)
+                                                                                             : index_extent(d);
+                    if (gpu_span_pieces(d.ibuf, ix_bytes) > 1 && !gpu_buffer_bind(d.ibuf, ix_bytes, false))
+                        seg_ib = gather(d.ibuf, ix_bytes, gpu_span_bind(d.ibuf, ix_bytes, false), unit,
+                                        "an indexed indirect draw's index extent across a segment's cut not gathered");
+                }
+            } else if (!d.indirect && d.indexed) {
+                if (gpu_span_pieces(d.ibuf, index_bytes(d)) > 1 && !gpu_buffer_bind(d.ibuf, index_bytes(d), false))
+                    seg_ib = gather(d.ibuf, index_bytes(d), gpu_span_bind(d.ibuf, index_bytes(d), false), unit,
+                                    "indices across a segment's cut not gathered");
+            }
+        } else if (d.indirect && !mesh_conv_buf && !mesh_args.buffer && d.max >= 0 && d.stride >= 0) {   // (a native mesh draw)
+            if (d.count_addr && gpu_span_pieces(d.count_addr, 4) > 1)
+                seg_lost("a mesh draw count across a segment's cut (never gathered)", p.key, d.count_addr, 4);
+            if (gpu_span_pieces(d.indirect, mesh_args_bytes(d)) > 1 && !gpu_buffer_bind(d.indirect, mesh_args_bytes(d), false))
+                if (const SegArenaRef a = gather(d.indirect, mesh_args_bytes(d), gpu_span_bind(d.indirect, mesh_args_bytes(d), false), 4,
+                                                 "mesh draw arguments across a segment's cut not gathered"))
+                    mesh_args = {a.buffer, a.offset, a.size, a.address};
+        }
+        if (seg_build().lost) SKIP_HERE();
+    }
+    if (kMacPaths && !seg_build().pending.empty()) {
+        end_pass(cmd);
+        full_barrier(cmd, "barrier (before segment gathers)");
+        for (const SegGather& g : seg_build().pending) seg_gather(cmd, g.src, g.dst, 0);
+        full_barrier(cmd, "barrier (after segment gathers)");
+        seg_build().pending.clear();
+        st_seg_gather_breaks++;
+    }
+    // (longshot, FanIndirect: fan_indirect.h) on MoltenVK an indirect fan of more than one record is drawn below a call a record (a
+    // count draw's records rewritten first, here, so that each call reads its record with the count applied)
+    const fan_indirect::Way fan_way = fan_indirect_way(p, topo, d);
+    // (longshot, CountDraws: count_draws.h) a count draw on a device without drawIndirectCount, where vkCmdDraw*IndirectCount must not
+    // be called (MoltenVK 1.4.2's are empty functions: the draw was dropped): its records rewritten here, outside the pass and after
+    // the segment gathers (whose copy of the records it reads), and drawn below as a plain indirect draw of maxDrawCount records. Not
+    // done, it is left out, loudly. A count no pool holds is drawn below as on every driver: its maximum, the count not read
+    BufferRef count_records{};
+    if (!d.mesh && d.indirect && d.count_addr && d.max >= 0 && d.stride >= 0 && d.prim != NVN_DRAW_PRIMITIVE_QUADS &&
+        !(d.indexed && d.itype == 0 && !dev.index_uint8) && fan_indirect::rewrite_count(count_rewrite_on(), fan_way)) {
+        const BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
+                                        : gpu_buffer_bind(d.indirect, indirect_bytes(d), false);
+        const BufferRef cnt = gpu_buffer_bind(d.count_addr, 4, false);
+        if (args && cnt && !count_rewrite(cmd, d, args, cnt, topo, count_records)) SKIP_HERE();
+    }
+    // (longshot, IndirectQuads: quad_draws.h) an indirect quad draw, with or without a count, on every driver: its records rewritten
+    // here into indexed triangle-list records (an indexed one's triangles made from its indices), outside the pass and after the
+    // segment gathers (whose copies of the records and the index extent it reads), and drawn below with one vkCmdDrawIndexedIndirect
+    // of maxDrawCount records. Not done, it is left out, loudly. A count no pool holds is drawn as on every driver: its maximum
+    QuadDraw quad_records{};
+    // (a count draw of maxDrawCount 0 draws nothing: it is not promoted to one record, which its count could then draw)
+    if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && d.indirect && d.count_addr && d.max == 0) SKIP_HERE();
+    if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && d.indirect && d.max >= 0 && d.stride >= 0) {
+        const BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
+                                        : gpu_buffer_bind(d.indirect, indirect_bytes(d), false);
+        const BufferRef cnt = d.count_addr ? gpu_buffer_bind(d.count_addr, 4, false) : BufferRef{};
+        BufferRef ib{};
+        if (d.indexed && seg_ib) {   // (SegBind: the extent gathered)
+            ib = BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address};
+        } else if (d.indexed) {   // (the extent its records may read, as SegBind's gather takes it)
+            SpanLayout l;
+            const uint64_t ix_bytes = gpu_span_any() && gpu_span_layout(d.ibuf, 4, &l) && l.hi > d.ibuf
+                                          ? std::min(index_extent(d), l.hi - d.ibuf)
+                                          : index_extent(d);
+            ib = gpu_buffer_bind(d.ibuf, ix_bytes, false);
+            ib.size = ix_bytes;
+        }
+        if (!quad_rewrite(cmd, s, p, d, args, cnt, ib, quad_records)) SKIP_HERE();
+    }
     const FallbackRole fallback_role = p.fallback && d.mesh ? fallback_role_of(p, s, at, d) : FallbackRole::None;
-    if (fallback_role == FallbackRole::DepthOnly && fallback_list_held(d.indirect)) SKIP_HERE();
-    if (p.fallback && d.mesh && fallback_batch_records) {
-        fallback_draw_records = fallback_batch_records;   // (a batched draw at its batch's end: its records are made, its slice set)
+    if (fallback_role == FallbackRole::DepthOnly && fallback_list_held(d.indirect)) {
+        mesh_lost(kLostHeld);   // (MeshCountDraws)
+        SKIP_HERE();
+    }
+    // (MeshBatch: a fallback draw while a batch is open joins it, its conversion and dispatches before the pass, into a records set of its
+    // own (mesh_batch_join); one that does not ends the pass where it would without batching: in fallback_record)
+    // (RX_VK_FALLBACK_OVERLAP: a batched draw at its batch's end has its records made, its slice set: drawn as a single draw, never
+    // joined to a MeshBatch. Else the batch may take it (fallback_batch_take: never one a MeshBatch, open, would take))
+    const bool batched = p.fallback && d.mesh && fallback_batch_records;
+    if (batched) {
+        fallback_draw_records = fallback_batch_records;
+        fallback_draw_id = 0, fallback_draw_count = 1;
+        fallback_rotation = FallbackRotation(fallback_batch_area);
     } else if (const BatchTake took = p.fallback && d.mesh ? fallback_batch_take(cmd, s, p, d) : kNot; took != kNot) {
-        // (RX_VK_FALLBACK_OVERLAP: in the batch, its compute kept as fallback_record's would have been, or made again after it.
-        // Not drawn here: its after-draw work (a mod's history blend and afterDraw effects, a dump's pass end, ray tracing's)
-        // runs once, after the draw, where draw() is called for it again: at the batch's end, or just now, alone)
+        // (in the batch, its compute kept as fallback_record's would have been, or made again after it. Not drawn here: its
+        // after-draw work (a mod's history blend and afterDraw effects, a dump's pass end, ray tracing's) runs once, after the
+        // draw, where draw() is called for it again: at the batch's end, or just now, alone)
         capture_guard.cmd = rt_guard.cmd = history_guard.cmd = after_guard.cmd = each_guard.cmd = VK_NULL_HANDLE;
         if (took == kTaken && fallback_role == FallbackRole::Colour) fallback_list_hold(d.indirect, false);
         return;
-    } else if (p.fallback && d.mesh && !fallback_record(cmd, p, d)) {
+    }
+    const bool joined = !batched && p.fallback && d.mesh && mesh_bp_open() && mesh_batch_join(cmd, p, at, writes_memory(p));
+    const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);
+    mesh_batch_slot = nullptr;
+    if (!recorded) {
         if (fallback_role == FallbackRole::Colour && p.compute_state.load(std::memory_order_acquire) == 1)
             fallback_list_hold(d.indirect, true);
         SKIP_HERE();
     }
+    if (joined) mesh_batch_member(cmd);   // (MeshBatch: its draw begins a segment)
     if (fallback_role == FallbackRole::Colour) fallback_list_hold(d.indirect, false);
+    // (Widen8, device_policy.h index8_raw) a restart-off 8-bit indexed draw no range of the open pass serves: its indices widened
+    // zero-extended at the draw, recorded as its pass begins again (outside the pass, after the segment gathers it may read)
+    if (d.indexed && d.itype == 0 && !d.mesh && !room && d.prim != NVN_DRAW_PRIMITIVE_QUADS)
+        widen8_before_draw(cmd, s, d, topo, seg_ib, at);
     {
         FINE_SCOPE(FT_HAZARD);
-        const bool pass_hit =
-            ps.open && (!at.depth || ps.depth_layout == at.depth_layout) &&
-            draw_overhead_lean::pass_targets_eq(ps.color, ps.n, ps.depth, ps.width, ps.height,
-                                                at.color_view, at.n, at.depth_view, at.width, at.height);
-        if (lean_mode == 1) {
-            if (!pass_hit) [[unlikely]] begin_pass(cmd, at);
-        } else {
+        // (MeshBatch: a fallback draw's pass may open a batch, unless its program may write memory: nothing could join it)
+        // (RX_VK_DRAW_OVERHEAD_LEAN: the open pass kept here, begin_pass called only for other targets: the targets' serial
+        // first, as begin_pass's own test does under RX_VK_CMD_FAST, then the attachments. 0 compares nothing here; check
+        // compares the attachments' test and the serial's with pass_keeps)
+        bool pass_hit = false;
+        if (lean_mode != 0) {
+            const bool layout_ok = ps.open && (!at.depth || ps.depth_layout == at.depth_layout);
+            const bool serial_hit = layout_ok && cmd_fast_on() && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial;
+            const auto targets_hit = [&] {
+                return layout_ok && draw_overhead_lean::pass_targets_eq(ps.color, ps.n, ps.depth, ps.width, ps.height,
+                                                                        at.color_view, at.n, at.depth_view, at.width,
+                                                                        at.height);
+            };
+            pass_hit = serial_hit || targets_hit();
             if (lean_mode == 2) [[unlikely]] {
-                bool leg_hit = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
-                               ps.n == at.n && ps.width == at.width && ps.height == at.height;
-                for (int i = 0; i < at.n && leg_hit; i++) leg_hit = ps.color[i] == at.color_view[i];
-                draw_lean_note_check("begin_pass pass_targets_eq", pass_hit == leg_hit, pass_hit, pass_hit, leg_hit);
+                const bool eq_hit = targets_hit(), leg_hit = pass_keeps(ps, at);
+                draw_lean_note_check("begin_pass pass_targets_eq", eq_hit == leg_hit && (!serial_hit || leg_hit), pass_hit,
+                                     (uint64_t)eq_hit | (uint64_t)serial_hit << 1, leg_hit);
             }
+        }
+        if (lean_mode != 1 || !pass_hit) {
+            mesh_batch_opens = p.fallback && d.mesh && !joined && !batched && mesh_batch_on() && !writes_memory(p);
             begin_pass(cmd, at);
+            mesh_batch_opens = false;
         }
     }
+    // (after begin_pass: a pass-start barrier may advance barrier_last_epoch() before this draw's shader writes run)
+    if (fallback_narrow_barriers_on() && writes_memory(p)) shader_write_barrier_epoch = barrier_last_epoch();   // (read only there)
+    cmd = mesh_batch_cmd(cmd);   // (MeshBatch: the open batch's draws go into its segment)
+    if (mesh_bp_open()) {   // (MeshBatch: what it samples, writes (stencil too) and may write against the segments before: mesh_batch.h)
+        MeshBatchPass& b = mesh_bp();
+        const uint16_t stencil = at.depth && s.ds.st && has_stencil(at.depth_format) ? 1u << 8 : 0u;
+        b.st.draw(attachments_sampled(at), (uint16_t)(writes | stencil), writes_memory(p));
+    }
+    widen8_drawn(cmd, p);   // (Widen8: whether this draw may write memory, once a range was widened for the pass)
     probe_draw(s, p, ps.draws);   // (longshot: RX_VK_PROBE)
     gprof_run(cmd, p.key);   // (RX_VK_PASS_TIMING=2)
     ps.prog = p.key;
@@ -13367,9 +15824,12 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (!(lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
         }
         cb.desc.valid = true, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
+        if (!ubo_delta || pre_recorded) cb.desc.depth_sampled = !dw().depth_samples.empty();   // (a delta keeps the images)
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
         cb.desc.depth_feedback = depth_fb;
         cb.desc.fp_on = desc_fp_on;
+        if (kMacPaths)   // (SegBind; mac_paths.h: never off Apple, where same_desc does not read them)
+            cb.desc.seg_gathered = seg_build().gathered, cb.desc.seg_pieces = seg_build().pieces, cb.desc.seg_stamp = seg_build().stamp;
         if (desc_fp_on)   // (Descriptor reuse: what its handles resolved; the next such draw may keep it through other slots' churn)
             cb.desc.fp = desc_fp(), cb.desc.fp_dummy = desc_fp_dummy, cb.desc.samp = desc_samp_seen,
             cb.desc.destroy = desc_destroy_seen;
@@ -13459,9 +15919,24 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (d.mesh) {
         if (p.fallback) {   // (longshot: the generated vertex stage reads the records; one vertex a corner)
             occ.issue();
-            vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset, 1, sizeof(VkDrawIndirectCommand));   // (its count: the records taken)
-            st_mesh++;
-            st_draws++, ps.draws++;
+            // (each command's count: the records taken. A single draw's is the header's; a count draw's (MeshCountDraws) are the
+            // arena's maxDrawCount commands, in record order, as many to a call as the device draws at once)
+            const uint32_t most = dev.features.multiDrawIndirect ? std::max(1u, dev.props.limits.maxDrawIndirectCount) : 1u;
+            const FallbackRotation& rot = fallback_rotation;   // (ProvokingFirst: fallback_record's decision, counted here)
+            provoking_fallback_drawn(p, d, rot);
+            if (rot.list) {   // (ProvokingFirst: indexed through the rotation list, each primitive's last corner first)
+                bind_index(cmd, rot.list, 0, VK_INDEX_TYPE_UINT32);
+                for (uint32_t i = 0; i < fallback_draw_count; i += most)
+                    vkCmdDrawIndexedIndirect(cmd, fallback_draw_records,
+                                             fallback_draw_offset + (VkDeviceSize)i * sizeof(VkDrawIndexedIndirectCommand),
+                                             std::min(most, fallback_draw_count - i), sizeof(VkDrawIndexedIndirectCommand));
+            } else {
+                for (uint32_t i = 0; i < fallback_draw_count; i += most)
+                    vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset + (VkDeviceSize)i * sizeof(VkDrawIndirectCommand),
+                                      std::min(most, fallback_draw_count - i), sizeof(VkDrawIndirectCommand));
+            }
+            st_mesh++, mesh_tally.drawn[1]++;
+            st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
             return;
         }
         {   // (amd-fix, diagnosis) RX_VK_LOG_MESH_PROGS=1: each mesh program's first draw and every 600th, with what its
@@ -13526,13 +16001,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 else
                     vkCmdDrawMeshTasksIndirectEXT(cmd, mesh_conv_buf, mesh_conv_off, conv_n, 12);
                 mesh_conv_buf = VK_NULL_HANDLE;
-                st_mesh++;
-                st_draws++, ps.draws++;
+                st_mesh++, mesh_tally.drawn[0]++;
+                if (cnt && d.max > 4096) mesh_tally.past_ring++;   // (MeshCountDraws: records past the ring's 4096 not drawn)
+                st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
                 return;
             }
             if (d.max < 0 || d.stride < 0) SKIP_HERE();   // (longshot: the game's ints; a negative count was ~4e9 draws)
             if (!mesh_args.buffer) {
-                mesh_args = gpu_buffer_bind(d.indirect, (uint64_t)std::max(d.max, 1) * std::max(d.stride, 12), false);
+                mesh_args = gpu_buffer_bind(d.indirect, mesh_args_bytes(d), false);
                 if (!mesh_args) SKIP_HERE();
             }
             const uint32_t step = mesh_args.buffer == mesh_args_buffer && mesh_args_buffer ? 16u : (uint32_t)std::max(d.stride, 12);
@@ -13561,8 +16037,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             vkCmdDrawMeshTasksEXT(cmd, (uint32_t)std::max(d.groups[0], 0), (uint32_t)std::max(d.groups[1], 1),
                                   (uint32_t)std::max(d.groups[2], 1));
         }
-        st_mesh++;
-        st_draws++, ps.draws++;
+        st_mesh++, mesh_tally.drawn[0]++;
+        st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
         return;
     }
     // vertex streams (from their pools, strides dynamic) and the zero stream
@@ -13579,14 +16055,18 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     const uint64_t vstamp = lean_bind_stamp();
     bool vertex_complete = true;   // (longshot: every stream bound; else a zero_buffer stands in, and a count means nothing)
-    if (!vertex_set_same(vstamp, vaddr, vsize, vstride_key, cb.vertex_set.stamp, cb.vertex_set.addr, cb.vertex_set.size,
-                         cb.vertex_set.stride, cb.vertex_set.on)) {
+    if (seg_vertex || !vertex_set_same(vstamp, vaddr, vsize, vstride_key, cb.vertex_set.stamp, cb.vertex_set.addr,
+                                       cb.vertex_set.size, cb.vertex_set.stride, cb.vertex_set.on)) {
         VkBuffer vbufs[16];
         VkDeviceSize voffs[16], vsizes[16], vstrides[16];
         bool complete = true;
         for (uint32_t b = 0; b < 16; b++) {
             vbufs[b] = zero_buffer, voffs[b] = 0, vsizes[b] = 65536, vstrides[b] = 0;
             if (b == 15 || !s.vbuf[b].address) continue;
+            if (seg_vb[b]) {   // (SegBind: gathered into the arena: this draw's alone, never kept)
+                vbufs[b] = seg_vb[b].buffer, voffs[b] = seg_vb[b].offset, vsizes[b] = seg_vb_bytes[b], vstrides[b] = s.vstream[b].stride;
+                continue;
+            }
             const uint64_t vb_addr = s.vbuf[b].address, vb_size = std::max<uint64_t>(s.vbuf[b].size, 1);
             const uint64_t vb_stamp = lean_bind_stamp();
             BufferRef r;
@@ -13621,7 +16101,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             cb.vb_valid = true;
         }
         vertex_complete = complete;
-        if (complete && lean_bind_stamp() == vstamp) {
+        if (complete && !seg_vertex && lean_bind_stamp() == vstamp) {
             cb.vertex_set.stamp = vstamp;
             for (int i = 0; i < 16; i++) {
                 const bool used = i != 15 && vaddr[i];
@@ -13640,8 +16120,36 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const VkIndexType itype = widen_u8 ? VK_INDEX_TYPE_UINT16
                             : d.itype == 0 ? VK_INDEX_TYPE_UINT8_EXT : d.itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
     const bool restart_on = restart_in_use(s.restart, topo);   // (as the dynamic state's)
+    if (d.indexed && d.itype == 0 && d.prim != NVN_DRAW_PRIMITIVE_QUADS && dev.policy.driver_census) index8_note(d);
     if (d.prim == NVN_DRAW_PRIMITIVE_QUADS) {   // (quads as two triangles each: indices made in the stream)
-        if (d.indirect || d.count < 4) SKIP_HERE();
+        if (d.indirect) {   // (IndirectQuads: the records rewritten above, maxDrawCount indexed triangle-list records)
+            if (!quad_records.records) {   // (a negative maxDrawCount or stride from the game: as every indirect draw, no draw)
+                quad_tally.indirect++;
+                quad_lost(d, "a negative maxDrawCount or stride (the game's ints)");
+                SKIP_HERE();
+            }
+            bind_index(cmd, quad_records.index, 0, quad_records.type);
+            occ.issue();
+            const uint32_t n = (uint32_t)std::max(d.max, 1), most = quad_draw_most();   // (within the device's limit)
+            // (DrawBase: the draw index starts again at each call, so a program that reads it is pushed the call's first record as
+            // its base, and 0 again after: push_constants pushed 0 there, and its cache still holds that)
+            for (uint32_t i = 0; i < n; i += most) {
+                if (i && p.draw_base)
+                    vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::DRAW_BASE_PUSH_OFFSET, 4, &i);
+                vkCmdDrawIndexedIndirect(cmd, quad_records.records.buffer,
+                                         quad_records.records.offset + (VkDeviceSize)i * quad_draws::kRecordOut, std::min(most, n - i),
+                                         quad_draws::kRecordOut);
+            }
+            if (n > most && p.draw_base) {
+                const uint32_t zero = 0;
+                vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::DRAW_BASE_PUSH_OFFSET, 4, &zero);
+            }
+            st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
+            census_fan_draw(*pe, pl, topo, d.prim);   // (FanKey's census, MoltenVK: quads are a triangle list)
+            quad_drawn(p, true);
+            return;
+        }
+        if (d.count < 4) SKIP_HERE();
         if (d.count > (1 << 24)) SKIP_HERE();   // (longshot: 4M quads at most; the game's count sized host vectors of up to 16 GB)
         const uint32_t quads = (uint32_t)d.count / 4, unit = d.itype == 0 ? 1 : d.itype == 1 ? 2 : 4;
         std::vector<uint32_t> src(d.indexed ? (size_t)quads * 4 : 0);
@@ -13657,18 +16165,18 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         const uint64_t at6 = stream_alloc((uint64_t)quads * 6 * 4, 16);
         if (at6 == UINT64_MAX) SKIP_HERE();
         uint32_t* out = reinterpret_cast<uint32_t*>(cur->mapped + at6);
-        for (uint32_t q = 0; q < quads; q++) {
-            const uint32_t b = q * 4;
-            const uint32_t v[4] = {d.indexed ? src[b] : (uint32_t)d.first + b, d.indexed ? src[b + 1] : (uint32_t)d.first + b + 1,
-                                   d.indexed ? src[b + 2] : (uint32_t)d.first + b + 2, d.indexed ? src[b + 3] : (uint32_t)d.first + b + 3};
-            const uint32_t tri[6] = {v[0], v[1], v[2], v[0], v[2], v[3]};
-            std::memcpy(out + q * 6, tri, sizeof tri);
-        }
+        // (IndirectQuads, quad_draws.h: {v0, v1, v2, v0, v2, v3} a quad, each triangle rotated on Apple where the first vertex provokes)
+        const uint32_t first = (uint32_t)d.first;
+        quad_draws::triangles(quads, quad_draws::corners(quad_rotated()), [&](uint32_t i) { return d.indexed ? src[i] : first + i; },
+                              out);
         bind_index(cmd, cur->stream, at6, VK_INDEX_TYPE_UINT32);
         occ.issue();
-        vkCmdDrawIndexed(cmd, quads * 6, (uint32_t)std::max(1, d.instances), 0, d.indexed ? d.base_vertex : 0,
-                         (uint32_t)d.base_instance);
-        st_draws++, ps.draws++;
+        const drawid_direct::Record rq = drawid_direct::indexed(quads * 6, (uint32_t)std::max(1, d.instances), 0,
+                                                                d.indexed ? d.base_vertex : 0, (uint32_t)d.base_instance);
+        if (!drawid_indirect(cmd, p, topo, rq)) vkCmdDrawIndexed(cmd, rq.w[0], rq.w[1], rq.w[2], (int32_t)rq.w[3], rq.w[4]);
+        st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
+        census_fan_draw(*pe, pl, topo, d.prim);   // (FanKey's census, MoltenVK: quads are a triangle list)
+        quad_drawn(p, false);
         return;
     }
     if (d.indirect) {
@@ -13678,54 +16186,91 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         const int ind_stride = std::max(d.stride, d.indexed ? 20 : 16);
         // (a widened draw runs its records' copies, u8_indices_widened: the game's are not bound for it)
         BufferRef args = d.indexed && widen_u8 ? BufferRef{}
-                                               : gpu_buffer_bind(d.indirect, (uint64_t)std::max(d.max, 1) * (uint64_t)ind_stride, false);
-        // (a widened draw's count bound only once it is widened, and only where the GPU writes it: a binding can take stream
-        // space, RX_VK_ASYNC_IMPORT's copy, which a draw left out or one whose count the CPU read would not use)
+                       : seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
+                                  : gpu_buffer_bind(d.indirect, indirect_bytes(d), false);
+        // (a widened draw's count bound only once it is widened, and only where the GPU writes it)
         BufferRef cnt = d.count_addr && !(d.indexed && widen_u8) ? gpu_buffer_bind(d.count_addr, 4, false) : BufferRef{};
         if (!args && !(d.indexed && widen_u8)) SKIP_HERE();
         if (d.indexed) {
             // (widened: the records' copies the widening was sized from, u8_indices_widened, and their count)
             const U8Widened w = widen_u8 ? u8_indices_widened(d, restart_on) : U8Widened{};
             if (w.gpu_count) cnt = w.cnt;
-            const BufferRef ib = widen_u8 ? w.ib : gpu_buffer_bind(d.ibuf, 4, false);
+            BufferRef ib = widen_u8 ? w.ib
+                         : seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
+                                  : gpu_buffer_bind(d.ibuf, 4, false);
             if (!ib) SKIP_HERE();
-            bind_index(cmd, ib.buffer, ib.offset, itype);
+            // (Widen8: a restart-off draw's 16-bit indices widened zero-extended at the draw, from this binding to its end)
+            const W8Bind w8 = d.itype == 0 && !widen_u8 ? widen8_range(cmd, d, ib, cb.dyn.restart) : W8Bind{};
+            if (w8) bind_index(cmd, w8.buffer, w8.offset, VK_INDEX_TYPE_UINT16);
+            else bind_index(cmd, ib.buffer, ib.offset, itype);
+            if (seg_ib) cb.ib.on = false;   // (SegBind: a gathered extent is never kept as the bound index buffer)
+            census_restart(s, d, topo, p.key);   // (ModeCensus: a restart-off strip or fan counted, not scanned: its range is the GPU's)
             occ.issue();
             if (widen_u8 && w.gpu_count && cnt) vkCmdDrawIndexedIndirectCount(cmd, w.args.buffer, w.args.offset, cnt.buffer, cnt.offset, w.records, ind_stride);
             else if (widen_u8) vkCmdDrawIndexedIndirect(cmd, w.args.buffer, w.args.offset, w.records, ind_stride);
+            else if (fan_way == fan_indirect::Way::Split)   // (FanIndirect: a call a record, from the rewrite where there is one)
+                fan_indirect_split(cmd, true, count_records ? count_records : args,
+                                   count_records ? count_draws::record_bytes(true) : (uint32_t)ind_stride, d.max);
+            else if (count_records)   // (CountDraws: the records rewritten above, maxDrawCount of them)
+                vkCmdDrawIndexedIndirect(cmd, count_records.buffer, count_records.offset, std::max(d.max, 1), count_draws::record_bytes(true));
             else if (cnt) vkCmdDrawIndexedIndirectCount(cmd, args.buffer, args.offset, cnt.buffer, cnt.offset, std::max(d.max, 1), ind_stride);
             else vkCmdDrawIndexedIndirect(cmd, args.buffer, args.offset, std::max(d.max, 1), ind_stride);
         } else {
             occ.issue();
-            if (cnt) vkCmdDrawIndirectCount(cmd, args.buffer, args.offset, cnt.buffer, cnt.offset, std::max(d.max, 1), ind_stride);
+            if (fan_way == fan_indirect::Way::Split)   // (FanIndirect)
+                fan_indirect_split(cmd, false, count_records ? count_records : args,
+                                   count_records ? count_draws::record_bytes(false) : (uint32_t)ind_stride, d.max);
+            else if (count_records)   // (CountDraws)
+                vkCmdDrawIndirect(cmd, count_records.buffer, count_records.offset, std::max(d.max, 1), count_draws::record_bytes(false));
+            else if (cnt) vkCmdDrawIndirectCount(cmd, args.buffer, args.offset, cnt.buffer, cnt.offset, std::max(d.max, 1), ind_stride);
             else vkCmdDrawIndirect(cmd, args.buffer, args.offset, std::max(d.max, 1), ind_stride);
         }
+    } else if (room) {   // (ProvokingFirst: the list decided above, written now as 32-bit indices into the room taken for it after the
+                         // admission, in the stream of the recording cmd records into (its own or the open batch's segment); the vertex
+                         // offset is the draw's)
+        const uint32_t n = provoking_write(s, d, game_topo, pv, room);
+        census_restart(s, d, game_topo, p.key);   // (ModeCensus: as the indexed draw below)
+        FINE_SCOPE(FT_DRAWCALL);
+        bind_index(cmd, room.buffer, room.at, VK_INDEX_TYPE_UINT32);
+        occ.issue();
+        const drawid_direct::Record rv = drawid_direct::indexed(n, (uint32_t)std::max(1, d.instances), 0, d.indexed ? d.base_vertex : d.first,
+                                                                (uint32_t)d.base_instance);   // (DrawIdDirect: the one record on MoltenVK)
+        if (!drawid_indirect(cmd, p, topo, rv)) vkCmdDrawIndexed(cmd, rv.w[0], rv.w[1], rv.w[2], (int32_t)rv.w[3], rv.w[4]);
     } else if (d.indexed) {
         const uint32_t unit = widen_u8 ? 2 : d.itype == 0 ? 1 : d.itype == 1 ? 2 : 4;   // (as bound: widened ones 16-bit)
         uint32_t first_index = 0;
         BufferRef ib;
         {
             FINE_SCOPE(FT_VERTEX);
-            ib = widen_u8 ? u8_indices_widened(d, restart_on).ib : gpu_buffer_bind(d.ibuf, (uint64_t)std::max(d.count, 1) * unit, false);
+            ib = widen_u8 ? u8_indices_widened(d, restart_on).ib
+               : seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
+                        : gpu_buffer_bind(d.ibuf, index_bytes(d), false);
             if (!ib) SKIP_HERE();
             FINE_N(FC_IBIND, 1);
+            // (Widen8: a restart-off draw's 16-bit indices widened zero-extended at the draw, from this binding)
+            const W8Bind w8 = d.itype == 0 && !widen_u8 ? widen8_range(cmd, d, ib, cb.dyn.restart) : W8Bind{};
             // (the index buffer bound at its buffer's start and the draw's own place given as its first index: a pool's
             // draws share one VkBuffer at their own offsets, so with the offset in the bind nearly every draw rebound it (0.97
             // binds a draw in the Market on an RX 7900 XTX, each a driver call), and with it in the draw only a new buffer
             // does. Where the offset is not a whole number of indices, or the first index would not fit, the bind takes it as
-            // before. RX_VK_INDEX_REBASE=0: always in the bind)
+            // before. RX_VK_INDEX_REBASE=0: always in the bind. With index8_size (MoltenVK) 8-bit indices keep the offset and
+            // their own size; every other device rebases them as the rest
             static const bool rebase = !(getenv("RX_VK_INDEX_REBASE") && !strcmp(getenv("RX_VK_INDEX_REBASE"), "0"));
-            if (rebase && ib.offset % unit == 0 && ib.offset / unit <= 0x7fffffffull) {
+            if (w8) bind_index(cmd, w8.buffer, w8.offset, VK_INDEX_TYPE_UINT16);
+            else if (rebase && !(dev.index8_size && itype == VK_INDEX_TYPE_UINT8_EXT) && ib.offset % unit == 0 && ib.offset / unit <= 0x7fffffffull) {
                 first_index = (uint32_t)(ib.offset / unit);
                 bind_index(cmd, ib.buffer, 0, itype);
             } else {
-                bind_index(cmd, ib.buffer, ib.offset, itype);
+                bind_index(cmd, ib.buffer, ib.offset, itype, index8_bind_size(dev.index8_size, d));
             }
+            if (seg_ib) cb.ib.on = false;   // (SegBind: gathered indices are never kept as the bound index buffer)
         }
+        census_restart(s, d, topo, p.key);   // (ModeCensus: a restart-off strip or fan's indices read for the all-ones index)
         FINE_SCOPE(FT_DRAWCALL);
         occ.issue();
-        vkCmdDrawIndexed(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index, d.base_vertex,
-                         (uint32_t)d.base_instance);
+        const drawid_direct::Record ri = drawid_direct::indexed((uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index,
+                                                                d.base_vertex, (uint32_t)d.base_instance);   // (DrawIdDirect: the one record on MoltenVK)
+        if (!drawid_indirect(cmd, p, topo, ri)) vkCmdDrawIndexed(cmd, ri.w[0], ri.w[1], ri.w[2], (int32_t)ri.w[3], ri.w[4]);
         // (longshot, #1449) the motion capture of a listed program's draw (motion_capture_after)
         motion_capture_after(cmd, p, s, at, topo, d, first_index, !!stats_query.cmd, occ);
         if (rt::on() && rt::scene_xfb_wanted(p)) {
@@ -13738,9 +16283,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     } else {
         FINE_SCOPE(FT_DRAWCALL);
         occ.issue();
-        vkCmdDraw(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), (uint32_t)d.first, (uint32_t)d.base_instance);
+        const drawid_direct::Record rp = drawid_direct::plain((uint32_t)d.count, (uint32_t)std::max(1, d.instances), (uint32_t)d.first,
+                                                              (uint32_t)d.base_instance);   // (DrawIdDirect: the one record on MoltenVK)
+        if (!drawid_indirect(cmd, p, topo, rp)) vkCmdDraw(cmd, rp.w[0], rp.w[1], rp.w[2], rp.w[3]);
     }
-    st_draws++, ps.draws++;
+    st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
+    census_fan_draw(*pe, pl, topo, d.prim);   // (FanKey's census, MoltenVK)
+    fan_indirect_note(fan_way, p, d, (bool)count_records);   // (FanIndirect's census, MoltenVK: indirect fans and their records)
 }
 
 /// A dispatch over 2 ms is logged, 60 times, and only while RX_VK_SLOW_DISPATCH is set. Off, the clock is not read.
@@ -14630,7 +17179,12 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
 }
 
 bool precompile_wanted() {
-#if defined(LONGSHOT_RELEASE)
+#if defined(__APPLE__)
+    // (longshot, macOS: off unless asked. MoltenVK's pipeline cache is neither read nor written (vk_pipeline_cache), so what the
+    // precompile builds, 44,413 pipelines in 18.5 min on an M4 Max, is let go and built again at every start; the pipelines play
+    // needs come from Metal's own cache in seconds. RX_VK_PRECOMPILE=1: on)
+    bool on = false;
+#elif defined(LONGSHOT_RELEASE)
     bool on = true;
 #else
     bool on = false;
@@ -14820,6 +17374,7 @@ bool pcache_saved_now() {
     // would pass for it: the record is not written as done)
     if (!pcache || pcache_no_save) return false;
     {
+        const auto merges = pcache_use_held();   // (longshot: not beside a merge into pcache, worker_caches_merge)
         PcacheFetch fetch(-1);
         if (vkGetPipelineCacheData(dev.device, pcache, &before, nullptr) != VK_SUCCESS) return false;
     }
@@ -14888,14 +17443,14 @@ bool warm_libraries(void (*progress)(size_t done, size_t total)) {
             done++;
         }
     };
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     for (unsigned i = 0; i < std::clamp(half_cpus(), 1u, 32u); i++) threads.emplace_back(worker);
     while (done.load() < total && !prepare_stopped()) {
         if (progress) progress(done.load(), total);
         Sleep(100);
         if (next.load() >= total + threads.size()) break;
     }
-    for (std::thread& t : threads) t.join();
+    for (thread_stack::thread& t : threads) t.join();
     if (prepare_stopped()) {   // (what was built is in the driver's cache: the next start goes through those quickly)
         logf("vk: the stage libraries stopped at %zu of %zu programs (the window was closed): the next start makes them again",
              done.load(), total);
@@ -14973,7 +17528,7 @@ size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>&
             keys_done++;
         }
     };
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     for (unsigned i = 0; i < std::max(1u, usable_cpus()); i++) threads.emplace_back(worker);
     for (;;) {
         if (progress) progress(keys_done.load(), keys.size());
@@ -14984,7 +17539,7 @@ size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>&
         compute_compiles_log();
         Sleep(100);
     }
-    for (std::thread& t : threads) t.join();
+    for (thread_stack::thread& t : threads) t.join();
     if (progress) progress(keys_done.load(), keys.size());
     return keys_done.load();
 }
@@ -15264,14 +17819,20 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
             done++, work++, steps.step(i);
         }
     };
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     const unsigned cpus = usable_cpus();
     // (in play: a quarter of the CPUs, two to four, the game's own threads before them)
     // (device_policy.h program_workers_in_play; and never more than the process may use now)
     const unsigned workers = background ? std::min(dev.policy.program_workers_in_play, cpus) : prepare_cpus();
-    if (!background)
-        logf("vk: preparation: %u workers for the shader programs (%u CPUs usable; %s)", workers, cpus,
-             segment_heap() ? "the segment heap: as many as the free memory allows" : "half the CPUs");
+    if (!background) {
+        char room[64] = "";   // (beside the builder's compile: the room its memory gate holds, which the count keeps to)
+        const uint64_t held = prepare_reserved_mb();
+        if (held) snprintf(room, sizeof room, ", %llu MB held by the builder", (unsigned long long)held);
+        logf("vk: preparation: %u workers for the shader programs (%u CPUs usable%s; %s)", workers, cpus, room,
+             !segment_heap() ? "half the CPUs"
+             : held          ? "the segment heap: as many as the free memory and that room allow"
+                             : "the segment heap: as many as the free memory allows");
+    }
     for (unsigned i = 0; i < workers; i++) threads.emplace_back(worker);
     while (done.load() < total && !prepare_stopped()) {
         prepare_programs_done().total.store(programs), prepare_programs_done().done.store(steps.finished.load());
@@ -15280,7 +17841,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
         Sleep(100);
         if (next.load() >= total + threads.size()) break;
     }
-    for (std::thread& t : threads) t.join();
+    for (thread_stack::thread& t : threads) t.join();
     if (!prepare_stopped()) prepare_programs_done().done.store(steps.finished.load());   // (the last count the builder is told)
     if (!background) state_list_prepare(nullptr);   // (in play it is too late for the precompile: an update's is state_list_run, before)
     if (!env_on("RX_VK_SEED_CHECK")) seed_close();
@@ -15341,7 +17902,7 @@ void state_list_run() {
     state_list_prepare(nullptr, true);
 }
 void prepare_background() {
-    std::thread([] {
+    thread_stack::thread([] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
         Sleep(20000);   // (past the title screen's own loading)
         logf("vk: an update: the shaders not met yet are translated in play, behind the game");
@@ -15441,7 +18002,8 @@ std::vector<NoteRef> start_note_refs(bool take) {
     return std::move(k.refs);
 }
 
-/// (longshot, RX_VK_LOAD=create) The first start after a preparation: every noted pipeline built into the pipeline cache and let
+/// (longshot, RX_VK_LOAD=create) The first start after a preparation that left no marker, a start whose caches lost what the
+/// marker said (precompile_run), and the preparation's own process: every noted pipeline built into the pipeline cache and let
 /// go, so that the loads at the programs' create calls find each one there and never meet a pipeline the prepare should have
 /// compiled. The precompile does the same by keeping them all ready, which is the memory RX_VK_LOAD=create is there to save
 /// and more than a 16 GB PC has (its precompile was killed at 23,407 of 35,870 pipelines under a 12 GB cap). Here each
@@ -15494,6 +18056,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         program_cache_add_fallback_keys(computes);
     const size_t all_n = total + computes.size();
     std::atomic<size_t> done{0}, built{0}, failed{0}, no_program{0};
+    std::atomic<size_t> passing{0};   // (of failed and computes_failed: those another try may make, warm_bounded.h failure_passes)
     const std::string notes_path = pipe_notes_path();
     auto log_at = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     std::chrono::steady_clock::time_point save_at{};   // (warm_save_tick: the cache written as it goes)
@@ -15515,6 +18078,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                 const VkPipeline made = build_graphics(p, note->s, note_targets(*note), (VkPrimitiveTopology)note->topo);
                 if (made) vkDestroyPipeline(dev.device, made, nullptr);   // (it is in the cache now: that is all it was built for)
                 (made ? built : failed)++;
+                if (!made && warm_bounded::failure_passes(build_graphics_result)) passing++;
             }
         });
         no_program += list.size() - std::min(found, list.size());
@@ -15553,11 +18117,13 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
             VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (as a dispatch and a load ask for it)
             precompile_compute_quick(ci);
             VkPipeline made = VK_NULL_HANDLE;
-            if (cached_compute(&ci, &made) == VK_SUCCESS && made) {
+            const VkResult r = cached_compute(&ci, &made);
+            if (r == VK_SUCCESS && made) {
                 vkDestroyPipeline(dev.device, made, nullptr);
                 computes_built++;
             } else {
                 computes_failed++;
+                if (warm_bounded::failure_passes(r)) passing++;
             }
         });
         computes_done++;
@@ -15571,6 +18137,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
              mesh_stages.load(), computes.size() - ordinary, mesh_failed.load());
     const bool all = done == total && computes_done == computes.size();
     static const bool prepare_only = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: vk_main.cpp)
+    static const bool prepare_leaves = env_on_or("RX_VK_PREPARE_LEAVES_MARKER", 1);   // (warm_bounded.h leaves_marker)
     if (all && !prepare_stopped()) {
         // (the whole cache written, a GB and more, with every pipeline counted: the start-up screen says so, not "a few seconds
         // left")
@@ -15580,10 +18147,21 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         prepare_saving_now.store(false, std::memory_order_relaxed);
         logf("vk: precompile: the pipeline cache %s, in %.0f ms", precompile_save::said(pcache_save_outcome).c_str(),
              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count());
-        // (not by the preparation's own process: warm_bounded.h leaves_marker)
-        if (warm_bounded::leaves_marker(prepare_only, all, prepare_stopped())) precompile_built_write(total, compute_warm_plan().coverage());
-        if (warm_bounded::leaves_marker(prepare_only, all, prepare_stopped()) && precompile_save::in_file(pcache_save_outcome))
-            precompile_built_whole();
+        // (by the preparation's own process too, once its cache is in the file: warm_bounded.h leaves_marker)
+        const bool saved = precompile_save::in_file(pcache_save_outcome);
+        const size_t left_out = prepare_only ? journal_left_out_for_now() : 0;
+        if (left_out)
+            logf("vk: precompile: %zu programs were left out of this preparation alone (--prepare-skip: the driver did not return "
+                 "from them), and play still compiles them: no marker, the first start of the game builds the notes again",
+                 left_out);
+        if (prepare_only && passing)
+            logf("vk: precompile: %zu pipelines not made for a passing reason (memory short, the device lost, a compiler busy), "
+                 "which play would make: no marker, the first start of the game builds the notes again", passing.load());
+        const bool owed = left_out != 0 || passing != 0;
+        if (warm_bounded::leaves_marker(prepare_only, prepare_leaves, all, prepare_stopped(), saved, owed)) {
+            precompile_built_write(total, compute_warm_plan().coverage(), prepare_only);
+            if (saved && !prepare_only) precompile_built_whole();
+        }
         driver_env_note();
         crash_markers::end(warming);
     }
@@ -15594,8 +18172,12 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
          std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count(), start_note_refs_kept.walks,
          !all || prepare_stopped() ? "; stopped before the end: the next start goes on"
-         : prepare_only ? "; the preparation's own process: the first start of the game builds them again, from the driver's "
-                          "cache, into the cache it then loads from" : "");
+         : prepare_only && !precompile_marker_by_preparation()
+             ? "; the preparation's own process, which left no marker (RX_VK_PREPARE_LEAVES_MARKER=0, the cache not in its file, "
+               "programs left out, or pipelines not made for a passing reason): the first start of the game builds them again, from the driver's cache, into the cache it "
+               "then loads from"
+         : prepare_only ? "; the preparation's own process left the marker: the first start of the game asks a sample of the "
+                          "caches and builds the noted pipelines again only if they lost them" : "");
 }
 
 /// (longshot, RX_VK_LOAD=create) The start with nothing kept ready by a list: each note is only found, by its place in the file,
@@ -15632,6 +18214,9 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
         std::string notes_path;
         std::atomic<size_t> next{0}, next_kept{0}, done{0}, kept_pipes{0}, kept_cold{0};
         std::atomic<bool> gone{false};   // (the game went on: no new item is taken, the builds under way end on their own)
+        // (longshot, worker_caches_on: MoltenVK) each worker compiles the fallback's compute pipelines with a cache of its own,
+        // merged into pcache after them; kept with the pass when its stragglers go on
+        std::unique_ptr<worker_caches::Set> caches;
     };
     Pass* const pass = new Pass;
     // (every program read in here, kept from now on: its records are taken as they are read, so the load its create call
@@ -15652,6 +18237,7 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
     const auto taking = [pass] { return !prepare_stopped() && !pass->gone.load(std::memory_order_relaxed); };
     const auto worker = [pass, taking] {
         ub_thread_off();
+        const worker_caches::Scope own_cache(pass->caches.get());
         compute_turn_cancel = &pass->gone;   // (a compile still waiting for its turn when the game goes on does not start)
         for (size_t i; taking() && (i = pass->next++) < pass->fallbacks.size();) {
             int none = 0;
@@ -15698,8 +18284,10 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
         if (in) fclose(in);
     };
     const size_t total = pass->fallbacks.size() + pass->kept.size();
-    std::vector<std::thread> threads;
-    for (unsigned i = 0; i < std::min<size_t>(usable_cpus(), pass->kept.size()); i++) threads.emplace_back(worker);
+    std::vector<thread_stack::thread> threads;
+    const unsigned workers = (unsigned)std::min<size_t>(usable_cpus(), pass->kept.size());
+    if (workers && worker_caches_on()) pass->caches = std::make_unique<worker_caches::Set>(worker_cache_calls, workers);
+    for (unsigned i = 0; i < workers; i++) threads.emplace_back(worker);
     static const int stall_s = getenv("RX_VK_PRECOMPILE_STALL_S") ? atoi(getenv("RX_VK_PRECOMPILE_STALL_S")) : 30;
     const auto built0 = std::chrono::steady_clock::now();
     auto log_at = built0 + std::chrono::seconds(10);
@@ -15733,9 +18321,10 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
                  "the game starts, the builds still in the driver go on behind it (RX_VK_PRECOMPILE_STALL_S=0: wait for all)",
                  pass->done.load(), total, stall_s);
         }
-        for (std::thread& t : threads) t.detach();
+        for (thread_stack::thread& t : threads) t.detach();   // (their caches stay in the pass, let go with it, never freed)
     } else {
-        for (std::thread& t : threads) t.join();
+        for (thread_stack::thread& t : threads) t.join();
+        if (pass->caches) worker_caches_merge(*pass->caches, "the mesh fallback's compute pipelines at create"), pass->caches.reset();
     }
     const size_t notes_n = refs.size(), kept_n = pass->kept.size(), kept_pipes = pass->kept_pipes.load(),
                  kept_cold = pass->kept_cold.load();
@@ -15778,14 +18367,25 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
 /// Intel's drivers keep the pipelines in ours itself. Asked of the driver alone an RX 580 (AMD 25.8.1, 26.11.2) answered 0 of 60
 /// at every start, a run after a clean close included, and each start ran the warm pass again for 70-90 s, which found every
 /// noted pipeline in our cache and compiled none ("not written: nothing new since it was read"); a Radeon 780M, an RX 7600 and
-/// an Arc B580 the same
-bool notes_lost_by_driver() {
-    if (!dev.vk13.pipelineCreationCacheControl) return false;
+/// an Arc B580 the same.
+/// prepared: the marker is a preparation's (precompile_marker_by_preparation), made in another process, whose driver cache
+/// folders or keys may not be this one's (Steam's MESA_SHADER_CACHE_DIR, the Steam Deck's Game Mode, Windows' sandbox). A
+/// sample that cannot be asked (no pipelineCreationCacheControl, fewer notes than the sample, the notes' file not opened, or
+/// fewer than a third of it asked) counts as lost for such a marker, and the warm rewrites it as this process's. A play
+/// process's marker is trusted then, as before: it was made by a start like this one
+bool notes_lost_by_driver(bool prepared) {
+    const auto unasked = [prepared](const char* why) {
+        if (prepared)
+            logf("vk: the noted pipelines could not be asked of the caches (%s), and the marker is the shader preparation's, made in "
+                 "another process: they are built again before the title", why);
+        return prepared;
+    };
+    if (!dev.vk13.pipelineCreationCacheControl) return unasked("no pipelineCreationCacheControl");
     constexpr size_t kSample = 48;
     const std::vector<NoteRef> refs = start_note_refs(false);
-    if (refs.size() < kSample) return false;
+    if (refs.size() < kSample) return unasked("fewer notes than the sample");
     FILE* f = fopen(pipe_notes_path().c_str(), "rb");
-    if (!f) return false;
+    if (!f) return unasked("the notes' file did not open");
     const auto t0 = std::chrono::steady_clock::now();
     // (the thread's asking and the file put back and let go however this ends: a throw from a borrow or a build would otherwise
     // leave the thread asking without building from then on)
@@ -15815,11 +18415,14 @@ bool notes_lost_by_driver() {
             else if (cold) asked++, cold_n++;
         });
     }
-    const bool lost = asked >= kSample / 3 && cold_n * 2 > asked;
+    const bool few = asked < kSample / 3;
+    const bool lost = few ? prepared : cold_n * 2 > asked;
     logf("vk: the driver's shader cache has %zu of %zu noted pipelines asked (a sample, in %.0f ms)%s", asked - cold_n, asked,
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-         lost ? ": it lost them (a driver update, or evicted): they are built again before the title"
-              : "");
+         !lost ? ""
+         : few ? ": too few to judge the shader preparation's marker by, made in another process: they are built again before "
+                 "the title"
+               : ": it lost them (a driver update, or evicted): they are built again before the title");
     return lost;
 }
 
@@ -15838,15 +18441,16 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     texture_pipelines_warm();
     programs_start_measure(true);   // (start: what its loads take, from here to pipeline_cache_play)
     // (longshot, RX_VK_LOAD=create: only once every note has been built into the pipeline cache, so that a load from the
-    // caches alone never meets a pipeline the prepare should have compiled. The first start after a preparation builds them
-    // there and lets each go, precompile_warm: before the game, and never more of them alive than workers)
+    // caches alone never meets a pipeline the prepare should have compiled. The preparation builds them there and lets each go,
+    // precompile_warm, and so does a start the marker does not cover: before the game, and never more of them alive than workers)
     if (programs_load_at_create()) {
         // (the pipeline cache's files dropped at this start, pcache_drop_stale, or its file refused as another driver's,
         // pcache_init: what the marker says is in them is gone. The file read first, so the marker is judged on what it holds)
         pcache_init();
-        if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());
-        // (and where the driver's own cache lost what the marker says was built: notes_lost_by_driver)
-        if (precompile_covers_notes() && !env_on("LONGSHOT_PREPARE_ONLY") && notes_lost_by_driver())
+        if (pcache_drop_stale() || pcache_file_rejected || pcache_files_unused()) remove(precompile_built_path().c_str());
+        // (and where the driver's own cache lost what the marker says was built, or could not be asked for a preparation's
+        // marker: notes_lost_by_driver)
+        if (precompile_covers_notes() && !env_on("LONGSHOT_PREPARE_ONLY") && notes_lost_by_driver(precompile_marker_by_preparation()))
             remove(precompile_built_path().c_str());
         // (a first start's two passes on the bar as one count: start_steps. The second's steps counted before the warm, which only
         // borrows the programs; a --prepare-shaders run has no second pass, and its warm ends the bar)
@@ -15854,15 +18458,18 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
         const bool then = warms && !env_on("LONGSHOT_PREPARE_ONLY");
         start_steps::begin(progress, then, then ? program_cache_fallback_steps() : 0);
         if (warms) precompile_warm(progress ? start_steps::warm : nullptr);
-        if (precompile_covers_notes()) {
+        // (the preparation's own process ends with its warm, which may have left the marker: it plays nothing to load at create
+        // calls for. One that found a marker already there and did not warm goes on as before)
+        if (precompile_covers_notes() && !(warms && env_on("LONGSHOT_PREPARE_ONLY"))) {
             if (!env_on("LONGSHOT_PREPARE_ONLY")) pipelines_drawn_open();   // (for play's draws, off the recording thread)
             precompile_at_create(progress ? start_steps::create : nullptr);
             return start_steps::end();
         }
         // (no load at create this start: what start_note_refs kept for it is let go here, as each walk's were before)
         start_note_refs_kept = StartNoteRefs{};
-        // (the window was closed in it; or this is the preparation's own process, which leaves no marker: its warm filled
-        // the driver's cache, the first start of the game warms again and loads at create calls from then on)
+        // (the window was closed in it; or this is the preparation's own process: its warm filled the caches and left the marker
+        // (warm_bounded.h leaves_marker), and the first start of the game asks a sample of them and loads at create calls; with
+        // none left (RX_VK_PREPARE_LEAVES_MARKER=0, the cache not saved, programs left out) that start warms again)
         if (prepare_stopped() || env_on("LONGSHOT_PREPARE_ONLY")) return;
     }
     const auto t0 = std::chrono::steady_clock::now();
@@ -16053,7 +18660,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
             pre->done++;
         }
     };
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     const unsigned cpus = usable_cpus();
     const unsigned workers = prepare_pipeline_threads(std::min(cpus, 64u), "the precompile");
     for (unsigned i = 0; i < workers; i++) threads.emplace_back(worker);
@@ -16099,9 +18706,9 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     };
     if (gone_on) {
         compute_counts();   // (as far as they got: the stragglers go on)
-        for (std::thread& t : threads) t.detach();
+        for (thread_stack::thread& t : threads) t.detach();
     } else {
-        for (std::thread& t : threads) t.join();
+        for (thread_stack::thread& t : threads) t.join();
         compute_counts();
         // (the last count: the workers can finish between two polls of the loop above, and the next line the builder gets is the cache's save)
         if (progress && !prepare_stopped()) progress(pre->done.load(), total);
@@ -16403,7 +19010,7 @@ void predict_run(void (*progress)(size_t done, size_t total)) {
     };
     // (the driver's faults before this run's workers start: one in their first milliseconds counts as this run's, below)
     const int faults_before = driver_faults();
-    std::vector<std::thread> threads;
+    std::vector<thread_stack::thread> threads;
     const unsigned cpus = usable_cpus();
     const unsigned workers = prepare_pipeline_threads(std::min(cpus, 64u), "the predicted pipelines");
     for (unsigned i = 0; i < workers; i++) threads.emplace_back(worker);
@@ -16437,9 +19044,9 @@ void predict_run(void (*progress)(size_t done, size_t total)) {
         }
     }
     if (gone_on) {
-        for (std::thread& t : threads) t.detach();
+        for (thread_stack::thread& t : threads) t.detach();
     } else {
-        for (std::thread& t : threads) t.join();
+        for (thread_stack::thread& t : threads) t.join();
     }
     if (progress) progress(gone_on ? predicted_n : done.load(), predicted_n);
     const double all_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -16702,7 +19309,7 @@ void predicted_check() {
         fclose(f);
     }
     if (sample.empty()) return;
-    std::thread([sample] {
+    thread_stack::thread([sample] {
         ub_thread_off();   // (a background thread: see ub_thread_off)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
         const auto t0 = std::chrono::steady_clock::now();
@@ -16754,6 +19361,26 @@ void compute_optimize(Program& q) {
     if (ms >= 200 || told++ < 20)
         logf("vk: compute pipeline of %016llx: optimized in %lld ms, bound from now on", (unsigned long long)q.key, (long long)ms);
 }
+
+/// (longshot) RX_VK_SKIP_LOG=1: a dispatch left out, named with its program key and why, once per key and reason (skip_log.h).
+/// Off, nothing of it is worked out: SKIP_DISPATCH asks skip_log_on() before its arguments
+bool skip_log_on() {
+    static const bool on = env_on("RX_VK_SKIP_LOG");
+    return on;
+}
+void skip_named(uint64_t key, const char* why) {
+    static skip_log::Seen seen;
+    if (seen.first(key, why)) logf("vk: dispatch of %016llx left out: %s (RX_VK_SKIP_LOG)", (unsigned long long)key, why);
+    else if (seen.capped()) logf("vk: dispatches left out: %zu programs and reasons named, no more are (RX_VK_SKIP_LOG)", seen.size());
+}
+#define SKIP_DISPATCH(key, why) do { if (skip_log_on()) skip_named((key), (why)); SKIP_HERE(); } while (0)
+/// Why a dispatch has no program to run (dispatch: no program, or not translated, or failed)
+const char* why_no_program(const Program* cp, const NvnState& s) {
+    if (!cp) return compute_code_key(s) ? "its program did not translate" : "no compute program bound";
+    if (!cp->ready.load(std::memory_order_acquire)) return "its program is not translated yet";
+    return "its program or its compute pipeline failed";
+}
+
 
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
               const TurfActorSnapshot& turf_actor) {
@@ -16831,8 +19458,15 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                                   gameplay_network(cp->key) || fixed_share_network(cp->key)) ||
                                (force_stub && cp->stages[0].info.uses_cooperative_matrix &&
                                 (force_stub >= 2 || !gameplay_network(cp->key))));
-    const uint64_t stub_key = (!cp || cp->failed || slow_network) ? compute_code_key(s) : 0;
-    if ((!cp || cp->failed || slow_network) && upscale_stub(cmd, s, stub_key)) {
+    const bool stub = !cp || cp->failed || slow_network;
+    if (stub && memory_admission_on()) {   // (longshot: what the stand-in may bind, admitted first: upscale_stub_demands)
+        DemandList& dl = demand_scratch();
+        dl.clear();
+        upscale_stub_demands(s, dl);
+        cmd = replay_admit(cmd, dl.data(), dl.size());
+    }
+    const uint64_t stub_key = stub ? compute_code_key(s) : 0;
+    if (stub && upscale_stub(cmd, s, stub_key)) {
         if (stub_picture && stub_input && framegen_on())
             temporal_note_scene_upscale(gameplay_network(stub_key), stub_input, stub_picture, 0);
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
@@ -16842,8 +19476,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
         return void(st_dispatches++);
     }
-    if (slow_network) SKIP_HERE();   // (an earlier pass of the network: the stub is its last pass)
-    if (!cp || !cp->ready.load(std::memory_order_acquire) || cp->failed) SKIP_HERE();
+    if (slow_network) SKIP_DISPATCH(cp ? cp->key : compute_code_key(s), "an earlier pass of a network left out here (its stand-in is the last pass)");   // (an earlier pass of the network: the stub is its last pass)
+    if (!cp || !cp->ready.load(std::memory_order_acquire) || cp->failed) SKIP_DISPATCH(cp ? cp->key : compute_code_key(s), why_no_program(cp, s));
     {   // (longshot, RX_VK_SKIP_PROG=<key prefix,...>: those programs' dispatches left out, for diagnosis)
         static const char* skip = getenv("RX_VK_SKIP_PROG");
         if (skip) {
@@ -16852,7 +19486,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             for (const char* q = skip; *q;) {
                 const char* e = q;
                 while (*e && *e != ',') e++;
-                if (e > q && !strncmp(hex, q, (size_t)(e - q))) return;
+                if (e > q && !strncmp(hex, q, (size_t)(e - q))) return skip_log_on() ? skip_named(cp->key, "RX_VK_SKIP_PROG") : void();
                 q = *e ? e + 1 : e;
             }
         }
@@ -16874,28 +19508,31 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             logf("%s", line);
         }
     }
-    Program& p = const_cast<Program&>(*cp);
+    // (the program for the bound state; after the seam, p: it, or its segmented variant, SegBind)
+    Program& plain = const_cast<Program&>(*cp);
     const bool track_turf = turf_actor.actor_turf || sim_turf_actor_seen.load(std::memory_order_acquire);
-    const uint32_t blade_offset = track_turf ? Shader::Optimization::SimTurfBladeHeaderOffset(p.codes[0]) : 0;
-    if (blade_offset && !p.stages.empty()) {
-        const Stage& stage = p.stages[0];
+    const uint32_t blade_offset = track_turf ? Shader::Optimization::SimTurfBladeHeaderOffset(plain.codes[0]) : 0;
+    if (blade_offset && !plain.stages.empty()) {{
+        const Stage& stage = plain.stages[0];
         const uint64_t list = turf_list_address(s, stage, blade_offset);
         if (turf_select_blade_writer(list, turf_actor)) return;
-    }
-    const Stage* const turf_pool = track_turf && !p.stages.empty() && Shader::Optimization::IsSimTurfPoolProducer(p.codes[0])
-                                       ? &p.stages[0] : nullptr;
+    }}
+    const Stage* const turf_pool = track_turf && !plain.stages.empty() && Shader::Optimization::IsSimTurfPoolProducer(plain.codes[0])
+                                       ? &plain.stages[0] : nullptr;
     const bool actor_pool = want_actor_turf && turf_pool;
-    if (!p.layout) {
-        ensure_layout(p);
+    if (!plain.layout) {
+        ensure_layout(plain);
     }
     // (the compute pipeline is compiled on a worker, not here with the recording lock held: AMD's compiler took 15-23 s on the
     // culling programs, every recording thread stopped behind it and the screen stayed black after the opening (6950 XT, RX 6600,
     // 2026-11-08). The dispatch waits up to 50 ms for it, which covers NVIDIA's compiles; one still compiling after that is left
     // out until it is ready, as graphics draws are)
     // (compute_pipeline is written by the build worker and the precompile's threads while dispatches read it: always atomically)
-    const auto cpipe = [&p] { return std::atomic_ref<VkPipeline>(p.compute_pipeline).load(std::memory_order_acquire); };
-    if (use.on) use.pipeline(cpipe() != VK_NULL_HANDLE, false);
-    if (!cpipe() && !taau_key(p.key) && p.compute_state.load(std::memory_order_acquire) != 2) {
+    const auto cpipe = [](Program& q) {
+        return std::atomic_ref<VkPipeline>(q.compute_pipeline).load(std::memory_order_acquire);
+    };
+    if (use.on) use.pipeline(cpipe(plain) != VK_NULL_HANDLE, false);
+    if (!cpipe(plain) && !taau_key(plain.key) && plain.compute_state.load(std::memory_order_acquire) != 2) {
         int none = 0;
         // (a program read from the cache without its code, vk_progcache.cpp: its module made now, by the dispatch that starts its
         // pipeline. One whose code does not read is failed, and left out below. On Windows Intel the compiler's gate is only
@@ -16904,19 +19541,19 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         // waited for here. Its code is looked at once the CAS is won, under the cache's lock: before that, a worker started by
         // another dispatch may be clearing it, complete_from)
         bool on_worker = false;
-        const bool fresh = p.compute_state.compare_exchange_strong(none, 1) &&
-                           (program_cache_complete_ask(p, &on_worker) || on_worker ||
-                            (p.compute_state.store(2, std::memory_order_release), false));
+        const bool fresh = plain.compute_state.compare_exchange_strong(none, 1) &&
+                           (program_cache_complete_ask(plain, &on_worker) || on_worker ||
+                            (plain.compute_state.store(2, std::memory_order_release), false));
         if (on_worker) intel_gate_busy();
         std::shared_ptr<std::atomic<uint8_t>> made_how;   // (on_worker: how the worker made it, for the census)
         if (fresh) {
             { pcache_init(); }
-            const Program* job = &p;
+            const Program* job = &plain;
             // (one at a time on Intel: serial_builds_on)
             static const bool serial = serial_builds_on();
             // (one the prepare left in our cache is only asked for here: it comes back at once. Queued, it waited for a worker
             // behind their graphics builds, and its dispatch was left out)
-            const VkPipeline cached = on_worker ? VK_NULL_HANDLE : compute_pipeline_cached(p, true);
+            const VkPipeline cached = on_worker ? VK_NULL_HANDLE : compute_pipeline_cached(plain, true);
             if (on_worker) made_how = std::make_shared<std::atomic<uint8_t>>(0);
             auto build = [job, on_worker, made_how] {
                 Program& q = const_cast<Program&>(*job);
@@ -16942,7 +19579,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                 if (quick) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
                 const auto t0 = std::chrono::steady_clock::now();
                 VkPipeline made = VK_NULL_HANDLE;
-                if (const VkResult r = cached_compute(&ci, &made); r != VK_SUCCESS || !made) {
+                const VkResult r = cached_compute(&ci, &made);
+                if (r != VK_SUCCESS || !made) {
                     static std::atomic<int> told{0};
                     if (told++ < 20) logf("vk: compute pipeline of %016llx not made (%d)", (unsigned long long)q.key, (int)r);
                     q.failed = true;
@@ -16964,9 +19602,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             if (use.on) use.pipeline(false, true);
             if (use.on && !on_worker) use.pipeline_made(cached ? 2 : 3);
             if (cached) {
-                std::atomic_ref<VkPipeline>(p.compute_pipeline).store(cached, std::memory_order_release);
+                std::atomic_ref<VkPipeline>(plain.compute_pipeline).store(cached, std::memory_order_release);
                 st_pipelines++;
-                p.compute_state.store(2, std::memory_order_release);
+                plain.compute_state.store(2, std::memory_order_release);
             } else {
                 auto failed = [job]() noexcept {
                     Program& q = const_cast<Program&>(*job);
@@ -16983,46 +19621,85 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         // (only the dispatch that started the build waits: later ones while it still compiles are left out at once, not 50 ms
         // each, which stalled every frame by 50 ms per compute program still building)
         const auto t0 = std::chrono::steady_clock::now();
-        while (fresh && p.compute_state.load(std::memory_order_acquire) != 2 &&
+        while (fresh && plain.compute_state.load(std::memory_order_acquire) != 2 &&
                std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50))
             std::this_thread::sleep_for(std::chrono::microseconds(200));
-        if (use.on && made_how && p.compute_state.load(std::memory_order_acquire) == 2)
+        if (use.on && made_how && plain.compute_state.load(std::memory_order_acquire) == 2)
             use.pipeline_made(made_how->load(std::memory_order_relaxed));
-        if (p.compute_state.load(std::memory_order_acquire) != 2) {
+        if (plain.compute_state.load(std::memory_order_acquire) != 2) {
             static std::atomic<int> told{0};
-            if (told++ < 40) logf_at(log_debug, "vk: dispatch of %016llx left out: its compute pipeline is still compiling", (unsigned long long)p.key);
+            if (told++ < 40) logf_at(log_debug, "vk: dispatch of %016llx left out: its compute pipeline is still compiling", (unsigned long long)plain.key);
+            if (skip_log_on())
+                skip_named(plain.key, "its compute pipeline is still compiling");
             st_pending_skips++;
             use.skipped();
             return;
         }
-        if (p.failed || !cpipe()) SKIP_HERE();
+        if (plain.failed || !cpipe(plain)) SKIP_DISPATCH(plain.key, "its compute pipeline was not made");
     }
-    if (!cpipe() && !taau_key(p.key)) {
-        if (!program_cache_complete(p)) SKIP_HERE();   // (read without its code: see above)
+    if (!cpipe(plain) && !taau_key(plain.key)) {   // (a stood-in network is never compiled)
+        if (!program_cache_complete(plain)) SKIP_DISPATCH(plain.key, "its code did not read from the program cache");   // (read without its code: see above)
         pcache_init();
-        VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (RX_VK_NOOPT=1, as for graphics pipelines above)
+        VkComputePipelineCreateInfo ci = compute_pipeline_info(plain, true);   // (RX_VK_NOOPT=1, as for graphics pipelines above)
         const auto t0 = std::chrono::steady_clock::now();
         {   // (EvilOOT, 11-07: a freeze after Load was the driver's compiler on one compute pipeline, here, on the submit's thread)
             static std::atomic<int> told{0};
-            if (told++ < 400) logf_at(log_trace, "vk: compute pipeline of %016llx: compiling", (unsigned long long)p.key);
+            if (told++ < 400) logf_at(log_trace, "vk: compute pipeline of %016llx: compiling", (unsigned long long)plain.key);
         }
         VkPipeline built = VK_NULL_HANDLE;   // (published only once made: other threads read it meanwhile)
         if (const VkResult made = cached_compute(&ci, &built); made != VK_SUCCESS) {
             static std::atomic<int> told{0};
-            if (told++ < 20) logf("vk: compute pipeline of %016llx not made (%d)", (unsigned long long)p.key, (int)made);
-            p.failed = true;
-            SKIP_HERE();
+            if (told++ < 20) logf("vk: compute pipeline of %016llx not made (%d)", (unsigned long long)plain.key, (int)made);
+            plain.failed = true;
+            SKIP_DISPATCH(plain.key, "its compute pipeline was not made");
         }
-        std::atomic_ref<VkPipeline>(p.compute_pipeline).store(built, std::memory_order_release);
+        std::atomic_ref<VkPipeline>(plain.compute_pipeline).store(built, std::memory_order_release);
         {
             const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            if (ms >= 200) logf("vk: compute pipeline of %016llx: SLOW compile, %lld ms", (unsigned long long)p.key, (long long)ms);
+            if (ms >= 200) logf("vk: compute pipeline of %016llx: SLOW compile, %lld ms", (unsigned long long)plain.key, (long long)ms);
         }
         st_pipeline_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
         st_pipelines++;
         pcache_built_since_save++;
     }
     dclock.t_pipe = slow_dispatch_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (memory_admission_on()) {   // (longshot: its buffers admitted before the first is bound: vk_internal.h memory_admit)
+        DemandList& dl = demand_scratch();
+        dl.clear();
+        dispatch_demands(s, plain, indirect, dl);
+        cmd = replay_admit(cmd, dl.data(), dl.size());
+    }
+    // (longshot, SegBind: after the seam) a dispatch whose descriptors are bound as pieces runs its segmented variant, as draw() does;
+    // its compute pipeline made here, synchronously: never left out by the 50 ms give-up above, which is the plain one's. One that
+    // does not translate or compile is left out, logged and counted
+    Program* seg = nullptr;
+    if (seg_variants_on()) {
+        bool refused = false;
+        const SegSig sig = seg_sig_of(s, plain, &refused);
+        if (refused) SKIP_DISPATCH(plain.key, "its descriptors were refused as segments (SegBind)");
+        if (sig.hash != 0) {
+            const Program* sp = program_segmented(s, plain, sig, types);
+            if (!sp) {
+                seg_variant_lost(plain, sig);
+                SKIP_DISPATCH(plain.key, "its segmented variant was not made (SegBind)");
+            }
+            seg = const_cast<Program*>(sp);
+            if (!seg->layout) ensure_layout(*seg);
+            if (!std::atomic_ref<VkPipeline>(seg->compute_pipeline).load(std::memory_order_acquire) && !seg->failed && !taau_key(seg->key)) {
+                pcache_init();
+                VkComputePipelineCreateInfo ci = compute_pipeline_info(*seg, true);
+                VkPipeline made_pl = VK_NULL_HANDLE;   // (made, then published: other recording threads read it)
+                if (const VkResult made = cached_compute(&ci, &made_pl); made != VK_SUCCESS || !made_pl) {
+                    seg->failed = true;
+                    seg_variant_lost(plain, sig);
+                } else {
+                    std::atomic_ref<VkPipeline>(seg->compute_pipeline).store(made_pl, std::memory_order_release);
+                }
+            }
+            if (seg->failed) SKIP_DISPATCH(plain.key, "its segmented variant failed (SegBind)");
+        }
+    }
+    Program& p = seg ? *seg : plain;
     end_pass(cmd);
     grid_patch_want = indirect, grid_patch_at = UINT64_MAX;
     sim_turf_bound().clear();
@@ -17033,6 +19710,23 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     for (const auto& ds : dw().depth_samples)
         texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     grid_patch_want = false;
+    if (kMacPaths && seg_build().lost) SKIP_DISPATCH(p.key, "a segment's piece array or gather was not made (SegBind)");   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
+    SegArenaRef seg_args;   // (SegBind: an indirect grid across a segment's cut, gathered into the arena with the uniform buffers)
+    if (indirect && gpu_span_any() && gpu_span_pieces(indirect, 12) > 1 && !gpu_buffer_bind(indirect, 12, false)) {
+        const SpanRef sp = gpu_span_bind(indirect, 12, false);
+        seg_args = sp ? seg_arena_take(12, 4) : SegArenaRef{};
+        if (!seg_args) {
+            seg_lost("an indirect dispatch's grid across a segment's cut not gathered (not bound, or no arena room)", p.key, indirect, 12);
+            SKIP_DISPATCH(p.key, "its indirect grid across a segment's cut was not gathered (SegBind)");
+        }
+        seg_build().pending.push_back({sp, seg_args});
+    }
+    if (kMacPaths && !seg_build().pending.empty()) {   // (SegBind: outside any pass (end_pass above), between two full barriers)
+        full_barrier(cmd, "barrier (before segment gathers)");
+        for (const SegGather& g : seg_build().pending) seg_gather(cmd, g.src, g.dst, 0);
+        full_barrier(cmd, "barrier (after segment gathers)");
+        seg_build().pending.clear();
+    }
     dclock.t_desc = slow_dispatch_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (dump_on())
         logf("vk: dump-in %03d dispatch %ux%ux%u prog %016llx:%s", dump_seq(), x, y, z, (unsigned long long)p.key,
@@ -17110,11 +19804,13 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
-    const VkPipeline pipe = cpipe();
-    if (!pipe) SKIP_HERE();
+    const VkPipeline pipe = cpipe(p);   // (a segmented variant's compute pipeline was made above)
+    if (!pipe) SKIP_DISPATCH(p.key, "no compute pipeline (a network whose stand-in did not take it)");
     dump_ssbos(cmd, p, "before");
-    if (!p.dispatched.load(std::memory_order_relaxed)) compute_variant_note(p.key, p.variant);   // (which variant: this install's own)
-    if (!p.dispatched.exchange(true, std::memory_order_relaxed)) compute_note(p.key), state_record_compute(p.key);
+    if (p.seg.hash == 0) {   // (SegBind: a segmented variant is never noted, nor in the state list)
+        if (!p.dispatched.load(std::memory_order_relaxed)) compute_variant_note(p.key, p.variant);   // (which variant: this install's own)
+        if (!p.dispatched.exchange(true, std::memory_order_relaxed)) compute_note(p.key), state_record_compute(p.key);
+    }
     if (p.optimize_owed.load(std::memory_order_relaxed) && p.optimize_owed.exchange(false, std::memory_order_acq_rel)) {
         Program* q = &p;
         jobs_push_serial([q] { compute_optimize(*q); });
@@ -17122,7 +19818,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     const VkPipeline optimized = p.compute_optimized.load(std::memory_order_acquire);   // (compute_optimize)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, optimized ? optimized : pipe);
     push_constants_disturbed();
-    if (!(draw_overhead_lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) SKIP_HERE();
+    if (!(draw_overhead_lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) SKIP_DISPATCH(p.key, "its descriptors were not bound");
     push_constants(cmd, p, nullptr);
     gprof_begin(cmd);
     if (stats_frame_now()) {   // (EvilOOT, RX_VK_DRAW_STATS) the pointers this dispatch's small buffers hold
@@ -17170,8 +19866,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             if (gpu_dump_on && stats_query.cmd && stats_prog_wanted(p.key)) stats_query.state = &s, stats_query.prog = p.key;
         }
         if (indirect) {
-            BufferRef args = gpu_buffer_bind(indirect, 12, false);
-            if (!args) SKIP_HERE();
+            BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
+                                      : gpu_buffer_bind(indirect, 12, false);
+            if (!args) SKIP_DISPATCH(p.key, "its indirect grid's buffer was not bound");
             if (grid_patch_at != UINT64_MAX) {   // the grid as the GPU has it, into the program's c0 (the full barrier
                 // above: the pass that wrote the arguments is done)
                 const VkBufferCopy gc{args.offset, grid_patch_at, 12};
@@ -17635,6 +20332,27 @@ std::string load_fallback_path() {
     return notes.substr(0, notes.find_last_of("\\/") + 1) + "longshot_load_start.txt";
 }
 void program_layout(Program& p) { ensure_layout(p); }
+void draw_layouts_report() {
+    if (dev.policy.set_for_tables) {
+        logf("vk: read_write textures (RX_VK_SET_FOR_TABLES): %lld programs given a descriptor set, not pushed, because a stage has "
+             "more storage images and storage texel buffers than the %llu read_write textures a Metal function takes outside an "
+             "argument buffer",
+             (long long)st_sets_for_rw_textures.load(), (unsigned long long)kPushReadWriteTextures);
+        logf("vk: Metal argument tables (RX_VK_SET_FOR_TABLES): programs given a descriptor set, not pushed, because a stage's "
+             "descriptors would not fit the Metal function's own tables: %lld for buffers (over %llu in a vertex stage, %llu in a "
+             "fragment stage, %llu in a compute stage, the push constants' counted), %lld for textures (over %llu), %lld for "
+             "samplers (over %llu)",
+             (long long)st_sets_for_buffers.load(), (unsigned long long)push_buffers(VK_SHADER_STAGE_VERTEX_BIT),
+             (unsigned long long)push_buffers(VK_SHADER_STAGE_FRAGMENT_BIT),
+             (unsigned long long)push_buffers(VK_SHADER_STAGE_COMPUTE_BIT), (long long)st_sets_for_textures.load(),
+             (unsigned long long)kPushTextures, (long long)st_sets_for_samplers.load(), (unsigned long long)kPushSamplers);
+    }
+    if (!dev.policy.set_for_lengths) return;
+    logf("vk: storage buffer lengths (RX_VK_SET_FOR_LENGTHS): %lld programs given a descriptor set, not pushed, because a stage "
+         "reads a storage buffer's length, which MoltenVK leaves 0 in a pushed set (%lld of them laid out before their code was "
+         "read, by their global memory use)",
+         (long long)st_sets_for_lengths.load(), (long long)st_sets_for_lengths_unread.load());
+}
 std::vector<std::pair<uint64_t, uint64_t>> compute_variants_learned() { return compute_variants_read(); }
 void pipeline_cache_close() {
     try {   // (with the fetch lock on, bounded: a build stuck in the driver costs the play file, not the close)
@@ -17703,6 +20421,7 @@ void pipeline_cache_save(bool force) {
         const int wait_ms = force ? -1 : queue ? kFetchQueueMs : kFetchPollMs;
         bool had = true;
         auto fetch = [&](size_t* n, void* data) {
+            const auto merges = pcache_use_held();   // (longshot: not beside a merge into pcache, worker_caches_merge)
             PcacheFetch lock(wait_ms, queue);
             had = lock.held();
             return had && vkGetPipelineCacheData(dev.device, pcache, n, data) == VK_SUCCESS;
@@ -17764,7 +20483,7 @@ void pipeline_cache_save(bool force) {
     if (force || between) save();
     else {
         try {
-            std::thread([save] { helper_thread_start(), save(); }).detach();   // (do_present asks, inside its ReplayPin)
+            thread_stack::thread([save] { helper_thread_start(), save(); }).detach();   // (do_present asks, inside its ReplayPin)
         } catch (const std::exception& e) {
             busy = false;
             logf("vk: could not start pipeline cache save: %s", e.what());
@@ -17801,6 +20520,37 @@ UniformUpload uniform_upload(uint64_t size) {
 }
 
 bool note_key_holds(const Program& p, const PipeNote& n) { return note_key_check(p, n); }   // (vk_pipelines.h)
+std::atomic<int64_t> st_update_unstaged{0};
+/// (longshot, CopyRace: reports/2026-11-14-copy-race.md) vkCmdUpdateBuffer as the renderer records it. MoltenVK (1.4.2, the newest
+/// release) stages an update's bytes in its command pool's temporary MTLBuffers when it encodes the command buffer, and every direct
+/// draw (vkCmdDraw, vkCmdDrawIndexed) whose pipeline reads the draw index zeroes the first word of the temporary MTLBuffer its own
+/// draw-index word lies in, not that word (MVKCmdDraw.mm:212, :495; fixed upstream after the release, bc0d5bf733). An update staged
+/// at that buffer's start lost its first word before the GPU copied it, whenever such a draw was encoded after it in the pool (CR-01:
+/// every count trial so placed, as 0; never a copy from memory of the renderer's own). So on MoltenVK the bytes go into the
+/// recording's stream (cmd must be the recording's: rec_cmd) and a copy from there takes the update's place in the command order,
+/// with the same transfer write. Every other driver records vkCmdUpdateBuffer as before; so does MoltenVK when the stream has no
+/// room or cmd is another command buffer, logged and counted
+void cmd_update_buffer(VkCommandBuffer cmd, VkBuffer dst, uint64_t offset, uint64_t n, const void* data) {
+    if (kMacPaths && dev.policy.update_via_stream && n) {   // (mac_paths.h: MoltenVK's)
+        const uint64_t at = cur && cur->stream && cur->mapped && cmd == rec_cmd ? stream_alloc(n, 16) : UINT64_MAX;
+        if (at != UINT64_MAX) {
+            std::memcpy(cur->mapped + at, data, n);
+            const VkBufferCopy c{at, offset, n};
+            vkCmdCopyBuffer(cmd, cur->stream, dst, 1, &c);
+            return;
+        }
+        const int64_t k = ++st_update_unstaged;
+        if (k <= 16 || k % 1000 == 0)
+            logf_at(log_error, "vk: a buffer update of %llu bytes recorded as vkCmdUpdateBuffer on MoltenVK (%s): a direct draw encoded "
+                    "after it may zero its first word (%lld so far)", (unsigned long long)n,
+                    !cur || !cur->stream || !cur->mapped ? "no recording"
+                    : cmd != rec_cmd                      ? "not the recording's command buffer"
+                                                          : "no room in the recording's stream",
+                    (long long)k);
+    }
+    vkCmdUpdateBuffer(cmd, dst, offset, n, data);
+}
+
 } // namespace mkwvk
 
 namespace mkwvk {
@@ -17825,19 +20575,45 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
     end_pass(cmd);
     {
         GprofSpan span(cmd, "fallback batch");   // (RX_VK_PASS_TIMING: the batch's compute as one span)
-        full_barrier(cmd);   // (each slice's last draw has read it)
-        static_assert(Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD == 5 && Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS == 8);
+        const bool narrow = fallback_narrow_barriers_on();
+        const bool prev_other = other_work_since_barrier;
+        const bool prev_shader_write = barrier_cmd_is(cmd) && shader_write_barrier_epoch == barrier_last_epoch();
+        const bool clean_prev = narrow && !prev_other && !prev_shader_write && barrier_cmd_is(cmd);
+        const bool pass_already_clean = narrow && !prev_other && barrier_or_frag_clean(cmd);
+        // (each slice's last draw has read it: DRAW_INDIRECT + VERTEX_SHADER + prior COMPUTE/TRANSFER; no CB/DB or PS stall)
+        stage_barrier(cmd,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                      VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      "barrier (fallback batch reset)");
+        static_assert(Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD == 5 && Shader::Backend::SPIRV::MESH_FALLBACK_CENSUS_WORD == 8 &&
+                      Shader::Backend::SPIRV::MESH_FALLBACK_AREA_WORD == 10 && Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS == 16);
         bool tasks = false;
-        for (size_t i = 0; i < run.size(); i++) {   // (each slice's header, as fallback_record's)
+        for (size_t i = 0; i < run.size(); i++) {   // (each slice's header, as fallback_record's: one update of its 16 words)
             const FallbackCompute& c = comps[i];
-            vkCmdFillBuffer(cmd, c.records, c.offset + 0, 4, 0);    // (vertexCount)
-            vkCmdFillBuffer(cmd, c.records, c.offset + 4, 4, 1);    // (instanceCount)
-            vkCmdFillBuffer(cmd, c.records, c.offset + 8, 16, 0);   // (firstVertex, firstInstance, the allocator, the dispatch's x)
-            vkCmdFillBuffer(cmd, c.records, c.offset + 24, 8, 1);   // (the dispatch's y and z)
+            const uint32_t header[16] = {0, 1, 0, 0, 0, 0, 1, 1, (uint32_t)c.census, (uint32_t)(c.census >> 32), (uint32_t)c.area,
+                                         0, 0, 0, 0, 0};
+            cmd_update_buffer(cmd, c.records, c.offset, sizeof header, header);
             tasks |= c.task != VK_NULL_HANDLE;
             frame_overlap_op(true);   // (as push_constants counts fallback_record's: its compute reads the game's memory)
         }
-        full_barrier(cmd);
+        // (batched compute stages never sample images/textures and never write game memory: no CB/DB flush needed)
+        if (clean_prev) {
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |
+                          VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                          "barrier (fallback batch header)");
+        } else {
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |
+                          VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                          "barrier (fallback batch header)");
+        }
         const auto stage = [&](const FallbackCompute& c, bool mesh) {
             const VkPipeline pl = mesh ? c.mesh : c.task;
             if (!pl) return;
@@ -17854,10 +20630,23 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
         };
         if (tasks) {
             for (size_t i = 0; i < run.size(); i++) stage(comps[i], false);
-            full_barrier(cmd);
+            stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                          VK_ACCESS_2_UNIFORM_READ_BIT,
+                          "barrier (fallback batch mesh)");
         }
         for (size_t i = 0; i < run.size(); i++) stage(comps[i], true);
-        full_barrier(cmd);   // (the records and the draws' commands, which the draws read as indirect arguments)
+        // (the records and the draws' commands, which the draws read as indirect arguments)
+        stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                      VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                      VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      "barrier (fallback batch draw)");
+        if (pass_already_clean) note_pass_start_clean(cmd);
+        else if (narrow) other_work_since_barrier = prev_other;
         descriptors_disturbed();   // (what this pushed and bound is not what the next draw's caches think)
     }
     for (FallbackPending& e : run) {
@@ -17865,9 +20654,10 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
         fallback_payload_address = e.payload_address, fallback_records_address = e.records_address;
         fallback_indirect_input = e.indirect_input;
         fallback_draw_offset = e.offset, fallback_fit_shift = e.fit_shift;
+        fallback_batch_area = e.area;
         draw(cmd, e.s, e.d);
     }
-    fallback_batch_records = VK_NULL_HANDLE;
+    fallback_batch_records = VK_NULL_HANDLE, fallback_batch_area = 0;
     fallback_draw_offset = 0, fallback_fit_shift = 0;
     run.clear();
     run.swap(batch);
@@ -17880,4 +20670,48 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
              (long long)st_fb_alone.load(std::memory_order_relaxed));
     }
 }
+} // namespace mkwvk
+
+namespace mkwvk::draw_glue {   // (vk_draw_quirks.h: the recording state vk_draw_quirks.cpp uses)
+bool into_recording(VkCommandBuffer cmd) { return records_into_recording(cmd); }
+uint64_t alloc(uint64_t n, uint64_t align) { return mkwvk::stream_alloc(n, align); }
+bool reserve(uint64_t n, uint64_t align) { return mkwvk::stream_reserve(n, align); }
+VkBuffer stream() { return cur ? cur->stream : VK_NULL_HANDLE; }
+uint8_t* stream_mapped() { return cur && cur->stream ? cur->mapped : nullptr; }
+bool pass_open() { return pass().open; }
+bool writes_memory(const Program& p) { return mkwvk::writes_memory(p); }
+const std::vector<const Texture*>& sampled() { return gfx_sampled(); }
+uint64_t index_extent(const DrawArgs& d) { return mkwvk::index_extent(d); }
+} // namespace mkwvk::draw_glue
+
+namespace mkwvk {   // (vk_draw_resolver.h: the binding paths' helpers vk_draw_resolver.cpp asks, draw_glue::)
+bool draw_glue::ub_snapshot_wanted() { return mkwvk::ub_snapshot_wanted(); }
+uint32_t draw_glue::uniform_used(const Stage& st, uint32_t index) { return mkwvk::uniform_used(st, index); }
+uint64_t draw_glue::uniform_bind_size(const nvn_p_bind_buf& u, uint32_t used) { return mkwvk::uniform_bind_size(u, used); }
+StorageBinding draw_glue::storage_binding(const NvnState& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k,
+                                          uint64_t salign) {
+    return mkwvk::storage_binding(s, st, d, k, salign);
+}
+uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::TextureBufferDescriptor& d, uint32_t k) {
+    return mkwvk::handle_of(s, st, d, k);
+}
+uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::ImageBufferDescriptor& d, uint32_t k) {
+    return mkwvk::handle_of(s, st, d, k);
+}
+uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::TextureDescriptor& d, uint32_t k) {
+    return mkwvk::handle_of(s, st, d, k);
+}
+uint32_t draw_glue::handle_of(const NvnState& s, const Stage& st, const Shader::ImageDescriptor& d, uint32_t k) {
+    return mkwvk::handle_of(s, st, d, k);
+}
+void draw_glue::stats_demands(const NvnState& s, uint64_t prog, const DrawArgs& d, bool dispatch, DemandList& out) {
+    mkwvk::stats_demands(s, prog, d, dispatch, out);
+}
+bool draw_glue::mesh_args_rewrite_on() { return mkwvk::mesh_args_rewrite_on(); }
+uint64_t draw_glue::fallback_count_bytes(const DrawArgs& d) { return mkwvk::fallback_count_bytes(d); }
+uint64_t draw_glue::indirect_bytes(const DrawArgs& d) { return mkwvk::indirect_bytes(d); }
+uint64_t draw_glue::index_bytes(const DrawArgs& d) { return mkwvk::index_bytes(d); }
+uint64_t draw_glue::mesh_args_bytes(const DrawArgs& d) { return mkwvk::mesh_args_bytes(d); }
+uint64_t draw_glue::mesh_rewrite_bytes(const DrawArgs& d) { return mkwvk::mesh_rewrite_bytes(d); }
+void draw_glue::seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size) { mkwvk::seg_lost(what, prog, gpu, size); }
 } // namespace mkwvk

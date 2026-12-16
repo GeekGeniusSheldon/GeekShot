@@ -530,7 +530,7 @@ class Scenario(unittest.TestCase):
         self.assertIn("const uint32_t delivered_cap = (uint32_t)cap;", vi)
         self.assertIn("game_presented(now, delivered_cap);", vi)
         video = (ROOT / "game" / "crates" / "game-core" / "src" / "video.rs").read_text(encoding="utf-8")
-        self.assertIn("REAL_TIME.store(now.as_ref().is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);", video)
+        self.assertIn("REAL_TIME.store(now.is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);", video)
         self.assertIn("per_frame: !real_time()", video)
         self.assertIn("if p.per_frame && p.cap == CAP_CONSOLE {", video)   # (Per frame at the 60 cap: a 60th, then return)
         self.assertIn("pub const CAP_CONSOLE: u32 = 60;", video)

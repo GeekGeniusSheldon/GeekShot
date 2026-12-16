@@ -91,9 +91,20 @@ impl Loader {
                 format!("[{}]", names.join(","))
             });
         }
+        // (the grants given unasked and the ones taken back, #4048: a system mod's and a tested one's are its manifest's)
+        let extras = if self.rows[i].system || self.tests_on() {
+            crate::perms::GrantExtras::default()
+        } else {
+            crate::perms::GrantExtras {
+                unasked: entry.and_then(|e| e.raw("unasked")).map(str::to_owned),
+                taken_back: entry.and_then(|e| e.raw("takenBack")).map(str::to_owned),
+            }
+        };
         let r = &mut self.rows[i];
-        r.had_granted = granted.is_some();
+        // (granted before, by the player or without asking: a new version that asks for more is an update)
+        r.had_granted = granted.is_some() || extras.unasked.is_some();
         r.listed_granted = granted;
+        r.listed_extras = extras;
         let path = r.path.clone();
         if matches!(r.kind, RowKind::Manifest { package: false })
             && [path.join("romfs"), path.join("romfslite"), path.join("romfs_ext"), path.join("patches")]
@@ -338,6 +349,9 @@ impl Loader {
                 if let Some((id, g)) = self.granted_now.iter().find(|(id, _)| *id == self.rows[i].id) {
                     granting.get_or_insert_with(|| ListMod::new(id.clone(), false)).set_raw("granted", g.clone());
                 }
+                if let Some((id, e)) = self.extras_now.iter().find(|(id, _)| *id == self.rows[i].id) {
+                    super::put_extras(granting.get_or_insert_with(|| ListMod::new(id.clone(), false)), e);
+                }
                 self.listed_state(i, granting.as_ref());
             }
         }
@@ -388,6 +402,8 @@ impl Loader {
             let manifest = self.row_manifest(&self.rows[i]);
             if self.rows[i].is_manifest() {
                 services.perms.get_mut().listed(&id, self.rows[i].listed_granted.as_deref(), false);
+                let e = &self.rows[i].listed_extras;
+                services.perms.get_mut().listed_extras(&id, e.unasked.as_deref(), e.taken_back.as_deref());
                 services.set_manifest(&ModId::new(id.as_str()), manifest.clone());
             }
             let r = &mut self.rows[i];

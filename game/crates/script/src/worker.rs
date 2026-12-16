@@ -28,7 +28,7 @@ use crate::limits::{
 };
 use crate::qjs::sys::JS_PROP_ENUMERABLE;
 use crate::qjs::{Detached, JsResult, Thrown, Val};
-use crate::runtime::{ModState, ServiceHooks, Shared};
+use crate::runtime::{ModState, Shared};
 use crate::watchdog::InterruptHandle;
 
 /// What a worker's runtime calls the API with (`longshot/log`, `longshot/files`, `longshot/content`'s `read`): made on
@@ -239,7 +239,7 @@ impl Pool {
         let Some(Detached(wr)) = rt else {
             // (its promises settle into a queue of its own, which wakes it: it has no frame to take them at)
             let settlements = Arc::clone(&spec.settlements);
-            let shared = Shared::new(self.tables, self.natives, Box::new(ServiceHooks), settlements);
+            let shared = Shared::new(self.tables, self.natives, settlements);
             *shared.pool.borrow_mut() = Some(Arc::clone(self));
             shared.worker.set(Some((owner, id)));
             let host = RuntimeHost {
@@ -512,7 +512,7 @@ fn n_start(m: &ModState, args: &[Val]) -> JsResult<Val> {
     // (the permissions its calls may need, as its mod holds them now)
     let grants: Vec<api::bindings::Permission> = WORKER_PERMISSIONS
         .into_iter()
-        .filter(|p| m.shared.services.with(|s| s.is_some_and(|s| s.granted(&m.id, *p))))
+        .filter(|p| m.shared.services.with(|s| s.is_some_and(|s| api::bindings::ApiServices::granted(s, &m.id, *p))))
         .collect();
     // (its promises' queue, made now: it wakes the worker, and counts what it waits for)
     let settlements = Arc::new(api::call::Settlements::default());
@@ -727,7 +727,7 @@ mod tests {
             s.set_mod_root(id, Some(root.to_path_buf()));
             Box::new(s) as Box<dyn ApiServices>
         });
-        let mut host = crate::QuickJsHost::new(crate::NATIVES, Box::new(ServiceHooks), workers);
+        let mut host = crate::QuickJsHost::new(crate::NATIVES, workers);
         let m = ScriptMod { id: id.clone(), root: dir.clone(), entry: "main.js".into(), system: false };
         host.start(&main, &mut s, &m).expect("started");
         let mut lines = Vec::new();

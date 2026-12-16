@@ -48,13 +48,13 @@ const KEEP_ENTRIES: usize = 8;
 /// `bytes` written whole at `path` (beside it under a name of this call's own, then renamed in: the compile's threads
 /// may write the same manifest at once).
 fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
-    build_core::fsx::write_replace(path, bytes)
+    build_base::fsx::write_replace(path, bytes)
 }
 
 /// `from` placed at `to`: a hard link where it can be, else a copy, under a temporary name and renamed over whatever
 /// `to` was (the old file's other links keep their bytes).
 pub fn place(from: &Path, to: &Path) -> Result<()> {
-    build_core::fsx::link_or_copy(from, to).map(|_| ())
+    build_base::fsx::link_or_copy(from, to).map(|_| ())
 }
 
 /// The store's layout version: its folder under the store's root, so a later layout starts a store beside this one
@@ -80,7 +80,7 @@ impl Store {
                 Some(n) => n < ours,
                 None => name == "objects" || name == "manifests",
             };
-            if older && e.path().is_dir() && build_core::fsx::remove_tree(&e.path()).is_ok() {
+            if older && e.path().is_dir() && build_base::fsx::remove_tree(&e.path()).is_ok() {
                 gone.push(name);
             }
         }

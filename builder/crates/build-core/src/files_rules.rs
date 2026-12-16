@@ -33,40 +33,8 @@ pub mod result {
     pub const FAILED: i32 = 5;
 }
 
-/// The ops (game/game.h `GAME_FILE_*`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Op {
-    /// A file or a folder opened: a handle (Windows CreateFileW, POSIX `open`).
-    Open = 1,
-    /// What a path is (GetFileAttributesExW).
-    Stat = 2,
-    /// A folder made.
-    Mkdir = 3,
-    /// A file removed, never a folder.
-    Delete = 4,
-    /// An empty folder removed.
-    Rmdir = 5,
-    /// A rename within the roots.
-    Rename = 6,
-    /// A folder's handle, to list it only.
-    List = 7,
-}
-
-impl Op {
-    /// The op numbered `n`.
-    #[must_use]
-    pub fn of(n: u8) -> Option<Self> {
-        [Self::Open, Self::Stat, Self::Mkdir, Self::Delete, Self::Rmdir, Self::Rename, Self::List]
-            .into_iter()
-            .find(|&o| o as u8 == n)
-    }
-}
-
-/// A request's head.
-pub const HEAD: usize = 24;
-/// A path's bytes at most.
-pub const PATH_BYTES: usize = 4096;
+pub use wire::files::Op;
+use wire::files::{HEAD, PATH_BYTES};
 
 /// A request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,55 +50,24 @@ pub struct Req {
     pub path2: Vec<u8>,
 }
 
-fn le16(p: &[u8]) -> usize {
-    usize::from(u16::from_le_bytes([p[0], p[1]]))
-}
-fn le32(p: &[u8]) -> u32 {
-    u32::from_le_bytes([p[0], p[1], p[2], p[3]])
-}
-
 impl Req {
     /// The request's bytes: `None` when a path is too long.
     #[must_use]
     pub fn put(&self) -> Option<Vec<u8>> {
         let (a, b) = (self.path.len(), self.path2.len());
-        if a > PATH_BYTES || b > PATH_BYTES || HEAD + a + b > crate::frame::PAYLOAD_MAX {
+        if a > PATH_BYTES || b > PATH_BYTES || HEAD + a + b > wire::frame::PAYLOAD_MAX {
             return None;
         }
-        let mut out = vec![0u8; HEAD];
-        out[0] = self.op as u8;
-        for (i, v) in self.args.iter().enumerate() {
-            out[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes());
-        }
-        out[20..22].copy_from_slice(&(a as u16).to_le_bytes());
-        out[22..24].copy_from_slice(&(b as u16).to_le_bytes());
-        out.extend_from_slice(&self.path);
-        out.extend_from_slice(&self.path2);
+        let mut out = vec![0u8; HEAD + a + b];
+        wire::files::put(&mut out, self.op as u8, self.args, &self.path, &self.path2);
         Some(out)
     }
 
-    /// A payload as a request: `None` when it breaks the form (an unknown op, a reserved byte set, lengths that are not
-    /// what came, an empty path, a NUL, a second path where the op takes none or none where RENAME needs one). The
-    /// paths' own form is the front's.
+    /// A payload as a request: `None` when it breaks the form ([`wire::files::parse`]).
     #[must_use]
     pub fn parse(p: &[u8]) -> Option<Req> {
-        if p.len() < HEAD || p[1] != 0 || p[2] != 0 || p[3] != 0 {
-            return None;
-        }
-        let op = Op::of(p[0])?;
-        let (a, b) = (le16(&p[20..]), le16(&p[22..]));
-        if a == 0 || a > PATH_BYTES || b > PATH_BYTES || HEAD + a + b != p.len() {
-            return None;
-        }
-        if (op == Op::Rename) != (b != 0) || p[HEAD..].contains(&0) {
-            return None;
-        }
-        Some(Req {
-            op,
-            args: [le32(&p[4..]), le32(&p[8..]), le32(&p[12..]), le32(&p[16..])],
-            path: p[HEAD..HEAD + a].to_vec(),
-            path2: p[HEAD + a..].to_vec(),
-        })
+        let q = wire::files::parse(p)?;
+        Some(Req { op: q.op, args: q.args, path: q.path.to_vec(), path2: q.path2.to_vec() })
     }
 }
 
@@ -466,6 +403,23 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `parts`' hex digits as bytes (the wire's pinned bytes, written in rows).
+    fn unhex(parts: &[&str]) -> Vec<u8> {
+        let s: String = parts.concat();
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A RENAME's bytes, as the game's side (builder_link/files.rs) pins them too.
+    const RENAME_WIRE: &[&str] = &["060000000100000002000000030000000400000003000100612f6263"];
+
+    /// A request's bytes, pinned: both sides of the wire hold the same.
+    #[test]
+    fn the_wire_s_bytes_are_pinned() {
+        let q = Req { op: Op::Rename, args: [1, 2, 3, 4], path: b"a/b".to_vec(), path2: b"c".to_vec() };
+        assert_eq!(q.put(), Some(unhex(RENAME_WIRE)));
+        assert_eq!(Req::parse(&unhex(RENAME_WIRE)), Some(q));
+    }
 
     #[test]
     fn a_request_parses_back_and_a_broken_one_does_not() {

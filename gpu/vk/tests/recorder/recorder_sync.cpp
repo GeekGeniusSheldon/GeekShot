@@ -308,6 +308,12 @@ static void frame() {   // (every packed call at least once)
     }
     vkCmdCopyQueryPoolResults(cmd, H<VkQueryPool>(0x401), 3, 97, H<VkBuffer>(0xE200), 48, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, H<VkQueryPool>(0x400), 1);
+    {   // (longshot, MeshBatch: its segments' secondary command buffers, the array on the stack)
+        VkCommandBuffer segs[2] = {H<VkCommandBuffer>(0x700), H<VkCommandBuffer>(0x701)};
+        vkCmdExecuteCommands(cmd, 2, segs);
+        vkCmdBindIndexBuffer2KHR(cmd, H<VkBuffer>(0x9F01), 256, 4096, VK_INDEX_TYPE_UINT16);   // (longshot: a bound index range)
+        if (g_mutate) poison(segs, 2);
+    }
 }
 static void fallbacks() {   // (calls the packer does not take: held packets first, then the direct call)
     const VkCommandBuffer cmd = H<VkCommandBuffer>(0x100);

@@ -21,3 +21,20 @@ between = ["if (perf && f.ms > 0) perf_frame(", "\n"]
 [[perf_fps_frame.mutant]]
 name = "the draw waits dropped on the way"
 replace = [["perf_frame(f, wait_ms, waits);", "perf_frame(f, wait_ms, 0);"]]
+
+# (perf_failed_programs: program_failed at the start and at each summary)
+[perf_failed_start]
+source = "gpu/vk/perf_report.cpp"
+between = ["started_ns = fps_clock();", "    l_swap = dev.swapchain_generation;"]
+
+[perf_failed_summary]
+source = "gpu/vk/perf_report.cpp"
+block = "{   // (the renderer's events, onto the map they ended on: there are few)"
+
+[[perf_failed_start.mutant]]
+name = "the start reads every failure, networks included: the summary counts fewer than failed"
+replace = [["shader_stats(&translated, &failed, &l_failed)", "shader_stats(&translated, &l_failed, &failed)"]]
+
+[[perf_failed_summary.mutant]]
+name = "the networks left out counted as failed programs again"
+replace = [["not_translated - l_failed, l_failed = not_translated", "failed - l_failed, l_failed = failed"]]

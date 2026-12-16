@@ -507,9 +507,9 @@ Region mesh_bake(VkCommandBuffer cmd, uint64_t key, const MeshBake& b, uint64_t 
         m.force_at = frame + 600 + (key & 255);
     MeshPush mp{};
     mp.records = b.records, mp.data = S.bits_address + static_cast<uint64_t>(m.region.offset) * 4, mp.triangles = S.scratch_address;
-    mp.words = b.words, mp.count = b.prims, mp.uv = b.uv, mp.header = 8 | m.region.level << 16, mp.threshold = b.threshold, mp.lod = b.lod;
+    mp.words = b.words, mp.count = b.prims, mp.uv = b.uv, mp.header = kMeshRecordsHeader | m.region.level << 16, mp.threshold = b.threshold, mp.lod = b.lod;
     if (gate) {   // (are the cards the cards the bits stand from? the GPU says, and orders the bake or none)
-        const HashPush hp{b.records, S.state_address + static_cast<uint64_t>(m.slot) * kStateBytes, b.words, b.prims, b.uv, 8, force ? 1u : 0u, 0};
+        const HashPush hp{b.records, S.state_address + static_cast<uint64_t>(m.slot) * kStateBytes, b.words, b.prims, b.uv, kMeshRecordsHeader, force ? 1u : 0u, 0};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.hash_pipe);
         vkCmdPushConstants(cmd, S.hash_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof hp, &hp);
         rt_mark(cmd, "rt alpha: a mesh draw's cards hashed");   // (RX_VK_CHECKPOINTS: named in a lost device's report)

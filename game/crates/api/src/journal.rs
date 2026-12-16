@@ -544,11 +544,22 @@ impl Journal {
     }
 
     /// A live effect a mod's call set up: its key, for [`Journal::live_done`].
-    pub fn live(&mut self, _main: &MainThread, id: &ModId, live: Live) -> LiveKey {
-        self.next_live += 1;
-        let key = LiveKey(self.next_live);
-        self.live.insert(key, (id.clone(), live));
+    pub fn live(&mut self, main: &MainThread, id: &ModId, live: Live) -> LiveKey {
+        let key = self.live_key();
+        self.live_at(main, id, key, live);
         key
+    }
+
+    /// The key of the live effect set up next, for a service to keep with its handle before
+    /// [`Journal::live_at`] holds the effect under it.
+    pub fn live_key(&mut self) -> LiveKey {
+        self.next_live += 1;
+        LiveKey(self.next_live)
+    }
+
+    /// A live effect a mod's call set up, under a key of [`Journal::live_key`].
+    pub fn live_at(&mut self, _main: &MainThread, id: &ModId, key: LiveKey, live: Live) {
+        self.live.insert(key, (id.clone(), live));
     }
 
     /// The mod took a live effect down itself: its entry ends, and its undo is handed back (the caller runs it if it

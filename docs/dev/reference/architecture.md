@@ -245,8 +245,15 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   ([threads.md](threads.md)).
 - `gpu/vk` is the only renderer. Without a usable Vulkan nothing is drawn, and the log says "no renderer".
 - The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
-  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Any change to it bumps `MKWVK_API_VERSION`, and both binaries are rebuilt
-  together: the renderer takes a host of its own version only, so its code never checks a host's version.
+  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Its version, `MKWVK_API_VERSION`, is a hash of that header and every
+  header of the tree it includes (`game/game.h` with the settings snapshot and `game/settings_caps.h`,
+  `gpu/render/rx_nvn.h`), which the builder computes and gives to the two files that compare it (`host/rx_backend.c`,
+  `gpu/vk/vk_main.cpp`). Any change to those headers is a new version with no number to bump, and two changes to the
+  interface never conflict on one. Both binaries are rebuilt together: the renderer takes a host of its own version
+  only, so neither side checks the other's version for a member: a member of the table is used when it is set. A
+  change of meaning with no change of a header (a protocol, an order of calls) says so in a comment in `vk_api.h`,
+  which makes it a new version. `scripts/replay_bench.py` builds each side's bench from that side's source tree
+  (`--src-a`, `--src-b`).
 - The overlays over the window's image (the mods' UI, the Insert menu's frame and page, the FPS counter) are drawn by the renderer's own painter (`gpu/vk/vk_paint.h`): a pipeline (`shaders/paint.vert`,
   `paint.frag`; another with `paint_gradient.frag` once a radial gradient is drawn) a target format, anti-aliased convex
   shapes and stb_truetype glyphs on its lists, its textures copied in on the present's own command buffer as only the
@@ -533,6 +540,10 @@ shows only its default.
 5. Add the field to `gpu/vk/tests/device/device_policy.cpp` (`kBools` or `kNums`), with its value on every made-up PC (`kPcs`) and a
    case for its setting (`kSettings`).
 6. If the rule changes what a GPU gets, say which GPUs and how in the pull request.
+7. If the rule is for Metal's drivers alone (MoltenVK, KosmicKrisp) and no switch or setting turns it on elsewhere, its sites
+   in the hot paths also test `kMacPaths` ([`gpu/vk/mac_paths.h`](../../../gpu/vk/mac_paths.h)): false off Apple, so the
+   compiler leaves that code out of the Windows and Linux builds. A check that runs such a path off Apple builds with
+   `LS_MAC_PATHS=1`.
 
 Some rules are keyed on a fact that may be the wrong one, and settling each needs a run on that hardware:
 
@@ -736,8 +747,9 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    a pack is switched, added, removed or edited while the game runs (rule 8). The game side
    (`api::textures::start`, the rules in `content::textures`) names a pack's images from the texture index,
    `modcache/texture_index.txt`, made once from the player's own RomFS (each `.bntx.zs` file's header, made again when
-   the texture files or their sizes change), and keeps each replaced texture's numbers in `modcache/texture_hashes.txt` by
-   its served file's source, size and time, so a later start reads only what changed.
+   the game's build, the texture files or their sizes change), and keeps each replaced texture's numbers in
+   `modcache/texture_hashes.txt`, for the game's build, by its served file's source, size and time, so a later start
+   reads only what changed.
 2. **Two stages, and the second only on a candidate.** At a texture's first whole upload, for each replaced size equal to the
    storage's or up to `kSlack` (256 KB) below it, the shape-free `texture_ahead::signature` (eight runs of 64 bytes, read where
    they are); only when one matches, the full XXH64 over that size as `astc_reuse::Hasher` makes it. An ASTC texture's
@@ -1074,7 +1086,9 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   `game/mods/menu/test/menu.test.ts`).
 - **Its texts are the translations' keys**: a setting moved keeps its label, help and choices to the character.
 - **The game hands its values over as a typed snapshot** (`LsSettings`, [`game/settings_abi.h`](../../../game/settings_abi.h),
-  generated from the declarations). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
+  generated from the declarations; a keybind is two fields, its key's virtual-key code `<name>` and its controller chord
+  `<name>_pad`, a bit `1 << HOS_PAD_*` each of the controller's own inputs, the chord's `a`, `b`, `x` and `y` where the
+  game's faces are bound). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
   `host/game_settings.h`; `HOS_SETTING_START` for one read once for the run). The renderer reads them where they are
   used: `settings_now().<field>`, or `settings_start().<field>` for one that takes a restart or is read once for the run
   (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/` registers an applier (`ON_SETTINGS`) only for an
@@ -1092,8 +1106,17 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   the settings move, lists the devices as the menu opens, and takes their buttons; their lists and facts go into the
   capabilities and status on the way to the game (`host_sys::settings_link::GamePart`), so the renderer never sees them.
 - **The output sizes and shapes are the game's too** (`api` `services/output.rs`): the Output resolution's sizes from
-  the screen's modes and sizes, the picture each makes, and the Aspect ratio's shapes, following the window's screen.
-  The renderer asks the host for the run's picture size (`MkwVkHost.output_picture`).
+  the screen's modes and sizes, following the window's screen, the picture each makes, and the Aspect ratio's monitor's
+  shape, the one the host widened to at the start (the saved fullscreen monitor when Fullscreen is on, else the main
+  one), then the sizes' other shapes. The Aspect ratio and the Output resolution move each other, one picture
+  (`settings/service.rs` `pair_follows`: the player's change from the menu, its Reset or the control bridge; a shape
+  moves the size to that shape at the same height, and a size of a shape of its own shows that shape:
+  `options_value`; a shape with no size the game takes there, should one come, sets the Aspect ratio back,
+  `Output::aspect_kept`), and a
+  file where they part takes the Aspect ratio its size draws once the monitor is known (`longshot-game`
+  `settings_now.rs` `pair_aspect_output`): a 16:9 size with the monitor's shape is never rewritten, so it follows the
+  monitor each run starts on, and the closed Output resolution row shows the picture drawn (`settings_host.rs`
+  `output_closed_text`: the list's label less "Native", which stays in the open list). The renderer asks the host for the run's picture size (`MkwVkHost.output_picture`).
 - **The renderer says why in codes.** A setting it locks (`RENDERER_LOCK`) and an upscaler it does not offer come back as a
   reason code (`not_dlss`, `fsr4:3`), which the game turns into the menu's text (`api` `services/renderer_reasons.rs`).
 - **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the GPUs, the upscalers that run,

@@ -7,7 +7,7 @@
 // Here the ways out of the renderer catch a std::exception and stop the game with what it was: every function it gives the host
 // (renderer_guard.h, and mkwvk_init), and the bodies of the replay's own threads (the replay, the presenter, the order watch:
 // spawn_needed), which the host's calls hand most of the work to. A thread that cannot be started (at the commit limit its stack
-// has no commit: std::system_error) comes out of std::thread's constructor into one of those, and is out of memory there. The
+// has no commit: std::system_error) comes out of thread_stack::thread's constructor into one of those, and is out of memory there. The
 // texture decode's helper threads, started in play, go through fork_join: one that cannot be started leaves its part to the
 // caller (before, the vector of threads was destroyed with the others still running: std::terminate). escaped names the exception
 // (its type and what()) and where it came out in the log, then:
@@ -19,6 +19,7 @@
 // No game, window or GPU needed: gpu/vk/tests/fatal/cxx_escape.cpp runs it with hooks of its own.
 #pragma once
 #include <atomic>
+#include "thread_stack.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -120,7 +121,7 @@ inline void said_not_started(const char* name, const std::system_error& e) {
     g_hooks.log(line);
 }
 
-/// A thread's body that runs f(a...), its exceptions handed to escaped(name): for a std::thread the caller keeps (and joins), or
+/// A thread's body that runs f(a...), its exceptions handed to escaped(name): for a thread_stack::thread the caller keeps (and joins), or
 /// starts in a try of its own
 template <class F, class... A> auto guarded(const char* name, F&& f, A&&... a) {
     return [name, f = std::forward<F>(f), ... a = std::forward<A>(a)]() mutable {
@@ -136,7 +137,7 @@ template <class F, class... A> auto guarded(const char* name, F&& f, A&&... a) {
 /// (said in the log): the caller goes on without it
 template <class F, class... A> bool spawn(const char* name, F&& f, A&&... a) {
     try {
-        std::thread(guarded(name, std::forward<F>(f), std::forward<A>(a)...)).detach();
+        thread_stack::thread(guarded(name, std::forward<F>(f), std::forward<A>(a)...)).detach();
         return true;
     } catch (const std::system_error& e) {
         said_not_started(name, e);
@@ -158,11 +159,11 @@ template <class F, class... A> void spawn_needed(const char* name, F&& f, A&&...
 /// joined before it returns. A helper that cannot be started (the commit limit) leaves its part, and the ones after it, to this
 /// thread: done, only later. A helper's exception goes to escaped; one of part(0)'s comes out of here once the helpers are joined
 template <class F> void fork_join(const char* name, unsigned n, F&& part, void (*start)() = nullptr) {
-    std::vector<std::thread> pool;
+    std::vector<thread_stack::thread> pool;
     struct Join {
-        std::vector<std::thread>& pool;
+        std::vector<thread_stack::thread>& pool;
         ~Join() {
-            for (std::thread& t : pool)
+            for (thread_stack::thread& t : pool)
                 if (t.joinable()) t.join();
         }
     } join{pool};

@@ -59,7 +59,7 @@ lists every function.
 
 ## A declaration
 
-`decls` gives one for each setting that has a place (`service_decl_json`): the settings service's rows, then the Play
+`decls` gives one for each setting that has a place (`service_decl_said`): the settings service's rows, then the Play
 recording page's buttons (`api::services::recordings`).
 
 | Field | |
@@ -69,7 +69,7 @@ recording page's buttons (`api::services::recordings`).
 | `after`, `before`, `order` | its place there ([rows in the Insert menu](../../modding/settings.md#rows-in-the-insert-menu)) |
 | `kind` | `toggle`, `choice`, `slider` (a number too), `button`, `text` (a colour and a keybind too) or `binding` (the TypeScript type has more kinds, which the service never sends) |
 | `label`, `help` | texts (below) |
-| `lo`, `hi`, `step`, `default`, `choices` | its range and values; `hi` stops at what this PC can run |
+| `lo`, `hi`, `step`, `default`, `choices` | its range and values; `hi` stops at what this PC can run. Whole numbers: a slider of a step that is not whole (0 to 1 by 0.5) gives them in tenths, hundredths and so on (0 to 10 by 5, `displayScale` 0.1), as do its rows' values, `texts` and `set` |
 | `choiceHints` | a choice's hint for each of its values from `lo`, whatever the value is now (empty: none declared): what the menu's search reads |
 | `unit`, `displayScale` | a slider's unit and the factor its value is shown at; no unit when its values' texts are words (Native, Auto) |
 | `notPickable` | values shown but never picked (Layout preset's Custom), and each choice whose `choiceNeeds` capability this PC or build has not (an Upscaler or a frame generation maker that cannot run here): the list shows one only while it is the value, and a `set` of one is refused |
@@ -83,8 +83,10 @@ recording page's buttons (`api::services::recordings`).
 | `flags` | `restart`, `presetExempt`, `stopsAtEnds`, `wraps`, `commitOnRelease` (set when the drag ends), `hints`, `game` (not an area mod's) |
 
 A row's state (`rows`) is its value, `shown` (its own rule and what this PC can run), its value's text, its hint (a
-restart waiting, why an upscaler cannot run here) and `locked`, why it is locked: a locked row is drawn disabled and its
-`set` rejects with `locked`.
+restart waiting, why an upscaler cannot run here) and `locked`, why it is locked: a locked row is drawn disabled. Its
+`set` rejects with `locked` when its mod locked the row (`settings.setLocked`, a native mod's `native_set_locked`); a
+lock of its declaration's `lockedWhen` only draws it so, and a `set` still takes (the Aspect ratio under the Handheld
+profile: its saved value stays the player's while the profile draws the game's 16:9).
 
 **A binding.** A control's inputs: two of the gamepad's (slots 0 and 1), two keys (2 and 3) and its toggle (4).
 `binding(key)` reads them from the host (`host_sys::bindings`). An input another control uses is never taken silently:
@@ -153,9 +155,9 @@ An expression: whole numbers, strings in quotes, names, `( )`, `!`, unary `-`, `
 - `render.w`, `render.h`: the 3D's size at Render resolution value `value` under the Upscaler now, at the picture shown, as
   the renderer draws it (`LsRendererStatus.render_size`, `gpu/vk/upscaler_rows.h` `render_size`); 0 at Auto, whose size moves as it runs;
 - the computed facts, each with the names it reads (`settings::facts::COMPUTED`): `fg.running` (Frame generation as it
-  runs while a change waits for a restart), `dlss.envPresetLetter`, `aspect.compare` and `output.compare` (a listed shape
-  or size against 16:9 or the screen), `dlss5.preset`, `dlss5.noCustom`, `simTurf.preset`, and the text fact
-  `upscalers.whyLine` (the row's own line with why DLSS, FSR 4 and XeSS are not offered).
+  runs while a change waits for a restart), `dlss.envPresetLetter`, `aspect.compare` (the monitor's shape against 16:9)
+  and `output.compare` (a listed size against 16:9 or the screen), `dlss5.preset`, `dlss5.noCustom`, `simTurf.preset`,
+  and the text fact `upscalers.whyLine` (the row's own line with why DLSS, FSR 4 and XeSS are not offered).
 
 What stays code: a binding's inputs (by its kind), a device list's missing device (by its `choicesFrom`), the Play
 recording rows (`services::recordings`), and the computed facts above.
@@ -221,7 +223,10 @@ other values of a picker are not listed.
   cheats of no mod, Commands and HUD layout, and in a safe start a line saying so.
 - **A mod's page**: its switch, its code's warning and Accept, its permissions, settings and cheats, its own settings
   page in place (`ModPage`), its screen effects (each a `Checkbox` of the player's switch, from `renderer_effects`), Open
-  debug page, About, Start again and Move.
+  debug page and its key's row (each while the mod has a debug page mounted: `Page::debug_key_shown`; the key itself
+  works in play from the start), About, Start again and Move. Its settings' labels, help and
+  choices are in the menu's language, looked up in the mod's `strings/` (the loader's page); the game's own rows (Open
+  debug page, Sound volume) in the Mods tab's.
 - **Keybinds**, **Commands**, **HUD layout**, and **the permission prompt** over every page while one waits.
 
 A change heard (`profileChanged`, `stateChanged`) is read once at the next frame; what did not change keeps its objects,
@@ -269,7 +274,7 @@ bar, laid out from the window's size, the Menu size's unit and margin (`menu_inp
   `$radius.card` (Classic's smaller). The page is inside it, 16 design px in. Its shadow is cut out under it (ui-draw-list.md, SHADOW).
 - **The help card**: the same look, right beside the card (16 design px), its bottom level with the card's, up to 720
   wide, as tall as its text up to 40% of the screen.
-- **Compact** (the Compact menu key row's key, a keybind kept as its name (`compact_menu_key=RShift`, its snapshot field the key's code; none: no key; a key the menu uses keeps its job: `menu_input::menu_uses`), a pad's Y: `MKW_UI_NAV_COMPACT`; the key as it is let go, nothing else pressed meanwhile: `menu_input::HeldAlone`): the card a
+- **Compact** (the Compact menu keybind's key, kept as its name (`compact_menu_key=RShift`, its snapshot field the key's code; none: no key; a key the menu uses keeps its job: `menu_input::menu_uses`), a pad's Y: `MKW_UI_NAV_COMPACT`; the key as it is let go, nothing else pressed meanwhile: `menu_input::HeldAlone`): the card a
   quarter of the window wide and half of it high, at the bottom left, its bottom margin the left one's; while the controller bar shows, the bar pushes it (and the help card, their bottoms level) up above it, eased as the bar slides (`Host::lift`), `$cardCompact` (70%), the help card at its right; the page, the banner, its tabs and the help card
   at 0.625 (`COMPACT_DENSITY`, `Host::density`), their text no smaller than 11 px. It is the Compact menu row's setting
   (`compact_menu`): UI counts the key's asks (`Output::compacts`), the present flips the setting once for each. It ignores the key while a text field is typed into or a Keybind listens, and

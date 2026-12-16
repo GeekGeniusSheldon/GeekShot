@@ -78,8 +78,8 @@ At most 512 settings. Every setting has:
 |---|---|---|
 | `id` | yes | A lower-case letter, then letters, digits and `_` (and `-` with a `store`), at most 64; unique in the mod. What `get` and `set` take, and with `store = "options"` its key in the player's `settings.toml`, under the mod's id |
 | `type` | yes | `toggle`, `choice`, `slider`, `number`, `text`, `keybind` or `color` |
-| `label` | yes | Its row's name, 1 to 128 bytes, no control character |
-| `help` | no | What the help box says when its row is selected, up to 1024 bytes |
+| `label` | yes | Its row's name, one line of 1 to 128 bytes, no line break or other control character; in the Mods tab, in the player's language from the mod's `strings/` ([In the player's language](#in-the-players-language)) |
+| `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs); in the Mods tab, translated as `label` is |
 | `scope` | no | Where its value is kept: `global`, `profile` (the default) or `save` ([Scopes](#scopes)) |
 | `store` | no | In place of `scope`: `"options"`, kept in the profile's `settings.toml` under its id, as Longshot's own settings are ([The options file](#the-options-file)); `"run"`, kept for the run alone (its default at every start) |
 | `restart` | no | `true`: it applies at the next start, and its row says so (the mod still reads the new value at once) |
@@ -87,9 +87,9 @@ At most 512 settings. Every setting has:
 | `place` | no | Its row in the Insert menu, beside Longshot's own ([Rows in the Insert menu](#rows-in-the-insert-menu)): `{"tab": "gameplay", "before": "bug_report", "order": 500}` (`tab` required, a tab's or page's id; `section` a heading's id, the tab's untitled top when not given; one of `after` and `before`, the key of a row or link on that tab, which puts the row next to it whatever its `section`; `order` a whole number, lower first among the rows at the same anchor or section end, 0 when not given). Without one it is on the mod's page of the Mods tab alone |
 | `presetExempt` | no | `true`: the Quality presets leave its row alone |
 | `shownIf` | no | Its row shows only while this setting is on (not `0` or `false`): one of the mod's own by its id, or another mod's as `"<mod id>:<setting id>"` (`"system/crt:crt_filter"`). When that setting has a row of its own, this one also shows only while that row does: a row behind a hidden row is hidden too (Fast-forward toggle, behind Fast-forward trigger, behind Enable cheats) |
-| `lockedBy` | no | Its row locked while another setting is on (not `0` or `false`): `{ setting = <a setting, as shownIf names one>, why = <text>, value = <a value of this setting> }`. While locked the Insert menu shows the row greyed out with `why` under its help and with `value` (its own without one), and takes no change of the player's; the value kept is left as it is, and the mod itself still sets it. Without `why`, or with a `value` this setting does not take, the manifest is refused ([Locked by another setting](#locked-by-another-setting)) |
+| `lockedBy` | no | Its row locked while another setting is on (not `0` or `false`): `{ setting = <a setting, as shownIf names one>, why = <text>, value = <a value of this setting> }`. While locked the Insert menu shows the row greyed out with `why` (which may have [line breaks](manifest.md#line-breaks)) under its help and with `value` (its own without one), and takes no change of the player's; the value kept is left as it is, and the mod itself still sets it. Without `why`, or with a `value` this setting does not take, the manifest is refused ([Locked by another setting](#locked-by-another-setting)) |
 | `options` | choice | (choice) a list of labels, or of tables `{ label, hint, value, needs, hidden }` (Longshot's own area mods only: `value`, `needs`, `hidden`). A table carries its own line of help (`hint`), the value it stands for in the file and the snapshot (every option gives one, whole numbers one after another from any first, in any list order: the list's order is the order the Insert menu shows), the capability it needs of this PC (`needs`) and `hidden` (shown, never picked). `hints`, `choiceNeeds`, `notPickable`, `shownOrder` and `first` go in the tables, and are refused beside them. `default` names an option by its `value` |
-| `hints` | no | (choice, options as labels) a line of help an option, shown under its row in the Insert menu: as many as `options` (an empty one for none). [`setHints`](#setting-the-hints) changes them while the mod runs |
+| `hints` | no | (choice, options as labels) a line of help an option, shown under its row in the Insert menu: as many as `options` (an empty one for none); each may have [line breaks](manifest.md#line-breaks). [`setHints`](#setting-the-hints) changes them while the mod runs |
 | `defaultText` | no | (slider, number) its row's text at its default, over the number: `"100% (original)"` |
 | `displayScale` | no | (slider, number) its row shows the value times this, with as many decimals as it has (at most 4): `0.1` with `unit = "x"` shows a multiplier kept in tenths, `10`, as `1.0x`. The value kept, read and set stays the unscaled one |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
@@ -210,7 +210,8 @@ pages, headings and links are its own (`game/mods/menu/src/layout.ts`), and each
 
 ### Setting the hints
 
-`settings.setHints(id, hints)` puts a choice's hints, a text an option, in place of its declaration's until it is set
+`settings.setHints(id, hints)` puts a choice's hints (shown in the Insert menu, the Mods tab and a `<SettingRow>`), a
+text an option, in place of its declaration's until it is set
 again; `null` puts the declaration's back, and the next start shows the declaration's. For a row whose meaning changes
 with what the game does: the CRT filter's says the filter is bypassed while the game presents its own HDR.
 
@@ -232,13 +233,14 @@ lockedBy = { setting = "system/gameplay:pause_in_background", value = true, why 
 ```
 
 While `system/gameplay`'s `pause_in_background` is on, the row is greyed out, shows On and says why under its help, and
-the player cannot change it; once it is off the row shows its own value again. Nothing is written: the value kept stays
+the player cannot change it, in the Insert menu, the Mods tab and a `<SettingRow>` of the mod's own; once it is off the row shows its own value again. Nothing is written: the value kept stays
 the player's, and what reads the setting holds it to the other one itself. A lock the mod sets while it runs
 (`setLocked`, below) wins over this one's reason.
 
 ### Locking a row
 
-`settings.setLocked(id, why)` locks a setting's row: the Insert menu still shows it, greyed, but the player cannot
+`settings.setLocked(id, why)` locks a setting's row: the Insert menu (and the Mods tab, and a `<SettingRow>`) still
+shows it, greyed, but the player cannot
 change it, and `why` is shown under its help so they know what unlocks it. `null` unlocks it; the mod's stop does too,
 and the next start shows it unlocked. The mod itself can still set the value. For a row that means nothing until the
 game is in some state: the simulated turf's area rows, which have no area to tune on the title screen.
@@ -254,8 +256,9 @@ A native (Rust) system mod does the same with `cx.settings().set_locked(key, why
 `Ctrl`, `Alt`, `CapsLock`, `LShift`, `RShift`, `LCtrl`, `RCtrl`, `LAlt`, `RAlt`, `Num*`, `Num+`, `Num-`, `Num.`, `Num/`,
 `; = , - . / ` [ \ ] '`, and the mouse's buttons `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5` (one
 table, the `key-names` crate). A `Keybind` listening takes the next key or mouse button pressed (Shift, Ctrl, Alt and
-Caps Lock too); Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: `A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `Plus`, `Minus`, `Up`, `Down`, `Left`,
-`Right`, `LStick`, `RStick`. The game does not act on a keybind by itself: the mod reads it, or turns it into an action
+Caps Lock too); Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: The controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them (the
+`binds::chord` crate module, one reader); `Up`, `Down`, `Left`, `Right`, `LStick` and `RStick` are read as the D-pad's and
+the sticks' presses too. The game does not act on a keybind by itself: the mod reads it, or turns it into an action
 with `input.action(id)` of `longshot/input`, which is held while its key or its buttons are down ([Input](input.md)).
 
 **Secrets**: a `text` with `secret: true` is shown as stars, and the game never writes its value to the log. It is still
@@ -370,15 +373,21 @@ The Mods tab is the list of mods; the player opens your mod's page from its line
 first, then **Permissions**, which opens a page of their own, then its settings under "Settings", one row each, drawn as
 the menu's own: a toggle's two halves, a choice's arrows,
 a slider, a number changed a step with Left and Right (Enter types one), a text field, a color typed as `#rrggbb`, a
-keybind that waits for a key after Enter (Backspace: none; Esc: no change). Delete puts back a setting's default, and a
-row changed from its default is marked. Its help box shows `help`, the scope and `restart`. A mod that asks for `audio`
-has one more row after its own, the game's: **Sound volume** (0 to 100%), how loud its sounds are
-([Audio](audio.md#options)); the mod does not declare it and cannot read it. A mod with a debug page mounted has one
-more, the game's too: **Open debug page**, a keybind with no key until the player sets one, kept in the mod's settings
-store as `$debugKey` (not longshot_options.ini; for a mod that asks for `ui.settings`), which opens the page in play; the
-mod cannot read it either. Then its own settings page, when it mounts one, and "About": its version and author, its
-state, its files and notes, **Start again** for a mod stopped by its faults or whose start failed,
-and last, while it has a debug page mounted, **Debug**, which opens it. A mod's cheats are on its page, under Cheats, before About (a folder of the emulators' layout: a mod with
+keybind as a line of its key and its controller's button or chord (the kit's `BindingRow`; each cell waits for a key, or
+a button, after Enter; Esc: no change). Delete puts back a setting's default, and a
+row changed from its default is marked. Its help box shows `help`, then a choice's line of help of the option chosen
+(`hints`, [`setHints`](#setting-the-hints)), then why its row is locked; a locked row is greyed out, shows the lock's
+`value` and takes no change of the player's, as in the Insert menu ([Locked by another
+setting](#locked-by-another-setting), [Locking a row](#locking-a-row)). The option's line and the lock are the running
+mod's: a mod that is off or stopped shows its help alone, and its rows take the player's change. A mod that asks for
+`audio` has one more row after its own, the game's: **Sound volume** (0 to 100%), how loud its sounds are
+([Audio](audio.md#options)); the mod does not declare it and cannot read it. A mod that asks for `ui.settings` has one
+more, the game's too, while it has a debug page mounted: **Open debug page**, a keybind with no key until the player
+sets one, kept in the mod's settings store as `$debugKey` (not longshot_options.ini), which opens the page in play; the
+mod cannot read it either. A key set stays set while the page is not mounted, and opens the page once it is. Then its
+own settings page, when it mounts one; while it has a debug page mounted, **Open debug page**, which opens it; and
+"About": its version and author, its state, its files and notes, **Start again** for a mod stopped by its faults or
+whose start failed. A mod's cheats are on its page, under Cheats, before About (a folder of the emulators' layout: a mod with
 `mod.toml` brings none).
 Its help box shows who made it and what its script costs a frame (the last frame's and the average). The Permissions page lists the permissions the mod needs, then those it may ask for: each a
 checkbox row in its words (never its id, which the help card gives with its risk), a high-risk one marked under it;
@@ -387,8 +396,24 @@ an optional one is switched there ([Permissions](scripting.md#permissions)).
 In the menu, a text is typed in printable ASCII, up to 63 characters (the menu's own field), a secret's as stars, from
 the keyboard or the controller (Up and Down choose a character at the caret, the shoulders add and remove one; a number
 and a color likewise, from their own characters); a longer text, or one in another script, is set by the mod or in the launcher (the menu does not open one longer than its
-field, so it is never cut short by an edit). A keybind's key is set from the keyboard; its button keeps its
-default there.
+field, so it is never cut short by an edit). A keybind's key is set from the keyboard; its controller field records a
+button or a chord: press it (or click it), then press the button, or hold the chord's buttons, and let go (`l+r`). Esc,
+or five seconds with no button down (the A that started it counts as down until let go), cancels; Delete clears. A
+face button is saved by the game's letter on it (`a`), any other button by its own name, even with a face moved onto it
+(`l`); with Touchpad Map and Pause on, the touchpad's click is Map's or Pause's and records nothing. A change reaches
+the mod's [action](input.md) at once. Every mod's keybinds are also on **Controls → Bindings**, under Mods, beside the
+game's controls and the menu's shortcuts: the same value, so a change on one page is one on the other; there, one whose
+key or chord another binding uses says so in its help.
+
+### In the player's language
+
+A setting's `label`, `help` and a choice's `options` are shown in the menu's language when the mod's
+[`strings/`](i18n.md) has them: each is looked up as a key, as `t` looks one up (the menu's language, then its first
+part, then English), and shown as written when no file has it. So a mod may write its English in `mod.toml` and key
+each translation by it (`fr.json`: `{ "Tell me": "Préviens-moi" }`), or write a key there and give its English in
+`en.json`. The Keybinds page shows a keybind setting's label so too; the game's own rows (Sound volume, Open debug
+page) are in the menu's language whatever the mod's files say. A setting's row in the Insert menu (`place`) is not
+looked up so: it shows its words as written.
 
 ## What needs the game to check
 

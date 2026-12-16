@@ -1,5 +1,6 @@
 // linux_pressure.h (Linux memory pressure: the reserve, the hold, what to give back) and the shader modules let go after a
 // precompile and remade (vk_progcache.cpp, cut, over model_progcache.h); and where the renderer reads the pressure.
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "gpu/vk/linux_pressure.h"
@@ -140,6 +141,28 @@ void test_meminfo_and_shortfall(const std::string& dir) {
     // Entering pressure when total_bytes < 512 MB still honors the 512 MB floor
     PressureHold low_entry;
     NEED(low_entry.step(300 * kMB, 850 * kMB, 6000 * kMB) == 512 * kMB && low_entry.active);
+
+    // 5. is_critical: separates moderate Linux RAM pressure (capped target pool) from OOM-imminent critical pressure (flush to 0)
+    // Healthy: not critical
+    NEED(!is_critical(2000 * kMB, 2000 * kMB));
+    // Moderate pressure on 16 GB Steam Deck (shortfall > 0, but safely above earlyoom): NOT critical
+    NEED(shortfall(900 * kMB, 800 * kMB) > 0 && !is_critical(900 * kMB, 800 * kMB));
+    NEED(shortfall(768 * kMB, 256 * kMB) > 0 && !is_critical(768 * kMB, 256 * kMB));
+    // Hysteresis recovery (over == 0 while hold.active is still stepping back up): NOT critical
+    NEED(!is_critical(1600 * kMB, 1000 * kMB));
+    // Critical MemAvailable (< 768 MB): critical even if swap has room
+    NEED(is_critical(767 * kMB, 4000 * kMB));
+    NEED(is_critical(400 * kMB, 2000 * kMB));
+    // Critical MemAvailable + SwapFree (< 1024 MB with swap enabled): critical even if avail >= 768 MB
+    NEED(is_critical(900 * kMB, 123 * kMB));
+    NEED(!is_critical(900 * kMB, 124 * kMB));
+    // Swapless system (has_swap == false): ignores commit reserve, only checks MemAvailable < 768 MB
+    NEED(!is_critical(900 * kMB, 0, kDefaultAvailReserve, kDefaultCommitReserve, false));
+    NEED(is_critical(767 * kMB, 0, kDefaultAvailReserve, kDefaultCommitReserve, false));
+    // User-lowered or disabled reserves are respected
+    NEED(!is_critical(400 * kMB, 0, 0, 0));
+    NEED(!is_critical(600 * kMB, 2000 * kMB, 512 * kMB, kDefaultCommitReserve));
+    NEED(is_critical(500 * kMB, 2000 * kMB, 512 * kMB, kDefaultCommitReserve));
 }
 
 void test_module_drop_and_reload(const std::string& dir) {
@@ -365,7 +388,8 @@ TEST_CASE("the pressure read each frame, its shortfall given back by the imports
         const std::string b = src_block(*r.text, r.fn);
         for (const char* h : r.has) CHECK_MESSAGE(src_has(b, h), "lacks ", h);
     }
-    for (const char* h : {"#include \"linux_pressure.h\"", "linux_pressure::avail_reserve(setting_number(settings_start().avail_reserve_mb, 1).c_str())"})
+    for (const char* h : {"#include \"linux_pressure.h\"", "linux_pressure::avail_reserve(setting_number(settings_start().avail_reserve_mb, 1).c_str())",
+                          "linux_pressure::is_critical(", "RX_VK_UMA_PRESSURE_POOL"})
         CHECK(src_has(tex, h));
     for (const char* h : {"#include \"linux_pressure.h\"", "void cap_free_trim(uint64_t keep_bytes)", "uint64_t evicted_import_bytes = 0;"})
         CHECK(src_has(mem, h));

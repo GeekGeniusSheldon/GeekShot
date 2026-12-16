@@ -12,6 +12,7 @@ api.workspace = true
 # (game.ui: UI's Core run headless, its reference renderer for snapshot())
 game-ui = { workspace = true, features = ["reference"] }
 base64.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 content.workspace = true
 # (the profile's edit lock: #2286's, the one every program that writes a profile takes)
@@ -35,6 +36,8 @@ script.workspace = true
 # (`mod test`'s fake game: the game under the API's services as the stand-in host, guest memory laid out as the game's
 #  and the main thread's token, the same stand-ins the game's crates test with)
 host-sys = { workspace = true, features = ["fake"] }
+# (a controller chord's inputs: the fake game's UI hears the test's controller as the game's does)
+binds.workspace = true
 game-sites = { workspace = true, features = ["fake"] }
 # (a mod's rules, read by the game's reader: `mod check`)
 site-table.workspace = true

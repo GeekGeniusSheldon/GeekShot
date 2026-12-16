@@ -59,7 +59,7 @@ makes them again as they are drawn (from the driver's pipeline cache once it has
 | push descriptors | AO and sun shadows, GI, reflections |
 | null descriptors | reflections |
 | `VK_EXT_opacity_micromap` (optional; `RX_VK_RT_OMM=0` turns it off) | alpha-tested models, foliage cards and the ground's holes cut by their alpha in the structure; without it they are whole triangles |
-| `VK_KHR_ray_tracing_position_fetch` (optional; `RX_VK_RT_FETCH=0`) | the geometric normal of a hit, for GI's and the reflections' off-screen hits |
+| `VK_KHR_ray_tracing_position_fetch` (optional; `RX_VK_RT_FETCH=0`; off by default on AMD's Windows driver with the proprietary shader compiler, `=1` forces it) | the geometric normal of a hit, for GI's and the reflections' off-screen hits |
 
 The extensions are asked for whenever the device has them (`RX_VK_RT=0` asks for none): the rows change while the game
 runs, and a device's extensions are chosen once. The log says what was found: `vk: rt: this device has no <extension>:
@@ -772,6 +772,7 @@ command buffer's recording order, and the passes after need them at once).
 | `RX_VK_RT_REMEMBER=0` | static models out of the camera's view not kept as casters (interiors lose their roofs) |
 | `RX_VK_RT_ALPHA=0` | on a device with no opacity micromaps, the cut-outs' opacity is not baked into a buffer (the micromaps' bake, level 4 or 5) and tested in the rays' candidate loop: fences, plant cards and leaves then stay whole triangles. On by default. Terrain holes stay whole triangles: [Cut-outs without micromaps](#cut-outs-without-micromaps) |
 | `RX_VK_RT_OMM=0`, `RX_VK_RT_FETCH=0` | no micromaps (cut-outs are whole triangles, or baked bits), no position fetch |
+| `RX_VK_RT_FETCH=1` | position fetch on where it is off by default (AMD's Windows driver with the proprietary shader compiler: forcing it can lose the device on a capable card, as GI's and the reflections' fetch shaders did on the reported RX 6900 XT, #3625) |
 | `RX_VK_RT_BLAS_MB=<n>`, `RX_VK_RT_SCRATCH_MB=<n>` | the memory the card decides: the bottom levels kept (an eighth of the video memory, 768 to 4096 MB), the acceleration structure builds' scratch (64 MB with mesh shaders, 192 without) |
 
 Every other number of the ray tracing (the AO's radius and rays, the sun's softness and gate, the history and filter lengths, GI's strength and

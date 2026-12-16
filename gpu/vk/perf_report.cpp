@@ -5,10 +5,12 @@
 // frame: the map is asked of the host about once a second, the memory once a summary, and a summary's JSON is made and
 // written on a thread of its own every `period` seconds (RX_VK_PERF_INTERVAL) and at exit. Off, the only cost is fps_presented's look at perf_measure.
 #include "perf_report.h"
+#include "thread_stack.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -78,15 +80,29 @@ int64_t started_ns = 0, last_movie[5] = {};
 double since_map = 0, since_summary = 0, avg_ms = 0, last_ms = 0;
 bool first = true;
 int seq = 0;
-int64_t l_failed = 0;   // (the renderer's counts at the summary before: at the start, perf_report_init)
+int64_t l_failed = 0;   // (the programs the renderer did not translate, at the summary before: no network it left out on purpose)
 uint64_t l_swap = 0;
 
 bool ticked(const std::filesystem::path& dir) {
+#if defined(__APPLE__)
+    // (C file I/O: libc++'s ifstream/filebuf traps in the renderer's two-libc++ process, even for a file that is not there)
+    std::string path = dir.string();
+    path += organized_game() ? "/config/longshot_perf.ini" : "/longshot_perf.ini";
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    bool on = false;
+    char line[256];
+    while (std::fgets(line, sizeof line, f))
+        if (!std::strncmp(line, "send=", 5)) on = std::atoi(line + 5) == 1;
+    std::fclose(f);
+    return on;
+#else
     std::ifstream f(dir / (organized_game() ? "config/longshot_perf.ini" : "longshot_perf.ini"));
     bool on = false;
     for (std::string line; std::getline(f, line);)
         if (!line.compare(0, 5, "send=")) on = atoi(line.c_str() + 5) == 1;
     return on;
+#endif
 }
 
 double ram_used_gb() {
@@ -343,9 +359,9 @@ void summarize(bool now) {
     where_now();
     read_settings();
     {   // (the renderer's events, onto the map they ended on: there are few)
-        int64_t translated = 0, failed = 0;
-        shader_stats(&translated, &failed);
-        current->event[pr::kProgramFailed] += failed - l_failed, l_failed = failed;
+        int64_t translated = 0, failed = 0, not_translated = 0;
+        shader_stats(&translated, &failed, &not_translated);
+        current->event[pr::kProgramFailed] += not_translated - l_failed, l_failed = not_translated;
         const uint64_t swap = dev.swapchain_generation;
         current->event[pr::kSwapchainRecreated] += (int64_t)(swap - l_swap);
         l_swap = swap;
@@ -375,7 +391,7 @@ void summarize(bool now) {
     current->fresh = !seen_maps.count(current_map);   // (a map entered just before this summary, with nothing yet: still new)
     first = false;
     if (now) return write_summary(folder, name, json);
-    std::thread([dir = folder, n = std::string(name), j = std::move(json)] { write_summary(dir, n, j); }).detach();
+    thread_stack::thread([dir = folder, n = std::string(name), j = std::move(json)] { write_summary(dir, n, j); }).detach();
 }
 
 // (an exit that runs atexit: Windows' ExitProcess, exit(). The window's close writes it first, mkwvk_close_asked; then
@@ -414,15 +430,15 @@ bool perf_report_init() {
     }
     // (send what a previous session left first, then clear the files a crash or an unstoppable close left behind; on one
     // thread so a curl that's still running never has its header/answer files removed under it, and never on a frame's)
-    std::thread([] { send_pending(); clean_pending(); }).detach();
+    thread_stack::thread([] { send_pending(); clean_pending(); }).detach();
     // (the perf_summary_seconds setting, RX_VK_PERF_INTERVAL: 0 Auto, the default; else held to 60 to 840)
     period = settings_start().perf_summary_seconds > 0
                  ? std::clamp<int>(settings_start().perf_summary_seconds, pr::kPeriodMin, pr::kPeriodMax)
                  : pr::kPeriodDefault;
     if (host->perf_tracking) host->perf_tracking(1);
     started_ns = fps_clock();
-    int64_t translated = 0;
-    shader_stats(&translated, &l_failed);   // (the renderer's counts so far: only what comes after is counted)
+    int64_t translated = 0, failed = 0;
+    shader_stats(&translated, &failed, &l_failed);   // (the renderer's counts so far: only what comes after is counted)
     l_swap = dev.swapchain_generation;
     std::atexit(at_exit);
     logf("vk: performance statistics on (the launcher's Send performance statistics): a summary every %.0f s into perf_pending",

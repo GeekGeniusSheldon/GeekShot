@@ -4,7 +4,7 @@
 
 use game_sites::{MainThread, Phase};
 
-use crate::bindings::{self, ApiServices, EventId, Feature, Frame, Permission};
+use crate::bindings::{ApiServices, EventId, Feature, Frame, Permission};
 use crate::call::ModId;
 use crate::script::ScriptHost;
 use crate::value::ToValue;
@@ -88,6 +88,8 @@ impl Services {
         game_sites::cost_step!("services.map", self.map_step(main, scripts));
         // (pause page exit, enter and footer presses at 40 to 42)
         game_sites::cost_step!("services.pause_pages", self.pause_pages_step(main, scripts));
+        // (items.equipmentChanged at 43)
+        game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)
@@ -118,6 +120,9 @@ impl Services {
             self.items.get_mut().undone(&back);
         }
         game_sites::cost::end("services.journal", t);
+        // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
+        // gone with it; and the mods' preferred lock-on targets)
+        game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
         // (the hidden materials: what the mods' code and the undos asked this frame)
         game_sites::cost_step!("services.materials", self.materials_frame_step(main));
         // (the frame's end)
@@ -140,225 +145,10 @@ impl Services {
 
 impl ApiServices for Services {
     fn granted(&self, mod_id: &ModId, permission: Permission) -> bool {
-        self.perms.borrow().has(mod_id.as_str(), permission.name())
+        self.perms.borrow().holds_p(mod_id.as_str(), permission)
     }
 
     fn has(&self, feature: Feature) -> bool {
         self.feature(feature)
-    }
-
-    fn longshot(&self) -> &dyn bindings::LongshotApi {
-        self
-    }
-    fn log(&self) -> &dyn bindings::LogApi {
-        self
-    }
-    fn game(&self) -> &dyn bindings::GameApi {
-        self
-    }
-    fn game_flags(&self) -> &dyn bindings::GameFlagsApi {
-        self
-    }
-    fn player(&self) -> &dyn bindings::PlayerApi {
-        self
-    }
-    fn storage_save(&self) -> &dyn bindings::StorageSaveApi {
-        self
-    }
-    fn storage_save_flags(&self) -> &dyn bindings::StorageSaveFlagsApi {
-        self
-    }
-    fn storage_saves(&self) -> &dyn bindings::StorageSavesApi {
-        self
-    }
-    fn items(&self) -> &dyn bindings::ItemsApi {
-        self
-    }
-    fn settings(&self) -> &dyn bindings::SettingsApi {
-        self
-    }
-    fn permissions(&self) -> &dyn bindings::PermissionsApi {
-        self
-    }
-    fn dev(&self) -> &dyn bindings::DevApi {
-        self
-    }
-    fn time(&self) -> &dyn bindings::TimeApi {
-        self
-    }
-    fn stats(&self) -> &dyn bindings::StatsApi {
-        self
-    }
-    fn progress(&self) -> &dyn bindings::ProgressApi {
-        self
-    }
-    fn benchmark(&self) -> &dyn bindings::BenchmarkApi {
-        self
-    }
-    fn i18n(&self) -> &dyn bindings::I18nApi {
-        self
-    }
-    fn input(&self) -> &dyn bindings::InputApi {
-        self
-    }
-    fn input_pad(&self) -> &dyn bindings::InputPadApi {
-        self
-    }
-    fn input_pointer(&self) -> &dyn bindings::InputPointerApi {
-        self
-    }
-    fn camera(&self) -> &dyn bindings::CameraApi {
-        self
-    }
-    fn rules(&self) -> &dyn bindings::RulesApi {
-        self
-    }
-    fn rules_rewards(&self) -> &dyn bindings::RulesRewardsApi {
-        self
-    }
-    fn rules_skips(&self) -> &dyn bindings::RulesSkipsApi {
-        self
-    }
-    fn rules_actor_life(&self) -> &dyn bindings::RulesActorLifeApi {
-        self
-    }
-    fn rules_prices(&self) -> &dyn bindings::RulesPricesApi {
-        self
-    }
-    fn rules_heals(&self) -> &dyn bindings::RulesHealsApi {
-        self
-    }
-    fn rules_falls(&self) -> &dyn bindings::RulesFallsApi {
-        self
-    }
-    fn rules_rupees(&self) -> &dyn bindings::RulesRupeesApi {
-        self
-    }
-    fn rules_bottles(&self) -> &dyn bindings::RulesBottlesApi {
-        self
-    }
-    fn actors(&self) -> &dyn bindings::ActorsApi {
-        self
-    }
-    fn world(&self) -> &dyn bindings::WorldApi {
-        self
-    }
-    fn nav(&self) -> &dyn bindings::NavApi {
-        self
-    }
-    fn gfx(&self) -> &dyn bindings::GfxApi {
-        self
-    }
-    fn gfx_world(&self) -> &dyn bindings::GfxWorldApi {
-        self
-    }
-    fn gfx_programs(&self) -> &dyn bindings::GfxProgramsApi {
-        self
-    }
-    fn memory(&self) -> &dyn bindings::MemoryApi {
-        self
-    }
-    fn romfs(&self) -> &dyn bindings::RomfsApi {
-        self
-    }
-    fn hooks(&self) -> &dyn bindings::HooksApi {
-        self
-    }
-    fn content(&self) -> &dyn bindings::ContentApi {
-        self
-    }
-    fn content_read(&self) -> &dyn bindings::ContentReadApi {
-        self
-    }
-    fn audio(&self) -> &dyn bindings::AudioApi {
-        self
-    }
-    fn files(&self) -> &dyn bindings::FilesApi {
-        self
-    }
-    fn store(&self) -> &dyn bindings::StoreApi {
-        self
-    }
-    fn damage_rules(&self) -> &dyn bindings::DamageRulesApi {
-        self
-    }
-    fn action(&self) -> &dyn bindings::ActionApi {
-        self
-    }
-    fn pointer_capture(&self) -> &dyn bindings::PointerCaptureApi {
-        self
-    }
-    fn camera_override(&self) -> &dyn bindings::CameraOverrideApi {
-        self
-    }
-    fn game_pause(&self) -> &dyn bindings::GamePauseApi {
-        self
-    }
-    fn title_menu_button(&self) -> &dyn bindings::TitleMenuButtonApi {
-        self
-    }
-
-    fn game_title_menu(&self) -> &dyn bindings::GameTitleMenuApi {
-        self
-    }
-
-    fn pause_menu_page(&self) -> &dyn bindings::PauseMenuPageApi {
-        self
-    }
-
-    fn pause_menu_footer_button(&self) -> &dyn bindings::PauseMenuFooterButtonApi {
-        self
-    }
-
-    fn pause_menu_button(&self) -> &dyn bindings::PauseMenuButtonApi {
-        self
-    }
-    fn game_pause_menu(&self) -> &dyn bindings::GamePauseMenuApi {
-        self
-    }
-    fn map(&self) -> &dyn bindings::MapApi {
-        self
-    }
-    fn map_cursor(&self) -> &dyn bindings::MapCursorApi {
-        self
-    }
-    fn map_layer(&self) -> &dyn bindings::MapLayerApi {
-        self
-    }
-    fn map_marker(&self) -> &dyn bindings::MapMarkerApi {
-        self
-    }
-    fn navi(&self) -> &dyn bindings::NaviApi {
-        self
-    }
-    fn effect(&self) -> &dyn bindings::EffectApi {
-        self
-    }
-    fn program_hook(&self) -> &dyn bindings::ProgramHookApi {
-        self
-    }
-    fn world_shape(&self) -> &dyn bindings::WorldShapeApi {
-        self
-    }
-    fn model(&self) -> &dyn bindings::ModelApi {
-        self
-    }
-    fn sound(&self) -> &dyn bindings::SoundApi {
-        self
-    }
-    fn voice(&self) -> &dyn bindings::VoiceApi {
-        self
-    }
-    fn pad_route(&self) -> &dyn bindings::PadRouteApi {
-        self
-    }
-    fn duck(&self) -> &dyn bindings::DuckApi {
-        self
-    }
-    fn settings_host(&self) -> &dyn bindings::SettingsHostApi {
-        self
-    }
-    fn mods_host(&self) -> &dyn bindings::ModsHostApi {
-        self
     }
 }

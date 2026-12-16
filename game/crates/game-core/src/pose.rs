@@ -27,6 +27,7 @@ use game_sites::{MainCell, MainThread};
 use crate::actors::{is_game_actor, ptr, publish_rule};
 use crate::layout::actors as actor_layout;
 use crate::layout::pose as layout;
+use crate::lock;
 use crate::mem;
 
 /// Actors posed, held or read at once, every user's together.
@@ -314,7 +315,7 @@ pub struct Shared {
 
 impl Shared {
     fn memo(&self) -> std::sync::MutexGuard<'_, Vec<Memo>> {
-        self.memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.memo)
     }
 }
 

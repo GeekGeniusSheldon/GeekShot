@@ -44,8 +44,9 @@ int copies = 0;
 bool guarded_copy(void* dst, const void* src, size_t n) { std::memcpy(dst, src, n); copies++; return true; }
 std::vector<std::pair<uint64_t, uint64_t>> flushed;   // (offset, size)
 void flush_mapped_range(VmaAllocation, uint64_t offset, uint64_t size) { flushed.push_back({offset, size}); }
-bool mirrors = false, early = true;
+bool mirrors = false, early = true, render_thread = false;
 bool readback_early_on() { return early; }
+bool replay_render_thread_on() { return render_thread; }
 std::vector<uint64_t> texture_pages;   // (pages a texture's own storage covers: vk_replay.cpp's tex_pages)
 bool texture_storage_any(uint64_t gpu, uint64_t size) {
     for (uint64_t p : texture_pages)
@@ -58,7 +59,9 @@ bool mirror_on() { return mirrors; }
 }
 static int fixture_main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "main")) {   // (late_defer_on as a fresh process sees it)
-        mirrors = !std::strcmp(argv[1], "mirrors"), early = std::strcmp(argv[1], "no-early") != 0;
+        mirrors = !std::strcmp(argv[1], "mirrors");
+        render_thread = !std::strcmp(argv[1], "render-thread");
+        early = std::strcmp(argv[1], "no-early") != 0 && !render_thread;
         if (st_ld_reads || st_ld_read_waits || st_ld_read_wait_ms) return 1;
         std::printf("%d\n", late_defer_on() ? 1 : 0);
         return 0;
@@ -160,16 +163,18 @@ TEST_CASE("readback_early.h: the early reads' and RX_VK_LATE_DEFER's rules") {
     CHECK(pick("1", true) == OFF_RENDER_THREAD);            // (not with the render thread, even asked for)
     for (const char* off : {"0", "off", "false", "no", ""}) CHECK(pick(off, false) == OFF_SWITCH);
     CHECK((on(ON_SWITCH) && on(ON_DEFAULT) && !on(OFF_MIRRORS) && !on(OFF_SWITCH) && !on(OFF_RENDER_THREAD)));
-    // RX_VK_LATE_DEFER: follows the early reads unless given; never with mirrors
+    // RX_VK_LATE_DEFER: follows the early reads or render thread unless given; never with mirrors
     CHECK((defer(nullptr, false, true) && !defer(nullptr, false, false)));
+    CHECK((defer(nullptr, false, false, true) && !defer("0", false, false, true)));
     CHECK((defer("1", false, false) && !defer("0", false, true) && !defer("off", false, true)));
-    CHECK((!defer(nullptr, true, true) && !defer("1", true, true)));
+    CHECK((!defer(nullptr, true, true) && !defer(nullptr, true, false, true) && !defer("1", true, true)));
     }
 
 TEST_CASE("late_defer_on: by the mirrors, the early reads and RX_VK_LATE_DEFER") {
     ScopedEnv clear("RX_VK_LATE_DEFER", nullptr);
     const struct { const char* name; const char* env; int want; } cases[] = {
-        {"on", nullptr, 1}, {"on", "0", 0}, {"on", "1", 1}, {"mirrors", nullptr, 0}, {"mirrors", "1", 0}, {"no-early", nullptr, 0}, {"no-early", "1", 1}};
+        {"on", nullptr, 1}, {"on", "0", 0}, {"on", "1", 1}, {"mirrors", nullptr, 0}, {"mirrors", "1", 0},
+        {"no-early", nullptr, 0}, {"no-early", "1", 1}, {"render-thread", nullptr, 1}, {"render-thread", "0", 0}};
     for (const auto& c : cases) {
         CAPTURE(c.name); CAPTURE(c.env);
         ScopedEnv e("RX_VK_LATE_DEFER", c.env);

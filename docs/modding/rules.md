@@ -163,8 +163,19 @@ rewards.add({ where: { gives: "Item_Bottle_Empty", giver: "00a1b2c3d4e5f607" }, 
 ```
 
 It applies where the event's action gives the item, each time it does: the new item reaches the pouch (its category
-follows), while the event's text and the item it shows stay the game's. `give.count` (1 to 999) is how many an event's
-give gives, in place of the event's own count (**Preview**: not confirmed by a run yet):
+follows), and the event's item-get message and caption are the new item's own (its `_GetMessage` and `_GetCaption`
+texts; a mod's content item writes them, [content](content.md#items)), while the model the event holds up stays the
+game's. Each text the new item has not is the game's, but for a second caption: some events show one in place of the
+caption, as their whole text (a bottle content caught again), and when the new item has none, its item-get message shows
+there, else the game's second caption. `give.text: "keep"` keeps the game's message and caption:
+
+```ts
+rewards.add({ where: { gives: "Item_WeirdEgg" }, give: { item: "Item_Boomerang", text: "keep" } });
+```
+
+The texts follow the gift the event's starter matches (a chest, a shopkeeper, an NPC: the giver an event's give
+matches in every event run so far), as the give does. `give.count` (1 to 999) is how many an event's give gives, in
+place of the event's own count (**Preview**: not confirmed by a run yet):
 
 ```ts
 rewards.add({ where: { gives: "Item_Bomb", map: "KokiriForest_Child" }, give: { item: "Item_Bomb", count: 5 } });
@@ -355,6 +366,28 @@ A rule needs the tier of what it reaches: `hooks.observe` to capture a site's ar
 `hooks.captures(name)` at the next frame), `hooks.change` to change them, `hooks.unsafe` for a field through a pointer, a
 string, or a site of your own. `Longshot.exe mod check` checks each rule against its site and your snapshot. The format
 in full: [hooks.md](../dev/reference/hooks.md#rules).
+
+A site of your own (a `[[site]]` of your `sites.toml`, [unsafe.md](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks))
+is named as `sites.toml` names it, and its arguments as its `args` do:
+
+```toml
+format = 1
+
+[[rule]]
+site = "linkModel"                     # your sites.toml's [[site]] name = "linkModel", args = ["w1:u32:model"]
+when = { arg = "model", eq = 3 }
+set  = "model"
+by   = 7
+```
+
+The rule runs in the game's code on whatever thread reaches the site, at once: on a worker site, where a listener hears
+the hit only at the next frame, a rule changes the value before the game reads it. It runs after your site's listeners
+(they hear the game's values), and has the last word on the site's arguments. A worker site's rules change registers and
+fields, never the site's answer; `answer` is for a serial site whose form reads one (`branch`, `allow`, or one that can
+return), and is the site's only when none of its listeners answered. A rule at a site the build left out ("Waits for a
+build", "Not available for your game version") stops your mod's start with why, as does one at a data rule or a
+`[[function]]`. A name your `sites.toml` has is your site's, as for `hooks.listen`, even when one of the game's sites
+has it too.
 
 ## Not yet
 

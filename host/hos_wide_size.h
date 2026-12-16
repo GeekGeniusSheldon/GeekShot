@@ -1,121 +1,50 @@
-/* The widescreen picture's size, worked out the same way by host/hos_main.c (hos_wide_out, at the start) and by the Insert
-   menu's Output and Render resolution rows (gpu/vk/settings/, the sizes they show): the Output resolution's height kept, the
-   width at the screen's ratio (whole multiples of 8 pixels), then at most hos_wide_max_px() pixels with the shape kept
-   (hos_wide_picture keeps an output that is already a valid size of that shape, such as 7680 x 2160).
-   Header only, C and C++. */
+/* The widescreen picture's size and the Output resolution's checks: game/crates/wide-size's C ABI (its src/ffi.rs), in
+   the game's Rust library (longshot-rs). Written once there, in exact whole-number arithmetic, for the host's start
+   (host/hos_main.c, through game/game.h's game_wide_picture), the renderer's picture when the start made none
+   (host/rx_backend.c, hos_wide_shown), the host's Output resolution (host/nn_applet.c) and the Insert menu's Output
+   resolution row (api services/output.rs): none draws a picture another does not. Only HOS_WIDE_MAX_PX's reading is
+   here (hos_wide_max_env), the host's own environment cached. C and C++. */
 #ifndef HOS_WIDE_SIZE_H
 #define HOS_WIDE_SIZE_H
 
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
-/* The host and the menu accept the same custom output shapes and pixel budget. The budget is 7680 x 2160's
-   pixels (a 32:9 monitor's native size, the 57-inch dual-4K picture). It was 5120 x 2880's: 7680 x 2160 is past
-   that, so the menu dropped the mode and offered 6256 x 1760, the 32:9 shape scaled to 5120 x 2160's pixels.
-   5120 x 2880 and every smaller accepted size still fit. 7680 x 4320 does not. */
-static inline int hos_output_size_valid(uint32_t w, uint32_t h) {
-    return w >= 640 && h >= 360 && (uint64_t)w * h <= 7680ULL * 2160 &&
-           (uint64_t)w * 4 >= (uint64_t)h * 5 && (uint64_t)w * 9 <= (uint64_t)h * 48;
-}
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked
-   picture, 2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
-   own size where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p monitor), so the game draws no more than the screen
-   shows. That size keeps the screen's shape, on purpose: 2560 x 1080 (21:9) or 2256 x 1504 (3:2) starts at its own size,
-   pixel for pixel, a picture of the monitor's shape (hos_output_own_shape), the shape the Aspect ratio row's default gives a
-   16:9 size too; 1280 x 800 and 1920 x 1200 did so before. A screen not known (0 x 0), or of no size the game takes, gets
-   2560 x 1440 too. host/nn_applet.c at boot and the Insert menu's first start (gpu/vk/settings/ settings_init) take it alike,
+/* Whether a custom output size is one the host and the menu accept: at least 640 x 360, at most 7680 x 2160's pixels
+   (a 32:9 monitor's native size, the 57-inch dual-4K picture; 5120 x 2880 and every smaller size still fit; 7680 x 4320
+   does not), from 5:4 to 48:9. 1 or 0. */
+int hos_output_size_valid(uint32_t w, uint32_t h);
+
+/* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked picture,
+   2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
+   own size (sw x sh, each side rounded down to 8) where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p
+   monitor), so the game draws no more than the screen shows. That size keeps the screen's shape, on purpose: 2560 x
+   1080 (21:9) starts at its own size, pixel for pixel, a picture of the monitor's shape. A screen not known (0 x 0), or
+   of no size the game takes, gets 2560 x 1440 too. host/nn_applet.c at boot and the Insert menu's first start take it alike,
    so the run and the menu agree with no restart. */
-static inline void hos_output_default(uint32_t sw, uint32_t sh, uint32_t *w, uint32_t *h) {
-    *w = 2560, *h = 1440;
-    sw &= ~7u, sh &= ~7u;
-    if ((uint64_t)sw * sh < 2560ULL * 1440 && hos_output_size_valid(sw, sh)) *w = sw, *h = sh;
-}
+void hos_output_default(uint32_t sw, uint32_t sh, uint32_t *w, uint32_t *h);
 
-/* An output size of a shape of its own: more than 1 % off 16:9 (16:10, 4:3, 21:9, 32:9...), as the Insert menu's Aspect ratio
-   row offers them. The picture takes that shape (its cameras and HUD as at the monitor's shape), over HOS_ASPECT and the
-   Aspect ratio's ultrawide=, which then only shape a 16:9 output. The same 1 % as host/hos_main.c's screen ratio. */
-static inline int hos_output_own_shape(uint32_t w, uint32_t h) {
-    if (!w || !h) return 0;
-    const double r = (double)w / (double)h, game = 16.0 / 9.0;
-    return r > game * 1.01 || r < game * 0.99;
-}
+/* HOS_ASPECT's text as a shape of two whole numbers in lowest terms (*num / *den): "a:b" or "a/b" (21:9, 3440:1440),
+   or a number (2.3889: its digits over their power of ten, as many as 32 bits hold). 1, or 0 for none (null, nothing written, 0, a negative),
+   both then 0. */
+int hos_wide_ratio_parse(const char *text, uint32_t *num, uint32_t *den);
 
-/* The screen's ratio as the picture takes it: 5:4 to 48:9. A headset's picture (the VR Headset row as the run started) may
-   be narrower, down to 3:4: an eye is about square, most a little taller than wide, which no screen's picture is
-   (the widescreen system mod's wide_clamp, its twin). */
-static inline double hos_wide_clamp(double want, int headset) {
-    const double surround = 48.0 / 9.0, narrowest = headset ? 3.0 / 4.0 : 5.0 / 4.0;
-    /* Accept the rounded value commonly used for HOS_ASPECT. */
-    return want >= surround - 0.0001 ? surround : want < narrowest ? narrowest : want;
-}
+/* The budget HOS_WIDE_MAX_PX's text sets, as the start and the Insert menu read it (wide_size max_switch): its pixels,
+   from 1920 x 360's to 7680 x 2160's, or 0 for none (null, under 640 x 360's pixels, no number: 0x800000 too). */
+double hos_wide_max_parse(const char *text);
 
-/* The most pixels a widescreen picture takes: 5120 x 2160's (a 21:9 screen at the 4K output, native; 7680 x 1440, 48:9 at
-   1440, has as many). The game's render targets come from a pool scaled with the picture's pixels (host/nn_applet.c
-   hos_rt_pool_size): 915 MB for that, from the game's 305 MB for 2560 x 1440. It was 3840 x 2160's: a 32:9 screen at the 4K
-   output made a 7680 x 2160 picture whose pool at the output's size ran out as Kokiri Forest loaded (a null pointer, issue
-   1031), and a pool for that whole picture, 1.4 GB, failed the game's own reservation at boot. HOS_WIDE_MAX_PX=<pixels>
-   overrides it (3840 x 2160's, 8294400, as before). */
-/* HOS_WIDE_MAX_PX's value (0 where it is not set), read once: a getenv takes the C runtime's lock and walks the whole
-   environment, and the Insert menu works out the picture's size many times a frame on the game's main thread (its
-   capabilities and the renderer's status, asked each frame: ~5 % of that thread's time in getenv, 4 Dec). The
-   environment is set before any thread reads it (game_host.c hos_switch_set). Each translation unit keeps its own; a
-   thread that still sees -1 reads it again and stores the same value (relaxed atomics: no torn read) */
-static inline double hos_wide_max_env(void) {
-    static double v = -1.0;
-    double got;
-    __atomic_load(&v, &got, __ATOMIC_RELAXED);
-    if (got < 0.0) {
-        const char *e = getenv("HOS_WIDE_MAX_PX");
-        got = e ? atof(e) : 0.0;
-        if (!(got > 0.0)) got = 0.0;
-        __atomic_store(&v, &got, __ATOMIC_RELAXED);
-    }
-    return got;
-}
-static inline double hos_wide_max_px(void) {
-    const double v = hos_wide_max_env();
-    return v >= 640.0 * 360.0 ? v : 5120.0 * 2160.0;
-}
-
-/* The picture for an output height at ratio r (hos_wide_clamp's): *w x *h */
-static inline void hos_wide_size(unsigned out_h, double r, double max_px, unsigned *w, unsigned *h) {
-    unsigned oh = out_h, ow = (unsigned)(oh * r / 8 + 0.5) * 8;
-    if ((double)ow * oh > max_px) {   /* (the shape kept) */
-        /* At 48:9, 24 rows keep both dimensions aligned to 8 without changing the ratio. */
-        const unsigned aligned_height = r == 48.0 / 9.0 ? 24 : 8;
-        oh = (unsigned)(sqrt(max_px / r) / aligned_height) * aligned_height;
-        ow = (unsigned)(oh * r / 8) * 8;
-    }
-    *w = ow, *h = oh;
-}
-
-/* The picture for an output of ow x oh drawn at ratio r (hos_wide_clamp's), at most max_px pixels (hos_wide_size).
-   An output that is already that shape and a size the game accepts keeps its own pixels when that is more than
-   max_px: 7680 x 2160, so a 32:9 monitor's native mode is not scaled to 6256 x 1760. Widening a smaller 16:9
-   output (3840 x 2160 at 32:9 on a 5120 x 1440 screen) is a different shape from its output and stays on the
-   5120 x 2160 budget. An explicit HOS_WIDE_MAX_PX is the budget for a native output too. */
-static inline void hos_wide_picture(unsigned ow, unsigned oh, double r, double max_px, unsigned *w, unsigned *h) {
-    hos_wide_size(oh, r, max_px, w, h);
-    if (hos_wide_max_env() >= 640.0 * 360.0) return;
-    if (!oh || !hos_output_size_valid(ow, oh)) return;
-    const double got = (double)ow / (double)oh;
-    const double off = got > r ? got / r - 1.0 : r / got - 1.0;
-    if (off <= 0.02 && (uint64_t)ow * oh > (uint64_t)(*w) * (*h)) *w = ow, *h = oh;
-}
-
-/* The picture an output of ow x oh shows, worked out before or without hos_wide_out: its own shape when it has one, else
-   the screen's (sw x sh, 0 x 0 not known) where the Aspect ratio follows it (ultrawide), widened or narrowed when that is
-   more than 1 % off 16:9 (narrowed from wider than square; for a headset, from any shape); otherwise the output itself. */
-static inline void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int headset, int sw, int sh, double max_px,
-                                  unsigned *w, unsigned *h) {
-    const double game = 16.0 / 9.0;
-    const double want = hos_output_own_shape(ow, oh) ? (double)ow / oh : ultrawide && sw > 0 && sh > 0 ? (double)sw / sh : 0.0;
-    *w = ow, *h = oh;
-    if (want > game * 1.01 || (want > (headset ? 0.0 : 1.0) && want < game * 0.99))
-        hos_wide_picture(ow, oh, hos_wide_clamp(want, headset), max_px, w, h);
-}
+/* The picture an output of ow x oh shows, worked out without the start's (hos_wide_out): its own shape when it has one
+   (more than 1 % off 16:9), else the screen's (sw x sh, 0 x 0 not known) where the Aspect ratio follows it
+   (ultrawide), widened or narrowed when that is more than 1 % off 16:9 and wider than tall (for a headset, the VR
+   Headset row as the run started, of any shape: an eye's, down to 3:4); otherwise the output itself. At most HOS_WIDE_MAX_PX's pixels (max_switch_px, hos_wide_max_env's: 0 when not set) or 5120 x 2160's with the
+   shape kept; an output already of that shape that the game accepts keeps its own pixels (7680 x 2160) unless
+   HOS_WIDE_MAX_PX is set. */
+void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int headset, unsigned sw, unsigned sh, double max_switch_px,
+                    unsigned *w, unsigned *h);
 
 /* Whether the renderer is told the picture host/hos_main.c made (hos_wide_out, w x h; 0 x 0 none) rather than one worked out
    here from the Output resolution and the screen (hos_wide_shown): where an output is chosen, the picture made is that
@@ -123,6 +52,76 @@ static inline void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int h
    not, whatever the Output resolution. */
 static inline int hos_wide_reported(int chosen, int headset, unsigned w, unsigned h) {
     return w && h && (chosen || headset);
+}
+
+/* Whether a shape w x h (a screen's, HOS_ASPECT's) is one only a headset's picture takes: the VR Headset row on as the run
+   started (headset) and narrower than 5:4, an eye's (square or taller too). Only there does the game's own size, none chosen,
+   take the screen's shape (hos_main.c); a screen's, and a headset's on a wider monitor, keeps the game's 16:9 (the Insert
+   menu's Output::eye, api services/output.rs). */
+static inline int hos_wide_eye(int headset, unsigned w, unsigned h) {
+    return headset && w && h && (uint64_t)w * 4 < (uint64_t)h * 5;
+}
+
+/* The shape the start's picture takes (host/hos_main.c): HOS_ASPECT's (aspect_set, its shape an x ad: 0 x 0 none, "0")
+   whatever the Aspect ratio says; else the screen's (sw x sh) where the Aspect ratio follows it (ultrawide). *w x *h,
+   whole (hos_wide_shown's screen, as the start's game_wide_picture takes it): 1 when there is one, else 0 (both 0). */
+static inline int hos_wide_start_shape_of(int aspect_set, uint32_t an, uint32_t ad, int ultrawide, int sw, int sh,
+                                          unsigned *w, unsigned *h) {
+    uint32_t n = 0, d = 0;
+    if (aspect_set) n = an, d = ad;
+    else if (ultrawide && sw > 0 && sh > 0) n = (uint32_t)sw, d = (uint32_t)sh;
+    *w = n, *h = d;
+    return n && d;
+}
+
+/* The same from HOS_ASPECT's text (aspect; null not set). */
+static inline int hos_wide_start_shape(const char *aspect, int ultrawide, int sw, int sh, unsigned *w, unsigned *h) {
+    uint32_t n = 0, d = 0;
+    if (aspect) hos_wide_ratio_parse(aspect, &n, &d);
+    return hos_wide_start_shape_of(aspect != 0, n, d, ultrawide, sw, sh, w, h);
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+/* HOS_WIDE_MAX_PX's value (0 where it is not set), read once: a getenv takes the C runtime's lock and walks the whole
+   environment, and the renderer may ask for the picture often. The environment is set before any thread reads it
+   (game_host.c hos_switch_set). Each translation unit keeps its own; a thread that still sees -1 reads it again and
+   stores the same value (relaxed atomics: no torn read). The budget it sets: the most pixels a widescreen picture
+   takes, 5120 x 2160's when not set (the game's render targets come from a pool scaled with the picture's pixels:
+   host/nn_applet.c hos_rt_pool_size; issue 1031), read as the start reads it (hos_wide_max_parse). */
+static inline double hos_wide_max_env(void) {
+    static double v = -1.0;
+    double got;
+    __atomic_load(&v, &got, __ATOMIC_RELAXED);
+    if (got < 0.0) {
+        const char *e = getenv("HOS_WIDE_MAX_PX");
+        got = e ? hos_wide_max_parse(e) : 0.0;
+        if (!(got > 0.0)) got = 0.0;
+        __atomic_store(&v, &got, __ATOMIC_RELAXED);
+    }
+    return got;
+}
+
+/* HOS_ASPECT's shape (*num x *den, hos_wide_ratio_parse's), read once as hos_wide_max_env reads its own and kept as
+   numbers, not the environment's text: the start's shape (hos_wide_start_shape_of), for the renderer's picture. 1 where
+   HOS_ASPECT is set, else 0. A thread that still sees it unread reads it again and stores the same. */
+static inline int hos_wide_aspect_env(uint32_t *num, uint32_t *den) {
+    static uint64_t shape;
+    static int state;   /* (0 not read yet, 1 not set, 2 set) */
+    int s = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+    if (s == 0) {
+        const char *e = getenv("HOS_ASPECT");
+        uint32_t n = 0, d = 0;
+        if (e) hos_wide_ratio_parse(e, &n, &d);
+        __atomic_store_n(&shape, (uint64_t)d << 32 | n, __ATOMIC_RELAXED);
+        s = e ? 2 : 1;
+        __atomic_store_n(&state, s, __ATOMIC_RELEASE);
+    }
+    const uint64_t v = __atomic_load_n(&shape, __ATOMIC_RELAXED);
+    *num = (uint32_t)v, *den = (uint32_t)(v >> 32);
+    return s == 2;
 }
 
 #endif

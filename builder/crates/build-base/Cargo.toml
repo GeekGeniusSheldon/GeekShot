@@ -1,0 +1,24 @@
+[package]
+name = "build-base"
+description = "What the builder's crates and the game's Rust both take from the builder: errors a player reads, safe file writes, cache keys, the folders' locks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# (the one rule for a name an archive or a list gives: fsx)
+build-tools.workspace = true
+sha1_smol.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# (FICLONE: fsx::reflink)
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true

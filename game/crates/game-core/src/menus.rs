@@ -26,13 +26,15 @@
 //! take, right after its own call into the game returns or at its next update.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+use std::sync::{Mutex, OnceLock, TryLockError};
 
 use game_sites::{SiteCx, SiteFn};
+use host_sys::paths::switch_on;
 
 use crate::call::{Caller, menus as call};
-use crate::fixes::high_fps::{hex, switch_on};
+use crate::fixes::high_fps::hex;
 use crate::layout::menus as layout;
+use crate::lock;
 use crate::mem;
 
 /// The stock pause pages and their native layouts and tabs.
@@ -68,16 +70,6 @@ static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
 #[cfg(test)]
 pub(crate) static PAUSE_TESTS: Mutex<()> = Mutex::new(());
 
-/// The menu clocks back to nothing seen: a test that asks whether a menu is up starts from no menu at all, whatever
-/// another test's fake screen left in them. (`now_ns` only goes forward in the game, so a stale entry there reads as
-/// recent; a test rewinds the fake clock, and that is not a thing a test should have to dodge.)
-#[cfg(test)]
-pub(crate) fn forget_menus() {
-    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
-    MENU_NS.store(0, Ordering::Relaxed);
-    PAUSE_NS.store(0, Ordering::Relaxed);
-}
-
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 
@@ -90,6 +82,17 @@ pub fn up_now() -> bool {
 /// Whether the pause screen itself updated recently.
 pub(crate) fn pause_up() -> bool {
     recent_menu(&PAUSE_NS)
+}
+
+/// The pause, panel and title screens' times and Sprint's flag forgotten, for a test that notes its own (hold
+/// [`PAUSE_TESTS`]): the times are the process's while each test's clock is its own, so another test's would read as a
+/// menu up or a pause, or as the title seen since Link's last update (`state::held_by` latches it, however long ago).
+#[cfg(test)]
+pub(crate) fn forget_screens() {
+    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
+    for at in [&MENU_NS, &PAUSE_NS, &TITLE_NS] {
+        at.store(0, Ordering::Relaxed);
+    }
 }
 
 fn recent_menu(last: &AtomicI64) -> bool {
@@ -119,6 +122,14 @@ const TITLE_UP_NS: i64 = 500_000_000;
 pub fn title_up() -> bool {
     let at = TITLE_NS.load(Ordering::Relaxed);
     at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
+}
+
+/// When the title screen or the file select last updated (ns of the host's clock), `None`: never in this run. Any
+/// thread.
+#[must_use]
+pub fn title_seen_ns() -> Option<i64> {
+    let at = TITLE_NS.load(Ordering::Relaxed);
+    (at != 0).then_some(at)
 }
 
 /// Record which screen updated before platform-specific mouse handling.
@@ -366,7 +377,7 @@ static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
 
 /// Notes a guide's key (any thread).
 fn note_guide(overlay: u64, guide: u32, key: u32, label: u32) {
-    let mut keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = lock(&GUIDE_KEYS);
     keys.retain(|&(o, g, _, _)| (o, g) != (overlay, guide));
     if keys.len() >= 64 {
         keys.remove(0);
@@ -412,7 +423,7 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 /// units, the window showing the picture fit; the system overlay's across in its own ([`set_system_overlay_units`]: the
 /// Widescreen mod keeps it over the whole picture of another shape).
 fn prompt_at(x: f32, y: f32) -> Option<u32> {
-    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let keys = lock(&GUIDE_KEYS).clone();
     keys.into_iter().find_map(|(overlay, guide, key, _)| {
         let vt = mem::read::<u64>(overlay, 0)?;
         let ((count_at, panes_at), x) = if crate::layout::is_class(vt, layout::system_overlay_vtable()) {
@@ -463,7 +474,7 @@ fn overlay_is_system(overlay: u64) -> bool {
 /// With the menus' trace (`HOS_MENU_TRACE=1`), the shown prompts' boxes and keys, logged when they change.
 fn trace_prompts() {
     static LAST: Mutex<String> = Mutex::new(String::new());
-    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let keys = lock(&GUIDE_KEYS).clone();
     let mut line = String::new();
     for (overlay, guide, key, _) in keys {
         let r = (|| {
@@ -503,7 +514,7 @@ fn trace_prompts() {
             f64::from(r.y1)
         ));
     }
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut last = lock(&LAST);
     if *last != line {
         host_sys::log::info(&format!("menu: the prompts shown:{}", if line.is_empty() { " none" } else { &line }));
         *last = line;
@@ -1198,11 +1209,16 @@ impl Mouse {
                 self.panel_wheel(page, wheel, now);
                 list = false;
                 pan_off = true;
+            } else if map && crate::map::cursor_shown() {
+                // (the built-in map cursor shown: the wheel is its own, the floors (`map::cursor_input`, fed by the UI
+                //  over the map); the pad's taps here and the stick held for the zoom moved its ring, #4048)
+                list = false;
+                pan_off = true;
             }
             // The Map page, anywhere: a dungeon's floors (the pad's up and down, a notch each) and the world map's
             // zoom (the right stick, below): each view takes its own and lets the other be. The view shown is not
             // known.
-            if map && !panel_turn {
+            if map && !pan_off {
                 let dir = if wheel > 0 { "UP" } else { "DOWN" };
                 for i in 0..k.min(4) {
                     let comma = if taps.is_empty() { "" } else { "," };
@@ -1598,10 +1614,6 @@ impl Mouse {
             ));
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The mouse's state.
@@ -2530,6 +2542,43 @@ mod tests {
             hidden: false,
         };
         host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+    }
+
+    /// The built-in map cursor shown: the Map page's wheel is its own (the floors, fed by the UI over the map), with no
+    /// floor tap and no zoom stick from here, which moved its ring (#4048); the tab bar still turns the page.
+    #[test]
+    fn the_map_pages_wheel_is_the_map_cursors_while_it_is_shown() {
+        let _alone = lock(&MENU_STATE);
+        host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
+        host_sys::fake::map(0x8000_0000, 0x1000);
+        host_sys::fake::set_now(1_000_000_000_000);
+        let panel = screen(0x8000_0200, layout::panel_frame_vtable());
+        let mut m = Mouse::new();
+        let run = |m: &mut Mouse, at: (i32, i32), wheel: i32| {
+            host_sys::fake::advance(300_000_000);
+            wheel_at(at.0, at.1, wheel);
+            m.tick(&mut crate::call::OwnThread, panel);
+        };
+        let sticks = || {
+            host_sys::fake::input_events().iter().filter(|e| matches!(e, host_sys::fake::InputEvent::Stick(..))).count()
+        };
+        MAP_PAGE.store(true, Ordering::Relaxed);
+        crate::map::CURSOR_SHOWN_IN_TEST.store(true, Ordering::Relaxed);
+        run(&mut m, (0, 0), -1);
+        let (taps, held) = (host_sys::fake::taps(), sticks());
+        crate::map::CURSOR_SHOWN_IN_TEST.store(false, Ordering::Relaxed);
+        run(&mut m, (0, 0), -1);
+        let (taps_off, held_off) = (host_sys::fake::taps(), sticks());
+        crate::map::CURSOR_SHOWN_IN_TEST.store(true, Ordering::Relaxed);
+        run(&mut m, (0, 1000), -1);
+        let tab = host_sys::fake::taps();
+        crate::map::CURSOR_SHOWN_IN_TEST.store(false, Ordering::Relaxed);
+        MAP_PAGE.store(false, Ordering::Relaxed);
+        assert_eq!((taps.len(), held), (0, 0), "no floor tap and no zoom stick under the map cursor: {taps:?}");
+        assert_eq!(taps_off, ["0.00:DOWN/75"], "the cursor off: the floors, as before");
+        assert!(held_off <= 1, "the cursor off: the zoom's stick, as before (when no row is focused)");
+        assert_eq!(tab[1..], ["0.00:R/75"], "the tab bar turns the page under the map cursor too");
     }
 
     #[test]

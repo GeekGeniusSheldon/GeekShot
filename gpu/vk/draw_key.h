@@ -37,6 +37,14 @@ inline int topology_class(VkPrimitiveTopology t) {
     default: return 2;
     }
 }
+/// (FanKey, fan_key.h) On MoltenVK fans are keyed apart from the triangle class: MoltenVK converts a fan by its pipeline's
+/// static topology, not the one set per draw, so a key shared by fans and lists or strips drew one of them wrong. Set once
+/// at device creation (vk_main.cpp, from the driver id); off, the class is topology_class and every key is as before
+inline bool fan_keys_apart = false;
+constexpr int kFanKeyClass = 4;   // (fan_key::kFanClass; vk_draw.cpp asserts they agree)
+inline int pipeline_class(VkPrimitiveTopology t) {
+    return fan_keys_apart && t == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN ? kFanKeyClass : topology_class(t);
+}
 inline VkBlendFactor blend_factor(uint32_t f) {
     switch (f) {
     case NVN_BLEND_FUNC_ZERO: return VK_BLEND_FACTOR_ZERO;
@@ -343,10 +351,10 @@ inline void vertex_bind_range(const VkBuffer* b, const VkDeviceSize* o, const Vk
         }
     *first = a == 16 ? 0 : a, *count = a == 16 ? 0 : e - a;
 }
-/// The index buffer already bound on this command buffer (a new recording is not)
-inline bool index_bind_same(uint64_t buffer, uint64_t offset, uint32_t type, uint64_t cached_buffer, uint64_t cached_offset,
-                            uint32_t cached_type, int on) {
-    return on && buffer && buffer == cached_buffer && offset == cached_offset && type == cached_type;
+/// The index buffer already bound on this command buffer (a new recording is not), with the same size (VK_WHOLE_SIZE: to its end)
+inline bool index_bind_same(uint64_t buffer, uint64_t offset, uint64_t size, uint32_t type, uint64_t cached_buffer, uint64_t cached_offset,
+                            uint64_t cached_size, uint32_t cached_type, int on) {
+    return on && buffer && buffer == cached_buffer && offset == cached_offset && size == cached_size && type == cached_type;
 }
 
 } // namespace mkwvk

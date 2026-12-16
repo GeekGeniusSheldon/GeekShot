@@ -5,36 +5,11 @@ use host_sys::fake::net as fake;
 use host_sys::net::{EventKind, Kind, NetEvent, NetResult};
 
 use super::*;
-use crate::call::{CallHost, HeapCharge, HeapCounter, Promise, Settlements};
+use crate::call::TestHost;
 use crate::disk::MemDisk;
 use crate::manifest::{ModManifest, Reader, parse};
 use crate::perms::Grants;
-use crate::value::{CallbackId, Json};
-
-struct Host {
-    settlements: Arc<Settlements>,
-    next: u64,
-}
-
-impl CallHost for Host {
-    fn promise(&mut self) -> Promise {
-        self.next += 1;
-        self.settlements.promise(self.next)
-    }
-    fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-        Err(ApiError::host("none"))
-    }
-    fn keep(&mut self, _cb: CallbackId) {}
-    fn release(&mut self, _cb: CallbackId) {}
-    fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-        HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-    }
-    fn fault(&mut self, _at: &str, _what: &str) {}
-}
-
-fn host() -> Host {
-    Host { settlements: Arc::default(), next: 0 }
-}
+use crate::value::Json;
 
 /// What the engine's side was asked of: settles and deliveries.
 #[derive(Default)]
@@ -114,7 +89,7 @@ fn a_connect_is_checked_before_anything_is_sent() {
     let me = ModId::new("app/a");
     s.mod_starting(&main, &me, &m, &Grants::default(), false);
     fake::set_available(Kind::WebSocket, true);
-    let mut h = host();
+    let mut h = TestHost::default();
     let mut cx = CallCx::on_main(&main, &me, &mut h);
     let e = s.net_connect(&mut cx, "wss://x.org/a", &Value::Null).unwrap_err();
     assert_eq!((e.class, e.fields[0].as_deref()), (ErrorClass::Permission, Some("net:wss://x.org")));
@@ -132,7 +107,7 @@ fn a_socket_opens_talks_and_closes() {
     let mut s = with_net(&main);
     fake::set_available(Kind::WebSocket, true);
     let me = ModId::new("app/net");
-    let mut h = host();
+    let mut h = TestHost::default();
     {
         let mut cx = CallCx::on_main(&main, &me, &mut h);
         let protocols = Value::Json(Json::parse("[\"a\",\"b\"]").unwrap());
@@ -169,7 +144,7 @@ fn a_fetch_gathers_its_answer_and_settles_once_it_ended() {
     let mut s = with_net(&main);
     fake::set_available(Kind::Fetch, true);
     let me = ModId::new("app/net");
-    let mut h = host();
+    let mut h = TestHost::default();
     {
         let mut cx = CallCx::on_main(&main, &me, &mut h);
         let headers = Value::Json(Json::parse("{\"accept\":\"text/plain\"}").unwrap());
@@ -201,7 +176,7 @@ fn with_no_engine_a_connect_is_rejected_unavailable() {
     let main = MainThread::for_tests();
     let s = with_net(&main);
     let me = ModId::new("app/net");
-    let mut h = host();
+    let mut h = TestHost::default();
     let mut cx = CallCx::on_main(&main, &me, &mut h);
     let e = s.net_connect(&mut cx, "wss://x.org", &Value::Null).unwrap_err();
     assert_eq!((e.class, e.fields[1].as_deref()), (ErrorClass::Net, Some("unavailable")));
@@ -215,7 +190,7 @@ fn the_engine_gone_ends_every_connection() {
     fake::set_available(Kind::WebSocket, true);
     fake::set_available(Kind::Fetch, true);
     let me = ModId::new("app/net");
-    let mut h = host();
+    let mut h = TestHost::default();
     {
         let mut cx = CallCx::on_main(&main, &me, &mut h);
         s.net_connect(&mut cx, "wss://x.org", &Value::Null).unwrap();
@@ -248,7 +223,7 @@ fn ipc_needs_the_permission_and_the_endpoint_declared() {
     );
     let me = ModId::new("system/d");
     s.mod_starting(&main, &me, &m, &Grants::from_names(["ipc"]), true);
-    let mut h = host();
+    let mut h = TestHost::default();
     let conn = {
         let mut cx = CallCx::on_main(&main, &me, &mut h);
         assert_eq!(s.ipc_connect(&mut cx, "unix:/tmp/other").unwrap_err().class, ErrorClass::Permission);
@@ -273,7 +248,7 @@ fn a_stopped_mods_connections_close_and_its_grant_is_withdrawn() {
     let mut s = with_net(&main);
     fake::set_available(Kind::WebSocket, true);
     let me = ModId::new("app/net");
-    let mut h = host();
+    let mut h = TestHost::default();
     {
         let mut cx = CallCx::on_main(&main, &me, &mut h);
         s.net_connect(&mut cx, "wss://x.org", &Value::Null).unwrap();

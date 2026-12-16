@@ -120,12 +120,12 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 |---|---|---|---|---|
 | `$schema` | string | no | none | The manifest's JSON Schema, for your editor (above). Longshot ignores it |
 | `id` | string | yes | | The mod's id, `owner/name` ([Ids](#ids)) |
-| `name` | string | yes | | The name players see: 1 to 128 bytes, no control characters. The Mods tab, its restart question, the permission prompt, your windows' title bars and the mod inspector show it; the id only where two mods have the same name, and beside the name on your mod's page |
-| `author` | string | no | none | Who made it, as the Mods tab shows it: 1 to 128 bytes, no control characters |
+| `name` | string | yes | | The name players see: one line of 1 to 128 bytes, no line break or other control character. The Mods tab, its restart question, the permission prompt, your windows' title bars and the mod inspector show it; the id only where two mods have the same name, and beside the name on your mod's page |
+| `author` | string | no | none | Who made it, as the Mods tab shows it: one line of 1 to 128 bytes, no line break or other control character |
 | `version` | string | yes | | This release's version, `major.minor.patch` ([Versions](#versions)) |
-| `license` | string | no | none | The licence, ideally an SPDX id (`MIT`, `GPL-3.0-or-later`). 1 to 128 bytes. The portal requires it |
+| `license` | string | no | none | The licence, ideally an SPDX id (`MIT`, `GPL-3.0-or-later`): one line of 1 to 128 bytes, no line break or other control character. The portal requires it |
 | `api` | string | with `runtime` or `sites` | none | The Modding API version the mod was written for, `major.minor` (`"0.3"`) |
-| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes, no control characters): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
+| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes; [line breaks](#line-breaks) start a new line, no other control character): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
 | `sourceCode` | string | no | none | Where the mod's source can be read: an `https://` web address (its folder in a repository, or its own repository), at most 1024 bytes, no spaces. The launcher links to it beside the licence, and a mods index copies it into its entry |
 | `icon` | string | no | none | The mod's icon, a PNG or JPEG inside the mod (`"media/icon.png"`) ([the mod's listing](#the-mods-listing)) |
 | `images` | array of strings | no | `[]` | Pictures of the mod, at most 8, each a PNG or JPEG inside the mod; the first one is its cover ([the mod's listing](#the-mods-listing)) |
@@ -146,7 +146,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `multiplayer` | string | no | `"local"` | Who in a room needs the mod: `"local"` (each player's choice), `"all"` (everyone, the same version), `"host"` (only the host). A mod with `state.write`, `items.grant`, `content.add`, `actors.spawn` or `actors.remove`, in either permission list, cannot be `"local"` |
 | `order` | string | no | `"normal"` | `"last"` keeps the mod at the bottom of the mod list ([loading last](#loading-last-order)) |
 | `saves` | string | no | `"shared"` | `"shared"` or `"separate"`: whether the mod's saves are the game's own slots or a set of their own |
-| `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting |
+| `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting. The Mods tab shows a label, help and choices in the player's language from the mod's `strings/` ([In the player's language](settings.md#in-the-players-language)) |
 | `saveFlags` | array of objects | no | `[]` | The mod's own save flags, at most 256: each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`), a `kind` (`switch` or `counter`), and for a counter `min` and `max` (whole numbers of 32 bits; 0 and 2147483647 when not given); `default` within them. Needs `storage`. Kept with the save slot in `storage.save` and read with `save.flags` ([storage.md](storage.md#save-flags)). One that breaks a rule refuses the manifest (field `saveFlags`) |
 | `defaultLanguage` | string | no | none | Which of the mod's languages fills in the others, a code like `"USen"` (two capitals, two lower-case letters) |
 | `gameLanguages` | array of objects | no | `[]` | Game languages the mod adds, at most 8: each an `id` (a language code none of the game's 16 is, `"sv"`, `"en-US-x-retold"`), a `name` (the Game language row's, 1 to 64 bytes) and a `base` (the game's language it is played in, `"en-US"`). Its texts are the mod's `languages/<id>/` ([game languages](i18n.md#game-languages)). Needs no permission and no `runtime` |
@@ -190,6 +190,50 @@ starting with `.`, not a test), each picture a PNG or JPEG by its first bytes wi
 Markdown UTF-8. These files ship with the mod like any other, so they count in its content hash. Put them where you like;
 a `media/` folder keeps them together. The builder gives them to the launcher as files on the PC
 ([mod tools](tools.md#the-results-a-launcher-reads)), so the launcher shows them offline.
+
+## Line breaks
+
+Text that is shown as paragraphs may have line breaks: the `description`, and a setting's `help`, `hints` (an option
+table's `hint` too) and `lockedBy`'s `why` ([settings](settings.md)). Write one as `\n` in a `"..."` string, or break
+the line inside a `"""` (or `'''`) string; a blank line starts a new paragraph. A `\r\n` counts as one line break. In
+a `'...'` or `'''...'''` string a `\n` is not a line break: TOML keeps the backslash and the `n`, and the menu shows
+them.
+
+```toml
+description = """
+Draws Link's hearts in a corner of the screen.
+
+Hearts lost since the game started are shown in grey."""
+```
+
+Everything else is **one line**: the `name`, `author` and `license`, and a setting's `label`, its options and its
+headings. A line break in one of them refuses the manifest, saying which field is one line: the menu shows these on a
+single line and would cut the text after its first line. To keep any long text tidy in your file without a line
+break, end each line with a backslash inside a `"""` string (not a `'''` one): TOML joins the lines, so they become
+one.
+
+```toml
+help = """
+Changes how fast Link swims. \
+Higher is faster."""   # "Changes how fast Link swims. Higher is faster."
+```
+
+No text may have another ASCII control character: none of U+0000 to U+001F but the line break (a tab, an escape), nor
+U+007F. A mods index is stricter about a `description`: it refuses every Unicode control character, U+0080 to U+009F
+too.
+
+Longshot before this rule refuses any line break, so a mod that uses them does not load on an older build. Give it a
+[`longshot >=`](#dependencies) dependency on the first release that has the rule: where a mods index lists an older
+release of the mod too, an older Longshot installs that one instead (a nightly or a build of a checkout from before the
+rule counts as newer than every release, and still refuses it). A mod shared straight from its git repository has no
+such way back: an older builder reads the `mod.toml` of the default branch before its tags, and refuses the whole
+source. Keep line breaks off that branch until the players you share it with have a Longshot with the rule.
+
+For now the Longshot mods index refuses a release whose own `mod.toml` has a line break in its `description`, until a
+Longshot release reads line breaks there: keep that description on one line in a mod you submit to it, and put the
+line breaks in the `description` of its `[[release]]` table in your submission instead
+([LongshotMods #43](https://git.magicbean.dev/MagicBeanDev/LongshotMods/pulls/43)). The website shows them, and the
+signed index carries each as a space. Put longer text in the mod's [`longDescription`](#the-mods-listing).
 
 ## Ids
 
@@ -312,7 +356,7 @@ permission table](permissions.md)); the game's manifest reader takes those and n
 | Permission | |
 |---|---|
 | `state.read`, `actors.read`, `items.read`, `input.read`, `content.read` | read what happens in the game |
-| `ui.hud`, `ui.window`, `ui.settings`, `gfx.world`, `gfx.textures`, `audio`, `storage`, `content.patch` | draw, play sounds, keep its own data, change game data in checked ways |
+| `ui.hud`, `ui.window`, `ui.settings`, `gfx.world`, `gfx.textures`, `audio`, `storage`, `content.patch` | draw, play sounds, keep its own data, change game data in checked ways (as a `patches/` file does) |
 | `discord.status` | put its own lines in your Discord status, which your friends see (through Longshot's Discord status, [system mods](system-mods.md#other-mods-and-the-discord-status)) |
 | `state.write`, `actors.write`, `actors.spawn`, `actors.remove`, `items.grant`, `input.write`, `camera.write`, `gfx.shader`, `content.add` | change the game |
 | `net:<scheme>://<host>[:<port>]` | talk to one server. Written for each origin of `net` (or listed here directly, which declares it too). Scheme `wss` or `https` only: `ws:` and `http:` are refused. A lower-case host; no path |
@@ -320,6 +364,18 @@ permission table](permissions.md)); the game's manifest reader takes those and n
 | `net:*`, `net.lan` | any server / your home network |
 | `memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`, `exefs` | full access to the running game: **unsafe** |
 | `mods.inspect`, `mods.control`, `ipc` | [system mods only](system-mods.md#system-only-permissions): a manifest may name them, and the loader keeps every other mod that does off |
+
+**Ask for no more than the mod needs: a mod of low-risk permissions starts with no prompt.** When every permission in
+`permissions` is of the low risk ([the table](permissions.md)) and neither list names a way off the PC (`net` or a
+`net:` permission, `net.lan`, `ipc`, `discord.status`), the game grants them as the player turns the mod on, or as it
+starts, kept apart as given unasked ([the permission prompt](scripting.md#the-permission-prompt)). One medium
+permission, or one way off the PC (an optional one too: the player sees what the mod reads before it can send
+anything), and the player is asked for all it lacks, those it was given unasked before included. While it runs holding
+one, what it gives other mods through `longshot/mods` never reaches one with a way off the PC, nor does what those
+pass on, and it gains no way off the PC itself before its next start ([game data stays on the
+PC](mods-together.md#game-data-stays-on-the-pc)). A key of the mod's own is an [action](input.md#actions-keys-and-buttons-the-player-binds)
+of a keybind setting, which needs no permission at all; put a riskier permission the mod can do without in
+`optionalPermissions` and `request()` it when it is needed.
 
 An unknown permission refuses the manifest (`ui.windows` too: the `ui.` ones are the three above): a mod never silently
 runs without something it asked for, and never asks for one the player is not told of. `exefs` lets the build apply the mod's own `exefs/`
@@ -349,7 +405,7 @@ as an emulator mod's when the mod loads. A folder whose manifest cannot be read 
 A refused manifest keeps the mod off, and the reason names the field: `<field>: <what is wrong>`, for example
 
 ```
-version: "1.2" is not major.minor.patch
+version: "1.2" is not major.minor.patch: three whole numbers from 0 to 65535 such as 1.2.0, no leading zero, letter, - or + (a test build gets its own number and is marked a beta in the mod index)
 dependencies: "! old/heart-hud >= 1.0.0": an incompatible mod takes no version
 multiplayer: a mod with items.grant cannot be "local" (say "all" or "host")
 permissions: "teleport" is not a permission

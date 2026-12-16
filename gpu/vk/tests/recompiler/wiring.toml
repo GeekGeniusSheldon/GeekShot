@@ -74,14 +74,14 @@ file = "gpu/vk/vk_draw.cpp"
 has = ["bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d)",
        "vkCmdDispatchIndirect(cmd, mesh_conv_buf, mesh_conv_off);",
        "batch.first_task += (uint32_t)batch.groups[0];", "push_constants(cmd, p, nullptr, d.first_task);",
-       "if (p.fallback && d.mesh && !fallback_record(cmd, p, d)) {",
-       "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset, 1, sizeof(VkDrawIndirectCommand));",
+       "const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);",
+       "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset + (VkDeviceSize)i * sizeof(VkDrawIndirectCommand),",
        "fallback_payload_address", "MESH_FALLBACK_PAYLOAD_PUSH_OFFSET",
        "TLS_OBJECT(fallback_buffers, std::vector<FallbackBuffers>)",
        "(!p.fallback || dw().prog == &p)", "out.prog = &p;",
        "st.vk_stage & (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT)",
        "dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);",
-       "return p.fallback ? p.fallback_topology : drawn;", "topo = pipeline_topology(p, topo);",
+       "return p.fallback ? p.fallback_topology : drawn;", "topo = pipeline_topology(plain, topo);",
        "bool fallback_pipelines_ready(Program& p) {"]
 lacks = ["fallback_buffers()[&p]"]
 why = "the fallback's dispatches before the pass, its indirect draw from the records' header, its pushed addresses, one shared pair of buffers a recording thread (per-program pairs were ~2.2 GB on an RX 5500M), its topology and its stages out of the graphics pipeline"

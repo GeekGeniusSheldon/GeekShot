@@ -179,13 +179,13 @@ TEST_CASE("the shared warp's constants and the host's counters") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     const std::string buffers = must_block(draw, "bool fallback_buffers_of(");
     need(buffers, "MeshFallbackCounters() ? Shader::Backend::SPIRV::WARP_COUNTER_BYTES : 0", "no room for the counters");
-    need(buffers, "(warp_counters ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0)", "the counters cannot be copied out");
+    need(buffers, "VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;", "the counters cannot be copied out");   // (longshot: always, MeshCountDraws)
     const std::string record = must_block(draw, "bool fallback_record(");
     const size_t clear = must_at(record, "vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MeshFallbackRecordsBytes()");
     const size_t first_send = must_at(record, "send(stages[0]");
     const size_t read = must_at(record, "fallback_warp_counters(cmd, *f);");
     bool before = false, after = false;
-    for (size_t b = record.find("full_barrier(cmd);"); b != std::string::npos; b = record.find("full_barrier(cmd);", b + 1)) {
+    for (size_t b = record.find("stage_barrier(cmd,"); b != std::string::npos; b = record.find("stage_barrier(cmd,", b + 1)) {
         before |= clear < b && b < first_send;
         after |= first_send < b && b < read;
     }

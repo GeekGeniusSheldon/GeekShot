@@ -2,7 +2,8 @@
    security or power setting is touched. */
 #include <stdint.h>
 static void hos_input_clear_toggles(void) {}
-static void hos_fast_forward_key_down(void) {}   /* (nn_hid.c: Fast-forward toggle's presses and focus losses) */
+static void hos_fast_forward_key_down(int vk) { (void)vk; }   /* (nn_hid.c: Fast-forward toggle's presses and focus losses) */
+#define HOS_SETTING(field, otherwise) (otherwise)   /* (host/game_settings.h: no snapshot, each setting's default) */
 static void hos_fast_forward_focus_lost(void) {}
 static void hos_background_focus_changed(void) {}   /* (host/background_pause.c: Pause in background) */
 #include <stdio.h>

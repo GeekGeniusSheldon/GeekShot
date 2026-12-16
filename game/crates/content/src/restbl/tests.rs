@@ -122,7 +122,6 @@ fn refuses_what_is_not_a_table() {
     assert_eq!(Restbl::parse(&bad), Err(RestblError::BadLength));
     let zero = table(&[], &[], 0);
     assert_eq!(Restbl::parse(&zero), Err(RestblError::BadNameLength(0)));
-    assert_eq!(RestblError::BadLength.code(), "restbl.bad_length");
 }
 
 #[test]

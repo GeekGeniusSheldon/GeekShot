@@ -6,11 +6,20 @@
 #include "std_all.h"
 #include <initializer_list>
 #include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: build_descriptors marks the images bind_descriptors refuses)
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: the stand-ins' gate the cut reads beside dummies.made)
 namespace draw_overhead_lean = mkwvk::draw_overhead_lean;
+using mkwvk::kMacPaths;
 typedef struct VmaAllocation_T* VmaAllocation;
 struct { VkDevice device = (VkDevice)1; bool null_descriptor = false; VkPhysicalDevice physical = (VkPhysicalDevice)1; VkPhysicalDeviceFeatures features{}; } dev;
 struct Texture { bool gpu_written = false; int levels = 1; bool depth = false; };
-struct Dummies { Texture* tex[7]{}; VkImageView view[7]{}, depth_view[7]{}; } dummies;
+struct Dummies {
+    Texture* tex[7]{}; VkImageView view[7]{}, depth_view[7]{};
+    bool made = false;   // (TexelDesc's stand-ins: not made here, the generic dummies bound)
+    VkSampler null_sampler{}, null_compare_sampler{}, default_sampler{}, default_compare_sampler{};
+} dummies;
+namespace null_dummies { enum class SampledClass { Float, Integer, Depth };
+    inline SampledClass sampled_class(bool depth, bool, int) { return depth ? SampledClass::Depth : SampledClass::Float; } }
+template <class D> static VkImageView dummy_sampled(const D&) { return VK_NULL_HANDLE; }
 thread_local VkCommandBuffer rec_cmd = VK_NULL_HANDLE;
 static int images = 0, fail_image = -1, views = 0, cleared = 0, depth_clears = 0;
 static bool fail_depth_images = false, fail_depth_1d_view = false;
@@ -78,6 +87,7 @@ struct Output {
     std::vector<VkDescriptorImageInfo> imgs;
     std::vector<DepthSample> depth_samples;
     bool unbindable_image = false;
+    void present(bool) {}   // (the presence bits: not checked here)
 };
 static std::vector<Texture*>& draw_sampled() {
     static std::vector<Texture*> textures;
@@ -96,7 +106,7 @@ static VkDescriptorImageInfo descriptor(bool table, bool compare, VkFormat forma
     VkImageView prev_view = VK_NULL_HANDLE;
     Texture* prev_tex = nullptr;
     [[maybe_unused]] int st_dummy_textures = 0;
-    const struct { bool is_depth; } d{compare};
+    const struct { bool is_depth, is_integer; int type; } d{compare, false, 0};
     const struct { uint64_t key; } p{0};
     const struct { VkShaderStageFlagBits vk_stage; } st{VK_SHADER_STAGE_FRAGMENT_BIT};
     const uint32_t handle = 7, k = 0;

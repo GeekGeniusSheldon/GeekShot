@@ -15,7 +15,7 @@ import { catalogue as progressCatalogue, changed, details, lists, states, text }
 import log from "longshot/log";
 import { registry } from "longshot/mods";
 import { save } from "longshot/storage";
-import { PlacementReads, STORY, Texts, areaMaps, areaOf, catalogueOf, mapAreaOf, markLabel, nearestArea, placeId }
+import { PlacementReads, STORY, Texts, areaMaps, areaOf, catalogueOf, mapAreaOf, nearestArea, placeId }
   from "./view.ts";
 import type { Catalogue, State } from "./view.ts";
 
@@ -151,15 +151,44 @@ export function positionsNow(c: Catalogue): ReadonlyMap<string, [number, number,
   return placements.of(c, state().map ?? null);
 }
 
-/** The area Link is in now (inside Hyrule Field, the area of the line nearest him) */
-export function hereNow(c: Catalogue): string {
-  const g = state(), me = playerState()?.position;
-  const near = me ? nearestArea(c, positionsNow(c), [me.x, me.y, me.z]) : null;
-  return areaOf(g.map ?? null, g.savedPlace ?? null, near);
+/** Whether Link's area can be told now: anywhere but inside Hyrule Field, where it is the nearest line's, once the
+ *  map's placements are read (before, the save's place, written when it last saved, would name the area he came
+ *  from). The corner panel and the pause menu's page wait for it */
+export function areaKnown(c: Catalogue): boolean {
+  const map = state().map ?? null;
+  if (areaOf(map, null) !== "HyruleField")
+    return true;
+  positionsNow(c);
+  return placements.readOf(map);
 }
 
-// (a read of the map before that ends after the load is not taken for this one's)
-mapLoaded.on(() => placements.reset());
+/** Link's last place seen, and the map it is in: the pause menu stops his update a quarter second in (player.state()
+ *  has none then), and its page still names his area by it. Gone with the map or the save */
+let seen: { map: string; at: [number, number, number] } | null = null;
+
+/** Link's place kept, while he is there (game.paused's start: the pause menu's page names his area by it) */
+export function seeLink(): void {
+  const map = state().map, me = playerState()?.position;
+  if (map && me)
+    seen = { map, at: [me.x, me.y, me.z] };
+}
+
+/** The area Link is in now (inside Hyrule Field, the area of the line nearest him, or of his last place seen in this
+ *  map while the pause menu stops his update; the field when the map's placements are read and name no area by him:
+ *  none of the catalogue's, or no place of his known) */
+export function hereNow(c: Catalogue): string {
+  const g = state(), map = g.map ?? null;
+  seeLink();
+  const at = seen && seen.map === map ? seen.at : null;
+  const near = at ? nearestArea(c, positionsNow(c), at) : null;
+  return areaOf(map, g.savedPlace ?? null, near ?? (areaKnown(c) ? "HyruleField" : null));
+}
+
+// (a read of the map before that ends after the load is not taken for this one's; Link's place was the last map's)
+mapLoaded.on(() => {
+  placements.reset();
+  seen = null;
+});
 
 // ---- the areas' names, the game's own ----
 
@@ -312,9 +341,14 @@ export function areaPlaces(c: Catalogue, area: string): Promise<ReadonlyMap<stri
 /** The lines marked on the spot (in Longshot's registry `markers`, which the game draws in the world), by id: each
  *  until it is done or a save is loaded. While one is, Progress follows the lines' states (a read a second), so a mark
  *  goes once done */
-const marked = new Map<string, { remove(): void }>();
+const marked = new Map<string, { remove(): void; p: Place | null }>();
 
 export const isMarked = (id: string): boolean => marked.has(id);
+/** The lines marked, in the order they were (the corner panel shows them first, pinned) */
+export const markedIds = (): string[] => [...marked.keys()];
+/** The marks on the spot (the lines pinned alone left out): each line's id and its place */
+export const markedPlaces = (): [string, Place][] =>
+  [...marked].flatMap(([id, m]) => (m.p ? [[id, m.p] as [string, Place]] : []));
 export const markCount = (): number => marked.size;
 
 /** Who shows the marks (the window's header): told once a mark is set or taken away */
@@ -332,32 +366,48 @@ function marksChanged(): void {
     w();
 }
 
+/** The spawn a line shown at several on the map (a Big Poe: poeSpots) was marked at, by the line's id */
+const markSpots = new Map<string, number>();
+export const markedSpot = (id: string): number | undefined => markSpots.get(id);
+
 /** Every mark on the spot taken away */
 export function clearMarks(): void {
   for (const m of marked.values())
     m.remove();
   marked.clear();
+  markSpots.clear();
   marksChanged();
 }
 
-/** A line marked on the spot at `p`, labelled `label` (cut to what the marker layer takes: markLabel), or its mark
- *  taken away when it has one */
-export function toggleMark(id: string, p: Place | null, label: string): void {
+/** A line marked on the spot at `p` (at its spawn `spot`, for a line shown at several), or its mark taken away when it
+ *  has one. Its entry in Longshot's `markers` has no label: the game's world layer draws its ring, a minimap or a
+ *  compass reads its point, and companions.tsx labels it in the world, in the look of its other labels. With no `p` (a
+ *  line placed nowhere: a story step, a trade), it is pinned alone: the corner panel shows it first, the world draws
+ *  nothing */
+export function toggleMark(id: string, p: Place | null, spot?: number): void {
   const had = marked.get(id);
+  markSpots.delete(id);
   if (had) {
     had.remove();
     marked.delete(id);
-  } else if (p)
-    marked.set(id, registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, label: markLabel(label),
-      color: MARK_COLOR }));
+  } else {
+    const ring = p ? registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, color: MARK_COLOR }) : null;
+    marked.set(id, { remove: () => ring?.remove(), p });
+    if (spot !== undefined)
+      markSpots.set(id, spot);
+  }
   marksChanged();
 }
 
 /** A mark's colour: the window's accent */
 const MARK_COLOR = "#e9b949";
 
-// (a save loaded, or the title screen: the marks were the last save's, its lines' states not this one's)
-save.loaded.on(clearMarks);
+// (a save loaded, or the title screen: the marks were the last save's, its lines' states not this one's, and Link's
+//  place)
+save.loaded.on(() => {
+  clearMarks();
+  seen = null;
+});
 
 // (a line marked and since done: its mark goes, at the read that tells it)
 onChange(() => {
@@ -366,7 +416,7 @@ onChange(() => {
     return;
   c.lines.forEach((l, i) => {
     if (now[i] === "done" && marked.has(l.id))
-      toggleMark(l.id, null, "");
+      toggleMark(l.id, null);
   });
 });
 

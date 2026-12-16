@@ -3,7 +3,6 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xd0e7cb82e5077e0bull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -117,6 +116,7 @@ typedef struct LsSettings {
     int32_t fog_sky_emission;                /* fog_sky_emission (fog: renderer) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
+    int32_t fast_forward_trigger_pad;        /* fast_forward_trigger (gameplay: host) */
     int32_t fast_forward_toggle;             /* fast_forward_toggle (gameplay: host) */
     int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
@@ -194,9 +194,12 @@ typedef struct LsSettings {
     int32_t compact_menu;                    /* compact_menu (interface: renderer) */
     int32_t menu_theme;                      /* menu_theme (interface: renderer) */
     int32_t menu_shortcut;                   /* menu_shortcut (interface: renderer, host) */
-    int32_t controller_menu_button;          /* controller_menu_button (interface: renderer, host) */
+    int32_t menu_shortcut_pad;               /* menu_shortcut (interface: renderer, host) */
+    int32_t menu_esc;                        /* menu_esc (interface: renderer, host) */
     int32_t compact_menu_key;                /* compact_menu_key (interface: renderer, host) */
+    int32_t compact_menu_key_pad;            /* compact_menu_key (interface: renderer, host) */
     int32_t command_palette_key;             /* command_palette_key (interface: renderer, host) */
+    int32_t command_palette_key_pad;         /* command_palette_key (interface: renderer, host) */
     int32_t hdr;                             /* hdr (hdr: renderer) */
     int32_t hdr_paper_white;                 /* hdr_paper_white (hdr: renderer) */
     int32_t hdr_peak_brightness;             /* hdr_peak_brightness (hdr: renderer) */
@@ -337,6 +340,355 @@ typedef struct LsSettings {
     int32_t dlss_lod_offset_centi;           /* dlss_lod_offset_centi (upscaling-settings: renderer, at the next start) */
 } LsSettings;
 
+/* The layout's text: each part's name, C type and array bytes, a line each. Its hash is LS_SETTINGS_LAYOUT, computed
+   here, not written as a number, so two changes adding settings in different places do not conflict on it. */
+#define LS_SETTINGS_LAYOUT_TEXT \
+    "output_device int32_t 0\n" \
+    "output_device_id char 512\n" \
+    "audio_output int32_t 0\n" \
+    "microphone int32_t 0\n" \
+    "microphone_id char 512\n" \
+    "microphone_gain int32_t 0\n" \
+    "pad_speaker_volume int32_t 0\n" \
+    "pad_speaker_sync int32_t 0\n" \
+    "pad_speaker_headphones int32_t 0\n" \
+    "pad_speaker_headphone_volume int32_t 0\n" \
+    "volume int32_t 0\n" \
+    "mute_in_background int32_t 0\n" \
+    "layout_preset int32_t 0\n" \
+    "button_prompts int32_t 0\n" \
+    "mouse_camera int32_t 0\n" \
+    "mouse_sensitivity int32_t 0\n" \
+    "mouse_aim_sensitivity int32_t 0\n" \
+    "invert_mouse_vertical int32_t 0\n" \
+    "invert_mouse_horizontal int32_t 0\n" \
+    "mouse_item_choice int32_t 0\n" \
+    "invert_camera_x int32_t 0\n" \
+    "invert_camera_y int32_t 0\n" \
+    "invert_aim_x int32_t 0\n" \
+    "invert_aim_y int32_t 0\n" \
+    "ocarina_controls int32_t 0\n" \
+    "camera_speed int32_t 0\n" \
+    "controller_in_background int32_t 0\n" \
+    "keyboard int32_t 0\n" \
+    "stick_dead_zone_percent int32_t 0\n" \
+    "stick_range int32_t 0\n" \
+    "vibration int32_t 0\n" \
+    "rumble_strength int32_t 0\n" \
+    "dualsense_hd_haptics int32_t 0\n" \
+    "dualsense_hd_triggers int32_t 0\n" \
+    "dualsense_light_bar int32_t 0\n" \
+    "touchpad_map_pause int32_t 0\n" \
+    "hookshot_deep_fire int32_t 0\n" \
+    "hookshot_cancel int32_t 0\n" \
+    "dualsense_crisp_notes int32_t 0\n" \
+    "rumble_low_boost int32_t 0\n" \
+    "xbox_rumble_direct int32_t 0\n" \
+    "xbox_rumble_detail int32_t 0\n" \
+    "xbox_rumble_accents int32_t 0\n" \
+    "xbox_trigger_mix int32_t 0\n" \
+    "motion_controls int32_t 0\n" \
+    "motion_sensitivity_x int32_t 0\n" \
+    "motion_sensitivity_y int32_t 0\n" \
+    "invert_motion_x int32_t 0\n" \
+    "invert_motion_y int32_t 0\n" \
+    "motion_deadzone int32_t 0\n" \
+    "headset_aim_hand int32_t 0\n" \
+    "bind_a int32_t 0\n" \
+    "bind_b int32_t 0\n" \
+    "bind_x int32_t 0\n" \
+    "bind_y int32_t 0\n" \
+    "bind_l int32_t 0\n" \
+    "bind_r int32_t 0\n" \
+    "bind_zl int32_t 0\n" \
+    "bind_zr int32_t 0\n" \
+    "bind_ls int32_t 0\n" \
+    "bind_rs int32_t 0\n" \
+    "bind_up int32_t 0\n" \
+    "bind_down int32_t 0\n" \
+    "bind_left int32_t 0\n" \
+    "bind_right int32_t 0\n" \
+    "bind_sprint int32_t 0\n" \
+    "minimap_button int32_t 0\n" \
+    "minimap int32_t 0\n" \
+    "autosave int32_t 0\n" \
+    "skip_cinematics int32_t 0\n" \
+    "frame_pacing int32_t 0\n" \
+    "astc_as_rgba8 int32_t 0\n" \
+    "drift_correction int32_t 0\n" \
+    "intel_shader_compiles int32_t 0\n" \
+    "intel_quick_compute_builds int32_t 0\n" \
+    "descriptor_reuse int32_t 0\n" \
+    "sampler_cache int32_t 0\n" \
+    "threaded_rendering int32_t 0\n" \
+    "present_queue int32_t 0\n" \
+    "game_queue_priority int32_t 0\n" \
+    "robust_buffers int32_t 0\n" \
+    "fog_volumetric_off int32_t 0\n" \
+    "fog_preset int32_t 0\n" \
+    "fog_ground_enabled int32_t 0\n" \
+    "fog_ground_near_density int32_t 0\n" \
+    "fog_ground_far_density int32_t 0\n" \
+    "fog_ground_noise int32_t 0\n" \
+    "fog_ground_scattering_percent int32_t 0\n" \
+    "fog_ground_absorption int32_t 0\n" \
+    "fog_ground_emission_percent int32_t 0\n" \
+    "fog_sky_enabled int32_t 0\n" \
+    "fog_sky_near_density int32_t 0\n" \
+    "fog_sky_far_density int32_t 0\n" \
+    "fog_sky_noise int32_t 0\n" \
+    "fog_sky_scattering_percent int32_t 0\n" \
+    "fog_sky_absorption int32_t 0\n" \
+    "fog_sky_emission_percent int32_t 0\n" \
+    "fog_ground_scattering int32_t 0\n" \
+    "fog_ground_emission int32_t 0\n" \
+    "fog_sky_scattering int32_t 0\n" \
+    "fog_sky_emission int32_t 0\n" \
+    "game_speed int32_t 0\n" \
+    "fast_forward_trigger int32_t 0\n" \
+    "fast_forward_trigger_pad int32_t 0\n" \
+    "fast_forward_toggle int32_t 0\n" \
+    "fast_forward_speed int32_t 0\n" \
+    "pause_in_background int32_t 0\n" \
+    "nfc_tag int32_t 0\n" \
+    "anisotropic_filtering int32_t 0\n" \
+    "fullscreen int32_t 0\n" \
+    "fullscreen_monitor int32_t 0\n" \
+    "fullscreen_monitor_id char 512\n" \
+    "fullscreen_mode int32_t 0\n" \
+    "vsync int32_t 0\n" \
+    "upscaling int32_t 0\n" \
+    "frame_generation int32_t 0\n" \
+    "frame_generation_multiplier int32_t 0\n" \
+    "frame_generation_target int32_t 0\n" \
+    "frame_generation_by int32_t 0\n" \
+    "dlss_fg_through int32_t 0\n" \
+    "frame_rate_cap int32_t 0\n" \
+    "frame_rate_cap_custom int32_t 0\n" \
+    "nvidia_reflex int32_t 0\n" \
+    "amd_anti_lag_2 int32_t 0\n" \
+    "gpu_device int32_t 0\n" \
+    "gpu_device_id char 512\n" \
+    "headset int32_t 0\n" \
+    "ultrawide int32_t 0\n" \
+    "output_res_w int32_t 0\n" \
+    "output_res_h int32_t 0\n" \
+    "handheld_profile int32_t 0\n" \
+    "quality_preset int32_t 0\n" \
+    "memory_budget int32_t 0\n" \
+    "reshade_preset int32_t 0\n" \
+    "reshade_user_pick int32_t 0\n" \
+    "dlss int32_t 0\n" \
+    "dlss_model int32_t 0\n" \
+    "fsr4_model int32_t 0\n" \
+    "dlss_pre_bloom int32_t 0\n" \
+    "game_aa int32_t 0\n" \
+    "skip_upscaler_wait int32_t 0\n" \
+    "drs_min_scale int32_t 0\n" \
+    "drs_target_fps int32_t 0\n" \
+    "resolution int32_t 0\n" \
+    "sharpness int32_t 0\n" \
+    "dlss5 int32_t 0\n" \
+    "dlss5_resolution int32_t 0\n" \
+    "dlss5_detail int32_t 0\n" \
+    "dlss5_colour int32_t 0\n" \
+    "dlss5_style int32_t 0\n" \
+    "dlss5_strengths int32_t 0\n" \
+    "dlss5_intensity int32_t 0\n" \
+    "dlss5_local_structure int32_t 0\n" \
+    "dlss5_local_tone int32_t 0\n" \
+    "dlss5_skin int32_t 0\n" \
+    "dlss5_auto_mask int32_t 0\n" \
+    "dlss5_highlight int32_t 0\n" \
+    "dlss5_model int32_t 0\n" \
+    "sim_turf_actor_renderer int32_t 0\n" \
+    "sim_turf_actor_blades int32_t 0\n" \
+    "sim_turf_actor_reach int32_t 0\n" \
+    "sim_turf_actor_fade_start int32_t 0\n" \
+    "dead_target_sweep_presents int32_t 0\n" \
+    "dead_target_unused_presents int32_t 0\n" \
+    "compact_pct int32_t 0\n" \
+    "capture_min_mb int32_t 0\n" \
+    "astc_bc_all int32_t 0\n" \
+    "mirror_heat int32_t 0\n" \
+    "rt_ambient_occlusion int32_t 0\n" \
+    "rt_sun_shadows int32_t 0\n" \
+    "rt_lamp_shadows int32_t 0\n" \
+    "rt_global_illumination int32_t 0\n" \
+    "rt_lantern_lights int32_t 0\n" \
+    "rt_reflections int32_t 0\n" \
+    "rt_reflections_roughness int32_t 0\n" \
+    "game_language int32_t 0\n" \
+    "menu_language int32_t 0\n" \
+    "menu_size int32_t 0\n" \
+    "compact_menu int32_t 0\n" \
+    "menu_theme int32_t 0\n" \
+    "menu_shortcut int32_t 0\n" \
+    "menu_shortcut_pad int32_t 0\n" \
+    "menu_esc int32_t 0\n" \
+    "compact_menu_key int32_t 0\n" \
+    "compact_menu_key_pad int32_t 0\n" \
+    "command_palette_key int32_t 0\n" \
+    "command_palette_key_pad int32_t 0\n" \
+    "hdr int32_t 0\n" \
+    "hdr_paper_white int32_t 0\n" \
+    "hdr_peak_brightness int32_t 0\n" \
+    "hdr_contrast int32_t 0\n" \
+    "hdr_tone_mapper int32_t 0\n" \
+    "nvn_rec_shift int32_t 0\n" \
+    "shadow_bucket int32_t 0\n" \
+    "pad_speaker_buffer_ms int32_t 0\n" \
+    "pad_speaker_gain int32_t 0\n" \
+    "pad_speaker_path int32_t 0\n" \
+    "mouse_decay_pct int32_t 0\n" \
+    "mouse_min_decay_pct int32_t 0\n" \
+    "ocb_preload int32_t 0\n" \
+    "mirror_heat_cap_kb int32_t 0\n" \
+    "mirror_hot_mb int32_t 0\n" \
+    "mirror_small_pct int32_t 0\n" \
+    "buffer_mirrors int32_t 0\n" \
+    "sparse_keep int32_t 0\n" \
+    "mirror_small int32_t 0\n" \
+    "texture_capture_max_mb int32_t 0\n" \
+    "staging_idle_seconds int32_t 0\n" \
+    "staging_keep_mb int32_t 0\n" \
+    "mirror_budget_mb int32_t 0\n" \
+    "target_pool_idle_presents int32_t 0\n" \
+    "retire_min_seconds int32_t 0\n" \
+    "retire_seconds int32_t 0\n" \
+    "sparse_spare_mb int32_t 0\n" \
+    "target_pool_mb int32_t 0\n" \
+    "target_reuse_memory int32_t 0\n" \
+    "texture_ahead_us int32_t 0\n" \
+    "upload_budget_us int32_t 0\n" \
+    "texture_budget_mb int32_t 0\n" \
+    "writeback_max_kb int32_t 0\n" \
+    "writeback_probation int32_t 0\n" \
+    "writeback_shadow_mb int32_t 0\n" \
+    "astc_bc_min_mb int32_t 0\n" \
+    "bc_idle_seconds int32_t 0\n" \
+    "capture_spare_mb int32_t 0\n" \
+    "capture_eager_captures int32_t 0\n" \
+    "capture_pool_mb int32_t 0\n" \
+    "descriptor_pool_div int32_t 0\n" \
+    "dmabuf_piece_mb int32_t 0\n" \
+    "evict_min_unused int32_t 0\n" \
+    "keep_finalized_mb int32_t 0\n" \
+    "malloc_trim_mb int32_t 0\n" \
+    "memory_mb int32_t 0\n" \
+    "guest_memfd int32_t 0\n" \
+    "ws_floor_mb int32_t 0\n" \
+    "astc_chunk_mpx int32_t 0\n" \
+    "avail_reserve_mb int32_t 0\n" \
+    "bc_layers int32_t 0\n" \
+    "bc_small_layers int32_t 0\n" \
+    "commit_reserve_mb int32_t 0\n" \
+    "compact_min_free_mb int32_t 0\n" \
+    "drop_shader_modules int32_t 0\n" \
+    "image_block_mb int32_t 0\n" \
+    "image_prealloc_blocks int32_t 0\n" \
+    "import_cap_mb int32_t 0\n" \
+    "import_chunk_mb int32_t 0\n" \
+    "import_high_pct int32_t 0\n" \
+    "import_low_pct int32_t 0\n" \
+    "import_span_mb int32_t 0\n" \
+    "keep_shader_modules int32_t 0\n" \
+    "keep_retired_imports int32_t 0\n" \
+    "late_defer int32_t 0\n" \
+    "low_vram_mips int32_t 0\n" \
+    "nan_bits int32_t 0\n" \
+    "occlusion_copy int32_t 0\n" \
+    "pcache_fetch_lock int32_t 0\n" \
+    "split_before_draw int32_t 0\n" \
+    "split_ub_flush int32_t 0\n" \
+    "ub_snapshot int32_t 0\n" \
+    "position_invariant int32_t 0\n" \
+    "play_save_start_mb int32_t 0\n" \
+    "wait_hold_us int32_t 0\n" \
+    "mesh_fallback_lanes int32_t 0\n" \
+    "mesh_optimizer int32_t 0\n" \
+    "mesh_fallback_pages int32_t 0\n" \
+    "mesh_program_path int32_t 0\n" \
+    "mma_stage_b int32_t 0\n" \
+    "mma_unroll int32_t 0\n" \
+    "native_float_add int32_t 0\n" \
+    "part_first_draws int32_t 0\n" \
+    "part_max_draws int32_t 0\n" \
+    "part_min_draws int32_t 0\n" \
+    "perf_summary_seconds int32_t 0\n" \
+    "readback_early_gap int32_t 0\n" \
+    "task_mesh_cap int32_t 0\n" \
+    "task_mesh_fallback int32_t 0\n" \
+    "timestamp_scale_milli int32_t 0\n" \
+    "a2c_in_pipeline int32_t 0\n" \
+    "acquire_ahead int32_t 0\n" \
+    "bare_read_mb int32_t 0\n" \
+    "batch_max int32_t 0\n" \
+    "batch_poll_us int32_t 0\n" \
+    "batch_submits int32_t 0\n" \
+    "bc_copy_per_layer int32_t 0\n" \
+    "clear_cpu_max_bytes int32_t 0\n" \
+    "compute_builds_serial int32_t 0\n" \
+    "fetch_bounds int32_t 0\n" \
+    "gather_offset int32_t 0\n" \
+    "queue_hold_ms int32_t 0\n" \
+    "mesh_strict_fmul int32_t 0\n" \
+    "compute_phi_limit int32_t 0\n" \
+    "compute_pin int32_t 0\n" \
+    "compute_warm_apart int32_t 0\n" \
+    "equal_depth_bias int32_t 0\n" \
+    "fallback_call_limit int32_t 0\n" \
+    "fallback_phi_limit int32_t 0\n" \
+    "frag_shuffle_fallback int32_t 0\n" \
+    "frame_gate_ms int32_t 0\n" \
+    "fx_budget_us int32_t 0\n" \
+    "global_table_loop int32_t 0\n" \
+    "gpu_clock int32_t 0\n" \
+    "gpu_hang_seconds int32_t 0\n" \
+    "hold_gpu_ms int32_t 0\n" \
+    "program_load int32_t 0\n" \
+    "mesh_count_word int32_t 0\n" \
+    "mesh_first_word int32_t 0\n" \
+    "mesh_global_attrs int32_t 0\n" \
+    "mesh_ind_count_word int32_t 0\n" \
+    "sprint int32_t 0\n" \
+    "background_workers int32_t 0\n" \
+    "load_workers_loading int32_t 0\n" \
+    "load_workers int32_t 0\n" \
+    "host_cores int32_t 0\n" \
+    "capture_threads int32_t 0\n" \
+    "compute_compiles_at_once int32_t 0\n" \
+    "reactive_max_pct int32_t 0\n" \
+    "reactive_scale_pct int32_t 0\n" \
+    "framegen_radius int32_t 0\n" \
+    "fsr4_tune int32_t 0\n" \
+    "dlssg_hold_us int32_t 0\n" \
+    "dlssg_hold_grid_us int32_t 0\n" \
+    "dlssg_toggle_us int32_t 0\n" \
+    "dlss_actor_reach int32_t 0\n" \
+    "dlss_actor_tolerance int32_t 0\n" \
+    "dlss_lod_offset_centi int32_t 0\n" \
+    ""   /* (end) */
+
+/* FNV-1a, 64 bits: a constant in C++, a call in C */
+#ifdef __cplusplus
+#define LS_SETTINGS_CONSTEXPR constexpr
+#else
+#define LS_SETTINGS_CONSTEXPR
+#endif
+static inline LS_SETTINGS_CONSTEXPR uint64_t ls_settings_layout_hash(const char *text) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (; *text; ++text) h = (h ^ (unsigned char)*text) * 0x100000001b3ull;
+    return h;
+}
+#ifdef __cplusplus
+/* (a template's value: computed in a file that uses it, not in every file that includes this one) */
+extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr uint64_t value = V; }; }
+#define LS_SETTINGS_LAYOUT (LsSettingsLayout<ls_settings_layout_hash(LS_SETTINGS_LAYOUT_TEXT)>::value)   /* the fields' hash: a snapshot of another is refused */
+#else
+#define LS_SETTINGS_LAYOUT ls_settings_layout_hash(LS_SETTINGS_LAYOUT_TEXT)
+#endif
+
 /* Every setting held as its whole number, as X(name, key) */
 #define LS_SETTINGS_INTS(X) \
     X(audio_output, "audio_output") \
@@ -422,7 +774,6 @@ typedef struct LsSettings {
     X(fog_sky_scattering, "fog_sky_scattering") \
     X(fog_sky_emission, "fog_sky_emission") \
     X(game_speed, "game_speed") \
-    X(fast_forward_trigger, "fast_forward_trigger") \
     X(fast_forward_toggle, "fast_forward_toggle") \
     X(fast_forward_speed, "fast_forward_speed") \
     X(pause_in_background, "pause_in_background") \
@@ -492,10 +843,7 @@ typedef struct LsSettings {
     X(menu_size, "menu_size") \
     X(compact_menu, "compact_menu") \
     X(menu_theme, "menu_theme") \
-    X(menu_shortcut, "menu_shortcut") \
-    X(controller_menu_button, "controller_menu_button") \
-    X(compact_menu_key, "compact_menu_key") \
-    X(command_palette_key, "command_palette_key") \
+    X(menu_esc, "menu_esc") \
     X(hdr, "hdr") \
     X(hdr_paper_white, "hdr_paper_white") \
     X(hdr_peak_brightness, "hdr_peak_brightness") \
@@ -666,4 +1014,12 @@ typedef struct LsSettings {
     X(bind_left, "bind_left") \
     X(bind_right, "bind_right") \
     X(bind_sprint, "bind_sprint") \
+    /* (end) */
+
+/* Every keybind, its fields <name> (a key's virtual-key code, 0 none) and <name>_pad (1 << HOS_PAD_* each, 0 none), as X(name, key) */
+#define LS_SETTINGS_KEYBINDS(X) \
+    X(fast_forward_trigger, "fast_forward_trigger") \
+    X(menu_shortcut, "menu_shortcut") \
+    X(compact_menu_key, "compact_menu_key") \
+    X(command_palette_key, "command_palette_key") \
     /* (end) */

@@ -12,6 +12,12 @@
 //!   system font has the ideographs);
 //! - `nav`: the controller's Down and Right over a 20 x 10 grid of controls: a step's CPU time;
 //! - `pause_grid`: a stationary pointer over the same grid on a registered pause page;
+//! - `scroll`: a settings page of 120 rows (a card each, a label and a value) scrolled by the wheel, a notch a present,
+//!   then its glide: each present's CPU time (median, p99, most) and the layouts and paints it took;
+//! - `hover`: the pointer moved over that page's rows, one row a present: the same;
+//! - `nav_scroll`: the keys' Down through its rows, the focus eased into view: the same;
+//! - `tab_switch`: three such pages in Tabs, the shown one switched: a switch's first present and the next;
+//! - `open_window`: a window of 300 rows mounted (its first present), unmounted, and mounted again (the reopening's);
 //! - `pictures`: CJK and Arabic lines drawn by the reference renderer into `<folder>/ui_cjk_arabic.png`.
 //!
 //! The system's fonts are read for CJK and Arabic (Noto CJK, Noto Sans Arabic, or Windows' own): with none, their
@@ -362,9 +368,201 @@ fn pictures(dir: &str) {
     );
 }
 
+/// Microseconds of each present `f` made, `n` of them, with the layouts and paints they took: (median, p99, most).
+fn spread(u: &mut Ui, n: usize, mut f: impl FnMut(&mut Ui, usize)) -> Value {
+    let (l0, p0) = (u.core.work.layouts, u.core.work.paints);
+    let mut v: Vec<f64> = (0..n)
+        .map(|i| {
+            let t = Instant::now();
+            f(u, i);
+            t.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+    json!({"median_us": at(0.5), "p99_us": at(0.99), "most_us": at(1.0), "presents": n,
+        "layouts": u.core.work.layouts - l0, "paints": u.core.work.paints - p0})
+}
+
+/// A settings page as the menu's is: `rows` rows of a label and a value, each its own card with a border and a hover
+/// and focus look, down a Scroll filling a window of 1200 x 860; node ids from `base`.
+fn page_ops(base: u32, rows: u32, ops: &mut Vec<Value>) -> u32 {
+    let scroll = base;
+    ops.push(json!(["create", scroll, "Scroll", {"style": 13}]));
+    let mut id = base + 1;
+    for r in 0..rows {
+        let (row, ta, tb) = (id, id + 1, id + 2);
+        id += 3;
+        ops.push(json!(["create", row, "Pressable", {"style": 10, "onPress": true, "label": format!("Row {r}")}]));
+        ops.push(json!(["create", ta, "Text", {"style": 11}]));
+        ops.push(json!(["text", ta, format!("Setting number {r} of the page")]));
+        ops.push(json!(["create", tb, "Text", {"style": 12}]));
+        ops.push(json!(["text", tb, format!("{}%", r * 7 % 100)]));
+        ops.push(json!(["insert", row, ta, 0]));
+        ops.push(json!(["insert", row, tb, 0]));
+        ops.push(json!(["insert", scroll, row, 0]));
+    }
+    scroll
+}
+
+fn page_styles() -> Vec<Value> {
+    vec![
+        json!(["style", 10, {"flexDirection": "row", "gap": 12, "size": {"height": 52}, "flexShrink": 0,
+            "padding": {"left": 16, "right": 16}, "alignItems": "center", "background": "$surface", "borderRadius": 8,
+            "border": 1, "borderColor": "$border", "hover": {"background": "$selected"},
+            "focus": {"borderColor": "$focus", "border": 2}}]),
+        json!(["style", 11, {"flexGrow": 1, "color": "$ink"}]),
+        json!(["style", 12, {"color": "$accent", "size": {"width": 120}, "textAlign": "end"}]),
+        json!(["style", 13, {"flexGrow": 1, "gap": 6}]),
+    ]
+}
+
+/// A window of 1200 x 860 holding one settings page of `rows` rows, focused, mounted.
+fn page_window(rows: u32) -> Ui {
+    let mut u = Ui::new(1920, 1080);
+    let mut ops = page_styles();
+    ops.push(json!(["create", 1, "Window", {"title": "Page", "width": 1200, "height": 860}]));
+    let scroll = page_ops(2, rows, &mut ops);
+    ops.push(json!(["insert", 1, scroll, 0]));
+    ops.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(&Value::Array(ops));
+    let idle = Input { dt: 1.0 / 60.0, ..Input::default() };
+    for _ in 0..5 {
+        u.tick(&idle);
+    }
+    u
+}
+
+fn scroll_page() {
+    let mut u = page_window(120);
+    let over = u.core.middle_of((1, 2)).expect("the scroll laid out");
+    let notch = |at: [f32; 2]| Input {
+        dt: 1.0 / 60.0,
+        pointer: at,
+        wheel: [0.0, -1.0],
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    };
+    let still = Input { dt: 1.0 / 60.0, pointer: over, flags: flag::POINTER_IN, ..Input::default() };
+    let turned = notch(over);
+    let wheel = spread(&mut u, 90, |u, i| {
+        u.tick(if i % 2 == 0 { &turned } else { &still });
+    });
+    let glide = spread(&mut u, 60, |u, _| {
+        u.tick(&still);
+    });
+    let f = u.tick(&notch(over)).unwrap_or_default();
+    println!(
+        "{}",
+        json!({"measure": "scroll", "rows": 120, "wheel": wheel, "glide": glide, "scrolled": u.core.scroll_of((1, 2)).1,
+            "quads": f.list.quads.len(), "batches": f.list.batches.len()})
+    );
+}
+
+fn hover_page() {
+    let mut u = page_window(120);
+    let rows: Vec<[f32; 2]> = (0..14).filter_map(|r| u.core.middle_of((1, 3 + 3 * r))).collect();
+    let hover = spread(&mut u, 140, |u, i| {
+        u.tick(&Input { dt: 1.0 / 60.0, pointer: rows[i % rows.len()], flags: flag::POINTER_IN, ..Input::default() });
+    });
+    println!("{}", json!({"measure": "hover", "rows": 120, "move": hover}));
+}
+
+fn nav_scroll_page() {
+    let mut u = page_window(120);
+    let down = spread(&mut u, 100, |u, i| {
+        let nav = if i % 4 == 0 { nav::DOWN } else { 0 };
+        u.tick(&Input { dt: 1.0 / 60.0, nav, ..Input::default() });
+    });
+    println!("{}", json!({"measure": "nav_scroll", "rows": 120, "down": down, "focused": u.core.focused().1}));
+}
+
+fn tab_switch() {
+    let mut u = Ui::new(1920, 1080);
+    let mut ops = page_styles();
+    ops.push(json!(["create", 1, "Window", {"title": "Tabs", "width": 1200, "height": 860}]));
+    ops.push(json!(["create", 2, "Tabs", {"titles": ["One", "Two", "Three"], "selected": 0, "onChange": true}]));
+    ops.push(json!(["insert", 1, 2, 0]));
+    for t in 0..3u32 {
+        let scroll = page_ops(1000 * (t + 1), 120, &mut ops);
+        ops.push(json!(["insert", 2, scroll, 0]));
+    }
+    ops.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(&Value::Array(ops));
+    let idle = Input { dt: 1.0 / 60.0, ..Input::default() };
+    for _ in 0..5 {
+        u.tick(&idle);
+    }
+    let mut first = Vec::new();
+    let mut next = Vec::new();
+    let (l0, p0) = (u.core.work.layouts, u.core.work.paints);
+    for s in 1..=30u32 {
+        u.commit(&json!([["set", 2, {"titles": ["One", "Two", "Three"], "selected": s % 3, "onChange": true}]]));
+        let t = Instant::now();
+        u.tick(&idle);
+        first.push(t.elapsed().as_secs_f64() * 1e6);
+        let t = Instant::now();
+        u.tick(&idle);
+        next.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    first.sort_by(f64::total_cmp);
+    next.sort_by(f64::total_cmp);
+    println!(
+        "{}",
+        json!({"measure": "tab_switch", "rows_a_tab": 120, "first_present_median_us": first[first.len() / 2],
+            "first_present_most_us": first[first.len() - 1], "next_present_median_us": next[next.len() / 2],
+            "layouts": u.core.work.layouts - l0, "paints": u.core.work.paints - p0})
+    );
+}
+
+fn open_window() {
+    let mut u = Ui::new(1920, 1080);
+    let mut ops = page_styles();
+    ops.push(json!(["create", 1, "Window", {"title": "Big", "width": 1200, "height": 860}]));
+    let scroll = page_ops(2, 300, &mut ops);
+    ops.push(json!(["insert", 1, scroll, 0]));
+    u.commit(&Value::Array(ops));
+    let idle = Input { dt: 1.0 / 60.0, ..Input::default() };
+    u.tick(&idle);
+    let mut opens = Vec::new();
+    let mut reopens = Vec::new();
+    for n in 0..10 {
+        u.commit(&json!([["mount", 1, "window", {"focus": true}]]));
+        let t = Instant::now();
+        u.tick(&idle);
+        let us = t.elapsed().as_secs_f64() * 1e6;
+        if n == 0 {
+            opens.push(us)
+        } else {
+            reopens.push(us)
+        }
+        for _ in 0..3 {
+            u.tick(&idle);
+        }
+        u.commit(&json!([["unmount", 1]]));
+        for _ in 0..30 {
+            u.tick(&idle); // (its exit, if any, played out)
+        }
+    }
+    reopens.sort_by(f64::total_cmp);
+    println!(
+        "{}",
+        json!({"measure": "open_window", "rows": 300, "first_open_us": opens[0],
+            "reopen_median_us": reopens[reopens.len() / 2], "reopen_most_us": reopens[reopens.len() - 1]})
+    );
+}
+
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     idle_and_menu();
+    scroll_page();
+    hover_page();
+    nav_scroll_page();
+    tab_switch();
+    open_window();
+    if std::env::var_os("UI_METRICS_NEW_ONLY").is_some() {
+        return;
+    }
     nav_grid();
     pause_grid();
     cjk_4k();

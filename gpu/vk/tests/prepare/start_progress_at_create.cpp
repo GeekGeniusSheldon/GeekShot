@@ -29,12 +29,14 @@ static bool programs_load_at_create() { return true; }
 static void pcache_init() {}
 static bool pcache_file_rejected = false;
 static bool pcache_drop_stale() { return false; }
+static bool pcache_files_unused() { return false; }
 static int remove(const char*) { return 0; }
 struct Path { const char* c_str() const { return ""; } };
 static Path precompile_built_path() { return {}; }
 static bool precompile_covers_notes() { return covered; }
 static bool env_on(const char* name) { return prepare_only && !std::strcmp(name, "LONGSHOT_PREPARE_ONLY"); }
-static bool notes_lost_by_driver() { return false; }
+static bool notes_lost_by_driver(bool) { return false; }
+static bool precompile_marker_by_preparation() { return false; }
 struct StartNoteRefs {};   // (vk_draw.cpp: the start's kept references of the notes, let go when the load at create is not run)
 static StartNoteRefs start_note_refs_kept;
 static bool prepare_stopped() { return false; }
@@ -43,7 +45,7 @@ static void pipelines_drawn_open() {}   // (vk_draw.cpp: the record of the keys 
 static void precompile_warm(Progress progress) {
     for (size_t d = 0; d <= warm_n; d += 997) if (progress) progress(d, warm_n);
     if (progress) progress(warm_n, warm_n);
-    covered = warm_leaves_marker && !prepare_only;
+    covered = warm_leaves_marker;   // (the preparation's own warm leaves it too: warm_bounded.h leaves_marker)
 }
 static void precompile_at_create(Progress progress) {
     if (!create_n) return;   // (no workers, no progress: bounded_wait's kDone)
@@ -94,10 +96,14 @@ TEST_CASE("the start-up bar through a first start's two passes: under 100% until
     reset(true, false);
     run(tick);
     CHECK((!after_warm.empty() && after_warm.front() < 0.05 && bar.fraction() == 1.0));
-    // (a --prepare-shaders run: the warm alone, at 100% when it ends)
+    // (a --prepare-shaders run: the warm alone, at 100% when it ends; it left the marker and loads nothing at create calls after)
     reset(false, true);
     run(tick);
-    CHECK((after_warm.empty() && bar.fraction() == 1.0));
+    CHECK((after_warm.empty() && bar.fraction() == 1.0 && covered));
+    // (one that found the marker there already does not warm, and goes on to the second pass as before)
+    reset(true, true);
+    run(tick);
+    CHECK(!after_warm.empty());
     // (a warm that leaves no marker in a start: RX_VK_LOAD=start's path, with the start's own progress)
     warm_leaves_marker = false, fell_through_total = 0;
     reset(false, false);

@@ -3,6 +3,8 @@
 
 use std::sync::Mutex;
 
+use game_core::lock;
+
 /// A line of the mod's at info.
 pub fn say(line: String) {
     host_sys::log::info(&line);
@@ -16,7 +18,7 @@ pub fn debug(line: String) {
 /// A line said once a run (a warning that would repeat at every Save).
 pub fn once(line: &'static str) {
     static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut said = lock(&SAID);
     if !said.contains(&line) {
         said.push(line);
         host_sys::log::warn(line);

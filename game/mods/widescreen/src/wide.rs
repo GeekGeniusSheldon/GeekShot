@@ -1,6 +1,6 @@
 //! Widescreen and ultrawide: the picture's size and shape, the engine's site logic at `wide.*` and `ui.*`
-//! and the game's 2D layouts as the HUD's planner reads and moves them (host/hos_wide_ui.c,
-//! host/hos_wide_size.h).
+//! and the game's 2D layouts as the HUD's planner reads and moves them (host/hos_wide_ui.c; the picture's size is
+//! `wide_size`'s).
 //!
 //! The game draws a 2560x1440 picture whatever the screen and renders its scene at 1920x1080; its cameras use a 16:9
 //! ratio. With these sites the picture takes the window's shape (the height stays the game's, the width grows on an
@@ -16,7 +16,7 @@
 //! instruction instead of a replacement of it. The HUD's layout sites are from
 //! <https://github.com/NotRexed/Hookshot/pull/2843> (ozwaldorf's pane planner, "Extended" ultrawide menus).
 //!
-//! What is here: the sizes and the HUD's scales as numbers ([`wide_size`], [`UiShape`]), each site's register logic as
+//! What is here: the HUD's scales as numbers ([`UiShape`]; the sizes are `wide_size`'s), each site's register logic as
 //! a function of the values it reads, the game's layouts and panes ([`Layout`], [`Pane`]), the pause menu
 //! background's record and its pack and draw ([`PictureRecord`]), and the HUD screens' projections. The plan itself
 //! (which pane moves where) is the planner's ([`crate::panes`]). This was the core's ([`crate::wide`]): the
@@ -32,145 +32,6 @@ use game_core::mem;
 use guest::CallOpts;
 
 use crate::layout;
-
-// ---- the picture's size (host/hos_wide_size.h) ----
-
-/// Whether a custom output size is one the host and the menu accept (`hos_output_size_valid`): at least 640 x 360, at
-/// most 7680 x 2160's pixels (a 32:9 monitor's native size; 5120 x 2880 and every smaller size still fit), from 5:4 to
-/// 48:9.
-#[must_use]
-pub fn output_size_valid(w: u32, h: u32) -> bool {
-    let (w, h) = (u64::from(w), u64::from(h));
-    w >= 640 && h >= 360 && w * h <= 7680 * 2160 && w * 4 >= h * 5 && w * 9 <= h * 48
-}
-
-/// The Output resolution when none is chosen (`hos_output_default`): the game's docked picture, 2560 x 1440, or the
-/// main screen's own size (`sw` x `sh`, whole multiples of 8) where that has fewer pixels, so the game draws no more
-/// than the screen shows. A screen not known (0 x 0), or of no size the game takes, gets 2560 x 1440.
-#[must_use]
-pub fn output_default(sw: u32, sh: u32) -> (u32, u32) {
-    let (sw, sh) = (sw & !7, sh & !7);
-    if u64::from(sw) * u64::from(sh) < 2560 * 1440 && output_size_valid(sw, sh) { (sw, sh) } else { (2560, 1440) }
-}
-
-/// Whether an output size has a shape of its own (`hos_output_own_shape`): more than 1% off 16:9 (16:10, 4:3, 21:9,
-/// 32:9 ...). The picture then takes that shape, over `HOS_ASPECT` and the Aspect ratio row, which only shape a 16:9
-/// output.
-#[must_use]
-pub fn output_own_shape(w: u32, h: u32) -> bool {
-    if w == 0 || h == 0 {
-        return false;
-    }
-    let r = f64::from(w) / f64::from(h);
-    let game = 16.0 / 9.0;
-    r > game * 1.01 || r < game * 0.99
-}
-
-/// The narrowest picture for a screen: 5:4.
-pub const SCREEN_NARROWEST: f64 = 5.0 / 4.0;
-/// The narrowest picture for a headset: 3:4. A headset's eye is about square, most a little taller than wide, which no
-/// screen's picture is; 3:4 leaves room below the narrowest eyes.
-pub const HEADSET_NARROWEST: f64 = 3.0 / 4.0;
-
-/// Whether a screen of ratio `want` asks for a picture narrower than 16:9 (more than 1% under): wider than 1:1 for a
-/// screen (a square or taller one is not known as a shape: the game's own picture), any ratio for a `headset`
-/// (`hos_wide_shown`'s test).
-#[must_use]
-pub fn narrower(want: f64, headset: bool) -> bool {
-    want < 16.0 / 9.0 * 0.99 && want > if headset { 0.0 } else { 1.0 }
-}
-
-/// The screen's ratio as the picture takes it (`hos_wide_clamp`): 5:4 to 48:9, from 3:4 for a `headset` (the rounded
-/// value commonly used for `HOS_ASPECT` is 48:9).
-#[must_use]
-pub fn wide_clamp(want: f64, headset: bool) -> f64 {
-    let surround = 48.0 / 9.0;
-    let narrowest = if headset { HEADSET_NARROWEST } else { SCREEN_NARROWEST };
-    if want >= surround - 0.0001 {
-        surround
-    } else if want < narrowest {
-        narrowest
-    } else {
-        want
-    }
-}
-
-/// The most pixels a widescreen picture takes by default: 5120 x 2160's (a 21:9 screen at the 4K output; 7680 x 1440,
-/// 48:9 at 1440, has as many). The game's render targets come from a pool scaled with the picture's pixels: 915 MB for
-/// that, from the game's 305 MB for 2560 x 1440. (It was 3840 x 2160's: a 32:9 screen at the 4K output made a picture
-/// whose pool ran out as Kokiri Forest loaded, issue 1031.)
-pub const WIDE_MAX_PX: f64 = 5120.0 * 2160.0;
-
-/// The most pixels a widescreen picture takes (`hos_wide_max_px`): the switch `HOS_WIDE_MAX_PX=<pixels>`'s value
-/// (`max_switch`, read as C's `atof`) when it is at least 640 x 360's, else [`WIDE_MAX_PX`].
-#[must_use]
-pub fn wide_max_px(max_switch: Option<&str>) -> f64 {
-    let v = max_switch.map_or(0.0, leading_f64);
-    if v >= 640.0 * 360.0 { v } else { WIDE_MAX_PX }
-}
-
-/// C's `atof`: the longest number at the text's start (after spaces), 0 when there is none.
-fn leading_f64(s: &str) -> f64 {
-    let t = s.trim_start();
-    (1..=t.len()).rev().filter(|&n| t.is_char_boundary(n)).find_map(|n| t[..n].parse::<f64>().ok()).unwrap_or(0.0)
-}
-
-/// The Aspect ratio row as the game starts with it (`hos_aspect_on`): the monitor's shape (`true`) or the game's 16:9.
-/// `saved`: the options file's value, `None` without the line (the default: the monitor's shape); `version`: its
-/// `options_version`, 0 without one. A file from before version 6 wrote 16:9 whether chosen or not: on a screen
-/// narrower than 16:9 (more than 1% under, and wider than tall), where 16:9 only adds bars, that moves to the
-/// monitor's shape. An ultrawide keeps its 16:9, and a file from version 6 on keeps whichever it says.
-#[must_use]
-pub fn aspect_on(saved: Option<i32>, version: i32, screen_w: i32, screen_h: i32) -> bool {
-    let Some(saved) = saved else { return true };
-    if saved == 0
-        && version < 6
-        && screen_w > screen_h
-        && screen_h > 0
-        && f64::from(screen_w) / f64::from(screen_h) < 16.0 / 9.0 * 0.99
-    {
-        return true;
-    }
-    saved != 0
-}
-
-/// The picture for an output height at ratio `r` ([`wide_clamp`]'s), at most `max_px` pixels with the shape kept
-/// (`hos_wide_size`): `(width, height)`, the width in whole multiples of 8.
-#[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "the C's unsigned casts of positive sizes")]
-pub fn wide_size(out_h: u32, r: f64, max_px: f64) -> (u32, u32) {
-    let mut oh = out_h;
-    let mut ow = ((f64::from(oh) * r / 8.0 + 0.5) as u32) * 8;
-    if f64::from(ow) * f64::from(oh) > max_px {
-        // (the shape kept: at 48:9, 24 rows keep both sides aligned to 8 without changing the ratio)
-        let aligned = if r == 48.0 / 9.0 { 24 } else { 8 };
-        oh = (((max_px / r).sqrt() / f64::from(aligned)) as u32) * aligned;
-        ow = ((f64::from(oh) * r / 8.0) as u32) * 8;
-    }
-    (ow, oh)
-}
-
-/// The picture for an output of `ow` x `oh` drawn at ratio `r` ([`wide_clamp`]'s), at most `max_px` pixels
-/// (`hos_wide_picture`, [`wide_size`]). An output that is already that shape and a size the game accepts keeps its own
-/// pixels when that is more than `max_px`: 7680 x 2160, so a 32:9 monitor's native mode is not scaled to 6256 x 1760.
-/// Widening a smaller 16:9 output is a different shape from its output and stays on the budget. `max_set`: the budget
-/// is an explicit `HOS_WIDE_MAX_PX`, which holds for a native output too.
-#[must_use]
-pub fn wide_picture(ow: u32, oh: u32, r: f64, max_px: f64, max_set: bool) -> (u32, u32) {
-    let (w, h) = wide_size(oh, r, max_px);
-    if max_set || oh == 0 || !output_size_valid(ow, oh) {
-        return (w, h);
-    }
-    let got = f64::from(ow) / f64::from(oh);
-    let off = if got > r { got / r - 1.0 } else { r / got - 1.0 };
-    if off <= 0.02 && u64::from(ow) * u64::from(oh) > u64::from(w) * u64::from(h) { (ow, oh) } else { (w, h) }
-}
-
-/// Whether `HOS_WIDE_MAX_PX`'s text (`max_switch`) sets the budget ([`wide_max_px`] takes it): at least 640 x 360's.
-#[must_use]
-pub fn wide_max_set(max_switch: Option<&str>) -> bool {
-    max_switch.map_or(0.0, leading_f64) >= 640.0 * 360.0
-}
 
 // ---- the HUD's scales (hos_wide_ui_tick) ----
 
@@ -859,12 +720,6 @@ impl Pane {
         layout::PANE_YY.read(self.0)
     }
 
-    /// Its size on the canvas: its own width and height times its transform's scales.
-    #[must_use]
-    pub fn canvas_size(self) -> Option<(f32, f32)> {
-        Some((self.w()? * self.xx()?.abs(), self.h()? * self.yy()?.abs()))
-    }
-
     /// Its name's guest string, by its layout's file.
     #[must_use]
     pub fn name_ptr(self) -> Option<u64> {
@@ -1148,43 +1003,6 @@ mod tests {
     use host_sys::fake;
 
     #[test]
-    fn the_picture_keeps_the_height_and_takes_the_shape() {
-        assert_eq!(wide_size(1440, 21.0 / 9.0, WIDE_MAX_PX), (3360, 1440));
-        let (w, h) = wide_size(2160, 48.0 / 9.0, WIDE_MAX_PX);
-        assert!(f64::from(w) * f64::from(h) <= WIDE_MAX_PX, "{w}x{h}");
-        assert_eq!(h % 24, 0, "48:9 aligned to 24 rows");
-        assert_eq!(w % 8, 0);
-        assert_eq!(output_default(1280, 800), (1280, 800), "a Steam Deck");
-        assert_eq!(output_default(3840, 2160), (2560, 1440));
-        assert_eq!(output_default(0, 0), (2560, 1440));
-        assert!(output_own_shape(2560, 1600));
-        assert!(!output_own_shape(2560, 1440));
-        assert_eq!(wide_clamp(5.3333, false), 48.0 / 9.0);
-        assert_eq!(wide_clamp(1.0, false), 1.25);
-        assert_eq!(wide_max_px(Some("8294400")), 8_294_400.0);
-        assert_eq!(wide_max_px(Some("12")), WIDE_MAX_PX, "too small");
-        assert_eq!(wide_max_px(None), WIDE_MAX_PX);
-    }
-
-    #[test]
-    fn only_a_headset_takes_a_picture_narrower_than_5_4() {
-        // (a screen: 5:4 at the narrowest, a square or taller one no shape at all)
-        assert_eq!(wide_clamp(1.1, false), 5.0 / 4.0);
-        assert!(narrower(1.1, false) && !narrower(1.0, false) && !narrower(0.9, false));
-        // (a headset: an eye's shape, about square, down to 3:4)
-        assert_eq!(wide_clamp(0.9, true), 0.9);
-        assert_eq!(wide_clamp(1.0, true), 1.0);
-        assert_eq!(wide_clamp(0.5, true), 3.0 / 4.0);
-        assert!(narrower(0.9, true) && narrower(1.0, true) && narrower(0.5, true));
-        assert!(!narrower(0.0, true), "no shape known");
-        // (wider than 5:4 and up to 48:9, both the same)
-        for want in [1.25, 4.0 / 3.0, 1.6, 21.0 / 9.0, 48.0 / 9.0, 6.0] {
-            assert_eq!(wide_clamp(want, true), wide_clamp(want, false), "{want}");
-            assert_eq!(narrower(want, true), narrower(want, false), "{want}");
-        }
-    }
-
-    #[test]
     fn the_hud_reaches_its_areas_edges_and_no_further() {
         // (where the HUD's sides and its top and bottom land on the picture, -1 to 1 its edges: the canvas's edge moved
         // by ex and ey, through the projection's scales qx and qy)
@@ -1230,14 +1048,6 @@ mod tests {
         assert_eq!(game.area_edges(0.2, 0.2, [720.0, 720.0]), (384.0, 360.0));
         assert_eq!(game.in_area(0.5, 0.5, [720.0, 720.0]), game.in_area(0.5, 0.5, NO_REACH), "a half holds it");
         assert_eq!(game.area_edges(0.2, 0.2, [5000.0, 5000.0]), (layout::CANVAS_HALF, layout::CANVAS_HALF_Y));
-    }
-
-    #[test]
-    fn an_old_16_9_on_a_narrow_screen_takes_its_shape() {
-        assert!(aspect_on(None, 0, 1920, 1080));
-        assert!(aspect_on(Some(0), 5, 1280, 800), "16:10 from before version 6");
-        assert!(!aspect_on(Some(0), 6, 1280, 800));
-        assert!(!aspect_on(Some(0), 5, 3440, 1440), "an ultrawide keeps it");
     }
 
     #[test]

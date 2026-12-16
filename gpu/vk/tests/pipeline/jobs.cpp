@@ -1,6 +1,7 @@
 // The job queues (vk_jobs.cpp, cut, over stand-ins for the renderer): a waited-for job still queued runs once on the
 // waiting thread; jobs_hurry and jobs_push_late's order; a throwing job publishes its failure and wakes its waiter on every
 // path; and the shader and pipeline jobs' failure callbacks (cut) leave their resource ready and failed. A process per case.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"

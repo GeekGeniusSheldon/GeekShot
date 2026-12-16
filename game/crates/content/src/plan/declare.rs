@@ -142,6 +142,30 @@ fn only(obj: &Json, known: &[&str], what: &str) -> R {
     Ok(())
 }
 
+/// `d`'s `key` read by `read`: `Some(None)` when `d` has none, `None` when it has one `read` does not take (of the
+/// wrong type or value).
+fn opt<'j, T>(d: &'j Json, key: &str, read: impl FnOnce(&'j Json) -> Option<T>) -> Option<Option<T>> {
+    match d.get(key) {
+        None => Some(None),
+        Some(v) => read(v).map(Some),
+    }
+}
+
+/// `d`'s list `key` of at most `max` values (empty when it has none), `None` when it is no such list.
+fn opt_list<'j>(d: &'j Json, key: &str, max: usize) -> Option<&'j [Json]> {
+    opt(d, key, |v| v.as_array().filter(|a| a.len() <= max)).map(Option::unwrap_or_default)
+}
+
+/// `d`'s text `key`, one of `values` (`None` inside when it has none), `None` when it is another.
+fn opt_enum<'j>(d: &'j Json, key: &str, values: &[&str]) -> Option<Option<&'j str>> {
+    opt(d, key, |v| v.as_str().filter(|s| values.contains(s)))
+}
+
+/// `d`'s bool `key` (`None` inside when it has none), `None` when it is no bool.
+fn opt_bool(d: &Json, key: &str) -> Option<Option<bool>> {
+    opt(d, key, Json::as_bool)
+}
+
 /// A text with control tags (`{color:red}`, `{tag:2.1:0a00}`, `{{` and `}}`).
 fn tags_ok(t: &str, what: &str) -> R {
     crate::text::tagged_check(t).map_err(|e| format!("{what}: {e}"))
@@ -223,11 +247,8 @@ fn kit_ok(d: &Json, what: &str) -> R {
             seen.once(k, what)?;
         }
     }
-    let add = d.get("add");
-    if add.is_some_and(|a| a.as_array().is_none_or(|v| v.len() > 32)) {
-        bail!("{what}'s \"add\" is a list of at most 32 components");
-    }
-    for a in add.and_then(Json::as_array).unwrap_or_default() {
+    let Some(add) = opt_list(d, "add", 32) else { bail!("{what}'s \"add\" is a list of at most 32 components") };
+    for a in add {
         if a.as_object().is_none() {
             bail!("{what}'s \"add\" holds {{ ref, file }} or {{ ref, from }}");
         }
@@ -249,21 +270,14 @@ fn kit_ok(d: &Json, what: &str) -> R {
         }
         seen.once(r, what)?;
     }
-    let rem = d.get("remove");
-    if rem.is_some_and(|a| a.as_array().is_none_or(|v| v.len() > 32)) {
-        bail!("{what}'s \"remove\" is a list of at most 32 components");
-    }
-    for r in rem.and_then(Json::as_array).unwrap_or_default() {
+    let Some(rem) = opt_list(d, "remove", 32) else { bail!("{what}'s \"remove\" is a list of at most 32 components") };
+    for r in rem {
         let Some(r) = r.as_str().filter(|r| ref_ok(r)) else {
             bail!("{what}'s \"remove\" holds components' references (LiftableRef)");
         };
         seen.once(r, what)?;
     }
-    let scripts = d.get("scripts");
-    if scripts.is_some_and(|a| a.as_array().is_none_or(|v| v.len() > 16)) {
-        bail!("{what}'s \"scripts\" is a list of at most 16 names");
-    }
-    let scripts = scripts.and_then(Json::as_array).unwrap_or_default();
+    let Some(scripts) = opt_list(d, "scripts", 16) else { bail!("{what}'s \"scripts\" is a list of at most 16 names") };
     for (i, s) in scripts.iter().enumerate() {
         let Some(s) = s.as_str().filter(|s| script_name_ok(s)) else {
             bail!("{what}'s \"scripts\" holds scripted components' names (\"mymod.Flee\": parts between '.')");
@@ -282,7 +296,7 @@ pub(super) fn skin_file(v: &Json) -> Option<&str> {
 
 /// How a skin's image is encoded ("format"; "auto" when left out).
 pub(super) fn skin_format(v: &Json) -> &str {
-    if v.as_object().is_some() { str_field(v, "format").unwrap_or("auto") } else { "auto" }
+    str_field(v, "format").unwrap_or("auto")
 }
 
 /// An actor's "skin": an object of texture name: image, at most 32 (`docs/modding/assets.md`); its model's
@@ -300,16 +314,11 @@ fn skin_ok(c: &Content, d: &Json, what: &str, id: &str) -> R {
         if !texture_name_ok(k) {
             bail!("{what}'s skin: \"{}\" is no texture's name (letters, digits, _ . and -)", cut(k, 60));
         }
-        if m.as_object().is_some() {
-            only(m, &["file", "format"], "a skin's texture")?;
-        }
-        let file = if m.as_str().is_some() || m.as_object().is_some() { skin_file(m) } else { None };
-        if !file.is_some_and(|f| file_ok(f) && f.ends_with(".png")) {
+        only(m, &["file", "format"], "a skin's texture")?;
+        if !skin_file(m).is_some_and(|f| file_ok(f) && f.ends_with(".png")) {
             bail!("{what}'s skin of {} is a .png file in the mod's folder, or {{ file, format }}", cut(k, 60));
         }
-        let f = skin_format(m);
-        let bad_type = m.as_object().is_some() && m.get("format").is_some() && str_field(m, "format").is_none();
-        if bad_type || !matches!(f, "auto" | "bc7" | "rgba8") {
+        if opt_enum(m, "format", &["auto", "bc7", "rgba8"]).is_none() {
             bail!("{what}'s skin of {}: \"format\" is \"auto\", \"bc7\" or \"rgba8\"", cut(k, 60));
         }
         if members[..i].iter().any(|(o, _)| o == k) {
@@ -325,12 +334,12 @@ fn skin_ok(c: &Content, d: &Json, what: &str, id: &str) -> R {
 
 /// An animation's file (its value, or its "file").
 pub(super) fn anim_file(v: &Json) -> Option<&str> {
-    v.as_str().or_else(|| if v.as_object().is_some() { str_field(v, "file") } else { None })
+    v.as_str().or_else(|| str_field(v, "file"))
 }
 
 /// Whether an animation goes after the game's ("order": "last").
 pub(super) fn anim_last(v: &Json) -> bool {
-    v.as_object().is_some() && str_field(v, "order") == Some("last")
+    str_field(v, "order") == Some("last")
 }
 
 /// An actor's "animations": animation files of the mod's (.anim.bfres or .anim.bfres.zs, or `{ file, order }`), at
@@ -353,9 +362,7 @@ fn anims_ok(d: &Json, what: &str) -> R {
         }
     }
     for m in list {
-        if m.as_object().is_some() {
-            only(m, &["file", "order"], "an animation")?;
-        }
+        only(m, &["file", "order"], "an animation")?;
         let Some(f) =
             anim_file(m).filter(|f| file_ok(f) && (f.ends_with(".anim.bfres") || f.ends_with(".anim.bfres.zs")))
         else {
@@ -363,8 +370,7 @@ fn anims_ok(d: &Json, what: &str) -> R {
                 "{what}'s animations are .anim.bfres (or .anim.bfres.zs) files in the mod's folder, or {{ file, order }}"
             );
         };
-        let o = if m.as_object().is_some() { str_field(m, "order") } else { None };
-        if m.as_object().is_some() && m.get("order").is_some() && !matches!(o, Some("first" | "last")) {
+        if opt_enum(m, "order", &["first", "last"]).is_none() {
             bail!("{what}'s animation {}: \"order\" is \"first\" (before the game's) or \"last\"", cut(leaf(f), 60));
         }
     }
@@ -384,15 +390,11 @@ pub(super) fn icon_file(v: &Json, shadow: bool) -> Option<&str> {
 /// when left out).
 fn icon_ok(v: Option<&Json>) -> R {
     let Some(v) = v else { return Ok(()) };
-    if v.as_object().is_some() {
-        only(v, &["file", "shadow"], "an item's icon")?;
-    }
-    let sh = if v.as_object().is_some() { v.get("shadow") } else { None };
+    only(v, &["file", "shadow"], "an item's icon")?;
     for k in [false, true] {
         let f = icon_file(v, k);
-        if (v.as_str().is_none() && v.as_object().is_none())
-            || !f.is_some_and(|f| file_ok(f) && f.ends_with(".png"))
-            || (k && sh.is_some_and(|s| s.as_str().is_none()))
+        if !f.is_some_and(|f| file_ok(f) && f.ends_with(".png"))
+            || (k && v.get("shadow").is_some_and(|s| s.as_str().is_none()))
         {
             bail!("an item's \"icon\" is a .png image in the mod's folder (\"icons/x.png\"), or {{ file, shadow }}");
         }
@@ -410,17 +412,14 @@ fn slot_ok(v: Option<&Json>) -> R {
         }
         return Ok(());
     }
-    if v.as_object().is_some() && (v.get("page").is_some() || v.get("index").is_some()) {
+    if v.get("page").is_some() || v.get("index").is_some() {
         bail!(
             "an item's \"slot\": a new slot of the pause menu is not yet (its layout's panes are the game's): \
              {{ with: <an actor of a slot> }} puts the item in that slot"
         );
     }
     // (another field gets this message, not only()'s, as the C's did)
-    if v.as_object().is_none()
-        || only(v, &["with"], "an item's slot").is_err()
-        || !str_field(v, "with").is_some_and(game_name_ok)
-    {
+    if only(v, &["with"], "an item's slot").is_err() || !str_field(v, "with").is_some_and(game_name_ok) {
         bail!("an item's \"slot\" is {{ with: <an actor of a slot of the pause menu> }} (\"Item_X\")");
     }
     Ok(())
@@ -526,7 +525,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
 
 /// A model's texture: its file (a string, or `{ file, format, srgb }`).
 pub(super) fn model_texture_file(t: &Json) -> Option<&str> {
-    t.as_str().or_else(|| if t.as_object().is_some() { str_field(t, "file") } else { None })
+    t.as_str().or_else(|| str_field(t, "file"))
 }
 
 /// The texture a model's texture file is: its file name without .bntx.zs or .png.
@@ -540,17 +539,11 @@ fn model_ok(c: &Content, d: &Json) -> R<String> {
     if !str_field(d, "file").is_some_and(|f| file_ok(f) && f.ends_with(".bfres.zs")) {
         bail!("a model's \"file\" is its .bfres.zs file in the mod's folder (\"models/x.bfres.zs\")");
     }
-    let tex = d.get("textures");
-    if tex.is_some_and(|t| t.as_array().is_none_or(|v| v.len() > 64)) {
-        bail!("a model's \"textures\" is a list of at most 64 files");
-    }
-    let list = tex.and_then(Json::as_array).unwrap_or_default();
+    let Some(list) = opt_list(d, "textures", 64) else { bail!("a model's \"textures\" is a list of at most 64 files") };
     for (i, t) in list.iter().enumerate() {
         let f = model_texture_file(t);
         let png = f.is_some_and(|f| f.ends_with(".png"));
-        if t.as_object().is_some() {
-            only(t, &["file", "format", "srgb"], "a model's texture")?;
-        }
+        only(t, &["file", "format", "srgb"], "a model's texture")?;
         let Some(f) = f.filter(|f| file_ok(f) && (png || (t.as_str().is_some() && f.ends_with(".bntx.zs")))) else {
             bail!(
                 "a model's textures are .bntx.zs files in the mod's folder, or .png images (\"x.png\" or {{ file, \
@@ -566,15 +559,10 @@ fn model_ok(c: &Content, d: &Json) -> R<String> {
                 cut(l, 60)
             );
         }
-        let obj = t.as_object().is_some();
-        if let Some(fmt) = t.get("format").filter(|_| obj)
-            && !matches!(fmt.as_str(), Some("bc7" | "rgba8"))
-        {
+        if opt_enum(t, "format", &["bc7", "rgba8"]).is_none() {
             bail!("a model's texture {}: \"format\" is \"bc7\" or \"rgba8\"", cut(l, 60));
         }
-        if let Some(srgb) = t.get("srgb").filter(|_| obj)
-            && srgb.as_bool().is_none()
-        {
+        if opt_bool(t, "srgb").is_none() {
             bail!("a model's texture {}: \"srgb\" is true (colour) or false (data: normals, masks)", cut(l, 60));
         }
         let a = texture_name_of(f);
@@ -639,7 +627,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
         );
     }
     model_named_ok(c, d, what)?;
-    let id = format!("C{:08x}", super::fnv32(actor.as_bytes()));
+    let id = format!("C{:08x}", crate::fnv::hash32(actor.as_bytes()));
     kit_ok(d, what)?;
     skin_ok(c, d, what, &id)?;
     anims_ok(d, what)?;
@@ -663,7 +651,6 @@ pub(super) fn place_file(map: &str, adult: bool, layer: Option<&str>) -> String 
 fn place_ok(c: &Content, d: &Json) -> R<String> {
     const KNOWN: &[&str] = &["id", "map", "actor", "position", "rotation", "scale", "params", "age", "layer"];
     only(d, KNOWN, "a placement")?;
-    let (age, layer) = (str_field(d, "age"), str_field(d, "layer"));
     let Some(map) = str_field(d, "map").filter(|m| game_name_ok(m)) else {
         bail!("a placement's \"map\" is a map's name (SomeField)");
     };
@@ -693,12 +680,12 @@ fn place_ok(c: &Content, d: &Json) -> R<String> {
     if d.get("params").is_some_and(|p| p.as_object().is_none()) {
         bail!("a placement's \"params\" is an object (its Dynamic)");
     }
-    if d.get("age").is_some() && !matches!(age, Some("child" | "adult" | "both")) {
+    let Some(age) = opt_enum(d, "age", &["child", "adult", "both"]) else {
         bail!("a placement's \"age\" is \"child\", \"adult\" or \"both\"");
-    }
-    if d.get("layer").is_some() && !matches!(layer, Some("dynamic" | "static")) {
+    };
+    let Some(layer) = opt_enum(d, "layer", &["dynamic", "static"]) else {
         bail!("a placement's \"layer\" is \"dynamic\" or \"static\"");
-    }
+    };
     let file = place_file(map, age == Some("adult"), layer);
     Ok(format!("0x{:016x}", place_hash(&c.mod_id, &file, str_field(d, "id").unwrap_or_default())))
 }
@@ -836,13 +823,13 @@ fn path_ok(c: &Content, d: &Json) -> R<String> {
     if !str_field(d, "map").is_some_and(game_name_ok) {
         bail!("a path's \"map\" is a map's name (SomeVillage)");
     }
-    if d.get("age").is_some() && !matches!(str_field(d, "age"), Some("child" | "adult" | "both")) {
+    if opt_enum(d, "age", &["child", "adult", "both"]).is_none() {
         bail!("a path's \"age\" is \"child\", \"adult\" or \"both\"");
     }
-    if d.get("closed").is_some_and(|c| c.as_bool().is_none()) {
+    if opt_bool(d, "closed").is_none() {
         bail!("a path's \"closed\" is true (a circuit: its last point leads back to its first) or false");
     }
-    if d.get("curve").is_some() && !matches!(str_field(d, "curve"), Some("smooth" | "straight")) {
+    if opt_enum(d, "curve", &["smooth", "straight"]).is_none() {
         bail!("a path's \"curve\" is \"smooth\" (a curve through its points) or \"straight\"");
     }
     let closed = path_closed(d);
@@ -856,7 +843,7 @@ fn path_ok(c: &Content, d: &Json) -> R<String> {
     for (i, p) in list.iter().enumerate() {
         if p.as_object().is_some() {
             only(p, &["at", "corner", "wait", "animation", "face"], "a path's point")?;
-            if p.get("corner").is_some_and(|c| c.as_bool().is_none()) {
+            if opt_bool(p, "corner").is_none() {
                 bail!("a path's point {}: \"corner\" is true (the curve does not round it) or false", i + 1);
             }
             if p.get("wait").is_some_and(|w| !w.as_f64().is_some_and(|w| w > 0.0 && w <= PATH_WAIT)) {
@@ -1066,7 +1053,7 @@ fn patrol_ok(c: &Content, d: &Json) -> R<String> {
              map's two files"
         );
     }
-    if d.get("gait").is_some() && !matches!(str_field(d, "gait"), Some("walk" | "run")) {
+    if opt_enum(d, "gait", &["walk", "run"]).is_none() {
         bail!("a patrol's \"gait\" is \"walk\" or \"run\"");
     }
     let file = path_files(&path.json).into_iter().next().unwrap_or_default();
@@ -1136,7 +1123,7 @@ fn schedule_ok(c: &Content, d: &Json) -> R<String> {
                 );
             }
         }
-        if a.get("gait").is_some() && !matches!(str_field(a, "gait"), Some("walk" | "run")) {
+        if opt_enum(a, "gait", &["walk", "run"]).is_none() {
             bail!("a schedule's action {n}: \"gait\" is \"walk\" or \"run\"");
         }
         if list.len() == 1 {
@@ -1262,9 +1249,7 @@ fn add_ok(d: &Json, i: usize, ids: &mut Vec<String>) -> R {
             }
         }
         Some(2) => {
-            let ok = ch.is_some_and(|c| {
-                c.as_object().is_some() && count(c) == 2 && node_ref_ok(c.get("true")) && node_ref_ok(c.get("false"))
-            });
+            let ok = ch.is_some_and(|c| count(c) == 2 && node_ref_ok(c.get("true")) && node_ref_ok(c.get("false")));
             if !ok {
                 bail!("{w}'s \"children\" is {{ true: <node>, false: <node> }}");
             }
@@ -1279,8 +1264,7 @@ fn add_ok(d: &Json, i: usize, ids: &mut Vec<String>) -> R {
                 bail!("{w} has \"cases\" (1 to 254 of {{ is, child }}) and \"default\": a node");
             };
             for e in list {
-                let is = if e.as_object().is_some() { e.get("is") } else { None };
-                let ok = is.and_then(Json::as_f64).is_some_and(|n| n == f64::from(n as i32))
+                let ok = e.get("is").and_then(Json::as_f64).is_some_and(|n| n == f64::from(n as i32))
                     && count(e) == 2
                     && node_ref_ok(e.get("child"));
                 if !ok {
@@ -1307,18 +1291,15 @@ fn tree_ok(c: &Content, d: &Json) -> R<String> {
     let Some(rest) = str_field(d, "from").and_then(tree_rest) else {
         bail!("a tree's \"from\" is a behaviour tree of the pack: \"AI/<name>.<kind>.ainb\"");
     };
-    let (patch, add) = (d.get("patch"), d.get("add"));
-    if patch.is_some_and(|p| p.as_array().is_none_or(|v| v.len() > 256)) {
-        bail!("a tree's \"patch\" is a list of at most 256 changes");
-    }
-    if add.is_some_and(|a| a.as_array().is_none_or(|v| v.len() > crate::ainb::add::ADD_MAX)) {
+    let Some(patch) = opt_list(d, "patch", 256) else { bail!("a tree's \"patch\" is a list of at most 256 changes") };
+    let Some(add) = opt_list(d, "add", crate::ainb::add::ADD_MAX) else {
         bail!("a tree's \"add\" is a list of at most {} new nodes", crate::ainb::add::ADD_MAX);
-    }
+    };
     let mut ids = Vec::new();
-    for (i, o) in add.and_then(Json::as_array).unwrap_or_default().iter().enumerate() {
+    for (i, o) in add.iter().enumerate() {
         add_ok(o, i, &mut ids)?;
     }
-    for (i, o) in patch.and_then(Json::as_array).unwrap_or_default().iter().enumerate() {
+    for (i, o) in patch.iter().enumerate() {
         patch_op_ok(o, i)?;
     }
     let rest = &rest[..rest.len() - 5];
@@ -1338,8 +1319,7 @@ fn patch_op_ok(o: &Json, i: usize) -> R {
         Link,
         Root,
     }
-    let op = if o.as_object().is_some() { str_field(o, "op") } else { None };
-    let (op, known): (Op, &[&str]) = match op {
+    let (op, known): (Op, &[&str]) = match str_field(o, "op") {
         Some("param" | "input") => (Op::Param, &["op", "node", "name", "value"]),
         Some("blackboard") => (Op::Blackboard, &["op", "name", "value"]),
         Some("link") => (Op::Link, &["op", "node", "link", "to"]),
@@ -1437,14 +1417,14 @@ fn sound_ok(c: &Content, d: &Json) -> R<String> {
     if !str_field(d, "file").is_some_and(|f| file_ok(f) && (f.ends_with(".ogg") || f.ends_with(".wav"))) {
         bail!("a sound's \"file\" is an .ogg or .wav file in the mod's folder (\"music/theme.ogg\")");
     }
-    let (looped, start) = (d.get("loop"), d.get("loopStart"));
-    if looped.is_some_and(|l| l.as_bool().is_none()) {
+    let start = d.get("loopStart");
+    let Some(looped) = opt_bool(d, "loop") else {
         bail!("a sound's \"loop\" is true or false (left out: as the game's stream does)");
-    }
+    };
     if start.is_some_and(|s| !s.as_f64().is_some_and(|n| (0.0..1200.0).contains(&n))) {
         bail!("a sound's \"loopStart\" is where its loop starts, in seconds from its start: 0 to 1200");
     }
-    if start.is_some() && looped == Some(&Json::Bool(false)) {
+    if start.is_some() && looped == Some(false) {
         bail!("a sound with \"loop\": false has no \"loopStart\"");
     }
     if c.decls.iter().any(|e| e.kind == Kind::Sound && e.name == replace) {
@@ -1559,11 +1539,10 @@ fn flag_ok(c: &Content, src: Src<'_>) -> Result<String, DeclareError> {
         }
     }
     let mut name = format!("{}.{id}", c.word);
-    let saved = d.get("saved");
-    if saved.is_some_and(|s| s.as_bool().is_none()) {
+    let Some(saved) = opt_bool(d, "saved") else {
         return Err(invalid("a flag's \"saved\" is true (kept in the save) or false".to_owned()));
-    }
-    let keep = saved == Some(&Json::Bool(true));
+    };
+    let keep = saved == Some(true);
     if str_field(d, "kind") == Some("bool64") {
         // (a placement's done flag: its key the mod's placement of the same id)
         if !keep {

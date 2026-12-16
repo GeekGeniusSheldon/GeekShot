@@ -1,26 +1,9 @@
-//! What only the system can tell or do: the memory free, what a process tree holds, keeping the PC awake, a file
-//! removed when the PC restarts (Windows, for an administrator), the registry, a hidden console, a message box, a
-//! game's window brought to the front, a file's copy-on-write clone, and the children tied to the builder
-//! ([`crate::child`]).
+//! What only the system can tell or do: the memory free, what a process tree holds, keeping the PC awake, the
+//! registry, a hidden console, a message box, a game's window brought to the front, and the children tied to the
+//! builder ([`crate::child`]). A file's own (its clone, its identity, its removal at a restart): build_base's.
 //!
 //! Linux reads `/proc` and asks `prctl` for a child's end; Windows calls the Win32 functions through `windows-sys`.
 //! This is the builder's one place with `unsafe` (each call is a plain query on memory this module owns).
-
-/// `to` (an empty file) made a copy-on-write clone of `from` (Linux's FICLONE: Btrfs, XFS, bcachefs): whether it was.
-/// Elsewhere false (the caller copies the bytes).
-#[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
-pub(crate) fn reflink(from: &std::fs::File, to: &std::fs::File) -> bool {
-    use std::os::fd::AsRawFd;
-    // SAFETY: both are open files of this process; FICLONE reads the source's descriptor and nothing else.
-    unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE, from.as_raw_fd()) == 0 }
-}
-
-/// `to` made a copy-on-write clone of `from`: not on this system (false).
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn reflink(_: &std::fs::File, _: &std::fs::File) -> bool {
-    false
-}
 
 /// The memory available now, in bytes.
 pub(crate) fn available_memory() -> Option<u64> {
@@ -36,20 +19,6 @@ pub(crate) fn tree_resident(pid: u32) -> Option<u64> {
 /// window's build at 0 % CPU) while the build runs. Nothing to do elsewhere.
 pub fn stay_awake() {
     imp::stay_awake();
-}
-
-/// Windows: `path` (a file a running program holds) marked to be removed when the PC restarts: whether Windows took
-/// it. Windows keeps that list in the machine's registry, so it takes it only from an administrator; a player's build
-/// gets false, and the next build removes the file instead. Nothing to do elsewhere (a held file can be removed
-/// there): false.
-pub(crate) fn delete_at_restart(path: &std::path::Path) -> bool {
-    imp::delete_at_restart(path)
-}
-
-/// The file's volume serial and file id, following links; none if unreadable or either identifier is zero.
-#[cfg(windows)]
-pub(crate) fn file_id(path: &std::path::Path) -> Option<(u64, [u8; 16])> {
-    imp::file_id(path)
 }
 
 /// This process, and every process it starts from now on, at a low priority, so the PC stays usable while it compiles
@@ -414,10 +383,6 @@ mod imp {
         false
     }
 
-    pub(super) fn delete_at_restart(_path: &std::path::Path) -> bool {
-        false
-    }
-
     #[cfg(target_os = "linux")]
     #[allow(unsafe_code)]
     pub(super) fn tie(cmd: &mut std::process::Command) {
@@ -463,30 +428,6 @@ mod imp {
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
         PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
     };
-
-    pub(super) fn file_id(p: &std::path::Path) -> Option<(u64, [u8; 16])> {
-        use std::os::windows::fs::OpenOptionsExt;
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
-        };
-        // (no access asked: reading the id needs none, and a file another program has open still opens; a folder opens
-        // with backup semantics)
-        let f = std::fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p).ok()?;
-        // SAFETY: FILE_ID_INFO is plain data, valid all zero.
-        let mut info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
-        // SAFETY: the handle is the open file's, and info is a FILE_ID_INFO of the size given.
-        let ok = unsafe {
-            GetFileInformationByHandleEx(
-                f.as_raw_handle() as _,
-                FileIdInfo,
-                std::ptr::from_mut(&mut info).cast(),
-                std::mem::size_of::<FILE_ID_INFO>() as u32,
-            )
-        };
-        (ok != 0 && info.VolumeSerialNumber != 0 && info.FileId.Identifier != [0; 16])
-            .then_some((info.VolumeSerialNumber, info.FileId.Identifier))
-    }
 
     pub(super) fn available_memory() -> Option<u64> {
         let mut m =
@@ -888,20 +829,6 @@ mod imp {
         let _aware = PerMonitor::new();
         // SAFETY: a null rectangle lets the cursor go.
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null()) };
-    }
-
-    pub(super) fn delete_at_restart(path: &std::path::Path) -> bool {
-        use std::os::windows::ffi::OsStrExt;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: `wide` is a NUL-terminated path that outlives the call; a null target asks for a removal.
-        let taken = unsafe {
-            windows_sys::Win32::Storage::FileSystem::MoveFileExW(
-                wide.as_ptr(),
-                std::ptr::null(),
-                windows_sys::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT,
-            )
-        };
-        taken != 0
     }
 
     /// CREATE_NO_WINDOW: a console program started so opens no window of its own.

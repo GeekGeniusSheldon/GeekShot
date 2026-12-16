@@ -25,7 +25,7 @@ use crate::limits::{
     ALL_FRAME_WARN_NS, CALLBACK_NS, ENTRY_NS, MOD_FRAME_FAULT_NS, SETTLE_A_FRAME, SETTLE_NS, WARN_EVERY_NS,
 };
 use crate::natives::NativeSpec;
-use crate::runtime::{HostHooks, InspectLog, InspectNumbers, ModState, ModStats, Shared};
+use crate::runtime::{InspectLog, InspectNumbers, ModState, ModStats, Shared};
 use crate::worker::{Pool, WorkerServices};
 
 /// The script engine of the game's mods.
@@ -92,12 +92,11 @@ pub enum TestPoll {
 
 impl QuickJsHost {
     /// The host over the generated tables, with the services' native members of Longshot's JavaScript (the game's:
-    /// [`crate::NATIVES`]), the hooks (the game's: [`crate::ServiceHooks`]), and what a worker's runtime calls the API
-    /// with.
+    /// [`crate::NATIVES`]) and what a worker's runtime calls the API with.
     #[must_use]
-    pub fn new(natives: &'static [NativeSpec], hooks: Box<dyn HostHooks>, worker_services: WorkerServices) -> Self {
+    pub fn new(natives: &'static [NativeSpec], worker_services: WorkerServices) -> Self {
         let tables = bind::tables::tables();
-        let shared = Shared::new(tables, natives, hooks, Arc::new(Settlements::default()));
+        let shared = Shared::new(tables, natives, Arc::new(Settlements::default()));
         let pool = Pool::new(tables, natives, worker_services);
         *shared.pool.borrow_mut() = Some(Arc::clone(&pool));
         Self {

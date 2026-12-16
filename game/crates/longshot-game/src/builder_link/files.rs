@@ -18,10 +18,8 @@
 //! sent a request the builder refused as malformed (it drops that connection), is made again at most once a second.
 //! What the builder served and refused is counted ([`counts`]; logged at the start's stages, runtime.rs).
 
-/// The request's head.
-pub const HEAD: usize = 24;
-/// The most bytes of one path (`HOS_PATH_CAP`).
-pub const PATH_BYTES: usize = 4096;
+use wire::files::{HEAD, Op, PATH_BYTES};
+
 /// The file service's ops (build_core::files_rules::Op): open, a handle (Windows) or a descriptor (Linux).
 pub const GAME_FILE_OPEN: u8 = 1;
 /// What it is.
@@ -36,35 +34,20 @@ pub const GAME_FILE_RMDIR: u8 = 5;
 pub const GAME_FILE_RENAME: u8 = 6;
 /// A folder opened to list it only.
 pub const GAME_FILE_LIST: u8 = 7;
-/// The first op.
-pub const OP_FIRST: u8 = GAME_FILE_OPEN;
-/// The last op (LIST).
-pub const OP_LAST: u8 = GAME_FILE_LIST;
-/// RENAME, the one op with a second path.
-pub const OP_RENAME: u8 = GAME_FILE_RENAME;
 
 /// One request put into `out` (`args` the system's own four): its bytes, `None` when an op is unknown, a path is empty
 /// or too long, RENAME has no target (or another op has one), or it does not fit.
 #[must_use]
 pub fn put_request(out: &mut [u8], op: u8, args: [u32; 4], path: &[u8], path2: &[u8]) -> Option<usize> {
     let (a, b) = (path.len(), path2.len());
-    let n = HEAD + a + b;
-    if !(OP_FIRST..=OP_LAST).contains(&op) || a == 0 || a > PATH_BYTES || b > PATH_BYTES || n > out.len() {
+    let known = Op::of(op)?;
+    if a == 0 || a > PATH_BYTES || b > PATH_BYTES || HEAD + a + b > out.len() {
         return None;
     }
-    if (op == OP_RENAME) != (b != 0) || path.contains(&0) || path2.contains(&0) {
+    if (known == Op::Rename) != (b != 0) || path.contains(&0) || path2.contains(&0) {
         return None;
     }
-    out[..HEAD].fill(0);
-    out[0] = op;
-    for (i, v) in args.iter().enumerate() {
-        out[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes());
-    }
-    out[20..22].copy_from_slice(&(a as u16).to_le_bytes());
-    out[22..24].copy_from_slice(&(b as u16).to_le_bytes());
-    out[HEAD..HEAD + a].copy_from_slice(path);
-    out[HEAD + a..n].copy_from_slice(path2);
-    Some(n)
+    Some(wire::files::put(out, op, args, path, path2))
 }
 
 /// Whether `name` matches a FindFirstFileExW `pattern`: `*` any run, `?` one character, by NTFS's ASCII case folding
@@ -293,10 +276,35 @@ pub use client::ask;
 mod tests {
     use super::*;
 
+    /// `parts`' hex digits as bytes (the wire's pinned bytes, written in rows).
+    fn unhex(parts: &[&str]) -> Vec<u8> {
+        let s: String = parts.concat();
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A RENAME's bytes, as the builder's side (build_core::files_rules) pins them too.
+    const RENAME_WIRE: &[&str] = &["060000000100000002000000030000000400000003000100612f6263"];
+
+    /// game/game.h's ops are the wire's.
+    #[test]
+    fn the_ops_are_the_wire_s() {
+        let ops = [GAME_FILE_OPEN, GAME_FILE_STAT, GAME_FILE_MKDIR, GAME_FILE_DELETE, GAME_FILE_RMDIR];
+        let theirs = [Op::Open, Op::Stat, Op::Mkdir, Op::Delete, Op::Rmdir, Op::Rename, Op::List].map(|o| o as u8);
+        assert_eq!([ops.as_slice(), &[GAME_FILE_RENAME, GAME_FILE_LIST]].concat(), theirs);
+    }
+
+    /// A request's bytes, pinned: both sides of the wire hold the same.
+    #[test]
+    fn the_wire_s_bytes_are_pinned() {
+        let mut b = [0u8; 64];
+        let n = put_request(&mut b, GAME_FILE_RENAME, [1, 2, 3, 4], b"a/b", b"c").unwrap();
+        assert_eq!(b[..n].to_vec(), unhex(RENAME_WIRE));
+    }
+
     #[test]
     fn a_request_is_put_in_the_services_form() {
         let mut b = [0u8; 256];
-        let n = put_request(&mut b, OP_RENAME, [1, 0, 0, 0], br"C:\G\cache\a.tmp", br"C:\G\cache\a").unwrap();
+        let n = put_request(&mut b, GAME_FILE_RENAME, [1, 0, 0, 0], br"C:\G\cache\a.tmp", br"C:\G\cache\a").unwrap();
         assert_eq!(n, HEAD + 16 + 12);
         assert_eq!(&b[..4], &[6, 0, 0, 0]);
         assert_eq!(&b[4..8], &1u32.to_le_bytes());
@@ -314,10 +322,13 @@ mod tests {
     fn a_request_no_windows_call_makes_is_not_put() {
         let mut b = vec![0u8; HEAD + 2 * PATH_BYTES + 8];
         assert!(put_request(&mut b, 0, [0, 0, 3, 0], b"C:\\x", b"").is_none(), "op 0");
-        assert!(put_request(&mut b, OP_LAST + 1, [0, 0, 3, 0], b"C:\\x", b"").is_none(), "an op past the last");
+        assert!(put_request(&mut b, GAME_FILE_LIST + 1, [0, 0, 3, 0], b"C:\\x", b"").is_none(), "an op past the last");
         assert!(put_request(&mut b, 1, [0, 0, 3, 0], b"", b"").is_none(), "an empty path");
         assert!(put_request(&mut b, 1, [0, 0, 3, 0], b"C:\\x", b"C:\\y").is_none(), "a second path on an open");
-        assert!(put_request(&mut b, OP_RENAME, [0, 0, 0, 0], b"C:\\x", b"").is_none(), "a rename with no target");
+        assert!(
+            put_request(&mut b, GAME_FILE_RENAME, [0, 0, 0, 0], b"C:\\x", b"").is_none(),
+            "a rename with no target"
+        );
         assert!(put_request(&mut b, 1, [0, 0, 3, 0], b"C:\\a\0b", b"").is_none(), "a NUL in the path");
         let long = vec![b'a'; PATH_BYTES];
         assert_eq!(put_request(&mut b, 1, [0, 0, 3, 0], &long, b""), Some(HEAD + PATH_BYTES), "4096 bytes");

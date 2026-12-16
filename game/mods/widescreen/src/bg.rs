@@ -23,6 +23,7 @@ use guest::GuestCtx;
 use crate::names::Rule;
 use crate::state::{MENUS_FAST, with_ui};
 use crate::ui::Ui;
+use game_core::lock;
 
 /// The drawers split at once at most.
 pub const SPLITS: usize = 8;
@@ -85,7 +86,7 @@ pub(crate) fn drawing(drawer: u64) -> bool {
 static TOLD: AtomicBool = AtomicBool::new(false);
 
 fn splits() -> std::sync::MutexGuard<'static, [Split; SPLITS]> {
-    SPLITS_NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&SPLITS_NOW)
 }
 
 fn find(s: &[Split; SPLITS], drawer: u64) -> Option<usize> {

@@ -94,6 +94,9 @@
  "{name} needs:": "{name} нужно:",
  "Open debug page": "Открыть страницу отладки",
  "Enter closes the menu and opens {name}'s debug page in play, if it has one. Its key (above) opens and closes it too; Esc closes it.": "Enter закрывает меню и открывает страницу отладки {name} в игре, если она есть. Её клавиша (выше) тоже открывает и закрывает её; Esc закрывает её.",
+ "Sound volume": "Громкость звуков",
+ "How loud this mod's own sounds are, over the game's (after the Audio tab's Volume).": "Громкость собственных звуков этого мода поверх звуков игры (после Громкости на вкладке «Звук»).",
+ "A key that opens this mod's debug page over the game, and closes it again. None until you set one.": "Клавиша, которая открывает страницу отладки этого мода поверх игры и снова закрывает её. Не задана, пока вы её не назначите.",
  "Needs your OK": "Нужно ваше согласие",
  "Waits for a build": "Ждёт сборки",
  "Starting": "Запуск",
@@ -178,5 +181,6 @@
  "1 mod did not load. See why in the Mods tab.": "Не загрузился 1 мод. Причина на вкладке «Моды».",
  "{n} mods did not load. See why in the Mods tab.": "Не загрузились моды: {n}. Причина на вкладке «Моды».",
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Может рисовать свои метки на карте и мини-карте, показывать или скрывать значки карты игры, а также перемещать курсор и этаж карты",
- "Can make Navi say one of her lines": "Может заставить Нави произнести одну из её фраз"
+ "Can make Navi say one of her lines": "Может заставить Нави произнести одну из её фраз",
+ "Can make the game's characters and objects play their own sounds": "Может заставлять персонажей и объекты игры воспроизводить их собственные звуки"
 }

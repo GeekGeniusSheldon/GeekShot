@@ -14,7 +14,9 @@
 
 use std::sync::OnceLock;
 
-use game_core::debug::{AGE_ACTION, HOUR_ACTION, INVENTORY_ACTION, INVENTORY_TOGGLE, TELEPORT_ACTION};
+use game_core::debug::{
+    AGE_ACTION, HOUR_ACTION, INVENTORY_ACTION, INVENTORY_RELOCK, INVENTORY_UNLOCK, TELEPORT_ACTION,
+};
 use game_core::travel::Inventory;
 
 /// Mark position's key.
@@ -68,7 +70,8 @@ pub fn action_of(key: &str, mut choice: impl FnMut(&str) -> i64) -> Option<i32> 
 
 /// The actions that set item `item` (an index of [`game_core::travel::INVENTORY_ITEMS`]) from `have` to `want`, at most
 /// `most` (the wallet cap for rupees, up to [`RUPEE_MOST`], or [`AMOUNT_MOST`] for other counts): one unlock or
-/// relock for an item Link has or not, else steps of at most 63 (the game side's `op - 64`). Empty when nothing changes.
+/// relock for an item Link has or not (each the one wanted, so that an earlier edit that gave or took it meanwhile is
+/// not undone), else steps of at most 63 (the game side's `op - 64`). Empty when nothing changes.
 #[must_use]
 pub fn inventory_actions(item: usize, amount: bool, have: i32, want: i32, most: i32) -> Vec<i32> {
     let Ok(base) = i32::try_from(item).map(|i| INVENTORY_ACTION + i * 256) else { return Vec::new() };
@@ -76,7 +79,8 @@ pub fn inventory_actions(item: usize, amount: bool, have: i32, want: i32, most: 
         return if (have > 0) == (want > 0) {
             Vec::new()
         } else {
-            vec![base + i32::try_from(INVENTORY_TOGGLE).unwrap_or(200)]
+            let op = if want > 0 { INVENTORY_UNLOCK } else { INVENTORY_RELOCK };
+            vec![base + i32::try_from(op).unwrap_or(0)]
         };
     }
     let mut out = Vec::new();
@@ -346,9 +350,9 @@ mod tests {
         assert_eq!(inventory_actions(2, true, 5, 5, AMOUNT_MOST), Vec::<i32>::new());
         assert_eq!(inventory_actions(2, true, 0, 100, AMOUNT_MOST), vec![3000 + 512 + 64 + 63, 3000 + 512 + 64 + 37]);
         assert_eq!(inventory_actions(2, true, 10, 4, AMOUNT_MOST), vec![3000 + 512 + 64 - 6]);
-        assert_eq!(inventory_actions(0, false, 0, 1, AMOUNT_MOST), vec![3000 + 200], "an unlock");
+        assert_eq!(inventory_actions(0, false, 0, 1, AMOUNT_MOST), vec![3000 + 201], "an unlock");
         assert_eq!(inventory_actions(0, false, 1, 3, AMOUNT_MOST), Vec::<i32>::new(), "had it, has it");
-        assert_eq!(inventory_actions(0, false, 1, 0, AMOUNT_MOST), vec![3000 + 200], "a relock");
+        assert_eq!(inventory_actions(0, false, 1, 0, AMOUNT_MOST), vec![3000 + 202], "a relock");
     }
 
     #[test]
@@ -356,15 +360,16 @@ mod tests {
         let d = parse(DEBUG_JSON).expect("debug.json reads");
         let quiver = row(&d, "inv_quiver");
         let [small, medium, large] = quiver.items[..] else { panic!("three quivers") };
-        let toggle = |i: usize| 3000 + 256 * i32::try_from(i).unwrap_or(0) + 200;
+        let code = |i: usize, op: i32| 3000 + 256 * i32::try_from(i).unwrap_or(0) + op;
+        let (unlock, relock) = (|i: usize| code(i, 201), |i: usize| code(i, 202));
         let mut counts = vec![Some(0); d.items.len()];
         assert_eq!(quiver.value(&d, &counts, 3), Some(0));
         counts[small] = Some(1);
         counts[large] = Some(1);
         assert_eq!(quiver.value(&d, &counts, 3), Some(3), "the highest held");
         let mut inventory = Inventory { counts, ..Inventory::default() };
-        assert_eq!(quiver.actions(&d, &inventory, 2), vec![toggle(large), toggle(medium)], "above taken, wanted given");
-        assert_eq!(quiver.actions(&d, &inventory, 0), vec![toggle(large), toggle(small)], "none: every tier taken");
+        assert_eq!(quiver.actions(&d, &inventory, 2), vec![relock(large), unlock(medium)], "above taken, wanted given");
+        assert_eq!(quiver.actions(&d, &inventory, 0), vec![relock(large), relock(small)], "none: every tier taken");
         assert_eq!(quiver.actions(&d, &inventory, 3), Vec::<i32>::new());
         assert_eq!(quiver.value(&d, &[], 3), None, "no save: not known");
         assert_eq!(quiver.actions(&d, &Inventory::default(), 2), Vec::<i32>::new(), "no save: nothing");

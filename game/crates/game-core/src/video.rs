@@ -30,18 +30,14 @@
 //! [`real_time`]. The environment switches (gpu/vk/switches.def) are read once, as the C did: [`Switches`].
 
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 
 use game_sites::SiteCx;
 use game_sites::rules::{self, ValueId};
 use guest::GuestCtx;
 
 use crate::layout::video as layout;
-
-/// A lock that a panic elsewhere did not leave unusable (the game build aborts on a panic; tests go on).
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::lock;
 
 // ---- the environment switches ----
 
@@ -78,8 +74,8 @@ impl Switches {
         // (HOS_FPS_MOVIE, HOS_FRAME_CARRY and HOS_REALTIME_WINDOW were the C's A/Bs of settled steps: gone, their
         // defaults kept)
         Self {
-            fps_step: switch_on("HOS_FPS_STEP", d.fps_step),
-            fps_log: switch_on("HOS_FPS_LOG", d.fps_log),
+            fps_step: host_sys::paths::switch_on_or("HOS_FPS_STEP", d.fps_step),
+            fps_log: host_sys::paths::switch_on_or("HOS_FPS_LOG", d.fps_log),
             fps_target: host_sys::paths::switch("HOS_FPS_TARGET").map_or(0, |v| atoi(&v)),
             ..d
         }
@@ -90,18 +86,6 @@ impl Switches {
 fn switches() -> &'static Switches {
     static S: OnceLock<Switches> = OnceLock::new();
     S.get_or_init(Switches::read)
-}
-
-/// Whether a switch's value says off (`env_value_off`): empty, `0`, `false`, `off` or `no`, any case, the spaces
-/// around it not counted.
-fn value_off(v: &str) -> bool {
-    let t = v.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r', '\n']);
-    t.is_empty() || ["0", "false", "off", "no"].iter().any(|w| t.eq_ignore_ascii_case(w))
-}
-
-/// A switch read as `env_on_or`: `default` when it is unset, else on unless its value says off.
-fn switch_on(name: &str, default: bool) -> bool {
-    host_sys::paths::switch(name).map_or(default, |v| !value_off(&v))
 }
 
 /// C's `atoi`, which the C read these numbers with: spaces skipped, a sign, the decimal digits that follow; 0 when
@@ -1403,8 +1387,8 @@ static REALTIME: Mutex<Realtime> = Mutex::new(Realtime::new());
 pub fn presented(now_ns: i64, cap: u32) {
     set_frame_cap(cap);
     let now = host_sys::settings_link::now();
-    REAL_TIME.store(now.as_ref().is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);
-    set_camera_speed(now.as_ref().map_or(100, |s| s.camera_speed));
+    REAL_TIME.store(now.is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);
+    set_camera_speed(now.map_or(100, |s| s.camera_speed));
     let Some(module) = graphics_module() else { return };
     let present = Present {
         now_ns,
@@ -1445,13 +1429,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_says_off_as_the_c_reads_it() {
-        for v in ["", " ", "0", "FALSE", " off\r\n", "No"] {
-            assert!(value_off(v), "{v:?}");
-        }
-        for v in ["1", "on", "yes", "00", "offf"] {
-            assert!(!value_off(v), "{v:?}");
-        }
+    fn atoi_reads_as_the_c() {
         assert_eq!(atoi(" 42x"), 42);
         assert_eq!(atoi("-7"), -7);
         assert_eq!(atoi("x"), 0, "no digits: 0, as atoi");

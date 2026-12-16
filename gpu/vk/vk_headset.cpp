@@ -33,6 +33,7 @@
 
 #define XR_NO_PROTOTYPES   // (each function is asked of the runtime: XR_CALLS)
 #define XR_USE_GRAPHICS_API_VULKAN
+#include "thread_stack.h"   // (macOS: a thread with the renderer's stack, not the 512 KiB default)
 #include "../../third_party/openxr/include/openxr/openxr_platform.h"
 
 namespace mkwvk {
@@ -55,7 +56,7 @@ std::mutex life;
 bool close_asked = false;   // (under life)
 // (under life; never destroyed, as the State: an exit that skips the close, which Windows ends with the renderer's static
 // destructors, would find it joinable, and a joinable std::thread's destructor calls std::terminate)
-std::thread& worker = *new std::thread;
+thread_stack::thread& worker = *new thread_stack::thread;
 
 #define XR_CALLS(X)                                                                                                         \
     X(xrDestroyInstance) X(xrGetInstanceProperties) X(xrGetSystem) X(xrGetSystemProperties) X(xrPollEvent)                  \
@@ -620,14 +621,14 @@ void start() {
     std::lock_guard lk(life);
     if (close_asked) return let_go();   // (the game closed while the session was made: it never runs)
     on_flag.store(true, std::memory_order_relaxed);
-    worker = std::thread(run);
+    worker = thread_stack::thread(run);
 }
 
 void close() {
     std::unique_lock lk(life);
     close_asked = true;
     if (!worker.joinable()) return;   // (the row off, the start refused, or a close already under way)
-    std::thread t = std::move(worker);
+    thread_stack::thread t = std::move(worker);
     lk.unlock();
     State& s = st();
     s.closing.store(true, std::memory_order_release);

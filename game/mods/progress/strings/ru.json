@@ -16,8 +16,6 @@
  "Progress: the area's corner": "Прогресс: боковая панель области",
  "Skulltulas": "скультул",
  "hearts": "сердец",
- "Story: {step}": "Сюжет: {step}",
- "{kind}: {name}": "{kind}: {name}",
  "Line": "Пункт",
  "Areas and lines": "Области и пункты",
  "List": "Список",
@@ -25,6 +23,12 @@
  "List / Map": "Список / Карта",
  "Points": "Точки",
  "Mark on the spot": "Отметить на месте",
+ "Pin": "Закрепить",
+ "Progress": "Прогресс",
+ "Open the Progress window": "Открыть окно прогресса",
+ "Reading the save…": "Чтение сохранения…",
+ "Nothing feasible here now.": "Здесь сейчас ничего нельзя сделать.",
+ "Mark": "Отметить",
  "Remove the mark": "Убрать отметку",
  "Remove the marks ({n})": "Убрать отметки ({n})",
  "Floors": "Этажи",
@@ -36,5 +40,9 @@
  "Close": "Закрыть",
  "{n} feasible": "доступно: {n}",
  "{n} done": "сделано: {n}",
- "{n} total": "всего: {n}"
+ "{n} total": "всего: {n}",
+ "Skull Kid": "Скалл Кид",
+ "Skull Kids": "Скалл Киды",
+ "Bridge": "Мост",
+ "An exit that leads back to {place}": "Выход обратно в: {place}"
 }

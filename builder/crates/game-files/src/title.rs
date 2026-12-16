@@ -7,7 +7,7 @@
 //! name the game is "Longshot".
 
 use crate::nup::{Nup, read_at};
-use build_core::{IoContext, Result};
+use build_base::{IoContext, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -77,10 +77,10 @@ pub fn from_nup(nup: &Nup) -> Result<Option<(String, Option<Vec<u8>>)>> {
 /// The game folder's copy of what was read (each file written only when it changed).
 pub fn keep(game: &Path, name: &str, icon: Option<&[u8]>) -> Result<()> {
     if !name.is_empty() {
-        build_core::fsx::write_if_changed(&game.join(TITLE_FILE), format!("{name}{SUFFIX}\n").as_bytes())?;
+        build_base::fsx::write_if_changed(&game.join(TITLE_FILE), format!("{name}{SUFFIX}\n").as_bytes())?;
     }
     if let Some(icon) = icon {
-        build_core::fsx::write_if_changed(&game.join(ICON_FILE), icon)?;
+        build_base::fsx::write_if_changed(&game.join(ICON_FILE), icon)?;
     }
     Ok(())
 }

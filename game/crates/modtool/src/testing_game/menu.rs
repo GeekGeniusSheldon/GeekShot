@@ -406,9 +406,10 @@ pub fn preview(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...] })`: what this PC can run, as
-/// the renderer's capabilities say it: each output size, the picture it makes, and whether it is the monitor's own or
-/// Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet).
+/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...], aspect?: "21:9",
+/// shapes?: ["4:3", ...] })`: what this PC can run, as the renderer's capabilities say it: each output size, the
+/// picture it makes, and whether it is the monitor's own or Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet);
+/// the monitor's shape, the Aspect ratio's value 1 (`""` not known), and the other shapes it offers, 2 on.
 pub fn caps(a: &J) -> Result<J, String> {
     bump();
     let mut c = host_sys::settings_link::LsCapabilities::default();
@@ -425,6 +426,16 @@ pub fn caps(a: &J) -> Result<J, String> {
             ..Default::default()
         };
         c.n_sizes = u16::try_from(i + 1).unwrap_or(u16::MAX);
+    }
+    if let Some(shape) = a.get("aspect").and_then(J::as_str) {
+        let shapes = a.get("shapes").and_then(J::as_array).into_iter().flatten().filter_map(J::as_str);
+        let mut n = 0;
+        for (field, name) in c.aspects.iter_mut().zip(std::iter::once(shape).chain(shapes)) {
+            let at = name.len().min(field.len() - 1);
+            field[..at].copy_from_slice(&name.as_bytes()[..at]);
+            n += 1;
+        }
+        (c.n_aspects, c.aspect_monitors) = (n, 1);
     }
     host_sys::settings_link::fake_set(Some(c), host_sys::settings_link::status());
     Ok(J::Null)
@@ -718,8 +729,9 @@ fn status_of(name: &str) -> PageStatus {
 
 /// `game.modsTab.put(tab)`: the tab from now on. Each mod `{ id, name?, enabled?, system?, required?, live?, detail?,
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
-/// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
-/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
+/// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
+/// mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
+/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
 /// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
@@ -752,7 +764,19 @@ pub fn put(a: &J) -> Result<J, String> {
                     live,
                     can_restart: b(&p, "canRestart").unwrap_or(false),
                     settings: page_settings(&p)?,
-                    debug_key: None,
+                    // (its Open debug page key, the host's row, at its default)
+                    debug_key: b(&p, "debugKey").unwrap_or(false).then(|| {
+                        let [_, spec] = api::settings::service::host_rows();
+                        api::settings::SettingRow {
+                            value: spec.default.to_string(),
+                            is_default: true,
+                            editable: true,
+                            hint: String::new(),
+                            locked: String::new(),
+                            spec,
+                        }
+                    }),
+                    debug_page: b(&p, "debugPage").unwrap_or(false),
                     // (each { name, granted?, optional?, names? }: its words and risk the schema's)
                     permissions: p
                         .get("permissions")
@@ -822,7 +846,14 @@ pub fn put(a: &J) -> Result<J, String> {
                     key: k.get("key").and_then(J::as_str).map(str::to_owned),
                     pad: k.get("pad").and_then(J::as_str).map(str::to_owned),
                     setting: b(k, "setting").unwrap_or(false),
-                    clashes: Vec::new(),
+                    // (the others it shares an input with, by their place in the list, as the game finds them)
+                    clashes: k
+                        .get("clashes")
+                        .and_then(J::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| usize::try_from(n.as_u64()?).ok())
+                        .collect(),
                 })
                 .collect(),
             commands: a
@@ -884,10 +915,15 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
         let mut x = setting_of(d)?;
         x.as_object_mut().map(|o| o.remove("place"));
         let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        // (`hint`, `locked`: what the row says beside its help, as the settings service gives them; a locked row is
+        // not editable)
+        let locked = said(d, "locked");
         out.push(api::settings::SettingRow {
             value: spec.default.to_string(),
             is_default: true,
-            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true),
+            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true) && locked.is_empty(),
+            hint: said(d, "hint"),
+            locked,
             spec,
         });
     }

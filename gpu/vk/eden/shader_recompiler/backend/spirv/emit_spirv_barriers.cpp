@@ -28,6 +28,11 @@ void EmitBarrier(EmitContext& ctx) {
 // (longshot) The subgroup's invocations meet, and their workgroup (shared) memory accesses before it are visible to the ones after:
 // what the Switch's in-order warp gives a warp's stores and LDSM's reads of them without a BAR
 void EmitSubgroupBarrier(EmitContext& ctx) {
+    // (longshot, SubgroupVertex) a stage without subgroups runs one-lane warps (emit_spirv_warp.cpp StageSupportsSubgroups): the
+    // lane meets only itself and its own accesses are in program order. Metal has no SIMD-group barrier in a vertex function
+    if (!ctx.profile.SupportsSubgroupStage(ctx.stage)) {
+        return;
+    }
     const auto scope{spv::Scope::Subgroup};
     const auto memory_semantics{spv::MemorySemanticsMask::AcquireRelease | spv::MemorySemanticsMask::WorkgroupMemory};
     ctx.OpControlBarrier(ctx.Const(static_cast<u32>(scope)), ctx.Const(static_cast<u32>(scope)),

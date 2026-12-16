@@ -4,7 +4,7 @@
 
 import { Text, Window, mount, useState } from "longshot/ui";
 import {
-  Badge, Button, Card, Checkbox, Checklist, Choice, Column, Divider, Fact, Field, Grid, HelpLine, Keybind, Link, Note,
+  Badge, Button, Card, Checkbox, Checklist, Choice, Column, Divider, Fact, Field, Grid, HelpLine, Keybind, BindingRow, Link, Note,
   Page, PageBody, Pages, PickList, Progress, ReorderList, Row, SearchField, Section, SettingRow, Slider, Spacer, Stack,
   SubPage, Tabs, TextInput, searchItems,
 } from "longshot/ui/kit";
@@ -91,6 +91,9 @@ function Controls() {
             <Keybind label="Button" focusKey="pad" pad value={pad} onChange={setPad} />
           </Row>
         </Field>
+        {/* (one binding's key and button or chord on one line, as the Insert menu's Bindings page draws every one) */}
+        <BindingRow label="BindingRow" focusKey="binding" help="A key, then a button or a chord held together."
+          keyValue={key} padValue={pad} onKey={setKey} onPad={setPad} />
         <Field label="TextInput">
           <TextInput label="Name" focusKey="name" value={name} placeholder="Type a name" maxLength={32}
             onChange={setName} />

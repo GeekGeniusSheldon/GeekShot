@@ -6,7 +6,11 @@
 #![allow(missing_docs)]
 
 #[cfg(target_os = "linux")]
-pub use build_core::frame;
+pub use wire::frame;
+
+/// recvmsg's close-on-exec flag, as builder_link.rs has it for slots.rs
+#[cfg(target_os = "linux")]
+pub const CMSG_CLOEXEC: libc::c_int = libc::MSG_CMSG_CLOEXEC;
 
 /// (no channel: no `reconnect`)
 #[cfg(target_os = "linux")]

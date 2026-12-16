@@ -10,101 +10,64 @@ pub enum MenuChoice {
 /// Whether a recording is recorded or played now: with none, nothing is read or copied for one.
 #[must_use]
 pub fn active() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads the host's mode.
-        unsafe { crate::ffi::hos_input_movie_active() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::movie_state().active
-    }
+    // SAFETY: reads the host's mode.
+    unsafe { crate::host::hos_input_movie_active() != 0 }
 }
 
 /// Whether a recording is played now.
 #[must_use]
 pub fn playing() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads the host's mode.
-        unsafe { crate::ffi::hos_input_movie_playing() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::movie_state().playing
-    }
+    // SAFETY: reads the host's mode.
+    unsafe { crate::host::hos_input_movie_playing() != 0 }
 }
 
 /// The Debug tools' action to take at Link's update, given the one the game would take (`live`, 0 none): `live`
 /// unless a recording plays, which gives its own; and whether the live one was dropped for it.
 #[must_use]
 pub fn action(live: i32) -> (i32, bool) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut dropped = 0;
-        // SAFETY: dropped is a local.
-        let a = unsafe { crate::ffi::hos_input_movie_action(live, &raw mut dropped) };
-        (a, dropped != 0)
-    }
-    #[cfg(feature = "fake")]
-    {
-        (live, false)
-    }
+    let mut dropped = 0;
+    // SAFETY: dropped is a local.
+    let a = unsafe { crate::host::hos_input_movie_action(live, &mut dropped) };
+    (a, dropped != 0)
 }
 
 /// Record a cancellation handled by a pause editor while the game pad was held.
 pub fn pause_cancel() {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: the recorder guards its own state and takes no pointers.
     unsafe {
-        crate::ffi::hos_input_movie_pause_cancel();
+        crate::host::hos_input_movie_pause_cancel();
     }
 }
 
 /// The action the game took at Link's update, for a recording (0 none).
 pub fn action_taken(action: i32) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
-        crate::ffi::hos_input_movie_action_taken(action);
+        crate::host::hos_input_movie_action_taken(action);
     }
-    #[cfg(feature = "fake")]
-    let _ = action;
 }
 
 /// Link's position, facing (radians, `atan2` of his facing's x and z; `None` when not read) and velocity after his
 /// update, recorded as a mark or held to the recording's: where to put him, and how, when a replay asks for it.
 #[must_use]
 pub fn link(pos: [f32; 3], face: Option<f32>, vel: Option<[f32; 3]>) -> Option<Put> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut to = [0f32; 3];
-        let mut to_face = f32::NAN;
-        let mut to_vel = [0f32; 3];
-        let mut exact = 0;
-        // SAFETY: pos, vel (or null), to and to_vel point at three floats of ours, to_face and exact at one.
-        let put = unsafe {
-            crate::ffi::hos_input_movie_link(
-                pos.as_ptr(),
-                face.unwrap_or(f32::NAN),
-                vel.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
-                to.as_mut_ptr(),
-                &raw mut to_face,
-                to_vel.as_mut_ptr(),
-                &raw mut exact,
-            )
-        };
-        (put != 0).then_some(Put {
-            to,
-            face: to_face.is_finite().then_some(to_face),
-            vel: (exact != 0).then_some(to_vel),
-        })
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = (pos, face, vel);
-        None
-    }
+    let mut to = [0f32; 3];
+    let mut to_face = f32::NAN;
+    let mut to_vel = [0f32; 3];
+    let mut exact = 0;
+    // SAFETY: pos, vel (or null), to and to_vel point at three floats of ours, to_face and exact at one.
+    let put = unsafe {
+        crate::host::hos_input_movie_link(
+            pos.as_ptr(),
+            face.unwrap_or(f32::NAN),
+            vel.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            to.as_mut_ptr(),
+            &raw mut to_face,
+            to_vel.as_mut_ptr(),
+            &raw mut exact,
+        )
+    };
+    (put != 0).then_some(Put { to, face: to_face.is_finite().then_some(to_face), vel: (exact != 0).then_some(to_vel) })
 }
 
 /// Where a replay puts Link ([`link`]).
@@ -123,60 +86,41 @@ pub struct Put {
 /// same game frame in a replay); `None` with none.
 #[must_use]
 pub fn clock() -> Option<f64> {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a value call; the host reads the game's clock with its own checks.
-        let c = unsafe { crate::ffi::hos_input_movie_clock() };
-        (c >= 0.0).then_some(c)
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::movie_state().clock
-    }
+    // SAFETY: a value call; the host reads the game's clock with its own checks.
+    let c = unsafe { crate::host::hos_input_movie_clock() };
+    (c >= 0.0).then_some(c)
 }
 
 /// A menu choice the mouse made on this screen, recorded.
 pub fn menu(screen: u64, choice: &MenuChoice) {
-    #[cfg(not(feature = "fake"))]
-    {
-        match choice {
-            MenuChoice::Focus(button) => {
-                // SAFETY: a value call; no key.
-                unsafe { crate::ffi::hos_input_movie_menu(1, screen, *button, core::ptr::null()) };
-            }
-            MenuChoice::ItemKey(key) => {
-                let k = crate::c_string(key);
-                // SAFETY: a NUL-terminated key, copied by the host.
-                unsafe { crate::ffi::hos_input_movie_menu(2, screen, 0, k.as_ptr()) };
-            }
+    match choice {
+        MenuChoice::Focus(button) => {
+            // SAFETY: a value call; no key.
+            unsafe { crate::host::hos_input_movie_menu(1, screen, *button, core::ptr::null()) };
+        }
+        MenuChoice::ItemKey(key) => {
+            let k = crate::c_string(key);
+            // SAFETY: a NUL-terminated key, copied by the host.
+            unsafe { crate::host::hos_input_movie_menu(2, screen, 0, k.as_ptr()) };
         }
     }
-    #[cfg(feature = "fake")]
-    crate::fake::movie_menu(screen, choice.clone());
 }
 
 /// The next of a playing recording's menu choices for this screen at this frame; answer each with [`menu_done`].
 #[must_use]
 pub fn menu_take(screen: u64, pause: bool) -> Option<MenuChoice> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut m = crate::ffi::MovieMenu { f: 0, kind: 0, used: 0, screen: 0, button: 0, key: [0; 64] };
-        // SAFETY: m is ours; the host fills it.
-        if unsafe { crate::ffi::hos_input_movie_menu_take(screen, i32::from(pause), &raw mut m) } == 0 {
-            return None;
-        }
-        m.key[63] = 0;
-        Some(if m.kind == 1 {
-            MenuChoice::Focus(m.button)
-        } else {
-            // SAFETY: key ends in a NUL (set above).
-            MenuChoice::ItemKey(unsafe { core::ffi::CStr::from_ptr(m.key.as_ptr()) }.to_string_lossy().into_owned())
-        })
+    let mut m = crate::ffi::MovieMenu { f: 0, kind: 0, used: 0, screen: 0, button: 0, key: [0; 64] };
+    // SAFETY: m is ours; the host fills it.
+    if unsafe { crate::host::hos_input_movie_menu_take(screen, i32::from(pause), &mut m) } == 0 {
+        return None;
     }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::movie_menu_take(screen, pause)
-    }
+    m.key[63] = 0;
+    Some(if m.kind == 1 {
+        MenuChoice::Focus(m.button)
+    } else {
+        // SAFETY: key ends in a NUL (set above).
+        MenuChoice::ItemKey(unsafe { core::ffi::CStr::from_ptr(m.key.as_ptr()) }.to_string_lossy().into_owned())
+    })
 }
 
 /// One player camera update's decisions (`MovieCam`): filled by [`cam_begin`], given back to [`cam_end`].
@@ -187,39 +131,25 @@ pub use crate::ffi::MovieCam as Cam;
 /// `block` the guest address of the camera's state block (14 words from +0x178), which a replay may put back;
 /// `inputs` that of its inputs (13 words), `None` when their object is not there.
 pub fn cam_begin(c: &mut Cam, block: u64, inputs: Option<u64>) -> i32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        let Some(b) = crate::mem::range(block, 14 * 4) else { return -1 };
-        let i = inputs.and_then(|a| crate::mem::range(a, 13 * 4)).map_or(core::ptr::null_mut(), |p| p.as_ptr().cast());
-        // SAFETY: c is ours; block and inputs point at as many words of the guest window (or inputs is null), which
-        // lives for the whole run; the host reads and may write them, on the game's thread, as the guest does.
-        unsafe { crate::ffi::hos_input_movie_cam_begin(c, b.as_ptr().cast(), i) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = (c, block, inputs);
-        -1
-    }
+    let Some(b) = crate::mem::range(block, 14 * 4) else { return -1 };
+    let i = inputs.and_then(|a| crate::mem::range(a, 13 * 4)).map_or(core::ptr::null_mut(), |p| p.as_ptr().cast());
+    // SAFETY: c is ours; block and inputs point at as many words of the guest window (or inputs is null), which
+    // lives for the whole run; the host reads and may write them, on the game's thread, as the guest does.
+    unsafe { crate::host::hos_input_movie_cam_begin(c, b.as_ptr().cast(), i) }
 }
 
 /// The camera update's decisions, recorded (after a [`cam_begin`] that gave 0 or 1).
 pub fn cam_end(c: &Cam) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: c is ours, read by the host.
     unsafe {
-        crate::ffi::hos_input_movie_cam_end(c);
+        crate::host::hos_input_movie_cam_end(c);
     }
-    #[cfg(feature = "fake")]
-    let _ = c;
 }
 
 /// Whether the choice [`menu_take`] gave was met (given to the game) or not.
 pub fn menu_done(met: bool) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
-        crate::ffi::hos_input_movie_menu_done(i32::from(met));
+        crate::host::hos_input_movie_menu_done(i32::from(met));
     }
-    #[cfg(feature = "fake")]
-    let _ = met;
 }

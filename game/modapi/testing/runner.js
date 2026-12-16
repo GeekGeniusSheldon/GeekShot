@@ -231,6 +231,21 @@
     return "{ " + keys.slice(0, 20).map((k) => `${k}: ${show(v[k], depth + 1)}`).join(", ") + (keys.length > 20 ? ", ..." : "")
       + " }";
   }
+  // a view's own bytes (not the whole buffer under it), its range read by the built-in getters: a subclass's own
+  // buffer, byteOffset or byteLength is not the view's
+  const getter = (proto, k) => Object.getOwnPropertyDescriptor(proto, k).get;
+  const TYPED = Object.getPrototypeOf(Uint8Array.prototype);
+  // (which kind a view is comes from its internal slots, not its prototype: a view's prototype can be changed)
+  const VIEWS = [TYPED, DataView.prototype].map((p) => ({
+    is: (v) => { try { return getter(p, "byteLength").call(v) >= 0; } catch { return false; } },
+    buffer: getter(p, "buffer"), byteOffset: getter(p, "byteOffset"), byteLength: getter(p, "byteLength"),
+  }));
+  function bytes(v) {
+    if (!ArrayBuffer.isView(v))
+      return new Uint8Array(v);
+    const g = VIEWS.find((x) => x.is(v));
+    return new Uint8Array(g.buffer.call(v), g.byteOffset.call(v), g.byteLength.call(v));
+  }
   function same(a, b, seen = new Map()) {
     if (Object.is(a, b))
       return true;
@@ -253,13 +268,34 @@
       return [...a].every(([k, v]) => b.has(k) && same(v, b.get(k), seen));
     }
     if (ArrayBuffer.isView(a) || a instanceof ArrayBuffer) {
-      const x = new Uint8Array(a.buffer ?? a), y = new Uint8Array(b.buffer ?? b);
-      return x.length === y.length && x.every((v, i) => v === y[i]);
+      // (the same kind: a typed array is not a DataView or a buffer, whatever their prototype)
+      if (ArrayBuffer.isView(a) !== ArrayBuffer.isView(b) || VIEWS.findIndex((g) => g.is(a)) !== VIEWS.findIndex((g) => g.is(b)))
+        return false;
+      const x = bytes(a), y = bytes(b);
+      if (x.length !== y.length || !x.every((v, i) => v === y[i]))
+        return false;
+      // (own enumerable properties, symbols too; a typed array's indices are left out; a DataView's numeric keys are ordinary properties, the bytes cover them)
+      const view = ArrayBuffer.isView(a) && VIEWS[0].is(a);
+      const own = (v) => Reflect.ownKeys(v).filter((k) => Object.prototype.propertyIsEnumerable.call(v, k)
+        && !(view && typeof k === "string" && /^(0|[1-9]\d*)$/.test(k)));
+      const ea = own(a), eb = own(b);
+      return ea.length === eb.length && ea.every((k) => Object.prototype.propertyIsEnumerable.call(b, k) && same(a[k], b[k], seen));
+    }
+    // (an Error's name and message, whether own or inherited, and its own cause and errors are not enumerable:
+    // compared as Node does)
+    if (a instanceof Error) {
+      if (a.name !== b.name || a.message !== b.message)
+        return false;
+      for (const k of ["cause", "errors"]) {
+        const has = Object.prototype.hasOwnProperty.call(a, k);
+        if (has !== Object.prototype.hasOwnProperty.call(b, k) || (has && !same(a[k], b[k], seen)))
+          return false;
+      }
     }
     const ka = Object.keys(a), kb = Object.keys(b);
     if (ka.length !== kb.length)
       return false;
-    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && same(a[k], b[k], seen));
+    return ka.every((k) => Object.prototype.propertyIsEnumerable.call(b, k) && same(a[k], b[k], seen));
   }
   function fail(message, actual, expected, operator, fallback) {
     if (message instanceof Error)
@@ -278,9 +314,16 @@
         return false;
       return want.call({}, err) === true;
     }
-    if (want && typeof want === "object")
-      return Object.keys(want).every((k) => want[k] instanceof RegExp && typeof err[k] === "string"
+    if (want && typeof want === "object") {
+      if (err === null || typeof err !== "object")
+        return false;   // (a thrown null, undefined, primitive or function is not an error to match: a mismatch, as in Node)
+      // (an Error expected: its name and message too, whether own, inherited or not enumerable; each key matched once)
+      const keys = new Set(Object.keys(want));
+      if (want instanceof Error)
+        keys.add("name").add("message");
+      return [...keys].every((k) => want[k] instanceof RegExp && typeof err[k] === "string"
         ? want[k].test(err[k]) : same(err[k], want[k]));
+    }
     return false;
   }
   const assert = function ok(value, message) {
@@ -367,14 +410,14 @@
   }
 
   // The FakeGame members the real game refuses (the fake game's, testing_game/fake.js): what only a fake can set up or see
-  const FAKE_ONLY = new Set(["setActor", "removeActor", "setTarget", "setAttention", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
+  const FAKE_ONLY = new Set(["setActor", "removeActor", "setTarget", "lockOn", "setAttention", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
     "allowTextShown", "showText", "claimHeldBy", "modStats", "grant", "revoke", "removeFeature", "setState", "enterMap",
-    "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld",
+    "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld", "setMost",
     "setVersion", "saveGame", "loadSlot", "reload", "copySlot", "deleteSlot", "storedData", "storedFlags", "seedStorage",
-    "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "setGamePaused", "setGameHudShown",
+    "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown",
     "ui", "input", "camera", "memory", "romfs", "stats", "sites", "audio", "net", "gfx", "content", "writes",
-    "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "rewards", "texts", "grants", "prompts", "controls", "claims",
-    "saveSlot", "reloads", "turnedOff", "paused", "hudHidden", "actionPrompt", "granted", "system", "devMode", "manifest", "modDir"]);
+    "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "setGait", "setEquipment", "lockOnBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
+    "saveSlot", "reloads", "turnedOff", "paused", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir"]);
 
   // ---- the run, in the real game ----
 

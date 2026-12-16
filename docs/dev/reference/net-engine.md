@@ -60,7 +60,7 @@ may still hold it); the host calls it once.
 
 ## The messages
 
-A frame is framed like the builder's other connections' (`build_core::frame`): an 8-byte header (`u16` type, `u16` flags that must be 0, `u32` payload length,
+A frame is framed like the builder's other connections' (`wire::frame`): an 8-byte header (`u16` type, `u16` flags that must be 0, `u32` payload length,
 little-endian), then at most 16 KiB of payload. The payload starts with `u32 conn` (the connection the message is about;
 0 for the link's own messages) and `u8 chunk` (`FIRST` = 1 on a message's first frame, `LAST` = 2 on its last), then the
 next piece of the message. A message of up to 1 MiB (a WebSocket message, a body) travels as many frames; one connection

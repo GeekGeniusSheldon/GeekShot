@@ -95,7 +95,7 @@ void grant("Obj_Rupee_Red", { show: true });                                // t
 `grant(item, options)` answers with a **Promise** that settles when the grant is done: `"given"` once the item has
 reached Link (at the frame after its `granted`), `"known"` at once when a grant with this key was made before, and
 `"dropped"` when the game has no pouch content of that name (its table read and no row of it: one that cannot be read
-keeps it waiting). A pouch with no room keeps it waiting, the Promise too. It takes
+keeps it waiting). Ammunition with no room in its bag keeps it waiting, the Promise too. It takes
 an options record, `{ count, key, show }` ([GrantOptions](reference.md#grantoptions-record)):
 each may be left out (one, no key, no window), and so may the record. `count` is 1 to 999; a `key` is 1 to 200 bytes. A name that
 is not an item's name is `UnknownNameError`; a count or key out of range `ArgumentError`; a full queue (65,536 grants)
@@ -147,14 +147,19 @@ granted.on((e) => {
   it), in play only: elsewhere it takes nothing and returns `false`. Nothing is queued, a load does not give it back,
   and `granted` does not report it.
 - A name the game does not have is dropped when its turn comes, with a line in the log: one with no row in the
-  game's `PouchActorInfo` as the mods leave it (a mod's content item counts as the game's). The game's answer is the
-  same for that and for a full pouch, so the row is read then (its answer kept for the name), and the grant waits a few
-  frames for it.
+  game's `PouchActorInfo` as the mods leave it (a mod's content item counts as the game's). The row is read when
+  the game takes nothing of a grant (its answer kept for the name), so the grant waits a few frames for it.
   Only a table that was read and has no row drops it: when `PouchActorInfo` cannot be read, the grant waits as for a
   full pouch, its Promise too. A dev mode's reload of a mod's files reads the row again.
-  A pouch with no room takes nothing: the grant then waits in the queue and is tried again some seconds later (the
-  log says so once), and `granted` fires when it is taken. A name that is no item's name at all (a wrong character,
-  over 63 bytes) is `UnknownNameError` at the call.
+  A name that is no item's name at all (a wrong character, over 63 bytes) is `UnknownNameError` at the call.
+- **No room.** Link holds as much ammunition (Deku Sticks, Deku Nuts, Deku Seeds, bombs, Bombchus, arrows) as the
+  largest bag for it that he has holds, and none with no bag. A grant of ammunition the bag has no room for adds none: the
+  grant then waits in the queue and is tried again some seconds later (the log says so once), and `granted` fires
+  when there is room and it is given. With room for fewer than it asks, it adds what fits and is given, as the game's
+  own pickups. Anything else the game takes as it is, as its own pickups: a second Boomerang adds nothing and is given.
+  A gift (`rules.rewards`'s `gift`) that gives ammunition in place of the grant's item is held to that ammunition's
+  room the same way: with none, the grant waits, and the log names the gift's ammunition (`no room for
+  Item_Arrow_Normal (given for 1 Item_ApToken)`), whether or not the game has the grant's own name.
 - A mod keeps at most 16,384 distinct grant keys across its save slots. A key known in several slots counts once.
   A grant that would add a new key past the limit is `LimitError`, and the log says so.
 
@@ -189,7 +194,8 @@ checked in the game).
 | `game.checkPlace(id, { map, resets })` | Link checks a place (`id`: 16 hex digits; the map is the current one unless given) |
 | `game.takeItem(item, count, reason)` | An item reaches the inventory by the game's doing (`reason` default `pickedUp`) |
 | `game.setHeld(item, count)` | What `held` reads, with no event |
-| `game.setNoRoom(item, none)` | The pouch has no room for the item (`none` false: room again): a grant of it waits. The pouch also takes none of a name the `PouchActorInfo` of `game.contentData` has no row of, as the game's; without that table it takes every name |
+| `game.setNoRoom(item, none)` | The pouch's add of the item is never reached (`none` false: reached again): a grant of it waits while the game has the name, as for a name the game's add does not take. The pouch also takes none of a name the `PouchActorInfo` of `game.contentData` has no row of, as the game's; without that table it takes every name. For ammunition with no room, as the game's bags hold it, use `game.setMost` |
+| `game.setMost(item, most)` | The most Link holds of the item, as a bag holds its ammunition (`null` or left out: no most): an add past it adds what fits, none when he holds that many, as the game's |
 | `game.saveGame(slot)`, `game.loadSlot(slot)`, `game.reload()` | The game saves (the grants given so far are in the save); a save is loaded (grants given since the last save wait again) |
 | `game.grants` | The mod's grants as the game's queue keeps them: `{ item, count, key, state }`, `state` `"queued"`, `"given"` or `"saved"` |
 

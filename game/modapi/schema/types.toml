@@ -195,6 +195,18 @@ values = [
 ]
 
 [[record]]
+name = "EquipmentChangedEvent"
+since = "0.1"
+doc = """What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are \
+what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one \
+assigned there while it is worn, null while it is not."""
+fields = [
+  { name = "slot", type = "EquipmentSlot", doc = "The slot." },
+  { name = "item", type = "string?", doc = "What he wears there now, by the game's actor name (`Armor_Child_Mask_Bunny`, `Weapon_Sword_Master`); null for nothing (for the tunic: his own, the Kokiri Tunic)." },
+  { name = "was", type = "string?", doc = "What he wore there before, as `item`." },
+]
+
+[[record]]
 name = "MagicMeter"
 since = "0.1"
 doc = "The live magic meter in the game's own units."
@@ -228,6 +240,44 @@ does, and on a save whose numbers do not add up.""", feature = "player.state.hea
 metres, as the game keeps it for his fall damage: his own y while he stands, and the top of his jump or the ledge he \
 dropped from while he is in the air. A fall is measured from it. `resetAirPeak()` sets it to where he is now. Null \
 when it cannot be read.""", feature = "player.state.airPeakY" },
+  { name = "gait", type = "Gait?", doc = """How Link moves as the player steers him: `"walk"`, `"run"` or `"sprint"`, \
+classed from the forward speed the game sets on his character controller (his own, before Movement speed and any \
+mod's rate) against his run for his age (`speeds()`): below 0.8 of it a walk, up to 1.09 a run, from there a sprint \
+(the game's sprint is 1.18 his run). Null while he is not moving (below 0.05 m/s), while the player does not steer him \
+(a scene's walk, a cutscene), while the game sets no such speed (in the air, climbing, a ledge), and on a game build \
+whose speeds Longshot does not know. Read in his last update; a swim is classed by the same shares of his run. \
+Longshot classes it only while a running mod wants it: one that names `player.state.gait` in its manifest's \
+`requires`, or holds a rate for a gait (`setSpeedRate(rate, { gait })`); otherwise it is null, and nothing of it is \
+worked out at his update. Preview: a full run read as `"run"` in a game run (Linux, adult Link); the walk's and the sprint's thresholds are not confirmed by a run yet.""", feature = "player.state.gait" },
+]
+
+[[enum]]
+name = "Gait"
+since = "0.1"
+doc = "How Link moves as the player steers him (`player.state().gait`), and the gait a speed rate holds for (`player.setSpeedRate`)."
+values = [
+  { name = "walk", doc = "Slower than 0.8 of his run." },
+  { name = "run", doc = "From 0.8 of his run to 1.09 of it." },
+  { name = "sprint", doc = "From 1.09 of his run: the game's sprint, 1.18 his run." },
+]
+
+[[record]]
+name = "PlayerSpeeds"
+since = "0.1"
+doc = """Link's own speeds for his age now, in metres a second: what the game gives his character controller before \
+Movement speed and any mod's rate (`player.speeds()`). This game build's, measured in runs on it."""
+fields = [
+  { name = "run", type = "number", doc = "His run (the child's 4.5, the adult's 5.4)." },
+  { name = "sprint", type = "number", doc = "His sprint, 1.18 his run." },
+]
+
+[[record]]
+name = "SpeedRateOptions"
+since = "0.1"
+options = true
+doc = "The options of `player.setSpeedRate` and `player.clearSpeedRate`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "gait", type = "Gait", doc = "The gait the rate is for: it applies while `state().gait` is that one, on top of a rate on every path. Left out, the rate on every path (walk, run, sprint and swim)." },
 ]
 
 [[record]]
@@ -826,6 +876,7 @@ doc = "What a placement gives in place of its own drop, or an event in place of 
 fields = [
   { name = "item", type = "string", doc = "The item, by its actor's name (`Item_Bomb`, `Obj_Heart_Piece`): what the place drops." },
   { name = "count", type = "int", doc = "With `where.gives` only: how many the event gives, 1 to 999 (left out, the event's own count). A placement always gives one of its item (a bundle's count is the item's own): give a bundle item for more, and a `count` on a placement's reward is an ArgumentError. Preview: not confirmed by a run yet." },
+  { name = "text", type = "string", doc = "With `where.gives` only: `\"keep\"` keeps the game's item-get message and caption (the event's own item's). Left out, they are the given item's own, as its `_GetMessage` and `_GetCaption` texts say; each text the given item has not is the game's (where the game shows a second caption the item has not, its item-get message, else the game's). Any other value, or a `text` on a placement's reward, is an ArgumentError." },
 ]
 
 [[record]]
@@ -1624,7 +1675,7 @@ fields = [
 [[record]]
 name = "ShapeHit"
 since = "0.1"
-doc = "Where a swept or placed shape touched the game's collision, and what (`world.sphereCast` and the other shape casts and overlaps). Frozen."
+doc = "Where a swept or placed shape touched the game's collision, and what (`world.cast`, `world.overlap`). Frozen."
 fields = [
   { name = "hit", type = "bool", doc = "True when the shape touched something." },
   { name = "position", type = "Vec3", doc = "Where it touched, on the surface of what it touched, in metres; the sweep's end when it touched nothing." },
@@ -1652,7 +1703,7 @@ values = [
 name = "RayOptions"
 since = "0.1"
 options = true
-doc = "What a ray or a shape hits (`world.ray`, `world.rayAll`, the shape casts and overlaps): each kind on or off, and an actor whose bodies it passes through."
+doc = "What a ray or a shape hits (`world.ray`, `world.rayAll`, `world.overlap`): each kind on or off, and an actor whose bodies it passes through."
 fields = [
   { name = "ground", type = "bool", doc = "The ground, floors, walls, trees; left out, true." },
   { name = "objects", type = "bool", doc = "Doors, chests, pots, rocks; left out, true." },
@@ -1660,6 +1711,21 @@ fields = [
   { name = "water", type = "bool", doc = "Water's surface; left out, true." },
   { name = "player", type = "bool", doc = "Link; left out, false (a ray cast from him would stop on him at once)." },
   { name = "ignore", type = "string", doc = "An actor's key (`ActorInfo.key`): the ray passes through its bodies, as through the actor it is cast from. A key of no listed actor passes through nothing." },
+]
+
+[[record]]
+name = "CastOptions"
+since = "0.1"
+options = true
+doc = "What a swept shape hits (`world.cast`), as `RayOptions`, and whether it gives every touch or the first."
+fields = [
+  { name = "ground", type = "bool", doc = "As `RayOptions.ground`." },
+  { name = "objects", type = "bool", doc = "As `RayOptions.objects`." },
+  { name = "characters", type = "bool", doc = "As `RayOptions.characters`." },
+  { name = "water", type = "bool", doc = "As `RayOptions.water`." },
+  { name = "player", type = "bool", doc = "As `RayOptions.player`." },
+  { name = "ignore", type = "string", doc = "As `RayOptions.ignore`." },
+  { name = "all", type = "bool", doc = "Every touch on the way, nearest first (a list); left out, false: the first." },
 ]
 
 [[record]]
@@ -2493,6 +2559,20 @@ fields = [
 ]
 
 [[handle]]
+name = "LockOnBlock"
+since = "0.1"
+release = "release"
+doc = """Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` \
+block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands."""
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Ends the block. A second release does nothing."
+
+[[handle]]
 name = "Duck"
 since = "0.1"
 release = "release"
@@ -3234,6 +3314,7 @@ fields = [
   { name = "show", type = "MapShow", doc = "Whether they show: `always`, `never`, or `game`, as the game decides (the override's show let go). Left out, `game`." },
   { name = "done", type = "bool", doc = "Their done look forced on or off; left out, as the game draws it." },
   { name = "totals", type = "bool", doc = "With `\"counters\"`: the area's chest and Gold Skulltula counters show the totals there are as well as those found (`3/7`); false, the game's own count." },
+  { name = "screen", type = "MapKind", doc = "The one map screen it is drawn on, `pause` or `minimap`, so each screen can have its own rule from the frame it opens; left out, both. One for a screen stands over one for both there." },
 ]
 
 [[record]]

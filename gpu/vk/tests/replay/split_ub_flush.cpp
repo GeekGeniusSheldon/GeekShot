@@ -43,6 +43,6 @@ TEST_CASE("split_part writes the updates and moves the window only under part_fl
     CHECK(src_count(code, "ub_first_of_recording =") == 1);
     src_has_all(code, {"if (part_flush) flush_ub_updates(cmd);", "if (part_flush) ub_first_of_recording = ub_updates.size();"});
     src_has_all(src_block(src, "void finish_recording(uint64_t value) {"), {"flush_ub_updates(r.cmd);"});
-    src_has_all(src_block(src, "void flush_ub_updates(VkCommandBuffer cmd) {"),
-                {"for (size_t i = ub_first_of_recording; i < ub_updates.size(); i++)"});
+    src_has_all(src_block(src, "void flush_ub_updates(VkCommandBuffer cmd, size_t end = SIZE_MAX) {"),
+                {"for (size_t i = ub_first_of_recording; i < end; i++)"});
 }

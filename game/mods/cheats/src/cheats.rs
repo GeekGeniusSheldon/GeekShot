@@ -330,11 +330,6 @@ impl Cheats {
         &self.vm
     }
 
-    /// The VM, to set its static registers.
-    pub const fn vm_mut(&mut self) -> &mut Vm {
-        &mut self.vm
-    }
-
     /// A frame the game presents: every cheat that is on, run once over `mem`, in the list's order, from the
     /// [`WARM_UP_FRAMES`]-th frame with a cheat on. The cheats run and how each run ended.
     pub fn frame(&mut self, mem: &mut impl Memory, buttons: &impl Buttons) -> Vec<(&SwitchKey, RunEnd)> {

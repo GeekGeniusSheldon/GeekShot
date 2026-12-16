@@ -4,8 +4,9 @@
 //! each in a function that is safe to call, so the rest of the game side holds no `extern` block and no `unsafe` for
 //! the host. Guest memory itself is the `guest` crate's: this one hands it only addresses and host pointers.
 //!
-//! With the feature `fake`, the same functions talk to [`fake`], an in-process stand-in host (guest memory in
-//! buffers, a log kept in memory, a clock the test sets), for game-free tests. The game never builds with it.
+//! With the feature `fake`, the same wrappers call [`fake`], an in-process stand-in host (guest memory in buffers, a
+//! log kept in memory, a clock the test sets), by the host's own C names, for game-free tests: a test runs each
+//! wrapper's own checks and conversions. The game never builds with it.
 //!
 //! [`ffi`] binds `host/game_host.h` by its own names, generated from the header (game/tools/ffi-gen), with the records
 //! it takes in [`ffi_types`]: every declaration is a function or global the host defines. Every wrapper below is over
@@ -19,6 +20,9 @@
 /// longshot-rs`) and the builder in separate cargo invocations, never together.
 pub const FAKE: bool = cfg!(feature = "fake");
 
+/// The game's Rust allocations at the commit limit (Windows' RAM plus page file, Linux's RAM plus swap): the game's
+/// global allocator, which waits for memory as the host's C and the renderer's C++ do.
+pub mod alloc;
 pub mod bindings;
 pub mod ctx;
 pub mod devices;
@@ -35,16 +39,22 @@ pub mod settings_link;
 
 pub use ctx::Ctx;
 
+// The C functions the wrappers below call: the host's own ([`ffi`]), or with the feature `fake` the stand-in's of the
+// same names and types (`fake::host`), so each wrapper has one body and the tests run its checks. Without the feature
+// this is `ffi` itself: no stand-in code is built and a call is the extern call, nothing between.
+#[cfg(feature = "fake")]
+use fake::host;
+#[cfg(not(feature = "fake"))]
+use ffi as host;
+
 use std::ffi::{CStr, CString, c_char};
 
 /// A Rust string as a C string, its interior NULs dropped (a log line, a path, a name never holds one on purpose).
-#[cfg_attr(feature = "fake", allow(dead_code))]
 fn c_string(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
 }
 
 /// A C string the host owns as a Rust string (lossy for bytes that are not UTF-8), `None` for null.
-#[cfg(not(feature = "fake"))]
 fn host_str(p: *const c_char) -> Option<String> {
     if p.is_null() {
         return None;
@@ -72,13 +82,8 @@ pub mod start {
 
     /// The stage `key` (`[a-z0-9_]`) of the start reached now; a key marked again keeps its first time.
     pub fn mark(key: &'static core::ffi::CStr) {
-        #[cfg(not(feature = "fake"))]
         // SAFETY: a static NUL-terminated string, kept by the host as it is.
-        unsafe {
-            crate::ffi::hos_start_mark(key.as_ptr());
-        }
-        #[cfg(feature = "fake")]
-        let _ = key;
+        unsafe { crate::host::hos_start_mark(key.as_ptr()) };
     }
 }
 
@@ -164,17 +169,6 @@ pub mod run;
 ///
 /// The stand-in host (feature `fake`): the walks' numbers are 0.
 pub mod watch;
-
-// (kept for the stand-in host's own messages; the real host's strings are read with host_str)
-#[cfg(feature = "fake")]
-#[allow(dead_code)]
-fn host_str(p: *const c_char) -> Option<String> {
-    if p.is_null() {
-        return None;
-    }
-    // SAFETY: as the real one's.
-    Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
-}
 
 /// The button prompts' files, which the host builds.
 pub mod prompts;

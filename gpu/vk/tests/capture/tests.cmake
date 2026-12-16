@@ -9,7 +9,7 @@ ls_test(capture_readback_visibility SOURCES capture_readback_visibility.cpp CUTS
         capture_log_copy NO_DOCTEST NEEDS vulkan_headers WARN)
 ls_test(capture_slot_ownership SOURCES capture_slot_ownership.cpp CUTS capture_pending_shot capture_shot_pixels capture_take
         capture_consume capture_protect capture_normal_copy_line capture_rearm WARN)
-ls_test(capture_cap_free_async SOURCES cap_free_async.cpp CUTS cap_free_async_on cap_free_queue NO_DOCTEST WARN)
+ls_test(capture_cap_free_async SOURCES cap_free_async.cpp CUTS cap_free_async_on cap_free_queue cap_free_trim NO_DOCTEST WARN)
 ls_test(capture_copy_helpers SOURCES capture_copy_helpers.cpp CUTS copy_pair copy_part_struct copy_part_fn copy_helpers_struct
         copy_helpers_rest NO_DOCTEST FLAGS -O2 WARN)
 ls_test(capture_copy_nt SOURCES capture_copy_nt.cpp CUTS copy_nt FLAGS -O2 WARN)

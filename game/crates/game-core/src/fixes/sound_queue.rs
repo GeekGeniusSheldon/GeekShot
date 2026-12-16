@@ -24,10 +24,11 @@
 //! `HOS_SOUND_QUEUE_LOCK=0` turns it off (a kill switch, read once): the adder runs with no lock, as the game shipped.
 
 use core::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::layout::fixes::sound_queue as layout;
+use crate::lock;
 
 /// The locked adds so far: the log line gives one snapshot of all three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +51,7 @@ static MODE: AtomicI32 = AtomicI32::new(-1);
 
 /// Whether `HOS_SOUND_QUEUE_LOCK` asks for the lock, read now: on unless it is an off value (`0`, `off` ...).
 fn switch_on() -> bool {
-    !host_sys::paths::switch("HOS_SOUND_QUEUE_LOCK").is_some_and(|v| crate::fixes::high_fps::value_off(&v))
+    host_sys::paths::switch_on_or("HOS_SOUND_QUEUE_LOCK", true)
 }
 
 /// Whether the adder takes the queue's lock: [`switch_on`], read once.
@@ -111,7 +112,7 @@ fn add_with(
 /// Counts a locked add into `stats` (`waited`: its wait in microseconds when another thread owned the mutex), all three
 /// counters under one lock; the snapshot to log when this add's wait is the 1st, 10th, 100th ... counted.
 fn count(stats: &Mutex<Stats>, waited: Option<u64>) -> Option<Stats> {
-    let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut s = lock(stats);
     s.adds += 1;
     let us = waited?;
     s.waits += 1;
@@ -161,7 +162,7 @@ mod tests {
 
     /// What `stats` holds now.
     fn read(stats: &Mutex<Stats>) -> Stats {
-        *stats.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(stats)
     }
 
     #[test]

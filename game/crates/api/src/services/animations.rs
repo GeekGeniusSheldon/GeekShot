@@ -478,13 +478,7 @@ impl Services {
 
     pub(crate) fn anim_clear_rules(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
         let main = cx.main()?;
-        match self.anim_rules_drop(main, cx.mod_id) {
-            Some(k) => {
-                self.live_end(k);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        Ok(self.live_end(self.anim_rules_drop(main, cx.mod_id)))
     }
 
     /// The list removed the actor: every speed held on it ends.

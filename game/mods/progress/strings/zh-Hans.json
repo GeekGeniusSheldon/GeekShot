@@ -16,8 +16,6 @@
  "Progress: the area's corner": "进度：区域侧边面板",
  "Skulltulas": "黄金蜘蛛",
  "hearts": "心",
- "Story: {step}": "故事：{step}",
- "{kind}: {name}": "{kind}：{name}",
  "Line": "条目",
  "Areas and lines": "区域与条目",
  "List": "列表",
@@ -25,6 +23,12 @@
  "List / Map": "列表 / 地图",
  "Points": "地点",
  "Mark on the spot": "在现场标记",
+ "Pin": "置顶",
+ "Progress": "进度",
+ "Open the Progress window": "打开进度窗口",
+ "Reading the save…": "正在读取存档…",
+ "Nothing feasible here now.": "此处目前没有可完成的内容。",
+ "Mark": "标记",
  "Remove the mark": "移除标记",
  "Remove the marks ({n})": "移除所有标记（{n}）",
  "Floors": "楼层",
@@ -36,5 +40,9 @@
  "Close": "关闭",
  "{n} feasible": "可获得 {n}",
  "{n} done": "已完成 {n}",
- "{n} total": "共 {n}"
+ "{n} total": "共 {n}",
+ "Skull Kid": "骷髅小孩",
+ "Skull Kids": "骷髅小孩",
+ "Bridge": "桥",
+ "An exit that leads back to {place}": "回到{place}的出口"
 }

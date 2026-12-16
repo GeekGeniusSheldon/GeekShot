@@ -5,6 +5,8 @@
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "source_text.h"
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: clear_depth_stencil's MeshBatch gate)
+using mkwvk::kMacPaths;
 #include "std_all.h"
 constexpr VkImageLayout UNDEF = VK_IMAGE_LAYOUT_UNDEFINED, GEN = VK_IMAGE_LAYOUT_GENERAL, ATT = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                         RO = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -222,6 +224,13 @@ Pass& pass() { return g_pass; }
 Targets targets(NvnState&) { return g_targets; }
 VkRect2D clear_rect(const NvnState& s, uint32_t, uint32_t) { return s.scissor; }
 bool work_since_barrier = false;
+uint64_t w8_serial = 0;
+void widen8_before_pass(VkCommandBuffer, uint64_t) {}   // (Widen8: MoltenVK only)
+struct MeshBatchSt { bool open = false; void draw(int, uint16_t, bool) {} void split() {} };
+struct MeshBp { std::vector<VkCommandBuffer> segs; MeshBatchSt st; };   // (MeshBatch: no batch opens here)
+VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) { return cmd; }
+MeshBp& mesh_bp() { static MeshBp b; return b; }
+template <class T, class R> bool mesh_batch_open(VkCommandBuffer, const T&, const R&) { return false; }
 int64_t st_passes = 0, st_clears = 0, st_load_op_clears = 0;
 struct Trans { Texture* tex; VkImageLayout from, to; bool discard; };
 struct Begin {
@@ -409,7 +418,20 @@ int format_class(VkFormat) { return 0; }
 void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice, VkFormat, VkFormatProperties* fp) {
   fp->optimalTilingFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
 }
-bool buffer_side(const NvnState&, const Sub&, uint64_t, uint64_t& size, VkBufferImageCopy&, BufferRef& span, bool) {
+// (longshot: the memory admission and SegXfer are off here: no admission, no buffer side across a segment's cut)
+bool memory_admission_on() { return false; }
+enum class DemandClass : uint8_t { Gather, Uniform, Texel, Storage };
+struct BufferDemand { uint64_t gpu = 0, size = 0; DemandClass cls = DemandClass::Gather; bool written = false; };
+bool buffer_extent(const NvnState&, const Sub&, uint64_t&, uint64_t&) { return false; }
+VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand*, size_t) { return cmd; }
+struct SpanRef { uint32_t count = 0; explicit operator bool() const { return count != 0; } };
+struct SegArenaRef { VkBuffer buffer = VK_NULL_HANDLE; uint64_t offset = 0, size = 0; explicit operator bool() const { return buffer != VK_NULL_HANDLE; } };
+SegArenaRef seg_arena_take(uint64_t, uint64_t) { return {}; }
+void seg_xfer_refused(const char*, uint64_t, uint64_t, const char*) {}
+void seg_gather(VkCommandBuffer, const SpanRef&, const SegArenaRef&, uint64_t) {}
+void seg_scatter(VkCommandBuffer, const SegArenaRef&, uint64_t, const SpanRef&) {}
+namespace span_xfer { inline uint64_t block_at(uint64_t, uint64_t) { return 0; } }
+bool buffer_side(const NvnState&, const Sub&, uint64_t, uint64_t& size, VkBufferImageCopy&, BufferRef& span, bool, std::optional<SpanRef>* = nullptr) {
   size = 64 * 64 * 4, span = BufferRef{};
   return true;
 }

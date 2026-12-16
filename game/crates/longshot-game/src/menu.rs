@@ -13,6 +13,7 @@ use core::ffi::{c_char, c_int};
 use std::ffi::CString;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use api::services::settings_host;
 use api::settings::{MenuHandle, MenuRow, SettingKind, SettingValue};
 
 use crate::options::{c_str, put_text};
@@ -135,7 +136,7 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         }
         // (a row shown only while another is on: by that row's value now)
         let on: Vec<(String, bool)> =
-            rows.iter().map(|r| (format!("{}:{}", r.mod_id, r.key), int_of(&r.value) != 0)).collect();
+            rows.iter().map(|r| (format!("{}:{}", r.mod_id, r.key), int_of(r, &r.value) != 0)).collect();
         let decls = crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter());
         let mut shown_if = Vec::with_capacity(rows.len());
         for (r, d) in rows.iter_mut().zip(decls) {
@@ -167,16 +168,21 @@ fn line_of(kind: &SettingKind, text: &str) -> Option<SettingValue> {
     }
 }
 
-/// A row's kind as the C names it, and its range (`lo`, `hi`, `step`).
-fn kind_of(k: &SettingKind) -> (i32, i32, i32, i32) {
-    let int = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
-    #[allow(clippy::cast_possible_truncation)]
-    let round = |v: f64| int(v.round() as i64);
-    match k {
+/// A row's kind as the C names it, and its range (`lo`, `hi`, `step`): a number's in the menu's whole numbers of it
+/// ([`settings_host::per_unit`]).
+fn kind_of(r: &MenuRow) -> (i32, i32, i32, i32) {
+    match &r.kind {
         SettingKind::Toggle | SettingKind::Binding { .. } => (GAME_SETTING_TOGGLE, 0, 1, 1),
-        SettingKind::Choice { choices, .. } => (GAME_SETTING_CHOICE, 0, int(choices.len() as i64 - 1).max(0), 1),
-        SettingKind::Slider { lo, hi, step } => (GAME_SETTING_SLIDER, int(*lo), int(*hi), int(*step).max(1)),
-        SettingKind::Number { lo, hi, step } => (GAME_SETTING_SLIDER, round(*lo), round(*hi), round(*step).max(1)),
+        SettingKind::Choice { choices, .. } => (GAME_SETTING_CHOICE, 0, saturated(choices.len() as i64 - 1).max(0), 1),
+        SettingKind::Slider { lo, hi, step } => {
+            (GAME_SETTING_SLIDER, saturated(*lo), saturated(*hi), saturated(*step).max(1))
+        }
+        SettingKind::Number { lo, hi, step } => {
+            let u = settings_host::per_unit(r);
+            #[allow(clippy::cast_possible_truncation)]
+            let at = |v: f64| saturated((v * u).round() as i64);
+            (GAME_SETTING_SLIDER, at(*lo), at(*hi), at(*step).max(1))
+        }
         SettingKind::Text { .. } | SettingKind::Color => (GAME_SETTING_TEXT, 0, 0, 0),
         SettingKind::Keybind => (GAME_SETTING_KEYBIND, 0, 0, 0),
         SettingKind::Button => (GAME_SETTING_BUTTON, 0, 0, 0),
@@ -197,12 +203,12 @@ fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
     // (without `every`, the area mods' settings are left out: the renderer asks this list only for other mods'
     // settings by key, game_setting_value)
     for r in from.iter().filter(|r| every || !api::settings::AREA_MODS.contains(&r.mod_id.as_str())) {
-        let (k, lo, mut hi, step) = kind_of(&r.kind);
+        let (k, lo, mut hi, step) = kind_of(r);
         let (choice_ptrs, n) = match &r.kind {
             SettingKind::Choice { choices: c, .. } => {
                 // (its own choices, then its list's from the renderer's capabilities (`choicesFrom`: the Output
                 // resolution's sizes), as the menu shows them: the bridge names and sets them by these)
-                let listed = r.native.choices_from.as_deref().map(api::services::settings_host::list_choice_texts);
+                let listed = r.native.choices_from.as_deref().map(settings_host::list_choice_texts);
                 let mut v: Vec<*const c_char> = c.iter().map(|s| text(s)).collect();
                 v.extend(listed.iter().flatten().map(|s| text(s)));
                 hi = c_int::try_from(v.len()).unwrap_or(c_int::MAX).saturating_sub(1).max(0);
@@ -233,7 +239,7 @@ fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
             preset_exempt: c_int::from(r.preset_exempt),
             shown: c_int::from(r.shown),
             mod_id: text(&r.mod_id),
-            default_value: int_of(&r.default),
+            default_value: int_of(r, &r.default),
             unit: match &r.kind {
                 SettingKind::Slider { .. } if r.format.default_text.is_none() => text(&r.format.unit),
                 _ => core::ptr::null(),
@@ -286,25 +292,30 @@ fn row_of<'a>(snap: &'a [MenuRow], key: &str) -> Option<&'a MenuRow> {
     snap.iter().find(|r| r.key == key)
 }
 
-/// A value as the C's int reads it: a toggle 0 or 1, a choice's index, a slider's value; 0 for the rest.
+/// An `i64` as an `i32`, the nearest end past its range.
+fn saturated(v: i64) -> i32 {
+    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+}
+
+/// A value of row `r` as the C's int reads it: a toggle 0 or 1, a choice's index, a slider's value, a number's in the
+/// menu's whole numbers of it ([`settings_host::menu_int`]: 0.3 is 3 in a row of 0.1 steps); 0 for the rest.
 #[must_use]
-pub fn int_of(v: &SettingValue) -> i32 {
+pub fn int_of(r: &MenuRow, v: &SettingValue) -> i32 {
     match v {
         SettingValue::Bool(b) => i32::from(*b),
         SettingValue::Int(i) => i32::try_from(*i).unwrap_or(0),
-        #[allow(clippy::cast_possible_truncation)]
-        SettingValue::Number(n) => n.round() as i32,
+        SettingValue::Number(_) => saturated(settings_host::menu_int(r, v)),
         _ => 0,
     }
 }
 
-/// The C's int for a row of this kind, as the value the settings take; `None` for a kind an int cannot set.
+/// The C's int for row `r` ([`int_of`]), as the value the settings take; `None` for a kind an int cannot set.
 #[must_use]
-pub fn value_of(k: &SettingKind, v: i32) -> Option<SettingValue> {
-    match k {
+pub fn value_of(r: &MenuRow, v: i32) -> Option<SettingValue> {
+    match &r.kind {
         SettingKind::Toggle | SettingKind::Binding { .. } => Some(SettingValue::Bool(v != 0)),
         SettingKind::Choice { .. } | SettingKind::Slider { .. } => Some(SettingValue::Int(i64::from(v))),
-        SettingKind::Number { .. } => Some(SettingValue::Number(f64::from(v))),
+        SettingKind::Number { .. } => Some(SettingValue::Number(settings_host::menu_number(r, i64::from(v)))),
         SettingKind::Button => Some(SettingValue::None),
         SettingKind::Text { .. } | SettingKind::Color | SettingKind::Keybind => None,
     }
@@ -316,7 +327,7 @@ pub fn set(key: &str, v: i32) -> bool {
     let Some(h) = HANDLE.get() else { return false };
     let snap = h.rows();
     let Some(r) = row_of(&snap, key) else { return false };
-    let Some(value) = value_of(&r.kind, v) else { return false };
+    let Some(value) = value_of(r, v) else { return false };
     h.set(&r.mod_id, key, value);
     true
 }
@@ -324,7 +335,7 @@ pub fn set(key: &str, v: i32) -> bool {
 /// The game's setting `key` as the C's int ([`int_of`]), `None` for no such row. Any thread.
 #[must_use]
 pub fn get(key: &str) -> Option<i32> {
-    row_of(&snapshot(), key).map(|r| int_of(&r.value))
+    row_of(&snapshot(), key).map(|r| int_of(r, &r.value))
 }
 
 /// How many rows.
@@ -355,7 +366,8 @@ pub extern "C" fn game_setting_row(i: c_int) -> *const GameSettingRow {
     usize::try_from(i).ok().and_then(|i| built.rows.get(i)).map_or(core::ptr::null(), core::ptr::from_ref)
 }
 
-/// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value); 0 for no such row.
+/// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value, a number's in the menu's whole
+/// numbers of it, as the row's range is); 0 for no such row.
 ///
 /// # Safety
 ///
@@ -364,7 +376,7 @@ pub extern "C" fn game_setting_row(i: c_int) -> *const GameSettingRow {
 pub unsafe extern "C" fn game_setting_get(key: *const c_char) -> c_int {
     // SAFETY: the caller's contract.
     let Some(key) = (unsafe { c_str(key) }) else { return 0 };
-    row_of(&snapshot(), key).map_or(0, |r| int_of(&r.value))
+    row_of(&snapshot(), key).map_or(0, |r| int_of(r, &r.value))
 }
 
 /// Sets a row as the player does (the menu's thread); made at the next acquire phase.
@@ -392,11 +404,12 @@ fn text_of(r: &MenuRow, value: i32) -> String {
             }
             // (past its own: its list's, as its bridge row lists them, build)
             r.native.choices_from.as_deref().map_or_else(String::new, |l| {
-                api::services::settings_host::list_choice_texts(l).get(i - choices.len()).cloned().unwrap_or_default()
+                settings_host::list_choice_texts(l).get(i - choices.len()).cloned().unwrap_or_default()
             })
         }
-        SettingKind::Slider { .. } | SettingKind::Number { .. } => {
-            r.format.value_text(f64::from(value), value == int_of(&r.default))
+        SettingKind::Slider { .. } => r.format.value_text(f64::from(value), value == int_of(r, &r.default)),
+        SettingKind::Number { .. } => {
+            r.format.value_text(settings_host::menu_number(r, i64::from(value)), value == int_of(r, &r.default))
         }
         _ => r.text.clone(),
     }
@@ -434,9 +447,9 @@ pub fn changed_text(rows: &[MenuRow]) -> String {
         let now = if matches!(r.native.codec, Codec::Device | Codec::Monitor | Codec::Mic | Codec::Gpu) {
             "a device of this PC by its name".to_owned()
         } else {
-            text_of(r, int_of(&r.value))
+            text_of(r, int_of(r, &r.value))
         };
-        out += &format!("{}: {now} (default: {})\n", r.label, text_of(r, int_of(&r.default)));
+        out += &format!("{}: {now} (default: {})\n", r.label, text_of(r, int_of(r, &r.default)));
     }
     out
 }
@@ -481,11 +494,18 @@ mod tests {
 
     #[test]
     fn values_go_to_ints_and_back_by_kind() {
-        assert_eq!(value_of(&SettingKind::Toggle, 3), Some(SettingValue::Bool(true)));
-        assert_eq!(value_of(&SettingKind::Slider { lo: 0, hi: 10, step: 1 }, 4), Some(SettingValue::Int(4)));
-        assert_eq!(value_of(&SettingKind::Keybind, 1), None);
-        assert_eq!(int_of(&SettingValue::Bool(true)), 1);
-        assert_eq!(int_of(&SettingValue::Number(2.6)), 3);
+        let of = |kind: SettingKind| row("r", kind, SettingValue::None);
+        assert_eq!(value_of(&of(SettingKind::Toggle), 3), Some(SettingValue::Bool(true)));
+        assert_eq!(value_of(&of(SettingKind::Slider { lo: 0, hi: 10, step: 1 }), 4), Some(SettingValue::Int(4)));
+        assert_eq!(value_of(&of(SettingKind::Keybind), 1), None);
+        assert_eq!(int_of(&of(SettingKind::Toggle), &SettingValue::Bool(true)), 1);
+        // (a number of whole steps as it was; one of 0.1 steps in tenths, and back)
+        let whole = of(SettingKind::Number { lo: 0.0, hi: 10.0, step: 1.0 });
+        assert_eq!(int_of(&whole, &SettingValue::Number(2.6)), 3);
+        assert_eq!(value_of(&whole, 3), Some(SettingValue::Number(3.0)));
+        let tenths = of(SettingKind::Number { lo: 0.0, hi: 1.0, step: 0.1 });
+        assert_eq!(int_of(&tenths, &SettingValue::Number(0.3)), 3);
+        assert_eq!(value_of(&tenths, 3), Some(SettingValue::Number(0.3)));
     }
 
     #[test]
@@ -552,6 +572,21 @@ mod tests {
         );
     }
 
+    /// A number row of fractional steps is listed in the menu's whole numbers of it (tenths for steps of 0.1), as the
+    /// settings host sets it: the control bridge's range, default and text, and the bug report's, say 0.3, never 0.
+    #[test]
+    fn a_number_of_fractional_steps_is_listed_in_the_menus_whole_numbers() {
+        let n = || MenuRow {
+            format: api::settings::Format::PLAIN,
+            default: SettingValue::Number(0.5),
+            ..row("blend", SettingKind::Number { lo: 0.0, hi: 1.0, step: 0.1 }, SettingValue::Number(0.3))
+        };
+        let b = build(Arc::new(vec![n()]), true);
+        assert_eq!((b.rows[0].lo, b.rows[0].hi, b.rows[0].step, b.rows[0].default_value), (0, 10, 1, 5));
+        assert_eq!(text_of(&n(), 3), "0.3");
+        assert_eq!(changed_text(&[n()]), "blend: 0.3 (default: 0.5)\n");
+    }
+
     /// A row whose choices go on with a list of the renderer's (`choicesFrom`: Output resolution's sizes) has them on the
     /// control bridge's row, by their text, and its range reaches them: the bridge set "1280x720" by its text (l8 run 5
     /// and 6: only "Game's (2048x1152)", 0 to 0).
@@ -582,12 +617,16 @@ mod tests {
             // SAFETY: test: the built list owns what its pointers point at.
             unsafe { core::ffi::CStr::from_ptr(*b.rows[0].choices.add(i)) }.to_str().unwrap().to_owned()
         };
-        assert_eq!((text(0), text(1), text(2)), ("Game's (2048x1152)".into(), "1280x720".into(), "1920x1080".into()));
+        // (each size with its shape, as the Insert menu names it)
+        assert_eq!(
+            (text(0), text(1), text(2)),
+            ("Game's (2048x1152)".into(), "1280x720 (16:9)".into(), "1920x1080 (16:9)".into())
+        );
         // (and its value's text, the bridge's row's text: a listed size by its own)
         fake_set(Some(caps), None);
         let said = text_of(&b.from[0], 2);
         fake_set(None, None);
-        assert_eq!(said, "1920x1080");
+        assert_eq!(said, "1920x1080 (16:9)");
     }
 
     #[test]

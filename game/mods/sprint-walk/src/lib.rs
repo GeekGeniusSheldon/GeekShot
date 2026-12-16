@@ -22,7 +22,7 @@ pub mod walk;
 
 pub use machine::{Blocked, InputRead, Said, Sprint, Why};
 pub use sites::{input, walk_read, walk_stick};
-pub use system_mod::{SprintError, SprintWalk};
+pub use system_mod::SprintWalk;
 pub use walk::{WalkChange, WalkKey, move_keys_stick, walk_percent};
 
 api::native_mod!(

@@ -128,6 +128,13 @@ public:
     /// UTF-8 text from p (its line's top left), px high, wrapped at wrap pixels (0: not)
     void AddText(Font* font, float px, Vec2 p, Col col, const char* t, const char* end = nullptr, float wrap = 0);
 
+    /// The rect a full-screen clip is (reset's, set_full_clip's)
+    Vec4 full() const { return full_; }
+    /// What from holds (a list reset to this one's full() and drawn alone) added as if drawn here: the same vertices,
+    /// commands and gradients, its indices and offsets moved past this list's, its first command joined to this list's
+    /// last as header() joins them. Its clips and textures pushed are none of this list's
+    void append(const List& from);
+
 private:
     std::vector<Vec4> clips_;
     std::vector<Texture*> texs_;

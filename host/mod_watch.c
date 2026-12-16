@@ -29,6 +29,11 @@ static wchar_t *wide(const char *s) {
 static void mix(uint64_t *h, const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) *h = (*h ^ ((const unsigned char *)p)[i]) * 0x100000001b3ULL;
 }
+#if defined(__APPLE__)
+#define ST_MTIM(st) (st).st_mtimespec   /* (macOS: struct stat names it st_mtimespec) */
+#else
+#define ST_MTIM(st) (st).st_mtim
+#endif
 static uint64_t entry_hash(const char *sub, uint64_t size, uint64_t mtime) {
     uint64_t e = 0xcbf29ce484222325ULL;
     mix(&e, sub, strlen(sub) + 1);
@@ -109,7 +114,7 @@ static void hash_walk(const char *dir, const char *rel, int depth, uint64_t *h, 
             hash_walk(path, sub, depth + 1, h, files, entry_top, limit);
             continue;
         }
-        *h += entry_hash(sub, (uint64_t)st.st_size, (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec);
+        *h += entry_hash(sub, (uint64_t)st.st_size, (uint64_t)ST_MTIM(st).tv_sec * 1000000000ull + (uint64_t)ST_MTIM(st).tv_nsec);
         ++*files;
     }
     closedir(d);
@@ -118,7 +123,7 @@ static void hash_walk(const char *dir, const char *rel, int depth, uint64_t *h, 
 uint64_t mod_watch_file_sig(const char *path) {
     struct stat st;
     if (stat(path, &st)) return 0;
-    return entry_hash("", (uint64_t)st.st_size, (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec) | 1;
+    return entry_hash("", (uint64_t)st.st_size, (uint64_t)ST_MTIM(st).tv_sec * 1000000000ull + (uint64_t)ST_MTIM(st).tv_nsec) | 1;
 }
 
 #endif

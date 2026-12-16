@@ -22,7 +22,7 @@
 //! `image.json` says what is where: the modules, their segments and bss, the hooks, the unresolved imports, each
 //! module's init array (relocated), and the exported functions.
 
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use game_files::modules::TOTAL_MAX;
 use game_files::nso::{DT_FINI, DT_INIT, MODULE_ORDER, Nso, RelocKind};
 use game_files::patches::{self, Applied, PatchFile};
@@ -495,15 +495,10 @@ impl Image {
     /// touches neither, so nothing that depends on them is redone).
     pub fn write(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir).at(dir)?;
-        build_core::fsx::write_if_changed(&dir.join("image.bin"), &self.mem)?;
-        build_core::fsx::write_if_changed(&dir.join("image.json"), self.json().as_bytes())?;
+        build_base::fsx::write_if_changed(&dir.join("image.bin"), &self.mem)?;
+        build_base::fsx::write_if_changed(&dir.join("image.json"), self.json().as_bytes())?;
         Ok(())
     }
-}
-
-/// The modules of an exefs and the patch files built into an image.
-pub fn build_from_exefs(exefs: &Path, files: &[PatchFile], opts: &Options) -> Result<Image> {
-    Image::build(game_files::nso::load_exefs(exefs)?, files, opts)
 }
 
 /// JSON written as Python's `json.dump(..., indent=0)` writes it (the old image.json, byte for byte): a newline

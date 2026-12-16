@@ -28,9 +28,9 @@ static void hos_log(const char *fmt, ...) { (void)fmt; }   /* (the keys' part lo
 /* (host/nn_hid.c's keyboard policy, #152: the keyboard counts here, On) */
 int hos_keyboard_counts(int key) { (void)key; return 1; }
 void hos_keyboard_note_dropped(void) {}
-static int ff_presses;   /* (host/nn_hid.c's Fast-forward toggle: F3's presses the window notes; its latch is
-                            fast_forward_toggle.c's) */
-static void hos_fast_forward_key_down(void) { ff_presses++; }
+static int ff_presses, ff_alt;   /* (host/nn_hid.c's Fast-forward toggle: F3's and Alt's presses the window notes; its
+                                    latch is fast_forward_toggle.c's) */
+static void hos_fast_forward_key_down(int vk) { ff_presses += vk == 0x72, ff_alt += vk == VK_LMENU || vk == VK_RMENU; }
 static int focus_reported;   /* (display_sdl.c's: SDL has said the window has the focus) */
 
 #include "cut/kpq_keys.inc"
@@ -94,5 +94,8 @@ int main(void) {
     focus_reported = 0;
     key_event(60, 0, 0, 1);                     /* the bridge's F3 after the focus was lost */
     CHECK(ff_presses == 2);
+    /* Alt itself is a press (a Fast-forward key may be it), its own modifier set as SDL sends it; not its repeat */
+    key_down(226, 0, 0x100), key_down(230, 0, 0x200), key_down(226, 1, 0x100);
+    CHECK(ff_alt == 2);
     return 0;
 }

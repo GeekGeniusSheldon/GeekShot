@@ -48,6 +48,7 @@ bool warm_variant(Program& p) {
     if (p.variant != warmed_variants++) std::exit(14);
     return !fail_warm;
 }
+void spv_profile_lines(const Program&, int) {}   // (longshot: RX_VK_SPV_PROFILE, off here)
 void program_cache_save(Program&, int) {
     // A shutdown here can leave the program on disk without the driver pipeline.
     if (precompile_covers_notes()) std::exit(30);

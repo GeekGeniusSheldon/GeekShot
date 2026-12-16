@@ -25,7 +25,6 @@
 //! (build_driver::storage): one warm target folder would be most of its 12 GB, and it would let it go each build.
 
 use build_core::{Error, IoContext, Result};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -92,13 +91,16 @@ pub struct Inputs {
     pub files: BTreeMap<String, (PathBuf, String)>,
     /// The workspace's Cargo.toml as cargo is given it: its members only the crates the library needs.
     pub manifest: String,
+    /// Each of those crates' Cargo.toml as cargo is given it (by its path from the root): without its dev
+    /// dependencies ([`without_dev`]). Its SHA-256 in [`Inputs::files`] is this text's.
+    pub members: BTreeMap<String, String>,
 }
 
 impl Inputs {
     /// The key of a build of these inputs with `toolchain` (`rustc -vV` and `cargo -V`'s words) for `triple`, with the
     /// C compilers `cc` and the variables `env` (`affects`'s).
     pub fn key(&self, toolchain: &str, triple: &str, cc: &[(String, OsString)], env: &[(String, String)]) -> String {
-        hex(&Sha256::digest(self.key_text(toolchain, triple, cc, env).as_bytes()))
+        build_base::key::sha256_hex(self.key_text(toolchain, triple, cc, env).as_bytes())
     }
 
     /// What [`Inputs::key`] hashes, a line each (`<name>\t<value>`): kept beside the library (`key.txt`), so two keys
@@ -120,7 +122,7 @@ impl Inputs {
         for (k, v) in cc.iter().chain(env) {
             line(k, v);
         }
-        line("Cargo.toml", &hex(&Sha256::digest(self.manifest.as_bytes())));
+        line("Cargo.toml", &build_base::key::sha256_hex(self.manifest.as_bytes()));
         for (rel, (_, sha)) in &self.files {
             line(rel, sha);
         }
@@ -135,13 +137,8 @@ pub fn affecting_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(Strin
     v
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn sha256_file(p: &Path) -> Result<String> {
-    let bytes = fs::read(p).at(p)?;
-    Ok(hex(&Sha256::digest(&bytes)))
+    Ok(build_base::key::sha256_file(p).at(p)?.0)
 }
 
 /// The tree's Rust inputs ([`EXTRA`], the crates longshot-rs needs, Cargo.lock, the files gen/shaders/STAMP names).
@@ -160,15 +157,149 @@ pub fn gather(root: &Path) -> Result<Inputs> {
     rels.extend(stamp_files(root));
     rels.insert("Cargo.lock".into());
     rels.remove("Cargo.toml");
-    let mut files = BTreeMap::new();
+    let members: BTreeSet<String> = crates.iter().map(|c| format!("{c}/Cargo.toml")).collect();
+    let (mut files, mut texts) = (BTreeMap::new(), BTreeMap::new());
+    let lock_path = root.join("Cargo.lock");
     for rel in rels {
         let p = rel.split('/').fold(root.to_path_buf(), |p, part| p.join(part));
-        if p.is_file() {
-            let sha = sha256_file(&p)?;
-            files.insert(rel, (p, sha));
+        if !p.is_file() {
+            continue;
+        }
+        let sha = if members.contains(&rel) {
+            let text = without_dev(&fs::read_to_string(&p).at(&p)?, &p)?;
+            let sha = build_base::key::sha256_hex(text.as_bytes());
+            texts.insert(rel.clone(), text);
+            sha
+        } else {
+            sha256_file(&p)?
+        };
+        files.insert(rel, (p, sha));
+    }
+    // (the lock keyed by what it locks for the library: a crate only a test or another program takes changes no build)
+    if let Ok(text) = fs::read_to_string(&lock_path)
+        && let Some(locked) = locked(&text, &ws, &texts)
+    {
+        files.insert("Cargo.lock".into(), (lock_path, build_base::key::sha256_hex(locked.as_bytes())));
+    }
+    Ok(Inputs { files, manifest: trimmed_manifest(&mut ws, &crates), members: texts })
+}
+
+/// What `lock` (Cargo.lock) locks for the crates of `members` (their manifests as cargo is given them, without dev
+/// dependencies): each package they reach, a line each, sorted. `None` when it cannot be told (a lock or a manifest
+/// not as cargo writes them, a crate the lock lacks): the whole file is the key then.
+fn locked(lock: &str, ws: &toml::Table, members: &BTreeMap<String, String>) -> Option<String> {
+    let lock: toml::Table = lock.parse().ok()?;
+    let packages = lock.get("package")?.as_array()?;
+    let field = |i: usize, k: &str| packages[i].get(k).and_then(|v| v.as_str());
+    let deps = |i: usize| -> Vec<&str> {
+        packages[i]
+            .get("dependencies")
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.as_str())
+            .collect()
+    };
+    // (a lock's dependency: `name`, `name version` or `name version (source)`, as much as tells it apart)
+    let found = |dep: &str| {
+        let mut w = dep.splitn(3, ' ');
+        let (name, version) = (w.next(), w.next());
+        let source = w.next().map(|s| s.trim_matches(['(', ')']));
+        (0..packages.len()).find(|&i| {
+            field(i, "name") == name
+                && version.is_none_or(|v| field(i, "version") == Some(v))
+                && source.is_none_or(|s| field(i, "source").is_some_and(|f| f.split('#').next() == s.split('#').next()))
+        })
+    };
+    let shared = ws.get("workspace").and_then(|w| w.get("dependencies"));
+    let mut reached: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    let mut todo: Vec<&str> = Vec::new();
+    for text in members.values() {
+        let t: toml::Table = text.parse().ok()?;
+        let name = t.get("package")?.get("name")?.as_str()?;
+        let i = (0..packages.len()).find(|&i| field(i, "name") == Some(name) && field(i, "source").is_none())?;
+        // (each dependency's package and the version its manifest asks for)
+        let mut takes: Vec<(String, Option<String>)> = Vec::new();
+        let targets =
+            t.get("target").and_then(|v| v.as_table()).into_iter().flatten().filter_map(|(_, c)| c.as_table());
+        for table in std::iter::once(&t).chain(targets) {
+            for k in ["dependencies", "build-dependencies"] {
+                for (dep, v) in table.get(k).and_then(|v| v.as_table()).into_iter().flatten() {
+                    let of_ws = v.get("workspace").and_then(|w| w.as_bool()) == Some(true);
+                    let v = if of_ws { shared.and_then(|s| s.get(dep)).unwrap_or(v) } else { v };
+                    let asked = v.as_str().or_else(|| v.get("version").and_then(|r| r.as_str()));
+                    let package = v.get("package").and_then(|p| p.as_str()).unwrap_or(dep);
+                    takes.push((package.to_owned(), asked.map(str::to_owned)));
+                }
+            }
+        }
+        // (the lock gives a version beside a name only where it locks several of that name: one may be a test's)
+        let taken = |d: &&str| {
+            let mut w = d.split(' ');
+            let (name, version) = (w.next().unwrap_or(""), w.next());
+            takes.iter().any(|(n, asked)| {
+                n == name && asked.as_deref().zip(version).is_none_or(|(asked, version)| may_lock(asked, version))
+            })
+        };
+        let kept: Vec<&str> = deps(i).into_iter().filter(taken).collect();
+        todo.extend(&kept);
+        reached.insert(i, kept);
+    }
+    while let Some(dep) = todo.pop() {
+        let i = found(dep)?;
+        if let std::collections::btree_map::Entry::Vacant(e) = reached.entry(i) {
+            let all = deps(i);
+            todo.extend(&all);
+            e.insert(all);
         }
     }
-    Ok(Inputs { files, manifest: trimmed_manifest(&mut ws, &crates) })
+    // (each dependency as the package it is, not as the lock writes it: cargo adds its version and source only while
+    // another package of that name is locked, a test's too)
+    let package = |i: usize| ["name", "version", "source"].map(|k| field(i, k).unwrap_or("")).join(" ");
+    let mut lines = Vec::new();
+    for (&i, deps) in &reached {
+        let mut deps: Vec<String> = deps.iter().map(|d| found(d).map(package)).collect::<Option<_>>()?;
+        deps.sort();
+        lines.push(format!("{} {} [{}]\n", package(i), field(i, "checksum").unwrap_or(""), deps.join(", ")));
+    }
+    lines.sort();
+    Some(lines.concat())
+}
+
+/// Whether cargo may lock `version` for a manifest that asks for `asked`: of a plain requirement (`1.2`, `^0.8`,
+/// `=1.2.3`), the same numbers up to the first that is not 0; `true` for any other, which is not read here (a package
+/// too many in the key costs a build, one too few would serve an old library).
+fn may_lock(asked: &str, version: &str) -> bool {
+    let plain = asked.trim().trim_start_matches(['^', '=']).trim();
+    let numbers: Option<Vec<u64>> =
+        plain.split(['-', '+']).next().unwrap_or("").split('.').map(|n| n.parse().ok()).collect();
+    let Some(numbers) = numbers else { return true };
+    let mut has = version.split(['.', '-', '+']).map(|n| n.parse::<u64>().ok());
+    for n in numbers {
+        if has.next().flatten() != Some(n) {
+            return false;
+        }
+        if n != 0 {
+            break;
+        }
+    }
+    true
+}
+
+/// A crate's Cargo.toml without its dev dependencies (`[dev-dependencies]`, and each target's): the library's build
+/// neither builds them nor takes their features (resolver 2), and with them gone cargo resolves without their crates,
+/// which then neither key the library nor are copied ([`closure`]). The lock's versions of the rest stay.
+fn without_dev(text: &str, path: &Path) -> Result<String> {
+    let mut t: toml::Table = text.parse().map_err(|e| Error::format(path.display().to_string(), format!("{e}")))?;
+    t.remove("dev-dependencies");
+    if let Some(toml::Value::Table(targets)) = t.get_mut("target") {
+        for (_, cfg) in targets.iter_mut() {
+            if let toml::Value::Table(cfg) = cfg {
+                cfg.remove("dev-dependencies");
+            }
+        }
+    }
+    toml::to_string(&t).map_err(|e| Error::format(path.display().to_string(), format!("{e}")))
 }
 
 /// The workspace's Cargo.toml with only `crates` its members, and only their path dependencies among its own (the
@@ -204,9 +335,9 @@ fn normal(p: &str) -> String {
     out.join("/")
 }
 
-/// The crates (their folders from the root) longshot-rs is built from: it and its path dependencies, each one's in turn
-/// (a test's too: cargo reads a member's dev dependencies to resolve the workspace, though it builds none of them).
-/// Read from the manifests, so no cargo runs.
+/// The crates (their folders from the root) longshot-rs is built from: it and its path dependencies and build
+/// dependencies, each one's in turn; not a test's, which the manifests cargo is given leave out ([`without_dev`]). Read
+/// from the manifests, so no cargo runs.
 pub fn closure(root: &Path, ws: &toml::Table) -> Result<BTreeSet<String>> {
     let ws_paths: BTreeMap<String, String> = ws
         .get("workspace")
@@ -228,11 +359,11 @@ pub fn closure(root: &Path, ws: &toml::Table) -> Result<BTreeSet<String>> {
         let text = fs::read_to_string(&path).at(&path)?;
         let t: toml::Table = text.parse().map_err(|e| Error::format(path.display().to_string(), format!("{e}")))?;
         let mut tables: Vec<&toml::Table> = Vec::new();
-        for k in ["dependencies", "build-dependencies", "dev-dependencies"] {
+        for k in ["dependencies", "build-dependencies"] {
             tables.extend(t.get(k).and_then(|v| v.as_table()));
         }
         for (_, cfg) in t.get("target").and_then(|v| v.as_table()).into_iter().flatten() {
-            for k in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            for k in ["dependencies", "build-dependencies"] {
                 tables.extend(cfg.get(k).and_then(|v| v.as_table()));
             }
         }
@@ -283,7 +414,7 @@ fn stamp_files(root: &Path) -> Vec<String> {
     };
     text.lines()
         .filter_map(|l| l.split_once("  ").map(|(_, p)| p.trim().to_string()))
-        .filter(|p| build_core::fsx::relative_ok(p))
+        .filter(|p| build_base::fsx::relative_ok(p))
         .collect()
 }
 
@@ -336,12 +467,12 @@ impl RustStore {
     pub fn put(&self, key: &str, file: &str, built: &Path, key_text: &str) -> Result<PathBuf> {
         let dir = self.lib_dir(key);
         if !dir.join(file).is_file() {
-            let tmp = build_core::fsx::temporary(&dir);
+            let tmp = build_base::fsx::temporary(&dir);
             fs::create_dir_all(&tmp).at(&tmp)?;
             fs::copy(built, tmp.join(file)).at(built)?;
             fs::write(tmp.join("key.txt"), key_text).at(&tmp)?;
-            if build_core::fsx::rename(&tmp, &dir).is_err() {
-                let _ = build_core::fsx::remove_tree(&tmp);
+            if build_base::fsx::rename(&tmp, &dir).is_err() {
+                let _ = build_base::fsx::remove_tree(&tmp);
             }
         }
         mark(&dir);
@@ -375,7 +506,7 @@ impl RustStore {
             if p.parent().is_some_and(|d| d.ends_with("work")) && held(&p.with_extension("lock")) {
                 continue;
             }
-            if build_core::fsx::remove_tree(&p).is_ok() {
+            if build_base::fsx::remove_tree(&p).is_ok() {
                 total -= b;
                 gone.push((p, b));
             }
@@ -449,7 +580,7 @@ pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
             Some((rel.to_string(), (sha.to_string(), size.parse().ok()?, t.parse().ok()?)))
         })
         .collect();
-    let manifest_sha = hex(&Sha256::digest(inputs.manifest.as_bytes()));
+    let manifest_sha = build_base::key::sha256_hex(inputs.manifest.as_bytes());
     let mut want: Vec<(&str, &str, Option<&Path>)> =
         inputs.files.iter().map(|(rel, (p, sha))| (rel.as_str(), sha.as_str(), Some(p.as_path()))).collect();
     want.push(("Cargo.toml", manifest_sha.as_str(), None));
@@ -462,9 +593,10 @@ pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
             // (written, not fs::copy'd: a copy keeps its source's time on Windows, and a change made before the last
             // build here, another checkout's, would look older than it to cargo, which would keep the previous sources'
             // crate. write_replace removes its temporary file when the write or the rename fails)
-            match from {
-                Some(f) => build_core::fsx::write_replace(&to, &fs::read(f).at(f)?)?,
-                None => build_core::fsx::write_replace(&to, inputs.manifest.as_bytes())?,
+            match (inputs.members.get(rel), from) {
+                (Some(text), _) => build_base::fsx::write_replace(&to, text.as_bytes())?,
+                (None, Some(f)) => build_base::fsx::write_replace(&to, &fs::read(f).at(f)?)?,
+                (None, None) => build_base::fsx::write_replace(&to, inputs.manifest.as_bytes())?,
             }
             copied += 1;
         }
@@ -476,7 +608,7 @@ pub fn sync(inputs: &Inputs, src: &Path) -> Result<usize> {
             let _ = fs::remove_file(rel.split('/').fold(src.to_path_buf(), |p, part| p.join(part)));
         }
     }
-    build_core::fsx::write_replace(&record, now.as_bytes())?;
+    build_base::fsx::write_replace(&record, now.as_bytes())?;
     Ok(copied)
 }
 
@@ -486,10 +618,10 @@ fn stat(p: &Path) -> Option<(u64, u128)> {
     Some((m.len(), t))
 }
 
-/// The name of a shared build's work folder: the toolchain's and Cargo.lock's hash.
+/// The name of a shared build's work folder: the toolchain's and the hash of what Cargo.lock locks for the library.
 pub fn work_name(toolchain: &str, inputs: &Inputs) -> String {
     let lock = inputs.files.get("Cargo.lock").map(|(_, s)| s.as_str()).unwrap_or("");
-    hex(&Sha256::digest(format!("{FORMAT}\n{toolchain}\n{lock}").as_bytes()))[..16].to_string()
+    build_base::key::sha256_hex(format!("{FORMAT}\n{toolchain}\n{lock}").as_bytes())[..16].to_string()
 }
 
 #[cfg(test)]
@@ -519,7 +651,8 @@ mod tests {
         write(
             &d,
             "game/crates/g/Cargo.toml",
-            "[package]\nname = \"g\"\n[build-dependencies]\ncore = { path = \"../../../builder/crates/core\" }\n",
+            "[package]\nname = \"g\"\n[build-dependencies]\ncore = { path = \"../../../builder/crates/core\" }\n\
+             [dev-dependencies]\nlift.workspace = true\n[target.'cfg(unix)'.dev-dependencies]\nlift.workspace = true\n",
         );
         write(&d, "game/crates/g/src/lib.rs", "pub fn g() {}");
         write(&d, "game/crates/g/target/junk", "x");
@@ -553,6 +686,104 @@ mod tests {
         assert!(names.contains(&"Cargo.lock") && !names.contains(&"Cargo.toml"));
         assert!(i.manifest.contains("builder/crates/core") && !i.manifest.contains("lift"), "{}", i.manifest);
         assert!(i.manifest.contains("serde"), "a registry dependency stays");
+        let g = &i.members["game/crates/g/Cargo.toml"];
+        assert!(g.contains("core") && !g.contains("dev-dependencies") && !g.contains("lift"), "{g}");
+    }
+
+    /// A test's dependency neither keys the library nor is copied: cargo is given the manifests without them.
+    #[test]
+    fn a_dev_dependency_is_no_input() {
+        let (a, b) = (tree("rust-store-dev-a"), tree("rust-store-dev-b"));
+        let key = |d: &Path| gather(d).unwrap().key("rustc 1", "t", &[], &[]);
+        let g = fs::read_to_string(b.join("game/crates/g/Cargo.toml")).unwrap();
+        write(&b, "game/crates/g/Cargo.toml", &g.replacen("lift.workspace = true\n", "", 1));
+        assert_eq!(key(&a), key(&b), "a dev dependency dropped: the same key");
+        write(&b, "builder/crates/lift/src/lib.rs", "pub fn changed() {}");
+        assert_eq!(key(&a), key(&b), "a dev dependency's source changed: the same key");
+        let src = b.join("store/src");
+        sync(&gather(&b).unwrap(), &src).unwrap();
+        let copied = fs::read_to_string(src.join("game/crates/g/Cargo.toml")).unwrap();
+        assert!(!copied.contains("dev-dependencies") && !src.join("builder/crates/lift").exists(), "{copied}");
+        write(
+            &b,
+            "game/crates/g/Cargo.toml",
+            &g.replace("[build-dependencies]\n", "[dependencies]\nlift.workspace = true\n[build-dependencies]\n"),
+        );
+        assert_ne!(key(&a), key(&b), "a dependency added: a new key");
+    }
+
+    /// The lock keys the library by the packages it reaches: one only a test's crate takes, or only another of the
+    /// workspace's crates, changes neither the key nor the shared build's folder; one it is built from changes both.
+    #[test]
+    fn a_locked_package_only_a_test_takes_is_no_input() {
+        let d = tree("rust-store-lock");
+        let g = fs::read_to_string(d.join("game/crates/g/Cargo.toml")).unwrap();
+        write(
+            &d,
+            "game/crates/g/Cargo.toml",
+            &format!(
+                "{g}proptest = \"1\"\nrand = \"0.9\"\n[dependencies]\nrand = \"0.8.5\"\nserde.workspace = true\nother = {{ package = \"renamed\", version = \"1\" }}\n"
+            ),
+        );
+        let lock_with = |proptest: &str, itoa: &str, renamed: &str, rand: &[&str]| {
+            // (as cargo writes them: the version beside the name only with two of it locked)
+            let edges: Vec<String> = match rand {
+                [_] => vec!["\"rand\"".into()],
+                _ => rand.iter().map(|v| format!("\"rand {v}\"")).collect(),
+            };
+            let g = format!("\"core\", \"lift\", \"proptest\", {}, \"renamed\", \"serde\"", edges.join(", "));
+            let crates_io = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+            let mut t = String::from("version = 4\n");
+            let locked = [
+                ("longshot-rs", "0.0.0", "\"g\""),
+                ("g", "0.0.0", g.as_str()),
+                ("core", "0.0.0", ""),
+                ("lift", "0.0.0", "\"proptest\""),
+                ("proptest", proptest, ""),
+                ("renamed", renamed, ""),
+                ("serde", "1.0.0", "\"itoa 1.0.1\""),
+                ("itoa", itoa, ""),
+            ];
+            for (name, version, deps) in locked.into_iter().chain(rand.iter().map(|v| ("rand", *v, ""))) {
+                let own = matches!(name, "longshot-rs" | "g" | "core" | "lift");
+                let deps = deps.replace("itoa 1.0.1", &format!("itoa {itoa}"));
+                t += &format!(
+                    "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{}dependencies = [{deps}]\n",
+                    if own { "" } else { crates_io }
+                );
+            }
+            write(&d, "Cargo.lock", &t);
+            let i = gather(&d).unwrap();
+            (i.key("rustc 1", "t", &[], &[]), work_name("rustc 1", &i))
+        };
+        let lock = |proptest, itoa, renamed| lock_with(proptest, itoa, renamed, &["0.8.5", "0.9.1"]);
+        let was = lock("1.0.0", "1.0.1", "1.0.0");
+        let rand = |versions: &[&str]| lock_with("1.0.0", "1.0.1", "1.0.0", versions);
+        assert_eq!(was, rand(&["0.8.5", "0.9.4"]), "a test's version of a crate the library takes in another");
+        assert_eq!(was, rand(&["0.8.5"]), "that version of a test's gone, and the edges written without one");
+        assert_eq!(was, lock("1.9.0", "1.0.1", "1.0.0"), "a test's crate in another version");
+        for (changed, what) in [
+            (lock("1.0.0", "1.0.2", "1.0.0"), "a dependency's"),
+            (lock("1.0.0", "1.0.1", "1.1.0"), "a renamed one"),
+            (rand(&["0.8.6", "0.9.1"]), "the library's own version of it"),
+        ] {
+            assert!(was.0 != changed.0 && was.1 != changed.1, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_requirement_not_read_here_may_lock_any_version() {
+        for (asked, version) in
+            [("1", "1.9.0"), ("0.8.5", "0.8.6"), ("^0.8", "0.8.0"), ("=1.2.3", "1.2.3"), ("0", "0.4.1")]
+        {
+            assert!(may_lock(asked, version), "{asked}: {version}");
+        }
+        for (asked, version) in [("1", "2.0.0"), ("0.8", "0.9.1"), ("0.0.3", "0.0.4"), ("0.8", "1.8.0")] {
+            assert!(!may_lock(asked, version), "{asked}: {version}");
+        }
+        for asked in ["*", ">=1, <3", "~1.2", "1.*", ""] {
+            assert!(may_lock(asked, "2.0.0"), "{asked:?}");
+        }
     }
 
     #[test]

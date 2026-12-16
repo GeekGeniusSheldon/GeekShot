@@ -343,6 +343,8 @@ declare module "longshot/ui" {
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
+    /** At the menu's settings root, use the room under the banner action and draw your own card. */
+    banner?: boolean;
     focusRow?: boolean; focusEnter?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
     part?: "track" | "thumb" | "fill" | "step" | "handle"; builtinTheme?: boolean;
     onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
@@ -381,6 +383,12 @@ declare module "longshot/ui" {
     selected?: number;
     onPress?: (item: T, index: number) => void;
     onChange?: (index: number, item: T) => void;
+    /** A click presses only when its button went down on the selected row: one that went down on another row only
+     *  selects it (onChange, no onPress), one on the list's blank does nothing, and the selection moved while the
+     *  button is held presses nothing; confirm (Enter, A) presses the selected
+     *  row. Without it a click selects its row and, let go over the list, presses the selected row, a click on the
+     *  blank too. */
+    clickSelectsFirst?: boolean;
     /** The rows that show (with some to spare) changed. */
     onRange?: (range: { first: number; last: number }) => void;
     /** "end": kept at its end while it is there (a log's newest row in view). */
@@ -404,8 +412,10 @@ declare module "longshot/ui" {
   export function ChoiceBase(props: InputProps & { options: readonly string[]; value: number;
     onChange?: (index: number) => void; banner?: boolean; name?: IconName }): UiNode;
   /** The behaviour of the kit's Keybind, with no look of its own: A or a click waits for the next key (or with pad, a
-   *  controller's button), Delete clears it (""). Its children are its look; they are `selected` while it waits. */
-  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean;
+   *  controller's button or chord: the controller's own buttons held, named once all are let go, `"l+r"`; with
+   *  `pad: "one"`, one input, named by its place, `"south"`, `"l"`), Delete clears it (""). Five seconds with no button
+   *  pressed stops a pad one. Its children are its look; they are `selected` while it waits. */
+  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one";
     onChange?: (key: string) => void }): UiNode;
   /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
   export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
@@ -605,8 +615,11 @@ declare module "longshot/ui" {
   export function hideGameHud(): Handle;
 
   export type DpadHudElement = "dpadUp" | "dpadDown" | "dpadLeft" | "dpadRight";
-  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
-  export function setHudVisibility(element: "minimap" | DpadHudElement, visible: boolean): Handle;
+  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud.
+   *  `"lockOn"` is the lock-on cursor: the four arrows round the target and its 2D screen, the rest of the HUD as it
+   *  is (the lock-on itself, the camera and Navi are the game's). Throws NotAvailableError for an element the game
+   *  build cannot hide (`has("ui.hud.lockOn")` says whether the lock-on cursor can be). */
+  export function setHudVisibility(element: "minimap" | "lockOn" | DpadHudElement, visible: boolean): Handle;
   /** A hidden D-pad shortcut's centre in HUD virtual pixels, or null until the game draws its HUD. Requires ui.hud. */
   export function dpadIconAnchor(element: DpadHudElement): { readonly x: number; readonly y: number } | null;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */
@@ -632,7 +645,15 @@ declare module "longshot/ui" {
     readonly id: string; readonly type: "toggle" | "choice" | "slider" | "number" | "text" | "keybind" | "color";
     readonly label: string; readonly help: string | null; readonly options: readonly string[] | null;
     readonly min: number | null; readonly max: number | null; readonly step: number | null;
-    readonly unit: string | null; readonly maxLength: number | null; readonly secret: boolean; readonly restart: boolean;
+    readonly unit: string | null; readonly displayScale: number | null; readonly maxLength: number | null;
+    readonly secret: boolean; readonly restart: boolean;
+  } | null;
+  /** What a declared setting's row says beside its help now, as the Insert menu's row says it: `hint`, a choice's line
+   *  of help of the option shown (its `setHints`, else its `hints`); `locked`, why the row is locked (its `setLocked`,
+   *  else its `lockedBy` while that other setting is on), empty when it is not; `shown`, the value a `lockedBy` shows
+   *  meanwhile, null for its own. Null while the game cannot say. The kit's SettingRow reads it each frame. */
+  export function settingState(id: string): {
+    readonly hint: string; readonly locked: string; readonly shown: unknown;
   } | null;
 
   // ---- hooks: as longshot/ui's ----
@@ -721,7 +742,7 @@ declare module "longshot/ui/kit" {
   export function Section(props: FlexProps & { title: string; rule?: boolean; collapsible?: boolean; id?: string;
     shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
-  export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode;
+  export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; banner?: boolean; children?: UiNode }): UiNode;
   /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
    *  48 px tall, each hint its key cap or button glyph on the sand, then its label in sand; the whole width. inset: its
    *  hints' start from the left edge (default 22); a hint's also: a second action's glyph beside its first, for one
@@ -782,8 +803,21 @@ declare module "longshot/ui/kit" {
   export function Slider(props: InputProps & { value: number; min: number; max: number; step?: number; unit?: string;
     displayScale?: number; options?: readonly string[]; commitOnRelease?: boolean; onChange?: (value: number) => void }):
     UiNode;
-  /** A key (or with pad, a controller's button) the player binds: its name; "Press a key" while it waits. */
-  export function Keybind(props: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode;
+  /** A controller chord's text (a keybind setting's `pad`, `ls+rs`) as the player reads it, `L3 + R3`: each name as its
+   *  button's label. A Keybind with pad and a BindingRow's button show their value so. */
+  export function chordLabel(text: string): string;
+  /** A key (or with pad, a controller's button or chord, shown by chordLabel; `pad: "one"`, one input) the player
+   *  binds: its name; "Press a key" or "Press a button" while it waits. */
+  export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; onChange?: (key: string) => void }): UiNode;
+  /** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
+   *  controller's button or chord (`pad: "one"`: one input), and with onMore a … button that opens the rest of it.
+   *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
+   *  or `padOff` shows that cell's value with no Keybind, in the warning colour with `warn` (it shares an input with
+   *  another binding: a cell with a Keybind says so in its help). */
+  export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
+    autoFocus?: boolean; keyValue: string; padValue: string; pad?: true | "one"; keyOff?: boolean; padOff?: boolean;
+    warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+    onMore?: () => void; style?: StyleRef }): UiNode;
   /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. */
   export function TextInput(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
     multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
@@ -840,9 +874,11 @@ declare module "longshot/ui/kit" {
   export function HelpLine(props: { placeholder?: string; style?: StyleRef }): UiNode;
   /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end).
    *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
-   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter). */
+   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter).
+   *  behind: what is drawn behind the row's label and control, across the row inside its edge, cut to its corners (a
+   *  bar of progress, a tint). */
   export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
-    children?: UiNode }): UiNode;
+    behind?: UiNode; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

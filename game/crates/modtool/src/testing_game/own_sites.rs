@@ -252,7 +252,7 @@ impl Sites {
                     'x' | 'w' => c.x[r],
                     _ => c.vreg[r][0],
                 };
-                o.insert(n.clone(), json!(bits));
+                o.insert(n.clone(), value_of(d, bits));
             }
             J::Object(o)
         } else {
@@ -337,5 +337,38 @@ export default {
         );
         let (r, text) = FakeBuilder::new("own-sites-call").run(&["test", &s.path().to_string_lossy()]);
         assert!(r.is_ok() && text.contains("2 passed, 0 failed"), "{text}");
+    }
+
+    #[test]
+    fn a_rule_at_a_site_of_the_mods_own_changes_it_where_the_game_reaches_it() {
+        const SITES: &str = "format = 1\n[[site]]\nname = \"linkModel\"\ndoc = \"d\"\nat = \"entry\"\n\
+                             signature = \"d503201f\"\nshape = \"event\"\nthread = \"worker\"\n\
+                             args = [\"w1:u32:model\", \"s0:f32:time\"]\n";
+        const RULES: &str = "format = 1\n[[rule]]\nsite = \"linkModel\"\nwhen = { arg = \"model\", eq = 3 }\n\
+                             set = \"model\"\nby = 7\n[[rule]]\nsite = \"linkModel\"\n\
+                             when = { arg = \"model\", eq = 5 }\nscale = \"time\"\nby = 0.25\n";
+        const TESTS: &str = r#"
+export default {
+  "the rule changes the argument on the thread that reached the site": async (game, assert) => {
+    await game.frames(1);
+    assert.deepEqual(game.sites.reach("linkModel", { model: 3, time: 1 }), { answer: false, args: { model: 7, time: 1 } });
+    assert.deepEqual(game.sites.reach("linkModel", { model: 4, time: 1 }), { answer: false, args: null });
+    // (a float comes back as the number it is, as a mod's test reads it)
+    assert.deepEqual(game.sites.reach("linkModel", { model: 5, time: 2 }), { answer: false, args: { model: 5, time: 0.5 } });
+  },
+};
+"#;
+        let s = crate::lint::test_mod(
+            "own-sites-rules",
+            json!({"permissions": ["hooks.unsafe"]}),
+            &[
+                ("sites.toml", SITES),
+                ("rules.toml", RULES),
+                ("main.js", "import log from \"longshot/log\";\nlog.info(\"up\");\n"),
+                ("test/main.test.js", TESTS),
+            ],
+        );
+        let (r, text) = FakeBuilder::new("own-sites-rules").run(&["test", &s.path().to_string_lossy()]);
+        assert!(r.is_ok() && text.contains("1 passed, 0 failed"), "{text}");
     }
 }

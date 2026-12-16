@@ -224,5 +224,5 @@ TEST_CASE("the renderer keeps the table and the census as the rules say") {
     CHECK((src_has(log, "page_census_mu") && src_has(log, "page_census.summary(when)")));
     const std::string cover = src_block(draw, "void gp_table_cover(");
     CHECK((src_has(cover, "page_table_cover_wanted(base, every)") && src_has(cover, "memory_table_cover(base, n, address)")));
-    CHECK(src_at(draw, "if (b && wide_n) {") < src_at(draw, "if (b) gp_table_cover(p.key, st, base, n, b);"));
+    CHECK(src_at(draw, "if ((b || sp) && wide_n) {") < src_at(draw, "if (b) gp_table_cover(p.key, st, base, n, b);"));
 }

@@ -72,7 +72,8 @@ fn the_index_is_written_read_and_made_again_when_its_key_changes() {
         ("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".to_owned(), brtis(&bntx_file("Grass_A_Alb", 4, 4), u64::MAX).unwrap()),
         ("UI/Other.bntx.zs".to_owned(), brtis(&bntx_file("Btn_A", 8, 4), u64::MAX).unwrap()),
     ];
-    let key = index_key(&[("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".into(), 10), ("UI/Other.bntx.zs".into(), 20)]);
+    let key =
+        index_key("0100aaaa", &[("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".into(), 10), ("UI/Other.bntx.zs".into(), 20)]);
     let text = index_text(&key, &files);
     assert!(text.starts_with(INDEX_HEAD));
     assert!(text.contains("never share it"), "the file says it stays on the PC");
@@ -80,9 +81,13 @@ fn the_index_is_written_read_and_made_again_when_its_key_changes() {
     assert_eq!(ix.entries().len(), 2);
     assert_eq!(ix.entries()[0].name, "Btn_A", "by name, any case");
     assert_eq!((ix.entries()[1].width, ix.entries()[1].kind), (4, Kind::Plain2d));
-    let other = index_key(&[("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".into(), 11), ("UI/Other.bntx.zs".into(), 20)]);
+    let other =
+        index_key("0100aaaa", &[("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".into(), 11), ("UI/Other.bntx.zs".into(), 20)]);
     assert_ne!(key, other, "a file's size changed: another key");
     assert_eq!(Index::parse(&text, &other), None, "made again");
+    let update =
+        index_key("0100bbbb", &[("Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs".into(), 10), ("UI/Other.bntx.zs".into(), 20)]);
+    assert_eq!(Index::parse(&text, &update), None, "another build of the game, the same sizes: made again");
     assert_eq!(Index::parse(&text.replace("index 3", "index 2"), &key), None, "another version: made again");
 }
 
@@ -255,4 +260,9 @@ fn an_upscale_job_names_its_textures_and_leaves_out_what_does_not_fit() {
     assert_eq!(j.get("pixels_out").and_then(json::Json::as_f64), Some(64.0 * 32.0 * 16.0));
     assert!(upscale::done(&format!("{{ \"key\": \"{:016x}\" }}", u.key), u.key));
     assert!(!upscale::done("{ \"key\": \"0000000000000001\" }", u.key), "another job's");
+}
+
+#[test]
+fn the_index_key_stays_fnv_1a() {
+    assert_eq!(index_key("0100aaaa", &[("Tex/a.bntx.zs".to_owned(), 5)]), "586b3b3aee2e1dad 1");
 }

@@ -39,8 +39,12 @@ export interface ModsHostSetting {
   readonly secret: boolean;
   readonly value: Value;
   readonly isDefault: boolean;
-  /** The player may change it now. */
+  /** The player may change it now (never while it is locked). */
   readonly editable: boolean;
+  /** A choice's line of help of the option shown now (its mod's `setHints`, else `hints`); empty for none. */
+  readonly hint: string;
+  /** Why its row is locked now (its mod's `setLocked`, else its `lockedBy`); empty when it is not. */
+  readonly locked: string;
 }
 /** A permission of a mod's page. */
 export interface ModsHostPermission {
@@ -71,6 +75,8 @@ export interface ModsHostPage {
   readonly settingCount: number;
   /** Its Open debug page key, when it asks for ui.settings (a keybind setting; its id `$debugKey`). */
   readonly debugKey: ModsHostSetting | null;
+  /** It has a debug page mounted now (`edit("debug", ...)` opens it). */
+  readonly debugPage: boolean;
   readonly permissions: readonly ModsHostPermission[];
   /** What its last stop undid (`""` none). */
   readonly changes: string;

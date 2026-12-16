@@ -37,7 +37,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use game_sites::MainThread;
 use guest::GuestCtx;
@@ -47,6 +47,7 @@ use crate::call::{self, OwnThread};
 use crate::flags::{self, Bool64Cursor, FlagKind, GameData};
 use crate::layout::spawn as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 /// Requests and actors at once, every user's together.
@@ -335,7 +336,7 @@ impl SpawnSlot {
     }
 
     fn ask(&self) -> Ask {
-        *self.ask.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.ask)
     }
 
     fn end(&self, why: SpawnWhy) {
@@ -517,7 +518,7 @@ impl Spawner {
     }
 
     fn respawns(&self) -> MutexGuard<'_, VecDeque<RespawnWrite>> {
-        self.respawns.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.respawns)
     }
 
     // ---- an actor asked for, taken, placed and removed (#68's) ----
@@ -996,7 +997,7 @@ impl Spawner {
             .find(|&i| self.slots[i].state() == S_FREE && now >= self.slots[i].again_ns.load(Ordering::Relaxed))?;
         let s = &self.slots[i];
         {
-            let mut a = s.ask.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut a = lock(&s.ask);
             *a = Ask { pos: *pos, rot: *rot, want_ns: now, ..Ask::EMPTY };
             a.name[..name.len()].copy_from_slice(name.as_bytes());
         }
@@ -1197,7 +1198,7 @@ pub fn fake_reset() {
     }
     SPAWNER.busy.store(0, Ordering::Relaxed);
     SPAWNER.played.store(false, Ordering::Relaxed);
-    *SPAWNER.link.lock().unwrap_or_else(PoisonError::into_inner) = LinkSide::new();
+    *lock(&SPAWNER.link) = LinkSide::new();
     SPAWNER.respawns().clear();
 }
 

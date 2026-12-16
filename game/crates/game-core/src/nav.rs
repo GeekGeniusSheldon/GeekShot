@@ -20,7 +20,7 @@
 //! no actor asking, so its character type is the map's first (0), and no cut of its own is passed over.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_sites::chain::{self, Handler};
 use game_sites::{MainThread, SiteCx, SiteId};
@@ -29,6 +29,7 @@ use guest::GuestCtx;
 use crate::call;
 use crate::layout::nav as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 /// Queries waiting or being made at once, every asker's together.
@@ -132,19 +133,19 @@ impl Slot {
     }
 
     fn put_ask(&self, a: &Ask) {
-        *self.ask.lock().unwrap_or_else(PoisonError::into_inner) = *a;
+        *lock(&self.ask) = *a;
     }
 
     fn get_ask(&self) -> Ask {
-        *self.ask.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.ask)
     }
 
     fn put_answer(&self, a: Answer) {
-        *self.answer.lock().unwrap_or_else(PoisonError::into_inner) = a;
+        *lock(&self.answer) = a;
     }
 
     fn get_answer(&self) -> Answer {
-        *self.answer.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.answer)
     }
 }
 

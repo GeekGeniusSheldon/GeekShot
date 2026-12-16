@@ -368,7 +368,7 @@ impl Services {
         let r = Arc::new(Resolution::default());
         p.resolution = Some(Arc::clone(&r));
         drop(p);
-        let Some(reader) = self.hosts().reader else {
+        let Some(reader) = self.hosts().reader.clone() else {
             finish(&r, Err("no reader of the game's data in this build".into()));
             return r;
         };

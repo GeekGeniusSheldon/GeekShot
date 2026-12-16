@@ -21,7 +21,7 @@ template <class T> struct FaultVector : std::vector<T> {   // (the container's c
 };
 struct Allocation { std::vector<uint8_t> bytes; };
 using VmaAllocation = Allocation*;
-struct { VkDevice device{}; VkPhysicalDeviceProperties props{}; } dev;
+struct { VkDevice device{}; VkPhysicalDeviceProperties props{}; struct { bool set_for_tables = false; } policy; } dev;
 static std::map<VkBuffer, Allocation> buffers;
 static std::set<VkDescriptorPool> pools;
 static std::map<VkDescriptorSet, VkDescriptorPool> sets;
@@ -101,6 +101,12 @@ std::deque<RecordingRes> res;
 thread_local RecordingRes* cur = nullptr;
 const uint64_t kStream = 1024;
 constexpr VkBufferUsageFlags kStreamUse = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+static VkBufferUsageFlags stream_usage() { return kStreamUse; }
+std::atomic<uint64_t> seg_arena_made{0};   // (SegXfer: no arenas here)
+static void mesh_batch_recording_begun(RecordingRes&) {}   // (MeshBatch: MoltenVK's)
+static void null_storage_make() {}
+static void make_stand_ins() {}
+thread_local VkDescriptorSet last_desc_set = VK_NULL_HANDLE;
 std::atomic<uint64_t> stream_extra{0}, stream_grown{0}, stream_peak{0}, pools_extra{0}, pools_grown{0};
 struct BufferRef { VkBuffer buffer{}; uint64_t offset = 0, size = 0, address = 0; };
 #include "cut/ra_pool.inc"

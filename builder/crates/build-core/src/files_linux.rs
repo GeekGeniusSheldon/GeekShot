@@ -284,7 +284,7 @@ const VERSION: u32 = 1;
 /// each answered at once, an OK OPEN's or LIST's descriptor beside its reply. A frame with a descriptor beside it, or
 /// of any other type, ends the connection.
 pub fn serve_connection(sock: OwnedFd, files: &Service) {
-    use crate::frame;
+    use wire::frame;
     let mut buf = vec![0u8; frame::RECV_CAP];
     let mut greeted = false;
     loop {
@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn the_connection_greets_serves_and_ends() {
-        use crate::frame;
+        use wire::frame;
         let t = tree("conn");
         let mut sv = [-1i32; 2];
         // SAFETY: two new descriptors owned below.

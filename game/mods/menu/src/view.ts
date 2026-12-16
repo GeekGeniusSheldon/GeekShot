@@ -311,6 +311,14 @@ export const CHOICE_OPTIONS = 1024;
 /** The most values the row of `d` shows as a Choice: a choice's every option, a range's CHOICES. */
 export const choiceMost = (d: { readonly kind: string }): number => d.kind === "choice" ? CHOICE_OPTIONS : CHOICES;
 
+/** The shortcuts a press in the game's window fires, from its key presses (Open menu, the Command palette and
+ *  Fast-forward's toggle): no mouse button comes there, so none is their key. */
+const KEYS_ONLY = new Set(["menu_shortcut", "command_palette_key", "fast_forward_trigger"]);
+
+/** Whether a keybind row takes the key a Keybind captured (`""`: none, always): a mouse button is none of the shortcuts
+ *  in KEYS_ONLY. */
+export const takesKey = (row: string, name: string): boolean => !(KEYS_ONLY.has(row) && name.startsWith("Mouse"));
+
 /** A binding's slots and values (settings_host bind: host-sys bindings::slot). */
 export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4 } as const;
 /** The value that binds code to slot (null clears it), as the renderer's texts name an input. */
@@ -363,14 +371,25 @@ export function pickOf(id: string): { readonly page: string; readonly button: st
   return kind === "pick" && page && button ? { page, button } : null;
 }
 
-/** The Keyboard and Controller pages: the Controls page's bindings, each page its inputs. */
-export const BIND_PAGES: Readonly<Record<string, "keys" | "pad">> = { controls_keys: "keys", controls_pad: "pad" };
+/** A binding's own page, its … button's on the Bindings page: `binding:<row key>` (a game control's or a shortcut's),
+ *  or `binding:@mod:<mod id>:<setting>` (a mod's keybind); what follows `binding:`, null for another page. */
+export function bindingOf(id: string): string | null {
+  return id.startsWith("binding:") ? id.slice("binding:".length) : null;
+}
 
-/** The tabs' and pages' declarations a search reads: each tab's and page's own, once (the Keyboard and Controller
- *  pages' are the Controls page's; a page of a tab's section is its tab's). Not the Mods tab's, which has none: what
- *  the search finds there is mods.ts's. */
+/** A mod's keybind's own page's binding (bindingOf): its mod's id and its setting's, null for a row's. */
+export function modBindingOf(binding: string): { readonly modId: string; readonly action: string } | null {
+  if (!binding.startsWith("@mod:"))
+    return null;
+  const rest = binding.slice("@mod:".length);
+  const at = rest.lastIndexOf(":");
+  return at > 0 ? { modId: rest.slice(0, at), action: rest.slice(at + 1) } : null;
+}
+
+/** The tabs' and pages' declarations a search reads: each tab's and page's own, once (a page of a tab's section is its
+ *  tab's). Not the Mods tab's, which has none: what the search finds there is mods.ts's. */
 export const SEARCHED: readonly string[] = [...new Set([...TABS, ...PAGES]
-  .filter((p) => p.key !== "mods" && !BIND_PAGES[p.key]).map((p) => p.from?.tab ?? p.key))];
+  .filter((p) => p.key !== "mods").map((p) => p.from?.tab ?? p.key))];
 
 /** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is), or a thing of the
  *  Mods tab's (`mods`; its panel, heading and focus ""). */
@@ -463,13 +482,11 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
         links.push({ opens: row.opens, panel: panel.key, label: row.label });
       if (row.kind === "line" || skip.includes(row.key))
         continue;
-      // (a binding is on the Keyboard page, listed from the Controls page's)
-      const binds = row.kind === "binding" || row.key === "bindings_reset";
+      // (a binding's and a keybind's focus key is its key's cell's, BindingRow's)
       const options = optionTexts(row, stateOf(row.key));
       entries.push({ id: row.key, label: row.label, help: `${row.help} ${options.hints}`, tip: row.help,
         keywords: `${`${row.key} ${row.opens}`.replace(/[_:-]+/g, " ")} ${options.names}`,
-        panel: binds ? "controls_keys" : panel.key,
-        heading: binds ? "" : heading, focus: row.kind === "binding" ? `${row.key}:key${BIND.keys[0]}` : row.key });
+        panel: panel.key, heading, focus: row.key });
     }
   }
   return { entries, links,

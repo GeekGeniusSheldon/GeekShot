@@ -19,8 +19,8 @@
 //! What this does not see, as ccache does not: a header that would now be found before the one read (a new file of the
 //! same name earlier in the include path). The include path itself is in the flags.
 
+use build_base::key::Key;
 use build_core::Result;
-use build_core::key::Key;
 use std::path::{Path, PathBuf};
 
 /// The key scheme: raised when what a key holds changes, so no object of another scheme is taken for this one's.
@@ -157,7 +157,7 @@ pub fn object(base: &str, headers: &[(String, String)]) -> String {
     k.hex()
 }
 
-pub use build_core::key::file_sha1;
+pub use build_base::key::file_sha1;
 
 /// A compiler's identity: its version line and the bytes of its driver and of the program the driver runs to compile
 /// (`-###`'s first command: llvm-mingw's `clang.exe` is a small driver that runs `clang-<n>.exe`), not where they

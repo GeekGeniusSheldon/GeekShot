@@ -94,6 +94,7 @@ where things are.
 | `crates/occ-raster` | The software occlusion rasterizer and Hi-Z pyramid (f_808226e0) on host code (`HOS_NATIVE_OCC_RASTER`): an AVX2 / scalar kernel that gives the game's bits, and the hook on the `occ.raster` site |
 | `crates/hos-sync` | nn::os's mutexes, condition variables, events, semaphores and reader/writer locks on host code (`HOS_NATIVE_SYNC_FAST`): their objects, the lookup by guest address and the waits, which `host/nn_os_sync.c` calls (`host/nn_os_sync_native.h`); linked by `longshot-rs`, not by the game side |
 | `crates/hos-audio-dsp` | The audio renderer's mixing loops on host code (`HOS_NATIVE_AUDIO_DSP`): the kernels `host/nn_audio.c` calls (`host/audio_dsp.h`), each giving its C loop's bits |
+| `crates/wide-size` | The widescreen picture's size, exact and once: the host's C (`host/hos_wide_size.h`, linked by `longshot-rs`), the widescreen mod and the Insert menu's Output resolution take their sizes from it |
 | `crates/content` | What mods add to the game's files: RomFS layers, texts, packs, patches |
 | `crates/api` | The mod API: services, permissions, the undo journal, storage, settings, the loader |
 | `crates/script` | Script mods: QuickJS-ng, budgets, TypeScript |
@@ -218,8 +219,8 @@ What stands in for something not in this tree yet, or binds what will move:
 - The mods are found in `game_init` (the loader's scan, which needs no main thread), but the mod runtime is made at the
   first acquire phase (it belongs to the main thread), which starts them; `game_shutdown`
   writes the mods' stores but does not tell the mods (no main thread there). Workers get services of their own over
-  the same folders (their `longshot/files` sees no mod roots); the script host has no `HostHooks` yet (claims a filter
-  takes are refused, watched events are not checked by the service). The workers' messages are delivered at the
+  the same folders (their `longshot/files` sees no mod roots); a worker's script host has no main thread's services (claims a
+  filter takes are refused, watched events are not checked by the service). The workers' messages are delivered at the
   services' together step.
 - `game_control_mods`'s list is made every 15 frames.
 - Hot reload (`api::watch`) reloads folder script mods, and rebuilds the layers when a folder mod's served files

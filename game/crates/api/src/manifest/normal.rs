@@ -60,8 +60,9 @@ pub fn store_name(s: Store) -> &'static str {
 
 /// One declared setting, in the one-setting format: `{id, type, label, help, default, store, scope, restart, place,
 /// presetExempt, shownIf, hints, defaultText, secret}` and its type's own fields (a choice's `options`; a slider's or a
-/// number's `min`, `max`, `step`, `unit`; a text's `maxLength`). `default` is its canonical value; `place` is
-/// `{tab, section, after, before, order}` or `null` (the mod's own page alone).
+/// number's `min`, `max`, `step`, `unit`, unscaled, and `displayScale`, `null` for none; a text's `maxLength`).
+/// `default` is its canonical value; `place` is `{tab, section, after, before, order}` or `null` (the mod's own page
+/// alone).
 #[must_use]
 pub fn setting(s: &SettingSpec) -> J {
     let place = s.place.as_ref().map(|p| {
@@ -96,12 +97,14 @@ pub fn setting(s: &SettingSpec) -> J {
             o["max"] = json!(max);
             o["step"] = json!(step);
             o["unit"] = json!(unit);
+            o["displayScale"] = json!(s.display_scale);
         }
         SettingType::Number { min, max, step, unit } => {
             o["min"] = json!(min);
             o["max"] = json!(max);
             o["step"] = json!(step);
             o["unit"] = json!(unit);
+            o["displayScale"] = json!(s.display_scale);
         }
         SettingType::Text { max_length, .. } => o["maxLength"] = json!(max_length),
         SettingType::Binding { pad, toggle } => {
@@ -250,6 +253,28 @@ mod tests {
         assert_eq!(c["store"], "global");
         assert_eq!(c["place"], J::Null);
         assert_eq!(j["reads"], json!([]));
+    }
+
+    /// A launcher shows a slider's or a number's value as the game's row does: the value kept times its `displayScale`,
+    /// so it needs the scale beside `min`, `max` and `step` (which stay unscaled), and `null` when there is none.
+    #[test]
+    fn a_number_gives_its_display_scale() {
+        let m = parse(
+            br#"{"id": "me/a", "name": "A", "version": "1.0.0", "api": "0.1", "runtime": "js", "entry": "main.js",
+                "settings": [{"id": "rate", "type": "slider", "label": "Rate", "min": 5, "max": 40, "default": 10,
+                              "unit": "x", "displayScale": 0.1},
+                             {"id": "count", "type": "number", "label": "Count", "default": 2, "displayScale": 10},
+                             {"id": "plain", "type": "slider", "label": "Plain", "min": 0, "max": 9, "default": 3}]}"#,
+            Reader::Player,
+        )
+        .unwrap();
+        let j = to_json(&m);
+        let s = &j["settings"];
+        assert_eq!(s[0]["displayScale"].as_f64(), Some(0.1));
+        assert_eq!((s[0]["min"].as_f64(), s[0]["max"].as_f64()), (Some(5.0), Some(40.0)));
+        assert_eq!(s[1]["displayScale"].as_f64(), Some(10.0));
+        assert_eq!(s[2]["displayScale"], J::Null);
+        assert!(s[2].as_object().unwrap().contains_key("displayScale"));
     }
 
     #[test]

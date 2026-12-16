@@ -149,9 +149,14 @@ Mods are made by other players, not by the Longshot team. Here is how much each 
 
 A Longshot mod reaches the game only through the mod API. It can't touch your files, the game's memory or the network
 on its own: each thing it may do is a **permission**, described in plain words ("Can see what happens in your game",
-"Can give you items", "Can keep its own data on this PC"...). It gets a permission only when you allow it, and you can
-take it back on the mod's **Permissions** page in the game's **Mods** tab. Before a mod reaches the internet or your
-home network, Longshot asks you in a window of its own, naming what it wants to reach.
+"Can give you items", "Can keep its own data on this PC"...), each with a risk. A mod that only does low-risk things
+(sees what happens in your game, draws over it, plays its own sounds, keeps its own data) and has no way to send
+anything off your PC is turned on without a question, and what it sees is never handed to another mod that can, nor
+passed on through a third one; for anything more, Longshot asks you first, listing all of it, and an update that adds
+more asks you again about everything. You can see what a mod holds on its **Permissions** page in the game's **Mods**
+tab, and switch off the optional ones: one you switch off is never given back without asking you. Before a mod
+reaches the internet or
+your home network, Longshot asks you in a window of its own, naming what it wants to reach.
 
 That holds for mods that stick to the API's named features. Some mods ask for more, and the launcher tags them
 **Unsafe**:

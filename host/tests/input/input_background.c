@@ -232,6 +232,8 @@ uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle
 }
 void game_live_cheat(int action) { (void)action; CHECK(!"unexpected live cheat"); }
 int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"); return 0; }
+uint64_t game_jump_button(void) { CHECK(!"unexpected Jump button query"); return 0; }
+int game_menu_screen_up(void) { CHECK(!"unexpected game menu query: no flight here"); return 0; }
 void rx_option_set(int id, int value) { (void)id; (void)value; CHECK(!"unexpected cheat option change"); }
 /* (the sprint-walk system mod's Walk, game.h game_walk_read and game_walk_stick, as walk.rs does it) */
 static int walk_on, walk_was_down = 1;
@@ -300,6 +302,8 @@ static GameMenuInput game_menu_input(uint64_t buttons, int playback, int cancel,
 #include <math.h>
 #include "host/stick_filter.h"
 #include "host/kmap_down.h"
+static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
+#include "cut/input_pad_player.inc"
 #include "cut/input_hid_read.inc"
 static volatile LONG pad_left_raw[2];
 #include "cut/input_hid_npad.inc"
@@ -377,11 +381,16 @@ static void stick_directions_case(void) {
     movie_read = MOVIE_PLAY_PAD;
     movie_pad.pause_cancel = 1;
     movie_pad.reorder = 1;
+    pad_raw_player = 0;
     packet4(bridge_buttons, 0, 32767, 12345, 0);
     CHECK(menu_reorder);
+    /* (the recording's buttons are the mods' chords', not the live pad's: hos_pad_raw_player) */
+    CHECK(pad_raw_player == (LONG64)((movie_pad.bits & 0xffff) | (uint64_t)PAD_PLAYER_GIVEN << 32));
     movie_read = MOVIE_REPEAT_PAD;
     menu_consumed = a;
+    pad_raw_player = 0;
     packet4(bridge_buttons, 0, 32767, 12345, 0);
+    CHECK(pad_raw_player == (LONG64)((movie_pad.bits & 0xffff) | (uint64_t)PAD_PLAYER_GIVEN << 32));   /* (each read) */
     CHECK(menu_reads == first + 1);
     CHECK(menu_cancels == 1);
     movie_read = MOVIE_PLAY_PAD;

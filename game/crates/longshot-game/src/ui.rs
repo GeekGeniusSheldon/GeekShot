@@ -23,7 +23,10 @@ use crate::screens::startup::Startup;
 
 fn thread() -> Option<&'static Mutex<UiThread>> {
     static T: OnceLock<Option<Mutex<UiThread>>> = OnceLock::new();
-    T.get_or_init(|| match UiThread::spawn(host_sys::run::thread_background) {
+    // (at the game's own priority: what the player sees move (a scroll, a hover, a window opening) is this thread's
+    //  frame, and below the game's busy threads its tick came a present late, the picture shown twice, then a jump.
+    //  It sleeps while nothing changes)
+    T.get_or_init(|| match UiThread::spawn(|| {}) {
         Ok(t) => {
             host_sys::log::info("mods: UI: its thread runs");
             Some(Mutex::new(t))
@@ -89,6 +92,50 @@ struct Presents {
     language: String,
     /// The player's asks for Modern dark back, as last acted on (`Output::theme_resets`).
     theme_resets: u32,
+    /// The presents with the UI in use since its cost was last told, and those of them drawn without their own input's
+    /// answer (a frame a tick behind: [`tell_cost`]).
+    live: u32,
+    late: u32,
+}
+
+/// Presents with the UI in use between two lines of its cost in the log.
+const COST_EVERY: u32 = 600;
+
+/// The UI's cost in the log, every [`COST_EVERY`] presents with the UI in use (`Handed::in_use`: the menu open, a window
+/// focused, the pointer over one, the pause page's controls; a HUD's animation alone is not): its ticks' time then (median, p99, most), the share of those presents whose
+/// frame did not answer their own input yet (shown a present late), and why: not waited for (the ticks too slow), or the
+/// wait ran out.
+fn tell_cost(p: &mut Presents, t: &mut UiThread, live: bool, late: bool) {
+    if !live {
+        return;
+    }
+    p.live += 1;
+    p.late += u32::from(late);
+    if p.live < COST_EVERY {
+        return;
+    }
+    let (mut ticks, waits) = t.take_cost();
+    ticks.sort_unstable();
+    let at = |q: f64| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let i = ((ticks.len().saturating_sub(1)) as f64 * q).round() as usize;
+        ticks.get(i).map_or(0.0, |v| f64::from(*v) / 1000.0)
+    };
+    host_sys::log::info(&format!(
+        "mods: UI: cost over {} presents in use: {} ticks, {:.2} ms median, {:.2} ms p99, {:.2} ms most; {:.1}% shown a \
+         present late; waits: {} met, {} ran out, {} not waited for (ticks too slow)",
+        p.live,
+        ticks.len(),
+        at(0.5),
+        at(0.99),
+        at(1.0),
+        f64::from(p.late) * 100.0 / f64::from(p.live),
+        waits.met,
+        waits.ran_out,
+        waits.slow
+    ));
+    p.live = 0;
+    p.late = 0;
 }
 
 /// The C views of the windows popped out, kept with the presents.
@@ -146,6 +193,11 @@ unsafe fn input_of(c: &InputC) -> Input {
         dt: c.dt,
         now_ns: if c.version >= 9 { c.now_ns } else { 0 },
         glyphs: c.glyphs,
+        // (the controls held are the game's to say: menu_input)
+        pad: 0,
+        pad_faces: None,
+        pad_trail: game_ui::input::PadTrail::default(),
+        pad_lost: false,
         keys: keys.to_vec(),
         repeat_keys: if c.version >= 14 {
             // SAFETY: the caller's: `nrepeat_keys` readable key codes.
@@ -225,7 +277,7 @@ pub unsafe extern "C" fn game_ui_present(
     let mut p = presents().lock().unwrap_or_else(PoisonError::into_inner);
     let p = &mut *p;
     let mut g = t.lock().unwrap_or_else(PoisonError::into_inner);
-    // (the engine's screens' messages of this present, handed over with its input at once (UiThread::present_with): the
+    // (the engine's screens' messages of this present, handed over with its input at once (UiThread::hand): the
     //  thread never applies the menu's frame's Gone with an older input that still hosts its page)
     let mut msgs = Vec::new();
     // (the themes, when the list is another than the UI's: the mods' at the start, then each change)
@@ -249,7 +301,7 @@ pub unsafe extern "C" fn game_ui_present(
     let (unit, safe, share) =
         if input.is_null() { (0.0, 0.0, 1.0) } else { crate::menu_input::input(&mut inp, width, height) };
     let settings = host_sys::settings_link::now();
-    let compact = settings.as_ref().is_some_and(|s| s.compact_menu != 0);
+    let compact = settings.is_some_and(|s| s.compact_menu != 0);
     // (the Insert menu's frame while the menu hosts its page: its help from the last tick's asks)
     let open = inp.host.as_ref().is_some_and(|h| h.surface == 1 && unit > 0.0);
     let pointer = p.asked.flags & game_ui::input::out::POINTER != 0;
@@ -274,9 +326,9 @@ pub unsafe extern "C" fn game_ui_present(
             lang: text(startup.as_ref().map(|v| &v.menu_lang[..])),
             keys,
             compact,
-            theme: settings.as_ref().map_or(0, |s| s.menu_theme),
+            theme: settings.map_or(0, |s| s.menu_theme),
             card_radius: Some(
-                api::themes::get(settings.as_ref().map_or(0, |s| i64::from(s.menu_theme))).size(SizeToken::RadiusCard),
+                api::themes::get(settings.map_or(0, |s| i64::from(s.menu_theme))).size(SizeToken::RadiusCard),
             ),
             // (the key bound as the Controls grid names it; a code with no name of its own as its name; none: 0)
             compact_key: settings
@@ -305,7 +357,14 @@ pub unsafe extern "C" fn game_ui_present(
     p.menu_frame.tick(menu, &mut |x| msgs.push(x));
     let pause_display = inp.host.as_ref().map_or(0, |h| h.pause_display);
     let pause_visit = inp.host.as_ref().and_then(|host| host.pause_input_page);
-    let (frame, mut o) = g.present_with(msgs, inp, width, height);
+    let in_serial = inp.serial;
+    // (handed over, the wait for its tick made without the thread's lock: a mod's batch sent meanwhile is not held up)
+    let mut handed = g.hand(msgs, inp, width, height);
+    drop(g);
+    handed.wait();
+    let mut g = t.lock().unwrap_or_else(PoisonError::into_inner);
+    let in_use = handed.in_use; // (the presents its tick times and waits are of: one count, game_ui::thread::in_use)
+    let (frame, mut o) = g.take(handed);
     o.retain_pause_hits(pause_display, pause_visit);
     if o.pause_cancelled.is_some_and(|visit| Some(visit) == pause_visit) {
         host_sys::movie::pause_cancel();
@@ -339,6 +398,7 @@ pub unsafe extern "C" fn game_ui_present(
         game_core::map::cursor_input(m.mouse, m.wheel, m.click);
     }
     let view = frame.map(|f| View(f.view_for_pause(pause_display)));
+    tell_cost(p, &mut g, in_use, in_serial > 0 && o.seen < in_serial);
     drop(g);
     // (the compact key or button: the Compact menu row flipped, once for each ask)
     if o.compacts.wrapping_sub(p.compacts) % 2 == 1 {

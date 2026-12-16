@@ -70,6 +70,7 @@ LAYOUT = (
     ("runs", "game runs' output: longshot_ctl.py's control runs, memtour.py's, cover.py's"),
     ("update", "`dev.py update`'s worktree, work folder, backups of the game folder and history"),
     ("tools", "tools the checks and profiling use: glslang, Tracy's capture tools"),
+    ("fake-headset", "the fake OpenXR runtime `dev.py fake-headset build` compiles, its manifest and its loader link"),
 )
 
 

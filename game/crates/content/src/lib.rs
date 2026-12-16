@@ -11,6 +11,7 @@
 //!
 //! - [`json`]: the tree of a JSON file a mod brings (read by [`strict_json`]), and a writer;
 //! - [`byml`]: BYML documents as a tree;
+//! - [`fnv`]: FNV-1a, the hash the caches' keys, the mods' words and the placements' ids are made of;
 //! - [`sarc`]: SARC archives, their members read, put and merged.
 //!
 //! The parts:
@@ -44,6 +45,7 @@ pub mod byml;
 /// CRC-32 (the `mod-archive` crate's, which its zip reader checks entries with).
 pub use mod_archive::crc;
 pub mod evfl;
+pub mod fnv;
 pub mod ips;
 pub mod json;
 // (the parts that reach the host through host-sys: off in longshot-game's build script, which has no C host to link)

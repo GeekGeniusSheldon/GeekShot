@@ -57,6 +57,8 @@ struct Inner {
     /// The wheel turned since the last frame (`game.ui.wheel`): where, and its lines (up positive), given the UI with
     /// the next frame's present and its dt, as the renderer gives it the wheel turned since its last present.
     wheel: Option<([f32; 2], f32)>,
+    /// Where the left button is held (`game.ui.down`, until `game.ui.up`): each frame's present holds it there.
+    held: Option<[f32; 2]>,
 }
 
 impl Default for Inner {
@@ -77,6 +79,7 @@ impl Default for Inner {
             map: Arc::default(),
             pointer: None,
             wheel: None,
+            held: None,
         }
     }
 }
@@ -154,6 +157,10 @@ impl FakeUi {
     pub(super) fn tick(&self, input: &Input) {
         with(|g| {
             let mut input = input.clone();
+            // (the inputs held: the test's controller (setPad) as the controller's own buttons, by the bindings, and where
+            // the game's faces are, as the game fills them)
+            input.pad |= host_sys::devices::pad_raw() & binds::chord::INPUTS;
+            input.pad_faces = Some(host_sys::bindings::faces());
             let page =
                 (g.host.is_none() && pause_pages::active_page().is_some()).then(pause_pages::hosted_page).flatten();
             let visit = page.as_ref().filter(|p| p.interactive).map(|p| p.visit);
@@ -227,11 +234,15 @@ impl FakeUi {
                 // (the present on the host's clock, the fake's: the frame's, as longshot/time's now() reads it; with the
                 //  wheel turned since the last one, at the place it turned)
                 let (wheel_at, lines) = with(|g| g.wheel.take()).map_or((None, 0.0), |(at, l)| (Some(at), l));
+                let held = with(|g| g.held);
                 self.tick(&Input {
                     dt,
                     now_ns: host_sys::time::now_ns(),
                     wheel: [0.0, lines],
                     wheel_at,
+                    pointer: held.unwrap_or_default(),
+                    buttons: if held.is_some() { button::LEFT } else { 0 },
+                    flags: if held.is_some() { flag::POINTER_IN } else { 0 },
                     ..Input::default()
                 });
                 Ok(J::Null)
@@ -300,6 +311,28 @@ impl FakeUi {
                 self.tick(&at(0, 0, 0));
                 self.tick(&at(button::LEFT, 0, button::LEFT));
                 self.tick(&at(0, button::LEFT, 0));
+                Ok(J::Null)
+            }
+            // (the left button pressed over a node and held there, the frames presenting it held, until `up`: a click
+            //  the mod draws between)
+            "down" => {
+                let key = self.target(a)?;
+                let p = with(|g| g.core.middle_of(key)).ok_or("game.ui.down: it is not drawn")?;
+                let at = |pressed, buttons| Input {
+                    flags: flag::POINTER_IN,
+                    pointer: p,
+                    pressed,
+                    buttons,
+                    ..Input::default()
+                };
+                self.tick(&at(0, 0));
+                self.tick(&at(button::LEFT, button::LEFT));
+                with(|g| g.held = Some(p));
+                Ok(J::Null)
+            }
+            "up" => {
+                let p = with(|g| g.held.take()).ok_or("game.ui.up: no button held (game.ui.down first)")?;
+                self.tick(&Input { flags: flag::POINTER_IN, pointer: p, released: button::LEFT, ..Input::default() });
                 Ok(J::Null)
             }
             "nav" => {
@@ -550,7 +583,8 @@ impl FakeUi {
                 J::Array(out)
             })),
             // (the map screens up and the map roots on them, as the main thread placed them this frame: each view's clip
-            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden))
+            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden) and
+            //  the box it is drawn in, and each side drawn and its box)
             "maps" => Ok(with(|g| {
                 let size = [SIZE[0] as f32, SIZE[1] as f32];
                 let view = |i: usize| {
@@ -575,25 +609,44 @@ impl FakeUi {
                             .roots
                             .get(&key)
                             .map(|v| if *v == game_ui::map::view::PAUSE { "pause" } else { "minimap" });
-                        // (this root's own anchors: the nodes of its tree, not its mod's other roots')
-                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>) {
+                        // (this root's own anchors: the nodes of its tree, not its mod's other roots'; and its sides)
+                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>, sides: &mut Vec<u32>) {
                             if let Some(id) = n["id"].as_u64() {
                                 out.insert(id);
+                                if n["kind"] == "MapSide" {
+                                    sides.push(id as u32);
+                                }
                             }
                             for c in n["children"].as_array().into_iter().flatten() {
-                                ids(c, out);
+                                ids(c, out, sides);
                             }
                         }
-                        let mut mine = std::collections::BTreeSet::new();
-                        ids(&r["node"], &mut mine);
+                        let (mut mine, mut side_ids) = (std::collections::BTreeSet::new(), Vec::new());
+                        ids(&r["node"], &mut mine, &mut side_ids);
+                        // (where the node is drawn, target px: the box the map put it in; null while it is not drawn)
+                        let drawn = |node: u32| {
+                            g.core.map_box((key.0, node)).map_or(
+                                J::Null,
+                                |b| json!({ "x": b[0], "y": b[1], "width": b[2] - b[0], "height": b[3] - b[1] }),
+                            )
+                        };
                         let anchors: Vec<J> = g
                             .map
                             .anchors
                             .range((key.0, 0)..=(key.0, u32::MAX))
                             .filter(|((_, node), _)| mine.contains(&u64::from(*node)))
-                            .map(|((_, node), p)| json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1] }))
+                            .map(|((_, node), p)| {
+                                json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1], "box": drawn(*node) })
+                            })
                             .collect();
-                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors })
+                        let sides: Vec<J> = side_ids
+                            .into_iter()
+                            .filter_map(|node| {
+                                let b = drawn(node);
+                                (!b.is_null()).then(|| json!({ "node": node, "box": b }))
+                            })
+                            .collect();
+                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors, "sides": sides })
                     })
                     .collect();
                 json!({ "pause": view(0), "minimap": view(1), "roots": roots })
@@ -611,6 +664,11 @@ impl FakeUi {
                          place is its x, y or dock"
                             .into()
                     });
+                }
+                if op == "resize" && !with(|g| g.core.has_grip(key)) {
+                    return Err("game.ui.resize: the window has no grip (not resizable, fullscreen, closed or popped \
+                                out): the player cannot resize it"
+                        .into());
                 }
                 let hs = with(|g| g.core.window_handles(key)).ok_or("game.ui: the window is not drawn")?;
                 let at = match op {

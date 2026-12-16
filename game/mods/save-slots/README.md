@@ -53,7 +53,7 @@ kept too (the saves' records made after it, and for a normal record also Master 
 after the normal loop), so empty normal slots never take the room of a Master Quest save or of its first 13 free
 records. The picture step's site runs
 once the game's room is taken (about 10 s in), so there only a 16 MiB margin is kept. 7680 x 2160 is the largest
-picture the game's output takes (a developer's `HOS_WIDE_MAX_PX` can ask for more, untested). There a profile with no
+picture the game's output takes (`HOS_WIDE_MAX_PX` is held to it). There a profile with no
 Master Quest save asks for 50 extras (40.6 MiB) and 49 fit with the reserve intact: the order is the saves' records,
 then Master Quest's first 13 and normal's first 13, then normal's unused records past 13 last, so the last unused
 normal record is refused (normal 49 of its 50 records heaped), a fresh Master Quest game still has room for 13 saves

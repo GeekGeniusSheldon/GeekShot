@@ -35,20 +35,30 @@ rank in the game only. The tests resolve against made-up ids
   - `place`: where the catalogue lists it (an area key, `Story` or `SideQuests`); `area`: the map it happens in.
   - `kind`: `story`, `quest`, `minigame`, `trade`, `chest`, `heart`, `fairy`, `bean`, `poe` or `skulltula`;
     `reward`: `item`, `heart`, `skulltula`, `fairy`, `rupees`, `dungeon`, `upgrade` or `other`.
-  - `test`: how a save tells the line is done. `bool F D`, `enum F D END`, `min F D N`, `oneof F D V…`, `gs ID` (a
-    Gold Skulltula: its key or the key + 2), `key ID`, `not TEST`, `TEST/TEST` (either). F, D, END, N and V are names,
-    read as their MurmurHash3 (x86, 32 bits, seed 0, as the game hashes its names), or numbers (digits only); a flag
-    the save lacks reads as its default D.
+  - `test`: how a save tells the line is done. `bool F D`, `enum F D END`, `min F D N`, `oneof F D V…`, `gs ID` (a Gold
+    Skulltula: its key or the key + 2), `key ID`, `at ID` (never done: the line's place on the map, for one of several the save does not tell apart, the Big Poes), `not TEST`, `TEST/TEST` (either), `count N TEST,TEST…` (at least N of
+    them, N from 1 to their number: the Nth of things alike, done in any order; its tests are of the kinds before it,
+    with no `/` and no `count` in them, else the catalogue does not read). F, D, END, N and V are names, read as
+    their MurmurHash3 (x86, 32 bits, seed 0, as the game hashes its names), or numbers (digits only); a flag the save
+    lacks reads as its default D.
   - `needs`: what it takes: `path|path` (one is enough), a path `requirement;requirement` (all needed), a requirement
     `test/test` (either). Empty: nothing.
-  - `effects`: what the game writes when it is done (`complete`, the launcher's mark).
+  - `effects`: what the game writes when it is done (`complete`, the launcher's mark); `need TEST` among them refuses
+    the mark until the save meets TEST, an order the marks keep where the game keeps none (the Big Poes, the Nth
+    marked after the one before). It goes before any `from` in the line's effects: a `from` gates the ones after it,
+    `need` too. `tally N F1,F2,…` sets to 1 the first flags of the list not set yet, in its order, until N of them are
+    (none when N are already), so the Nth marked never counts more than N. A wrong `need` (a test of no kind it
+    knows anywhere in it, under a `not` or beside a `/` too) or `tally` fails the catalogue, not the mark.
 
 ## `strings/<language>.json`
 
 The texts, by key: a line's name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` (each only when it has
 one); `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
 Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade and the Skulltula House's rewards are short, the thing
-alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. Where a name
+alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. A name never says
+its area (a list shows it under its area's name, a label in the world by its spot: "Bridge Clearing", not "Lost Woods,
+bridge"), and a detail, shown under its name, never starts by saying the name or the area again ("Opened at night: ...",
+not "Shield grave, opened at night: ..."); a line listed under Story or Side quests keeps its area in its detail. Where a name
 shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`, `bean`, `skulltula`,
 `trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress window's). English (`en.json`) has every key, French
 (`fr.json`) too; a language without a key falls back to English (`text`). The other languages of the menu are to be

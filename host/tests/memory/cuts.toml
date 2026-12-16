@@ -61,15 +61,26 @@ block = "static const char *guest_name("
 # (alloc_wait: the host's allocations at the commit limit, issue 333; thread_oom: Linux's CreateThread refused memory)
 [alloc_wait]
 source = "host/mkw_glue.c"
-parts = [{block = "static DWORD WINAPI oom_box(LPVOID unused)"}, {block = "void hos_out_of_memory(int wait)"},
+parts = [{block = "static DWORD WINAPI oom_box(LPVOID unused)"}, {block = "static int oom_say(void)"},
+         {block = "void hos_out_of_memory(int wait)"},
          {block = "static int alloc_refused(const char *what)"}, {block = "static void *alloc_try("},
-         {block = "void hos_alloc_gave_up(size_t n, const char *what)"}, {block = "void *hos_alloc_failed(int kind,"},
+         {block = "static void alloc_gave_up(size_t n, const char *what, int notice)"},
+         {block = "void hos_alloc_gave_up(size_t n, const char *what)"},
+         {block = "void hos_alloc_gave_up_rust(size_t n, const char *what)"}, {block = "void *hos_alloc_failed(int kind,"},
          {block = "void *hos_xmalloc(size_t size, const char *what)"}, {block = "void *hos_xcalloc(size_t count, size_t size, const char *what)"},
          {block = "void *hos_xrealloc(void *old, size_t size, const char *what)"}]
 
+[[alloc_wait.mutant]]
+name = "the Rust allocations' end shows Linux's notice through the game's Rust (it can wait forever)"
+replace = [["    alloc_gave_up(n, what, 0);", "    alloc_gave_up(n, what, 1);"]]
+
+[[alloc_wait.mutant]]
+name = "the Rust allocations' end on Linux skips the out-of-memory line"
+replace = [["    else if (oom_say()) InterlockedExchange(&oom_state, 2);", "    else InterlockedExchange(&oom_state, 2);"]]
+
 [alloc_thread_oom]
 source = "host/posix/win32_posix.c"
-between = ["typedef struct {\n    HObj h;\n    pthread_t th;", "} HThread;"]
+between = ["typedef struct HThread {\n    HObj h;\n    pthread_t th;", "} HThread;"]
 
 [alloc_thread_new]
 source = "host/posix/win32_posix.c"

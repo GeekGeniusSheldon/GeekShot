@@ -39,10 +39,19 @@ pub(crate) fn pair() -> ((File, File), (File, File)) {
         // SAFETY: a plain call writing two new descriptors into `sv`, each owned once below.
         #[allow(unsafe_code)]
         let (g, b) = unsafe {
+            #[cfg(not(target_os = "macos"))]
             assert_eq!(
                 libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, sv.as_mut_ptr()),
                 0
             );
+            // (macOS: no SOCK_SEQPACKET nor SOCK_CLOEXEC for AF_UNIX; the builder's game channel (build_core::channel::channel_socketpair))
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sv.as_mut_ptr()), 0);
+                for fd in sv {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
             (File::from(OwnedFd::from_raw_fd(sv[0])), File::from(OwnedFd::from_raw_fd(sv[1])))
         };
         ((g.try_clone().unwrap(), g), (b.try_clone().unwrap(), b))

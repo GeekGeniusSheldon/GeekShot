@@ -16,8 +16,6 @@
  "Progress: the area's corner": "Fortschritt: Seitenleiste des Gebiets",
  "Skulltulas": "Skulltulas",
  "hearts": "Herzen",
- "Story: {step}": "Geschichte: {step}",
- "{kind}: {name}": "{kind}: {name}",
  "Line": "Zeile",
  "Areas and lines": "Gebiete und Zeilen",
  "List": "Liste",
@@ -25,6 +23,12 @@
  "List / Map": "Liste / Karte",
  "Points": "Punkte",
  "Mark on the spot": "Vor Ort markieren",
+ "Pin": "Anheften",
+ "Progress": "Fortschritt",
+ "Open the Progress window": "Fortschrittsfenster öffnen",
+ "Reading the save…": "Spielstand wird gelesen…",
+ "Nothing feasible here now.": "Hier ist gerade nichts machbar.",
+ "Mark": "Markieren",
  "Remove the mark": "Markierung entfernen",
  "Remove the marks ({n})": "Markierungen entfernen ({n})",
  "Floors": "Etagen",
@@ -36,5 +40,9 @@
  "Close": "Schließen",
  "{n} feasible": "{n} machbar",
  "{n} done": "{n} erledigt",
- "{n} total": "{n} insgesamt"
+ "{n} total": "{n} insgesamt",
+ "Skull Kid": "Horror-Kid",
+ "Skull Kids": "Horror-Kids",
+ "Bridge": "Brücke",
+ "An exit that leads back to {place}": "Ausgang zurück nach {place}"
 }

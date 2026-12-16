@@ -552,8 +552,17 @@ ask for one program, the one players start, that builds the game when it must an
 a builder: with Easy Setup off, and from a shortcut or a Steam entry, RecompLauncher starts the release's program with
 its `start` arguments. So the zip holds longshot-builder once, as `Longshot.exe` on Windows and `Longshot` on
 Linux, and `start` and `prepare` both run it. The install folder is a version folder
-([play](build.md#play-the-version-folder-and-the-profile)), and the player's profile is `{config}/Longshot`
-(`%APPDATA%\Longshot` on Windows, where the game kept its saves before; `~/.config/Longshot` on Linux):
+([play](build.md#play-the-version-folder-and-the-profile)), and the player's profile is `{install}/profile`, the one a direct start uses. Releases before this one gave RecompLauncher
+`{config}/Longshot` (`%APPDATA%\Longshot` on Windows, `~/.config/Longshot` on Linux) as its profile. An upgrade carries
+what that held, once, when `{install}/profile/saves/save` has no saves yet: `saves/save` and the per-save mod data
+(`saves/modstore`) from `{config}/Longshot/saves` (after the install's own earlier `user/` folders, so an install's
+own saves win over a machine-wide profile; the source's save lock held while it is copied, the import left for the next
+start when it is busy: the game is not started until it is imported), `settings/settings.toml` when the install has none, and the game's `profile.json` when the
+install's names none (a start with Easy Setup off). The old folder is kept as it was. A backup made before the move
+restores to the old paths, which `saves` still lists: it is not read again once the install profile has saves, so
+to use it, copy its `save` folder into `{install}/profile/saves/save` by hand (with the game closed, after moving that
+one aside). Do not rely on emptying the profile for the importer to find the backup: it takes the first earlier place
+that has a save (the install's own `user/` folders, then `{config}/Longshot/saves`), which may be another one. The files:
 
 | Where | What it is |
 |---|---|
@@ -561,12 +570,12 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
 | `{install}/recomplauncher.json` | this profile of RecompLauncher's |
 | `{install}/builds/default/` | the game folder the build makes: the game (`longshot-game`, `longshot-game.exe`), its record, `logs/` |
 | `{install}/cache/` | the builder's cache (tools, work folders, stores), the version folder's own |
-| `{config}/Longshot/profile.json` | the player's profile: the copy (`game`) and the upscalers, beside the Mod API's keys |
-| `{config}/Longshot/settings/settings.toml` | the game's settings (from `LONGSHOT_PROFILE`), written by the game alone |
-| `{config}/Longshot/settings/launcher.ini` | RecompLauncher's `config`: its settings rows' lines, which the game reads over `settings.toml` ([below](#recomplauncher-settings)) |
-| `{config}/Longshot/saves/` | the game's saves (from `LONGSHOT_PROFILE`): `save/`, `save-work/` |
+| `{install}/profile/profile.json` | the player's profile: the copy (`game`) and the upscalers, beside the Mod API's keys |
+| `{install}/profile/settings/settings.toml` | the game's settings (from `LONGSHOT_PROFILE`), written by the game alone |
+| `{install}/profile/settings/launcher.ini` | RecompLauncher's `config`: its settings rows' lines, which the game reads over `settings.toml` ([below](#recomplauncher-settings)) |
+| `{install}/profile/saves/` | the game's saves (from `LONGSHOT_PROFILE`): `save/`, `save-work/` |
 
-- **Play** (`start`: `Longshot.exe --profile {config}/Longshot`): longshot-builder plays (`src/play.rs`,
+- **Play** (`start`: `Longshot.exe --profile {install}/profile`): longshot-builder plays (`src/play.rs`,
   `build_driver::play`): the fast check, a rebuild only when it says so (the log in
   `builds/default/logs/longshot_update.log`), then `builds/default/longshot-game` with every other argument and
   `LONGSHOT_PROFILE` in its environment (the game's saves are the profile's `saves/`, its settings its `settings/settings.toml`). It waits for the game and its exit status is the game's; a game that asked to be built again over its channel and exited 0 is a rebuild and a new start. A profile with no copy and none chosen exits 120; a build or a
@@ -589,7 +598,7 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
   main file with that one field (2 bytes at the PE header's offset + 92) set to 2.
 - **The game files** are its input `game`: the .nup (or a dump's folder), checked by its build ID. The game reads the
   .nup where it is, so it must stay there; nothing of it is copied, and there is no `keeps_copy`.
-- **The build** (`prepare`) is `Longshot.exe build --game <copy> --profile {config}/Longshot --output recomplauncher` (a builder
+- **The build** (`prepare`) is `Longshot.exe build --game <copy> --profile {install}/profile --output recomplauncher` (a builder
   command, so by that name too it builds): the profile's `profile.json` written (its copy and upscalers), then
   `{install}/builds/default` made current (built, built again, or nothing) with the stamp the fast check compares.
   RecompLauncher reads `progress <0..1> <the step>` and `error <text>` lines on stdout (`--output recomplauncher`, build-core's
@@ -618,8 +627,8 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
   choice made in the game stays until the player changes that row in RecompLauncher (which writes every row before
   each start). A line of no setting is left out. `build --profile` makes `settings/` so the file can be written
   before the first start. An older release RecompLauncher installs has its own `recomplauncher.json`, which writes
-  that release's `{config}/Longshot/settings.ini`; this release reads that file once, when the profile has no
-  `settings.toml` yet ([the settings file](profiles.md#the-settings-file)).
+  that release's `{config}/Longshot/settings.ini`; this release reads the `longshot_options.ini` of a save source
+  beside the saves it carries, once, when the profile has no `settings.toml` yet ([the settings file](profiles.md#the-settings-file)).
 - **Saves** are the save folders only: the profile's `saves/save`, and the save folders and mouse sensitivity of the
   per-user place, where the game kept its saves before and keeps the mouse's sensitivity still (`{local}/longshot`,
   `{config}/Longshot`), never the whole data folder: on Linux, `~/.local/share/longshot` also holds the NFC tags, NVIDIA's files and the save backups.

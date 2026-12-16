@@ -115,8 +115,14 @@ fn log_guide(screen: u64, vtable: u64) -> bool {
 pub fn hud_update_begin(screen: u64) -> HudUpdate {
     let running = RUNNING.load(Ordering::Acquire);
     let by_a_mod = screen != 0 && game_core::pause::hud_hidden();
-    let vtable =
-        if screen != 0 && (running || by_a_mod) { game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0) } else { 0 };
+    // (a mod hides the lock-on cursor: its 2D screen is undrawn too, the mod on or off, the rest of the HUD as it is)
+    let lock_on_hidden = screen != 0 && game_core::hud::lock_on::hidden();
+    let vtable = if screen != 0 && (running || by_a_mod || lock_on_hidden) {
+        game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0)
+    } else {
+        0
+    };
+    let lock_on = lock_on_hidden && vtable == crate::layout::LOCK_ON_VTABLE;
     let previous_player_status = PLAYER_STATUS.with(|scope| {
         scope.replace(running && vtable == crate::layout::PLAYER_STATUS_VTABLE && game_core::prompts::live_font_ready())
     });
@@ -128,7 +134,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         game_core::pause::hud_screen_updated(vtable);
     }
     if !running {
-        if by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable)) {
+        if lock_on || (by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable))) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
@@ -148,7 +154,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     }
     let hidden = game_core::hud::player_hidden();
     if !game_core::map::is_map_vtable(vtable) {
-        if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
+        if lock_on || (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
@@ -182,10 +188,11 @@ pub fn hud_update_end(u: HudUpdate) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::Mutex;
 
     use game_core::layout::pause as lp;
     use game_core::locations::{Location, fake as locations};
+    use game_core::lock;
     use game_sites::MainThread;
     use host_sys::fake;
 
@@ -262,7 +269,7 @@ mod tests {
     #[test]
     fn the_hud_a_mod_hides_takes_the_minimap_with_it() {
         const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
@@ -326,7 +333,7 @@ mod tests {
         // (the system window asks about saves; the conversation log's screen has a test of its own: it draws the text
         // box's button guide while closed, undrawn, and the log, drawn, once the player opens it)
         const LEFT: [(&str, u64); 1] = [("UISystemWindowScreen", 0x84c0_fbf8)];
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
@@ -372,7 +379,7 @@ mod tests {
             fake::advance(16_000_000);
             (during == DRAWN, shown())
         };
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for (i, running) in [false, true].into_iter().enumerate() {
             RUNNING.store(running, Ordering::Release);
@@ -421,13 +428,53 @@ mod tests {
         }
     }
 
+    /// A mod's hide of the lock-on cursor leaves its 2D screen (UIAttentionLockOnScreen) undrawn, the mod on or off,
+    /// and every other screen as the game draws it; given back, it is drawn again.
+    #[test]
+    fn a_hidden_lock_on_cursor_leaves_its_screen_undrawn_and_the_rest_drawn() {
+        const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
+        const HEARTS: u64 = 0x9600_0000;
+        const LOCK_ON: u64 = 0x9700_0000;
+        let drawn = |screen: u64| {
+            let u = hud_update_begin(screen);
+            let drawn = fake::read(screen + layout::HUD_PROJECTION, 4) != 0f32.to_bits().to_le_bytes();
+            hud_update_end(u);
+            let after = fake::read(screen + layout::HUD_PROJECTION, 4) == DRAWN[0].to_bits().to_le_bytes();
+            assert!(after, "the projection put back after the update");
+            drawn
+        };
+        let _switch = lock(&MOD_SWITCH);
+        for running in [false, true] {
+            RUNNING.store(running, Ordering::Release);
+            make_map_screen(true);
+            for (at, vtable) in [(HEARTS, layout::PLAYER_STATUS_VTABLE), (LOCK_ON, layout::LOCK_ON_VTABLE)] {
+                fake::map(at, 0x1000);
+                fake::write_u64(at, vtable);
+                for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
+                    fake::write_u32(at + layout::HUD_PROJECTION + 4 * i, v.to_bits());
+                }
+            }
+            let m = format!("(the mod on: {running})");
+            assert!(drawn(LOCK_ON) && drawn(HEARTS), "nothing hides either {m}");
+            game_core::hud::lock_on::hide(true);
+            let (lock_on, hearts, map) = (drawn(LOCK_ON), drawn(HEARTS), drawn(MAP));
+            game_core::hud::lock_on::hide(false);
+            let lock_on_again = drawn(LOCK_ON);
+            RUNNING.store(false, Ordering::Release);
+            assert!(!lock_on, "the lock-on's screen undrawn while hidden {m}");
+            assert!(hearts, "the hearts drawn all the same {m}");
+            assert!(map, "the minimap drawn all the same {m}");
+            assert!(lock_on_again, "drawn again once given back {m}");
+        }
+    }
+
     #[test]
     fn pause_body_backdrop_and_hearts_keep_the_same_frame_when_the_hud_layout_changes() {
         use crate::panes::fake::FakeMem;
         use crate::ui::{TickIn, Ui};
         use game_core::layout::menus::{pause_body_vtable, pause_overlay_vtable};
 
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         fake::reset();
         fake::map(MAP, 0x3000);
         let common = 0x9200_0000;
@@ -480,7 +527,7 @@ mod tests {
 
     #[test]
     fn while_the_mod_is_off_an_update_changes_nothing() {
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let u = hud_update_begin(0x9000_0000);
         assert!(u.collapsed.is_none() && u.previous.is_none());
         hud_update_end(u);

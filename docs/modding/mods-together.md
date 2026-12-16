@@ -208,7 +208,7 @@ your entries' shapes against these.
 | Registry | An entry | What the game does with it |
 |---|---|---|
 | `keybinds` | `{ id, label, key?, pad? }`: a key (a keybind setting's names: `F6`, `K`, `Num1`) or a chord (`"l+rs"`) the mod binds another way than a keybind setting | **Keybinds**: every running mod's keybind settings (and its debug page's key, and a built-in mod's keybind settings) are listed without an entry, with these, then Longshot's own keys (the menu's, and the game's keyboard controls of the Controls page); two that share a key, or a chord (its buttons as a set, in any case), are marked, and the help names the other. A mod's setting is rebound there as on its mod's page; an entry the mod binds itself, a built-in mod's setting (the game's settings menu sets it) and Longshot's own keys are shown only |
-| `commands` | `{ id, label, help?, args? }`, through `command()` below | **Commands**: the command palette (in play too, over the game, by the Controls tab's Command palette key, none by default). Each command with its arguments under it (Left and Right change a toggle, a choice or a number; Enter types a text, printable ASCII up to 63 characters in the menu's field, from the keyboard or the controller); Enter on the command runs it |
+| `commands` | `{ id, label, help?, args? }`, through `command()` below | **Commands**: the command palette (in play too, over the game, by the Command palette keybind of Controls → Bindings, a key or a controller's chord, none by default). Each command with its arguments under it (Left and Right change a toggle, a choice or a number; Enter types a text, printable ASCII up to 63 characters in the menu's field, from the keyboard or the controller); Enter on the command runs it |
 | `hud` | `{ id, label }`: what the HUD page calls the HUD root of that `<Hud id>` | **HUD layout**: each running mod's HUD roots (any it mounts, with or without an entry), which the player moves to another of the nine regions or hides. Their place is kept with the mod and applied as the UI is drawn: the mod's tree is not told and changes nothing |
 | `markers` | `{ x, y?, z, map?, label?, color? }`: a point of the world in metres, on the map `map` (every map when left out), `color` `"#rrggbb"` | **The marker layer**: drawn by the world layer as a ring on the ground, a line up and its label, faded behind the scene and not past 150 m; an entry with another key or a `label` past 64 UTF-8 bytes is not drawn (a test reads the entries the reader takes with `game.markers`, before the layer's 256 and 150 m); any minimap or compass mod reads the same list |
 
@@ -262,10 +262,21 @@ the PC (spec 12.5): its answers and its errors alike are refused (`ModCallError`
 to such a mod, and its registry entries are not listed to one. The raw permissions are the
 [unsafe tier](unsafe.md)'s.
 
-What the rule does not cover, stated plainly: a value can be passed on by a third mod that holds neither (the raw mod
-calls a mod without the network, which then calls one with it), and a mod can signal a bit at a time through what every
-mod can see (whether it holds a claim, whether a registry changed, its timing). The guard against both is review: the
-portal flags a mod with raw-data permissions that exports functions or emits events.
+The same rule holds, for the rest of its run (from its start to its stop), for a running mod that started holding a
+grant given without asking (one of low-risk permissions with no way off the PC, [the permission
+prompt](scripting.md#the-permission-prompt)) or was given one since: the player never agreed that what it reads leaves
+the PC, and taking the grant back does not end it, as the script keeps what it read. One whose grants the player gave
+at a prompt is not held to it.
+
+The rule follows the data: a mod that receives anything from a mod whose data stays on the PC (an export's answer or
+error, an argument of a call to it, an event, a registry's entries listed to it) keeps its own data on the PC in turn,
+for the rest of its run, so it cannot pass the value on later to a mod with the network. And such a mod gains no way
+off the PC while it runs: its `request()` of one settles `false` without asking, and one the player grants on its
+page, or at a prompt asked before, applies from its next start.
+
+What the rule does not cover, stated plainly: a mod can signal a bit at a time through what every mod can see (whether
+it holds a claim, whether a registry changed, its timing). The guard against it is review: the portal flags a mod with
+raw-data permissions that exports functions or emits events.
 
 ## For system mods: inspect() and the switches
 

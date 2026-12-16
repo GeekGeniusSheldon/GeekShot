@@ -4,20 +4,23 @@
 name = "input"
 since = "0.1"
 doc = """The controller: the mod's actions, the pad as the game reads it (`pad`), a filter on what the game reads, timed \
-presses, rumble, and the mouse for the mod's own window (`pointer`). A mod never sees the keyboard: only its actions."""
+presses, rumble, and the mouse for the mod's own window (`pointer`). A mod never reads the keyboard as a whole: of the keys, only whether each of its own keybind settings' is down."""
 
 [[function]]
 name = "action"
 since = "0.1"
-permission = "input.read"
+permission = "none"
 contexts = ["mod"]
 doc = """The action of one of the mod's keybind settings (mod.toml's `settings`: `{ "id", "type": "keybind", "label", \
 "default": "F6", "pad": "L+R" }`). Its key is the setting's value (the player's, or the default); its controller \
-buttons, `pad`, are one button or a chord joined with `+`, by `PadButton`'s names in any case (`"L+R"`). It is held \
+buttons, `pad`, are one button or a chord joined with `+`, in any case (`"L+R"`): the controller's own buttons \
+(`l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls`, `rs`, the D-pad's `dpadUp`..., `home`, `gl`, `gr`, `touchpad`), whatever \
+the player bound the game's controls to; `a`, `b`, `x` and `y` are where the game's A, B, X and Y are. It is held \
 while the key is down or every button of the chord is, and fires `pressed` and `released` at the frame's serial point. \
-It needs `input.read`, as it reads a key of the keyboard (spec 9.9 has actions need nothing; a key read is a read of \
-the player's input). A mod has at most 128 actions at once. Asking twice for one setting gives two handles of one \
-action."""
+It needs no permission (spec 9.9): it tells only whether the mod's own declared key or chord is down, which the player \
+sees and rebinds on the mod's page and the Keybinds page, and never while the menu or a window has the input; \
+`consume` needs `input.write`. A mod has at most 128 actions at once. Asking twice for one setting gives two handles \
+of one action."""
 params = [
   { name = "setting", type = "string", doc = "The keybind setting's id, as mod.toml declares it." },
   { name = "options", type = "ActionOptions", optional = true, doc = "Whether its buttons are kept from the game; left out, they are not." },

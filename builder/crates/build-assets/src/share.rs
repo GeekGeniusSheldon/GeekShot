@@ -11,7 +11,7 @@
 //! The game's Insert menu does the same (`game/crates/longshot-game/src/pipeline_share.rs`); this is the builders'.
 
 use crate::pipelines;
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};

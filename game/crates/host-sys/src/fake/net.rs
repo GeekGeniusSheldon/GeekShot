@@ -1,6 +1,6 @@
-//! The stand-in host's network engine: what a test scripts. Each kind is available or not ([`set_available`]); with
-//! the engine on ([`set_engine`], the default once a kind is available) grants and opens are taken and recorded, and
-//! the events a test pushes ([`push`], [`push_gone`]) come back from polls in order.
+//! The stand-in host's network engine: what a test scripts. Each kind is available or not ([`set_available`]); once one
+//! is, grants and opens are taken and recorded, and the events a test pushes ([`push`], [`push_gone`]) come back from
+//! polls in order.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -10,7 +10,6 @@ use crate::net::{Grant, Kind, NetEvent, Open, Poll};
 #[derive(Default)]
 struct Engine {
     available: [bool; 3],
-    engine: Option<bool>,
     grants: Vec<(u32, Grant)>,
     opens: Vec<(u32, u32, Open)>,
     sends: Vec<(u32, bool, Vec<u8>)>,
@@ -34,11 +33,6 @@ pub fn reset() {
 /// Whether `kind` can be had.
 pub fn set_available(kind: Kind, on: bool) {
     with(|n| n.available[kind as usize] = on);
-}
-
-/// Whether grants and opens are taken (`false`: answered "no engine"). Unset, they are while any kind is available.
-pub fn set_engine(on: bool) {
-    with(|n| n.engine = Some(on));
 }
 
 /// An event for a later poll.
@@ -76,7 +70,7 @@ pub fn closes() -> Vec<(u32, i32, String)> {
 }
 
 fn engine_on(n: &Engine) -> bool {
-    n.engine.unwrap_or_else(|| n.available.iter().any(|a| *a))
+    n.available.iter().any(|a| *a)
 }
 
 pub(crate) fn available(kind: Kind) -> bool {

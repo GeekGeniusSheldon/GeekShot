@@ -26,6 +26,13 @@ void hos_log(const char *fmt, ...) {   /* (not static: unused where the vector w
     logged++;
 }
 static int hos_ab_value(const char *name, int normal) { (void)name; return normal; }   /* (host/hos_ab.c: no A/B here) */
+/* (host/mkw_glue.c: the host's fatal allocation path, which collect_in's list takes) */
+static void *hos_xrealloc(void *old, size_t size, const char *what) {
+    void *p = realloc(old, size);
+    if (!p) { printf("out of memory: %s\n", what); exit(2); }
+    return p;
+}
+static void *hos_xmalloc(size_t size, const char *what) { return hos_xrealloc(NULL, size, what); }
 
 /* the seam: a producer's mark published while a page is taken. Both walks take a page with
    __atomic_exchange_n(&a64_dirty[p], 0, __ATOMIC_ACQUIRE); in the code cut out below that call is this function, which takes the
@@ -82,6 +89,7 @@ static size_t plain(const uint64_t (*ranges)[2], int n, const uint8_t *marks, ui
     memcpy(left, marks, A64_DIRTY_PAGES);
     for (int r = 0; r < n; r++) {
         const uint64_t hi = ranges[r][1] < guest_size ? ranges[r][1] : guest_size;
+        if (ranges[r][0] >= hi) continue;   /* (an empty range consumes no mark, as collect_in's) */
         uint64_t p1 = (hi + 4095) >> 12;
         if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
         for (uint64_t p = ranges[r][0] >> 12; p < p1; p++)

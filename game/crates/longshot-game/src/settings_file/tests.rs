@@ -236,6 +236,21 @@ fn a_choice_whose_list_goes_on_with_the_pcs_is_kept() {
 }
 
 #[test]
+fn an_aspect_ratio_saved_as_an_older_builds_shape_reads_as_the_monitors_shape() {
+    // (older builds offered a list of shapes, saved as 2 and up: the host draws each as the monitor's shape, value 1)
+    let s = schema();
+    for (saved, read_as) in [("0", "0"), ("1", "1"), ("2", "1"), ("4", "1"), ("9", "1")] {
+        let back = read(&format!("[\"system/graphics\"]\nultrawide = {saved}\n"), &s).expect("read");
+        assert!(back.dropped.is_empty(), "ultrawide = {saved}: {:?}", back.dropped);
+        assert_eq!(back.doc.value_text("ultrawide"), Some(read_as), "ultrawide = {saved}");
+    }
+    // (kept as a number, not by its choices' names)
+    let text = write(&lines("ultrawide=0\n"), &s, &BTreeMap::new());
+    let t: Table = text.parse().expect("TOML");
+    assert_eq!(t["system/graphics"]["ultrawide"].as_integer(), Some(0), "{text}");
+}
+
+#[test]
 fn a_game_language_kept_as_its_rows_number_is_read_as_its_code() {
     // (what nightlies 1007 to 1022 wrote for the Game language row: 6 Italian, 16 the last, 0 Auto)
     let s = schema();

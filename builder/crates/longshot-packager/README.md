@@ -40,7 +40,7 @@ them (build-core's [`report::console`](../build-core/src/report/console.rs)).
 
 ## Used by / uses
 
-Used by nothing in the workspace (it is a program). Uses `build-driver`, `build-compile` (`rust`), `build-core`,
+Used by nothing in the workspace (it is a program). Uses `build-driver`, `build-compile` (`rust`), `build-base`, `build-core`,
 `release` (the signature's keys, the windowed program), serde and serde_json (the manifest) and crc32fast (the zip).
 
 ## Rules it keeps

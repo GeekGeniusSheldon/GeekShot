@@ -50,4 +50,4 @@ pub use engine::{
 };
 pub use host::{QuickJsHost, ReportPoll, TestPoll};
 pub use natives::{NATIVES, NativeGroup, NativeSpec};
-pub use runtime::{HostHooks, InspectNumbers, ModStats, QjsRuntime, QuickJs, ServiceHooks};
+pub use runtime::{InspectNumbers, ModStats, QjsRuntime, QuickJs};

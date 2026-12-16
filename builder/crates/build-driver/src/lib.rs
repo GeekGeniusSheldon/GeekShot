@@ -104,7 +104,7 @@ pub use build_tools::archive::sha256_file;
 /// The SHA-256 of a text, lower-case hex.
 pub fn sha256_text(text: &str) -> String {
     use sha2::Digest;
-    build_core::key::to_hex(&sha2::Sha256::digest(text.as_bytes()))
+    build_base::key::to_hex(&sha2::Sha256::digest(text.as_bytes()))
 }
 
 /// A test's own empty folder (`<target>/test-scratch/build-driver-<name>-<pid>`), spelled as `std::path::absolute`

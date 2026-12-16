@@ -52,8 +52,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EquipmentSlot, EventId, GrantOptions, GrantResult, ItemCheckedEvent, ItemChecksReset, ItemGrantedEvent, ItemReason,
-    ItemsApi, Permission, RemoveOptions,
+    EquipmentChangedEvent, EquipmentSlot, EventId, GameMode, GrantOptions, GrantResult, ItemCheckedEvent,
+    ItemChecksReset, ItemGrantedEvent, ItemReason, ItemsApi, Permission, RemoveOptions,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -336,7 +336,38 @@ pub(crate) struct ItemsService {
     pouch_rows: Arc<Mutex<HashMap<String, PouchAsk>>>,
     /// The last ask's id ([`PouchAsk::id`]).
     pouch_asks: u64,
+    /// What Link wore at the last read, by slot ([`EQUIPMENT_SLOTS`]' order): `None` a slot not read since no mod
+    /// listened to `items.equipmentChanged` (or the title), `Some(None)` nothing worn there ([`worn_changes`]).
+    worn_seen: [Option<Option<String>>; 5],
     pub(crate) path: Option<PathBuf>,
+}
+
+/// The API's equipment slots, in `game_core::gear::Slot::ALL`'s order.
+const EQUIPMENT_SLOTS: [EquipmentSlot; 5] = [
+    EquipmentSlot::Weapon,
+    EquipmentSlot::Shield,
+    EquipmentSlot::Tunic,
+    EquipmentSlot::Accessory,
+    EquipmentSlot::Boots,
+];
+
+/// What changed in what Link wears: each slot as read `now` (`None`: not read now, kept as it was) against `seen`, the
+/// last read, which it becomes. A slot with no last read takes this one with no change told (the first read after a
+/// mod starts to listen, or after the title). The changes as (the slot's index, what he wears now, what he wore).
+fn worn_changes(
+    seen: &mut [Option<Option<String>>; 5],
+    now: [Option<Option<String>>; 5],
+) -> Vec<(usize, Option<String>, Option<String>)> {
+    let mut out = Vec::new();
+    for (i, (last, read)) in seen.iter_mut().zip(now).enumerate() {
+        let Some(read) = read else { continue };
+        if let Some(was) = last.replace(read.clone())
+            && was != read
+        {
+            out.push((i, read, was));
+        }
+    }
+    out
 }
 
 /// One name's ask of whether the game has pouch content of it ([`Services::pouch_content`]).
@@ -889,6 +920,25 @@ impl Services {
         }
     }
 
+    /// `items.equipmentChanged`: what Link wears read each frame while a mod that may be told listens (in any mode but
+    /// the title: a save loaded from it is no change), each slot that changed told once ([`worn_changes`]). While none
+    /// listens nothing is read, and the next listener's first frame takes what he wears then with nothing told.
+    pub(crate) fn equipment_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        let ev = EventId::ItemsEquipmentChanged;
+        if !self.heard(&*scripts, ev, Permission::ItemsRead)
+            || !game_core::gear::available()
+            || self.game_mode() == GameMode::Title
+        {
+            self.items.get_mut().worn_seen = Default::default();
+            return;
+        }
+        let now = game_core::gear::Slot::ALL.map(game_core::gear::wearing);
+        for (i, item, was) in worn_changes(&mut self.items.get_mut().worn_seen, now) {
+            let change = EquipmentChangedEvent { slot: EQUIPMENT_SLOTS[i], item, was };
+            scripts.fire(main, self, ev as u16, &change.to_value(), None);
+        }
+    }
+
     fn items_apply(&mut self, seen: Seen, main: &MainThread, scripts: &mut dyn ScriptHost) {
         // (the tags of a run's ended grants reported in this poll: kept for all their adds here, let go after; those
         // waited for too long let go first, as the poll may be the first in a while: none watched the items. Nothing
@@ -1054,8 +1104,8 @@ impl Services {
         let g = &mut it.grants[i];
         g.tag = tag;
         let took_none = match game_core::items::give(main, &g.item, g.count, tag) {
-            Err(game_core::items::GiveError::NotNow) => false,
-            Ok(game_core::items::Given::Full) => true,
+            Err(game_core::items::GiveError::NotNow) => None,
+            Ok(game_core::items::Given::Full { no_room }) => Some(no_room),
             Ok(game_core::items::Given::Taken(moved)) => {
                 // (a window for what the game took: none for a song or a dungeon item, flags the window has no
                 // picture for. Not by what moved: a rupee goes to the wallet, so its pouch count never moves, and a
@@ -1074,7 +1124,7 @@ impl Services {
                     let w = Write::ItemGiven { item: moved.item, count: moved.count.unsigned_abs() };
                     self.journal.get_mut().write_item(main, &owner, w, shown, tag);
                 }
-                false
+                None
             }
             Err(game_core::items::GiveError::Refused) => {
                 host_sys::log::warn(&format!(
@@ -1084,20 +1134,29 @@ impl Services {
                 g.settle(GrantResult::Dropped);
                 it.remove(i);
                 it.dirty = true;
-                false
+                None
             }
         };
-        if took_none {
-            self.took_none(i);
+        if let Some(no_room) = took_none {
+            self.took_none(i, no_room);
         }
     }
 
-    /// The grant `i` the game took nothing of: its action finished with nothing added, which is the game's answer both
-    /// for a pouch with no room for it and for a name it has no pouch content of. One it has (or one not told yet:
-    /// [`Services::pouch_content`]) waits and is tried again; one it has not is dropped, with a line in the log.
-    fn took_none(&mut self, i: usize) {
-        let item = self.items.get_mut().grants[i].item.clone();
-        let pouch = self.pouch_content(&item);
+    /// The grant `i` the game took nothing of (`Given::Full`): `no_room`, ammunition at the most Link can hold (the
+    /// grant's own, or a gift's in its place), its action not run, which waits and is tried again with no table asked
+    /// (the game's most of it was read: the game has it); `None`, an action that finished with no add of the give's
+    /// reached, the game's answer for a name it has no pouch content of (a fake game's add never reached, `setNoRoom`,
+    /// too). The table tells those apart: one it has (or one not told yet: [`Services::pouch_content`]) waits and is
+    /// tried again; one it has not is dropped, with a line in the log.
+    fn took_none(&mut self, i: usize, no_room: Option<String>) {
+        let (item, pouch) = match no_room {
+            Some(item) => (item, Pouch::Has),
+            None => {
+                let item = self.items.get_mut().grants[i].item.clone();
+                let pouch = self.pouch_content(&item);
+                (item, pouch)
+            }
+        };
         let it = self.items.get_mut();
         let frames = it.frames;
         let g = &mut it.grants[i];
@@ -1109,9 +1168,15 @@ impl Services {
                 g.retry = frames + FULL_RETRY_FRAMES;
                 if !g.told_full {
                     g.told_full = true;
+                    // (a gift's in its place: its item named, the bag with no room)
+                    let what = if item == g.item.as_str() {
+                        format!("{} {}", g.count, g.item)
+                    } else {
+                        format!("{item} (given for {} {})", g.count, g.item)
+                    };
                     host_sys::log::info(&format!(
-                        "items: no room for {} {} from {}: the grant waits and is tried again",
-                        g.count, g.item, g.owner
+                        "items: no room for {what} from {}: the grant waits and is tried again",
+                        g.owner
                     ));
                 }
             }
@@ -1141,7 +1206,7 @@ impl Services {
         if self.content_item(name) {
             return Pouch::Has;
         }
-        let Some(reader) = self.hosts().reader else { return Pouch::Has };
+        let Some(reader) = self.hosts().reader.clone() else { return Pouch::Has };
         let served = || served_now(&*reader);
         let mut rev = served();
         let (rows, id) = {
@@ -1526,25 +1591,8 @@ impl ItemsApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::call::{CallHost, Context, HeapCharge, HeapCounter, Settlements};
-    use crate::value::{CallbackId, Value};
-
-    struct Host(std::sync::Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
-    }
+    use crate::call::{CallHost, Context, TestHost};
+    use crate::value::Value;
 
     #[test]
     fn keys_escape_and_come_back() {
@@ -1601,7 +1649,7 @@ mod tests {
         };
         let run = |saves: Option<&str>, profile: Option<&str>| run_in("/u", saves, profile, saves.is_some());
         let id = ModId::new("me/mod");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let pending = |s: &Services, cx: &mut CallCx<'_>| ItemsApi::pending(s, cx).unwrap();
 
@@ -1830,7 +1878,7 @@ mod tests {
         }
 
         let id = ModId::new("me/mod");
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let mut grant = |key: &str| {
             let opts = GrantOptions { count: None, key: Some(key.into()), show: None };
@@ -1865,7 +1913,7 @@ mod tests {
         let mut s = Services::for_tests(std::sync::Arc::clone(&disk));
         let path = PathBuf::from(JOURNAL_NAME);
         s.items.get_mut().path = Some(path.clone());
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("tests:me/mod", "test"), ("me/mod", "mod")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -1924,7 +1972,7 @@ mod tests {
     fn a_test_grant_given_as_its_run_ends_is_still_named_when_reported() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         {
             let id = ModId::new("tests:me/mod");
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -1951,7 +1999,7 @@ mod tests {
     fn a_grant_an_undo_took_back_is_queued_again_and_a_save_does_not_keep_it() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2009,7 +2057,7 @@ mod tests {
     fn a_test_grant_reported_after_many_others_still_names_its_mod_at_the_runs_end() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         for n in 0..=RECENT {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2036,7 +2084,7 @@ mod tests {
     fn a_test_grants_two_adds_reported_after_its_run_both_name_its_mod() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2063,7 +2111,7 @@ mod tests {
     fn a_test_grant_never_reported_is_let_go_after_a_while() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2086,7 +2134,7 @@ mod tests {
     fn a_test_grant_kept_too_long_names_no_mod_at_the_next_poll() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2110,7 +2158,7 @@ mod tests {
     fn a_mods_own_grant_bound_is_not_known_by_a_tests_row() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("tests:me/mod", "t"), ("me/mod", "k")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2131,7 +2179,7 @@ mod tests {
     fn a_mods_own_grant_is_not_known_by_a_tests_row() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for caller in ["tests:me/mod", "me/mod"] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2152,7 +2200,7 @@ mod tests {
         let mut s = Services::for_tests(std::sync::Arc::clone(&disk));
         let path = PathBuf::from(JOURNAL_NAME);
         s.items.get_mut().path = Some(path.clone());
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("me/mod", "k"), ("tests:me/mod", "t")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2178,7 +2226,7 @@ mod tests {
     fn a_test_runs_grants_go_when_it_ends() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut grant = |s: &Services, caller: &str, key: &str| {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2329,7 +2377,7 @@ mod tests {
     /// two apart).
     #[test]
     fn a_stop_takes_the_shows_it_owns_and_the_promises_it_holds() {
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut row = |owner: &str, promise_of: &str| {
             let mut g = Grant::new(owner, "Item_Bomb", 1, "", GrantState::Queued);
             (g.show, g.promise) = (true, Some(h.promise()));
@@ -2353,12 +2401,42 @@ mod tests {
     fn a_grant_off_the_main_thread_is_refused() {
         let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
         let id = ModId::new("me/mod");
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let p = h.promise();
         let mut cx = CallCx::elsewhere(Context::Worker, &id, &mut h);
         let opts = GrantOptions { count: None, key: Some("k".into()), show: None };
         assert!(ItemsApi::grant(&s, &mut cx, "Item_Bomb", &opts, p).is_err());
         assert!(ItemsApi::pending(&s, &mut cx).is_err());
         assert!(s.items.borrow().grants.is_empty());
+    }
+
+    /// `items.equipmentChanged`: the first read of a slot is told as no change; a slot that changed is told once, with
+    /// what he wore; a slot not read now (the flags not there) keeps its last read and tells nothing, nor when it is
+    /// read again the same.
+    #[test]
+    fn what_link_wears_is_told_once_for_each_slot_that_changed() {
+        let s = |v: &str| Some(Some(v.to_owned()));
+        let none = Some(None);
+        let mut seen: [Option<Option<String>>; 5] = Default::default();
+        let start = [s("Weapon_Sword_Kokiri"), s("Weapon_Shield_Deku"), none.clone(), none.clone(), None];
+        assert!(worn_changes(&mut seen, start.clone()).is_empty(), "the first read: nothing told");
+        assert!(worn_changes(&mut seen, start).is_empty(), "the same again");
+        // (the Bunny Hood on, the boots read for the first time)
+        let sword = s("Weapon_Sword_Kokiri");
+        let hood = [sword.clone(), s("Weapon_Shield_Deku"), none.clone(), s("Armor_Child_Mask_Bunny"), none.clone()];
+        assert_eq!(worn_changes(&mut seen, hood), [(3, Some("Armor_Child_Mask_Bunny".to_owned()), None)]);
+        // (nothing read this frame: kept)
+        assert!(worn_changes(&mut seen, Default::default()).is_empty());
+        // (the hood off and the shield changed in one frame: both, in the slots' order)
+        let off = [s("Weapon_Sword_Kokiri"), s("Weapon_Shield_Hylian"), none.clone(), none.clone(), none.clone()];
+        assert_eq!(
+            worn_changes(&mut seen, off),
+            [
+                (1, Some("Weapon_Shield_Hylian".to_owned()), Some("Weapon_Shield_Deku".to_owned())),
+                (3, None, Some("Armor_Child_Mask_Bunny".to_owned())),
+            ]
+        );
+        assert_eq!(EQUIPMENT_SLOTS[3], EquipmentSlot::Accessory);
+        assert_eq!(EQUIPMENT_SLOTS.map(native_slot), game_core::gear::Slot::ALL, "the same order");
     }
 }

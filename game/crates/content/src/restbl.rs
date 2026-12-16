@@ -86,18 +86,6 @@ pub enum RestblError {
     BadLength,
 }
 
-impl RestblError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            RestblError::NotATable => "restbl.not_a_table",
-            RestblError::BadNameLength(_) => "restbl.bad_name_length",
-            RestblError::BadLength => "restbl.bad_length",
-        }
-    }
-}
-
 /// A resource size table, decoded (`Restbl`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Restbl {
@@ -648,17 +636,6 @@ pub enum FitError {
     /// The game's table could not be read or is not one.
     #[error("cannot read the resource size table {0}")]
     GameTableUnread(String),
-}
-
-impl FitError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            FitError::NoGameTable => "restbl.no_game_table",
-            FitError::GameTableUnread(_) => "restbl.game_table_unread",
-        }
-    }
 }
 
 /// The game's size table fitted to the files the layers serve (`fit_sizes`): `Ok(None)` when they serve no file and

@@ -13,7 +13,7 @@
 
 use crate::plan::Unit;
 use crate::store::{self, Entry, Store};
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

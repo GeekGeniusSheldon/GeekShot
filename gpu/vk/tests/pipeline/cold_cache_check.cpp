@@ -51,11 +51,13 @@ struct Targets {};
 struct PipeNote { uint64_t prog = 0; uint32_t variant = 0; NvnState s; uint32_t topo = 3; };
 struct Program { uint32_t variant = 7; };
 struct BorrowTplGuard { explicit BorrowTplGuard(Program&) {} ~BorrowTplGuard() {} };
-static std::vector<NoteRef> start_note_refs(bool) { return std::vector<NoteRef>(300, NoteRef{0}); }
+static size_t notes_n = 300;
+static uint32_t notes_variant = 7;   // (another than the programs' 7: none of the sample can be asked)
+static std::vector<NoteRef> start_note_refs(bool) { return std::vector<NoteRef>(notes_n, NoteRef{0}); }
 static std::string pipe_notes_path() {   // (a file that is there: the notes' file is opened and closed. Not __FILE__: ccache's
     return repo_path("gpu/vk/tests/pipeline/cold_cache_check.cpp");   // base_dir makes it relative to the build folder)
 }
-static bool pipe_note_at(FILE*, uint64_t, PipeNote* n) { n->prog = 1, n->variant = 7; return true; }
+static bool pipe_note_at(FILE*, uint64_t, PipeNote* n) { n->prog = 1, n->variant = notes_variant; return true; }
 template <class F> static void program_cache_borrow(uint64_t, F fn) { Program p; fn(p); }
 static void ensure_layout(Program&) {}
 static Targets note_targets(const PipeNote&) { return {}; }
@@ -79,11 +81,11 @@ static VkPipeline build_graphics(Program&, const NvnState&, Targets, VkPrimitive
 }  // namespace stub
 using namespace stub;
 
-static bool ask(bool driver, bool ours_holds) {
+static bool ask(bool driver, bool ours_holds, bool prepared = false) {
     driver_has = driver, ours_answers = ours_holds;
     asked_with.clear(), logged.clear();
     scratch_made = scratch_let_go = made = let_go = asked_compiling = 0;
-    const bool lost = notes_lost_by_driver();
+    const bool lost = notes_lost_by_driver(prepared);
     CHECK((!asked_with.empty()));
     CHECK((asked_compiling == 0));                                       // (the cold flag on every ask: nothing compiled)
     CHECK((!driver_cache_only && driver_ask_cache == VK_NULL_HANDLE));   // (the thread's asking put back)
@@ -112,6 +114,35 @@ TEST_CASE("the cold check asks the cache the load at create is made from: ours, 
     CHECK((ask(false, true)));
     CHECK((!ask(true, true)));
     pcache = ours;
+    // (a preparation's marker judged by an asked sample as a play process's is)
+    CHECK((!ask(true, false, true)));
+    CHECK((ask(false, false, true)));
+}
+
+TEST_CASE("a sample that cannot be asked: a play process's marker trusted, a preparation's built again") {
+    const auto unasked = [](bool prepared) {
+        logged.clear(), asked_with.clear();
+        driver_has = true, ours_answers = true;
+        const bool lost = notes_lost_by_driver(prepared);
+        CHECK((!driver_cache_only && driver_ask_cache == VK_NULL_HANDLE));
+        CHECK((asked_compiling == 0));
+        return lost;
+    };
+    // (no pipelineCreationCacheControl: nothing asked at all)
+    dev.vk13.pipelineCreationCacheControl = false;
+    CHECK((!unasked(false) && asked_with.empty()));
+    CHECK((unasked(true) && asked_with.empty() && logged.find("the shader preparation's") != std::string::npos));
+    dev.vk13.pipelineCreationCacheControl = true;
+    // (fewer notes than the sample)
+    notes_n = 47;
+    CHECK((!unasked(false) && unasked(true)));
+    notes_n = 300;
+    // (a sample of which none could be asked: no program variant of the notes')
+    notes_variant = 8;
+    CHECK((!unasked(false)));
+    CHECK((logged.find("noted pipelines asked") != std::string::npos && logged.find("built again") == std::string::npos));
+    CHECK((unasked(true) && logged.find("too few to judge the shader preparation's marker") != std::string::npos));
+    notes_variant = 7;
 }
 
 #include "source_text.h"
@@ -119,7 +150,7 @@ TEST_CASE("the cold check asks the cache the load at create is made from: ours, 
 TEST_CASE("a lost sample is asked of our cache without a compile, and runs the warm pass again") {
     // (#702: the driver's cache emptied by an update, each listed pipeline compiled in play with its draws left out)
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-    const std::string check = src_block(draw, "bool notes_lost_by_driver()");
+    const std::string check = src_block(draw, "bool notes_lost_by_driver(bool prepared)");
     CHECK(src_has(check, "pipelineCreationCacheControl"));
     const std::string ask = "driver_cache_only = true, driver_ask_cache = pcache;";
     CHECK(src_has(check, "&cold);"));
@@ -132,9 +163,11 @@ TEST_CASE("a lost sample is asked of our cache without a compile, and runs the w
         CHECK(src_has(guard, part));
     }
     CHECK(src_at(check, "} restore{f};") < src_at(check, ask));
-    CHECK_MESSAGE(src_has(check, "asked >= kSample / 3 && cold_n * 2 > asked"), "lost means most of an asked sample");
+    CHECK_MESSAGE((src_has(check, "const bool few = asked < kSample / 3;") &&
+                   src_has(check, "const bool lost = few ? prepared : cold_n * 2 > asked;")),
+                  "lost means most of an asked sample (too few asked: a preparation's marker only)");
     const std::string run = src_block(draw, "void precompile_run(void (*progress)(size_t done, size_t total))");
-    const size_t at = src_at(run, "notes_lost_by_driver()");
+    const size_t at = src_at(run, "notes_lost_by_driver(precompile_marker_by_preparation())");
     REQUIRE(at != std::string::npos);
     const size_t if_at = run.rfind("if (", at);
     CHECK(src_has(run.substr(if_at, at - if_at), "!env_on(\"LONGSHOT_PREPARE_ONLY\")"));

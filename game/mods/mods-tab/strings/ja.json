@@ -94,6 +94,9 @@
  "{name} needs:": "{name} に必要:",
  "Open debug page": "デバッグページを開く",
  "Enter closes the menu and opens {name}'s debug page in play, if it has one. Its key (above) opens and closes it too; Esc closes it.": "Enter でメニューを閉じ、{name} のデバッグページがあればゲーム中に開きます。そのキー（上）でも開閉でき、Esc で閉じます。",
+ "Sound volume": "サウンド音量",
+ "How loud this mod's own sounds are, over the game's (after the Audio tab's Volume).": "このMOD自身のサウンドの音量です。ゲームの音に重ねて鳴ります（サウンドタブの音量の後に適用）。",
+ "A key that opens this mod's debug page over the game, and closes it again. None until you set one.": "このMODのデバッグページをゲームの上に開き、もう一度押すと閉じるキー。設定するまではなし。",
  "Needs your OK": "承認が必要",
  "Waits for a build": "ビルド待ち",
  "Starting": "起動中",
@@ -178,5 +181,6 @@
  "1 mod did not load. See why in the Mods tab.": "1個のMODを読み込めませんでした。理由は「MOD」タブへ。",
  "{n} mods did not load. See why in the Mods tab.": "{n}個のMODを読み込めませんでした。理由は「MOD」タブへ。",
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "マップとミニマップに独自のマーカーを描き、ゲームのマップアイコンを表示・非表示にし、マップのカーソルとフロアを動かせます",
- "Can make Navi say one of her lines": "ナビィにセリフを言わせることができます"
+ "Can make Navi say one of her lines": "ナビィにセリフを言わせることができます",
+ "Can make the game's characters and objects play their own sounds": "ゲームのキャラクターやオブジェクトに自身の音を鳴らさせることができます"
 }

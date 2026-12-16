@@ -88,6 +88,94 @@ fn the_text_rules_scale_the_step_and_keep_the_panes_size() {
 }
 
 #[test]
+fn a_kept_field_is_given_back_only_when_its_last_program_goes() {
+    let _turn = crate::turn();
+    const ANIM: u64 = 0x9300_0000;
+    const WRAPPER: u64 = ANIM + 0x100;
+    setup_at(ANIM);
+    let id = snapshot::claim(2).unwrap();
+    let old = program("system/text", TEXT_RULES, Some(id)).unwrap();
+    publish(id, 1.0, 1.25);
+    let mut raw = guest::Ctx::zeroed();
+    raw.x[19] = ANIM;
+    let mut g = GuestCtx::new(&mut raw);
+    g.set_w(9, 12);
+    old.apply(&mut g);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8 * 1.25);
+    // (the rules published again: the new program holds the same tables, and the old one goes once no hit runs it)
+    let new = program("system/text", TEXT_RULES, Some(id)).unwrap();
+    drop(old);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8 * 1.25, "still kept: the new program holds its table");
+    // (the rules taken away: a hit still running the last program scales the field once more before it goes)
+    new.apply(&mut g);
+    drop(new);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8, "given back once its last program went");
+    assert_eq!(f32_at(WRAPPER + 0x28), 0.8);
+    snapshot::release(id);
+}
+
+#[test]
+fn a_kept_field_stays_with_a_program_that_took_its_table_before_the_last_one_let_go() {
+    // (Program's Drop in two steps, its count let go and then its give-back, a new program between them: the give-back
+    // Drop runs, `restore_unused`; `a_kept_field_is_given_back_only_when_its_last_program_goes` covers Drop whole)
+    let _turn = crate::turn();
+    const ANIM: u64 = 0x9340_0000;
+    const WRAPPER: u64 = ANIM + 0x100;
+    setup_at(ANIM);
+    let id = snapshot::claim(2).unwrap();
+    publish(id, 1.0, 1.25);
+    let mut raw = guest::Ctx::zeroed();
+    raw.x[19] = ANIM;
+    let mut g = GuestCtx::new(&mut raw);
+    g.set_w(9, 12);
+    let mut old = program("system/text", TEXT_RULES, Some(id)).unwrap();
+    old.apply(&mut g);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8 * 1.25);
+    // (the old program's last reader gone, its count let go; a new program takes the table and hits before the old
+    // one's give-back runs: the old one goes with its keep list taken out, so its Drop lets go of nothing)
+    let tables: Vec<Arc<KeepTable>> = std::mem::take(&mut old.keeps).into_iter().map(|(_, t)| t).collect();
+    for t in &tables {
+        t.programs.fetch_sub(1, Ordering::AcqRel);
+    }
+    drop(old);
+    let new = program("system/text", TEXT_RULES, Some(id)).unwrap();
+    new.apply(&mut g);
+    for t in &tables {
+        t.restore_unused();
+    }
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8 * 1.25, "the new program's: not given back under it");
+    new.apply(&mut g);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8 * 1.25, "and not scaled twice after");
+    drop(new);
+    assert_eq!(f32_at(WRAPPER + 0x38), 0.8, "given back when the new one goes");
+    snapshot::release(id);
+}
+
+#[test]
+fn an_unaligned_kept_field_is_given_back() {
+    let _turn = crate::turn();
+    const CAMERA: u64 = 0x9380_0000;
+    fake::reset();
+    fake::map(CAMERA, 0x100);
+    fake::write(CAMERA + 0x12, &0.5f32.to_le_bytes());
+    let rules =
+        parse("format = 1\n[[rule]]\nsite = \"camera.lens\"\nkeep = { fields = [\"camera+0x12:f32\"], by = 2 }\n")
+            .unwrap();
+    let p = Program::new(
+        SiteId::by_name("camera.lens").unwrap(),
+        vec![Arc::new(compile("a/b", &rules[0], &layout(), None).unwrap())],
+    )
+    .unwrap();
+    let mut raw = guest::Ctx::zeroed();
+    raw.x[19] = CAMERA;
+    let mut g = GuestCtx::new(&mut raw);
+    p.apply(&mut g);
+    assert_eq!(f32_at(CAMERA + 0x12), 1.0, "kept at twice the game's");
+    drop(p);
+    assert_eq!(f32_at(CAMERA + 0x12), 0.5, "the game's back, read through its bytes");
+}
+
+#[test]
 fn a_field_never_scaled_is_left_alone_at_a_factor_of_one() {
     let _turn = crate::turn();
     const ANIM: u64 = 0x9200_0000;
@@ -161,7 +249,7 @@ fn captures_take_arguments_fields_and_bounded_text() {
     assert_eq!(c.tier(), Tier::Unsafe, "a field and a string");
     let info = c.capture("lens").unwrap();
     assert_eq!(info.types, [ArgType::F32, ArgType::U32]);
-    let p = Program::new(c.site(), vec![Arc::new(c)]).unwrap();
+    let p = Program::new(c.at(), vec![Arc::new(c)]).unwrap();
     let mut raw = guest::Ctx::zeroed();
     raw.x[19] = 0x9100_0000;
     let mut g = GuestCtx::new(&mut raw);
@@ -215,10 +303,74 @@ fn a_string_through_a_tagged_pointer_is_captured() {
     .unwrap();
     let c = compile("local/names", &rules[0], &layout(), None).unwrap();
     let info = c.capture("screen").unwrap();
-    let p = Program::new(c.site(), vec![Arc::new(c)]).unwrap();
+    let p = Program::new(c.at(), vec![Arc::new(c)]).unwrap();
     let mut raw = guest::Ctx::zeroed();
     raw.x[0] = node;
     p.apply(&mut GuestCtx::new(&mut raw));
     let got = info.buffer.take();
     assert_eq!(got.records.iter().map(|r| r.text().to_vec()).collect::<Vec<_>>(), [b"Title".to_vec()]);
+}
+
+fn own(name: &str, slot: u32, args: &str, serial: bool, answers: bool) -> OwnSite {
+    let args = args.split_whitespace().map(|a| Arg::parse(a).unwrap()).collect();
+    OwnSite { name: name.into(), slot, args, serial, answers }
+}
+
+#[test]
+fn a_rule_names_a_site_of_the_mods_own_by_its_sites_toml_name() {
+    let _turn = crate::turn();
+    let sites = [own("link.model", 9, "w1:u32:model x19:ptr:actor", false, false)];
+    let rules = parse(
+        "format = 1\n[[rule]]\nsite = \"link.model\"\nwhen = { arg = \"model\", eq = 3 }\nset = \"model\"\nby = 7\n",
+    )
+    .unwrap();
+    let c = compile_own("local/ww", &rules[0], &sites, &layout(), None).unwrap();
+    assert_eq!(c.at(), At::Slot(9));
+    assert_eq!(c.site(), None);
+    assert_eq!(c.site_name(), "link.model");
+    assert_eq!(c.tier(), Tier::Unsafe, "a site of the mod's own is hooks.unsafe, whatever it reaches");
+    let p = Program::new(c.at(), vec![Arc::new(c)]).unwrap();
+    let mut raw = guest::Ctx::zeroed();
+    raw.x[1] = 0xffff_ffff_0000_0003;
+    assert_eq!(p.apply(&mut GuestCtx::new(&mut raw)), None);
+    assert_eq!(raw.x[1], 7, "read and written as a w register");
+    raw.x[1] = 4;
+    p.apply(&mut GuestCtx::new(&mut raw));
+    assert_eq!(raw.x[1], 4, "when false: unchanged");
+
+    // (another mod's site, or one the build did not place, is not among the mod's own: no site of that name)
+    let e = compile("local/ww", &rules[0], &layout(), None).unwrap_err();
+    assert!(e.contains("no hook site link.model"), "{e}");
+    let bad = parse("format = 1\n[[rule]]\nsite = \"link.model\"\nset = \"slot\"\nby = 1\n").unwrap();
+    let e = compile_own("local/ww", &bad[0], &sites, &layout(), None).unwrap_err();
+    assert!(e.contains("not one of the site's arguments"), "{e}");
+}
+
+#[test]
+fn an_own_site_answers_only_where_it_is_serial_and_its_form_reads_one() {
+    let _turn = crate::turn();
+    let rules = parse("format = 1\n[[rule]]\nsite = \"chest.open\"\nanswer = 1\n").unwrap();
+    for (serial, answers, ok) in [(true, true, true), (false, true, false), (true, false, false)] {
+        let sites = [own("chest.open", 4, "x0:ptr:chest", serial, answers)];
+        let got = compile_own("local/ww", &rules[0], &sites, &layout(), None);
+        assert_eq!(got.is_ok(), ok, "serial {serial}, answers {answers}");
+        if let Err(e) = got {
+            assert!(e.contains("does not take an answer"), "{e}");
+        }
+    }
+    let sites = [own("chest.open", 4, "x0:ptr:chest", true, true)];
+    let c = compile_own("local/ww", &rules[0], &sites, &layout(), None).unwrap();
+    let p = Program::new(c.at(), vec![Arc::new(c)]).unwrap();
+    assert_eq!(p.apply(&mut GuestCtx::new(&mut guest::Ctx::zeroed())), Some(1));
+}
+
+#[test]
+fn a_slot_and_the_engine_site_of_its_number_keep_apart() {
+    let _turn = crate::turn();
+    let site = SiteId::by_name("text.letterStep").unwrap();
+    let field = Loc::Field { root: 19, offsets: [0x28, 0], deref: false, clear: 0, ty: ArgType::F32 };
+    let engine = keep_table(At::Site(site), field).unwrap();
+    let slot = keep_table(At::Slot(site.0 as u32), field).unwrap();
+    assert!(!Arc::ptr_eq(&engine, &slot), "a slot's keep tables are its own");
+    assert!(Arc::ptr_eq(&slot, &keep_table(At::Slot(site.0 as u32), field).unwrap()));
 }

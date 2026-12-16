@@ -26,8 +26,8 @@ fn literal(s: &str) -> Option<&str> {
 }
 
 /// The codes said in `text` (a source file's code, its tests cut off): the first argument of `Error::player(` and of
-/// `.warn(` and `warn(`, the code argument of build-core's lock (`hold(`), an `Event::Error`'s `code:`, and
-/// build-core's own codes (`=> "io"`, in error.rs).
+/// `.warn(` and `warn(`, the code argument of build-base's lock (`hold(`), an `Event::Error`'s `code:`, and
+/// build-base's own codes (`=> "io"`, in error.rs).
 fn said(text: &str, out: &mut BTreeSet<String>) {
     for marker in ["Error::player(", ".warn(", " warn(", "Event::Error { code: "] {
         for (i, _) in text.match_indices(marker) {
@@ -53,15 +53,24 @@ fn said(text: &str, out: &mut BTreeSet<String>) {
 fn every_code_said_is_in_build_events_md_and_every_code_there_is_said() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = Vec::new();
-    for c in ["build-core", "build-driver", "build-compile", "build-assets", "game-files", "longshot-builder", "lift"] {
+    for c in [
+        "build-base",
+        "build-core",
+        "build-driver",
+        "build-compile",
+        "build-assets",
+        "game-files",
+        "longshot-builder",
+        "lift",
+    ] {
         sources(&crates.join(c).join("src"), &mut files);
     }
     let mut code = BTreeSet::new();
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
         let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();
-        // (build-core's own codes are its error.rs's; elsewhere `} => "..."` is a match of something else)
-        if f.ends_with("build-core/src/error.rs") {
+        // (build-base's own codes are its error.rs's; elsewhere `} => "..."` is a match of something else)
+        if f.ends_with("build-base/src/error.rs") {
             said(text, &mut code);
         } else {
             said(&text.replace("} => ", "}=>"), &mut code);

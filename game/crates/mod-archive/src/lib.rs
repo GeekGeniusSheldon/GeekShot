@@ -214,31 +214,6 @@ pub enum EntryProblem {
     },
 }
 
-impl EntryProblem {
-    /// A stable code for the kind of problem.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            EntryProblem::LocalDamaged => "archive.local_damaged",
-            EntryProblem::LocalOtherName => "archive.local_other_name",
-            EntryProblem::LocalOtherMethod => "archive.local_other_method",
-            EntryProblem::ClaimsTooMuch => "archive.claims_too_much",
-            EntryProblem::IntoDirectory => "archive.into_directory",
-            EntryProblem::OtherDisk => "archive.other_disk",
-            EntryProblem::Encrypted => "archive.encrypted",
-            EntryProblem::Method { .. } => "archive.method",
-            EntryProblem::StoredTwoSizes => "archive.stored_two_sizes",
-            EntryProblem::Link => "archive.link",
-            EntryProblem::Reparse => "archive.reparse",
-            EntryProblem::FolderAttribute => "archive.folder_attribute",
-            EntryProblem::FolderWithData => "archive.folder_with_data",
-            EntryProblem::TooLarge => "archive.entry_too_large",
-            EntryProblem::FromNothing => "archive.from_nothing",
-            EntryProblem::Ratio { .. } => "archive.ratio",
-        }
-    }
-}
-
 /// Why an archive is refused, or could not be read or unpacked. Each message is the C's.
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
@@ -502,65 +477,6 @@ pub enum ArchiveError {
         /// Why.
         reason: String,
     },
-}
-
-impl ArchiveError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        use ArchiveError as E;
-        match self {
-            E::Open { .. } => "archive.open",
-            E::Unreadable => "archive.unreadable",
-            E::NotZip => "archive.not_zip",
-            E::TwoEnds => "archive.two_ends",
-            E::Zip64NoLocator => "archive.zip64_no_locator",
-            E::SeveralDisks => "archive.several_disks",
-            E::Zip64NoEnd => "archive.zip64_no_end",
-            E::BetweenDirectoryAndEnd => "archive.between_directory_and_end",
-            E::TooManyEntries { .. } => "archive.too_many_entries",
-            E::CentralDamaged { .. } => "archive.central_damaged",
-            E::NameUnreadable { .. } => "archive.name_unreadable",
-            E::ExtraPastEnd => "archive.extra_past_end",
-            E::NotUtf8 => "archive.not_utf8",
-            E::NotAsciiUnmarked => "archive.not_ascii_unmarked",
-            E::NulInName => "archive.nul_in_name",
-            E::NoName => "archive.no_name",
-            E::NameTooLong { .. } => "archive.name_too_long",
-            E::NamedSlash => "archive.named_slash",
-            E::Absolute { .. } => "archive.absolute",
-            E::EmptyPart { .. } => "archive.empty_part",
-            E::DotPart { .. } => "archive.dot_part",
-            E::PartTooLong { .. } => "archive.part_too_long",
-            E::TrailingDot { .. } => "archive.trailing_dot",
-            E::DeviceName { .. } => "archive.device_name",
-            E::ShortName { .. } => "archive.short_name",
-            E::ControlInName => "archive.control_in_name",
-            E::Backslash { .. } => "archive.backslash",
-            E::Colon { .. } => "archive.colon",
-            E::WindowsChar { .. } => "archive.windows_char",
-            E::Combining { .. } => "archive.combining",
-            E::Nested { .. } => "archive.nested",
-            E::Entry { problem, .. } => problem.code(),
-            E::TooMuchTotal => "archive.too_much_total",
-            E::Overlap { .. } => "archive.overlap",
-            E::TwoNamed { .. } => "archive.two_named",
-            E::FileAndFolder { .. } => "archive.file_and_folder",
-            E::NoSuchFile => "archive.no_such_file",
-            E::LargerThan { .. } => "archive.larger_than",
-            E::Unpack { .. } => "archive.unpack",
-            E::NoCache => "archive.no_cache",
-            E::CacheMissing { .. } => "archive.cache_missing",
-            E::CacheNotFolder { .. } => "archive.cache_not_folder",
-            E::NoFreshFolder { .. } => "archive.no_fresh_folder",
-            E::FolderNotMade { .. } => "archive.folder_not_made",
-            E::NotAFolder { .. } => "archive.not_a_folder",
-            E::FileNotMade { .. } => "archive.file_not_made",
-            E::NotWritten { .. } => "archive.not_written",
-            E::FolderNotWritten { .. } => "archive.folder_not_written",
-            E::NotPlaced { .. } => "archive.not_placed",
-        }
-    }
 }
 
 /// An archive checked whole: its entries, in the central directory's order, and its bytes to unpack them from.
@@ -1054,8 +970,8 @@ mod tests {
         Archive::open_memory(bytes, None)
     }
 
-    fn refusal(items: &[Item]) -> &'static str {
-        open(zip(items, b"")).unwrap_err().code()
+    fn refusal(items: &[Item]) -> ArchiveError {
+        open(zip(items, b"")).unwrap_err()
     }
 
     #[test]
@@ -1071,8 +987,8 @@ mod tests {
         let i = a.find("romfs/Data/big.bin").unwrap();
         assert_eq!(a.size(i), 5000);
         assert_eq!(a.read(i, 5000).unwrap(), vec![7u8; 5000]);
-        assert_eq!(a.read(i, 4999).unwrap_err().code(), "archive.larger_than");
-        assert_eq!(a.read(1, 10).unwrap_err().code(), "archive.no_such_file");
+        assert!(matches!(a.read(i, 4999), Err(ArchiveError::LargerThan { .. })));
+        assert!(matches!(a.read(1, 10), Err(ArchiveError::NoSuchFile)));
         assert_eq!(a.read(0, 20).unwrap(), b"api = \"0.1\"");
         assert_eq!(a.sha256().unwrap().len(), 64);
     }
@@ -1087,85 +1003,88 @@ mod tests {
 
     #[test]
     fn refuses_the_whole_archive() {
-        assert_eq!(open(b"not a zip at all, long enough to look".to_vec()).unwrap_err().code(), "archive.not_zip");
+        assert!(matches!(open(b"not a zip at all, long enough to look".to_vec()), Err(ArchiveError::NotZip)));
         // (a second end record inside the comment that ends the file too)
         let inner = zip(&[], b"");
         let mut fake = inner.clone();
         fake[20..22].copy_from_slice(&0u16.to_le_bytes());
         let two = zip(&[file("a", b"a")], &fake);
-        assert_eq!(open(two).unwrap_err().code(), "archive.two_ends");
+        assert!(matches!(open(two), Err(ArchiveError::TwoEnds)));
         // (bytes between the central directory and its end record)
         let mut gap = zip(&[file("a", b"a")], b"");
         let end = gap.len() - 22;
         gap.insert(end, 0);
-        assert_eq!(open(gap).unwrap_err().code(), "archive.between_directory_and_end");
+        assert!(matches!(open(gap), Err(ArchiveError::BetweenDirectoryAndEnd)));
         let mut disks = zip(&[file("a", b"a")], b"");
         let end = disks.len() - 22;
         disks[end + 4] = 1;
-        assert_eq!(open(disks).unwrap_err().code(), "archive.several_disks");
+        assert!(matches!(open(disks), Err(ArchiveError::SeveralDisks)));
         let lim = Limits { max_entries: 1, ..Limits::default() };
         let two_files = zip(&[file("a", b"a"), file("b", b"b")], b"");
-        assert_eq!(Archive::open_memory(two_files, Some(&lim)).unwrap_err().code(), "archive.too_many_entries");
+        assert!(matches!(Archive::open_memory(two_files, Some(&lim)), Err(ArchiveError::TooManyEntries { .. })));
     }
 
     #[test]
     fn refuses_entries() {
-        assert_eq!(refusal(&[file("a/../b", b"x")]), "archive.dot_part");
-        assert_eq!(refusal(&[file("A.txt", b"x"), file("a.TXT", b"y")]), "archive.two_named");
-        assert_eq!(refusal(&[file("a", b"x"), file("A/b", b"y")]), "archive.file_and_folder");
-        assert_eq!(refusal(&[file("inner.lsmod", b"x")]), "archive.nested");
+        assert!(matches!(refusal(&[file("a/../b", b"x")]), ArchiveError::DotPart { .. }));
+        assert!(matches!(refusal(&[file("A.txt", b"x"), file("a.TXT", b"y")]), ArchiveError::TwoNamed { .. }));
+        assert!(matches!(refusal(&[file("a", b"x"), file("A/b", b"y")]), ArchiveError::FileAndFolder { .. }));
+        assert!(matches!(refusal(&[file("inner.lsmod", b"x")]), ArchiveError::Nested { .. }));
         // (a package in a download: taken where the limits say so, its zip bytes too; another archive still not)
         let lim = Limits { packages: true, ..Limits::default() };
         let a = Archive::open_memory(zip(&[file("hud/hud.LSMOD", b"PK\x03\x04 and more")], b""), Some(&lim)).unwrap();
         assert_eq!(a.read(0, 100).unwrap(), b"PK\x03\x04 and more");
         let inner = zip(&[file("inner.zip", b"x")], b"");
-        assert_eq!(Archive::open_memory(inner, Some(&lim)).unwrap_err().code(), "archive.nested");
+        assert!(matches!(Archive::open_memory(inner, Some(&lim)), Err(ArchiveError::Nested { .. })));
         let mut enc = file("a", b"x");
         enc.flags = 1;
-        assert_eq!(refusal(&[enc]), "archive.encrypted");
+        assert!(matches!(refusal(&[enc]), ArchiveError::Entry { problem: EntryProblem::Encrypted, .. }));
         let mut link = file("a", b"x");
         link.attr = 0o120_777 << 16;
-        assert_eq!(refusal(&[link]), "archive.link");
+        assert!(matches!(refusal(&[link]), ArchiveError::Entry { problem: EntryProblem::Link, .. }));
         let mut reparse = file("a", b"x");
         reparse.attr = 0x400;
-        assert_eq!(refusal(&[reparse]), "archive.reparse");
+        assert!(matches!(refusal(&[reparse]), ArchiveError::Entry { problem: EntryProblem::Reparse, .. }));
         let mut fattr = file("a", b"x");
         fattr.attr = 0x10;
-        assert_eq!(refusal(&[fattr]), "archive.folder_attribute");
-        assert_eq!(refusal(&[file("d/", b"x")]), "archive.folder_with_data");
+        assert!(matches!(refusal(&[fattr]), ArchiveError::Entry { problem: EntryProblem::FolderAttribute, .. }));
+        assert!(matches!(
+            refusal(&[file("d/", b"x")]),
+            ArchiveError::Entry { problem: EntryProblem::FolderWithData, .. }
+        ));
         let mut latin = file("a", b"x");
         latin.name = b"caf\xC3\xA9".to_vec();
-        assert_eq!(refusal(&[latin]), "archive.not_ascii_unmarked");
+        assert!(matches!(refusal(&[latin]), ArchiveError::NotAsciiUnmarked));
         let mut marked = file("a", b"x");
         marked.name = "café".as_bytes().to_vec();
         marked.flags = 0x800;
         assert!(open(zip(&[marked], b"")).is_ok());
         let mut ratio = file("zeros", &vec![0u8; 3 << 20]);
         ratio.deflate = true;
-        assert_eq!(refusal(&[ratio]), "archive.ratio");
+        assert!(matches!(refusal(&[ratio]), ArchiveError::Entry { problem: EntryProblem::Ratio { .. }, .. }));
         let lim = Limits { max_total: 3, ..Limits::default() };
         let total = zip(&[file("a", b"ab"), file("b", b"cd")], b"");
-        assert_eq!(Archive::open_memory(total, Some(&lim)).unwrap_err().code(), "archive.too_much_total");
+        assert!(matches!(Archive::open_memory(total, Some(&lim)), Err(ArchiveError::TooMuchTotal)));
     }
 
     #[test]
     fn refuses_a_local_header_that_differs() {
         let mut z = zip(&[file("abc", b"x")], b"");
         z[30] = b'x'; // (the local header's name)
-        assert_eq!(open(z).unwrap_err().code(), "archive.local_other_name");
+        assert!(matches!(open(z), Err(ArchiveError::Entry { problem: EntryProblem::LocalOtherName, .. })));
         let mut m = zip(&[file("abc", b"x")], b"");
         m[8] = 8; // (the local header's method)
-        assert_eq!(open(m).unwrap_err().code(), "archive.local_other_method");
+        assert!(matches!(open(m), Err(ArchiveError::Entry { problem: EntryProblem::LocalOtherMethod, .. })));
     }
 
     #[test]
     fn refuses_bytes_that_are_an_archive_and_a_wrong_crc() {
         let a = open(zip(&[file("data.bin", b"PK\x03\x04 and more")], b"")).unwrap();
-        assert_eq!(a.read(0, 100).unwrap_err().code(), "archive.nested");
+        assert!(matches!(a.read(0, 100), Err(ArchiveError::Nested { .. })));
         let mut z = zip(&[file("t", b"hello")], b"");
         z[30 + 1] = b'j'; // (the data, after the 30-byte header and the 1-byte name)
         let b = open(z).unwrap();
-        assert_eq!(b.read(0, 100).unwrap_err().code(), "archive.unpack");
+        assert!(matches!(b.read(0, 100), Err(ArchiveError::Unpack { .. })));
     }
 
     #[test]
@@ -1217,7 +1136,7 @@ mod tests {
         assert_eq!(sweep(&base, Duration::from_secs(3600)), 0, "too young");
         assert_eq!(sweep(&base, Duration::ZERO), 1);
         assert!(!base.join(".unpack-old").exists());
-        assert_eq!(a.unpack(Path::new("")).unwrap_err().code(), "archive.no_cache");
+        assert!(matches!(a.unpack(Path::new("")), Err(ArchiveError::NoCache)));
         let _ = fs::remove_dir_all(&base);
     }
 }

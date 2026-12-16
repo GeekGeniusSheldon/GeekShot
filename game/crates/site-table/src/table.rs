@@ -389,6 +389,8 @@ pub enum Rule {
     ScaleF32,
     /// the value = a register: the game tells the host something, as data.
     NoteU64,
+    /// out |= the value (a W register's bits, zero-extended as a W write); 0 is off: the register keeps all its bits.
+    OrU32,
     /// An actor's life about to be written lower: next = hos_rules_life(table, target, life, old, next, hit).
     LifeRulesHit,
     /// An actor about to be updated: hos_actor_writes(table, actor).
@@ -424,6 +426,12 @@ pub enum Rule {
     RewardRulesGift,
     /// That event's count: count = hos_rewards_gift_count(table, frame, count).
     RewardRulesCount,
+    /// An item-get text's label about to be made from an item's name: hos_rewards_text(table, name).
+    RewardRulesText,
+    /// That item-get message's label looked up: found = hos_rewards_text_found(table, out, name, found).
+    RewardRulesTextFound,
+    /// That item-get caption's label looked up: found = hos_rewards_caption_found(table, out, name, second, found).
+    RewardRulesCaptionFound,
     /// A shop entry's price just read: price = hos_rules_price(table, node, shop, at, price).
     PriceRules,
     /// An amount just worked out: value = hos_rules_scale(table, 0, value).
@@ -432,11 +440,14 @@ pub enum Rule {
     ScaleRulesBy,
     /// A bottle about to be filled: content = hos_rules_bottle(table, content).
     BottleRules,
+    /// Link's lock-on about to take its candidates' first node: node = hos_lock_on_pick(table, component, node), the
+    /// whole X register (a pointer, not 32 bits).
+    LockOnPick,
 }
 
 impl Rule {
     /// Every rule, by name.
-    pub const ALL: [Rule; 24] = [
+    pub const ALL: [Rule; 29] = [
         Rule::ActorAnimate,
         Rule::ActorBinds,
         Rule::ActorHold,
@@ -446,15 +457,20 @@ impl Rule {
         Rule::AnimAdvance,
         Rule::BottleRules,
         Rule::LifeRulesHit,
+        Rule::LockOnPick,
         Rule::MaterialSet,
         Rule::MulF32,
         Rule::NoteU64,
+        Rule::OrU32,
         Rule::PriceRules,
         Rule::QueryAnswer,
+        Rule::RewardRulesCaptionFound,
         Rule::RewardRulesContent,
         Rule::RewardRulesCount,
         Rule::RewardRulesDrop,
         Rule::RewardRulesGift,
+        Rule::RewardRulesText,
+        Rule::RewardRulesTextFound,
         Rule::ScaleF32,
         Rule::ScaleRules,
         Rule::ScaleRulesBy,
@@ -469,6 +485,7 @@ impl Rule {
             Rule::MulF32 => "mul_f32",
             Rule::ScaleF32 => "scale_f32",
             Rule::NoteU64 => "note_u64",
+            Rule::OrU32 => "or_u32",
             Rule::LifeRulesHit => "life_rules_hit",
             Rule::ActorWrites => "actor_writes",
             Rule::ActorLights => "actor_lights",
@@ -486,22 +503,26 @@ impl Rule {
             Rule::RewardRulesContent => "reward_rules_content",
             Rule::RewardRulesGift => "reward_rules_gift",
             Rule::RewardRulesCount => "reward_rules_count",
+            Rule::RewardRulesText => "reward_rules_text",
+            Rule::RewardRulesTextFound => "reward_rules_text_found",
+            Rule::RewardRulesCaptionFound => "reward_rules_caption_found",
             Rule::PriceRules => "price_rules",
             Rule::ScaleRules => "scale_rules",
             Rule::ScaleRulesBy => "scale_rules_by",
             Rule::BottleRules => "bottle_rules",
+            Rule::LockOnPick => "lock_on_pick",
         }
     }
 
     /// Whether it reads a table (a `[[table]]`), not a value.
     pub fn reads_table(self) -> bool {
-        !matches!(self, Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64)
+        !matches!(self, Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64 | Rule::OrU32)
     }
 
     /// The C type of the host value it reads: `table` for a rule over a table (a `[[table]]`).
     pub fn host_type(self) -> &'static str {
         match self {
-            Rule::MulF32 | Rule::ScaleF32 => "uint32_t",
+            Rule::MulF32 | Rule::ScaleF32 | Rule::OrU32 => "uint32_t",
             Rule::NoteU64 => "uint64_t",
             _ => TABLE_TYPE,
         }
@@ -514,6 +535,7 @@ impl Rule {
             Rule::MulF32 => &[("in", S), ("out", S)],
             Rule::ScaleF32 => &[("out", S)],
             Rule::NoteU64 => &[("what", X)],
+            Rule::OrU32 => &[("out", W)],
             Rule::LifeRulesHit => &[("target", X), ("life", X), ("old", W), ("next", W), ("hit", W)],
             Rule::ActorWrites | Rule::ActorBinds | Rule::ActorHold | Rule::ActorAnimate | Rule::ActorMaterials => {
                 &[("actor", X)]
@@ -528,10 +550,14 @@ impl Rule {
             Rule::RewardRulesContent => &[("node", X), ("frame", X)],
             Rule::RewardRulesGift => &[("frame", X), ("node", X)],
             Rule::RewardRulesCount => &[("frame", X), ("count", W)],
+            Rule::RewardRulesText => &[("name", X)],
+            Rule::RewardRulesTextFound => &[("out", X), ("name", X), ("found", W)],
+            Rule::RewardRulesCaptionFound => &[("out", X), ("name", X), ("second", W), ("found", W)],
             Rule::PriceRules => &[("node", X), ("shop", X), ("at", X), ("price", W)],
             Rule::ScaleRules => &[("value", W)],
             Rule::ScaleRulesBy => &[("value", W), ("key", W)],
             Rule::BottleRules => &[("content", W)],
+            Rule::LockOnPick => &[("component", X), ("node", X)],
         }
     }
 

@@ -381,23 +381,15 @@ pub struct BonesArgs {
     pub last: *mut BonesLast,
 }
 
+// (the kernels' functions, from their headers: game/tools/ffi-gen)
+#[rustfmt::skip]
+mod kernels;
+pub use kernels::*;
+
+#[cfg(test)]
 unsafe extern "C" {
-    pub fn cloth_bend_pass(p: *mut BendPass);
-    pub fn cloth_link_pass(p: *mut LinkPass);
-    pub fn cloth_bend_link_pass(p: *mut BendLinkPass);
-    pub fn cloth_tether_81c88940(call: *const TetherCall, res: *mut TetherResult);
-    pub fn cloth_anchor_81c7bd00(call: *const AnchorCall, res: *mut AnchorResult) -> c_int;
-    pub fn cloth_aabb_81b38800(a: *const AabbArgs, r: *mut AabbResult) -> u32;
-    pub fn cloth_cull_81b5a3c0(a: *const CullArgs, r: *mut CullResult);
-    pub fn cloth_verlet_81c66a60(a: *const VerletArgs) -> u32;
-    pub fn cloth_matrices_81cdff40(a: *const MatricesArgs) -> u32;
-    pub fn cloth_capsule_batches(b: *mut CapBatches);
-    pub fn cloth_capsule_singles(s: *mut CapSingles);
-    pub fn cloth_sphere_records(a: *const SphereArgs, r: *mut SphereResult);
-    pub fn cloth_skin_81db9a40(p: *const SkinParams, b: *const SkinBlock, last: *mut SkinLast) -> u32;
-    pub fn cloth_bones_81ce6500(a: *const BonesArgs) -> u32;
-    #[cfg(test)]
     /// `kernels/layout.cpp`: (size, offset of the struct's last field) of each interface struct, in [`LAYOUT`]'s order.
+    /// (A table the test build compiles, in no header: declared here.)
     static cloth_layout: [u32; 2 * LAYOUT_N];
 }
 

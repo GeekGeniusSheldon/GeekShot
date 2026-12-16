@@ -19,7 +19,7 @@
 
 pub mod layout;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_sites::SiteCx;
 use guest::{GameFn, GuestCtx};
@@ -28,6 +28,7 @@ use crate::call::{self, Caller, GameCallError};
 use crate::locations::Location;
 use crate::mem;
 
+use crate::lock;
 pub use layout::SLOTS;
 
 /// The longest label a button shows, in bytes of UTF-8.
@@ -248,7 +249,7 @@ static STATE: Mutex<State> = Mutex::new(State {
 
 /// The lock, never held across a call into the game ([`crate::call`]).
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&STATE)
 }
 
 /// `label` cut to what a button shows, at a whole letter.
@@ -801,7 +802,7 @@ mod tests {
 
     /// Two buttons, keys 5 and 6, on a page's parts 0x10 and 0x20.
     fn two_on_a_page() -> std::sync::MutexGuard<'static, ()> {
-        let one = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         {
             let mut s = state();

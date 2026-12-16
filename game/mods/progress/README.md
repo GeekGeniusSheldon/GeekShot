@@ -8,10 +8,16 @@ when the game has one (a chest, a Gold Skulltula, a Piece of Heart, a boss's Hea
 minigames...; `mapIconOf`): in colour when it is feasible, in grey when not yet, with the game's check mark when done
 (our check over it when the game's icon has no taken variant); the others keep a built-in icon, in the same three
 looks. The Heart Containers show in a group of their own, after the chests (their ids stay `heart.*`). The catalogue's
-names of the kinds an icon and a group say are short ("Cliff Chest"); the corner panel and the labels in the world,
-which show a name alone, put its kind's word before it ("Piece of Heart: Cliff Chest", `fullName`). The header has the totals (Gold Skulltulas and
+names of the kinds an icon and a group say are short ("Cliff Chest"), in the corner panel too, beside their icon, and
+there without the area's name the panel's title already says ("Lost Woods, bridge" under Lost Woods: "Bridge",
+`withoutPlace`); the labels in the world (Labels over chests and Skulltulas) say them so too: a chip each, the game's map icon
+(else its kind's built-in one) and the short name with neither its kind's word nor its area, on a dark rounded box, a
+stem and a dot down to its place. The header has the totals (Gold Skulltulas and
 Pieces of Heart among them), Show (feasible now, what is left so far, or all) and the kinds of reward shown, both kept
-between openings. Its key (F2, or both stick presses on a controller; the player's own: the key on the Gameplay tab, the chord in the Mods tab) opens and closes it;
+between openings. Its key (F2, or both stick presses on a controller; the player's own: the key on the Gameplay tab, the chord in the Mods tab) opens and closes it, and
+so does the game's pause menu: its Progress page, after Collection (`src/pause.tsx`), lists Link's area as the corner
+panel does, every line pinned then every line feasible there (the stick and the D-pad scroll them), and X opens the
+window over the menu;
 Esc, B or its close box closes it. The pop-out box in its title bar shows it in a system window of its own, beside the game. Show and the rewards row are controls of the header (the mouse, or the controller's
 focus): a focused window gets no other action than the one that closes it, so they have no key of their own.
 
@@ -25,9 +31,13 @@ list: the place in the map Link is in, else in his age's. Link is a white arrow,
 game gives no facing of his to read); it takes no click from the point under it. The D-pad and stick move from point
 to point (the engine's focus), the line chosen ringed and named beside its point, in full below; the mouse picks one
 too. The card's button (A on it, or a click) marks the line chosen on the spot, where its point is: an entry in
-Longshot's registry `markers`, which the game draws in the world, its label cut to the 64 bytes the game takes, kept
-until the line is done, the mark taken away or a save loaded. The List's card has the same button (Right from the row,
-then A, or a click), for a line with a place in the area's maps; a marked line has a dot in its icon's corner, on the
+Longshot's registry `markers` with no label: the game's marker layer draws its ring and line within 150 m, and a
+minimap or a compass reads its point. Over it, in the map Link is in, the labels on or off, a gold chip: the line's
+icon and short name, what it needs under it, up to 1000 m away (the world layer's most), the nearest 40; the line's
+plain label is left out, its place among the nearest 24 the next one's. A mark is kept
+until the line is done, the mark taken away or a save loaded. The List's card has the same button (A on the line chosen, or
+Right from the row then A, or a click), for a line with a place in the area's maps; a line placed nowhere there (a story
+step, a trade) is pinned alone ("Pin"; the pause menu's page lists the pins too, the corner panel Off): no mark in the world, the corner panel shows it first; a marked line has a dot in its icon's corner, on the
 map's point and the List's row. While a line is marked, the header has **Remove the marks (n)**: every area's marks
 taken away at once. A dungeon's map opens on the whole dungeon (All, first in
 the column of floors at its left), all its places and Link on it; a floor (A or a click) shows its rooms over the
@@ -46,14 +56,18 @@ game gets no input then.
 - `src/view.ts`: the rules (pure): the atlas's areas and groups, each line's value cell, its texts in the menu's
   language (`text`, each as the catalogue writes it, with a capital), the marks, Link's area, the map's points.
   `src/shared.ts`: the catalogue, the texts and the states, shared, and the area's places and the marks on the spot.
-  `src/main.tsx`: the window. `src/companions.tsx`: the corner panel and the marks in the world. While the window is open, or the corner panel or the marks need them
+  `src/main.tsx`: the window. `src/companions.tsx`: the corner panel (each line on two: its name, then in small what it needs, or its name on both when it needs nothing; the lines pinned
+  first, three (any more lead the pages), then the area's feasible ones, five lines in all, the rest in pages that turn every 4 s (on entering an area it shows 8 s, or each page once when they are more than two); gone
+  out of play: a film, a load, the pause menu) and the marks in the world. `src/pause.tsx`: the pause menu's page. While the window is open, or the corner panel or the marks need them
   in play, Progress listens to `progress.changed`, so the game reads the save's values once a second; with none of
   them, nothing is read. The window and the companions also ask `states()` themselves: with no read under 3 s old
   (the first time in a save, or the window opened again with the corner panel and the marks off), the game reads the
   whole catalogue at once, in that frame, then once a second again. A check shows up to a second and a few frames
   later. Inside Hyrule Field, Link's area (the lake, the ranch or the field) is the one of the catalogue's line placed
   nearest him (`content.read.placements`): the game keeps no place of his to read there, its own place volumes only
-  showing a banner.
+  showing a banner. Until they are read, neither the corner panel nor the pause menu's page names an area (the save's
+  place would be the area he came from); read with none of the catalogue's, the field. In the pause menu, whose game
+  stops his update, his place as the game paused.
 - `test/`: its tests, `Longshot.exe mod test game/mods/progress` (also run by `cargo test -p modtool`: its cost test
   alone in `the_progress_passes_its_timed_tests`, the others in `the_progress_passes_its_tests_0`).
 - `strings/`: its own words in the menu's language; the catalogue's texts are `longshot/progress`'s.

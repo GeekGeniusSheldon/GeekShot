@@ -29,7 +29,7 @@ fn move_in(from: &Path, to: &Path) {
     if std::fs::rename(from, to).is_err()
         && let Ok(bytes) = std::fs::read(from)
     {
-        let _ = crate::fsx::write_atomic(to, &bytes);
+        let _ = build_base::fsx::write_atomic(to, &bytes);
     }
 }
 
@@ -47,7 +47,7 @@ pub fn choose(profile: Option<&Path>, game: &Path, organized: bool, cwd: &Path) 
             if !ini.exists() && old.exists() {
                 // (copied: the old file stays for the launchers and an older build)
                 if let Ok(bytes) = std::fs::read(&old) {
-                    let _ = crate::fsx::write_atomic(&ini, &bytes);
+                    let _ = build_base::fsx::write_atomic(&ini, &bytes);
                 }
             }
         }
@@ -139,7 +139,7 @@ pub fn carry(file: &Path, profile: bool, game: &Path, organized: bool) {
             text.push(b'\n');
         }
         let _ = std::fs::create_dir_all(dir);
-        let _ = crate::fsx::write_atomic(&old, &text);
+        let _ = build_base::fsx::write_atomic(&old, &text);
     }
 }
 

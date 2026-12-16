@@ -139,35 +139,44 @@ pub extern "C" fn game_shadow_res_wide(w: u32, h: u32) -> u32 {
     sysmod_shadows::wide::res_wide(w, h)
 }
 
-/// The picture for a screen of ratio `want` (0: none known) at the Output resolution `output_w` x `output_h`, at most
-/// `HOS_WIDE_MAX_PX` pixels: 1 with `*out` filled and the widescreen sites given it, 0 for 16:9 (the game's own
-/// picture). `headset`: the VR Headset row as the run started (not 0: on), which lets the picture be narrower than
-/// 5:4, an eye's shape. Once, at the start, before the game makes its render targets; logs the picture as the C's
-/// boot did.
+/// The picture for a screen of shape `want_w` : `want_h` (a monitor's width and height, or `HOS_ASPECT`'s `a:b`; 0 : 0
+/// none known) at the Output resolution `output_w` x `output_h`, at most `HOS_WIDE_MAX_PX` pixels: 1 with `*out`
+/// filled and the widescreen sites given it, 0 for 16:9 (the game's own picture). Once, at the start, before the game
+/// makes its render targets; logs the picture as the C's boot did. The shape is two whole numbers, never a float, so
+/// the picture is the Insert menu's to the pixel (`wide_size`). `headset`: the VR Headset row as the run started (not
+/// 0: on), which lets the picture be narrower than 5:4, an eye's shape.
 ///
 /// # Safety
 ///
 /// `out` null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn game_wide_picture(
-    want: f64,
+    want_w: u32,
+    want_h: u32,
     output_w: u32,
     output_h: u32,
     headset: c_int,
     out: *mut GameWidePicture,
 ) -> c_int {
-    let max_switch = host_sys::paths::switch("HOS_WIDE_MAX_PX");
-    let max_px = sysmod_widescreen::wide::wide_max_px(max_switch.as_deref());
-    let max_set = sysmod_widescreen::wide::wide_max_set(max_switch.as_deref());
-    let picture = Picture::for_screen(want, (output_w, output_h), max_px, max_set, headset != 0);
+    let want = wide_size::Ratio::new(want_w, want_h);
+    let switch = host_sys::paths::switch("HOS_WIDE_MAX_PX");
+    let max_switch = wide_size::max_switch(switch.as_deref());
+    let max_px = max_switch.unwrap_or(wide_size::WIDE_MAX_PX);
+    if wide_size::max_capped(switch.as_deref()) {
+        host_sys::log::warn(&format!(
+            "boot: widescreen: HOS_WIDE_MAX_PX={} is outside the pixels the game draws, {} (1920x360's) to {} \
+             (7680x2160's): the budget is {max_px}",
+            switch.as_deref().unwrap_or_default().trim(),
+            wide_size::LEAST_PX,
+            wide_size::MOST_PX
+        ));
+    }
+    let picture = Picture::for_screen(want, (output_w, output_h), max_px, max_switch.is_some(), headset != 0);
     sysmod_widescreen::set_picture(picture);
     let Some(p) = picture else {
         // (the shape asked for, as the picture took it: an output of a shape of its own over want)
-        let asked = if sysmod_widescreen::wide::output_own_shape(output_w, output_h) {
-            f64::from(output_w) / f64::from(output_h)
-        } else {
-            want
-        };
+        let output = (output_w, output_h);
+        let asked = if wide_size::own_shape(output) { wide_size::Ratio::of(output) } else { want }.to_f64();
         if asked > 1.0 {
             host_sys::log::info(&format!("boot: widescreen: a {asked:.4} screen is 16:9: the game's own picture"));
         }
@@ -363,7 +372,7 @@ mod tests {
     fn a_16_9_screen_gives_no_picture() {
         let mut p = GameWidePicture { out_w: 7, ..GameWidePicture::default() };
         // SAFETY: test: a local.
-        assert_eq!(unsafe { game_wide_picture(16.0 / 9.0, 2560, 1440, 0, &raw mut p) }, 0);
+        assert_eq!(unsafe { game_wide_picture(1920, 1080, 2560, 1440, 0, &raw mut p) }, 0);
         assert_eq!(p.out_w, 7, "nothing written");
     }
 
@@ -371,21 +380,54 @@ mod tests {
     fn a_wide_screen_fills_the_picture() {
         let mut p = GameWidePicture::default();
         // SAFETY: test: a local.
-        assert_eq!(unsafe { game_wide_picture(21.0 / 9.0, 2560, 1440, 0, &raw mut p) }, 1);
+        assert_eq!(unsafe { game_wide_picture(21, 9, 2560, 1440, 0, &raw mut p) }, 1);
         assert_eq!(p.out_h, 1440, "the height kept");
         assert!(p.out_w > 2560);
         assert!(p.margin > 0.0 && p.squeeze < 1.0);
         sysmod_widescreen::set_picture(None);
     }
 
+    /// The start's picture is the Insert menu's at a rounding tie: 1080 at a 3440 x 1440 monitor's shape is 2580
+    /// exactly, half way between two multiples of 8, so 2584 (half up) for both, as the menu's Output resolution says
+    /// (`api` services/output.rs `monitor_size`). The start took the monitor's shape as hos_main.c passed it, a 32-bit
+    /// float a hair under 3440/1440, and drew 2576.
+    #[test]
+    fn the_starts_picture_is_the_menus_at_a_rounding_tie() {
+        let mut p = GameWidePicture::default();
+        // (the monitor's shape as host/hos_main.c hands it over: its width and height)
+        // SAFETY: test: a local.
+        assert_eq!(unsafe { game_wide_picture(3440, 1440, 1920, 1080, 0, &raw mut p) }, 1);
+        sysmod_widescreen::set_picture(None);
+        let menu = api::services::output::monitor_size(
+            (1920, 1080),
+            wide_size::Ratio::of((3440, 1440)),
+            wide_size::WIDE_MAX_PX,
+            false,
+        );
+        assert_eq!(menu, Some((2584, 1080)), "the menu's");
+        assert_eq!((p.out_w, p.out_h), (2584, 1080), "the start's picture, the menu's");
+        // (past the widening budget: the start's shorter picture is the menu's, so the start's fix-up is handed over)
+        for (screen, out, picture) in
+            [((5120, 1440), (3840, 2160), (6256, 1760)), ((3440, 1440), (3840, 2160), (5120, 2144))]
+        {
+            // SAFETY: test: a local.
+            assert_eq!(unsafe { game_wide_picture(screen.0, screen.1, out.0, out.1, 0, &raw mut p) }, 1);
+            sysmod_widescreen::set_picture(None);
+            let menu =
+                api::services::output::monitor_size(out, wide_size::Ratio::of(screen), wide_size::WIDE_MAX_PX, false);
+            assert_eq!(menu, Some(picture), "{screen:?}: the menu's");
+            assert_eq!((p.out_w, p.out_h), picture, "{screen:?}: the start's picture, the menu's");
+        }
+    }
+
     #[test]
     fn only_a_headset_has_a_picture_narrower_than_5_4() {
         let mut p = GameWidePicture::default();
         // SAFETY: test: a local.
-        assert_eq!(unsafe { game_wide_picture(0.9, 2560, 1440, 1, &raw mut p) }, 1);
+        assert_eq!(unsafe { game_wide_picture(9, 10, 2560, 1440, 1, &raw mut p) }, 1);
         assert_eq!((p.out_w, p.out_h), (1296, 1440), "an eye's 0.9, at the output's height");
         // SAFETY: test: a local.
-        assert_eq!(unsafe { game_wide_picture(0.9, 2560, 1440, 0, &raw mut p) }, 0, "a screen: the game's own");
+        assert_eq!(unsafe { game_wide_picture(9, 10, 2560, 1440, 0, &raw mut p) }, 0, "a screen: the game's own");
         sysmod_widescreen::set_picture(None);
     }
 

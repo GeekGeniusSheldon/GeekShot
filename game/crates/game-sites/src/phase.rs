@@ -83,20 +83,6 @@ pub type PhaseFn = Arc<dyn Fn(&MainThread, u64) + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhaseHandle(u64);
 
-impl PhaseHandle {
-    /// The handle as the C functions give it (`game_phase_add`'s int): never 0.
-    #[must_use]
-    pub fn as_raw(self) -> u64 {
-        self.0
-    }
-
-    /// A handle the C functions gave.
-    #[must_use]
-    pub fn from_raw(raw: u64) -> Self {
-        Self(raw)
-    }
-}
-
 struct Added {
     handle: u64,
     order: i32,

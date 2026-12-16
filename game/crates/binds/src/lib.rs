@@ -48,6 +48,8 @@ pub const NAMES: [&str; N] = [
     "sprint",
 ];
 
+pub mod chord;
+
 /// The controls the rules name.
 pub mod control {
     /// A.
@@ -89,6 +91,21 @@ pub mod pad {
     pub const NORTH: i32 = 3;
     /// The left stick's press.
     pub const LSTICK: i32 = 7;
+}
+
+/// [`Table::faces`] over any reader of the gamepad slots (`pad(control, slot)`, -1 none).
+pub fn faces_of(pad: impl Fn(usize, usize) -> i32) -> chord::Faces {
+    let bit = |p: i32| u32::try_from(p).ok().filter(|&p| p < 32).map_or(0, |p| 1u32 << p);
+    [A, B, X, Y].map(|c| bit(pad(c, 0)) | bit(pad(c, 1)))
+}
+
+/// [`Table::controls_pressed`] over any reader of the gamepad slots (`pad(control, slot)`, -1 none).
+pub fn controls_pressed_of(raw: u32, pad: impl Fn(usize, usize) -> i32) -> u32 {
+    let bit = |p: i32| u32::try_from(p).ok().filter(|&p| p < 32).map_or(0, |p| 1u32 << p);
+    let raw = raw & !(bit(pad(HUD, 0)) | bit(pad(HUD, 1)));
+    (0..SWITCH_N)
+        .filter(|&c| [pad(c, 0), pad(c, 1)].into_iter().any(|p| raw & bit(p) != 0))
+        .fold(0, |all, c| all | 1 << c)
 }
 
 /// The Windows key codes the rules name.
@@ -329,6 +346,21 @@ impl Table {
 
     fn pad(&self, button: usize, slot: usize) -> i32 {
         self.binding(Set::Pad, button, slot)
+    }
+
+    /// Where the game's A, B, X and Y are: each one's gamepad inputs, both slots (0 none). What a chord's `a`, `b`,
+    /// `x` and `y` name, any one of them ([`chord`]).
+    #[must_use]
+    pub fn faces(&self) -> chord::Faces {
+        faces_of(|button, slot| self.pad(button, slot))
+    }
+
+    /// The Switch's buttons the gamepads' inputs `raw` (a bit a `HOS_PAD_*`) press now, either slot: a bit each by the
+    /// control's number (`HOS_SW_*`, the HID's order). An input that is the HUD shortcut's presses none, as in play
+    /// (`host/nn_hid.c` `bound_pad_buttons`).
+    #[must_use]
+    pub fn controls_pressed(&self, raw: u32) -> u32 {
+        controls_pressed_of(raw, |button, slot| self.pad(button, slot))
     }
 
     fn key(&self, button: usize, slot: usize) -> i32 {

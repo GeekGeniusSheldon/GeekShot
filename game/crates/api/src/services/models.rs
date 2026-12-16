@@ -203,9 +203,7 @@ impl Services {
                 .collect()
         };
         for (h, owner) in failed {
-            if let Some(k) = self.model_drop(&owner, h) {
-                self.live_end(k);
-            }
+            self.live_end(self.model_drop(&owner, h));
         }
     }
 
@@ -219,6 +217,7 @@ impl Services {
         let root = self.mod_root(cx.mod_id).ok_or_else(|| ApiError::context("the mod has no folder"))?;
         let id = cx.mod_id.clone();
         let read = Outcome::default();
+        let live = self.live_key();
         let h = {
             let mut m = self.models.borrow_mut();
             {
@@ -231,7 +230,7 @@ impl Services {
                 }
                 held.loading += 1;
             }
-            let slot = Slot { read: Arc::clone(&read), path: rel.clone(), live: LiveKey::default() };
+            let slot = Slot { read: Arc::clone(&read), path: rel.clone(), live };
             match m.slots.insert(&id, slot) {
                 Some(h) => h,
                 None => {
@@ -243,13 +242,10 @@ impl Services {
             }
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, format!("a model ({rel})"), move |s, _| {
+        self.live_hold(main, &id, live, format!("a model ({rel})"), move |s, _| {
             s.model_drop(&owner, h);
         });
         let mut m = self.models.borrow_mut();
-        if let Some(s) = m.slots.get_mut(&id, h) {
-            s.live = live;
-        }
         if m.reader.is_none() {
             let (tx, rx) = channel::<Job>();
             let disk = Arc::clone(&self.disk);
@@ -303,9 +299,7 @@ impl ModelApi for Services {
     }
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.model_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.model_drop(cx.mod_id, this));
         Ok(())
     }
 }

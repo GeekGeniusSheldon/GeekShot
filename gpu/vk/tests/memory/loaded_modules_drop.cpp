@@ -1,5 +1,6 @@
 // The load at create lets a loaded program's shader modules go once its noted pipelines are built (vk_progcache.cpp
 // program_cache_drop_loaded, remade by program_cache_complete_graphics; cut, over model_progcache.h).
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include <array>

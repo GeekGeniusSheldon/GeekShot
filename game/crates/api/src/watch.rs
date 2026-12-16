@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use content::fnv::{SEED as FNV, mix};
 use game_sites::MainThread;
 use host_sys::watch::Notice;
 
@@ -281,16 +282,6 @@ pub trait Walk: Send + Sync {
 /// The host's walk (`host_sys::watch`), the shape over the file system.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HostWalk;
-
-/// FNV-1a over `bytes`, from `h`.
-fn mix(mut h: u64, bytes: &[u8]) -> u64 {
-    for b in bytes {
-        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
-const FNV: u64 = 0xcbf2_9ce4_8422_2325;
 
 impl HostWalk {
     fn shape_walk(&self, dir: &Path, name: &str, depth: usize, h: &mut u64) {
@@ -1290,6 +1281,11 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn the_shapes_hash_stays_fnv_1a() {
+        assert_eq!(mix(FNV, b"abc"), 0xe71f_a219_0541_574b);
+    }
 
     /// A disk whose hashes the test sets.
     #[derive(Default)]

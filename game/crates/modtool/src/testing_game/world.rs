@@ -279,6 +279,10 @@ pub struct ActorSpec {
     pub lift: Option<game_core::actors::Lift>,
     /// The velocity it was last thrown with.
     pub thrown_velocity: Option<[f32; 3]>,
+    /// The game's own number for it: another number puts another actor in its memory, as when the game makes one where
+    /// one was deleted (its fields as they were; the list keeps its entry and handle, and reads the new serial at the
+    /// next poll); 0 one whose number cannot be read.
+    pub serial: Option<u32>,
 }
 
 /// Link's id among the engine's actors.
@@ -303,18 +307,22 @@ thread_local! {
     static PICKUP: std::cell::RefCell<PickUp> = std::cell::RefCell::new(PickUp::default());
     /// Rupees added since the last frame, put into the wallet at the next (the pouch's add has no world at hand).
     static WALLET_ADDS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-    /// The items the pouch has no room for (`game.setNoRoom`): its add of one finishes and takes none.
+    /// The items whose add is never reached (`game.setNoRoom`): the action finishes having added none.
     static NO_ROOM: std::cell::RefCell<std::collections::HashSet<String>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
     /// What the pouch's add reads the game's pouch contents from: the test's PouchActorInfo, as content.read reads it
     /// (`game.contentData`, the mods' content items with it), the session's reader ([`World::set_pouch_rows`]).
     static POUCH_ROWS: std::cell::RefCell<Option<std::sync::Arc<dyn api::services::host::ContentReader>>> =
         const { std::cell::RefCell::new(None) };
+    /// The most Link holds of an item (`game.setMost`): an add past it is taken and adds what fits, and the pouch's
+    /// most (items.pouchMax) answers it.
+    static MOST: std::cell::RefCell<HashMap<String, i32>> = std::cell::RefCell::new(HashMap::new());
 }
 
-/// Whether the pouch's add takes the item, as the game's: none of an item it has no room for (`game.setNoRoom`), nor of
-/// a name its PouchActorInfo has no row of, when the test gave the table (`game.contentData`; without it every name is
-/// pouch content, as the fake game's pouch always took). Either way the game's action finishes, its add never reached.
+/// Whether the pouch's add takes the item, as the game's: none of an item whose add is never reached
+/// (`game.setNoRoom`), nor of a name its PouchActorInfo has no row of, when the test gave the table
+/// (`game.contentData`; without it every name is pouch content, as the fake game's pouch always took). Either way the
+/// game's action finishes, its add never reached.
 fn pouch_takes(name: &str) -> bool {
     if NO_ROOM.with_borrow(|r| r.contains(name)) {
         return false;
@@ -460,14 +468,21 @@ fn gift_action(cell: u64, text: u64, delta: i32) -> (u64, i32) {
 }
 
 /// The pouch's add (`delta` > 0, its sites hit: x1 the cell holding the name's pointer, w3 the count, w4 the game's
-/// reason) or remove (down to none).
+/// reason) or remove (down to none). An add past the most Link holds of the item (`game.setMost`) adds what fits, and
+/// is reported added all the same, as the game's add of ammunition past its bag.
 fn pouch_add(cell: u64, text: u64, name: &str, delta: i32, reason: game_core::items::Reason) {
     let n = held(name);
     // (a rupee goes to the wallet, as the game's: its pouch count stays 0, while the add is reported)
     if name.starts_with("Obj_Rupee_") {
         WALLET_ADDS.set(WALLET_ADDS.get() + i64::from(delta.max(0)) * rupee_worth(name));
     } else {
-        POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), (n + delta).clamp(0, game_core::layout::items::COUNT_MAX)));
+        let mut to = (n + delta).clamp(0, game_core::layout::items::COUNT_MAX);
+        if delta > 0
+            && let Some(most) = MOST.with_borrow(|m| m.get(name).copied())
+        {
+            to = to.min(most.max(n));
+        }
+        POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), to));
     }
     if delta <= 0 {
         return;
@@ -509,6 +524,8 @@ impl World {
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
         game_core::texts::fake_reset();
+        // (and Link's lock-on block, his thread's: none held or made in a new world)
+        game_core::player::fake_reset_lock_on_block();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
         host_sys::fake::set_now(start);
         // (each read of the clock moves it on a microsecond: a script that never returns reaches its deadline, as the
@@ -565,6 +582,8 @@ impl World {
         // (every hook site of the game's build placed, so a feature is here when the fake game has what it reads)
         host_sys::fake::set_build("fake", game_core::layout::queries::BUILD);
         game_core::action_prompt::lack_for_tests(false);
+        game_core::hud::lock_on::lack_for_tests(false);
+        game_core::hud::lock_on::hide(false);
         w.make_flags();
         w.make_link();
         w.make_attention();
@@ -679,6 +698,8 @@ impl World {
         self.function(Location::actors_cctChangeRotation);
         self.function(Location::actors_cctSetVelocity);
         self.function(Location::actors_bodySetVelocity);
+        // (the play by name: an actor's sound event, a write the fake game records as made)
+        self.function(Location::actors_soundPlay);
         // (the placements' drop reader, after which the rewards' sites write a reward's item)
         self.function(Location::rewards_dropRead);
         // (the behaviour trees' queries the mods may answer: their sites read the answers' tables)
@@ -812,12 +833,54 @@ impl World {
         game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
     }
 
-    /// The attention system, held by the variable `player.attention` names: locked on to nothing.
+    /// The attention system, held by the variable `player.attention` names: locked on to nothing. And Link's attention
+    /// component (his components' `COMPONENTS_ATTENTION`, of the class `player.attentionClass` names, him its actor)
+    /// with the game's clear of its candidates (`player.attentionClear`), in a region of their own so that no other
+    /// fake address moves: what `player.blockLockOn` holds invalid ([`World::lock_on_frame`]).
     fn make_attention(&mut self) {
         let system = self.alloc(lp::ATTENTION_LOCK_ON + 0x20);
         Self::link_to_own(system + lp::ATTENTION_LOCK_ON, None);
         self.attention = system;
         self.global(Location::player_attention, system);
+        host_sys::fake::map(LOCK_ON_BASE, 0x4000);
+        let (class, clear, component) = (LOCK_ON_BASE, LOCK_ON_BASE + 0x10, LOCK_ON_BASE + 0x1000);
+        locations::set(Location::player_attentionClass, class);
+        host_sys::fake::add_function(clear, |a| {
+            host_sys::fake::write_u32(a[0] + lp::ATTENTION_CANDIDATES.offset(), 0);
+            host_sys::call::CallResult::default()
+        });
+        locations::set(Location::player_attentionClear, clear);
+        // (the attention system's update, named so that the build has player.lockOnPick: `World::lock_on` is its pick)
+        let update = LOCK_ON_BASE + 0x20;
+        host_sys::fake::add_function(update, |_| host_sys::call::CallResult::default());
+        locations::set(Location::player_attentionUpdate, update);
+        host_sys::fake::write_u64(component, class);
+        host_sys::fake::write_u64(component + lp::ATTENTION_ACTOR.offset(), self.link);
+        let components = read_u64(self.link + lp::COMPONENTS.offset());
+        host_sys::fake::write_u64(components + lp::COMPONENTS_ATTENTION.offset(), component);
+    }
+
+    /// Whether Link's lock-on is invalid now, as the game reads it (`game.lockOnBlocked`): his attention component's
+    /// timer above the game's threshold, which `player.blockLockOn` holds there.
+    pub fn lock_on_blocked(&self) -> bool {
+        let component = read_u64(read_u64(self.link + lp::COMPONENTS.offset()) + lp::COMPONENTS_ATTENTION.offset());
+        lp::ATTENTION_INVALID.read(component).is_some_and(|t| t > LOCK_ON_INVALID_ABOVE)
+    }
+
+    /// The game's attention system at a frame's start, `dt` seconds after the last: while Link's lock-on is invalid,
+    /// his component is no active receiver, so a lock-on that stood ends (the target button locks on to nothing) and
+    /// Navi attends to nothing (a run's: `player.attention()` read null throughout a block); and the timer counted down
+    /// by the frame, as the game counts it, so a block not set again in his next updates runs out.
+    fn lock_on_frame(&mut self, dt: f64) {
+        if self.lock_on_blocked() {
+            Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, None);
+            Self::link_to_own(self.navi + lp::NAVI_ATTENTION, None);
+            host_sys::fake::write_u32(self.navi + lp::NAVI_KIND.offset(), 0);
+        }
+        let component = read_u64(read_u64(self.link + lp::COMPONENTS.offset()) + lp::COMPONENTS_ATTENTION.offset());
+        if let Some(t) = lp::ATTENTION_INVALID.read(component).filter(|&t| t > 0.0) {
+            let _ = lp::ATTENTION_INVALID.write(component, (f64::from(t) - dt).max(0.0) as f32);
+        }
     }
 
     /// Navi, found as the game finds her: the variable `player.naviOwner` names holds an object whose parts table
@@ -869,6 +932,51 @@ impl World {
         };
         Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, actor);
         true
+    }
+
+    /// The game locking Link on at a press of the target button, its candidates the actors of `keys` in its own order
+    /// (`game.lockOn`): his attention component's list holds them, and the lock-on takes the first, through the site
+    /// player.lockOnPick's rule as the game's update reaches it (the mods' preferred target, when one is a candidate).
+    /// While a block stands, the list is empty and nothing is locked on to. While Link is absent or the game is paused,
+    /// the attention system does not run: nothing is picked and the lock-on is left as it is. The key locked on to,
+    /// `None` none; `Err` a key with no actor.
+    pub fn lock_on(&mut self, keys: &[String]) -> Result<Option<String>, String> {
+        use game_sites::rules::{TableId, with_published};
+        let mut actors = Vec::new();
+        for k in keys.iter().take(lp::CANDIDATES_MAX.unsigned_abs() as usize) {
+            actors.push(self.actor_address(k).ok_or_else(|| format!("lockOn: no actor {k:?} (setActor first)"))?);
+        }
+        if !self.link_here || self.mode == Mode::Paused {
+            return Ok(None);
+        }
+        let component = LOCK_ON_BASE + 0x1000;
+        let (nodes, records) = (LOCK_ON_BASE + 0x2000, LOCK_ON_BASE + 0x3000);
+        let blocked = self.lock_on_blocked();
+        let n = if blocked { 0 } else { actors.len() };
+        for (i, &a) in actors.iter().enumerate().take(n) {
+            let (node, record) = (nodes + 0x200 + 8 * i as u64, records + 0x10 * i as u64);
+            host_sys::fake::write_u64(nodes + 8 * i as u64, node);
+            host_sys::fake::write_u64(node + lp::NODE_RECORD.offset(), record);
+            host_sys::fake::write_u64(record + lp::CANDIDATE_ACTOR.offset(), a);
+        }
+        host_sys::fake::write_u64(component + lp::ATTENTION_NODES.offset(), nodes);
+        host_sys::fake::write_u32(component + lp::ATTENTION_CANDIDATES.offset(), n as u32);
+        let picked = if n == 0 {
+            None
+        } else {
+            let first = read_u64(nodes);
+            let node = TableId::by_name("player.lockOnPick")
+                .and_then(|id| {
+                    with_published::<game_core::player::PickTable, _>(id, |t| {
+                        t.map(|t| game_core::player::site_pick(t, component, first))
+                    })
+                })
+                .unwrap_or(first);
+            let record = read_u64(node + lp::NODE_RECORD.offset());
+            Some(read_u64(record + lp::CANDIDATE_ACTOR.offset()))
+        };
+        Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, picked);
+        Ok(picked.and_then(|p| keys.iter().find(|k| self.actor_address(k) == Some(p)).cloned()))
     }
 
     /// An actor's address in the fake game's memory, by its key ("Player" is Link, while he is here), `None` for no
@@ -1003,6 +1111,7 @@ impl World {
     fn make_items(&mut self) {
         POUCH.with_borrow_mut(HashMap::clear);
         NO_ROOM.with_borrow_mut(std::collections::HashSet::clear);
+        MOST.with_borrow_mut(HashMap::clear);
         // (a test that ended before its rupees reached the wallet leaves none for the next world)
         WALLET_ADDS.set(0);
         let pouch = self.alloc(0x4000);
@@ -1029,6 +1138,15 @@ impl World {
             host_sys::call::CallResult { x0: u64::from(held(&name) as u32), ..Default::default() }
         });
         locations::set(Location::items_pouchCount, count);
+        // (the most of an item: `game.setMost`'s, else a count no add reaches. In the count's page: a page of its own
+        // would move every later fake address)
+        let most = count + 8;
+        host_sys::fake::add_function(most, |a| {
+            let name = mem_text(read_u64(a[1]));
+            let most = MOST.with_borrow(|m| m.get(&name).copied()).unwrap_or(game_core::layout::items::COUNT_MAX);
+            host_sys::call::CallResult { x0: u64::from(most as u32), ..Default::default() }
+        });
+        locations::set(Location::items_pouchMax, most);
         let change = self.alloc(8);
         host_sys::fake::add_function(change, move |a| {
             use game_core::layout::items as li;
@@ -1614,8 +1732,8 @@ impl World {
         POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), count));
     }
 
-    /// Whether the pouch has no room for an item (`game.setNoRoom`): its add takes none of it, as the game's for a full
-    /// pouch.
+    /// Whether the pouch's add of an item is never reached (`game.setNoRoom`): the action finishes having added none of
+    /// it, as the game's for a name its add does not take. Ammunition with no room is `game.setMost`.
     pub fn set_no_room(name: &str, none: bool) {
         NO_ROOM.with_borrow_mut(|r| if none { r.insert(name.to_owned()) } else { r.remove(name) });
     }
@@ -1623,6 +1741,15 @@ impl World {
     /// What the pouch's add reads the game's pouch contents from (this thread's fake game): the session's reader.
     pub fn set_pouch_rows(reader: Option<std::sync::Arc<dyn api::services::host::ContentReader>>) {
         POUCH_ROWS.with_borrow_mut(|r| *r = reader);
+    }
+
+    /// The most Link holds of an item (`game.setMost`; `None`: no most), as the game's bag holds its ammunition: the
+    /// pouch's add past it is taken and adds what fits.
+    pub fn set_most(name: &str, most: Option<i32>) {
+        MOST.with_borrow_mut(|m| match most {
+            Some(n) => m.insert(name.to_owned(), n),
+            None => m.remove(name),
+        });
     }
 
     fn container(&mut self, kind: FlagKind) -> Option<&mut Container> {
@@ -1947,6 +2074,9 @@ impl World {
             self.actors.push((key.to_owned(), a));
         }
         let Some(a) = self.actor(key).cloned() else { return };
+        if let Some(serial) = spec.serial {
+            host_sys::fake::write_u32(a.address + la::SERIAL.offset(), serial);
+        }
         if let Some(name) = &spec.file {
             let at = host_sys::fake::read(a.address + la::FILE.offset(), 8);
             let p = u64::from_le_bytes([at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7]]);
@@ -2255,6 +2385,13 @@ impl World {
             }
             rec.insert("visible".into(), (e.shown != 0).into());
         }
+        if has(K::SOUND) {
+            // (the key's text the write carries, the table's own: read as the game's reads are, never past its end;
+            // the write is made only while it is still the live table's event, as the site checks: `sound_live`)
+            if let Some(text) = game_core::sounds::read_key(e.sound) {
+                rec.insert("sound".into(), text.into());
+            }
+        }
         self.actor_writes.push(serde_json::Value::Object(rec));
     }
 
@@ -2385,6 +2522,10 @@ impl World {
             for (key, a) in actors {
                 let mut made = Vec::new();
                 game_core::actors::fake_writes(a.address, None, &mut |e| {
+                    // (a sound whose event is no longer the live table's at its index is dropped, as at the site)
+                    if !Self::sound_live(a.address, e) {
+                        return false;
+                    }
                     made.push(*e);
                     true
                 });
@@ -2423,6 +2564,10 @@ impl World {
         host_sys::fake::advance(ns as i64);
         if self.link_here && self.mode != Mode::Paused {
             game_core::player::seen(self.link);
+            // (his update makes a block of his lock-on the mods hold, then the attention system's frame reads it)
+            let components = read_u64(self.link + lp::COMPONENTS.offset());
+            game_core::player::lock_on_link_update(&mut game_core::call::OwnThread, self.link, components);
+            self.lock_on_frame(dt);
         }
         self.hearts_seen = self.link_life_param(Self::MAX_LIFE).and_then(Self::param);
         self.texts_open();
@@ -2475,6 +2620,12 @@ const UI_BASE: u64 = 0x30_0000_0000;
 const MATERIALS_BASE: u64 = 0x40_0000_0000;
 /// Where the damage registrar's fake function lives (`make_items`): a region of its own too.
 const DAMAGE_BASE: u64 = 0x60_0000_0000;
+/// Where Link's attention component, its class, the game's clear of its candidates and the candidates themselves
+/// (`make_attention`, `World::lock_on`) live: a region of its own too.
+const LOCK_ON_BASE: u64 = 0x70_0000_0000;
+/// The lock-on invalid timer above which the game leaves Link's attention component out of its active receivers (its
+/// threshold, about 1e-7).
+const LOCK_ON_INVALID_ABOVE: f32 = 1.2e-7;
 
 thread_local! {
     static ANIM_MEM: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -2677,6 +2828,35 @@ impl World {
         }
     }
 
+    /// Whether a write is no sound, or one whose event is still the actor's live table's at its index: the site's check
+    /// before the game's play by name.
+    fn sound_live(actor: u64, e: &game_core::actors::WriteEntry) -> bool {
+        use game_core::actors::WriteKinds as K;
+        e.what & K::SOUND.bits() == 0
+            || game_core::sounds::live(actor, game_core::sounds::Key { text: e.sound, index: e.sound_index }).is_some()
+    }
+
+    /// `game.setSounds(key, keys)`: the actor's sound user, whose live table has these sound events, in this order
+    /// (`actors.sounds` reads them, `actors.playSound` plays one: recorded in `actorWrites` as its `sound`).
+    pub fn set_sounds(&mut self, key: &str, keys: &[String]) -> Result<(), String> {
+        let Some(components) = self.actor(key).map(|a| a.components) else {
+            return Err(format!("setSounds: no actor {key:?} (setActor first)"));
+        };
+        // (checked before the table is mapped: a refused call maps nothing)
+        if !game_core::sounds::fake_keys_ok(keys) {
+            return Err(format!(
+                "setSounds: a key is 1 to {} bytes of printable ASCII with no space, and there are at most {}",
+                game_core::sounds::KEY_MAX,
+                game_core::sounds::KEYS_MAX
+            ));
+        }
+        let at = self.alloc(game_core::sounds::fake_size(keys));
+        if !game_core::sounds::fake_user(components, at, keys) {
+            return Err("setSounds: the table could not be laid out".into());
+        }
+        Ok(())
+    }
+
     /// `game.setFaces(key, names)`: the actor's graph gets these states too (the face animations among them).
     pub fn set_faces(&mut self, key: &str, names: &[String]) -> bool {
         let Some((_, w)) = self.controller_of(key) else { return false };
@@ -2738,5 +2918,98 @@ impl World {
                 PHASE.with_borrow_mut(|p| *p.entry((controller, i as u32)).or_insert(0.0) += r);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::{ActorSpec, Mode, World};
+    use game_core::actors::{ActorWrite, ActorsSink, WRITE_FRAMES, WRITES_MAX, WriteCounts, WriteTarget};
+    use game_sites::MainThread;
+
+    struct Quiet;
+    impl ActorsSink for Quiet {}
+
+    /// A fake game whose actors' list is watched: on drop (a check failed too) the watch is turned off, which empties
+    /// the process's list, so no later game sees this one's actor.
+    struct Game {
+        w: World,
+        main: MainThread,
+    }
+
+    impl Drop for Game {
+        fn drop(&mut self) {
+            game_core::actors::watch(&self.main, false);
+        }
+    }
+
+    impl Game {
+        /// Writes made and dropped since the start, once the queue has reaped what the last update finished.
+        fn counts(&self) -> WriteCounts {
+            game_core::actors::writes(&self.main, &[]);
+            game_core::actors::writes_counts(&self.main)
+        }
+    }
+
+    /// The fake game in play with one listed actor whose table has the key `Old`, and a sound of it queued (published
+    /// for the actor's next update) through the actors' write queue, as `playSound` queues it.
+    fn queued() -> Game {
+        let main = MainThread::for_tests();
+        // (an earlier game's writes still waiting aged out first: the queue is the process's)
+        for _ in 0..=WRITE_FRAMES {
+            game_core::actors::writes(&main, &[]);
+        }
+        assert_eq!(game_core::actors::writes_room(&main), WRITES_MAX, "an empty queue");
+        let mut g = Game { w: World::new(), main };
+        g.w.set_mode(Mode::Play);
+        g.w.set_actor("stale", &ActorSpec { file: Some("Npc_Stale".into()), ..ActorSpec::default() });
+        g.w.set_sounds("stale", &["Old".to_owned()]).expect("a table");
+        let a = g.w.actor("stale").expect("placed").address;
+        game_core::actors::watch(&g.main, true);
+        for frame in 0..3 {
+            g.w.frame(1.0 / 60.0);
+            game_core::actors::poll(&g.main, &mut Quiet, frame);
+        }
+        let h = game_core::actors::by_address(&g.main, a, 0).expect("listed").handle;
+        let k = game_core::sounds::key(a, "Old").expect("its key");
+        let sound = ActorWrite { sound: Some(k), ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert_eq!(game_core::actors::writes(&g.main, &[sound]), 1, "queued");
+        assert!(g.w.actor_writes.is_empty(), "not made before the actor's update");
+        g
+    }
+
+    /// The sounds the fake game recorded made for the actor `stale`.
+    fn made(w: &World) -> Vec<String> {
+        let of = |r: &serde_json::Value| (r["key"] == "stale").then(|| r["sound"].as_str().unwrap_or("").to_owned());
+        w.actor_writes.iter().filter_map(of).collect()
+    }
+
+    /// Through the fake game's update (the site `actors.write` as it plays it): a sound queued for one table is made
+    /// at the actor's update; queued for one and updated after `setSounds` laid out another, it is dropped and nothing
+    /// is recorded, as the site drops it. A refused `setSounds` maps nothing.
+    #[test]
+    fn a_sound_of_a_table_since_replaced_is_dropped_and_a_refused_table_maps_nothing() {
+        // (the actors' list and queue are the process's: one game at a time)
+        let _one = super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = queued();
+        let before = g.counts();
+        g.w.after_phase();
+        let after = g.counts();
+        assert_eq!(made(&g.w), ["Old"], "made at the update, the table unchanged");
+        assert_eq!((after.made - before.made, after.dropped - before.dropped), (1, 0), "its ticket made");
+        drop(g);
+
+        let mut g = queued();
+        g.w.set_sounds("stale", &["Old".to_owned()]).expect("another table");
+        let before = g.counts();
+        g.w.after_phase();
+        let after = g.counts();
+        assert_eq!(made(&g.w), Vec::<String>::new(), "the same key, another table's event: nothing recorded");
+        assert_eq!((after.made - before.made, after.dropped - before.dropped), (0, 1), "its ticket dropped");
+
+        let next = g.w.next;
+        assert!(g.w.set_sounds("stale", &["with space".to_owned()]).is_err());
+        assert!(g.w.set_sounds("stale", &vec!["A".to_owned(); game_core::sounds::KEYS_MAX as usize + 1]).is_err());
+        assert_eq!(g.w.next, next, "nothing mapped for a refused table");
     }
 }

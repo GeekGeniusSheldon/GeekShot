@@ -31,8 +31,22 @@ export default {
     assert.equal(texts(game).length, 2);
   },
 
-  "the badge asks for ui.hud, and is turned off when it is not granted": async (game, assert) => {
+  "the badge's ui.hud, of the low risk, is granted with no prompt": async (game, assert) => {
     await game.frames(1);
+    game.setSetting("badge", true);
+    await game.frames(2);
+    assert.deepEqual(game.prompts, []);
+    assert.equal(game.setting("badge"), true);
+    assert.deepEqual(texts(game), []);
+  },
+
+  "taken back on its page, ui.hud is asked for, and the badge turned off when it is not granted": async (game, assert) => {
+    await game.frames(1);
+    game.setSetting("badge", true);
+    await game.frames(2);
+    game.revoke("ui.hud");   // (the player switches it off on the mod's page: the badge goes off with it)
+    await game.frames(2);
+    assert.equal(game.setting("badge"), false);
     game.setSetting("badge", true);
     await game.frames(1);
     assert.deepEqual(game.prompts.map((p) => p.permission), ["ui.hud"]);

@@ -698,10 +698,35 @@ fn rules(m: &ModDir, report: &mut Report) {
         }
     };
     let Ok(man) = &m.manifest else { return };
+    // (a sites.toml the builder's reader refuses: `sites` reports it, and a rule naming no site of the game's is not
+    // told again that there is no such site)
+    let own = own_rule_sites(m);
+    let table_bad = own.is_none();
+    let own = own.unwrap_or_default();
     // (a cell for the snapshot's checks, let go after)
     let snap = if man.snapshot.is_empty() { None } else { game_sites::snapshot::claim(man.snapshot.words()) };
     for (i, d) in defs.iter().enumerate() {
-        match game_sites::program::compile(&man.id, d, &man.snapshot, snap) {
+        if table_bad && game_sites::SiteId::by_name(&d.site).is_none() {
+            continue;
+        }
+        let compiled = match own.iter().find(|(name, _)| *name == d.site) {
+            None => game_sites::program::compile(&man.id, d, &man.snapshot, snap),
+            Some((_, RuleSite::Engine(target))) => {
+                let d = site_table::rules::RuleDef { site: target.clone(), ..d.clone() };
+                game_sites::program::compile(&man.id, &d, &man.snapshot, snap)
+            }
+            Some((_, RuleSite::Function)) => {
+                Err(format!("{} is a function of sites.toml (called with hooks.call), not a hook site", d.site))
+            }
+            Some((_, RuleSite::Data)) => Err(format!(
+                "the site {} is a data rule: its slot applies the value setValue sets, and takes no rules",
+                d.site
+            )),
+            // (checked against each build's arguments: an entry may move them to other registers, which a rule naming
+            // a register sees, and a row without `args` names them in each entry)
+            Some((_, RuleSite::Own(layouts))) => own_compiled(&man.id, d, layouts, &man.snapshot, snap),
+        };
+        match compiled {
             Ok(c) => {
                 let need = c.tier().permission();
                 if !held_by_name(need).iter().any(|p| man.asks(*p)) {
@@ -718,6 +743,101 @@ fn rules(m: &ModDir, report: &mut Report) {
     if let Some(s) = snap {
         game_sites::snapshot::release(s);
     }
+}
+
+/// What a rule can find under one of the names of the mod's `sites.toml`.
+enum RuleSite {
+    /// A site of the mod's own (its slot a stand-in: the build gives it one), as each build has it: which build (its
+    /// `builds` key, or `None` for every other, by the signature or the row alone) and its arguments there.
+    Own(Vec<(Option<String>, game_sites::program::OwnSite)>),
+    /// A row hooking one of the game's sites by name: that site.
+    Engine(String),
+    /// A data rule (its slot applies `setValue`'s value).
+    Data,
+    /// A function to call.
+    Function,
+}
+
+/// The names of the mod's `sites.toml` a rule may name, by the builder's reader (none for a built-in mod, whose sites
+/// are the game's own table), or `None` when its `sites.toml` is there and the reader refuses it (`sites` says why).
+fn own_rule_sites(m: &ModDir) -> Option<Vec<(String, RuleSite)>> {
+    use sites::modsites::ModSite;
+    let path = m.dir.join("sites.toml");
+    if m.manifest.as_ref().is_ok_and(|man| man.id.starts_with("system/")) || !path.is_file() {
+        return Some(Vec::new());
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let rows = sites::modsites::parse_mod_table(&text, "sites.toml").ok()?;
+    let form = |s: &site_table::table::Site| {
+        let answers = s.code().is_some_and(|c| {
+            c.can_return || matches!(c.form, site_table::table::Form::Branch | site_table::table::Form::Allow)
+        });
+        game_sites::program::OwnSite {
+            name: s.name.clone(),
+            slot: 0,
+            args: s.args.clone(),
+            serial: s.thread == site_table::table::Thread::Serial,
+            answers,
+        }
+    };
+    Some(
+        rows.iter()
+            .map(|r| {
+                let what = match r {
+                    ModSite::Engine { target, .. } => RuleSite::Engine(target.clone()),
+                    ModSite::Function { .. } => RuleSite::Function,
+                    ModSite::Own { site, .. } if site.shape == site_table::table::Shape::Data => RuleSite::Data,
+                    ModSite::Own { site, row } => RuleSite::Own(own_layouts(r, site, row, &form)),
+                };
+                (r.name().to_owned(), what)
+            })
+            .collect(),
+    )
+}
+
+/// A site of the mod's own as each build has it: each `builds` entry's (`in_build` of its key), and the signature's
+/// for any other build (or the row's alone, with neither). A build the reader refuses is `sites`' to report.
+fn own_layouts(
+    r: &sites::modsites::ModSite,
+    site: &site_table::table::Site,
+    row: &toml::Table,
+    form: &dyn Fn(&site_table::table::Site) -> game_sites::program::OwnSite,
+) -> Vec<(Option<String>, game_sites::program::OwnSite)> {
+    let keys: Vec<String> =
+        row.get("builds").and_then(toml::Value::as_table).map(|b| b.keys().cloned().collect()).unwrap_or_default();
+    let mut out: Vec<(Option<String>, game_sites::program::OwnSite)> =
+        keys.iter().filter_map(|key| r.in_build(key).ok().map(|(s, _)| (Some(key.clone()), form(&s)))).collect();
+    if keys.is_empty() || site_table::table::found_alone(row).is_some() {
+        out.push((None, form(site)));
+    }
+    out
+}
+
+/// A rule at a site of the mod's own compiled against each of its builds' arguments: the first refusal, naming the
+/// build of a `builds` entry (and the signature's when the row has entries too), else the compile that needs the
+/// highest tier.
+fn own_compiled(
+    owner: &str,
+    d: &site_table::rules::RuleDef,
+    layouts: &[(Option<String>, game_sites::program::OwnSite)],
+    layout: &site_table::snapshot::Layout,
+    snap: Option<game_sites::snapshot::SnapshotId>,
+) -> Result<game_sites::program::Compiled, String> {
+    let mut best: Option<game_sites::program::Compiled> = None;
+    for (build, o) in layouts {
+        let c =
+            game_sites::program::compile_own(owner, d, std::slice::from_ref(o), layout, snap).map_err(
+                |e| match build {
+                    Some(key) => format!("build {key}: {e}"),
+                    None if layouts.len() > 1 => format!("the builds its signature finds it in: {e}"),
+                    None => e,
+                },
+            )?;
+        if best.as_ref().is_none_or(|b| c.tier() > b.tier()) {
+            best = Some(c);
+        }
+    }
+    best.ok_or_else(|| format!("no game build places the site {}", d.site))
 }
 
 /// The mod's own hook sites, by the builder's reader of `sites.toml`.
@@ -1171,6 +1291,50 @@ mod tests {
         let s = test_mod("check-rules-bad", json!({"permissions": ["hooks.change"]}), &[("rules.toml", rules)]);
         let e = check_of(s.path());
         assert!(has(&e, &["rules rules.toml", "snapshot"]), "no snapshot declared: {e:#?}");
+    }
+
+    #[test]
+    fn a_rule_at_a_site_of_the_mods_own_is_checked_against_its_sites_toml() {
+        // (a worker site, a serial one that can return, a function, and a row naming the game's site)
+        let sites = "format = 1\n\
+            [[site]]\nname = \"letterStep\"\ndoc = \"a step\"\nat = \"entry\"\nsignature = \"1a2b3c4d\"\nshape = \"event\"\n\
+            thread = \"worker\"\nargs = [\"x0:ptr:anim\"]\n\
+            builds.01234567 = { fn = \"f_80012340\", args = [\"x1:ptr:anim\"] }\n\
+            [[site]]\nname = \"chestOpen\"\ndoc = \"a chest\"\nat = \"entry\"\nsignature = \"1a2b3c4d\"\nshape = \"event\"\n\
+            thread = \"serial\"\ncan_return = true\nargs = [\"w2:u32:item\"]\n\
+            [[function]]\nname = \"poke\"\ndoc = \"a poke\"\nsignature = \"1a2b3c4d\"\nargs = [\"x0:ptr:actor\"]\n\
+            [[site]]\nname = \"pouch\"\nsite = \"items.pouchAdded\"\n\
+            [[site]]\nname = \"late\"\ndoc = \"one build only\"\nat = \"after\"\nsignature = \"1a2b3c4d\"\n\
+            signature_offset = 4\nshape = \"event\"\nthread = \"worker\"\nargs = [\"w1:u32:n\"]\n\
+            builds.01234567 = { fn = \"f_80012340\", offset = 4, args = [\"w2:u32:n\"] }\n";
+        let check = |name: &str, perms: serde_json::Value, rules: &str| {
+            let s = test_mod(name, json!({ "permissions": perms }), &[("sites.toml", sites), ("rules.toml", rules)]);
+            check_of(s.path())
+        };
+        let rule = |site: &str, action: &str| format!("format = 1\n[[rule]]\nsite = \"{site}\"\n{action}\n");
+        let e = check("check-own-rules", json!(["hooks.unsafe", "hooks.call"]), &rule("chestOpen", "answer = 1"));
+        assert!(!has(&e, &["rules"]), "{e:#?}");
+        let e = check("check-own-rules-tier", json!(["hooks.change", "hooks.call"]), &rule("chestOpen", "answer = 1"));
+        assert!(has(&e, &["rules.permission", "hooks.unsafe"]), "a site of the mod's own: {e:#?}");
+        let e = check("check-own-rules-answer", json!(["hooks.unsafe"]), &rule("letterStep", "answer = 1"));
+        assert!(has(&e, &["rules rules.toml", "does not take an answer"]), "a worker site: {e:#?}");
+        let e = check("check-own-rules-args", json!(["hooks.unsafe"]), &rule("letterStep", "set = \"pane\"\nby = 0"));
+        assert!(has(&e, &["rules rules.toml", "pane: not one of the site's arguments"]), "{e:#?}");
+        let field = rule("letterStep", "when = { field = \"anim+0x10:u32\", eq = 1 }\nset = \"anim+0x14:u32\"\nby = 2");
+        let e = check("check-own-rules-field", json!(["hooks.unsafe"]), &field);
+        assert!(!has(&e, &["rules"]), "a field through the site's pointer: {e:#?}");
+        // (a rule naming a register: build 01234567 moves anim to x1, so x0 is no argument there)
+        let reg = rule("letterStep", "when = { field = \"x0+0x10:u32\", eq = 1 }\nset = \"x0+0x14:u32\"\nby = 2");
+        let e = check("check-own-rules-reg", json!(["hooks.unsafe"]), &reg);
+        assert!(has(&e, &["rules rules.toml", "build 01234567", "x0: not one of the site's arguments"]), "{e:#?}");
+        // (a site its signature alone cannot find: its one build's arguments, that build named)
+        let e = check("check-own-rules-one", json!(["hooks.unsafe"]), &rule("late", "set = \"w1\"\nby = 2"));
+        assert!(has(&e, &["rules rules.toml", "build 01234567", "w1: not one of the site's arguments"]), "{e:#?}");
+        let e = check("check-own-rules-fn", json!(["hooks.unsafe", "hooks.call"]), &rule("poke", "answer = 1"));
+        assert!(has(&e, &["rules rules.toml", "a function of sites.toml"]), "{e:#?}");
+        let pouch = rule("pouch", "capture = { name = \"p\", kind = \"last\", values = [\"added\"] }");
+        let e = check("check-own-rules-named", json!(["hooks.observe"]), &pouch);
+        assert!(!has(&e, &["rules"]), "the game's site, at its tier: {e:#?}");
     }
 
     #[test]

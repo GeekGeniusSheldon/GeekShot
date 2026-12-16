@@ -69,6 +69,11 @@ namespace mkwvk {
 void full_barrier(VkCommandBuffer cmd, const char* why = "barrier (other)");
 #include "cut/inline_full_barrier.inc"
 void u8_writes_note_gpu(uint64_t, uint64_t, const uint8_t* = nullptr) {}
+// (SegXfer, vk_internal.h: no segmented domain here)
+struct SpanRef { uint32_t count = 0; };
+static bool gpu_span_any() { return false; }
+static SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
+static bool gpu_write_pieces(VkCommandBuffer, const SpanRef&, const uint8_t*) { return false; }
 #include "cut/inline_write.inc"
 void reset() {
     pending.clear(), hazards = updates = copies = barriers = fallbacks = 0, stream_used = 0, stream_full = false;

@@ -647,8 +647,8 @@ pub fn checks(p: &Places, exe: &Path, unpack: bool) -> Vec<DoctorCheck> {
         all.push(long_paths_check(enabled, &p.cache));
         all.push(defender_check(&defender(build_core::machine_registry), &p.cache));
     }
-    let held = build_core::lock::ProfileLock::held(&p.profile);
-    all.push(running_check(held, build_core::lock::ProfileLock::holder(&p.profile), &p.profile));
+    let held = build_base::lock::ProfileLock::held(&p.profile);
+    all.push(running_check(held, build_base::lock::ProfileLock::holder(&p.profile), &p.profile));
     all
 }
 

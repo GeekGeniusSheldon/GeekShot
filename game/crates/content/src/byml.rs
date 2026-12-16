@@ -134,35 +134,6 @@ pub enum BymlError {
     Nul,
 }
 
-impl BymlError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            BymlError::NotByml => "byml.not_byml",
-            BymlError::Version => "byml.version",
-            BymlError::BadTable => "byml.bad_table",
-            BymlError::TableOutside => "byml.table_outside",
-            BymlError::StringOutside => "byml.string_outside",
-            BymlError::StringNoEnd => "byml.string_no_end",
-            BymlError::TooManyBytes => "byml.too_many_bytes",
-            BymlError::KeyTwice => "byml.key_twice",
-            BymlError::TooDeep => "byml.too_deep",
-            BymlError::ContainerMisplaced => "byml.container_misplaced",
-            BymlError::ContainerOutside => "byml.container_outside",
-            BymlError::TooManyNodes => "byml.too_many_nodes",
-            BymlError::KeyNotInTable => "byml.key_not_in_table",
-            BymlError::StringNotInTable => "byml.string_not_in_table",
-            BymlError::BinaryOutside => "byml.binary_outside",
-            BymlError::ValueOutside => "byml.value_outside",
-            BymlError::UnknownType => "byml.unknown_type",
-            BymlError::RootNotContainer => "byml.root_not_container",
-            BymlError::TooLarge => "byml.too_large",
-            BymlError::Nul => "byml.nul",
-        }
-    }
-}
-
 /// One node of a document.
 ///
 /// Equality is the C's `byml_equal`: the same kind, the same value bit for bit (so a NaN float equals itself and 0.0
@@ -573,7 +544,78 @@ fn sort_unique<K: Ord>(entries: &mut [(K, Node)]) -> Option<()> {
     Some(())
 }
 
-// ---- reading
+// ---- reading: the head and tables both readers take (this one, and `crate::read`'s in place)
+
+/// `n` bytes (1 to 4) at `at` of `d` as a number in the byte order `be` (the caller checked they are inside).
+pub(crate) fn uint(d: &[u8], be: bool, at: usize, n: usize) -> u32 {
+    let b = &d[at..at + n];
+    if be {
+        b.iter().fold(0, |v, &c| v << 8 | u32::from(c))
+    } else {
+        b.iter().rev().fold(0, |v, &c| v << 8 | u32::from(c))
+    }
+}
+
+/// 8 bytes at `at` of `d` as a number in the byte order `be` (the caller checked they are inside).
+pub(crate) fn uint64(d: &[u8], be: bool, at: usize) -> u64 {
+    let (a, b) = (u64::from(uint(d, be, at, 4)), u64::from(uint(d, be, at + 4, 4)));
+    if be { a << 32 | b } else { b << 32 | a }
+}
+
+/// Whether `len` bytes at `at` are inside `d`.
+pub(crate) fn fits(d: &[u8], at: u64, len: u64) -> bool {
+    at <= d.len() as u64 && len <= d.len() as u64 - at
+}
+
+/// A document's head: its byte order, version, and where its key table, string table and root are (0: none).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Head {
+    pub be: bool,
+    pub version: u16,
+    pub keys: u32,
+    pub strs: u32,
+    pub root: u32,
+}
+
+impl Head {
+    /// The versions read.
+    pub const VERSIONS: std::ops::RangeInclusive<u16> = 2..=7;
+
+    /// The head of `d`, `None` when it is no BYML document (its version not checked).
+    pub fn of(d: &[u8]) -> Option<Head> {
+        if d.len() < 16 || !(d.starts_with(b"BY") || d.starts_with(b"YB")) {
+            return None;
+        }
+        let be = d[0] == b'B';
+        let w = |at| uint(d, be, at, 4);
+        Some(Head { be, version: uint(d, be, 2, 2) as u16, keys: w(4), strs: w(8), root: w(12) })
+    }
+}
+
+/// Why a key or string table cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableError {
+    /// No table at its offset.
+    Bad,
+    /// Its offsets lie outside the document.
+    Outside,
+}
+
+/// The count of the key or string table at `off` of `d` (0 when `off` is 0, none), its offsets checked inside.
+pub(crate) fn table_count(d: &[u8], be: bool, off: u32) -> Result<u32, TableError> {
+    if off == 0 {
+        return Ok(0);
+    }
+    let off64 = u64::from(off);
+    if !fits(d, off64, 4) || d[off as usize] != 0xC2 {
+        return Err(TableError::Bad);
+    }
+    let count = uint(d, be, off as usize + 1, 3);
+    if !fits(d, off64 + 4, (u64::from(count) + 1) * 4) {
+        return Err(TableError::Outside);
+    }
+    Ok(count)
+}
 
 struct Reader<'a> {
     p: &'a [u8],
@@ -586,40 +628,29 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn fits(&self, at: u64, len: u64) -> bool {
-        at <= self.p.len() as u64 && len <= self.p.len() as u64 - at
+        fits(self.p, at, len)
     }
     // (the callers check fits() first)
     fn u32(&self, at: usize) -> u32 {
-        let b: [u8; 4] = self.p[at..at + 4].try_into().unwrap_or_default();
-        if self.be { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }
+        uint(self.p, self.be, at, 4)
     }
     fn u64(&self, at: usize) -> u64 {
-        let (a, b) = (u64::from(self.u32(at)), u64::from(self.u32(at + 4)));
-        if self.be { a << 32 | b } else { b << 32 | a }
+        uint64(self.p, self.be, at)
     }
     fn u24(&self, at: usize) -> u32 {
-        let q = &self.p[at..at + 3];
-        if self.be {
-            u32::from(q[0]) << 16 | u32::from(q[1]) << 8 | u32::from(q[2])
-        } else {
-            u32::from(q[2]) << 16 | u32::from(q[1]) << 8 | u32::from(q[0])
-        }
+        uint(self.p, self.be, at, 3)
     }
 
     /// A key or string table at `off` (0: none).
     fn table(&self, off: u32) -> Result<Vec<&'a [u8]>, BymlError> {
+        let count = table_count(self.p, self.be, off).map_err(|e| match e {
+            TableError::Bad => BymlError::BadTable,
+            TableError::Outside => BymlError::TableOutside,
+        })?;
         if off == 0 {
             return Ok(Vec::new());
         }
-        let off64 = u64::from(off);
-        if !self.fits(off64, 4) || self.p[off as usize] != 0xC2 {
-            return Err(BymlError::BadTable);
-        }
-        let off = off as usize;
-        let count = self.u24(off + 1);
-        if !self.fits(off64 + 4, (u64::from(count) + 1) * 4) {
-            return Err(BymlError::TableOutside);
-        }
+        let (off64, off) = (u64::from(off), off as usize);
         let first = off64 + 4 + (u64::from(count) + 1) * 4;
         let mut out = Vec::with_capacity(count as usize);
         for i in 0..count as usize {
@@ -750,16 +781,11 @@ impl<'a> Reader<'a> {
 impl Document {
     /// A document read from its bytes.
     pub fn read(data: &[u8]) -> Result<Document, BymlError> {
-        if data.len() < 16 || !(data.starts_with(b"BY") || data.starts_with(b"YB")) {
-            return Err(BymlError::NotByml);
-        }
-        let be = data[0] == b'B';
-        let version = if be { u16::from_be_bytes([data[2], data[3]]) } else { u16::from_le_bytes([data[2], data[3]]) };
-        if !(2..=7).contains(&version) {
+        let Head { be, version, keys, strs, root } = Head::of(data).ok_or(BymlError::NotByml)?;
+        if !Head::VERSIONS.contains(&version) {
             return Err(BymlError::Version);
         }
         let mut r = Reader { p: data, be, nodes: 0, bytes: 0, keys: Vec::new(), strs: Vec::new() };
-        let (keys, strs, root) = (r.u32(4), r.u32(8), r.u32(12));
         r.keys = r.table(keys)?;
         r.strs = r.table(strs)?;
         let root = if root == 0 {

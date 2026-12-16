@@ -105,14 +105,14 @@ pub fn setting_json(r: &SettingRow) -> J {
         "id": s.id, "label": s.label, "help": s.help, "type": ty, "options": [], "optionCount": count, "min": min,
         "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
-        "isDefault": r.is_default, "editable": r.editable,
+        "isDefault": r.is_default, "editable": r.editable, "hint": r.hint, "locked": r.locked,
     })
 }
 
 /// The options of choice `setting` of the mod of row `id` in `snap` (`options()`), `None` for none.
 fn choice_options(snap: &TabSnapshot, id: &str, setting: &str) -> Option<Vec<String>> {
     let page = snap.rows.iter().find(|m| m.id == id)?.page.as_ref()?;
-    let row = page.settings.iter().chain(page.debug_key.as_ref()).find(|r| r.spec.id == setting)?;
+    let row = page_rows(page).find(|r| r.spec.id == setting)?;
     match &row.spec.kind {
         SettingType::Choice { options } => Some(options.clone()),
         _ => None,
@@ -129,9 +129,9 @@ pub const FOUND_MAX: usize = 64;
 /// The most rows `find()` is told to skip.
 pub const FIND_SKIP_MAX: usize = 65_536;
 
-/// A page's settings in the order the page lists them: its own, then its debug page's key.
+/// A page's settings in the order the page lists them: its own, then its debug page's key (with a page mounted).
 fn page_rows(page: &Page) -> impl Iterator<Item = &SettingRow> {
-    page.settings.iter().chain(page.debug_key.as_ref())
+    page.settings.iter().chain(page.debug_key_shown())
 }
 
 /// A row's options' bytes, as a part counts them (each with its quotes and comma).
@@ -196,7 +196,7 @@ pub fn folded(text: &str) -> String {
     if low.is_ascii() {
         return low;
     }
-    use super::nfd_fold::{NFD_FOLD, NFD_MARK_RANK};
+    use super::nfd_fold::{fold, mark_rank};
     // (each character decomposed; the table's own have their U+0300..U+036F off already, marks that never stop a
     // reordering, while the text's own stay until the marks are in order: U+034F, of class 0, stops one)
     let mut chars = Vec::with_capacity(low.len());
@@ -209,15 +209,15 @@ pub fn folded(text: &str) -> String {
             if s % 28 != 0 {
                 chars.extend(char::from_u32(0x11a7 + s % 28));
             }
-        } else if let Ok(i) = NFD_FOLD.binary_search_by_key(&n, |e| e.0) {
-            chars.extend(NFD_FOLD[i].1.chars());
+        } else if let Some(f) = fold(n) {
+            chars.extend(f.chars());
         } else {
             chars.push(c);
         }
     }
     // (NFD's canonical order: each run of combining marks sorted, stably, by its class, so marks typed in either
     // order fold alike, as the kit's `normalize("NFD")` makes them)
-    let rank = |c: char| NFD_MARK_RANK.binary_search_by_key(&u32::from(c), |e| e.0).map_or(0, |i| NFD_MARK_RANK[i].1);
+    let rank = |c: char| mark_rank(u32::from(c));
     let mut start = 0;
     while start < chars.len() {
         if rank(chars[start]) == 0 {
@@ -274,7 +274,7 @@ pub fn find_json(
             for s in page_rows(p) {
                 let spec = &s.spec;
                 // (no input on the page: a button, a binding; Longshot's own mods' debug keys are not listed)
-                let own_debug = r.system && p.debug_key.as_ref().is_some_and(|d| std::ptr::eq(d, s));
+                let own_debug = r.system && p.debug_key_shown().is_some_and(|d| std::ptr::eq(d, s));
                 if matches!(spec.kind, SettingType::Button | SettingType::Binding { .. })
                     || own_debug
                     || skip.contains(&format!("{}:{}", p.id, spec.id))
@@ -333,8 +333,8 @@ pub fn row_json(r: &TabRow) -> J {
             // (its settings are read a part at a time, `settings()`: every mod's labels and help together would be
             // past the script's heap)
             "settings": [],
-            "settingCount": p.settings.len() + usize::from(p.debug_key.is_some()),
-            "debugKey": p.debug_key.as_ref().map(setting_json),
+            "settingCount": p.settings.len() + usize::from(p.debug_key_shown().is_some()),
+            "debugKey": p.debug_key_shown().map(setting_json), "debugPage": p.debug_page,
             "permissions": p.permissions.iter().map(permission_json).collect::<Vec<_>>(),
             "changes": p.changes,
         })
@@ -596,8 +596,7 @@ impl Services {
 
     /// Whether a holder of `mods.host` may show its tab.
     fn mods_tab_shown(&self) -> bool {
-        let perms = self.perms.borrow();
-        self.running.borrow().keys().any(|id| perms.has(id.as_str(), "mods.host"))
+        self.held_by_any_p(Permission::ModsHost)
     }
 
     /// `tab()`'s answer: the memo's when nothing it was made from changed, else made again (and remembered).
@@ -903,7 +902,14 @@ mod tests {
 
     fn row(v: serde_json::Value) -> SettingRow {
         let spec = crate::manifest::setting::read(&v, true).expect("a setting");
-        SettingRow { spec, value: "null".into(), is_default: true, editable: true }
+        SettingRow {
+            spec,
+            value: "null".into(),
+            is_default: true,
+            editable: true,
+            hint: String::new(),
+            locked: String::new(),
+        }
     }
 
     #[test]

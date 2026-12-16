@@ -32,13 +32,14 @@
 //! This is host/mouse_native.c's `hos_mouse_camera`, ported with its exact maths (f32 angles, an f64 scale, the IEEE
 //! remainder for the wrap).
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use host_sys::movie::Cam;
 
 use crate::layout::camera as layout;
 use crate::locations::Location;
+use crate::lock;
 
 /// Degrees a mouse count turns the camera by at sensitivity 1.
 const DEG_PER_COUNT: f64 = 0.1;
@@ -576,7 +577,7 @@ pub fn lock_on(node: u64, mode: u32, axis: usize) -> f32 {
 }
 
 fn look() -> std::sync::MutexGuard<'static, MouseLook> {
-    LOOK.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&LOOK)
 }
 
 mod nodes;

@@ -713,6 +713,8 @@ pub(crate) fn listing_paths(manifest: &Value, file: impl Fn(&str, u64) -> Option
 }
 
 fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
+    // (a source with no listing yet, one from before this builder's format: fetched, as search and install do)
+    fetch_new(env)?;
     let o = find(env, &a.id, a.source.as_deref())?;
     let store = env.store();
     // (what is known of its files: the copy the profile pins, else the newest release the store holds, each by its
@@ -1188,7 +1190,7 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release, scratch: &Path) -> Re
 /// other files, takes no room from the next one.
 fn drop_unless_wanted(got: &Result<ModBundle, OpError>, sha256: &str, dir: &Path) {
     if !got.as_ref().is_ok_and(|m| m.sha256 == sha256) {
-        let _ = build_core::fsx::remove_tree(dir);
+        let _ = build_base::fsx::remove_tree(dir);
     }
 }
 
@@ -1252,18 +1254,25 @@ struct Step {
     needed_by: Option<String>,
 }
 
+/// The manifest's version a listed or pinned version stands for: a followed commit's release is listed as
+/// `1.2.0-<commit>` when a tag has `1.2.0` already, and a range is checked against `1.2.0`.
+fn manifest_version(listed: &str) -> Option<api::manifest::Version> {
+    api::manifest::Version::parse(listed.split('-').next().unwrap_or(listed), false)
+}
+
 /// The mods an install of `first` fetches: it, then every required dependency (and theirs) that the profile does
-/// not have at a version it takes, each the newest release its source lists that the dependency takes and that loads
-/// here ([`compat::Here::check`]; never a beta), in the order
-/// they are installed (each after what it needs). What cannot be had is in the second list:
-/// `{id, needs, range}`, the mod that needs it and the dependency as written.
+/// not have, each the newest release its source lists that the dependency takes and that loads here
+/// ([`compat::Here::check`]; never a beta), in the order they are installed (each after what it needs). What cannot be
+/// had is in the second list: `{id, needs, range, why}`, the mod that needs it and the dependency as written; a
+/// dependency the profile has at a version it does not take is one (an update moves it, keeping what the player
+/// granted it).
 fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
-    use api::manifest::{Dep, Version};
+    use api::manifest::Dep;
     // (a mod of mods/ only written down, off, meets no need)
     let entries: Vec<_> = entries_or_none(env).into_iter().filter(|e| !e.copied()).collect();
     let has = |id: &str, d: &Dep| {
         entries.iter().find(|e| e.id() == id).is_some_and(|e| match e.pin() {
-            Some(Pin::Source { version, .. }) => Version::parse(&version, false).is_some_and(|v| d.takes(v)),
+            Some(Pin::Source { version, .. }) => manifest_version(&version).is_some_and(|v| d.takes(v)),
             // (a mod of the profile's own folder: its version is the player's business)
             _ => true,
         })
@@ -1281,22 +1290,54 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
             if d.is_longshot() || !d.kind.needs() || has(&d.id, &d) {
                 continue;
             }
+            // (the newest release that the dependency takes listed by `source`, else a configured source)
+            let taking = |source: Option<&str>, advice: bool| {
+                find(env, &d.id, source).ok().and_then(|o| {
+                    let release =
+                        o.m.releases
+                            .iter()
+                            // (advice for an installed one: a branch release too, of a source that follows the
+                            // branch, as an update or a pin to its version takes it)
+                            .filter(|r| !r.withdrawn && (!r.prerelease || (advice && o.source.follow_branch)))
+                            .filter(|r| here.check(r).is_ok())
+                            .filter(|r| manifest_version(&r.version).is_some_and(|v| d.takes(v)))
+                            .max_by_key(|r| manifest_version(&r.version))
+                            .cloned()?;
+                    Some((o.source, release))
+                })
+            };
+            // (in the profile at a version it does not take: an update's to move, to a release it takes from the
+            // source it came from (as an update keeps to it), not an install over it)
+            if let Some(e) = entries.iter().find(|e| e.id() == d.id)
+                && let Some(Pin::Source { version, .. }) = e.pin()
+            {
+                let id = &d.id;
+                let came = env.store().record(id, &version).ok().flatten().map(|r| r.source.url);
+                let why = match taking(came.as_deref(), true) {
+                    // (pinned: `mod pin` moves it and keeps it pinned)
+                    Some((_, r)) if e.pinned() => {
+                        format!("{id} {version} is installed, pinned: `mod pin {id} {}` first", r.version)
+                    }
+                    Some((_, r)) => {
+                        format!("{id} {version} is installed: `mod update {id} --version {}` first", r.version)
+                    }
+                    None => format!("{id} {version} is installed, and its source has no release it takes"),
+                };
+                missing.push(json!({"id": d.id, "needs": step.id, "range": text, "why": why}));
+                continue;
+            }
             if let Some(s) = order.iter().chain(&todo).find(|s| s.id == d.id) {
-                if !Version::parse(&s.release.version, false).is_some_and(|v| d.takes(v)) {
+                if !manifest_version(&s.release.version).is_some_and(|v| d.takes(v)) {
                     missing.push(json!({"id": d.id, "needs": step.id, "range": text,
                                         "why": format!("{} {} is planned already", s.id, s.release.version)}));
                 }
                 continue;
             }
-            let found = find(env, &d.id, None).ok().and_then(|o| {
-                let release =
-                    o.m.releases
-                        .iter()
-                        .filter(|r| !r.prerelease && !r.withdrawn && here.check(r).is_ok())
-                        .filter(|r| Version::parse(&r.version, false).is_some_and(|v| d.takes(v)))
-                        .max_by_key(|r| Version::parse(&r.version, false))
-                        .cloned()?;
-                Some(Step { id: d.id.clone(), source: o.source, release, needed_by: Some(step.id.clone()) })
+            let found = taking(None, false).map(|(source, release)| Step {
+                id: d.id.clone(),
+                source,
+                release,
+                needed_by: Some(step.id.clone()),
             });
             match found {
                 Some(s) => todo.push(s),
@@ -1693,7 +1734,7 @@ pub(crate) fn write_files(files: &[(String, mod_store::Data)], to: &Path, sha256
 /// [`write_files`]' folder beside `to`, written and checked, not yet in place.
 pub(crate) fn stage_files(files: &[(String, mod_store::Data)], to: &Path, sha256: &str) -> Result<Staged, OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
-    let tmp = build_core::fsx::temporary(to);
+    let tmp = build_base::fsx::temporary(to);
     let staged = Staged::new(tmp.clone(), to);
     (|| -> Result<(), OpError> {
         for (rel, data) in files {
@@ -1753,7 +1794,7 @@ impl Staged {
     /// The files put in their place: what was there moved aside, then removed once they are in.
     pub(crate) fn put(mut self) -> Result<(), OpError> {
         let Some(tmp) = self.tmp.take() else { return Ok(()) };
-        let r = swap_in(&tmp, &self.to, &|a, b| build_core::fsx::rename(a, b));
+        let r = swap_in(&tmp, &self.to, &|a, b| build_base::fsx::rename(a, b));
         if r.is_err() {
             remove_staged(&tmp);
         }
@@ -1771,7 +1812,7 @@ impl Drop for Staged {
 
 fn remove_staged(p: &Path) {
     writable(p);
-    let _ = build_core::fsx::remove_tree(p);
+    let _ = build_base::fsx::remove_tree(p);
     let _ = std::fs::remove_file(p);
 }
 
@@ -1780,7 +1821,7 @@ fn remove_staged(p: &Path) {
 /// error said: the profile keeps the mod it had. `rename` is the renaming (a test's, to fail it).
 fn swap_in(new: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
-    let aside = std::fs::symlink_metadata(to).is_ok().then(|| build_core::fsx::temporary(to));
+    let aside = std::fs::symlink_metadata(to).is_ok().then(|| build_base::fsx::temporary(to));
     if let Some(old) = &aside {
         rename(to, old).map_err(|e| fail(to, &e))?;
     }
@@ -1794,7 +1835,7 @@ fn swap_in(new: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Resu
     }
     if let Some(old) = &aside {
         writable(old);
-        let _ = build_core::fsx::remove_tree(old);
+        let _ = build_base::fsx::remove_tree(old);
         let _ = std::fs::remove_file(old);
     }
     Ok(())
@@ -2098,7 +2139,7 @@ fn stage_package(from: &Path, to: &Path) -> Result<Staged, OpError> {
     std::fs::create_dir_all(dir).map_err(|e| fail(dir, &e))?;
     let len = std::fs::metadata(from).map_err(|e| fail(from, &e))?.len();
     room_for(dir, len)?;
-    let tmp = build_core::fsx::temporary(to);
+    let tmp = build_base::fsx::temporary(to);
     let staged = Staged::new(tmp.clone(), to);
     (|| -> std::io::Result<()> {
         let mut src = std::fs::File::open(from)?;

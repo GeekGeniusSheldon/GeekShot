@@ -1,0 +1,43 @@
+--- a/Docs/Whats_New.md
++++ b/Docs/Whats_New.md
+@@ -29,6 +29,9 @@
+ - Fix `VkDeviceMemory` imported from a `MTLTexture` not backing the image bound to it, and over-releasing that texture.
+ - Fix leak of the `MTLBuffer` of a host-coherent `VkDeviceMemory` that also holds a `MTLTexture`.
+ - Fix pipeline cache matching incompatible shaders when the only difference was in dynamic buffer offset usage.
++- Fix Metal buffer indices running out in vertex shaders of pipelines whose layout uses Metal argument buffers
++  (_"no free slot to pass it"_ for an implicit buffer, or a high vertex binding given the push constants' index):
++  reserve argument buffer indices only for the descriptor sets in the layout, not for all 16 the device supports.
+ 
+ 
+ 
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -363,17 +363,22 @@
+ 	// We do not need to do anything special for pipeline layout compatibility, as the state tracker handles rebinding as necessary.
+ 	// However, if we try to bind things in a way that would support direct layout compatibility, the state tracker will need to do less rebinding of buffers.
+ 	// So consume the Metal resource indexes in this order:
+-	//   - Fixed count of argument buffers for descriptor sets (if using Metal argument buffers).
++	//   - One argument buffer index per descriptor set, up to the last set that uses one (if using Metal argument buffers).
+ 	//   - Push constants
+ 	//   - Descriptor set content
+ 
+-	// If we are using Metal argument buffers, consume a fixed number of buffer indices for the Metal argument buffers themselves.
+-	for (const MVKDescriptorSetLayout* layout : layouts) {
+-		if (layout->argBufMode() != MVKArgumentBufferMode::Off) {
+-			ret->_mtlResourceCounts.addArgumentBuffers(kMVKMaxDescriptorSetCount);
+-			break;
++	// If we are using Metal argument buffers, consume buffer indices for the Metal argument buffers themselves.
++	// The argument buffer of descriptor set N is bound at Metal buffer index N, so the indices of the sets this
++	// layout has are enough. Reserving kMVKMaxDescriptorSetCount instead (SPIRV-Cross's kMaxArgumentBuffers,
++	// now 16) leaves a stage too few of its 31 buffer indices for the vertex and implicit buffers that are
++	// numbered down from the top, so a vertex stage that needs one fails ("no free slot to pass it").
++	uint32_t argBufCount = 0;
++	for (size_t i = 0; i < layouts.size(); i++) {
++		if (layouts[i]->argBufMode() != MVKArgumentBufferMode::Off) {
++			argBufCount = static_cast<uint32_t>(i + 1);
+ 		}
+ 	}
++	ret->_mtlResourceCounts.addArgumentBuffers(argBufCount);
+ 
+ 	for (uint32_t stage = 0; stage < kMVKShaderStageCount; stage++) {
+ 		ret->_pushConstantResourceIndices[stage] = static_cast<uint8_t>(ret->_mtlResourceCounts.stages[stage].bufferIndex);

@@ -35,7 +35,7 @@ fn main() {
             .map(|n| format!("{n} pipelines")),
         "census" => build_assets::census::census(&romfs, build_core::jobs::default_jobs(), &|f| report.progress(f))
             .and_then(|c| {
-                build_core::fsx::write_atomic(&out.join(build_assets::census::FILE), &c.bytes())?;
+                build_base::fsx::write_atomic(&out.join(build_assets::census::FILE), &c.bytes())?;
                 for s in &c.skipped {
                     report.log(s.clone());
                 }

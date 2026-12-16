@@ -20,7 +20,7 @@
 //! is one of those only when its frame's content is again a zstd frame ([`Nup::is_packed`]).
 
 use crate::zstd::{MAGIC as ZSTD, frame_content_size, starts_as_zstd};
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -999,7 +999,7 @@ pub struct Extracted {
 /// A full drive, said with the file being written and what the drive reports (a drive can refuse a write with room to
 /// spare: the two are told apart).
 fn out_of_space(e: &std::io::Error, dst: &Path, rel: &str, size: u64) -> Option<Error> {
-    if !build_core::is_disk_full(e) {
+    if !build_base::is_disk_full(e) {
         return None;
     }
     let folder = dst.parent().unwrap_or(dst);
@@ -1135,7 +1135,7 @@ pub fn heal(nup: &Nup, t: &Title, out: &Path) -> Result<Vec<(String, usize)>> {
         'titles: for other in nup.titles.iter().rev().filter(|o| o.index != t.index) {
             for (rel, i) in nup.part(other, Part::Exefs) {
                 if rel == m && nup.head(i, 4)? == b"NSO0" {
-                    build_core::fsx::write_atomic(&p, &nup.read(i)?)?;
+                    build_base::fsx::write_atomic(&p, &nup.read(i)?)?;
                     taken.push((m.to_string(), other.index));
                     break 'titles;
                 }

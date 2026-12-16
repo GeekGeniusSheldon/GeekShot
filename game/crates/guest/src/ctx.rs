@@ -179,12 +179,6 @@ impl<'a> GuestCtx<'a> {
         f32::from_bits(self.vs()[n][0] as u32)
     }
 
-    /// The double in the low 64 bits of vector register `n` (`d<n>`).
-    #[must_use]
-    pub fn vreg_f64(&self, n: usize) -> f64 {
-        f64::from_bits(self.vs()[n][0])
-    }
-
     /// Vector register `n` whole: its low and high 64 bits.
     #[must_use]
     pub fn vreg(&self, n: usize) -> [u64; 2] {
@@ -218,11 +212,6 @@ impl<'a> GuestCtx<'a> {
     /// Sets `s<n>`: the float's bits in the low 32 bits, the rest of the register zeroed, as an A64 scalar write.
     pub fn set_vreg_f32(&mut self, n: usize, v: f32) {
         self.vs_mut()[n] = [u64::from(v.to_bits()), 0];
-    }
-
-    /// Sets `d<n>`, the rest of the register zeroed.
-    pub fn set_vreg_f64(&mut self, n: usize, v: f64) {
-        self.vs_mut()[n] = [v.to_bits(), 0];
     }
 
     /// Sets the low 64 bits of vector register `n`, the rest zeroed.

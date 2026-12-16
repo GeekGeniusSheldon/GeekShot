@@ -63,31 +63,17 @@ pub fn mod_profile() -> Option<PathBuf> {
 /// `game_init` only, before the guest's first instruction. The host ends the start when the folder cannot be used
 /// (never the player's own saves instead); a path that is not UTF-8 is refused the same way.
 pub fn saves_profile(folder: &std::path::Path) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let f = crate::c_string(folder.to_str().unwrap_or(""));
-        // SAFETY: a NUL-terminated string the host copies; it returns only when the folder is the saves' now.
-        unsafe { crate::ffi::hos_saves_profile(f.as_ptr()) }
-    }
-    #[cfg(feature = "fake")]
-    crate::fake::set_dir(Dir::Saves, folder);
+    let f = crate::c_string(folder.to_str().unwrap_or(""));
+    // SAFETY: a NUL-terminated string the host copies; it returns only when the folder is the saves' now.
+    unsafe { crate::host::hos_saves_profile(f.as_ptr()) }
 }
 
 /// The player's settings file (a launcher profile's `settings.ini`, `LONGSHOT_PROFILE`, as host/options_path.c chose
 /// it), `None` when none was chosen.
 #[must_use]
 pub fn options_file() -> Option<PathBuf> {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a value call; the host's string is chosen once at the start of main and never freed.
-        crate::host_str(unsafe { crate::ffi::hos_options_file() }).filter(|p| !p.is_empty()).map(PathBuf::from)
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::switch("LONGSHOT_PROFILE")
-            .filter(|p| !p.is_empty())
-            .map(|p| PathBuf::from(p).join("settings").join("settings.ini"))
-    }
+    // SAFETY: a value call; the host's string is chosen once at the start of main and never freed.
+    crate::host_str(unsafe { crate::host::hos_options_file() }).filter(|p| !p.is_empty()).map(PathBuf::from)
 }
 
 /// A switch's value under the A/B within a run (`HOS_AB`): `normal` (the switch as read) unless the A/B names this
@@ -95,20 +81,13 @@ pub fn options_file() -> Option<PathBuf> {
 /// host keeps it by its address.
 #[must_use]
 pub fn ab_value(name: &'static core::ffi::CStr, normal: i32) -> i32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: an atomic read of the host's int (hos_ab_value's own load).
-        let side = unsafe { crate::ffi::hos_ab_side_now.load(core::sync::atomic::Ordering::Relaxed) };
-        if side < 0 {
-            return normal;
-        }
-        // SAFETY: name is a NUL-terminated string that lives for the whole run.
-        unsafe { crate::ffi::hos_ab_value_at(name.as_ptr(), normal, side) }
+    // SAFETY: an atomic read of the host's int (hos_ab_value's own load).
+    let side = unsafe { crate::host::hos_ab_side_now.load(core::sync::atomic::Ordering::Relaxed) };
+    if side < 0 {
+        return normal;
     }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::ab_value(name, normal)
-    }
+    // SAFETY: name is a NUL-terminated string that lives for the whole run.
+    unsafe { crate::host::hos_ab_value_at(name.as_ptr(), normal, side) }
 }
 
 /// The main screen's shape (`hos_screen_ratio`, width over height), which the host sets before it first reads the
@@ -129,14 +108,42 @@ pub fn screen_aspect() -> Option<f32> {
 /// An environment switch's value (`gpu/vk/switches.def`), `None` when it is not set.
 #[must_use]
 pub fn switch(name: &str) -> Option<String> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let name = crate::c_string(name);
-        // SAFETY: a NUL-terminated name; the host returns null or the C library's string, copied at once.
-        crate::host_str(unsafe { crate::ffi::hos_switch(name.as_ptr()) })
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::switch(name)
+    let name = crate::c_string(name);
+    // SAFETY: a NUL-terminated name; the host returns null or the C library's string, copied at once.
+    crate::host_str(unsafe { crate::host::hos_switch(name.as_ptr()) })
+}
+
+/// Whether a switch's value says off, by the switches' one rule (`env_value_off`, gpu/vk/compat/longshot_env.h): empty,
+/// `0`, `false`, `off` or `no`, any case, the spaces and tabs around it (and line ends after it) not counted.
+#[must_use]
+pub fn switch_value_off(v: &str) -> bool {
+    let t = v.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r', '\n']);
+    t.is_empty() || ["0", "false", "off", "no"].iter().any(|w| t.eq_ignore_ascii_case(w))
+}
+
+/// Whether a switch is on: set to a value that does not say off (`env_on`).
+#[must_use]
+pub fn switch_on(name: &str) -> bool {
+    switch_on_or(name, false)
+}
+
+/// `default` while a switch is unset, else on unless its value says off (`env_on_or`).
+#[must_use]
+pub fn switch_on_or(name: &str, default: bool) -> bool {
+    switch(name).map_or(default, |v| !switch_value_off(&v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::switch_value_off;
+
+    #[test]
+    fn a_switch_value_says_off_as_the_c_reads_it() {
+        for v in ["", "  ", "0", "false", "OFF", "No", " no\r\n", "\tFalse ", " 0 "] {
+            assert!(switch_value_off(v), "{v:?}");
+        }
+        for v in ["1", "on", "yes", "2", "00", "nope", "off2", "\n0", "o ff"] {
+            assert!(!switch_value_off(v), "{v:?}");
+        }
     }
 }

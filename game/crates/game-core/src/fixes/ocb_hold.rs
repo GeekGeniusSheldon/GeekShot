@@ -69,30 +69,6 @@ pub fn hold_ms() -> i64 {
     HOLD_MS.load(Ordering::Relaxed)
 }
 
-/// A hold's text in ms (`game_ocb_hold_ms`), written as the gone switch `HOS_OCB_HOLD_MS` took it: not set or
-/// empty, `default_ms`; a whole number of ms (at most [`HOLD_MAX_MS`]); 0, a negative whole number or `off`: 0;
-/// anything else, `default_ms`. Never below 0.
-#[must_use]
-pub fn parse_hold_ms(value: Option<&str>, default_ms: i64) -> i64 {
-    if let Some(v) = value.filter(|v| !v.is_empty()) {
-        if v == "off" {
-            return 0;
-        }
-        let neg = v.starts_with('-');
-        let digits = if neg { &v[1..] } else { v };
-        let mut n: i64 = 0;
-        for b in digits.bytes().take_while(u8::is_ascii_digit) {
-            if n < HOLD_MAX_MS {
-                n = n * 10 + i64::from(b - b'0');
-            }
-        }
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-            return if neg { 0 } else { n.min(HOLD_MAX_MS) };
-        }
-    }
-    default_ms.max(0)
-}
-
 /// The hold's state between updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hold {
@@ -620,18 +596,6 @@ mod tests {
         assert_eq!(key(&a, MGR, 0), key(&b, MGR, 0));
         assert_ne!(key(&a, MGR, 1), key(&b, MGR, 1));
         assert_ne!(key(&a, MGR, -1), key(&a, MGR + 0x1000, -1));
-    }
-
-    #[test]
-    fn the_old_switch_reads_as_the_c_read_it() {
-        assert_eq!(parse_hold_ms(None, 2000), 2000);
-        assert_eq!(parse_hold_ms(Some(""), 2000), 2000);
-        assert_eq!(parse_hold_ms(Some("500"), 2000), 500);
-        assert_eq!(parse_hold_ms(Some("off"), 2000), 0);
-        assert_eq!(parse_hold_ms(Some("-3"), 2000), 0);
-        assert_eq!(parse_hold_ms(Some("9999999999999"), 2000), HOLD_MAX_MS);
-        assert_eq!(parse_hold_ms(Some("5s"), 2000), 2000);
-        assert_eq!(parse_hold_ms(Some("-"), 2000), 2000);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // A GPU that stops finishing work ends the game with a report (vk_replay.cpp gpu_hang_watch_start): NVIDIA's Xid 109 never
 // returned VK_ERROR_DEVICE_LOST and the game froze. A timeline stuck behind what was sent ends the process after
 // RX_VK_GPU_HANG_SEC, a lost device at once; a moving timeline and =0 never. Each case its own process; the cut's tick is 100 ms, not 1 s.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"

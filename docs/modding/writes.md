@@ -11,8 +11,9 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 
 > **Status:** written and tested without the game (the fake game, and the runtime with a scripted game); **not yet run
 > in the game**, but for `player.setSpeedRate` and `clearSpeedRate`: run in the game on Windows (walk, run and swim
-> at 2x and 0.5x and after the clear, with the Cheats mod's Movement speed too, another mod's call refused, the hold
-> let go when its mod stopped; Linux and the Steam Deck not yet). What a game run has to confirm for the rest is
+> at 2x and 0.5x and after the clear, with the Cheats mod's Movement speed too, the hold let go when its mod stopped;
+> Linux and the Steam Deck not yet; several mods' rates multiplied and the rates by gait not yet). `player.state().gait`
+> read a full run as `"run"` in a game run on Linux; its walk and sprint, not yet. What a game run has to confirm for the rest is
 > listed [at the end](#not-yet-checked-in-the-game).
 
 ## What a mod can write
@@ -23,7 +24,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | `player.set({ maxLife?, life?, rupees? })` (`longshot/player`) | Link's heart containers (`PlayerStatus.MaxLife`, quarter hearts), his health (`PlayerStatus.Life`) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | `maxLife` 4 to 80, whole hearts (a multiple of 4: 1 to 20 hearts); life 0 (a defeat, as `player.kill`) to his heart containers (`player.state().maxLife`, or the `maxLife` given in the same call); rupees 0 to his wallet's size (`player.state().maxRupees`) |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
-| `player.setSpeedRate(rate)`, `player.clearSpeedRate()` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it (the two together 0.25 to 4 times his own). One mod holds it at once. `setSpeedRate` is taken in play only (`false` outside it, whoever holds the rate); in play, another mod's `setSpeedRate` throws `ArgumentError` naming the holder. `clearSpeedRate` ends the mod's own hold at any time, a load too (`true` when it held one) | 0.25 to 4 |
+| `player.setSpeedRate(rate, { gait })`, `player.clearSpeedRate({ gait })` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it; with a `gait` (`"walk"`, `"run"`, `"sprint"`), only while `player.state().gait` is that one. Each mod holds its own rates (one on every path, one for each gait), and every mod's multiply: Movement speed, the rates on every path and the rates for his gait now together 0.25 to 4 times his own. `setSpeedRate` is taken in play only (`false` outside it, and with a gait on a build where `player.state.gait` is absent). `clearSpeedRate` ends the mod's own hold for a gait, or with none all of its holds, at any time, a load too (`true` when it held one) | 0.25 to 4 |
 | `world.travel(map)` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
 
 The first four, and `player.setSpeedRate`, return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
@@ -85,9 +86,14 @@ against his own records frame by frame. Either way the next frame reads it.
 outside it), but nothing waits for the frame's writes: a taken call sets the rate at once, in Longshot's own state, and
 Link's next update takes it, and each update after it, across maps and loads, until it is cleared.
 `player.clearSpeedRate` is not a write either: it ends the mod's own hold at any time, in a load or on the title
-screen too. From his next update his speed is what the Cheats mod's Movement speed alone makes it: his own at 100%,
-twice it at 200%, as before the hold (the two multiply while it lasts). Neither counts toward the frame's 64 writes,
-and the table below is the flags' and `player.set`'s.
+screen too. From his next update his speed is what the Cheats mod's Movement speed and the other mods' rates make it:
+his own at 100% with no other rate, twice it at 200%, as before the hold (all of them multiply while it lasts).
+Neither counts toward the frame's 64 writes, and the table below is the flags' and `player.set`'s.
+
+**A lock-on block is a hold too.** `player.blockLockOn()` returns a handle at any time, in a load too, and Link's next
+update keeps him from locking on, and each update after it, across maps and loads, until the last block any mod holds
+is released or its mod stops ([Link's lock-on](actors.md#what-link-is-z-targeting)). It counts toward no frame's
+writes.
 
 **What is refused, and how.** In this order (the game and the fake game alike):
 
@@ -252,6 +258,9 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 
 These need a run in the game before the writes leave preview:
 
+- Link's gait (`player.state().gait`): a slow walk read as `"walk"` and a sprint (the dash held) as `"sprint"`, child and
+  adult; a rate for one gait (`setSpeedRate(rate, { gait })`) only while he moves at it, and several mods' rates
+  multiplied (a full run read as `"run"` in a run on Linux);
 - a switch written through the game's setter shows up by the next frame, and is in the next save;
 - Link's life and magic, written in place, are in the next save;
 - the HUD follows a life or rupee write (the hearts and the rupee count redraw). It follows a `maxLife` write: run in the

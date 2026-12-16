@@ -12,6 +12,7 @@ api = { workspace = true, default-features = false }
 a64.workspace = true
 build-assets.workspace = true
 build-compile.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 build-tools = { workspace = true, features = ["install"] }
 # (from-source: the source's own shaders)
@@ -40,6 +41,7 @@ sites.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ui.workspace = true
+wire.workspace = true
 
 # (build.rs: the Windows program's version resource)
 [build-dependencies]

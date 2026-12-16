@@ -2,6 +2,7 @@
 // publishes the unrolled pipeline between; subgroup sizes kept (wave64 layers, 32-lane postpass); two-tier headroom; the
 // worker's own calls; a stale job on a reused handle cancelled; the direct-unroll (Lite) path; make_context's tuning.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan.h>
 #include "std_all.h"
 #include <condition_variable>

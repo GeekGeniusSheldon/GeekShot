@@ -231,13 +231,18 @@ pub const PLAYER_STATUS_VTABLE: u64 = 0x84c0_b710;
 /// by the player as the pause menu) and UISystemWindowScreen are left alone.
 pub const MOD_HIDDEN_VTABLES: [u64; 7] =
     [0x84c0_91f8, 0x84c0_56b8, 0x84c0_9678, 0x84c0_8e60, 0x84c0_42e8, 0x84c0_ffb0, 0x84c0_a4f8];
+/// UIAttentionLockOnScreen, the lock-on cursor's 2D screen, by vtable as [`MOD_HIDDEN_VTABLES`]: undrawn while a mod
+/// hides the lock-on cursor (`setHudVisibility("lockOn", false)`, `game_core::hud::lock_on`), the cursor's arrows by the
+/// core's site `hud.lockOnHidden`.
+pub const LOCK_ON_VTABLE: u64 = 0x84c0_3f50;
+
 /// The HUD's other screens a mod's `hideGameHud` hides while a conversation has the 2D layer let go for its log (as
 /// the layer hides them otherwise, those drawn on it), by vtable as [`MOD_HIDDEN_VTABLES`]: UIAttentionLockOnScreen,
 /// UINumDisplayScreen, UINumDisplayMiniGameScreen, UIPlayerStatusMiniGameScreen, UITimerScreen, UIPickUpScreen,
 /// UIActionGuideTipsScreen, UIActionGuideTutorialScreen, UIEventSkipScreen, UIPointerScreen, UIEnemyInfoScreen. Menus,
 /// fades and the system's screens are left alone.
 pub const CONVERSATION_HIDDEN_VTABLES: [u64; 11] = [
-    0x84c0_3f50,
+    LOCK_ON_VTABLE,
     0x84c0_a140,
     0x84c0_9da8,
     0x84c0_b378,

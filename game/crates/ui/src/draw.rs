@@ -372,6 +372,20 @@ impl DrawList {
 
     /// A quad drawn with `texture`.
     pub fn quad(&mut self, q: Quad, texture: Texture) {
+        // (wholly outside its clip's rect, what it draws grown by a pixel's fringe and a shadow's blur: nothing of it
+        //  would show, a row scrolled out of its list's view)
+        if q.clip != 0
+            && let Some(c) = self.clips.get(q.clip as usize)
+        {
+            let grow = if q.kind == quad::SHADOW { 3.0 * q.blur.max(0.0) + 1.0 } else { 1.0 };
+            if q.rect[2] + grow <= c.rect[0]
+                || q.rect[0] - grow >= c.rect[2]
+                || q.rect[3] + grow <= c.rect[1]
+                || q.rect[1] - grow >= c.rect[3]
+            {
+                return;
+            }
+        }
         let at = u32::try_from(self.quads.len()).unwrap_or(u32::MAX);
         self.quads.push(q);
         if texture != Texture::None && !self.textures.contains(&texture) {

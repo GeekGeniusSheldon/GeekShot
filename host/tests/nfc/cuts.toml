@@ -8,9 +8,49 @@ block = "HLE(_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE)"
 source = "host/nn_nfp.c"
 between = ["static int tag_ending(const char *name) {", "/* The folder listed again, at most once a second (nfc_lk held) */"]
 
+[nfc_tap]
+source = "host/nn_nfp.c"
+block = "int hos_nfc_tap(int index) {"
+
+[nfc_detection]
+source = "host/nn_nfp.c"
+parts = [{block = "HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE)"}, {block = "HLE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE)"}]
+
 [[nfc_model_info.mutant]]
 name = "the figure's type read as the series (#2489)"
 replace = [["m[3] = tag[0x5a];", "m[3] = tag[0x57];"]]
+
+[[nfc_tap.mutant]]
+name = "another tag held while the game reads one is swapped in under it"
+replace = [["dev_state = ST_REMOVED;   /* (its area closed by area_load below) */", "(void)0;"]]
+
+[[nfc_tap.mutant]]
+name = "the same figure's tag held again, other bytes and all, reloads its area"
+replace = [["} else if (reading && !memcmp(next, tag, 3) && !memcmp(next + 4, tag + 4, 4) && !memcmp(next + 0x54, tag + 0x54, 8)) {", "} else if (reading && !memcmp(next, tag, TAG_SIZE)) {"]]
+
+[[nfc_tap.mutant]]
+name = "a file that is no tag's read into the tag held, wiping it"
+replace = [["} else if (!load_tag(nfc_files[index].path, next)) {", "} else if (!load_tag(nfc_files[index].path, next) && (memset(tag, 0, TAG_SIZE), 1)) {"]]
+
+[[nfc_tap.mutant]]
+name = "the same model taken for the same figure, whatever its UID"
+replace = [["!memcmp(next, tag, 3) && !memcmp(next + 4, tag + 4, 4) && ", ""]]
+
+[[nfc_tap.mutant]]
+name = "the UID's second part (bytes 4-7) left out of the same figure's"
+replace = [["!memcmp(next + 4, tag + 4, 4) && ", ""]]
+
+[[nfc_tap.mutant]]
+name = "the same UID taken for the same figure, whatever its model"
+replace = [[" && !memcmp(next + 0x54, tag + 0x54, 8)", ""]]
+
+[[nfc_detection.mutant]]
+name = "the tag held after the game's was taken off is dropped when the game stops"
+replace = [["tag_held = tag_held && dev_state != ST_FOUND && dev_state != ST_MOUNTED;", "tag_held = 0;"]]
+
+[[nfc_detection.mutant]]
+name = "a tag the game has not found is dropped when it stops again (only the first stop after a removal keeps it)"
+replace = [["tag_held = tag_held && dev_state != ST_FOUND && dev_state != ST_MOUNTED;", "tag_held = dev_state == ST_REMOVED && tag_held;"]]
 
 [[nfc_add_file.mutant]]
 name = "the list stops at 256 in the folder's order"

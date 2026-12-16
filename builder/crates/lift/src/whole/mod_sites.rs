@@ -6,8 +6,8 @@
 //! With no mod's sites given nothing here changes the lift: no key part, no file (one a lift with them left is taken
 //! out).
 
-use build_core::key::Key;
-use build_core::{Result, fsx};
+use build_base::key::Key;
+use build_base::{Result, fsx};
 use cfg::plan::Plan;
 use sites::modsites::{self, Around, ModTable};
 use std::collections::BTreeSet;

@@ -440,7 +440,7 @@ it again), and gives that start `LONGSHOT_BENCHMARK=menu` and the rest the same 
 Play holds its profile while it builds and while the game runs, `build --profile` while it builds (a build and a
 play of one profile never run together), and `mod settings` for the few seconds it changes a profile's settings (a Play
 then is told the profile is in use): an OS file lock on `<profile>/.longshot.lock`
-(`build_core::lock::ProfileLock`), which goes with the builder however it ends (a crash too), and the builder's pid in
+(`build_base::lock::ProfileLock`), which goes with the builder however it ends (a crash too), and the builder's pid in
 `<profile>/.longshot.pid` beside it (Windows keeps a locked file's bytes from every other program). A second start for
 the same profile (a second click on the icon, Steam's Play again, the game started by itself while one runs) starts no
 second game writing the same saves (`longshot-builder/src/single.rs`):
@@ -457,12 +457,12 @@ said on stderr and played without one. `longshot-builder doctor` says whether a 
 ### The saves held while the game runs
 
 Each run of the game, a restart's too, holds the profile's saves: an OS file lock on
-`<profile>/.longshot-save-transfer.lock` (`build_core::lock::SaveLock`), the launcher's own save lock, the same file and
+`<profile>/.longshot-save-transfer.lock` (`build_base::lock::SaveLock`), the launcher's own save lock, the same file and
 the same lock (exclusive; on Windows opened shared with no one; made when missing, never cut short; a link or a folder
 there refused, `save_lock_invalid`). The launcher holds it while it changes a save (an import, a copy, an edit of its
 progress) until the file is replaced, so no edit replaces a save under a running game, even one started without the
 launcher. The launcher also holds it from just before it starts the builder until the builder runs, then lets it go:
-play tries again every 25 ms for at most five seconds (`build_core::lock::SAVE_WAIT`). Still held after that, the game
+play tries again every 25 ms for at most five seconds (`build_base::lock::SAVE_WAIT`). Still held after that, the game
 is not started (`saves_busy`, said as `profile_unwritable` is; exit status 121). It is taken after the update, not
 across it, so an edit can run while the game is built, and let go as the game ends.
 
@@ -623,8 +623,8 @@ fetching a URL, no adding a source), and trust is never granted over it: an op t
 window of the builder's own (`ui::Ui::confirm`, `BuilderCx::confirm`: Enter, Escape, closing it and any key in its first
 0.4 s decline; only a click on Accept accepts; with no window possible it says so, `confirm_declined`, and declines).
 
-Every message is a frame of `build_core::frame`'s format (the game's side builds the same file: `builder_link.rs`'s
-`frame`): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
+Every message is a frame of `wire::frame`'s format (a crate both sides take, as its pads' and files' records:
+`builder/crates/wire`): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
 little-endian), then at most 16 KiB. The channel takes one type, `BUILDER_JSON` (14; outside the types of the builder's
 other connections, 1 to 13 and 15, which refuse it): the game's requests plain, the builder's replies and events with the reply bit (`0x8000`). Its
 payload is one JSON message (a line's text, with no newline). A message over 16 KiB goes as a run of frames, each but
@@ -957,6 +957,66 @@ place), and a library is tens of MB a target a head, so the server keeps the las
   `vk_shader.cpp`, `vk_bank.cpp` or `vk_state.h` makes every player translate every program again
   ([switches](switches.md#adding-or-removing-a-switch)).
 
+## Build on one PC for another
+
+A fast Linux PC can do the compile for a slower one, such as a Steam Deck. What moves is the **object store**, not the
+game folder: the second PC runs its own build, finds every object in the store it was given, and only reads the game,
+links and puts the folder together. No key holds a path or names the PC ([the builder](builder.md#the-compile)), so
+the store works in any folder.
+
+On both PCs, with the same release's `longshot-builder` saved as `Longshot` in a folder of its own, from that folder:
+
+```sh
+# the fast PC
+LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "$HOME/Games/game.nup" --prepare-shaders off --output text
+rsync -a Longshot store deck@steamdeck:longshot-deck/
+# the other PC, in that folder
+LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "$HOME/Games/game.nup" --output text
+```
+
+with each PC's own path to its .nup, and the other PC's user, host and folder in the `rsync` line.
+
+The second build's log says how it went: `compile: 0 of 892 units compiled now`. `store/` can be deleted after it,
+which frees little: the work folder's objects are hard links to the store's
+([the stores](builder.md#the-stores-and-the-work-folder)).
+
+The [fast check](#play) reads neither `RX_MARCH` nor `LONGSHOT_STORE`: a folder whose game folder is current builds
+nothing. On the first PC that leaves the store empty, and on the second a retry with a better store compiles nothing.
+Delete the folder's `builds/` first (its `profile/` keeps the saves).
+
+- **The same on both:** the release, `RX_MARCH`, the upscalers (`--upscaler`), the profile's code mods, the other build
+  switches and the game's version. One that differs is never a wrong build: the objects it changes are compiled there.
+- **`RX_MARCH` must be given on both.** Without it the game is built at `-march=native`, whose flags name the PC's CPU:
+  no object of the game's is found on another model. `x86-64-v3` is what every supported CPU has, the Deck's
+  Zen 2 included, and the level of a release's prebuilt third-party objects, so those are still taken. What it costs in
+  play against `native` has not been measured.
+- **Play needs no `RX_MARCH`.** It is not in the stamp [the fast check](#play) compares, so the build stays current. Any
+  later build without it (a new release, a code mod, an upscaler) compiles the whole game again for that PC's CPU.
+- **The launcher** does not pass `RX_MARCH` to the builder, and lists only the versions it built, so this is for a
+  folder without it.
+- **The game folder itself does not move.** Its romfs index holds the .nup's absolute path, and its stamp that path and
+  the file's time: the other PC would build it again.
+- **The shaders are prepared on the PC that plays.** The pipeline cache is the GPU's and its driver's, and the
+  translated programs' stamp holds what the translator is told of the GPU (`translator_stamp`, `gpu/vk/vk_shader.cpp`).
+  Hence `--prepare-shaders off` on the first PC.
+- **Over SSH, start it as a service.** SteamOS ends a session's processes when its SSH connection closes, `nohup` and
+  `setsid` too: `systemd-run --user --working-directory="$PWD" bash -c '<the command>'` keeps the build going, as long
+  as the user's systemd stays up: a Desktop session logged in on the Deck, or lingering on (`loginctl enable-linger`).
+  The Deck run below had its Desktop session open.
+- **Linux to Linux.** A Windows builder makes no Linux game.
+- **Your own PCs only.** The store holds the game's code, compiled: it never goes to anyone else, nor to the forge, the
+  chat or a file host ([the rule with no exceptions](../../../CONTRIBUTING.md#the-rule-with-no-exceptions)). Give
+  nobody else write access to it: the second PC runs what is in it ([what the builder
+  trusts](#what-the-builder-trusts)).
+
+Measured with nightly-1528, no upscaler and no mods, shaders not prepared: an i7-9700K compiled 575 of the 892 units (the
+rest were prebuilt) in a build of 9 min 1 s. Its store, 948 MB, given to a Ryzen 9 7900X with an empty cache and
+another path to the .nup: 0 units compiled, 1 min 29 s, most of it the romfs's index, and `longshot-game` and
+`longshot_vk.so` the same bytes as the first PC's. The same store on a Steam Deck (LCD, SteamOS 3.9): 0 units compiled,
+the game linked 20 s in, and the build took 18 min 49 s, nearly all of it the shaders (1050 s), where the Deck's own
+build, of nightly-1542 through the launcher, had compiled for 582 s before its shaders (930 s) could start. The game then started with no rebuild and ran the
+benchmark through.
+
 ## Build switches
 
 Read by the builder, not the game, so they are not in `switches.def`. An on/off switch follows the game's rule: unset,
@@ -994,9 +1054,9 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `RX_GAME_MODULE=1\|runtime-libc` | (Linux, development) The lifted game linked apart as `game.so` beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-runtime) |
 | `LONGSHOT_FP_NAN_MID=1` | The hot units' float slow paths with a middle path ([the lift](#the-lift-switches), below; off by default since 2026-11-29); `LONGSHOT_FP_NAN_MID_SKIP=<entries>` leaves those functions out of it |
 | `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
-| `LONGSHOT_SLIM=0\|<parts>` | The lifted code not written smaller, as before ([the lift](#the-lift-switches), below); a list names the parts that are (`marks`, `mark_calls`, `slow`, `sync`, with commas between; any other word stops the lift). On by default (unset, `1` or any on word): `marks,slow,sync` |
+| `LONGSHOT_SLIM=0\|<parts>` | The lifted code not written smaller, as before ([the lift](#the-lift-switches), below); a list names the parts that are (`marks`, `mark_calls`, `slow`, `sync`, `summaries`, with commas between; any other word stops the lift). On by default (unset, `1` or any on word): `marks,slow,sync,summaries` |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
-| `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
+| `RX_MARCH=<level>` | The game's CPU level ([building for another PC](#build-on-one-pc-for-another)). Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
 | `RX_VK_LTO=0` | The renderer's own files built each on its own, not as ThinLTO bitcode optimised together at its link. Default: ThinLTO on Linux (Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, the link ~5 s longer on 24 threads); Windows builds file by file |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |
@@ -1058,13 +1118,15 @@ in the lift's key and every function's: turning it on or off lifts every unit ag
 the game's loop is 8 to 9 % shorter in the Market, Hyrule Field and Lake Hylia; the Steam Deck spends 7 to 9 % less CPU
 time a frame (#2235).
 `LONGSHOT_SLIM` has the lifted code written smaller, the same to the game, unless it is an off word (`0`, `off`, `no`,
-`false`, empty), which lifts it as before. Unset or an on word (`1`, `on`, `yes`, `true`) enables `marks,slow,sync`: `marks`, a page
+`false`, empty), which lifts it as before. Unset or an on word (`1`, `on`, `yes`, `true`) enables `marks,slow,sync,summaries`: `marks`, a page
 mark asks the GPU's page bitmap for its first page alone and is made out of line; `slow`, an interrupt poll's and a float
 slow path's calls keep the general registers; `sync`, a register written on some ways into a block is stored to the
-context on those ways, so that the others neither load nor store it ([the builder](builder.md#smaller-lifted-code)). A
+context on those ways, so that the others neither load nor store it; `summaries`, a direct call stores only the registers
+its callee (or what it runs) may read and those the caller may read after it ([the builder](builder.md#smaller-lifted-code)). A
 list (`LONGSHOT_SLIM=marks,sync`) takes those parts alone; `mark_calls`, in a list only, makes each mark a call, the
 smallest code and more instructions run. It is in the lift's key and every function's: a change of it lifts every unit
-again. `dev lift --slim <the same>` and `dev words --slim <the same>` do it for one lift.
+again. `dev lift --slim <the same>` sets these parts for one lift. `dev words --slim <the same>` sets the parts that
+apply to straight-line code (`summaries` does not: it is made for a whole lift).
 A function of more than 60,000 mid IR instructions is split into pieces of
 about 20,000 for the compiler (`longshot-builder dev lift --split-over N --split-piece N`; `0`: no split), and lifted units are
 compiled with two caps on LLVM's slowest passes (`-mllvm -cgpp-huge-func=1000 -grow-region-complexity-budget=1000`).
@@ -1160,10 +1222,15 @@ A vendor DLL in the game folder that is not the pinned one (the player's own, ne
 - **What a running compiler holds** is the resident memory of the compiler and all its descendants. A compiler that
   has ended counts 0, and so does a counter that can't be read.
 - The free memory is read again every second, so a program opened during a build makes later compiles wait.
-- **One gate for the build**: the shader preparation that runs beside the compile on a first build (9.5 GB, or
+- **One gate for the build**: the shader preparation that runs beside the compile on a first build (9.5 GB; on Linux
   `LONGSHOT_MEM_LIMIT_GB` when that is less) waits in the same gate until it fits beside the compilers running, or none
   is in. It counts in the room like a compiler but not toward the compilers that always run, so the compile goes on
-  while it runs.
+  while it runs. The game is told the room it was let in for (`LONGSHOT_PREPARE_MB`). On Windows its need is 9.5 GB
+  and 768 MB for each worker past half the CPUs, never cut to the limit, and it goes in only when that fits with 1 GB
+  more for each of the compilers that always run (up to 4, which come in beside it whatever is left; 1 GB is a C++
+  unit's estimate, `compile::CXX_MB`), never for the gate being empty: its translation takes a worker past half the
+  CPUs only as that room allows ([the run](shader-preparation.md#the-run)). A PC without that room before the shader
+  step (16 GB, or a lower limit) prepares after the finish instead, and none is let in once that step has come.
 
 The scheduler starts the costliest units first; when the first waiting one does not fit, the next that does starts
 instead, so the CPUs stay busy while a big one waits for room.
@@ -1351,7 +1418,7 @@ the build log, `build.log` in the work folder.
 | `disk_full`, `drive_error` | No room, or the drive could not read its own files | Free room; repair the drive (`chkdsk <drive> /f` on Windows) |
 | `not_built_here` | `verify` of a folder this builder did not build (no `longshot_build.json`) | `build` into it once |
 | `profile_unreadable` | A profile's `profile.json` that is not a JSON object or is of a newer format, or a profile with no copy where `--profile` needs one | Set the game up again from the launcher, update Longshot, or give `--game` |
-| `tools_incomplete`, `stage_not_ready` | The program carries no pack (a developer's build) and is not in a checkout, or a build tool is missing | `--root <checkout>`, or a release's `longshot-builder` |
+| `tools_incomplete` | The program carries no pack (a developer's build) and is not in a checkout, or a build tool is missing | `--root <checkout>`, or a release's `longshot-builder` |
 | `tool_failed` | A tool the build ran failed | Read `build.log` |
 | `license_not_accepted`, `bad_license` | An upscaler's vendor files are needed without its license in `--accept-licenses`, or a name there is not `nvidia`, `amd` or `intel` | Accept the license, or build without that upscaler |
 | `download_failed` | A vendor's runtime could not be downloaded, or its SHA-256 did not match | Check the connection and build again |

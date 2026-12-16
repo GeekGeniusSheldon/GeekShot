@@ -20,6 +20,13 @@ pub fn pouch_count(caller: &mut impl Caller, frame: u64, manager: u64) -> Result
     Ok(caller.call_at(f, frame, &[manager, frame, 0, 0])? as i32)
 }
 
+/// The most of the content the name record at `frame` names that Link can hold now (the manager, the record, 0, 0, as
+/// [`pouch_count`]'s), run on the stack at `frame`: the pouch's add cuts its count to it.
+pub fn pouch_max(caller: &mut impl Caller, frame: u64, manager: u64) -> Result<i32, GameCallError> {
+    let f = func(Location::items_pouchMax)?;
+    Ok(caller.call_at(f, frame, &[manager, frame, 0, 0])? as i32)
+}
+
 /// Runs the event action OneShotRequestOpenPickUpWindow over the event built at `event` (as [`add_or_remove`]'s: the
 /// action reads the item's name through the same pointers).
 pub fn pick_up_window(caller: &mut impl Caller, event: u64) -> Result<(), GameCallError> {
@@ -52,5 +59,21 @@ mod tests {
         assert_eq!(pouch_count(&mut g, 0x9000_0000, 0x9100_0000), Ok(-1));
         locations::reset();
         assert_eq!(pouch_count(&mut g, 0x9000_0000, 0x9100_0000), Err(GameCallError::NotInBuild("items.pouchCount")));
+    }
+
+    #[test]
+    fn the_most_is_the_functions_int_with_the_counts_arguments() {
+        fake::reset();
+        locations::reset();
+        fake::add_function(0x8121_0000, |a| {
+            assert_eq!((a[0], a[1], a[2], a[3]), (0x9100_0000, 0x9000_0000, 0, 0), "the count's arguments");
+            CallResult { x0: 9, ..CallResult::default() }
+        });
+        locations::set(Location::items_pouchMax, 0x8121_0000);
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = guest::GuestCtx::new(&mut raw);
+        assert_eq!(pouch_max(&mut g, 0x9000_0000, 0x9100_0000), Ok(9));
+        locations::reset();
+        assert_eq!(pouch_max(&mut g, 0x9000_0000, 0x9100_0000), Err(GameCallError::NotInBuild("items.pouchMax")));
     }
 }

@@ -1332,35 +1332,6 @@ fn diagnostic_dirs(input: &mut Input, env: &Env, cwd: &Path, notes: &mut Vec<Str
     }
 }
 
-/// The game's arguments as host/sandbox_linux.c user_folders reads them: --user, --romfs, the image.
-#[derive(Default)]
-struct Args {
-    user: Option<OsString>,
-    image: Option<OsString>,
-    romfs: Option<OsString>,
-    /// `--mod-tests <folder>`: the test mode's folder.
-    mod_tests: Option<OsString>,
-}
-
-fn args_of(args: &[OsString]) -> Args {
-    let mut a = Args::default();
-    let mut it = args.iter();
-    while let Some(x) = it.next() {
-        match x.as_bytes() {
-            b"--romfs" => a.romfs = it.next().cloned().or(a.romfs),
-            b"--compile-shaders" => {
-                it.next();
-            }
-            b"--mod-tests" => a.mod_tests = it.next().cloned().or(a.mod_tests),
-            b"--user" => a.user = it.next().cloned().or(a.user),
-            b"--trace" | b"--prepare-shaders" | b"--mod-dev" => {}
-            _ if a.image.is_none() => a.image = Some(x.clone()),
-            _ => {}
-        }
-    }
-    a
-}
-
 /// The player's .nup the RomFS index names (host/romfs_index.c hos_romfs_index_nup_of: "LSRI", version 1, the path's
 /// length at 0x38, the path after the 64-byte header).
 fn nup_named(index: &Path) -> Option<PathBuf> {
@@ -1420,7 +1391,7 @@ pub fn gather(
     // channel's start (crate::channel::Start::of); a game folder's user/ that is a link served by its real folder and
     // by the link's spelling, which the game names it by: each listed and written in USER_SUBDIRS alone, never the
     // link itself written)
-    let a = args_of(args);
+    let a = build_base::game_args::GameArgs::read(args);
     let beside = a.image.is_none() && (game.join("image.bin").exists() || game.join("data/image.bin").exists());
     let get = |k: &str| var(env, k).map(OsStr::to_owned);
     if let Some(u) = crate::user_folder::user_of(program, args, cwd, &get, false, &mut notes) {
@@ -1552,10 +1523,9 @@ pub fn gather(
             }
         }
     }
-    // (the test mode's folder, `--mod-tests` else HOS_MOD_TESTS, as the game reads it (mod_tests.rs start): the game
-    // names its mods in LONGSHOT_DEV_MODS only once started, past this plan, so the folder that holds them is read)
-    let tests = a.mod_tests.as_deref().filter(|t| !t.is_empty()).or_else(|| var(env, "HOS_MOD_TESTS"));
-    let tests = tests.filter(|t| t.as_bytes() != b"0");
+    // (the test mode's folder as the game takes it: the game names its mods in LONGSHOT_DEV_MODS only once started,
+    // past this plan, so the folder that holds them is read)
+    let tests = build_base::game_args::mod_tests_folder(a.mod_tests.as_deref(), var(env, "HOS_MOD_TESTS"));
     let dev = var(env, "LONGSHOT_DEV_MODS").map(OsStr::as_bytes).unwrap_or_default().split(|&c| c == b':');
     for (name, part) in dev.map(|p| ("LONGSHOT_DEV_MODS", p)).chain(tests.map(|t| ("HOS_MOD_TESTS", t.as_bytes()))) {
         let Some(d) = whole(Some(OsStr::from_bytes(part)), cwd) else { continue };
@@ -2486,6 +2456,12 @@ mod tests {
         let args = [OsString::from("--mod-tests"), other.clone().into()];
         let (i, _) = gathered(&env, &exe, &args, &game);
         assert!(i.read_only.contains(&other) && !i.read_only.contains(&mods), "--mod-tests wins, as the game's");
+        // (given empty or 0, the switch is off, as the game takes it, whatever HOS_MOD_TESTS says)
+        for off in ["", "0"] {
+            let args = [OsString::from("--mod-tests"), off.into()];
+            let (i, _) = gathered(&env, &exe, &args, &game);
+            assert!(!i.read_only.contains(&mods), "--mod-tests {off:?}: off, {:?}", i.read_only);
+        }
         env.insert("HOS_MOD_TESTS".into(), "0".into());
         let (i, _) = gathered(&env, &exe, &[], &game);
         assert!(!i.read_only.contains(&mods), "HOS_MOD_TESTS=0: off");
@@ -3032,15 +3008,31 @@ mod tests {
         }
     }
 
+    /// No switch of the game nor its value is read as its image (host/hos_main.c): a start with nothing but a switch
+    /// is given the game folder's RomFS; one with an image named after it, that image.
     #[test]
-    fn the_game_s_arguments() {
-        let a =
-            args_of(&["--romfs", "r", "--user", "u", "--compile-shaders", "most", "img.bin", "x"].map(OsString::from));
-        assert_eq!(
-            (a.romfs.as_deref(), a.user.as_deref(), a.image.as_deref()),
-            (Some("r".as_ref()), Some("u".as_ref()), Some("img.bin".as_ref()))
-        );
-        let a = args_of(&["--mod-tests", "/m", "img.bin"].map(OsString::from));
-        assert_eq!((a.mod_tests.as_deref(), a.image.as_deref()), (Some("/m".as_ref()), Some("img.bin".as_ref())));
+    fn the_image_and_romfs_read_are_the_game_s_whatever_its_switches() {
+        let root = std::env::temp_dir().join(format!("l-sbx-switches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, game) = (root.join("home"), root.join("game"));
+        for d in [&home, &game] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(game.join("image.bin"), "x").unwrap();
+        let exe = game.join("longshot-game-process");
+        std::fs::write(&exe, "x").unwrap();
+        let game = game.canonicalize().unwrap();
+        let mut env = Env::new();
+        env.insert("HOME".into(), home.into());
+        for s in build_base::game_args::SWITCHES {
+            let romfs = if s[0] == "--romfs" { "r" } else { "romfs" };
+            let mut args: Vec<OsString> = s.iter().map(OsString::from).collect();
+            let (i, _) = gathered(&env, &exe, &args, &root);
+            assert!(i.read_only.contains(&game.join(romfs)), "{s:?} alone: {:?}", i.read_only);
+            args.push("img.bin".into());
+            let (i, _) = gathered(&env, &exe, &args, &root);
+            assert!(i.read_only.contains(&root.join("img.bin")), "{s:?} and an image: {:?}", i.read_only);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

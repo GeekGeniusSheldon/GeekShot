@@ -128,11 +128,63 @@ pub fn map_to_layout(screen: u64, icons: u64) -> Option<Affine> {
         offset: [f(lm::ICONS_OFFSET_X)?, f(lm::ICONS_OFFSET_Z)?],
         mirrored: lm::SCREEN_MIRRORED.read(screen) == Some(1),
     };
-    let parent = lm::ICONS_PLACE_PARENT.read_ptr(icons)?;
-    let p = pane(parent)?;
-    let m = frame.to_pane()?.then(&Affine::from_pane(&p.m));
+    let local = frame.to_pane()?;
+    // (#4048: the minimap draws its icons at another scale than its icons' parent pane says (twice it in a run, and
+    // nearer half again in others): there the pane is fitted to where the game drew the icons it shows, when it shows
+    // enough of them, else the last fit of that minimap kept; the parent pane's transform before any fit, and on the
+    // pause map, where the two agree)
+    let drawn = if kind(screen) == Some(MapKind::Minimap) { kept_fit(icons, drawn_pane(icons, &local)) } else { None };
+    let parent = match drawn {
+        Some(d) => d,
+        None => Affine::from_pane(&pane(lm::ICONS_PLACE_PARENT.read_ptr(icons)?)?.m),
+    };
+    let m = local.then(&parent);
     m.finite().then_some(m)
 }
+
+/// The icons' pane as the game drew it: fitted ([`super::geom::fit_drawn`]) from the places the place list shows,
+/// each at its place in the pane (`local`, the spot's) and where its slot's pane was drawn.
+fn drawn_pane(icons: u64, local: &Affine) -> Option<Affine> {
+    let slots = lm::ICONS_PLACE_SLOTS.read_ptr(icons)?;
+    let count = u64::from(lm::ICONS_PLACE_SLOT_COUNT.read(icons)?);
+    let places = lm::ICONS_PLACES.read_ptr(icons)?;
+    let n = u64::try_from(lm::ICONS_PLACE_COUNT.read(icons)?).ok()?;
+    let mut pairs = Vec::new();
+    for i in 0..count.min(n).min(DRAWN_MAX) {
+        let Some(slot) = mem::read_ptr(slots, 8 * i) else { continue };
+        if lm::SLOT_SHOWN.read(slot) != Some(1) {
+            continue;
+        }
+        let e = places + i * lm::PLACE_STRIDE;
+        let (Some(x), Some(z), Some(part)) = (lm::SPOT_X.read(e), lm::SPOT_Z.read(e), lm::SLOT_PART.read_ptr(slot))
+        else {
+            continue;
+        };
+        if let Some(p) = pane(part + lm::PLACE_PART_PANE) {
+            pairs.push((local.apply([x, z]), [p.m[9], p.m[10]]));
+        }
+    }
+    super::geom::fit_drawn(&pairs)
+}
+
+/// The last fit of a minimap's icons pane ([`drawn_pane`]), by its icons object: what it is drawn with while it shows
+/// too few places to fit (one marker, or none), so its transform does not jump to the parent pane's and back.
+static LAST_FIT: std::sync::Mutex<Option<(u64, Affine)>> = std::sync::Mutex::new(None);
+
+/// `fit` kept as `icons`' last when there is one, else `icons`' last kept.
+fn kept_fit(icons: u64, fit: Option<Affine>) -> Option<Affine> {
+    let mut last = LAST_FIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match fit {
+        Some(f) => {
+            *last = Some((icons, f));
+            Some(f)
+        }
+        None => last.filter(|(i, _)| *i == icons).map(|(_, f)| f),
+    }
+}
+
+/// The most shown places [`drawn_pane`] reads.
+const DRAWN_MAX: u64 = 32;
 
 /// One of the game's own icons as the page load left it.
 #[derive(Debug, Clone, PartialEq)]
@@ -299,5 +351,19 @@ pub fn init_names(array: u64, from: u32, to: u32) {
         let _ = lm::NAME_CAP.write(at, lm::NAME_ROOM);
         let _ = mem::write::<u8>(at, lm::NAME_INLINE, 0);
         let _ = mem::write::<u8>(at, lm::NAME_END, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_minimap_with_too_few_places_keeps_its_last_fit() {
+        let f = Affine { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 5.0, ty: -3.0 };
+        assert_eq!(kept_fit(0x10, Some(f)), Some(f));
+        // (no fit this frame: the last one of these icons; another icons object's: none)
+        assert_eq!(kept_fit(0x10, None), Some(f));
+        assert_eq!(kept_fit(0x20, None), None);
     }
 }

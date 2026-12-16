@@ -2,6 +2,7 @@
 // shadow (copy_pairs) and guest page captures (copy_pages) from two threads at once; each call returns with its own copies
 // made, and runs its own parts when every helper is busy. The helpers wait for ever: a process of its own.
 #define _CRT_SECURE_NO_WARNINGS
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/compat/longshot_env.h"
 #include "self_run.h"
 #include "std_all.h"

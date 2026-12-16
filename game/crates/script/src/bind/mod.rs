@@ -174,7 +174,7 @@ pub(crate) fn throw_error(m: &ModState, class: ErrorClass, message: &str, fields
 
 /// The error of a call the API refused, as the C adapter worded it: `what` names the call ("longshot/game
 /// flags.get()").
-pub(crate) fn throw_api(m: &ModState, what: &str, e: &ApiError) -> Thrown {
+pub(crate) fn throw_api(m: &ModState, what: impl std::fmt::Display, e: &ApiError) -> Thrown {
     let f0 = e.fields[0].clone();
     match e.class {
         ErrorClass::Permission => {
@@ -216,7 +216,7 @@ pub(crate) fn throw_api(m: &ModState, what: &str, e: &ApiError) -> Thrown {
 
 fn granted(m: &ModState, p: Option<api::bindings::Permission>) -> bool {
     let Some(p) = p else { return true };
-    m.shared.services.with(|s| s.is_some_and(|s| s.granted(&m.id, p)))
+    m.shared.services.with(|s| s.is_some_and(|s| ApiServices::granted(s, &m.id, p)))
 }
 
 /// Whether an event of `p` reaches the mod's subscriptions ([`api::perms::Perms::delivers`]: a test runner's setup's
@@ -228,7 +228,7 @@ fn delivered(m: &ModState, p: Option<api::bindings::Permission>) -> bool {
 
 fn has(m: &ModState, f: Option<api::bindings::Feature>) -> bool {
     let Some(f) = f else { return true };
-    m.shared.services.with(|s| s.is_some_and(|s| s.has(f)))
+    m.shared.services.with(|s| s.is_some_and(|s| ApiServices::has(s, f)))
 }
 
 fn sub_enter(
@@ -260,7 +260,7 @@ fn sub_enter(
 
 /// A slot for `sub` (its function duplicated, its id and round set): its id and slot, or the script's exception
 /// (`LimitError` past 1024 slots). A free slot (one taken off) first, else a new one: the slots stored are bounded.
-pub(crate) fn sub_take(m: &ModState, mut sub: Sub, what: &str) -> JsResult<(u32, usize)> {
+pub(crate) fn sub_take(m: &ModState, mut sub: Sub, what: impl std::fmt::Display) -> JsResult<(u32, usize)> {
     let mut b = m.bind.borrow_mut();
     let slot = b.subs.iter().position(|s| s.func.is_none()).unwrap_or(b.subs.len());
     if slot == b.subs.len() && b.subs.len() >= SUBSCRIPTIONS {
@@ -320,7 +320,7 @@ pub(crate) fn slot_free(m: &ModState, id: u32) {
 fn claim_take(m: &ModState, claim: &str) -> Result<(), String> {
     m.shared.full.with(|s| {
         m.shared.main.with(|main| match (s, main) {
-            (Some(s), Some(main)) => m.shared.hooks.claim_take(s, main, &m.id, claim),
+            (Some(s), Some(main)) => crate::runtime::claim_take(s, main, &m.id, claim),
             _ => Err("no mod: the game's services are not reachable here".into()),
         })
     })
@@ -332,7 +332,7 @@ fn claim_release(m: &ModState, claim: &str) {
     m.shared.full.with(|s| {
         m.shared.main.with(|main| {
             if let (Some(s), Some(main)) = (s, main) {
-                m.shared.hooks.claim_release(s, main, &m.id, claim);
+                crate::runtime::claim_release(s, main, &m.id, claim);
             }
         });
     });
@@ -581,7 +581,7 @@ fn api_on(m: &ModState, ei: usize, args: &[Val]) -> JsResult<Val> {
         let answer = match &matcher {
             Some(f) => {
                 let watched = watched_now(m);
-                m.shared.full.with(|s| s.map(|s| m.shared.hooks.watch_refused(s, &m.id, ev.path, f, &watched)))
+                m.shared.full.with(|s| s.map(|s| crate::runtime::watch_refused(s, &m.id, ev.path, f, &watched)))
             }
             None => None,
         };
@@ -1358,10 +1358,7 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
     {
         return Ok(v);
     }
-    let what = match f.handle {
-        Some(h) => format!("{}.{}()", t.handles.get(h).map_or("?", |d| d.name), f.name),
-        None => t.member_what(f.ns, f.name, "()"),
-    };
+    let what = CallName { t, f };
     if argv.len() > ARGS {
         return Err(throw_error(m, ErrorClass::Argument, &format!("{what}: more than {ARGS} arguments"), &[]));
     }
@@ -1370,7 +1367,7 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
     if argc > 0 && argc <= 32 && (f.record_args >> (argc - 1)) & 1 == 1 && cx.is_undefined(&argv[argc - 1]) {
         argc -= 1;
     }
-    let CallArgs { mut vals, off, refused, cb } = call_args(m, f, this_handle, &argv[..argc], &what)?;
+    let CallArgs { mut vals, off, refused, cb } = call_args(m, f, this_handle, &argv[..argc], what)?;
     // (a callback the service calls at once can call the API again: what this call holds is put back after it)
     let outer = std::mem::replace(&mut m.bind.borrow_mut().call, CallFrame { callback: cb, ..CallFrame::default() });
     let t0 = now_ns();
@@ -1417,7 +1414,7 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
         // (a callback the service called threw: its exception stands)
         Err(cx.throw(exc))
     } else {
-        call_result(m, f, &what, res, key, frame, cb, promise.as_ref(), frame_state.promise_refused.as_deref())
+        call_result(m, f, what, res, key, frame, cb, promise.as_ref(), frame_state.promise_refused.as_deref())
     };
     // (dev.keep: this instance's own object for the key, the same each call)
     let out = match (out, kept_as) {
@@ -1470,6 +1467,23 @@ struct CallArgs {
     cb: Option<u32>,
 }
 
+/// How an API call is named in its errors (`longshot/game flags.get()`): written out on an error only.
+#[derive(Clone, Copy)]
+struct CallName<'a> {
+    t: &'a Tables,
+    f: &'a tables::FnDesc,
+}
+
+impl std::fmt::Display for CallName<'_> {
+    fn fmt(&self, o: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (t, f) = (self.t, self.f);
+        match f.handle {
+            Some(h) => write!(o, "{}.{}()", t.handles.get(h).map_or("?", |d| d.name), f.name),
+            None => o.write_str(&t.member_what(f.ns, f.name, "()")),
+        }
+    }
+}
+
 /// Converts `args` (the call's, its left-out trailing record gone) for the thunk. A callback argument takes a slot;
 /// when a conversion throws, that slot is let go.
 fn call_args(
@@ -1477,7 +1491,7 @@ fn call_args(
     f: &tables::FnDesc,
     this_handle: Option<Handle>,
     args: &[Val],
-    what: &str,
+    what: CallName<'_>,
 ) -> JsResult<CallArgs> {
     let cx = &m.cx;
     let mut vals = Vec::with_capacity(args.len() + 1);
@@ -1560,7 +1574,7 @@ fn free_handle_subs(m: &ModState, retired: impl Fn(Handle) -> bool) {
 fn call_result(
     m: &ModState,
     f: &tables::FnDesc,
-    what: &str,
+    what: CallName<'_>,
     res: ApiResult<Value>,
     key: u64,
     frame: u64,
@@ -1873,7 +1887,6 @@ mod tests {
         let shared = Shared::new(
             tables::fake::tables(Vec::new(), events),
             &[],
-            Box::new(crate::runtime::ServiceHooks),
             std::sync::Arc::new(api::call::Settlements::default()),
         );
         let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");
@@ -2111,12 +2124,7 @@ mod tests {
             ],
             Vec::new(),
         );
-        let shared = Shared::new(
-            fake,
-            &[],
-            Box::new(crate::runtime::ServiceHooks),
-            std::sync::Arc::new(api::call::Settlements::default()),
-        );
+        let shared = Shared::new(fake, &[], std::sync::Arc::new(api::call::Settlements::default()));
         let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");
         let host = crate::engine::RuntimeHost::for_mod(ModId::new("me/test"), dir, false);
         let m = ModGuard(crate::runtime::make(host, &crate::engine::Limits::default(), &shared).expect("a runtime"));

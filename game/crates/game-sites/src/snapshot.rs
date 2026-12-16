@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
-use crate::retire::{self, Gone};
+use crate::retire;
 
 /// Mods with a snapshot at once.
 pub const CELLS: usize = 128;
@@ -86,7 +86,7 @@ fn swap(id: SnapshotId, new: *mut Box<[u64]>) {
     if !old.is_null() {
         // SAFETY: every pointer in a cell came from Box::into_raw in publish, and is swapped out exactly once.
         let b = unsafe { Box::from_raw(old) };
-        retire::retire(Gone::Owned(b), &c.readers, None);
+        retire::retire(b, &c.readers, None);
         retire::reclaim();
     }
 }

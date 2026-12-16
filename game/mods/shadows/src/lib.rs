@@ -32,12 +32,13 @@ pub mod wide;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use api::error::ApiResult;
 use api::mods::{Mod, ModCx, ModError};
 use api::settings::SettingValue;
 use api::value::Handle;
+use game_core::lock;
 use game_sites::SiteCx;
 use guest::GuestCtx;
 use hooks::{self as game, CascadeSize, FitMode, ShadowRes, SteadyFit};
@@ -168,10 +169,6 @@ pub struct Shared {
     told: AtomicU32,
     /// The moved splits' state.
     splits: Mutex<SplitFit>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shared {
