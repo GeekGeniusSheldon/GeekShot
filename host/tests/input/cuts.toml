@@ -108,6 +108,14 @@ source = "host/nn_hid.c"
 parts = [{block = "static uint64_t pad_left_stick_way("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
 
 [[input_hid_npad.mutant]]
+name = "the free camera takes L, R and the sticks from the game's pause menu"
+replace = [["if (free_camera && !menu_open && !game_menu_screen_up()) {", "if (free_camera && !menu_open) {"]]
+
+[[input_hid_npad.mutant]]
+name = "the flight takes the free camera's buttons as a game menu's moment ends between two reads"
+replace = [["} else if (!free_camera && flight_takes_input(flying, menu_open)) {", "} else if (flight_takes_input(flying, menu_open)) {"]]
+
+[[input_hid_npad.mutant]]
 name = "a mod page leaves the stick moving the parked System page"
 replace = [["if (consume_left) stick[0] = stick[1] = 0;", "if (consume_left) (void)stick;"]]
 

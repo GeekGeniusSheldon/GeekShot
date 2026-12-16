@@ -17,8 +17,9 @@ pub extern "C" fn game_flight_shortcut_ready() -> c_int {
 }
 
 /// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
-/// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`): its
-/// Back (B with the game's Swap Jump Controls on), page turns and stick are the menu's. Any thread.
+/// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`) and
+/// the free camera neither L, R nor the sticks (`npad_states`): the menu's Back (B with the game's Swap Jump Controls
+/// on), page turns and stick are its own. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_menu_screen_up() -> c_int {
     c_int::from(game_core::menus::up_now())

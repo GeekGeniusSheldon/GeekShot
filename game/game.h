@@ -1095,8 +1095,9 @@ void game_audio_mix(int16_t *pcm, size_t frames, int channels);
 int game_flight_shortcut_ready(void);
 
 // Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
-// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`): its
-// Back (B with the game's Swap Jump Controls on), page turns and stick are the menu's. Any thread.
+// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`) and
+// the free camera neither L, R nor the sticks (`npad_states`): the menu's Back (B with the game's Swap Jump Controls
+// on), page turns and stick are its own. Any thread.
 int game_menu_screen_up(void);
 
 // The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump

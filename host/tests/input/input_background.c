@@ -233,7 +233,14 @@ uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle
 void game_live_cheat(int action) { (void)action; CHECK(!"unexpected live cheat"); }
 int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"); return 0; }
 uint64_t game_jump_button(void) { CHECK(!"unexpected Jump button query"); return 0; }
-int game_menu_screen_up(void) { CHECK(!"unexpected game menu query: no flight here"); return 0; }
+/* (the Debug tab's Free camera, a game menu up, and that menu's 200 ms ending right after the next ask: free_camera_case) */
+static int free_camera_row, game_menu_up, game_menu_ending;
+int game_menu_screen_up(void) {
+    CHECK(free_camera_row && "unexpected game menu query: no flight here");
+    const int up = game_menu_up;
+    if (game_menu_ending) game_menu_up = 0;
+    return up;
+}
 void rx_option_set(int id, int value) { (void)id; (void)value; CHECK(!"unexpected cheat option change"); }
 /* (the sprint-walk system mod's Walk, game.h game_walk_read and game_walk_stick, as walk.rs does it) */
 static int walk_on, walk_was_down = 1;
@@ -276,8 +283,9 @@ uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int canc
 }
 static void host_drag_read(int32_t stick[4]) { (void)stick; }
 static void player_used(void) { player_stamps++; }
-static int flight_mode(void) { return -1; }
-static int free_camera_on(void) { return 0; }
+static int flight_row = -1;   /* (No-clip flight: -1 the tools off, 0, 1: free_camera_case) */
+static int flight_mode(void) { return flight_row; }
+static int free_camera_on(void) { return free_camera_row; }
 static int game_setting_get(const char *key) { (void)key; return 0; }
 static void game_setting_set(const char *key, int value) { (void)key; (void)value; }
 static void hos_pad_hook(int connected, uint64_t *buttons, int32_t stick[4]) { (void)connected; (void)buttons; (void)stick; }
@@ -908,6 +916,39 @@ static void touch_buttons_case(void) {
     front = 1, menu_background = 0;
 }
 
+/* The Debug tab's Free camera takes L and R (its height) and the sticks in play, and leaves them to the game's own menus:
+   there L and R turn the pause menu's pages and the stick moves its cursor. Only the Insert menu stopped it, so with
+   the camera on the pause menu turned no page and its cursor did not move. Flying too, the flight never takes them
+   while the camera is on, even when the menu's moment ends between two reads. Through the real npad_states. */
+static void free_camera_case(void) {
+    const uint64_t a = 1ULL << B_A, l = 1ULL << B_L, r = 1ULL << B_R;
+    const uint64_t axes = (uint64_t)(uint16_t)20000 | (uint64_t)(uint16_t)-9000 << 48;
+    front = bridge_active = free_camera_row = 1;
+    bridge_buttons = a | r, bridge_stick[0] = 20000, bridge_stick[3] = -9000;
+    packet4(a, 0, 0, 0, 0);   /* in play: R and the sticks are the camera's */
+    CHECK(free_camera_height == 1 && free_camera_axes == axes);
+    bridge_buttons = a | l; packet4(a, 0, 0, 0, 0);
+    CHECK(free_camera_height == -1 && free_camera_axes == axes);
+    game_menu_up = 1;   /* the pause menu up: L, R and the sticks are the menu's, and the camera holds still */
+    packet4(a | l, 20000, 0, 0, -9000);
+    CHECK(free_camera_height == 0 && free_camera_axes == 0);
+    bridge_buttons = a | r; packet4(a | r, 20000, 0, 0, -9000);
+    CHECK(free_camera_height == 0 && free_camera_axes == 0);
+    game_menu_up = 0;   /* closed: the camera's again */
+    packet4(a, 0, 0, 0, 0);
+    CHECK(free_camera_height == 1 && free_camera_axes == axes);
+    flight_row = 1;   /* flying too: in play the camera's, never the flight's */
+    bridge_buttons = a | l; packet4(a, 0, 0, 0, 0);
+    CHECK(free_camera_height == -1 && free_camera_axes == axes && flight_input == 0);
+    game_menu_up = game_menu_ending = 1;   /* the menu up as the camera asks, gone as the flight would: the game's */
+    packet4(a | l, 20000, 0, 0, -9000);
+    CHECK(free_camera_height == 0 && free_camera_axes == 0 && flight_input == 0);
+    game_menu_ending = flight_row = 0;
+    free_camera_row = 0;   /* the camera off: the game's, and no menu asked */
+    bridge_buttons = a | r; packet4(a | r, 20000, 0, 0, -9000);
+    CHECK(free_camera_height == 0 && free_camera_axes == 0);
+}
+
 /* With Mouse camera on Native, the camera's angles are the mouse's own, put back at every update, unless the player's
    right stick turns the camera (host/mouse_native.c hos_mouse_native_stick). Behind another window with Controller in
    background on, the pad's right stick reached the game but the native camera was never told, so it put its angles
@@ -1102,6 +1143,7 @@ static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"stick-directions", stick_directions_case}, {"background-stick", background_stick_case},
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
     {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},
+    {"free-camera", free_camera_case},
 };
 int input_case(const char *name) {
     CHECK(!pads_in_background(NULL, 0));   /* out of the box: the window in front only */

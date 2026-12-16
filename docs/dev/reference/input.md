@@ -123,7 +123,9 @@ on (`OptionData.IsChangeJumpButton`, which swaps B, put away, and X, Jump; `game
 cancel begins). The flight cheat uses the same option to choose the Jump button for double-tapping and climbing
 (`game_jump_button`). It takes neither, nor L, R and the left stick, while a screen of the game's menus is up
 (`game_menu_screen_up`): there they are the menu's, B its Back with the swap on. Its double-tap waits for Link in play
-with no event and no menu (`game_flight_shortcut_ready`).
+with no event and no menu (`game_flight_shortcut_ready`). The free camera cheat takes L and R (its height) and the
+sticks in play, and neither while the Insert menu or a screen of the game's menus is up: there L and R turn the pause
+menu's pages and the stick moves its cursor.
 
 **Touchpad as Map and Pause** (`touchpad_map_pause=`, off): a click's half, by where the finger is as it begins, holds
 Minus (left) or Plus (right) while the click does; that click then opens no menu. A click whose finger cannot be read opens

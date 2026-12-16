@@ -1901,12 +1901,14 @@ static void npad_states(Ctx *c) {
         aim_invert(buttons, stick);   /* (#1084: the ZR the game is given, a Toggle's latch and its release included) */
         const int free_camera = free_camera_on();
         const int flying = flight_jump_shortcut(&buttons, flight_mode(), menu_open, free_camera);
-        if (free_camera && !menu_open) {
+        /* (the free camera: L and R its height, the sticks its turn and move, with neither menu up: in the game's, its
+           page turns on L and R and its stick are the menu's) */
+        if (free_camera && !menu_open && !game_menu_screen_up()) {
             for (int i = 0; i < 4; i++) axes |= (uint64_t)(uint16_t)stick[i] << (16 * i);
             height = (int)(buttons >> B_R & 1) - (int)(buttons >> B_L & 1);
             memset(stick, 0, sizeof stick);
             buttons &= ~((1ULL << B_L) | (1ULL << B_R));
-        } else if (flight_takes_input(flying, menu_open)) {
+        } else if (!free_camera && flight_takes_input(flying, menu_open)) {   /* (the camera on: none of it the flight's) */
             const uint64_t climb = flight_climb();
             const int vertical = !!(buttons & climb) - (int)(buttons >> B_L & 1);
             flight = (uint16_t)stick[0] | (uint64_t)(uint16_t)stick[1] << 16 |
