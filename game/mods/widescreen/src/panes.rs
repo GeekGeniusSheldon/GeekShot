@@ -367,6 +367,7 @@ impl Ui {
         if parent == 0
             && (!n.class.hud || map_page)
             && !fitted_inside
+            && !n.class.unfitted
             && !whole
             && n.class.lkind != LayoutKind::Held
             && fit != 1.0
@@ -1349,6 +1350,26 @@ mod tests {
         ui.placed(&mut mem, 0x5_0000, 0, Scope::default());
         assert_eq!(mem.get(0x5_0000).xx, fit);
         assert_eq!(mem.get(0x5_0000).x, 100.0 * fit);
+    }
+
+    #[test]
+    fn the_game_over_screens_root_is_not_fitted_on_a_narrower_screen() {
+        // (its text and fire are capture panes, taken at the game's place and drawn back at the fitted one: fitted,
+        // each capture stage drew them smaller again, the fire off the text, Longshot #4078)
+        for ratio in [16.0 / 10.0, 4.0 / 3.0] {
+            let mut ui = Ui::new();
+            let mut mem = FakeMem::default();
+            mem.add(0x5_0000, 0x3000, ("PauseMenu_00", "RootPane"), [100.0, 0.0, 3840.0, 2160.0]);
+            mem.add(0x6_0000, 0x3000, ("GameOver_00", "RootPane"), [100.0, 0.0, 3840.0, 2160.0]);
+            tick(&mut ui, &mem, ratio, 0);
+            let fit = ui.shape().fit;
+            assert!(fit < 1.0);
+            ui.placed(&mut mem, 0x5_0000, 0, Scope::default());
+            ui.placed(&mut mem, 0x6_0000, 0, Scope::default());
+            assert_eq!(mem.get(0x5_0000).xx, fit, "another menu's root still fitted");
+            assert_eq!(mem.get(0x6_0000).xx, 1.0, "the Game Over's root at the game's size");
+            assert_eq!(mem.get(0x6_0000).x, 100.0, "and at the game's place");
+        }
     }
 
     #[test]

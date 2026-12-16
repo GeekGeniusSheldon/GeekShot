@@ -140,6 +140,8 @@ pub struct Class {
     /// It is the dungeon's map on the map page: made as a root of its own but drawn in the page's root pane, whose fit
     /// it takes there.
     pub fitted_inside: bool,
+    /// Its layout's root is not fitted on a narrower screen (`UNFITTED_LAYOUTS`).
+    pub unfitted: bool,
 }
 
 /// The names a pane is classed by: its layout's and its own.
@@ -190,6 +192,11 @@ pub const HUD_LAYOUTS: [&str; 8] = [
 ];
 /// Layouts kept the size of a picture over the whole screen: the loading fade.
 pub const FULL_LAYOUTS: [&str; 1] = ["LoadingFade_00"];
+/// Layouts whose root is not fitted on a narrower screen: the Game Over, whose text and fire are captures the game
+/// takes at its own place and draws back at the root's (fitted, each capture drew them smaller again, the fire off the
+/// text, Longshot #4078). It is drawn at the game's size instead: its title and buttons stay inside the width, only its
+/// blurred backdrop at the canvas's edges runs past the sides.
+pub const UNFITTED_LAYOUTS: [&str; 1] = ["GameOver_00"];
 
 /// The panes treated by name: layout, pane, rule.
 pub const RULES: &[(&str, &str, Rule)] = &[
@@ -326,6 +333,7 @@ impl Class {
             // siblings)
             minimap_group: map_layout && (n.pane_is(lmp::IN_OUT) || n.pane_is(lmp::KEY_SMALL)),
             fitted_inside: map_layout && n.pane_is(lmp::DUNGEON_MAP),
+            unfitted: any(n, &UNFITTED_LAYOUTS),
         }
     }
 }
