@@ -678,6 +678,7 @@ impl RulesRewardsApi for Services {
                 gives: ItemName::new(gives),
                 item: ItemName::new(item),
                 count: 0,
+                text: game_core::rewards::GIFT_TEXT_ITEM,
             };
             if let Some(m) = &w.map {
                 if !word_ok(m, game_core::layout::rewards::MAP_CAP - 1) {
@@ -696,11 +697,21 @@ impl RulesRewardsApi for Services {
                 }
                 g.count = c as i32;
             }
+            match give.text.as_deref() {
+                None => {}
+                Some("keep") => g.text = game_core::rewards::GIFT_TEXT_KEEP,
+                Some(t) => return Err(arg(format!("a reward's give.text is \"keep\" or left out, not {t:?}"))),
+            }
             Rule::Gift(g)
         } else {
             if give.count.is_some() {
                 return Err(arg(
                     "a reward's give.count is for an event's give (where.gives) only: a placement gives one of its item, so give a bundle item for more",
+                ));
+            }
+            if give.text.is_some() {
+                return Err(arg(
+                    "a reward's give.text is for an event's give (where.gives) only: a placement's item is made as the reward's, its texts with it",
                 ));
             }
             let id = w.location.as_deref().and_then(location_id).ok_or_else(|| {
@@ -864,7 +875,7 @@ mod tests {
     fn reward(id: &str, item: &str) -> RewardRule {
         RewardRule {
             r#where: Some(crate::bindings::RewardWhere { location: Some(id.into()), ..Default::default() }),
-            give: Some(crate::bindings::RewardGive { item: Some(item.into()), count: None }),
+            give: Some(crate::bindings::RewardGive { item: Some(item.into()), ..Default::default() }),
         }
     }
 
@@ -901,7 +912,7 @@ mod tests {
         // (an event's gift is not a chest's: unchanged)
         let gift = RewardRule {
             r#where: Some(crate::bindings::RewardWhere { gives: Some("Item_Bomb".into()), ..Default::default() }),
-            give: Some(crate::bindings::RewardGive { item: Some("Item_Boomerang".into()), count: None }),
+            give: Some(crate::bindings::RewardGive { item: Some("Item_Boomerang".into()), ..Default::default() }),
         };
         assert!(RulesRewardsApi::add(&s, &mut cx, &gift).is_ok());
         // (a gift of a dungeon's item by Longshot's name, in place of the game's own item of its kind or of any other:
@@ -910,7 +921,7 @@ mod tests {
             r#where: Some(crate::bindings::RewardWhere { gives: Some(gives.into()), ..Default::default() }),
             give: Some(crate::bindings::RewardGive {
                 item: Some("Item_Dungeon_SmallKey_ForestTemple".into()),
-                count: None,
+                ..Default::default()
             }),
         };
         assert!(RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Dungeon_SmallKey")).is_ok());
@@ -923,6 +934,37 @@ mod tests {
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let r = RulesRewardsApi::add(&s, &mut cx, &reward("00a1b2c3d4e5f607", "Item_NoSuchThing"));
         assert!(r.is_ok(), "no actor table to read: nothing refused");
+    }
+
+    /// An event's give names its gift's item in its item-get texts unless `give.text` is "keep" (Willow Woods' report,
+    /// part 9): "keep" is taken for a gift, any other text is refused, and so is a text on a placement's reward, whose
+    /// item is made as the reward's, its texts with it.
+    #[test]
+    fn a_gifts_text_is_keep_or_left_out() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        let id = ModId::new("a/rando");
+        let mut h = Host(Arc::default());
+        let mut cx = CallCx::on_main(&main, &id, &mut h);
+        let gift = |text: Option<&str>| RewardRule {
+            r#where: Some(crate::bindings::RewardWhere { gives: Some("Item_Bomb".into()), ..Default::default() }),
+            give: Some(crate::bindings::RewardGive {
+                item: Some("Item_Boomerang".into()),
+                text: text.map(Into::into),
+                ..Default::default()
+            }),
+        };
+        assert!(RulesRewardsApi::add(&s, &mut cx, &gift(None)).is_ok(), "left out: the gift's item's texts");
+        assert!(RulesRewardsApi::add(&s, &mut cx, &gift(Some("keep"))).is_ok(), "the game's texts");
+        let e = RulesRewardsApi::add(&s, &mut cx, &gift(Some("Keep"))).expect_err("not \"keep\"");
+        assert_eq!(e.class, ErrorClass::Argument);
+        assert!(e.message.contains("give.text"), "{}", e.message);
+        let mut placed = reward("00a1b2c3d4e5f607", "Item_Boomerang");
+        placed.give.as_mut().expect("a give").text = Some("keep".into());
+        let e = RulesRewardsApi::add(&s, &mut cx, &placed).expect_err("a placement's text");
+        assert_eq!(e.class, ErrorClass::Argument);
+        assert!(e.message.contains("where.gives"), "{}", e.message);
     }
 
     /// A gift of a dungeon's item by Longshot's name in place of any item an event gives (#3924: a randomizer's key as
@@ -964,7 +1006,7 @@ mod tests {
                 map: Some("KokiriForest".into()),
                 ..Default::default()
             }),
-            give: Some(crate::bindings::RewardGive { item: Some(item.into()), count }),
+            give: Some(crate::bindings::RewardGive { item: Some(item.into()), count, ..Default::default() }),
         };
         let key = "Item_Dungeon_SmallKey_ForestTemple";
         for gives in ["Item_Shield_Deku", "Item_Bomb", "Item_Dungeon_Map", "Item_Dungeon_SmallKey"] {

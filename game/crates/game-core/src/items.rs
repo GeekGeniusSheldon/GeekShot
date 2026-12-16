@@ -2864,6 +2864,7 @@ pub(crate) mod tests {
             gives: ItemName::new("Item_GiftTestToken"),
             item: ItemName::new("Item_Arrow_Normal"),
             count: 5,
+            text: crate::rewards::GIFT_TEXT_ITEM,
         };
         crate::rewards::gifts_set(&[gift], &[]).expect("gifts");
         let full = Given::Full { no_room: Some("Item_Arrow_Normal".to_owned()) };

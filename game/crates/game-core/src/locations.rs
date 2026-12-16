@@ -216,6 +216,10 @@ locations! {
     // ---- the rewards and the rules (crate::rewards, crate::rules) ----
     /// Where a placement's drop is read.
     rewards_dropRead = "rewards.dropRead",
+    /// An item-get message's builder (out, &name): its label made from the name and looked up.
+    rewards_messageLabel = "rewards.messageLabel",
+    /// An item-get caption's builder (out, &name, second): as the message's.
+    rewards_captionLabel = "rewards.captionLabel",
     /// The life component's apply.
     rules_lifeApply = "rules.lifeApply",
     /// The life component's vtable.

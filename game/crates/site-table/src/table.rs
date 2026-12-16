@@ -424,6 +424,12 @@ pub enum Rule {
     RewardRulesGift,
     /// That event's count: count = hos_rewards_gift_count(table, frame, count).
     RewardRulesCount,
+    /// An item-get text's label about to be made from an item's name: hos_rewards_text(table, name).
+    RewardRulesText,
+    /// That item-get message's label looked up: found = hos_rewards_text_found(table, out, name, found).
+    RewardRulesTextFound,
+    /// That item-get caption's label looked up: found = hos_rewards_caption_found(table, out, name, second, found).
+    RewardRulesCaptionFound,
     /// A shop entry's price just read: price = hos_rules_price(table, node, shop, at, price).
     PriceRules,
     /// An amount just worked out: value = hos_rules_scale(table, 0, value).
@@ -436,7 +442,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every rule, by name.
-    pub const ALL: [Rule; 24] = [
+    pub const ALL: [Rule; 27] = [
         Rule::ActorAnimate,
         Rule::ActorBinds,
         Rule::ActorHold,
@@ -451,10 +457,13 @@ impl Rule {
         Rule::NoteU64,
         Rule::PriceRules,
         Rule::QueryAnswer,
+        Rule::RewardRulesCaptionFound,
         Rule::RewardRulesContent,
         Rule::RewardRulesCount,
         Rule::RewardRulesDrop,
         Rule::RewardRulesGift,
+        Rule::RewardRulesText,
+        Rule::RewardRulesTextFound,
         Rule::ScaleF32,
         Rule::ScaleRules,
         Rule::ScaleRulesBy,
@@ -486,6 +495,9 @@ impl Rule {
             Rule::RewardRulesContent => "reward_rules_content",
             Rule::RewardRulesGift => "reward_rules_gift",
             Rule::RewardRulesCount => "reward_rules_count",
+            Rule::RewardRulesText => "reward_rules_text",
+            Rule::RewardRulesTextFound => "reward_rules_text_found",
+            Rule::RewardRulesCaptionFound => "reward_rules_caption_found",
             Rule::PriceRules => "price_rules",
             Rule::ScaleRules => "scale_rules",
             Rule::ScaleRulesBy => "scale_rules_by",
@@ -528,6 +540,9 @@ impl Rule {
             Rule::RewardRulesContent => &[("node", X), ("frame", X)],
             Rule::RewardRulesGift => &[("frame", X), ("node", X)],
             Rule::RewardRulesCount => &[("frame", X), ("count", W)],
+            Rule::RewardRulesText => &[("name", X)],
+            Rule::RewardRulesTextFound => &[("out", X), ("name", X), ("found", W)],
+            Rule::RewardRulesCaptionFound => &[("out", X), ("name", X), ("second", W), ("found", W)],
             Rule::PriceRules => &[("node", X), ("shop", X), ("at", X), ("price", W)],
             Rule::ScaleRules => &[("value", W)],
             Rule::ScaleRulesBy => &[("value", W), ("key", W)],

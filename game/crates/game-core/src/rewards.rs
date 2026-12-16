@@ -175,6 +175,278 @@ fn event_starter() -> Option<u64> {
     crate::actors::link_actor(event.checked_add(layout::EVENT_STARTER)?)
 }
 
+// ---- what an event's item-get texts name (rewards.giftMessage, rewards.giftCaption) ----
+
+/// A name an item-get label's site pointed at a gift's item, on this thread: the name's address, the game's own text
+/// it held and the gift's item's text written there, for the same builder's found site to give back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Named {
+    slot: u64,
+    own: u64,
+    to: u64,
+}
+
+thread_local! {
+    // (the name rewards.giftMessage or rewards.giftCaption pointed at a gift's item, for the same builder's found site)
+    static NAMED: Cell<Option<Named>> = const { Cell::new(None) };
+    // (the builder called again by a found site, on this thread: its sites leave its name alone)
+    static NAMING_AGAIN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The last name an item-get label was made from while an event played and the item its texts named (the name
+/// itself for the game's own texts; [`text_name`]), for [`gift`] to check once that the event gives what its texts
+/// said ([`texts_said`]).
+static LAST_NAMED: std::sync::Mutex<Option<LastNamed>> = std::sync::Mutex::new(None);
+
+/// [`LAST_NAMED`]'s record.
+#[derive(Debug, Clone, Copy)]
+struct LastNamed {
+    name: ItemName,
+    shown: ItemName,
+    /// The event whose message fell back to the game's text ([`found_with`]), 0 for none: a later label of the same
+    /// name in that event (its caption, made with it) leaves the record as it is for [`FELL_BACK_KEPT`].
+    fell_back_in: u64,
+    /// When it was recorded.
+    at: std::time::Instant,
+}
+
+/// How long a message fallback's record outlasts the labels after it: a message and its caption are made together, and
+/// an event's address may be the next event's.
+const FELL_BACK_KEPT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The record [`gift`] takes at each give, whatever the give does: an event's texts are checked against its own give,
+/// never a later one's.
+fn last_named_take() -> Option<LastNamed> {
+    LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+}
+
+static TEXTS_DIFFERED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// [`found_with`]'s line for a gift's item with no such label, said once.
+static TEXT_MISSING_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// An event's give of `name` gave `shown` ([`shown_item`]'s; `name` itself for the game's own item): when its
+/// item-get texts were last made from `name` and named another item, the log says so once (the texts read before
+/// the give, from the starter and the map; the give from its own giver). `last` is the record this give took.
+fn texts_said(last: Option<LastNamed>, name: &[u8], shown: &[u8]) {
+    let Some(LastNamed { name: from, shown: to, .. }) = last else { return };
+    if from.bytes() == name && to.bytes() != shown && !TEXTS_DIFFERED.swap(true, Ordering::Relaxed) {
+        let said = if to.bytes() == name {
+            "the game's".to_owned()
+        } else {
+            format!("{}'s", String::from_utf8_lossy(to.bytes()))
+        };
+        host_sys::log::info(&format!(
+            "rewards: an event's item-get texts for {} were {said}, but its give gave {} (said once)",
+            String::from_utf8_lossy(name),
+            String::from_utf8_lossy(shown),
+        ));
+    }
+}
+
+/// The event playing (EventMgr's), `None` with none.
+fn event_playing() -> Option<u64> {
+    crate::layout::state::EVENTMGR_EVENT.read_ptr(crate::travel::event_manager()?).filter(|&e| e != 0)
+}
+
+/// (rewards.giftMessage's and rewards.giftCaption's inline C, while "rewards.gift" is published: `hos_rewards_text`)
+/// `slot` is the address of the name's text pointer an item-get label is about to be made from (the message's tag
+/// read it from the game's data: the item the event gives, `UI_MessageTargetActorName`). While an event plays, a gift
+/// that changes what it gives of that name points it at the gift's item's text ([`GiftTable::text_of`]: the giver is
+/// the event's starter, as the give's is when no NPC's own tree gives), so the label is the gift's item's: its
+/// `_GetMessage`, its `_GetCaption`. The item-get texts are read before the event's action gives (a chest's 0.6 s
+/// before, a shop's 1.7 s), so the give itself cannot tell them. The text is the pool's, never written; the slot is
+/// the message tag's own, which it reads for this call alone. A label the gift's item has not is the found sites'
+/// ([`text_found`]).
+pub fn text_name(table: &GiftTable, slot: u64) {
+    NAMED.set(None);
+    if NAMING_AGAIN.get() || slot == 0 || (table.gifts.is_empty() && !deciding()) {
+        return;
+    }
+    let Some(own) = mem::read::<u64>(slot, 0).filter(|&t| t != 0) else { return };
+    let name = guest_text(own, layout::ITEM_CAP);
+    if name.is_empty() || name.len() >= layout::ITEM_CAP {
+        return;
+    }
+    let Some(event) = event_playing() else { return };
+    // (no gift left, and no decision for this event's labels: the game's)
+    if table.gifts.is_empty() && decided(event, &name).is_none() {
+        return;
+    }
+    // (an item picked up from the ground starts its own get event, named after its own actor: no action of an event
+    // gives it, so no gift does)
+    if event_starter().is_some_and(|a| is_actor_file(a, &name)) {
+        return;
+    }
+    let to = decided(event, &name)
+        .unwrap_or_else(|| decide(event, &name, table.text_of(&name, starter_key, chest_starter_key, current_map)));
+    let named = to.is_some_and(|to| mem::write::<u64>(slot, 0, to));
+    let shown =
+        if named { to.map(|to| guest_text(to, layout::ITEM_CAP - 1)).unwrap_or_default() } else { name.clone() };
+    if let (true, Some(to)) = (named, to) {
+        NAMED.set(Some(Named { slot, own, to }));
+    }
+    texts_name(&name, &shown, 0);
+}
+
+/// What an event's item-get labels of a name name, decided at its first label ([`decide`]): the event (EventMgr's), the
+/// name, the text (`None`: the game's) and when. Its message and its caption are made together, from one decision, even
+/// when a mod's rules change between them.
+#[derive(Debug, Clone, Copy)]
+struct Decided {
+    event: u64,
+    name: ItemName,
+    to: Option<u64>,
+    at: std::time::Instant,
+}
+
+static DECIDED: std::sync::Mutex<Option<Decided>> = std::sync::Mutex::new(None);
+
+/// How long a decision holds for the labels after its first: an event's message and caption are made together (a
+/// few milliseconds apart), and an event's address may be the next event's.
+const DECIDED_KEPT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The decision for `name`'s labels in `event`, when one was made for them in the last [`DECIDED_KEPT`].
+fn decided(event: u64, name: &[u8]) -> Option<Option<u64>> {
+    let d = (*DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
+    (d.event == event && d.name.bytes() == name && d.at.elapsed() < DECIDED_KEPT).then_some(d.to)
+}
+
+/// Whether a decision may still hold ([`decided`]): one made in the last [`DECIDED_KEPT`], for an empty table's labels
+/// to ask further.
+fn deciding() -> bool {
+    DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some_and(|d| d.at.elapsed() < DECIDED_KEPT)
+}
+
+/// Keeps `to` as the decision for `name`'s labels in `event` ([`decided`]), and answers it; a decision another label
+/// of theirs made meanwhile (its builder on another worker, from another table) holds, and is answered: the look and
+/// the keep are one lock's.
+fn decide(event: u64, name: &[u8], to: Option<u64>) -> Option<u64> {
+    let mut n = ItemName::EMPTY;
+    let len = name.len().min(layout::ITEM_CAP - 1);
+    n.0[..len].copy_from_slice(&name[..len]);
+    let mut d = DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(d) = *d
+        && d.event == event
+        && d.name == n
+        && d.at.elapsed() < DECIDED_KEPT
+    {
+        return d.to;
+    }
+    *d = Some(Decided { event, name: n, to, at: std::time::Instant::now() });
+    to
+}
+
+/// The item-get texts of a give of `name` name `shown` ([`LAST_NAMED`]); `fell_back_in` the event a message fell
+/// back in. A record of a message fallback of the same name, in the event playing, is kept.
+fn texts_name(name: &[u8], shown: &[u8], fell_back_in: u64) {
+    let fixed = |n: &[u8]| {
+        let mut f = ItemName::EMPTY;
+        let n = &n[..n.len().min(layout::ITEM_CAP - 1)];
+        f.0[..n.len()].copy_from_slice(n);
+        f
+    };
+    let mut last = LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if fell_back_in == 0
+        && let Some(l) = *last
+        && l.fell_back_in != 0
+        && l.name.bytes() == &name[..name.len().min(layout::ITEM_CAP - 1)]
+        && event_playing() == Some(l.fell_back_in)
+        && l.at.elapsed() < FELL_BACK_KEPT
+    {
+        return;
+    }
+    *last = Some(LastNamed { name: fixed(name), shown: fixed(shown), fell_back_in, at: std::time::Instant::now() });
+}
+
+/// Clears [`NAMING_AGAIN`] when dropped: the builder's call again ended (or unwound).
+struct NamingAgain;
+
+impl Drop for NamingAgain {
+    fn drop(&mut self) {
+        NAMING_AGAIN.set(false);
+    }
+}
+
+/// The label made from the name [`text_name`] pointed at a gift's item has been looked up, `found` bit 0 whether the
+/// message file has it. The game's name is given back to its slot whatever the answer (the builder reads it no more,
+/// and its caller may make another label from the same slot: a gift of the gift's item never names a third). A gift's
+/// item the file has no such label of (an item with none, a caption's second form it has not) gets the game's own text:
+/// the builder called again (`again`, with `second` the caption's second-form bit), with the game's name; for a
+/// caption's second form, the gift's item's item-get message first ([`AGAIN_MESSAGE`]). The builder's sites leave those
+/// calls' names alone. Answers what the builder answers its caller. A name its slot no longer holds (a found site
+/// skipped while the gifts were unpublished, and this one another call's) is dropped, never written. `message` for the
+/// message's label: the event's texts are its own item's when that falls back ([`LAST_NAMED`]); a caption's alone
+/// leaves them.
+fn found_with(found: u32, slot: u64, second: u32, message: bool, mut again: impl FnMut(u32) -> Option<u32>) -> u32 {
+    let Some(named) = NAMED.take() else { return found };
+    if named.slot != slot || mem::read::<u64>(slot, 0) != Some(named.to) {
+        return found;
+    }
+    let give_back = || mem::write::<u64>(slot, 0, named.own);
+    if found & 1 != 0 {
+        give_back();
+        return found;
+    }
+    let mut call = |second| {
+        NAMING_AGAIN.set(true);
+        let _again = NamingAgain;
+        again(second)
+    };
+    // (a caption's second form the gift's item has not: its item-get message, when it has that. The second form is
+    // the event's whole text, its own message's line among it (a repeat's: a bottle content caught again), where the
+    // first form is a description of its own; and a label left missing holds the event)
+    if second & 1 != 0
+        && let Some(r) = call(AGAIN_MESSAGE).filter(|r| r & 1 != 0)
+    {
+        give_back();
+        return r;
+    }
+    if !give_back() {
+        return found;
+    }
+    let own = guest_text(named.own, layout::ITEM_CAP - 1);
+    if !TEXT_MISSING_SAID.swap(true, Ordering::Relaxed) {
+        host_sys::log::info(&format!(
+            "rewards: a gift's item has no item-get {} label: {}'s shown (said once)",
+            if second & 1 != 0 { "second caption" } else { "text" },
+            String::from_utf8_lossy(&own),
+        ));
+    }
+    // (the event's message is its own item's now, as its give is not: the check at the give says so)
+    if message {
+        texts_name(&own, &own, event_playing().unwrap_or(0));
+    }
+    call(second).unwrap_or(found)
+}
+
+/// [`found_with`]'s `again` asked for the item-get message's label in place of a caption's second form.
+const AGAIN_MESSAGE: u32 = u32::MAX;
+
+/// A found site's answer with no guest context to call the builder again in: the game's name given back (when the
+/// name was the gift's), the builder's answer kept.
+pub fn found_alone(slot: u64, second: u32, message: bool, found: u32) -> u32 {
+    found_with(found, slot, second, message, |_| None)
+}
+
+/// (rewards.giftMessageFound's inline C, while "rewards.gift" is published: `hos_rewards_text_found`) The item-get
+/// message's label looked up ([`found_with`]): `out` the builder's text out, `slot` its name's address.
+pub fn text_found(caller: &mut impl Caller, out: u64, slot: u64, found: u32) -> u32 {
+    found_with(found, slot, 0, true, |_| crate::call::rewards::message_label(caller, out, slot).ok())
+}
+
+/// (rewards.giftCaptionFound's inline C, while "rewards.gift" is published: `hos_rewards_caption_found`) The item-get
+/// caption's label looked up ([`found_with`]): `second` its second-form bit.
+pub fn caption_found(caller: &mut impl Caller, out: u64, slot: u64, second: u32, found: u32) -> u32 {
+    found_with(found, slot, second, false, |second| {
+        if second == AGAIN_MESSAGE {
+            crate::call::rewards::message_label(caller, out, slot).ok()
+        } else {
+            crate::call::rewards::caption_label(caller, out, slot, second).ok()
+        }
+    })
+}
+
 // ---- what a placement gives (rewards.drop) ----
 
 /// One reward: the item a placement's drop is instead. The C's `GameReward`.
@@ -467,6 +739,11 @@ fn file_starts(actor: u64, prefix: &[u8]) -> bool {
     crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| mem::read_bytes(f, 0, name)) && name == prefix
 }
 
+/// Whether an actor's file's name is `name` (at most [`layout::ITEM_CAP`] bytes). Bounded reads.
+fn is_actor_file(actor: u64, name: &[u8]) -> bool {
+    name.len() < layout::ITEM_CAP && crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| text_is(f, name))
+}
+
 /// Whether an actor is one of the game's chests, by its actor file's name ([`CHEST_ACTOR`]). Bounded reads.
 fn is_chest(actor: u64) -> bool {
     file_starts(actor, CHEST_ACTOR)
@@ -478,6 +755,11 @@ const NAMES_MAX: usize = 1024;
 
 /// The run's item names as texts in guest memory ([`NamePool::text`]).
 static POOL: std::sync::Mutex<NamePool> = std::sync::Mutex::new(NamePool::new(NAMES_MAX));
+/// The gifts' item names as texts ([`GiftTable::with_texts`]): a pool of their own, so the gifts never take the room the
+/// rewards by place need.
+static GIFT_POOL: std::sync::Mutex<NamePool> = std::sync::Mutex::new(NamePool::new(NAMES_MAX));
+/// Whether the log said a gift's item had no text.
+static GIFT_POOL_FULL_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Whether the log said a reward's item had no text.
 static POOL_FULL_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -562,7 +844,14 @@ pub struct Gift {
     /// How many, 1 to [`layout::GIFT_COUNT_MAX`]; 0 the event's own (a dungeon's item by Longshot's name in place of
     /// an item not of its kind: one).
     pub count: i32,
+    /// Its text: [`GIFT_TEXT_ITEM`] (the event's item-get texts name the gift's item) or [`GIFT_TEXT_KEEP`] (the game's).
+    pub text: u32,
 }
+
+/// [`Gift::text`]: the event's item-get message and caption are the gift's item's own ([`text_name`]).
+pub const GIFT_TEXT_ITEM: u32 = 0;
+/// [`Gift::text`]: the event's item-get texts stay the game's (`give.text: "keep"`).
+pub const GIFT_TEXT_KEEP: u32 = 1;
 
 const _: () = {
     use core::mem::{offset_of, size_of};
@@ -571,6 +860,7 @@ const _: () = {
     assert!(offset_of!(Gift, gives) == 72);
     assert!(offset_of!(Gift, item) == 136);
     assert!(offset_of!(Gift, count) == 200);
+    assert!(offset_of!(Gift, text) == 204);
 };
 
 /// The gifts' table ("rewards.gift"), in the order given: the site looks for the best match.
@@ -584,6 +874,9 @@ pub struct GiftTable {
     /// The rewards by place of a dungeon's item by Longshot's name ([`dungeon_places`]), sorted by id: apart from the
     /// gifts, so neither the gifts' bound nor their ranks reach them.
     places: Box<[Reward]>,
+    /// For each gift, the text of the item its event's get texts name ([`GiftTable::with_texts`]: the run's pool, as
+    /// [`RewardTable::with_texts`]'s), 0 for none (the game's texts).
+    texts: Box<[u64]>,
 }
 
 const _: () = assert!(core::mem::offset_of!(GiftTable, gifts) == 8);
@@ -613,14 +906,37 @@ impl GiftTable {
         (!gifts.is_empty() || !places.is_empty()).then(|| Self {
             _n: gifts.len() as u32,
             _pad: 0,
+            texts: vec![0; gifts.len()].into_boxed_slice(),
             gifts,
             places: places.into_boxed_slice(),
         })
     }
 
+    /// The table with each gift's text of the item its event's get texts name ([`shown_item`]; none for a gift that
+    /// keeps the game's text), from the run's pool of names (made once a name, never freed: a site may hold the text
+    /// after the table is gone), the gifts' own ([`GIFT_POOL`]). A gift past the pool's room keeps the game's texts,
+    /// said once in the log.
+    #[must_use]
+    pub fn with_texts(mut self) -> Self {
+        let mut pool = GIFT_POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut missing = 0usize;
+        for (g, t) in self.gifts.iter().zip(self.texts.iter_mut()) {
+            *t = if g.text == GIFT_TEXT_KEEP { 0 } else { pool.text(shown_item(&g.item)).unwrap_or(0) };
+            missing += usize::from(*t == 0 && g.text != GIFT_TEXT_KEEP && !g.item.is_empty());
+        }
+        core::mem::drop(pool);
+        if missing > 0 && !GIFT_POOL_FULL_SAID.swap(true, Ordering::Relaxed) {
+            host_sys::log::info(&format!(
+                "rewards: {missing} gift(s) have no text for their item (the run keeps at most {NAMES_MAX} gifts' item \
+                 names, or the host's memory is full): their events show the game's item-get texts"
+            ));
+        }
+        self
+    }
+
     /// The table of no gift, published while a chest made with a dungeon's item is loaded ([`LOADED`]).
     fn empty() -> Self {
-        Self { _n: 0, _pad: 0, gifts: Box::new([]), places: Box::new([]) }
+        Self { _n: 0, _pad: 0, gifts: Box::new([]), places: Box::new([]), texts: Box::new([]) }
     }
 
     /// Its gifts.
@@ -638,10 +954,15 @@ impl GiftTable {
     /// The best gift for an item given by name: one with a giver wins over one with a map only, which wins over one
     /// with neither; among equals the later. `giver` and `map` are asked only when a gift names one.
     fn best(&self, name: &[u8], giver: impl FnOnce() -> u64, map: impl FnOnce() -> Vec<u8>) -> Option<&Gift> {
+        self.best_at(name, giver, map).map(|i| &self.gifts[i])
+    }
+
+    /// [`GiftTable::best`]'s gift, by its index.
+    fn best_at(&self, name: &[u8], giver: impl FnOnce() -> u64, map: impl FnOnce() -> Vec<u8>) -> Option<usize> {
         let giver = LazyCell::new(giver);
         let map = LazyCell::new(map);
-        let mut best: Option<(&Gift, u8)> = None;
-        for g in self.gifts.iter().filter(|g| g.gives.bytes() == name) {
+        let mut best: Option<(usize, u8)> = None;
+        for (i, g) in self.gifts.iter().enumerate().filter(|(_, g)| g.gives.bytes() == name) {
             if g.giver != 0 && *giver != g.giver {
                 continue;
             }
@@ -650,11 +971,64 @@ impl GiftTable {
             }
             let rank = (if g.giver != 0 { 2 } else { 0 }) + u8::from(!g.map.is_empty());
             if best.is_none_or(|(_, r)| rank >= r) {
-                best = Some((g, rank));
+                best = Some((i, rank));
             }
         }
-        best.map(|(g, _)| g)
+        best.map(|(i, _)| i)
     }
+
+    /// The text of the item an event's give of `name` names in its item-get texts, as [`gift`] will give it (`giver`
+    /// the give's giver, `chest` the placement of the game chest that started the event, `map` the map: each asked
+    /// only when needed), `None` for the game's own texts: no gift, a gift of the same item (a count), a gift that
+    /// keeps the game's text, the game's dungeon item a chest was made with or a gift of its kind keeps (the event
+    /// gives that name), or a dungeon's item by Longshot's name of a dungeon the game has no flags of (no give).
+    fn text_of(
+        &self,
+        name: &[u8],
+        giver: impl FnOnce() -> u64,
+        chest: impl FnOnce() -> u64,
+        map: impl FnOnce() -> Vec<u8>,
+    ) -> Option<u64> {
+        if self.gifts.is_empty() {
+            return None;
+        }
+        let giver = LazyCell::new(giver);
+        let map = LazyCell::new(map);
+        // (as gift(): the game's own dungeon item of a kind, which a chest was made with or a gift of that kind names,
+        // is given by its name; the dungeon's is given beside it)
+        if let Some(kind) = DungeonKind::of_actor(name) {
+            if loaded(kind, chest()).is_some() {
+                return None;
+            }
+            if self
+                .best(name, || *giver, || map.clone())
+                .is_some_and(|g| crate::items::dungeon_kind(g.item.as_str()) == Some(kind))
+            {
+                return None;
+            }
+        }
+        let i = self.best_at(name, || *giver, || map.clone())?;
+        let g = &self.gifts[i];
+        if g.text == GIFT_TEXT_KEEP {
+            return None;
+        }
+        if crate::items::dungeon_kind(g.item.as_str()).is_some()
+            && crate::items::dungeon_known(g.item.as_str()) != Some(true)
+        {
+            return None;
+        }
+        let shown = shown_item(&g.item);
+        if shown.is_empty() || shown == name {
+            return None;
+        }
+        self.texts.get(i).copied().filter(|&t| t != 0)
+    }
+}
+
+/// The item an event's give names in its item-get texts for a gift of `item`: the item, or for a dungeon's item by
+/// Longshot's name, which no actor has, the game's own item of its kind (the one the event gives, [`gift`]).
+fn shown_item(item: &ItemName) -> &[u8] {
+    chest_item(item)
 }
 
 static GIFTS_GIVEN: AtomicU32 = AtomicU32::new(0);
@@ -675,9 +1049,21 @@ struct DungeonGift {
     /// The action's count [`gift`] read from its node before it wrote ([`node_count`]), for the count's site to
     /// compare (`None` for a gift of the same kind, which writes nothing).
     read: Option<i32>,
+    /// For a gift in place of an item not of its kind, the event's texts' record [`gift`] took ([`texts_said`]) and
+    /// the item they are checked against when the dungeon's is given (the game's item of its kind, or the event's own
+    /// for a gift that keeps its texts): checked where the count's site settles the give.
+    texts: Option<(Option<LastNamed>, ItemName)>,
 }
 
 impl DungeonGift {
+    /// The event's texts checked against what the action gave ([`texts_said`]): the dungeon's item, shown as its kind's
+    /// (`given`), else the event's own put back. Only for a gift in place of an item not of its kind.
+    fn texts_said(&self, given: bool) {
+        if let (Some((last, shown)), Some((_, own))) = (self.texts, self.swapped) {
+            texts_said(last, own.bytes(), if given { shown.bytes() } else { own.bytes() });
+        }
+    }
+
     /// Whether the frame's buffer still holds what [`gift`] wrote there in place of the event's own item (the game's
     /// item of the kind): only then is it given or the event's own put back. `None` for no such write.
     fn swap_holds(&self) -> Option<bool> {
@@ -699,16 +1085,32 @@ thread_local! {
 
 /// The gifts from now on, with the rewards by place of a dungeon's item by Longshot's name (`places`,
 /// [`dungeon_places`]: the site is up for the chests made with them, [`LOADED`]) (neither: the site costs one load,
-/// unless such a reward was ever published, [`DUNGEON_PLACES`]) (`game_gifts_set`). Any thread.
+/// unless such a reward, or a gift that names an event's texts, was ever published: [`DUNGEON_PLACES`],
+/// [`GIFT_TEXTS`]) (`game_gifts_set`). Any thread.
 pub fn gifts_set(gifts: &[Gift], places: &[Reward]) -> Result<(), RewardsError> {
     let id = table_id("rewards.gift")?;
-    tables::publish(id, gift_table(gifts, places, &DUNGEON_PLACES).map(Box::new));
+    tables::publish(id, gift_table(gifts, places, &DUNGEON_PLACES, &GIFT_TEXTS).map(|t| Box::new(t.with_texts())));
     Ok(())
 }
 
-/// The gifts' table [`gifts_set`] publishes for `gifts` and `places`, by the latch `ever` ([`DUNGEON_PLACES`]).
-fn gift_table(gifts: &[Gift], places: &[Reward], ever: &core::sync::atomic::AtomicBool) -> Option<GiftTable> {
+/// Whether a gift that names an event's item-get texts ([`text_name`]) was ever published in this run: from then on the
+/// gifts' table is never taken down (with no rule, an empty one), so a label whose name a gift's rule pointed at the
+/// gift's item reaches its found site ([`found_with`]) even when that rule went between the two sites. Never cleared.
+static GIFT_TEXTS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The gifts' table [`gifts_set`] publishes for `gifts` and `places`, by the latches `ever` ([`DUNGEON_PLACES`]) and
+/// `texts` ([`GIFT_TEXTS`]).
+fn gift_table(
+    gifts: &[Gift],
+    places: &[Reward],
+    ever: &core::sync::atomic::AtomicBool,
+    texts: &core::sync::atomic::AtomicBool,
+) -> Option<GiftTable> {
     let t = GiftTable::new(gifts, places);
+    // (a gift that names the texts: set before its table is published, so no later table of none takes it down)
+    if t.as_ref().is_some_and(|t| t.gifts().iter().any(|g| g.text != GIFT_TEXT_KEEP)) {
+        texts.store(true, Ordering::SeqCst);
+    }
     // (a dungeon's item by Longshot's name as a gift too: a give rewards.gift wrote must reach rewards.giftCount, which
     // is up while this table is, even when its rule went between the two sites)
     if t.as_ref().is_some_and(|t| {
@@ -716,7 +1118,7 @@ fn gift_table(gifts: &[Gift], places: &[Reward], ever: &core::sync::atomic::Atom
     }) {
         ever.store(true, Ordering::SeqCst);
     }
-    t.or_else(|| ever.load(Ordering::SeqCst).then(GiftTable::empty))
+    t.or_else(|| (ever.load(Ordering::SeqCst) || texts.load(Ordering::SeqCst)).then(GiftTable::empty))
 }
 
 /// Gives changed since the start (`game_gifts_given`: the tests', and the log's).
@@ -776,13 +1178,14 @@ fn current_map() -> Vec<u8> {
 /// give: a count of 1 or more read from the action's node ([`node_count`]; a take, or a count it cannot read, is not
 /// written) and a dungeon the game has flags of. The put-back is for a count the count's site then disagrees with.
 pub fn gift(table: &GiftTable, frame: u64, node: u64) {
+    let last = last_named_take();
     GIFT_COUNT.set(None);
     DUNGEON_GIFT.set(None);
     dungeon_hold_set(None);
-    if NO_GIFTS.get()
-        || (table.gifts.is_empty() && table.places.is_empty() && !loaded_any())
-        || frame < layout::GIFT_NAME_BELOW
-    {
+    // (no gift, no place and no chest made with a dungeon's item: the event gives its own, said against its texts
+    // when they were made while a gift's rule was up)
+    let none = table.gifts.is_empty() && table.places.is_empty() && !loaded_any();
+    if NO_GIFTS.get() || (none && last.is_none()) || frame < layout::GIFT_NAME_BELOW {
         return;
     }
     let Some(text) = mem::read_ptr(frame - layout::GIFT_NAME_BELOW, 0) else { return };
@@ -798,6 +1201,10 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
     if name.is_empty() {
         return;
     }
+    if none {
+        texts_said(last, &name, &name);
+        return;
+    }
     let giver = LazyCell::new(|| giver_placement(node));
     if let Some(kind) = DungeonKind::of_actor(&name) {
         // (the dungeon's item a game chest was made with wins over any gift; then the best gift, of the same kind)
@@ -810,11 +1217,15 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
                 .map(|g| (g.item, g.count.max(0))),
         };
         if let Some((item, count)) = target {
-            DUNGEON_GIFT.set(Some(DungeonGift { frame, item, count, swapped: None, read: None }));
+            texts_said(last, &name, &name);
+            DUNGEON_GIFT.set(Some(DungeonGift { frame, item, count, swapped: None, read: None, texts: None }));
             return;
         }
     }
-    let Some(best) = table.best(&name, || *giver, current_map) else { return };
+    let Some(best) = table.best(&name, || *giver, current_map) else {
+        texts_said(last, &name, &name);
+        return;
+    };
     // (a dungeon's item by Longshot's name for any other item: no action knows the name, so the action gives the
     // game's own item of its kind, written as any gift's name, and gift_count_with gives the named dungeon's)
     if let Some(kind) = crate::items::dungeon_kind(best.item.as_str()) {
@@ -822,6 +1233,7 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
         // keeps its own item throughout)
         let read = node_count(node);
         if crate::items::dungeon_known(best.item.as_str()) != Some(true) || !read.is_some_and(|c| c >= 1) {
+            texts_said(last, &name, &name);
             return;
         }
         let actor = kind.actor().as_bytes();
@@ -829,27 +1241,31 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
         // to, could not be, so the event keeps it)
         let ended = name.len() < cap as usize && mem::read::<u8>(text + name.len() as u64, 0) == Some(0);
         if !ended || actor.len() + 1 > cap as usize || !write_name(text, actor) {
+            texts_said(last, &name, &name);
             return;
         }
         let mut own = ItemName::EMPTY;
         own.0[..name.len()].copy_from_slice(&name);
+        let mut shown = ItemName::EMPTY;
+        let s = if best.text == GIFT_TEXT_KEEP { name.as_slice() } else { actor };
+        shown.0[..s.len()].copy_from_slice(s);
         DUNGEON_GIFT.set(Some(DungeonGift {
             frame,
             item: best.item,
             count: best.count.max(0),
             swapped: Some((text, own)),
             read,
+            texts: Some((last, shown)),
         }));
         return;
     }
     let item = best.item.bytes();
     // (a name too long for the buffer: the game's own, never a cut name)
-    if item.is_empty() || item.len() + 1 > cap as usize {
+    if item.is_empty() || item.len() + 1 > cap as usize || !write_name(text, item) {
+        texts_said(last, &name, &name);
         return;
     }
-    if !write_name(text, item) {
-        return;
-    }
+    texts_said(last, &name, if best.text == GIFT_TEXT_KEEP || item == name.as_slice() { &name } else { item });
     GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
     if best.count > 0 {
         GIFT_COUNT.set(Some((frame, best.count)));
@@ -881,6 +1297,7 @@ pub fn gift_count(frame: u64, count: u32) -> u32 {
         && let Some((text, own)) = d.swapped
     {
         write_name(text, own.bytes());
+        d.texts_said(false);
     }
     match GIFT_COUNT.take() {
         Some((f, c)) if f == frame && count.cast_signed() >= 1 => c as u32,
@@ -942,6 +1359,7 @@ pub fn gift_count_with(caller: &mut impl Caller, frame: u64, count: u32) -> u32 
                     false
                 }
             };
+        d.texts_said(given);
         return match d.swapped {
             None => count,
             Some(_) if given => 1,
@@ -1315,6 +1733,12 @@ pub fn bottle(table: &BottleTable, content: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::text_name`] with no decision kept: the tests change the rules within one fake event.
+    fn text_name(table: &GiftTable, slot: u64) {
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        super::text_name(table, slot);
+    }
     use host_sys::fake;
 
     #[test]
@@ -1343,6 +1767,7 @@ mod tests {
             gives: ItemName::new("Item_Bomb"),
             item: ItemName::new(item),
             count: 1,
+            text: GIFT_TEXT_ITEM,
         };
         let instead = |gifts: &[Gift], map: &'static str| {
             GiftTable::new(gifts, &[])
@@ -1374,6 +1799,7 @@ mod tests {
             gives: ItemName::new("Item_A"),
             item: ItemName::new(item),
             count: 0,
+            text: GIFT_TEXT_ITEM,
         };
         let t = GiftTable::new(&[g(0, "", "any"), g(0, "M", "map"), g(7, "", "giver"), g(0, "", "any2")], &[])
             .expect("gifts");
@@ -1533,6 +1959,221 @@ mod tests {
         fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), 0);
         gift(&t, frame, node);
         assert_eq!(fake::read(text, 7), b"Item_A\0", "no event, no giver");
+    }
+
+    /// A fake game with an event playing that the actor `starter` started (its placement id `id`, its actor file's
+    /// name `file`), and a label's name slot at `slot` pointing at the text `name`: made-up addresses.
+    fn event_with_label(starter_id: u64, file: &[u8], name: &[u8]) -> (u64, u64, u64) {
+        use crate::layout::{actors as la, flags as lf, state as ls};
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let (slot, own) = (BASE + 0x100, BASE + 0x140);
+        fake::write(own, name);
+        fake::write(own + name.len() as u64, b"\0");
+        fake::write_u64(slot, own);
+        let (mgr, holder, events, event, handle) =
+            (BASE + 0x1000, BASE + 0x1010, BASE + 0x1020, BASE + 0x1100, BASE + 0x1200);
+        crate::locations::fake::set(Location::state_eventMgr, mgr);
+        fake::write_u64(mgr, holder);
+        fake::write_u64(holder, events);
+        fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), event);
+        let (starter, record, file_text) = (BASE + 0x1400, BASE + 0x1800, BASE + 0x1900);
+        fake::write_u64(event + layout::EVENT_STARTER + la::LINK_HANDLE.offset(), handle);
+        fake::write_u32(event + layout::EVENT_STARTER + la::LINK_ID.offset(), 0x21);
+        fake::write_u64(handle + la::HANDLE_ACTOR.offset(), starter);
+        fake::write_u32(handle + la::HANDLE_ID.offset(), 0x21);
+        fake::write_u32(starter + la::ID.offset(), 0x21);
+        fake::write_u32(starter + la::STATE.offset(), 4);
+        fake::write_u64(starter + lf::ACTOR_PLACEMENT.offset(), record);
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), starter_id);
+        fake::write(file_text, file);
+        fake::write(file_text + file.len() as u64, b"\0");
+        fake::write_u64(starter + crate::layout::rules::ACTOR_FILE.offset(), file_text);
+        (slot, own, events + ls::EVENTMGR_EVENT.offset())
+    }
+
+    /// The text pointer at `slot`.
+    fn slot_ptr(slot: u64) -> u64 {
+        mem::read::<u64>(slot, 0).expect("mapped")
+    }
+
+    /// The name an item-get label is made from, as the label's site leaves it.
+    fn label_name(slot: u64) -> Vec<u8> {
+        guest_text(slot_ptr(slot), layout::ITEM_CAP)
+    }
+
+    #[test]
+    fn a_gifts_item_names_the_events_get_texts() {
+        // (Willow Woods' report, part 9: an NPC's, a shop's or a chest's event read its item-get texts, made from the
+        // item it gives, before its action gave the gift's item, so the message named the game's item. The label is
+        // made from the gift's item now: the gift's giver is the event's starter, as the give's is.)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (slot, own, playing) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        let table = |g: &[Gift]| GiftTable::new(g, &[]).expect("a gift").with_texts();
+        let t = table(&[gift_of(0x1234_5678_9abc_def0, "Item_A", "Item_B", 0)]);
+        text_name(&t, slot);
+        assert_eq!(label_name(slot), b"Item_B", "the gift's item's labels");
+        assert_ne!(slot_ptr(slot), own, "the pool's text, the game's own left as it was");
+        assert_eq!(guest_text(own, 16), b"Item_A");
+        // (another giver's gift, a gift that keeps the game's text, a count of the same item: the game's)
+        for (g, why) in [
+            (gift_of(0x0fed_cba9_8765_4321, "Item_A", "Item_B", 0), "another giver's"),
+            (Gift { text: GIFT_TEXT_KEEP, ..gift_of(0, "Item_A", "Item_B", 0) }, "kept"),
+            (gift_of(0, "Item_A", "Item_A", 5), "a count"),
+            (gift_of(0, "Item_C", "Item_B", 0), "another item's"),
+        ] {
+            fake::write_u64(slot, own);
+            text_name(&table(&[g]), slot);
+            assert_eq!(slot_ptr(slot), own, "{why}: the game's text");
+        }
+        // (a map's gift and a giver's, both of this map and giver: the giver's wins, as at the give; the map's alone
+        // names its own item there, and another map's none)
+        let giver = || 0x1234_5678_9abc_def0;
+        let here = || b"Map_Made_Up".to_vec();
+        let by_map = Gift { map: MapName::new("Map_Made_Up"), ..gift_of(0, "Item_A", "Item_C", 0) };
+        let t = table(&[gift_of(0x1234_5678_9abc_def0, "Item_A", "Item_B", 0), by_map]);
+        assert_eq!(t.text_of(b"Item_A", giver, || 0, here), Some(t.texts[0]), "the giver's");
+        let t = table(&[by_map, gift_of(0x1234_5678_9abc_def0, "Item_A", "Item_B", 0)]);
+        assert_eq!(t.text_of(b"Item_A", giver, || 0, here), Some(t.texts[1]), "the giver's, listed after");
+        let t = table(&[by_map]);
+        assert_eq!(t.text_of(b"Item_A", giver, || 0, here), Some(t.texts[0]), "the map's");
+        assert_eq!(t.text_of(b"Item_A", giver, || 0, || b"Map_Other".to_vec()), None, "another map's");
+        // (no event playing: a text read outside an event, never a give's)
+        fake::write_u64(slot, own);
+        fake::write_u64(playing, 0);
+        text_name(&table(&[gift_of(0, "Item_A", "Item_B", 0)]), slot);
+        assert_eq!(slot_ptr(slot), own, "no event");
+    }
+
+    #[test]
+    fn an_item_picked_up_keeps_its_own_get_text() {
+        // (an item picked up from the ground plays its own get event, which it started and which is named after its
+        // actor; no action gives it, so no gift does, and its text stays its own)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Item_A", b"Item_A");
+        let t = GiftTable::new(&[gift_of(0, "Item_A", "Item_B", 0)], &[]).expect("a gift").with_texts();
+        text_name(&t, slot);
+        assert_eq!(slot_ptr(slot), own, "the pickup's own");
+    }
+
+    #[test]
+    fn a_gifts_item_with_no_such_label_gets_the_games_text() {
+        // (a given item the item texts have no label of, or no second caption of where the game shows one: the
+        // game's own text, never an empty box)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        let t = GiftTable::new(&[gift_of(0, "Item_A", "Item_B", 0)], &[]).expect("a gift").with_texts();
+        // (found: the gift's item's label, answered as it was, and the game's name back in its slot)
+        text_name(&t, slot);
+        assert_eq!(label_name(slot), b"Item_B");
+        let asked = Cell::new(0);
+        assert_eq!(
+            found_with(1, slot, 0, true, |_| {
+                asked.set(asked.get() + 1);
+                Some(0)
+            }),
+            1
+        );
+        assert_eq!((asked.get(), slot_ptr(slot)), (0, own));
+        // (not found: the game's name back, and the builder asked again, its sites leaving that name alone)
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        let again = found_with(0, slot, 0, true, |second| {
+            assert_eq!(second, 0);
+            assert!(NAMING_AGAIN.get(), "the builder's call again is marked");
+            text_name(&t, slot);
+            Some(1)
+        });
+        assert_eq!((again, slot_ptr(slot)), (1, own), "the game's text");
+        assert!(!NAMING_AGAIN.get());
+        // (the message fell back: a caption made after it in the same event keeps the record of the game's texts, for
+        // the give's check)
+        text_name(&t, slot);
+        let last = LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).expect("a record");
+        assert_eq!((last.name.bytes(), last.shown.bytes()), (&b"Item_A"[..], &b"Item_A"[..]), "still the game's");
+        assert_eq!(found_with(1, slot, 0, false, |_| panic!("found")), 1);
+        // (a record older than a message and its caption's making: a later label's own)
+        if let Some(l) = LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            l.at -= FELL_BACK_KEPT;
+        }
+        text_name(&t, slot);
+        let last = LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).expect("a record");
+        assert_eq!(last.shown.bytes(), b"Item_B", "the next event's");
+        assert_eq!(found_with(1, slot, 0, false, |_| panic!("found")), 1);
+        // (a give takes the record whatever it gives)
+        assert!(last_named_take().is_some() && last_named_take().is_none());
+        // (a second caption the gift's item has not: its item-get message, when it has that)
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        let seconds = std::cell::RefCell::new(Vec::new());
+        let r = found_with(0, slot, 1, false, |second| {
+            seconds.borrow_mut().push(second);
+            assert_eq!(label_name(slot), b"Item_B", "the gift's item's message");
+            Some(1)
+        });
+        assert_eq!((r, seconds.borrow().as_slice(), slot_ptr(slot)), (1, &[AGAIN_MESSAGE][..], own));
+        // (neither: the game's second caption)
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        seconds.borrow_mut().clear();
+        let r = found_with(0, slot, 1, false, |second| {
+            seconds.borrow_mut().push(second);
+            Some(u32::from(slot_ptr(slot) == own))
+        });
+        assert_eq!((r, seconds.borrow().as_slice(), slot_ptr(slot)), (1, &[AGAIN_MESSAGE, 1][..], own));
+        // (a builder no name was swapped for, or another builder's slot: as found)
+        assert_eq!(found_with(0, slot, 0, true, |_| panic!("not asked")), 0);
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        assert_eq!(found_with(0, slot + 8, 0, true, |_| panic!("not asked")), 0);
+        // (a name its slot no longer holds: a found site skipped while the gifts were unpublished, and the slot since
+        // another call's; that call's text stays, never the old one written back)
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        let other = own ^ 0x10;
+        fake::write_u64(slot, other);
+        assert_eq!(found_with(0, slot, 0, true, |_| panic!("not asked")), 0);
+        assert_eq!(slot_ptr(slot), other, "the other call's name kept");
+        // (with no guest context to call again in: the game's name back, the answer kept)
+        fake::write_u64(slot, own);
+        text_name(&t, slot);
+        assert_eq!(found_alone(slot, 0, true, 0), 0);
+        assert_eq!(slot_ptr(slot), own);
+    }
+
+    #[test]
+    fn a_chain_of_gifts_names_the_first_gifts_item_in_every_label() {
+        // (a randomizer's gifts chain: A gives B, B gives C. The event gives B, and the caller may make its message's
+        // and its caption's labels from one slot: each is made from A, so each names B, never C)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        let t = GiftTable::new(&[gift_of(0, "Item_A", "Item_B", 0), gift_of(0, "Item_B", "Item_C", 0)], &[])
+            .expect("gifts")
+            .with_texts();
+        for label in ["message", "caption"] {
+            text_name(&t, slot);
+            assert_eq!(label_name(slot), b"Item_B", "the {label}'s");
+            assert_eq!(found_with(1, slot, 0, true, |_| panic!("found")), 1);
+            assert_eq!(slot_ptr(slot), own, "the {label}'s slot given back");
+        }
+    }
+
+    #[test]
+    fn a_dungeon_gift_names_the_item_its_event_gives() {
+        // (a gift of a dungeon's item by Longshot's name gives the game's item of its kind, so its texts are that
+        // item's; the game's own dungeon item a gift of its kind names, or one of a dungeon the game has no flags of,
+        // keeps the game's texts, as gift() gives the event's own name then)
+        let _game = DungeonGame::new();
+        let key = "Item_Dungeon_SmallKey_ForestTemple";
+        let text_for = |gives: &str, item: &str| {
+            let t = GiftTable::new(&[gift_of(0, gives, item, 0)], &[]).expect("a gift").with_texts();
+            t.text_of(gives.as_bytes(), || 0, || 0, Vec::new).map(|t| guest_text(t, layout::ITEM_CAP))
+        };
+        assert_eq!(text_for("Item_Bomb", key).as_deref(), Some(&b"Item_Dungeon_SmallKey"[..]), "the game's key");
+        assert_eq!(text_for("Item_Dungeon_SmallKey", key), None, "the game's key by its own name");
+        assert_eq!(text_for("Item_Bomb", "Item_Dungeon_SmallKey_ForestTempl"), None, "no such dungeon");
     }
 
     #[test]
@@ -2079,12 +2720,14 @@ mod tests {
     fn removing_the_last_rule_between_gift_and_count_finishes_the_named_give() {
         let g = DungeonGame::new();
         let ever = core::sync::atomic::AtomicBool::new(false);
+        // (the texts' latch kept clear: the dungeon's alone keeps the table up here)
+        let texts = core::sync::atomic::AtomicBool::new(false);
         let key = "Item_Dungeon_SmallKey_ForestTemple";
-        let rule = gift_of(0, "Item_Bomb", key, 3);
+        let rule = Gift { text: GIFT_TEXT_KEEP, ..gift_of(0, "Item_Bomb", key, 3) };
         fake::write(g.gtext, b"Item_Bomb\0");
         g.node_count(Some(10));
         {
-            let live = gift_table(&[rule], &[], &ever).expect("the only gift");
+            let live = gift_table(&[rule], &[], &ever, &texts).expect("the only gift");
             gift(&live, g.gframe, g.gnode);
         }
         assert_eq!(fake::read(g.gtext, 22), b"Item_Dungeon_SmallKey\0");
@@ -2092,7 +2735,7 @@ mod tests {
 
         // No chest rewards. Removing the last gift must leave the count site enabled
         // for the action that already read the replacement name (#3964 F1).
-        let live = gift_table(&[], &[], &ever).expect("giftCount must still run");
+        let live = gift_table(&[], &[], &ever, &texts).expect("giftCount must still run");
         assert!(live.gifts().is_empty() && live.places.is_empty());
         let mut raw = guest::Ctx::zeroed();
         raw.x[31] = 0x8400_8000;
@@ -2113,13 +2756,144 @@ mod tests {
         // (#3964's review, F1: rewards.giftCount is up while the gifts' table is published. A give rewards.gift wrote
         // for a dungeon's item must reach it even when the last rule went between the two sites, on another thread)
         use core::sync::atomic::AtomicBool;
-        let ever = AtomicBool::new(false);
-        assert!(gift_table(&[gift_of(0, "Item_Bomb", "Item_Arrow", 0)], &[], &ever).is_some());
-        assert!(gift_table(&[], &[], &ever).is_none(), "an ordinary gift's table may go");
-        let key = [gift_of(0, "Item_Bomb", "Item_Dungeon_SmallKey_ForestTemple", 0)];
-        assert!(gift_table(&key, &[], &ever).is_some());
-        let up = gift_table(&[], &[], &ever).expect("the gifts' table, empty, once a dungeon's item was a gift");
+        let (ever, texts) = (AtomicBool::new(false), AtomicBool::new(false));
+        let kept = Gift { text: GIFT_TEXT_KEEP, ..gift_of(0, "Item_Bomb", "Item_Arrow", 0) };
+        assert!(gift_table(&[kept], &[], &ever, &texts).is_some());
+        assert!(gift_table(&[], &[], &ever, &texts).is_none(), "an ordinary gift's table may go");
+        let key = [Gift { text: GIFT_TEXT_KEEP, ..gift_of(0, "Item_Bomb", "Item_Dungeon_SmallKey_ForestTemple", 0) }];
+        assert!(gift_table(&key, &[], &ever, &texts).is_some());
+        let up =
+            gift_table(&[], &[], &ever, &texts).expect("the gifts' table, empty, once a dungeon's item was a gift");
         assert!(up.gifts().is_empty() && up.places.is_empty());
+    }
+
+    #[test]
+    fn the_gifts_table_stays_up_once_a_gift_named_the_texts() {
+        // (#4131's review, F1: a label's name a gift's rule pointed at the gift's item must reach its found site,
+        // which runs while the gifts' table is published, even when the rule went between the two sites)
+        use core::sync::atomic::AtomicBool;
+        let (ever, texts) = (AtomicBool::new(false), AtomicBool::new(false));
+        let kept = Gift { text: GIFT_TEXT_KEEP, ..gift_of(0, "Item_Bomb", "Item_Arrow", 0) };
+        assert!(gift_table(&[kept], &[], &ever, &texts).is_some());
+        assert!(gift_table(&[], &[], &ever, &texts).is_none(), "a gift that keeps the texts: its table may go");
+        assert!(gift_table(&[gift_of(0, "Item_Bomb", "Item_Arrow", 0)], &[], &ever, &texts).is_some());
+        let up = gift_table(&[], &[], &ever, &texts).expect("the gifts' table, empty, once a gift named the texts");
+        assert!(up.gifts().is_empty() && up.places.is_empty());
+        assert!(!ever.load(Ordering::SeqCst), "the dungeons' latch untouched");
+        // (the empty table up: the caption made after the rule went names what the message did)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        super::text_name(
+            &GiftTable::new(&[gift_of(0, "Item_A", "Item_B", 0)], &[]).expect("a gift").with_texts(),
+            slot,
+        );
+        assert_eq!(label_name(slot), b"Item_B", "the message's");
+        assert_eq!(found_with(1, slot, 0, true, |_| panic!("found")), 1);
+        super::text_name(&up, slot);
+        assert_eq!(label_name(slot), b"Item_B", "the caption's, the rule gone");
+        assert_eq!(found_with(1, slot, 0, false, |_| panic!("found")), 1);
+        assert_eq!(slot_ptr(slot), own);
+        // (and no decision for its name: the empty table's labels are the game's, and decide nothing)
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let other = decide(0x1234, b"Item_Other", Some(0x5678));
+        LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        super::text_name(&up, slot);
+        assert_eq!(slot_ptr(slot), own, "the game's");
+        let kept = DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).expect("the other decision");
+        assert_eq!((kept.event, kept.name.bytes(), kept.to), (0x1234, &b"Item_Other"[..], other));
+        assert!(LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none(), "no record");
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    }
+
+    #[test]
+    fn the_gifts_texts_take_no_room_from_the_rewards_by_place() {
+        // (#4131's review, F2: the rewards by place and the gifts each have their own pool of names)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rewards = || POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).names.len();
+        let before = rewards();
+        let t = GiftTable::new(&[gift_of(0, "Item_A", "Item_Pool_Made_Up", 0)], &[]).expect("a gift").with_texts();
+        assert_ne!(t.texts[0], 0, "the gift's text");
+        assert_eq!(rewards(), before, "no reward's room taken");
+    }
+
+    #[test]
+    fn a_decision_made_meanwhile_holds_for_the_labels_that_decide_after_it() {
+        // (#4131's review, F7: an event's message and caption, their builders on two workers, both found no decision
+        // and decided from two tables: the first kept holds, and is the second's answer)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        assert_eq!(decide(0x1234, b"Item_A", Some(0xb0)), Some(0xb0));
+        assert_eq!(decide(0x1234, b"Item_A", Some(0xc0)), Some(0xb0), "the first decision");
+        assert_eq!(decide(0x1234, b"Item_A", None), Some(0xb0));
+        assert_eq!(decided(0x1234, b"Item_A"), Some(Some(0xb0)));
+        // (the game's text decided first holds too)
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        assert_eq!(decide(0x1234, b"Item_A", None), None);
+        assert_eq!(decide(0x1234, b"Item_A", Some(0xc0)), None);
+        // (another event, another name, or a decision past its time: the new one)
+        assert_eq!(decide(0x5678, b"Item_A", Some(0xc0)), Some(0xc0));
+        assert_eq!(decide(0x5678, b"Item_B", Some(0xd0)), Some(0xd0));
+        if let Some(d) = DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            d.at -= DECIDED_KEPT;
+        }
+        assert_eq!(decide(0x5678, b"Item_B", Some(0xe0)), Some(0xe0));
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    }
+
+    #[test]
+    fn a_rule_gone_between_a_labels_two_sites_leaves_its_found_site_up_to_give_the_name_back() {
+        // (#4131's review, F1: the label's entry site names the gift's item from the published table, the mod's last
+        // rule goes and the table is published again, then the label's found site: it still runs, on the table
+        // published now, and gives the game's name back; a label the gift's item has not, the game's)
+        use core::sync::atomic::AtomicBool;
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (ever, texts) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        for found in [1, 0] {
+            fake::write_u64(slot, own);
+            DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            let published = gift_table(&[gift_of(0, "Item_A", "Item_B", 0)], &[], &ever, &texts)
+                .expect("the gift's table")
+                .with_texts();
+            super::text_name(&published, slot);
+            assert_eq!(label_name(slot), b"Item_B", "the entry site named the gift's item");
+            assert!(gift_table(&[], &[], &ever, &texts).is_some(), "the found site's table, up with no rule");
+            let again = std::cell::Cell::new(0);
+            let r = found_with(found, slot, 0, true, |_| {
+                again.set(again.get() + 1);
+                assert_eq!(slot_ptr(slot), own, "called again with the game's name");
+                Some(1)
+            });
+            assert_eq!((r, again.get(), slot_ptr(slot)), (1, u32::from(found == 0), own));
+        }
+        LAST_NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    }
+
+    #[test]
+    fn an_events_labels_name_one_decision_whatever_the_rules_do_between_them() {
+        // (#4131's review, F3: a mod's rules changed between an event's message and its caption: both name the item
+        // the first decided, never one each)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let (slot, own, _) = event_with_label(0x1234_5678_9abc_def0, b"Npc_Made_Up", b"Item_A");
+        let first = GiftTable::new(&[gift_of(0, "Item_A", "Item_B", 0)], &[]).expect("a gift").with_texts();
+        let then = GiftTable::new(&[gift_of(0, "Item_A", "Item_C", 0)], &[]).expect("a gift").with_texts();
+        super::text_name(&first, slot);
+        assert_eq!(found_with(1, slot, 0, true, |_| panic!("found")), 1);
+        super::text_name(&then, slot);
+        assert_eq!(label_name(slot), b"Item_B", "the caption names the message's item");
+        assert_eq!(found_with(1, slot, 0, false, |_| panic!("found")), 1);
+        // (a decision older than an event's labels: the rules as they are)
+        if let Some(d) = DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            d.at -= DECIDED_KEPT;
+        }
+        super::text_name(&then, slot);
+        assert_eq!(label_name(slot), b"Item_C");
+        assert_eq!(found_with(1, slot, 0, true, |_| panic!("found")), 1);
+        assert_eq!(slot_ptr(slot), own);
+        DECIDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     }
 
     #[test]
@@ -2241,10 +3015,10 @@ mod tests {
         let bomb = place(ID, "Item_Bomb");
         // (before any: no rule, no table)
         let ever = AtomicBool::new(false);
-        assert!(reward_table(&[], &ever).is_none() && gift_table(&[], &[], &ever).is_none());
+        assert!(reward_table(&[], &ever).is_none() && gift_table(&[], &[], &ever, &AtomicBool::new(false)).is_none());
         // (a dungeon's item a later reward for its place replaced reaches no chest: the latch stays clear)
         assert!(reward_table(&[forest[0], bomb], &ever).is_some());
-        assert!(gift_table(&[], &dungeon_places(&[forest[0], bomb]), &ever).is_none());
+        assert!(gift_table(&[], &dungeon_places(&[forest[0], bomb]), &ever, &AtomicBool::new(false)).is_none());
         assert!(!ever.load(Ordering::SeqCst), "a replaced dungeon's item");
         assert!(reward_table(&[], &ever).is_none(), "and the table may go");
         // (one that wins: set, by the rewards' table alone, and then both tables stay up with no rule)
@@ -2252,11 +3026,11 @@ mod tests {
         assert!(ever.load(Ordering::SeqCst), "a winning dungeon's item");
         let rewards = reward_table(&[], &ever).expect("the rewards' table, empty");
         assert!(rewards.rewards().is_empty());
-        let gifts = gift_table(&[], &[], &ever).expect("the gifts' table, empty");
+        let gifts = gift_table(&[], &[], &ever, &AtomicBool::new(false)).expect("the gifts' table, empty");
         assert!(gifts.gifts().is_empty() && gifts.places.is_empty());
         // (the gifts' table sets it too, from its places)
         let ever = AtomicBool::new(false);
-        assert!(gift_table(&[], &dungeon_places(&forest), &ever).is_some());
+        assert!(gift_table(&[], &dungeon_places(&forest), &ever, &AtomicBool::new(false)).is_some());
         assert!(ever.load(Ordering::SeqCst));
     }
 

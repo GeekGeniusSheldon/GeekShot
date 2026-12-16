@@ -163,8 +163,19 @@ rewards.add({ where: { gives: "Item_Bottle_Empty", giver: "00a1b2c3d4e5f607" }, 
 ```
 
 It applies where the event's action gives the item, each time it does: the new item reaches the pouch (its category
-follows), while the event's text and the item it shows stay the game's. `give.count` (1 to 999) is how many an event's
-give gives, in place of the event's own count (**Preview**: not confirmed by a run yet):
+follows), and the event's item-get message and caption are the new item's own (its `_GetMessage` and `_GetCaption`
+texts; a mod's content item writes them, [content](content.md#items)), while the model the event holds up stays the
+game's. Each text the new item has not is the game's, but for a second caption: some events show one in place of the
+caption, as their whole text (a bottle content caught again), and when the new item has none, its item-get message shows
+there, else the game's second caption. `give.text: "keep"` keeps the game's message and caption:
+
+```ts
+rewards.add({ where: { gives: "Item_WeirdEgg" }, give: { item: "Item_Boomerang", text: "keep" } });
+```
+
+The texts follow the gift the event's starter matches (a chest, a shopkeeper, an NPC: the giver an event's give
+matches in every event run so far), as the give does. `give.count` (1 to 999) is how many an event's give gives, in
+place of the event's own count (**Preview**: not confirmed by a run yet):
 
 ```ts
 rewards.add({ where: { gives: "Item_Bomb", map: "KokiriForest_Child" }, give: { item: "Item_Bomb", count: 5 } });

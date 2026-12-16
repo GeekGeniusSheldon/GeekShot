@@ -300,6 +300,10 @@ rewards.dropOther	core
 rewards.content	core
 rewards.gift	core
 rewards.giftCount	core
+rewards.giftMessage	core
+rewards.giftMessageFound	core
+rewards.giftCaption	core
+rewards.giftCaptionFound	core
 rewards.dungeonSmallKey	core
 rewards.dungeonMap	core
 rewards.dungeonCompass	core

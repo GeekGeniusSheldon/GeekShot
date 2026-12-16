@@ -3355,6 +3355,62 @@ signature_offset = 0x5f0
 signature = "f9401a69 927ef529 b9400123 7100047f 5400000b/ff00001f f85683a8"   # (ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]; cmp w3, #1; b.lt *; ldur x8, [x29, #-0x98])
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x5fc }
 
+# The item-get texts of a gift's item (docs/dev/reference/items.md, "An event's get text"): the message's tag reads
+# the item's name from the game's data and makes the labels <name>_GetMessage and <name>_GetCaption of the item texts'
+# message file from it; a gift's item is named there instead, and its own label, missing, gives the game's text back.
+[[site]]
+name = "rewards.giftMessage"
+doc = "An item-get message's label is about to be made from an item's name (x1 the address of the name's text pointer): a gift's item is named instead"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text"
+value = "rewards.gift"
+args = ["x1:ptr:name"]
+signature_offset = 0x18
+signature = "d10883ff aa0103f4 f9400021 910443e8 aa0003f3 39086fff"   # (sub sp, sp, #0x220; mov x20, x1; ldr x1, [x1]; add x8, sp, #0x110; mov x19, x0; strb wzr, [sp, #0x21b])
+builds.e0f3ccfa = { fn = "f_80a86480", offset = 0x18 }
+
+[[site]]
+name = "rewards.giftMessageFound"
+doc = "That message's label has been looked up (w0 found; x19 the text out, x20 the name's address): a gift's item with no such label gives the game's"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text_found"
+value = "rewards.gift"
+args = ["x19:ptr:out", "x20:ptr:name", "w0:u32:found"]
+signature_offset = 0xac
+signature = "913f8842 910003e0 8b090108 381ff11f f9408be3 94000000/fc000000 90000008/9f00001f 913be508 b9800be9 910063a1 910003e2 aa1303e0 2a1f03e3 f9000fa8 f94003e8 8b090108"   # (add x2, x2, #<the message's label format>; ...; bl format; adrp + add the message file; the lookup's arguments: two other builders of the same shape, for other labels, differ in the format alone)
+guards = [{ offset = 0xec, signature = "381ff11f 94000000/fc000000 12000000 910883ff" }]   # (bl lookup; and w0, w0, #1; add sp, sp, #0x220: the site at the and)
+builds.e0f3ccfa = { fn = "f_80a86480", offset = 0xf4 }
+
+[[site]]
+name = "rewards.giftCaption"
+doc = "An item-get caption's label is about to be made from an item's name (x1 the address of the name's text pointer, w2 bit 0 the second caption): a gift's item is named instead"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_text"
+value = "rewards.gift"
+args = ["x1:ptr:name"]
+signature_offset = 0x18
+signature = "d108c3ff aa0103f5 f9400021 910483e8 2a0203f4 aa0003f3"   # (sub sp, sp, #0x230; mov x21, x1; ldr x1, [x1]; add x8, sp, #0x120; mov w20, w2; mov x19, x0)
+builds.e0f3ccfa = { fn = "f_80a86670", offset = 0x18 }
+
+[[site]]
+name = "rewards.giftCaptionFound"
+doc = "That caption's label has been looked up (w0 found; x19 the text out, x21 the name's address, w20 the second-caption bit): a gift's item with no such label gives the game's"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_caption_found"
+value = "rewards.gift"
+args = ["x19:ptr:out", "x21:ptr:name", "w20:u32:second", "w0:u32:found"]
+signature_offset = 0xf4
+signature = "f90007e8 f9400be8 8b090108 381ff11f 94000000/fc000000 12000000 9108c3ff"   # (str x8, [sp, #8]; ...; bl lookup; and w0, w0, #1; add sp, sp, #0x230)
+builds.e0f3ccfa = { fn = "f_80a86670", offset = 0x108 }
+
 # The game's dungeon adds, which a dungeon's item by Longshot's name holds (docs/dev/reference/items.md, "A dungeon's
 # item by Longshot's name"). Each is the function every way of getting a dungeon item ends in (the event actions
 # OneShotDungeonGet*, the pouch's add of the game's own Item_Dungeon_*): x0 the scene's dungeon part, its flags'
@@ -4303,6 +4359,12 @@ builds.e0f3ccfa = { fn = "f_833de680" }
 [[location]]
 name = "rewards.dropRead"
 builds.e0f3ccfa = { fn = "f_80bf1c00" }
+[[location]]
+name = "rewards.messageLabel"     # (an item-get message's text (out, &name): the site rewards.giftMessage's function)
+builds.e0f3ccfa = { fn = "f_80a86480" }
+[[location]]
+name = "rewards.captionLabel"     # (an item-get caption's text (out, &name, second): rewards.giftCaption's function)
+builds.e0f3ccfa = { fn = "f_80a86670" }
 [[location]]
 name = "rules.lifeApply"          # (the life component's apply of the frame's hits: the site rules.lifeHit's function)
 builds.e0f3ccfa = { fn = "f_804bd8c0" }

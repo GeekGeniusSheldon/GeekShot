@@ -297,8 +297,41 @@ count. A giver's reward wins over a map's, a map's over one for any map. The giv
 when the save keeps it by its id (an NPC whose own tree gives, as a shopkeeper), else the placement id of the actor that
 started the event playing (`EVENT_STARTER` in the event manager's event, the event's own actor link, read whether or not
 the save keeps the placement by it). A game chest's item-get event is one: its action runs in the game's
-`PouchSystemActor` (an actor of no place) and its starter is the chest. Such a gift changes only what reaches the pouch;
-the chest's reward by place (above) changes the item itself.
+`PouchSystemActor` (an actor of no place) and its starter is the chest. Such a gift changes what reaches the pouch and
+the event's item-get texts (below), not the model it holds up; the chest's reward by place (above) changes the item
+itself.
+
+**An event's get text**: an item-get event's message and caption are its item's labels in the item texts
+(`ActorMsg/PouchContent`: `<item>_GetMessage`, `<item>_GetCaption`, and a second caption some events show), made from
+the item's name the event keeps for its text. They are made before the event's action gives, on other threads (seen on
+build e0f3ccfa, 2026-12-15: a chest's 0.6 s before its give, a shop's 1.7 s, an NPC's 0.2 s), so `rewards.gift`
+cannot tell them. Two sites at the entry of the message's and the caption's label builders (`rewards.giftMessage`,
+`rewards.giftCaption`) point the builder's name at the gift's item while an event plays (`rewards::text_name`): the
+best gift for that name, its giver the event's starter (the give's giver in every event seen, a chest's, a shop's and
+an NPC's: the action's owner had no placement), the map the current one, as `rewards::gift` decides. An event's labels of one name
+follow the first one's decision for a second (`rewards::decided`): its message and its caption name one item even when
+a mod's rules change between them, or their builders run on two workers at once (`rewards::decide` keeps the
+first). The text is the gifts' own pool of names (`GiftTable::with_texts`, 1,024 names
+beside the rewards by place's 1,024), never freed; the name's slot is the builder's caller's. Two more
+sites, after each builder's lookup (`rewards.giftMessageFound`, `rewards.giftCaptionFound`), put the game's name back
+in the slot whatever the lookup found (the caller may make another label from it, which a chain of gifts would
+otherwise name twice), and give a label the gift's item has not the game's text back: the builder called again with
+the game's name, its sites leaving that call's name alone. A second caption the item has not is its item-get message
+instead: the second caption is the event's whole text, shown when a bottle content is caught again, where the first
+caption is a line describing the item, and a label left missing holds the event. Seen on build e0f3ccfa (2026-12-15):
+the Kokiri shop's shield given as an item with a name and no item-get texts showed the shield's texts; a second bug
+caught, given as the fish, showed the fish's second caption, and given as the Boomerang, its message. Left alone: a gift
+that keeps the game's text (`give.text: "keep"`), a gift of the same item (a count), a dungeon's item a chest was made
+with or a gift of its kind (the event gives that name), and an item picked up from the ground, which plays a get
+event of its own (its starter the item, named as the label's name) that no action gives through. `rewards::gift` logs
+once when an event's give gave other than its texts said. The texts are decided before the give, so a few gives it
+cannot foresee name the gift's item while giving the game's: an item name longer than the action's name buffer, a
+dungeon's item by Longshot's name in place of a take (nothing given), and a chest's dungeon item asked of the event's
+starter where the give asks of the action's owner. The give is right in each; only its text and that line differ,
+and the line is said where the give settles (a dungeon's item at the count's site). Once a gift that names the texts
+was published, the gifts' table stays up for the run (an empty one with no rule, `rewards::GIFT_TEXTS`), so a found
+site runs even when the rule went between it and its label's entry; a found site writes back only a slot still holding
+the gift's text. The model the event holds up stays the event's item's.
 
 **A dungeon's item by Longshot's name** (`Item_Dungeon_SmallKey_ForestTemple`) as a chest's reward by place: no actor
 has that name, so the chest makes the game's own item of the kind (`Item_Dungeon_<Map|Compass|BossKey|SmallKey>`, which

@@ -53,6 +53,11 @@ fn template(rule: Rule) -> Template {
         Rule::RewardRulesContent => ("hos_rewards_content", &[X("node"), X("frame")], None),
         Rule::RewardRulesGift => ("hos_rewards_gift", &[X("frame"), X("node")], None),
         Rule::RewardRulesCount => ("hos_rewards_gift_count", &[X("frame"), W("count")], Some("count")),
+        Rule::RewardRulesText => ("hos_rewards_text", &[X("name")], None),
+        Rule::RewardRulesTextFound => ("hos_rewards_text_found", &[X("out"), X("name"), W("found")], Some("found")),
+        Rule::RewardRulesCaptionFound => {
+            ("hos_rewards_caption_found", &[X("out"), X("name"), W("second"), W("found")], Some("found"))
+        }
         Rule::PriceRules => ("hos_rules_price", &[X("node"), X("shop"), X("at"), W("price")], Some("price")),
         Rule::ScaleRules => ("hos_rules_scale", &[Zero, W("value")], Some("value")),
         Rule::ScaleRulesBy => ("hos_rules_scale", &[W("key"), W("value")], Some("value")),

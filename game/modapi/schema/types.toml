@@ -876,6 +876,7 @@ doc = "What a placement gives in place of its own drop, or an event in place of 
 fields = [
   { name = "item", type = "string", doc = "The item, by its actor's name (`Item_Bomb`, `Obj_Heart_Piece`): what the place drops." },
   { name = "count", type = "int", doc = "With `where.gives` only: how many the event gives, 1 to 999 (left out, the event's own count). A placement always gives one of its item (a bundle's count is the item's own): give a bundle item for more, and a `count` on a placement's reward is an ArgumentError. Preview: not confirmed by a run yet." },
+  { name = "text", type = "string", doc = "With `where.gives` only: `\"keep\"` keeps the game's item-get message and caption (the event's own item's). Left out, they are the given item's own, as its `_GetMessage` and `_GetCaption` texts say; each text the given item has not is the game's (where the game shows a second caption the item has not, its item-get message, else the game's). Any other value, or a `text` on a placement's reward, is an ArgumentError." },
 ]
 
 [[record]]

@@ -186,6 +186,62 @@ pub unsafe extern "C" fn hos_rewards_gift_count(c: *mut Ctx, _t: *const c_void, 
     }
 }
 
+/// `rewards.giftMessage`, `rewards.giftCaption`: an item-get label's name, a gift's item's when a gift changes what the
+/// event gives.
+///
+/// # Safety
+///
+/// `t` is null or the [`GiftTable`] `game-core` published for this site, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_rewards_text(_c: *mut Ctx, t: *const c_void, name: u64) {
+    // SAFETY: the site hands the published rewards.gift table.
+    if let Some(t) = unsafe { table::<GiftTable>(t) } {
+        game_core::rewards::text_name(t, name);
+    }
+}
+
+/// `rewards.giftMessageFound`: the message's label looked up; a gift's item without it gets the game's text back
+/// (the table is not read).
+///
+/// # Safety
+///
+/// `c` is null or the calling site's own live context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_rewards_text_found(
+    c: *mut Ctx,
+    _t: *const c_void,
+    out: u64,
+    name: u64,
+    found: u32,
+) -> u32 {
+    // SAFETY: the site hands its guest context (the builder is called again on this thread).
+    match unsafe { GuestCtx::from_raw(c) } {
+        Some(mut g) => game_core::rewards::text_found(&mut g, out, name, found),
+        None => game_core::rewards::found_alone(name, 0, true, found),
+    }
+}
+
+/// `rewards.giftCaptionFound`: the caption's label looked up, as [`hos_rewards_text_found`].
+///
+/// # Safety
+///
+/// `c` is null or the calling site's own live context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_rewards_caption_found(
+    c: *mut Ctx,
+    _t: *const c_void,
+    out: u64,
+    name: u64,
+    second: u32,
+    found: u32,
+) -> u32 {
+    // SAFETY: the site hands its guest context (the builder is called again on this thread).
+    match unsafe { GuestCtx::from_raw(c) } {
+        Some(mut g) => game_core::rewards::caption_found(&mut g, out, name, second, found),
+        None => game_core::rewards::found_alone(name, second, false, found),
+    }
+}
+
 /// `actors.write`: the mods' pending writes to this actor, made the game's own way on this thread.
 ///
 /// # Safety
