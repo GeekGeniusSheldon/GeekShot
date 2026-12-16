@@ -237,6 +237,9 @@ locations! {
     player_attentionClear = "player.attentionClear",
     /// The attention component's vtable: tells Link's attention component (crate::player::lock_on_link_update).
     player_attentionClass = "player.attentionClass",
+    /// The attention system's update, where the site player.lockOnPick is: tells a build that has it
+    /// (crate::player::prefer_target).
+    player_attentionUpdate = "player.attentionUpdate",
     /// The variable holding the object Navi is found from (crate::player::attention).
     player_naviOwner = "player.naviOwner",
     /// Slot 0 of Navi's part's vtable: tells her part (crate::player::attention).

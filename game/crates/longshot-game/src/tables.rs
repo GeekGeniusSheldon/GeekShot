@@ -11,6 +11,7 @@ use game_core::actors::{LightTable, WriteTable};
 use game_core::anim::{OpTable, RateTable};
 use game_core::attach::BindTable;
 use game_core::materials::MaterialTable;
+use game_core::player::PickTable;
 use game_core::pose::{HoldTable, PoseTable};
 use game_core::queries::AnswerTable;
 use game_core::rewards::{BottleTable, GiftTable, PriceTable, RewardTable};
@@ -275,4 +276,18 @@ table_fns! {
     fn hos_query_answer(t: &AnswerTable, node: u64, answer: u32) -> u32 {
         game_core::queries::site_answer(t, node, answer)
     } else answer;
+}
+
+/// `player.lockOnPick`: the node Link's lock-on takes, a mod's preferred target when it is among his candidates.
+///
+/// # Safety
+///
+/// `t` is null or the [`PickTable`] `game-core` published for this site, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_lock_on_pick(_c: *mut Ctx, t: *const c_void, component: u64, node: u64) -> u64 {
+    // SAFETY: the site hands the published player.lockOnPick table.
+    match unsafe { table::<PickTable>(t) } {
+        Some(t) => game_core::player::site_pick(t, component, node),
+        None => node,
+    }
 }

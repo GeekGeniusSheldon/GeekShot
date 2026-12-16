@@ -297,6 +297,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         // (Link's speed rate scales the speeds the game sets on his controller at these sites, as Movement speed does:
         //  all four are needed, `named_with` checks that; any one here only lets that check run)
         "player.setSpeedRate" | "player.clearSpeedRate" | "player.state.gait" => &SPEED_SITES,
+        // (the mods' preferred target is taken where the attention system picks Link's lock-on)
+        "player.preferTarget" | "player.clearPreferredTarget" => &["player.lockOnPick"],
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => &["actors.animate"],
         "actors.setAnimRate" | "actors.clearAnimRate" => &["actors.animAdvance"],
         "actors.setAnimationRules" | "actors.clearAnimationRules" | "actors.animated" => &["actors.animPlay"],
@@ -417,6 +419,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         // (the attention component's class and the game's clear of its candidates named in this build)
         "player.blockLockOn" => {
             player_has(game_core::player::field::PRESENT) && game_core::player::block_lock_on_available()
+        }
+        // (the attention system's update named in this build; the actor named through the list)
+        "player.preferTarget" | "player.clearPreferredTarget" => {
+            game_core::player::prefer_target_available() && actors_have(Actors::LIST)
         }
         "player.resetAirPeak" => player_has(game_core::player::field::PRESENT | game_core::player::field::AIR_PEAK),
         "player.set" => {
@@ -698,6 +704,9 @@ mod tests {
         //  a build placing some of them has the feature absent)
         assert_eq!(sites_of("player.setSpeedRate"), SPEED_SITES);
         assert_eq!(sites_of("player.clearSpeedRate"), SPEED_SITES);
+        // (Link's preferred lock-on target: the attention system's pick)
+        assert_eq!(sites_of("player.preferTarget"), ["player.lockOnPick"]);
+        assert_eq!(sites_of("player.clearPreferredTarget"), ["player.lockOnPick"]);
         assert!(sites_of("actors.spawn").is_empty() && sites_of("log.info").is_empty());
         // (a blocked hit is told from the game's guard function alone, not the actors' update)
         assert_eq!(sites_of("actors.guarded"), ["actors.guard"]);
@@ -710,6 +719,7 @@ mod tests {
             "player.kill",
             "player.resetAirPeak",
             "player.setSpeedRate",
+            "player.preferTarget",
         ] {
             assert!(!named(name, FeatureKind::Function, false, Drawn::default()), "{name}");
         }

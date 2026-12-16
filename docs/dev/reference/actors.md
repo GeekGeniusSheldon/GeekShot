@@ -160,6 +160,49 @@ release, in the same pose, a fresh press locked on to a Deku Baba in 5 frames; t
 meanwhile) a block taken while locked on to it ended the lock-on in the next frame; 10 frames on, still no target and
 Navi attended nothing. No fault. Not seen: Linux.
 
+### Link's preferred lock-on target
+
+`player.preferTarget(actor)` picks among the game's own candidates where the game picks. The attention system's update
+(the named location `player.attentionUpdate`, f_8022ffc0, on the job threads) looks at Link's attention component (the
+same component as above) once a frame: while its state (+0x108, its low bit aside) is 2, the target button held, it
+takes the list's mutex (+0x98), reads the count (+0x78) and the first node of the array (+0x80), lets the mutex go, and
+sets the system's lock-on link (+0xb68) to the actor that node's record names (+0x8); with no candidate, or another
+state, it clears the link (f_8022b6f0). So the target is picked again in every frame the button is held, from the
+list's first node, and a lock-on that stands moves when that node changes.
+
+The site `player.lockOnPick` is an inline table rule there (`lock_on_pick`, [hook sites](hooks.md)), at the load of
+the first node, before the unlock: `hos_lock_on_pick(table, component, node)` answers the node to take, in the X
+register (its whole 64 bits). `game_core::player::site_pick` looks through the candidates, still under the game's own
+mutex, for the table's entries in order (an actor and its serial, `crate::layout::actors::SERIAL`, so an actor whose
+memory holds another since is not taken), and answers the first one's node, or the game's node when none is there, no
+table is published or the list is unreadable. It writes no game memory: the game sets the link from the node as
+always. The table is `game_core::player::prefer_target`'s, published by the main thread at the frame's serial point
+(`services.lock_on`) from every running mod's preferred actor that holds `state.write`, in the mods' load order, only
+when it changed; the counts (reached, a candidate found, a node other than the game's) are the site's own.
+
+What the candidates are is the game's: a node a candidate the component's registration (on the job threads) adds.
+At a press they were every actor near enough in front of Link; while the lock-on held they narrowed to what was in
+front of him: the target he had faced since the press (once with the other still a candidate about 60 frames), or, a
+few frames after a swap to an actor beside him, the one he still faced, though not the target (the lock-on went back
+to it, the other still preferred). So a held lock-on moves to a preferred actor only while the list holds it, and may
+not stay there.
+
+Runs (2026-12-15, `dev.py game-tests` from `kokiri-start`, Windows, this PC's NVIDIA GPU; Link taken Inside the Deku
+Tree by `world.travel` and set 5 m to the side of two of its Deku Babas, about 6 m apart, on their floor): with
+nothing preferred the button locked on to the one he faced, twice; with the other preferred, a press locked on to the
+other, twice. Held on the other, the first preferred: the lock-on moved in the next frame and stayed 60 frames.
+Preferred back: it moved for 1 to 4 frames, then the game's list held the first alone and the lock-on went back to it.
+Held on the game's own pick, the other preferred 30 frames after the press: the list held the target alone, and the
+lock-on stayed. Nothing preferred, and an actor that was no candidate (82 m away) preferred: the game's own pick. A
+log of the list each frame (a diagnostic, not kept) showed 2 nodes at the press and while the other stood in front of
+him, then 1. No fault.
+
+Three candidates (2026-12-16, the same way; Link 5 m from three Deku Babas Inside the Deku Tree, 6.4 m apart, turned to
+face them): each preferred in turn at a fresh press was locked on to, all three; held, each preferred in turn for 30
+frames was the target from the next frame, all 30; cleared while held, the game's own pick from the next frame. Placed
+6 m away with the third at 45 degrees to his facing, that one was never locked on to, preferred or not: not among the
+game's candidates. No fault. Not seen: Linux.
+
 ### What Navi attends to
 
 `player.attention()` is `game_core::player::attention`, read as the game's QueryNaviGetAttentionActorLink

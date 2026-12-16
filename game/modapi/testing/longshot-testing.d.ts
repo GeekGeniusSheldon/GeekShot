@@ -393,6 +393,10 @@ declare module "longshot/testing" {
     behaviour?: string | null;
     /** It can be lit (actors.light), as a bomb. */
     shootable?: boolean;
+    /** The game's own number for it (each new actor has its own), a whole number from 0 to 4294967295 (any other
+     *  value is an error): another number puts another actor in its memory, as when the game makes one where one was
+     *  deleted (the same key and the same entry in `actors.list()`); 0, one whose number cannot be read. */
+    serial?: number;
   }
 
   /** A write to an actor the game made (at the actor's next update): its key and the fields written. */
@@ -922,6 +926,15 @@ declare module "longshot/testing" {
     /** What Link is locked on to with Z-targeting (`player.target()`): an actor's key, or null for nothing. In the real
      *  game, hold the target button on it instead (`game.hold("zl", frames)`). */
     setTarget(key: string | null): this;
+    /** One frame of the game's lock-on pick with the target button held (`player.target()` after), its candidates these
+     *  actors' keys in its own order: it takes the first, or the mods' preferred target (`player.preferTarget`) when
+     *  that is one of them; nothing while a block stands (`player.blockLockOn`). Null, the lock-on left as it is, while
+     *  Link is absent or the game is paused (the game's attention system does not run then). The key locked on to, or
+     *  null. Call it again for each frame the button stays held: the game picks again every frame, so a held lock-on
+     *  moves to a target preferred since when it is among the keys. In the real game, the game chooses the candidates
+     *  (those near Link and in front of him; once he is locked on, fewer: what is in front of him) and the button locks
+     *  on. */
+    lockOn(keys: readonly string[]): string | null;
     /** What Navi attends to (`player.attention()`): an actor's key and the game's kind for it (1 unless given: 1 a
      *  Kokiri, 2 a sign, 3 an enemy in the real game), or null for nothing. In the real game, walk Link near it instead. */
     setAttention(key: string | null, kind?: number): this;

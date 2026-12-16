@@ -1059,6 +1059,149 @@ export default {
     passes(&s, "block");
 }
 
+/// `player.preferTarget` through the script API: the game's lock-on takes the preferred actor when it is among its
+/// candidates, its own first otherwise; every mod's in load order; cleared or the mod stopped prefers nothing; never a
+/// lock-on while a block stands.
+#[test]
+fn a_preferred_target_is_locked_on_to_only_when_it_is_a_candidate() {
+    let s = Scratch::new("lock-on-prefer");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Prefer", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "state.read", "state.write"],
+  "settings": [{{ "id": "prefer", "type": "slider", "label": "Prefer", "min": 0, "max": 3, "step": 1,
+    "default": 0 }}] }}"#
+        ))
+    };
+    // (each mod prefers the Deku Baba its Prefer setting names, counted from the nearest to x 0; 0 none)
+    let main = r#"import player from "longshot/player";
+import actors from "longshot/actors";
+import settings, { changed } from "longshot/settings";
+changed.on(() => {
+  const n = settings.get("prefer");
+  const babas = [...actors.list({ file: "Enemy_DekuBaba" })].sort((a, b) => a.position.x - b.position.x);
+  const a = n === 0 ? undefined : babas[n - 1]?.actor;
+  if (a === undefined) player.clearPreferredTarget();
+  else player.preferTarget(a);
+});
+"#;
+    s.write("pick/mod.toml", manifest("local/pick"));
+    s.write("pick/src/main.js", main);
+    s.write("other/mod.toml", manifest("local/other"));
+    // (a mod beside it preferring the farthest of three, while there are three)
+    s.write(
+        "other/src/main.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+import { update } from "longshot/game";
+update.on(() => {
+  const babas = [...actors.list({ file: "Enemy_DekuBaba" })].sort((a, b) => a.position.x - b.position.x);
+  if (babas.length === 3) player.preferTarget(babas[2].actor);
+});
+"#,
+    );
+    s.write(
+        "pick/test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+export default {
+  "the preferred candidate, else the game's first": async (game, assert) => {
+    const other = game.addMod("../other");
+    const baba = (k, x) => game.setActor(k, { type: "Enemy", file: "Enemy_DekuBaba", position: { x, y: 0, z: 0 } });
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    baba("a", 3);
+    baba("b", 5);
+    await game.frames(3);
+    assert.equal(game.lockOn(["a", "b"]), "a", "nothing preferred: the game's first");
+    game.setSetting("prefer", 2);
+    await game.frames(1);
+    assert.equal(game.lockOn(["a", "b"]), "b", "this mod's preferred candidate");
+    for (const bad of [-1, 1.5, 4294967296, "9", null, NaN, Infinity, -Infinity]) {
+      assert.throws(() => game.setActor("b", { serial: bad }), /serial, a whole number/, `serial ${bad} refused`);
+    }
+    // (another actor in b's memory, the list's entry kept: the preference was for the one before, and is not followed)
+    game.setActor("b", { serial: 9001 });
+    await game.frames(2);
+    assert.equal(game.lockOn(["a", "b"]), "a", "another actor where the preferred one was: the game's first");
+    const again = async () => {
+      game.setSetting("prefer", 0);
+      await game.frames(1);
+      game.setSetting("prefer", 2);
+      await game.frames(1);
+    };
+    await again();
+    assert.equal(game.lockOn(["a", "b"]), "b", "the new one preferred: picked");
+    // (one whose serial could not be read when it was preferred: which actor it was cannot be told, never taken)
+    game.setActor("b", { serial: 0 });
+    await game.frames(2);
+    const bOf = () => [...actors.list({ file: "Enemy_DekuBaba" })].find((x) => x.position.x === 5).actor;
+    assert.equal(player.preferTarget(bOf()), false, "false for an actor whose serial cannot be read");
+    await again();
+    assert.equal(game.lockOn(["a", "b"]), "a", "preferred with no serial: not followed");
+    game.setActor("b", { serial: 9002 });
+    await game.frames(2);
+    assert.equal(game.lockOn(["a", "b"]), "a", "nor once a serial reads there: it may be another actor");
+    await again();
+    assert.equal(game.lockOn(["a", "b"]), "b", "preferred again with its serial: picked");
+    // (an actor gone from the list: false, and the preference held before stands; the mod's own cleared meanwhile)
+    game.setSetting("prefer", 0);
+    game.setActor("g", { type: "Enemy", file: "Enemy_Octarock", position: { x: 20, y: 0, z: 0 } });
+    await game.frames(2);
+    const gone = actors.list({ file: "Enemy_Octarock" })[0].actor;
+    game.removeActor("g");
+    await game.frames(5);
+    const aOf = () => [...actors.list({ file: "Enemy_DekuBaba" })].find((x) => x.position.x === 3).actor;
+    assert.equal(player.preferTarget(aOf()), true, "a listed actor with its serial: true");
+    await game.frames(1);
+    assert.equal(game.lockOn(["b", "a"]), "a", "the test's preference taken");
+    assert.equal(player.preferTarget(gone), false, "an actor gone from the list: false");
+    await game.frames(1);
+    assert.equal(game.lockOn(["b", "a"]), "a", "and the preference held before stands");
+    player.clearPreferredTarget();
+    game.setSetting("prefer", 2);
+    await game.frames(1);
+
+    // (the other mod prefers the third from now: after this one, though it is first in the load order, added before
+    //  the first frame and started first)
+    baba("c", 7);
+    await game.frames(2);
+    assert.equal(game.lockOn(["a", "b", "c"]), "c", "the first mod in load order that is a candidate");
+    assert.equal(game.lockOn(["a", "b"]), "b", "then the next mod's");
+    assert.equal(game.lockOn(["a", "c"]), "c", "the other mod's alone a candidate");
+    await game.frames(1);
+    assert.equal(player.target()?.position.x, 7, "and player.target() says so");
+    assert.equal(game.lockOn([]), null, "no candidate: no lock-on");
+
+    // (the fake's pick has no candidates while a block stands, as the game's list is emptied)
+    const block = player.blockLockOn();
+    await game.frames(2);
+    assert.equal(game.lockOn(["a", "c"]), null, "never while a block stands");
+    block.release();
+    await game.frames(2);
+    assert.equal(game.lockOn(["a", "c"]), "c");
+    // (paused, the attention system does not run: nothing picked, the lock-on left as it was)
+    game.setState({ mode: "paused" });
+    assert.equal(game.lockOn(["a"]), null, "paused: no pick");
+    game.setState({ mode: "play" });
+    await game.frames(1);
+    assert.equal(player.target()?.position.x, 7, "the lock-on as it was");
+
+    other.stop();
+    await game.frames(1);
+    assert.equal(game.lockOn(["a", "c"]), "a", "the other mod stopped, and this one's no candidate: the game's first");
+    game.setSetting("prefer", 1);
+    await game.frames(1);
+    assert.equal(game.lockOn(["c", "a"]), "a");
+    assert.equal(game.lockOn(["c"]), "c", "not a candidate: the game's first");
+    game.setSetting("prefer", 0);
+    await game.frames(1);
+    assert.equal(game.lockOn(["c", "a"]), "c", "cleared: none");
+  },
+};"#,
+    );
+    passes(&s, "pick");
+}
+
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
 /// Wallet's 1000: both setters take 1000 with it, refuse 501 with the Adult's Wallet and leave the balance (#3516).
 #[test]

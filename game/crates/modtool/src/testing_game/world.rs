@@ -279,6 +279,10 @@ pub struct ActorSpec {
     pub lift: Option<game_core::actors::Lift>,
     /// The velocity it was last thrown with.
     pub thrown_velocity: Option<[f32; 3]>,
+    /// The game's own number for it: another number puts another actor in its memory, as when the game makes one where
+    /// one was deleted (its fields as they were; the list keeps its entry and handle, and reads the new serial at the
+    /// next poll); 0 one whose number cannot be read.
+    pub serial: Option<u32>,
 }
 
 /// Link's id among the engine's actors.
@@ -838,7 +842,7 @@ impl World {
         Self::link_to_own(system + lp::ATTENTION_LOCK_ON, None);
         self.attention = system;
         self.global(Location::player_attention, system);
-        host_sys::fake::map(LOCK_ON_BASE, 0x2000);
+        host_sys::fake::map(LOCK_ON_BASE, 0x4000);
         let (class, clear, component) = (LOCK_ON_BASE, LOCK_ON_BASE + 0x10, LOCK_ON_BASE + 0x1000);
         locations::set(Location::player_attentionClass, class);
         host_sys::fake::add_function(clear, |a| {
@@ -846,6 +850,10 @@ impl World {
             host_sys::call::CallResult::default()
         });
         locations::set(Location::player_attentionClear, clear);
+        // (the attention system's update, named so that the build has player.lockOnPick: `World::lock_on` is its pick)
+        let update = LOCK_ON_BASE + 0x20;
+        host_sys::fake::add_function(update, |_| host_sys::call::CallResult::default());
+        locations::set(Location::player_attentionUpdate, update);
         host_sys::fake::write_u64(component, class);
         host_sys::fake::write_u64(component + lp::ATTENTION_ACTOR.offset(), self.link);
         let components = read_u64(self.link + lp::COMPONENTS.offset());
@@ -924,6 +932,51 @@ impl World {
         };
         Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, actor);
         true
+    }
+
+    /// The game locking Link on at a press of the target button, its candidates the actors of `keys` in its own order
+    /// (`game.lockOn`): his attention component's list holds them, and the lock-on takes the first, through the site
+    /// player.lockOnPick's rule as the game's update reaches it (the mods' preferred target, when one is a candidate).
+    /// While a block stands, the list is empty and nothing is locked on to. While Link is absent or the game is paused,
+    /// the attention system does not run: nothing is picked and the lock-on is left as it is. The key locked on to,
+    /// `None` none; `Err` a key with no actor.
+    pub fn lock_on(&mut self, keys: &[String]) -> Result<Option<String>, String> {
+        use game_sites::rules::{TableId, with_published};
+        let mut actors = Vec::new();
+        for k in keys.iter().take(lp::CANDIDATES_MAX.unsigned_abs() as usize) {
+            actors.push(self.actor_address(k).ok_or_else(|| format!("lockOn: no actor {k:?} (setActor first)"))?);
+        }
+        if !self.link_here || self.mode == Mode::Paused {
+            return Ok(None);
+        }
+        let component = LOCK_ON_BASE + 0x1000;
+        let (nodes, records) = (LOCK_ON_BASE + 0x2000, LOCK_ON_BASE + 0x3000);
+        let blocked = self.lock_on_blocked();
+        let n = if blocked { 0 } else { actors.len() };
+        for (i, &a) in actors.iter().enumerate().take(n) {
+            let (node, record) = (nodes + 0x200 + 8 * i as u64, records + 0x10 * i as u64);
+            host_sys::fake::write_u64(nodes + 8 * i as u64, node);
+            host_sys::fake::write_u64(node + lp::NODE_RECORD.offset(), record);
+            host_sys::fake::write_u64(record + lp::CANDIDATE_ACTOR.offset(), a);
+        }
+        host_sys::fake::write_u64(component + lp::ATTENTION_NODES.offset(), nodes);
+        host_sys::fake::write_u32(component + lp::ATTENTION_CANDIDATES.offset(), n as u32);
+        let picked = if n == 0 {
+            None
+        } else {
+            let first = read_u64(nodes);
+            let node = TableId::by_name("player.lockOnPick")
+                .and_then(|id| {
+                    with_published::<game_core::player::PickTable, _>(id, |t| {
+                        t.map(|t| game_core::player::site_pick(t, component, first))
+                    })
+                })
+                .unwrap_or(first);
+            let record = read_u64(node + lp::NODE_RECORD.offset());
+            Some(read_u64(record + lp::CANDIDATE_ACTOR.offset()))
+        };
+        Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, picked);
+        Ok(picked.and_then(|p| keys.iter().find(|k| self.actor_address(k) == Some(p)).cloned()))
     }
 
     /// An actor's address in the fake game's memory, by its key ("Player" is Link, while he is here), `None` for no
@@ -2021,6 +2074,9 @@ impl World {
             self.actors.push((key.to_owned(), a));
         }
         let Some(a) = self.actor(key).cloned() else { return };
+        if let Some(serial) = spec.serial {
+            host_sys::fake::write_u32(a.address + la::SERIAL.offset(), serial);
+        }
         if let Some(name) = &spec.file {
             let at = host_sys::fake::read(a.address + la::FILE.offset(), 8);
             let p = u64::from_le_bytes([at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7]]);
@@ -2564,8 +2620,8 @@ const UI_BASE: u64 = 0x30_0000_0000;
 const MATERIALS_BASE: u64 = 0x40_0000_0000;
 /// Where the damage registrar's fake function lives (`make_items`): a region of its own too.
 const DAMAGE_BASE: u64 = 0x60_0000_0000;
-/// Where Link's attention component, its class and the game's clear of its candidates live (`make_attention`): a region
-/// of its own too.
+/// Where Link's attention component, its class, the game's clear of its candidates and the candidates themselves
+/// (`make_attention`, `World::lock_on`) live: a region of its own too.
 const LOCK_ON_BASE: u64 = 0x70_0000_0000;
 /// The lock-on invalid timer above which the game leaves Link's attention component out of its active receivers (its
 /// threshold, about 1e-7).

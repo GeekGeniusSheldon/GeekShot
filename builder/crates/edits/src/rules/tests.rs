@@ -73,7 +73,8 @@ fn what(f: &Function, v: Value) -> String {
 }
 
 /// A rule over a table, as the C era's table has it at its first site: its value, its arguments, the game side's
-/// function, that function's arguments after the context and the table, and the W register it answers.
+/// function, that function's arguments after the context and the table, and the register it answers (a W register's
+/// 32 bits, or the whole X register for [`Rule::LockOnPick`]).
 struct Case {
     rule: Rule,
     value: &'static str,
@@ -171,6 +172,14 @@ const CASES: &[Case] = &[
         function: "hos_anim_advance",
         passes: &["x0"],
         answers: None,
+    },
+    Case {
+        rule: Rule::LockOnPick,
+        value: "player.lockOnPick",
+        args: &["x20:ptr:component", "x21:ptr:node"],
+        function: "hos_lock_on_pick",
+        passes: &["x20", "x21"],
+        answers: Some(21),
     },
     Case {
         rule: Rule::QueryAnswer,
@@ -359,6 +368,18 @@ fn each_rule_calls_its_function_inside_the_table_s_reader_count() {
             None => {
                 assert_eq!(*ret, None, "{name}: answers nothing");
                 assert!(sets.is_empty(), "{name}: sets no register\n{f}");
+            }
+            Some(n) if c.rule == Rule::LockOnPick => {
+                assert_eq!(*ret, Some(mir::Type::I64), "{name}: a uint64_t");
+                let [(out, x)] = sets[..] else { panic!("{name}: one register set\n{f}") };
+                assert_eq!(out, n, "{name}");
+                let Op::Select(cond, answered, kept) = f.inst(x).op else { panic!("{name}: a select\n{f}") };
+                assert!(
+                    matches!(f.inst(cond).op, Op::Cmp(Pred::Ne, a, _) if a == t),
+                    "{name}: the answer while the table is not null\n{f}"
+                );
+                assert_eq!(answered, called, "{name}: the whole answer, as it is\n{f}");
+                assert!(matches!(f.inst(kept).op, Op::Get(mir::Loc::X(k)) if k == n), "{name}: else the register\n{f}");
             }
             Some(n) => {
                 assert_eq!(*ret, Some(mir::Type::I32), "{name}: a uint32_t");

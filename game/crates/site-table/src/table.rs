@@ -440,11 +440,14 @@ pub enum Rule {
     ScaleRulesBy,
     /// A bottle about to be filled: content = hos_rules_bottle(table, content).
     BottleRules,
+    /// Link's lock-on about to take its candidates' first node: node = hos_lock_on_pick(table, component, node), the
+    /// whole X register (a pointer, not 32 bits).
+    LockOnPick,
 }
 
 impl Rule {
     /// Every rule, by name.
-    pub const ALL: [Rule; 28] = [
+    pub const ALL: [Rule; 29] = [
         Rule::ActorAnimate,
         Rule::ActorBinds,
         Rule::ActorHold,
@@ -454,6 +457,7 @@ impl Rule {
         Rule::AnimAdvance,
         Rule::BottleRules,
         Rule::LifeRulesHit,
+        Rule::LockOnPick,
         Rule::MaterialSet,
         Rule::MulF32,
         Rule::NoteU64,
@@ -506,6 +510,7 @@ impl Rule {
             Rule::ScaleRules => "scale_rules",
             Rule::ScaleRulesBy => "scale_rules_by",
             Rule::BottleRules => "bottle_rules",
+            Rule::LockOnPick => "lock_on_pick",
         }
     }
 
@@ -552,6 +557,7 @@ impl Rule {
             Rule::ScaleRules => &[("value", W)],
             Rule::ScaleRulesBy => &[("value", W), ("key", W)],
             Rule::BottleRules => &[("content", W)],
+            Rule::LockOnPick => &[("component", X), ("node", X)],
         }
     }
 

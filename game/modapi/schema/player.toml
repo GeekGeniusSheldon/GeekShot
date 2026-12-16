@@ -14,7 +14,9 @@
 # player.naviOwner and player.naviClass). His lock-on blocked (blockLockOn) is game_core::player::lock_on_link_update,
 # made by Link's own update (the site player.update) while the main thread publishes a block after the update
 # listeners (hold_lock_on_block), through the game's own clear (the named locations player.attentionClear and
-# player.attentionClass).
+# player.attentionClass). The target he prefers (preferTarget) is game_core::player's prefer_target, published by the
+# same step as a table for the site player.lockOnPick, where the attention system takes his first candidate
+# (game_core::player::site_pick).
 
 [namespace]
 name = "player"
@@ -91,6 +93,41 @@ without the block. Among three Deku Babas Inside the Deku Tree: a block taken in
 map change, and one taken while locked on to one ended the lock-on in the next frame."""
 returns = { type = "LockOnBlock", doc = "The block, standing until it is released or the mod stops." }
 throws = ["LimitError"]
+
+[[function]]
+name = "preferTarget"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Which actor Link locks on to when the game gives him a choice. The game picks his Z-targeting target again in \
+every frame the button is held: it takes this actor if it is among its own candidates in that frame (those it would \
+lock on to: near enough, in front of him), and its own first otherwise. So a lock-on that stands moves to an actor \
+preferred since while the game still counts it a candidate (target swapping). Once he is locked on, the game's \
+candidates narrow to what is in front of him: an actor off to his side is soon none, so a swap to it may not happen, \
+or may go back to the one in front within a few frames while it is still preferred. It never locks him on to \
+anything the game would not, and never starts a lock-on: the button still does. Who to prefer is the mod's (the nearest enemy: `actors.list()`, `state()` and `target()` have what \
+it needs). The preference stands until the mod names another, calls `clearPreferredTarget()`, or stops; an actor \
+gone from the list is preferred no more, and so is an actor whose memory another actor takes (told by the game's own \
+number for it, read when the mod names it). An actor not in the list when named (gone), or whose number cannot be \
+read then, is not taken: the call answers false and changes nothing. Every mod's \
+together: the first in the mods' load order that is a candidate wins. At most 64 mods prefer a target at once (LimitError past \
+that; naming another or the same actor again is not one more). Made where the game picks, on its own thread, from what the mods named by the frame's end. Seen in a game, \
+between two Deku Babas: a press locked on to the preferred one, not the game's own first; a held lock-on moved to \
+the other one in the frame after it was preferred; preferred back, it moved for 1 to 4 frames, then the game's \
+candidates held only the one in front of him and the lock-on went back to it. Between three in front of him, each \
+preferred in turn was locked on to, at a fresh press and while the button was held."""
+params = [{ name = "actor", type = "Actor", doc = "The actor to prefer (from `longshot/actors`)." }]
+returns = { type = "bool", doc = "True when it is this mod's preferred target from now; false when the actor is not in the list now (gone) or its number cannot be read: nothing changes, an earlier preference of the mod stands." }
+throws = ["LimitError"]
+
+[[function]]
+name = "clearPreferredTarget"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Clears this mod's preferred target (`preferTarget`); other mods' preferences stand. The first remaining \
+mod in load order whose preferred target is a candidate wins; if no remaining preference matches a candidate, the \
+game takes its own first candidate. Nothing preferred by this mod: nothing done."""
 
 [[function]]
 name = "magic"

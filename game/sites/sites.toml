@@ -3283,6 +3283,25 @@ guards = [
 ]
 builds.e0f3ccfa = { fn = "f_82b03400", offset = 0xa4 }
 
+# Link's preferred lock-on target (player.preferTarget; docs/dev/reference/actors.md#links-preferred-lock-on-target).
+[[site]]
+name = "player.lockOnPick"
+doc = "The attention system is about to lock Link on to his candidates' first node (x21), the list's mutex still held (x20 his attention component): the mods' preferred target, when it is a candidate"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "lock_on_pick"
+value = "player.lockOnPick"
+args = ["x20:ptr:component", "x21:ptr:node"]
+# (the list's lock, its count and first node read, the unlock, then the node's record's actor to the lock-on link: the
+# lock and the list alone are a pattern the game repeats, the link at +0xb68 is the attention system's)
+signature_offset = 0xaa0
+signature = "91026280 94000000/fc000000 b9407a88 34000008/ff00001f f9404288 91026280 f9400115 94000000/fc000000 b4000015/ff00001f f94002a8 b4000008/ff00001f f9400501 b4000001/ff00001f 912da260 aa1f03e2"   # (add x0, x20, #0x98; bl (the lock); ldr w8, [x20, #0x78]; cbz w8; ldr x8, [x20, #0x80]; add x0, x20, #0x98; ldr x21, [x8]; bl (the unlock); cbz x21; ldr x8, [x21]; cbz x8; ldr x1, [x8, #8]; cbz x1; add x0, x19, #0xb68; mov x2, xzr)
+guards = [
+    { offset = 0x144, signature = "b9410a88 121f7908 7100091f" },   # (ldr w8, [x20, #0x108]; and w8, w8, #~1; cmp w8, #2: his component locking on)
+]
+builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0xabc }
+
 # The mods' rewards (docs/dev/reference/items.md, "What a placement gives").
 [[site]]
 name = "rewards.drop"
@@ -4417,6 +4436,10 @@ builds.e0f3ccfa = { fn = "f_82de62e0" }
 [[location]]
 name = "player.attentionClass"    # (the attention component's class, the one f_80992d40 answers for an actor: its vtable)
 builds.e0f3ccfa = { data = 0x84b67608 }
+# Link's preferred lock-on target (game_core::player::site_pick)
+[[location]]
+name = "player.attentionUpdate"   # (the attention system's update, its class's slot 0x10 through f_8022ffa0: it locks Link on to his attention component's first candidate, where player.lockOnPick is)
+builds.e0f3ccfa = { fn = "f_8022ffc0" }
 # What Navi attends to (game_core::player::attention)
 [[location]]
 name = "player.naviOwner"         # (the variable whose object's +0x1f0 parts table holds Navi's part at 34: QueryNaviGetAttentionActorLink's f_82a8c810 passes it to f_80ccf800)
@@ -4597,6 +4620,9 @@ symbol = "hos_rules_prices_table"
 [[table]]
 name = "rules.bottles"
 symbol = "hos_rules_bottles_table"
+[[table]]
+name = "player.lockOnPick"
+symbol = "hos_player_lock_on_pick_table"
 
 # the save slots mod (game/mods/save-slots: its README says what each is for)
 [[location]]

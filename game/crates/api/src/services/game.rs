@@ -934,6 +934,14 @@ impl PlayerApi for Services {
         self.player_attention(cx)
     }
 
+    fn prefer_target(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
+        self.player_prefer_target(cx, Some(actor))
+    }
+
+    fn clear_preferred_target(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        self.player_prefer_target(cx, None).map(|_| ())
+    }
+
     fn block_lock_on(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
         self.player_block_lock_on(cx)
     }

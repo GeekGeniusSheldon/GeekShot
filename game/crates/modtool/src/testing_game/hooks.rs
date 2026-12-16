@@ -678,6 +678,16 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 None => None,
                 Some(name) => Some(lift_of(name).ok_or_else(|| format!("setActor: \"{name}\" is no lift state"))?),
             };
+            // (given, a whole number from 0 to 4294967295; null is refused too, as JSON writes NaN and the infinities
+            // as null: only a serial left out is none)
+            let serial = match s.get("serial") {
+                None => None,
+                Some(n) => Some(
+                    n.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or("setActor: serial, a whole number from 0 to 4294967295")?,
+                ),
+            };
             let spec = ActorSpec {
                 visible,
                 movable,
@@ -692,6 +702,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 velocity: vec3("velocity"),
                 lift,
                 thrown_velocity: vec3("thrownVelocity"),
+                serial,
             };
             g.world.set_actor(key, &spec);
             Ok(J::Null)
@@ -706,6 +717,15 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Err(format!("setTarget: no actor {:?} (setActor first)", key.unwrap_or_default()));
             }
             Ok(J::Null)
+        }
+        "lockOn" => {
+            // (the game locking Link on: its candidates' keys, its own first first; the key locked on to)
+            let Some(list) = a.as_array() else { return Err("lockOn(keys): a list of actors' keys".into()) };
+            let mut keys = Vec::with_capacity(list.len());
+            for k in list {
+                keys.push(k.as_str().ok_or("lockOn(keys): a list of actors' keys")?.to_owned());
+            }
+            Ok(g.world.lock_on(&keys)?.map_or(J::Null, J::String))
         }
         "setAttention" => {
             // (what Navi attends to: an actor's key, or null for nothing, and the game's kind for it)

@@ -681,7 +681,7 @@ import player from "longshot/player";
 
 Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it) and what Navi points out. Since 0.1.
 
-Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
+Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
 
 ### state()
 
@@ -768,6 +768,40 @@ Keeps Link from locking on with Z-targeting while the block stands: the target b
 | Feature | `player.blockLockOn` |
 | Returns | [LockOnBlock](#lockonblock-handle): The block, standing until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### preferTarget()
+
+```
+preferTarget(actor: Actor) -> bool
+```
+
+Which actor Link locks on to when the game gives him a choice. The game picks his Z-targeting target again in every frame the button is held: it takes this actor if it is among its own candidates in that frame (those it would lock on to: near enough, in front of him), and its own first otherwise. So a lock-on that stands moves to an actor preferred since while the game still counts it a candidate (target swapping). Once he is locked on, the game's candidates narrow to what is in front of him: an actor off to his side is soon none, so a swap to it may not happen, or may go back to the one in front within a few frames while it is still preferred. It never locks him on to anything the game would not, and never starts a lock-on: the button still does. Who to prefer is the mod's (the nearest enemy: `actors.list()`, `state()` and `target()` have what it needs). The preference stands until the mod names another, calls `clearPreferredTarget()`, or stops; an actor gone from the list is preferred no more, and so is an actor whose memory another actor takes (told by the game's own number for it, read when the mod names it). An actor not in the list when named (gone), or whose number cannot be read then, is not taken: the call answers false and changes nothing. Every mod's together: the first in the mods' load order that is a candidate wins. At most 64 mods prefer a target at once (LimitError past that; naming another or the same actor again is not one more). Made where the game picks, on its own thread, from what the mods named by the frame's end. Seen in a game, between two Deku Babas: a press locked on to the preferred one, not the game's own first; a held lock-on moved to the other one in the frame after it was preferred; preferred back, it moved for 1 to 4 frames, then the game's candidates held only the one in front of him and the lock-on went back to it. Between three in front of him, each preferred in turn was locked on to, at a fresh press and while the button was held.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.preferTarget` |
+| `actor` | [Actor](#actor-handle): The actor to prefer (from `longshot/actors`). |
+| Returns | `bool`: True when it is this mod's preferred target from now; false when the actor is not in the list now (gone) or its number cannot be read: nothing changes, an earlier preference of the mod stands. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### clearPreferredTarget()
+
+```
+clearPreferredTarget() -> void
+```
+
+Clears this mod's preferred target (`preferTarget`); other mods' preferences stand. The first remaining mod in load order whose preferred target is a candidate wins; if no remaining preference matches a candidate, the game takes its own first candidate. Nothing preferred by this mod: nothing done.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.clearPreferredTarget` |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### magic()
 
@@ -10581,9 +10615,11 @@ A field's feature is the path of the function returning its record, then the fie
 | `player.actor` | function |
 | `player.attention` | function |
 | `player.blockLockOn` | function |
+| `player.clearPreferredTarget` | function |
 | `player.clearSpeedRate` | function |
 | `player.kill` | function |
 | `player.magic` | function |
+| `player.preferTarget` | function |
 | `player.provideStat` | function |
 | `player.refillMagic` | function |
 | `player.resetAirPeak` | function |

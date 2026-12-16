@@ -66,6 +66,16 @@ pub const COMPONENTS_ATTENTION: Field<u64> = Field::new(0x158);
 pub const ATTENTION_ACTOR: Field<u64> = Field::new(0x18);
 /// In his attention component: how many candidates its list holds (the clear sets it to 0, under the list's mutex).
 pub const ATTENTION_CANDIDATES: Field<i32> = Field::new(0x78);
+/// In his attention component: the candidates, an array of [`ATTENTION_CANDIDATES`] node pointers. Each node's first
+/// word is its candidate's record, whose [`CANDIDATE_ACTOR`] is the actor. The attention system's update (f_8022ffc0)
+/// locks on to the first node's actor, read under the list's mutex (+0x98).
+pub const ATTENTION_NODES: Field<u64> = Field::new(0x80);
+/// In a candidate node: its record (a pointer).
+pub const NODE_RECORD: Field<u64> = Field::new(0);
+/// In a candidate's record: its actor (a pointer), the one f_8022ffc0 sets the lock-on link to.
+pub const CANDIDATE_ACTOR: Field<u64> = Field::new(0x8);
+/// The most candidates [`crate::player::site_pick`] looks through (the game's lists hold a few).
+pub const CANDIDATES_MAX: i32 = 64;
 /// In his attention component: the seconds lock-on stays invalid. While it is above about 1e-7, f_82de63f0 (its
 /// class's slot 0x88) does not put the component among the attention system's active receivers. The BT action sets
 /// it, and [`ATTENTION_INVALID_SET`], to its seconds, and [`ATTENTION_INVALID_END`] to -1.

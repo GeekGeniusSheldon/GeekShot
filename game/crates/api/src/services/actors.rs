@@ -79,7 +79,7 @@ pub(crate) fn handle_of(a: &Actor) -> Handle {
     Handle { ty: HandleType::Actor as u16, id: a.handle.id, generation: a.handle.generation }
 }
 
-fn game_handle(h: Handle) -> game_core::actors::Handle {
+pub(super) fn game_handle(h: Handle) -> game_core::actors::Handle {
     game_core::actors::Handle { id: h.id, generation: h.generation }
 }
 

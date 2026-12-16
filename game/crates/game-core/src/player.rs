@@ -596,6 +596,184 @@ fn warn_block_once(line: &str) {
     }
 }
 
+/// The most targets the mods prefer at once, every mod's together (one a mod, and room to spare).
+pub const PREFER_MAX: usize = 64;
+
+/// One preferred target, as the site reads it: the actor and its serial when preferred (an actor whose memory holds
+/// another later is not picked).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickEntry {
+    /// The actor.
+    pub actor: u64,
+    /// Its serial ([`crate::layout::actors::SERIAL`]) when preferred.
+    pub serial: u32,
+    pad: u32,
+}
+
+/// What the site met while a table was up, since the start (the log's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickCounts {
+    /// The site run with a table: the game about to lock Link on.
+    pub reached: u32,
+    /// Of those, a preferred target among the candidates, picked.
+    pub found: u32,
+    /// Of those, not the game's own first candidate.
+    pub changed: u32,
+}
+
+/// [`PickCounts`] as the site adds to them.
+pub struct PickSiteCounts {
+    reached: AtomicU32,
+    found: AtomicU32,
+    changed: AtomicU32,
+}
+
+impl PickSiteCounts {
+    const fn new() -> Self {
+        Self { reached: AtomicU32::new(0), found: AtomicU32::new(0), changed: AtomicU32::new(0) }
+    }
+}
+
+/// The table "player.lockOnPick" publishes: the mods' preferred targets in order (the first that is a candidate
+/// wins), each actor once ([`prefer_target`] leaves out a second: [`site_pick`] matches a candidate to its first
+/// entry only). Built whole by the main thread, never written again.
+#[repr(C)]
+pub struct PickTable {
+    n: u32,
+    pad: u32,
+    e: [PickEntry; PREFER_MAX],
+    counts: &'static PickSiteCounts,
+}
+
+impl PickTable {
+    /// The entries, in order.
+    #[must_use]
+    pub fn entries(&self) -> &[PickEntry] {
+        &self.e[..(self.n as usize).min(PREFER_MAX)]
+    }
+}
+
+/// Whether this build can prefer Link's lock-on target: it names the attention system's update, the function the site
+/// player.lockOnPick is in, and the table (`player.preferTarget`).
+#[must_use]
+pub fn prefer_target_available() -> bool {
+    Location::player_attentionUpdate.func().is_some() && game_sites::TableId::by_name(PICK_TABLE).is_some()
+}
+
+const PICK_TABLE: &str = "player.lockOnPick";
+
+/// The site player.lockOnPick (`hos_lock_on_pick`, the inline C's call, on the job thread that updates the attention
+/// system): `component` Link's attention component, `node` its candidates' first node, the one the game is about to
+/// lock him on to, with the list's mutex held. The node to lock on to: the node of the table's first entry that is
+/// among his candidates (the same actor, its serial the one it had when preferred), else the game's own. The list is
+/// read once, each candidate's node and actor once, in one pass while the mutex is held; the earliest entry matched
+/// wins (the first entry ends the pass).
+#[must_use]
+pub fn site_pick(table: &PickTable, component: u64, node: u64) -> u64 {
+    let entries = table.entries();
+    if entries.is_empty() {
+        return node;
+    }
+    let k = table.counts;
+    k.reached.fetch_add(1, Ordering::Relaxed);
+    let n = layout::ATTENTION_CANDIDATES.read(component).unwrap_or(0).clamp(0, layout::CANDIDATES_MAX);
+    let Some(nodes) = ptr_at(component, layout::ATTENTION_NODES) else { return node };
+    let actor_of = |nd: u64| ptr_at(nd, layout::NODE_RECORD).and_then(|r| ptr_at(r, layout::CANDIDATE_ACTOR));
+    // (the best match so far: its entry's rank and its node)
+    let mut best: Option<(usize, u64)> = None;
+    for i in 0..n.unsigned_abs() {
+        let Some(nd) = mem::read_ptr(nodes, u64::from(i) * 8).filter(|p| p & 7 == 0) else { continue };
+        let Some(actor) = actor_of(nd) else { continue };
+        let ahead = best.map_or(entries.len(), |(r, _)| r);
+        let Some(rank) = entries[..ahead].iter().position(|e| e.actor == actor) else { continue };
+        if crate::layout::actors::SERIAL.read(actor) != Some(entries[rank].serial) {
+            continue;
+        }
+        best = Some((rank, nd));
+        if rank == 0 {
+            break;
+        }
+    }
+    let Some((_, nd)) = best else { return node };
+    k.found.fetch_add(1, Ordering::Relaxed);
+    if nd != node {
+        k.changed.fetch_add(1, Ordering::Relaxed);
+    }
+    nd
+}
+
+/// What the site met while a table was up, since the start. Any thread.
+#[must_use]
+pub fn pick_counts() -> PickCounts {
+    let k = &PICK_COUNTS;
+    PickCounts {
+        reached: k.reached.load(Ordering::Relaxed),
+        found: k.found.load(Ordering::Relaxed),
+        changed: k.changed.load(Ordering::Relaxed),
+    }
+}
+
+static PICK_COUNTS: PickSiteCounts = PickSiteCounts::new();
+
+/// The main thread's preferred targets, to publish nothing when a frame prefers as the last did.
+struct Preferred {
+    last: Vec<PickEntry>,
+    published: bool,
+}
+
+static PREFERRED: game_sites::MainCell<Preferred> =
+    game_sites::MainCell::new(Preferred { last: Vec::new(), published: false });
+
+/// The targets the mods prefer from now (`player.preferTarget`; the main thread, once a frame after the mods' update):
+/// in order, the first that is among Link's candidates when the game locks him on wins; each the actor the mods named,
+/// by its address and the serial the actor list had for it when the mod named it (`crate::actors::find`'s then), never
+/// one read again here, so another actor in its memory since is not picked. One with no serial read (0), or not the
+/// game's actor any more, is left out; at most [`PREFER_MAX`] (the mods' services refuse more). None: the table taken
+/// back (the site one load again). Nothing published when the targets are the ones published already. How many were
+/// published.
+pub fn prefer_target(main: &game_sites::MainThread, actors: &[crate::actors::ActorRef]) -> usize {
+    if !prefer_target_available() {
+        return 0;
+    }
+    let mut made: Vec<PickEntry> = Vec::with_capacity(actors.len().min(PREFER_MAX));
+    for a in actors {
+        if made.len() == PREFER_MAX {
+            break;
+        }
+        if a.serial == 0 || !crate::actors::is_game_actor(a.address) || made.iter().any(|e| e.actor == a.address) {
+            continue;
+        }
+        made.push(PickEntry { actor: a.address, serial: a.serial, pad: 0 });
+    }
+    let mut p = PREFERRED.borrow(main);
+    let m = made.len();
+    if made == p.last && (m > 0) == p.published {
+        return m;
+    }
+    if m == 0 {
+        if p.published && !crate::actors::publish_rule::<PickTable>(PICK_TABLE, None) {
+            return 0;
+        }
+        p.published = false;
+        p.last.clear();
+        return 0;
+    }
+    let mut t = Box::new(PickTable {
+        n: u32::try_from(m).expect("at most PREFER_MAX"),
+        pad: 0,
+        e: [PickEntry::default(); PREFER_MAX],
+        counts: &PICK_COUNTS,
+    });
+    t.e[..m].copy_from_slice(&made);
+    if !crate::actors::publish_rule(PICK_TABLE, Some(t)) {
+        return 0;
+    }
+    p.last = made;
+    p.published = true;
+    m
+}
+
 /// What Navi attends to now: the actor she flies to, which the target button would lock on to, and its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attention {
@@ -1101,6 +1279,129 @@ mod tests {
         frame(false, true);
         assert!(!active());
         assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x1000), Some(0.3), "another component: not touched");
+    }
+
+    /// The pick takes the node of the table's first entry that is among the candidates (the same actor, its serial
+    /// unchanged), the game's own first node otherwise: none preferred, none a candidate, a serial changed, an
+    /// unreadable list. A list's count beyond [`layout::CANDIDATES_MAX`] is looked through that far.
+    #[test]
+    fn the_pick_takes_the_first_preferred_candidate_else_the_games_own() {
+        const COMPONENT: u64 = 0x8070_0000;
+        const NODES: u64 = COMPONENT + 0x4000;
+        static COUNTS: PickSiteCounts = PickSiteCounts::new();
+        fake::map(COMPONENT, 0x8000);
+        let actor = |i: u64| COMPONENT + 0x1000 * (i + 1);
+        let node = |i: u64| NODES + 0x100 + 8 * i;
+        let serial = crate::layout::actors::SERIAL;
+        for i in 0..3 {
+            let _ = serial.write(actor(i), 10 + i as u32);
+        }
+        // (the candidates: actor 0, then actor 1)
+        let candidates = |list: &[u64]| {
+            for (i, &a) in list.iter().enumerate() {
+                let (n, record) = (node(i as u64), NODES + 0x1000 + 0x10 * i as u64);
+                fake::write_u64(NODES + 8 * i as u64, n);
+                fake::write_u64(n + layout::NODE_RECORD.offset(), record);
+                fake::write_u64(record + layout::CANDIDATE_ACTOR.offset(), a);
+            }
+            fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), list.len() as u32);
+        };
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), NODES);
+        candidates(&[actor(0), actor(1)]);
+        let table = |prefer: &[u64]| {
+            let mut t =
+                PickTable { n: prefer.len() as u32, pad: 0, e: [PickEntry::default(); PREFER_MAX], counts: &COUNTS };
+            for (e, &a) in t.e.iter_mut().zip(prefer) {
+                *e = PickEntry { actor: a, serial: serial.read(a).unwrap_or(0), pad: 0 };
+            }
+            t
+        };
+        let first = node(0);
+
+        assert_eq!(site_pick(&table(&[]), COMPONENT, first), first, "none preferred: the game's");
+        assert_eq!(site_pick(&table(&[actor(1)]), COMPONENT, first), node(1), "the preferred candidate");
+        assert_eq!(
+            site_pick(&table(&[actor(2), actor(1)]), COMPONENT, first),
+            node(1),
+            "the first that is a candidate"
+        );
+        assert_eq!(site_pick(&table(&[actor(0), actor(1)]), COMPONENT, first), first, "the first entry wins");
+        assert_eq!(
+            site_pick(&table(&[actor(1), actor(0)]), COMPONENT, first),
+            node(1),
+            "the first entry wins, wherever it is among the candidates"
+        );
+        assert_eq!(site_pick(&table(&[actor(2)]), COMPONENT, first), first, "not a candidate: the game's");
+        let t = table(&[actor(1)]);
+        let _ = serial.write(actor(1), 99);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "another actor in its memory since: not picked");
+        let _ = serial.write(actor(1), 11);
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), u32::MAX);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "a count below 0: no candidate");
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), 1000);
+        assert_eq!(site_pick(&t, COMPONENT, first), node(1), "a count past the most: looked through that far");
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), 0);
+        assert_eq!(site_pick(&t, COMPONENT, first), first, "no list: the game's");
+        let k = (COUNTS.reached.load(Ordering::Relaxed), COUNTS.found.load(Ordering::Relaxed));
+        assert_eq!(k, (9, 5), "the site's counts: reached with a table, a candidate found");
+        assert_eq!(COUNTS.changed.load(Ordering::Relaxed), 4, "of those, not the game's own first");
+    }
+
+    /// The published targets carry the serial the actor list had for each actor the mods named, not one read when
+    /// publishing: an actor whose memory another holds by the next publish (a serial read there now unlike the list's)
+    /// is never picked, before or after a publish. None with no serial, not a game actor, or named twice; at most
+    /// [`PREFER_MAX`].
+    #[test]
+    fn a_preferred_target_keeps_the_serial_the_mod_named() {
+        use crate::actors::ActorRef;
+        const ACTORS: u64 = 0x8080_0000;
+        const VTABLE: u64 = 0x8090_0000;
+        const COMPONENT: u64 = 0x80a0_0000;
+        const NODES: u64 = COMPONENT + 0x1000;
+        const RECORD: u64 = COMPONENT + 0x2000;
+        let main = game_sites::MainThread::for_tests();
+        let Some(id) = game_sites::TableId::by_name(PICK_TABLE) else { panic!("the table is named in sites.toml") };
+        fake::map(ACTORS, 0x10_0000);
+        fake::map(VTABLE, 0x1000);
+        fake::map(COMPONENT, 0x4000);
+        locations::set(Location::actors_vtable, VTABLE);
+        locations::set(Location::player_attentionUpdate, 0x8100_4000);
+        fake::add_function(0x8100_4000, |_| host_sys::call::CallResult::default());
+        let actor = |i: u64| ACTORS + 0x1000 * i;
+        let serial = crate::layout::actors::SERIAL;
+        for i in 0..80 {
+            fake::write_u64(actor(i), VTABLE);
+            let _ = serial.write(actor(i), 100 + i as u32);
+        }
+        // (one candidate, actor 1, the game's first node)
+        fake::write_u64(NODES, NODES + 0x100);
+        fake::write_u64(NODES + 0x100 + layout::NODE_RECORD.offset(), RECORD);
+        fake::write_u64(RECORD + layout::CANDIDATE_ACTOR.offset(), actor(1));
+        fake::write_u64(COMPONENT + layout::ATTENTION_NODES.offset(), NODES);
+        fake::write_u32(COMPONENT + layout::ATTENTION_CANDIDATES.offset(), 1);
+        let pick = || game_sites::rules::with_published::<PickTable, _>(id, |t| t.map(|t| site_pick(t, COMPONENT, 0)));
+        let named = |i: u64| ActorRef { address: actor(i), serial: 100 + i as u32 };
+
+        assert_eq!(prefer_target(&main, &[named(1)]), 1);
+        assert_eq!(pick(), Some(NODES + 0x100), "the actor the mod named: picked");
+        // (another actor in its memory since the list read it: the list's serial is the named one's, 101)
+        let _ = serial.write(actor(1), 555);
+        assert_eq!(prefer_target(&main, &[named(1)]), 1, "published as named");
+        assert_eq!(pick(), Some(0), "the other actor in its memory: not picked");
+        assert_eq!(prefer_target(&main, &[named(2), named(1)]), 2, "published again (another list)");
+        assert_eq!(pick(), Some(0), "still not, after a publish: the serial is never read again there");
+        let entries = game_sites::rules::with_published::<PickTable, _>(id, |t| t.map(|t| t.entries().to_vec()));
+        assert_eq!(entries.and_then(|e| e.get(1).map(|e| e.serial)), Some(101), "the list's serial kept");
+        let _ = serial.write(actor(1), 101);
+        assert_eq!(pick(), Some(NODES + 0x100), "the same actor again: picked");
+
+        assert_eq!(prefer_target(&main, &[ActorRef { address: actor(1), serial: 0 }]), 0, "no serial read: none");
+        assert_eq!(prefer_target(&main, &[named(1), named(1)]), 1, "named twice: once");
+        assert_eq!(prefer_target(&main, &[ActorRef { address: actor(1) + 4, serial: 101 }]), 0, "not an actor");
+        let many: Vec<ActorRef> = (0..80).map(named).collect();
+        assert_eq!(prefer_target(&main, &many), PREFER_MAX, "at most PREFER_MAX");
+        assert_eq!(prefer_target(&main, &[]), 0, "none: the table taken back");
+        assert_eq!(pick(), None);
     }
 
     /// Navi's attention is the actor her part's link names, with the kind while she attends (her mode otherwise); none

@@ -2,6 +2,9 @@
 //! the core hold his lock-on invalid while any stands (`game_core::player::hold_lock_on_block`, published by the main
 //! thread after the update listeners, made by his own update). The blocks stand together: lock-on is the game's again
 //! once the last is released.
+//!
+//! And the target each mod prefers (`player.preferTarget`): one actor a mod, published by the same step in the mods'
+//! load order for the site where the game picks what Link locks on to (`game_core::player::prefer_target`).
 
 use game_sites::MainThread;
 
@@ -19,14 +22,24 @@ pub(crate) const BLOCKS_PER_MOD: usize = 16;
 /// The blocks held at once, every mod's together.
 const BLOCKS: usize = 256;
 
-/// The mods' blocks.
+/// The mods' blocks and their preferred targets.
 pub(crate) struct LockOn {
     blocks: Slots<LiveKey>,
+    prefers: Vec<Prefer>,
+}
+
+/// A mod's preferred target: the actor's handle, the game's serial for it when the mod named it (0 unread then), and
+/// its live effect's key.
+struct Prefer {
+    owner: ModId,
+    actor: Handle,
+    serial: u32,
+    live: LiveKey,
 }
 
 impl Default for LockOn {
     fn default() -> Self {
-        Self { blocks: Slots::new(HandleType::LockOnBlock, BLOCKS) }
+        Self { blocks: Slots::new(HandleType::LockOnBlock, BLOCKS), prefers: Vec::new() }
     }
 }
 
@@ -82,10 +95,90 @@ impl Services {
         })
     }
 
+    /// `player.preferTarget` (`None`: `player.clearPreferredTarget`): this mod's preferred target from now, `None`
+    /// none. It stands until the mod names another or clears it, or stops. False, and nothing changed, for an actor
+    /// not in the list now or whose serial cannot be read (0): which actor it is could not be told at the pick.
+    pub(crate) fn player_prefer_target(&self, cx: &CallCx<'_>, actor: Option<Handle>) -> ApiResult<bool> {
+        let main = cx.main()?;
+        let id = cx.mod_id.clone();
+        // (the actor's identity as the mod names it now: the list keeps an entry's handle when another actor comes to
+        // be in its memory, and reads the new one's serial into it)
+        let serial = match actor {
+            None => 0,
+            Some(a) => match game_core::actors::find(main, super::actors::game_handle(a)) {
+                Some(found) if found.serial != 0 => found.serial,
+                _ => return Ok(false),
+            },
+        };
+        let had = {
+            let mut s = self.actors.borrow_mut();
+            let p = &mut s.lock_on.prefers;
+            match (p.iter_mut().find(|x| x.owner == id), actor) {
+                (Some(x), Some(a)) => {
+                    (x.actor, x.serial) = (a, serial);
+                    return Ok(true);
+                }
+                (Some(_), None) => p.iter().position(|x| x.owner == id).map(|i| p.remove(i)),
+                (None, None) => return Ok(true),
+                (None, Some(_)) => None,
+            }
+        };
+        if let Some(x) = had {
+            self.live_end(x.live);
+            host_sys::log::info(&format!("mods: {id}: prefers no lock-on target"));
+            return Ok(true);
+        }
+        let Some(a) = actor else { return Ok(true) };
+        if self.actors.borrow().lock_on.prefers.len() >= game_core::player::PREFER_MAX {
+            return Err(ApiError::limit(format!(
+                "{} mods prefer a lock-on target already (every mod's): one must clear its own first",
+                game_core::player::PREFER_MAX
+            )));
+        }
+        let owner = id.clone();
+        let live = self.live_add(main, &id, "a preferred lock-on target (player.preferTarget)".into(), move |s, _| {
+            let mut a = s.actors.borrow_mut();
+            a.lock_on.prefers.retain(|x| x.owner != owner);
+        });
+        self.actors.borrow_mut().lock_on.prefers.push(Prefer { owner: id.clone(), actor: a, serial, live });
+        host_sys::log::info(&format!("mods: {id}: prefers a lock-on target"));
+        Ok(true)
+    }
+
+    /// The actors the mods prefer now, in the mods' load order (a mod the load order does not name yet, after the
+    /// rest): each one's still in the list, of a running mod that holds `state.write` (or of its tests); each by its
+    /// address and the serial it had when the mod named it. One whose list entry holds another serial now is another
+    /// actor in its memory (the list keeps the entry's handle), and is left out; so is one whose serial was not read
+    /// when it was named (0): which actor it was cannot be told.
+    fn lock_on_preferred(&self, main: &MainThread) -> Vec<game_core::actors::ActorRef> {
+        let order = std::rc::Rc::clone(&self.load_order.borrow());
+        let s = self.actors.borrow();
+        let runner = |owner: &ModId| ModId::new(owner.as_str().strip_prefix("tests:").unwrap_or(owner.as_str()));
+        let rank = |x: &Prefer| order.iter().position(|id| *id == runner(&x.owner)).unwrap_or(usize::MAX);
+        let mut all: Vec<&Prefer> = s
+            .lock_on
+            .prefers
+            .iter()
+            .filter(|x| self.runs(&runner(&x.owner)) && self.holds_p(&x.owner, Permission::StateWrite))
+            .collect();
+        all.sort_by_key(|x| rank(x));
+        all.iter()
+            .filter_map(|x| {
+                let a = game_core::actors::find(main, super::actors::game_handle(x.actor))?;
+                (x.serial != 0 && (a.serial == 0 || a.serial == x.serial))
+                    .then_some(game_core::actors::ActorRef { address: a.address, serial: x.serial })
+            })
+            .collect()
+    }
+
     /// The frame's step, after every update listener and the journal's undos: whether a block stands published for
-    /// Link's update, which holds his lock-on invalid from his next one and gives it back once the last ends.
+    /// Link's update, which holds his lock-on invalid from his next one and gives it back once the last ends; and the
+    /// mods' preferred targets published.
     pub(crate) fn lock_on_step(&mut self, main: &MainThread) {
-        game_core::player::hold_lock_on_block(main, self.lock_on_blocked());
+        let held = self.lock_on_blocked();
+        let preferred = self.lock_on_preferred(main);
+        game_core::player::hold_lock_on_block(main, held);
+        game_core::player::prefer_target(main, &preferred);
     }
 }
 

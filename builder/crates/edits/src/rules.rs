@@ -23,17 +23,18 @@ enum Param {
     Zero,
 }
 
-/// A rule's template: the game side's function, its arguments, and the W argument its answer is written to (none:
-/// the function answers nothing, `TABLE_CALL`).
+/// A rule's template: the game side's function, its arguments, and the argument its answer is written to (none: the
+/// function answers nothing, `TABLE_CALL`): a W argument's `uint32_t`, zero-extended, or an X argument's whole
+/// `uint64_t` (a pointer the game goes on with).
 struct Template {
     function: &'static str,
     params: &'static [Param],
-    answer: Option<&'static str>,
+    answer: Option<Param>,
 }
 
 fn template(rule: Rule) -> Template {
     use Param::{W, X, Zero};
-    let (function, params, answer): (_, &'static [Param], _) = match rule {
+    let (function, params, answer): (_, &'static [Param], Option<&'static str>) = match rule {
         Rule::LifeRulesHit => {
             ("hos_rules_life", &[X("target"), X("life"), W("old"), W("next"), W("hit")], Some("next"))
         }
@@ -62,11 +63,18 @@ fn template(rule: Rule) -> Template {
         Rule::ScaleRules => ("hos_rules_scale", &[Zero, W("value")], Some("value")),
         Rule::ScaleRulesBy => ("hos_rules_scale", &[W("key"), W("value")], Some("value")),
         Rule::BottleRules => ("hos_rules_bottle", &[W("content")], Some("content")),
+        Rule::LockOnPick => {
+            return Template {
+                function: "hos_lock_on_pick",
+                params: &[X("component"), X("node")],
+                answer: Some(X("node")),
+            };
+        }
         Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64 | Rule::OrU32 => {
             unreachable!("{}: a rule over a value", rule.name())
         }
     };
-    Template { function, params, answer }
+    Template { function, params, answer: answer.map(W) }
 }
 
 /// The register of the rule's argument of this name and class.
@@ -113,11 +121,18 @@ pub(crate) fn code(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
     let callee = Callee::Named(function.into());
     let work = match answer {
         // (`c->x[out] = (uint64_t)fn(...)`: the answer's 32 bits, zero-extended)
-        Some(out) => {
+        Some(Param::W(out)) => {
             let n = reg(p, out, RegClass::W);
             let answered = Expr::Call(callee, args, Type::I32).zext(Type::I64);
             Stmt::Set(Loc::X(n), t.cmp(Pred::Ne, Expr::k64(0)).select(answered, Expr::x(n)))
         }
+        // (`c->x[out] = fn(...)`: a `uint64_t`, the whole register)
+        Some(Param::X(out)) => {
+            let n = reg(p, out, RegClass::X);
+            let answered = Expr::Call(callee, args, Type::I64);
+            Stmt::Set(Loc::X(n), t.cmp(Pred::Ne, Expr::k64(0)).select(answered, Expr::x(n)))
+        }
+        Some(Param::Zero) => unreachable!("{}: an answer is written to an argument", p.name),
         None => Stmt::Call(callee, args, None),
     };
     let on = vec![

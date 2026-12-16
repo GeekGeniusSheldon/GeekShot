@@ -1181,6 +1181,9 @@
         call("setTarget", key ?? null);
         return self();
       },
+      lockOn(keys) {
+        return call("lockOn", keys);
+      },
       setAttention(key, kind) {
         finite(kind, "setAttention: the kind");
         call("setAttention", { key: key ?? null, kind: kind ?? null });

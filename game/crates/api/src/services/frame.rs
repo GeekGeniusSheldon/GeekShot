@@ -121,7 +121,7 @@ impl Services {
         }
         game_sites::cost::end("services.journal", t);
         // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
-        // gone with it)
+        // gone with it; and the mods' preferred lock-on targets)
         game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
         // (the hidden materials: what the mods' code and the undos asked this frame)
         game_sites::cost_step!("services.materials", self.materials_frame_step(main));
