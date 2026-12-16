@@ -389,6 +389,90 @@ fn a_lists_row_clicked_is_selected_and_pressed() {
 }
 
 #[test]
+fn a_list_that_clicks_select_first_presses_only_its_selected_row() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", null], ["style", 1, {"size": {"height": 200}}],
+        ["create", 2, "List", {"count": 3, "itemSize": 40, "style": 1, "selected": 0, "clickSelectsFirst": true,
+            "onPress": true, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.core.take_events();
+    let r = u.core.hit((1, 2)).unwrap().rect;
+    let p = [(r[0] + r[2]) * 0.5, r[1] + 60.0]; // (row 1)
+    let click = |u: &mut Ui, redraw: bool| {
+        let down = Input {
+            pointer: p,
+            pressed: button::LEFT,
+            buttons: button::LEFT,
+            flags: flag::POINTER_IN,
+            ..Input::default()
+        };
+        u.tick(&down);
+        if redraw {
+            // (the mod draws the row chosen before the button is let go)
+            u.commit(json!([["set", 2, {"selected": 1}]]));
+            u.tick(&Input { pointer: p, buttons: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+        }
+        u.tick(&Input { pointer: p, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+        u.core.take_events()
+    };
+    let e = click(&mut u, true);
+    assert!(e.iter().any(|e| e.node == 2 && e.kind == Ev::Change && e.payload == Payload::Number(1.0)), "{e:?}");
+    assert!(!e.iter().any(|e| e.kind == Ev::Press), "a click on a row not selected only selects it: {e:?}");
+    let e = click(&mut u, false);
+    assert!(e.iter().any(|e| e.node == 2 && e.kind == Ev::Press && e.payload == Payload::Number(1.0)), "{e:?}");
+    assert!(!e.iter().any(|e| e.kind == Ev::Change), "{e:?}");
+    // (a click on the list's blank below its last row: no row chosen, none pressed)
+    let blank = [p[0], r[1] + 160.0];
+    u.tick(&Input {
+        pointer: blank,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.tick(&Input { pointer: blank, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    let e = u.core.take_events();
+    assert!(!e.iter().any(|e| e.kind == Ev::Press || e.kind == Ev::Change), "the blank presses nothing: {e:?}");
+    // (a click on row 2 whose release never came (the button let go away from the game), then a click on row 2, now
+    //  selected: that one presses it)
+    let row2 = [p[0], r[1] + 100.0];
+    u.tick(&Input {
+        pointer: row2,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.tick(&Input::default());
+    u.core.take_events();
+    u.tick(&Input {
+        pointer: row2,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.tick(&Input { pointer: row2, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    let e = u.core.take_events();
+    assert!(e.iter().any(|e| e.node == 2 && e.kind == Ev::Press && e.payload == Payload::Number(2.0)), "{e:?}");
+    // (a click down on row 2, selected, then the selection moved to row 0 (a D-pad move, the mod's redraw) before it is
+    //  let go: it presses neither)
+    u.tick(&Input {
+        pointer: row2,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.commit(json!([["set", 2, {"selected": 0}]]));
+    u.tick(&Input { pointer: row2, buttons: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    u.tick(&Input { pointer: row2, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    let e = u.core.take_events();
+    assert!(!e.iter().any(|e| e.kind == Ev::Press), "the selection moved while held: no press: {e:?}");
+}
+
+#[test]
 fn a_virtualised_list_asks_for_the_items_that_show() {
     let mut u = Ui::new();
     u.commit(json!([["create", 1, "Window", null], ["style", 1, {"size": {"height": 400}}],

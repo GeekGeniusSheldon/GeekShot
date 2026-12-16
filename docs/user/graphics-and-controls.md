@@ -158,7 +158,7 @@ preset.
 | | Discord status | Opens the Discord status page ([Discord status](#discord-status)): Status text, Picture, Picture's text, Discord application id, Let mods set my Discord status (Off, On) | |
 | | Bug report | Saves a report into a new folder in `diagnostics/bug-reports` (`bug-reports` before 4.0) | |
 | | Open the Progress window | Any key: select it, press the key (Delete there clears it: no key; Delete on the row puts F2 back). Opens what the save being played has done and what is left, area by area; Esc, B or its close box closes it. A controller's chord (both stick presses, LS+RS) is rebound on the mod's page of the Mods tab | F2 |
-| | Side panel | Off, On entering an area, Always (at the right of the screen while you play: what you can get now in the area you are in, and the story's next step) | Off |
+| | Side panel | Off, On entering an area, Always (at the right of the screen while you play: the lines you pinned in the Progress window first, then what you can get now in the area you are in, and the story's next step; the pause menu's Progress page lists the same) | Off |
 | | Labels over chests and Skulltulas | Off, On (a label floating over each chest, Piece of Heart and Gold Skulltula you can get now, near you; paler behind a wall) | Off |
 | | Label distance | 10 to 100 m (how far from the camera those labels show; shown while Labels over chests and Skulltulas is On) | 40 m |
 | | Hearts and magic X | From −15% to +15% of the picture's width (used with HUD layout set to Custom; listed from Middle 16:9 on) | 0% |

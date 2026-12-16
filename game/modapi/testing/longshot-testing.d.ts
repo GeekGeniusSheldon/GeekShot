@@ -681,6 +681,11 @@ declare module "longshot/testing" {
     /** The pointer pressed and let go over it. */
     press(target: UiTarget): void;
     click(target: UiTarget): void;
+    /** The pointer's left button pressed over it and held, the frames presenting it held, until up(): a click the mod
+     *  draws between. */
+    down(target: UiTarget): void;
+    /** The left button held since down() let go where it went down. */
+    up(): void;
     /** A control given a value by the player at once: a Slider's or a Choice's number, a Tabs' tab, a List's row, a
      *  TextInput's text, a Keybind's key. */
     change(target: UiTarget, value: number | string): void;

@@ -64,7 +64,7 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 | `Text` | text (its children), shaped by the game: complex scripts, bidirectional text, emoji; `maxLines` cuts it with an ellipsis |
 | `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
 | `Pressable` | what the focus reaches and the player presses (`onPress`), with any children; its states are its styles' |
-| `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange` |
+| `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange`, `clickSelectsFirst` |
 | `ChoiceBase` | a Choice's behaviour with no look of its own: Left and Right step through `options`, A or a click opens them as a list over everything; a direct Text child with `part: "value"` makes the areas beside it step through options. A Box with `part: "step"` mirrors its horizontal chevron in right-to-left layouts |
 | `SliderBase` | a Slider's behaviour with no look of its own: Left and Right step it, the pointer drags along the child with `part: "track"`, the knob with `part: "thumb"` gets its own hover fill; the engine makes the child with `part: "fill"` the value's share of its parent wide, and writes the value (its `options`' step, or its number and `unit`) into the Text with `part: "value"`, as dragged |
 | `KeybindBase` | a Keybind's behaviour with no look of its own: A or a click waits for a key (or with `pad` a controller's button or chord: the controller's own buttons held, named once all are let go, as `"l+r"`, a face button by the game's letter on it, any other by its own name; with `pad: "one"` one input, the first pressed, named by its place, as `"south"` or `"l"`, as a game control's input is; Esc, or five seconds with none down, stops it), its children `selected` while it waits; Delete clears it |
@@ -622,6 +622,14 @@ rows show (with some to spare) as the list scrolls, and the `List` renders those
 twenty that show, in the mod's script and in the game. Each row is a component of its own (it may use hooks). Up and
 Down walk the list row by row, past its view too, which scrolls the row reached into it.
 
+A click on a row selects it (`onChange`) as its button goes down; let go over the list, it presses the selected row
+(`onPress`), wherever on the list the button went down, its blank below the last row too. Confirm (Enter, A) presses
+the selected row. With `clickSelectsFirst`, a click presses only when its button went down on the row already
+selected, and that row is still selected as it is let go: one that went down on another row only selects it, one on
+the blank does nothing, and none presses a row the selection moved to while the button was held. A list whose press does
+something to its row (marks it, deletes it) is then pressed by a click on the row selected, or by confirm, never by
+the click that chose the row.
+
 ## Measuring
 
 `measure(text, style?)` is a text's size as the game lays it out, `{ width, height }` in virtual px: its fonts, its
@@ -676,6 +684,7 @@ break the order, which is the layout's.
 | `nav(dir)` | the player's arrow or D-pad (`"up"`, `"down"`, `"left"`, `"right"`): the focus moves as in the game; `"confirm"`, `"back"` and `"compact"` its A, B and Y |
 | `reorder(target, to)` | the player moves the list item `target` is in to place `to` (from 0), drawn or not |
 | `drag(target, onto)` | the player presses the left button on `target` (a list's handle), drags to `onto` and lets go |
+| `down(target)`, `up()` | the player presses the left button on `target` and holds it, the frames after presenting it held, then lets go there: a click the mod draws between |
 | `nodes(surface?)`, `find(query)`, `findAll(query)`, `query(query)`, `text(node?)` | every node shown (each with its `mod`, `root`, `surface` and `parent`), those a query matches (a text, a RegExp, or `{ kind, text, focusKey, label, title, name, of, props }`; `within` a node), and the text under a node or of every root |
 | `click(target)`, `change(target, value)`, `activate(target)`, `submit(target, text)`, `reset(target)`, `type(text)`, `key(vk)` | the player clicks a node, gives a control a value at once (a Slider's number, a Tabs' tab, a List's row, a TextInput's text), presses it (wherever it is scrolled), submits a field, asks for its default (Delete), types, presses a key (`key(vk, { ctrl: true })` with Ctrl held) |
 | `focused()` | `{ window, control, pointer, entered }`: the window with the input (its root's id, null: the game has it), the focused control, whether the last input was the pointer's, and the `enter` row the focus is in once A entered it (null: none) |

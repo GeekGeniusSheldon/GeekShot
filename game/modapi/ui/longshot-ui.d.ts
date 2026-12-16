@@ -383,6 +383,12 @@ declare module "longshot/ui" {
     selected?: number;
     onPress?: (item: T, index: number) => void;
     onChange?: (index: number, item: T) => void;
+    /** A click presses only when its button went down on the selected row: one that went down on another row only
+     *  selects it (onChange, no onPress), one on the list's blank does nothing, and the selection moved while the
+     *  button is held presses nothing; confirm (Enter, A) presses the selected
+     *  row. Without it a click selects its row and, let go over the list, presses the selected row, a click on the
+     *  blank too. */
+    clickSelectsFirst?: boolean;
     /** The rows that show (with some to spare) changed. */
     onRange?: (range: { first: number; last: number }) => void;
     /** "end": kept at its end while it is there (a log's newest row in view). */

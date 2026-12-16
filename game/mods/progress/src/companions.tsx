@@ -1,6 +1,8 @@
 // The Progress window's two companions while the player plays, each switched by its setting:
-// - the corner panel (HUD, at the right, under the game's own, never takes input): on entering an area, for CORNER_SECONDS, what is feasible
-//   there and the story's next step; or always shown, kept up to date;
+// - the corner panel (HUD, at the right, under the game's own, never takes input): on entering an area, for CORNER_SECONDS
+//   (longer when it has more than two pages: each its own PAGE_SECONDS), the lines pinned in the window (its marks)
+//   then what is feasible there, CORNER_LINES at most, the rest in pages that turn every PAGE_SECONDS, and the story's
+//   next step; or always shown, kept up to date;
 // - the marks in the world: over the chests, Pieces of Heart and Gold Skulltulas feasible now in the map Link is in,
 //   the nearest MARKS_MAX to the camera within the progress_marks_distance setting of it, dimmed behind walls (not hidden: a Gold Skulltula
 //   is in a wall, a tree or a pipe, so its own place is behind the scene's depth). Their places are the map's
@@ -10,19 +12,23 @@
 
 import { Box, Icon, Text, World, mount, styles } from "longshot/ui";
 import type { Mounted, UiNode } from "longshot/ui";
-import { mapLoaded, state } from "longshot/game";
+import { mapLoaded, mapLoading, state } from "longshot/game";
 import { state as playerState } from "longshot/player";
 import { state as cameraState } from "longshot/camera";
 import settings from "longshot/settings";
 import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
-import { catalogueNow, follow, hereNow, load, onChange, placeName, positionsNow, statesNow, textsNow, windowOpen }
+import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markedIds, onChange, onMarks, placeName, positionsNow,
+  statesNow, textsNow, windowOpen }
   from "./shared.ts";
-import { KIND_ICONS, STORY, fullName, kindOf, marks, nextStep } from "./view.ts";
+import { KIND_ICONS, cornerLines, fullName, kindOf, mapIconOf, marks, nextStep, withoutPlace } from "./view.ts";
 import type { Catalogue, State } from "./view.ts";
 
 const CORNER_SECONDS = 8;
-const CORNER_LINES = 3;
+/** The panel's lines at most, the pinned ones (PINNED_MAX at most) and a page of the area's feasible ones */
+const CORNER_LINES = 5, PINNED_MAX = 3;
+/** How long a page of the area's lines shows before the next */
+const PAGE_SECONDS = 4;
 const MARKS_MAX = 24;
 const COMPANION_EVERY = 1;
 /** The corner setting's choices: off, on entering an area, always */
@@ -30,21 +36,28 @@ const CORNER_OFF = 0, CORNER_ALWAYS = 2;
 
 const s = styles({
   // (no exit: an exit is drawn for its time from the panel's last picture, under the Progress window opening over it)
-  corner: { flexDirection: "column", gap: 6, padding: { left: 16, right: 16, top: 12, bottom: 12 }, size: { width: 420 },
+  corner: { flexDirection: "column", gap: 8, padding: { left: 14, right: 14, top: 10, bottom: 12 }, size: { width: 340 },
     background: "#120f0bec", borderRadius: "$radius", enter: { opacity: 0, translate: { x: 24 }, duration: 0.25 } },
-  head: { flexDirection: "row", alignItems: "baseline", gap: 10 },
-  area: { fontSize: 24, fontWeight: "bold", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
-  count: { fontSize: 18, fontWeight: "bold", color: "$warn", flexShrink: 0 },
-  line: { flexDirection: "row", alignItems: "center", gap: 10 },
+  head: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  area: { fontSize: 20, fontWeight: "bold", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  count: { fontSize: 15, fontWeight: "bold", color: "$warn", flexShrink: 0 },
+  // (a line on two: its name, then in small what it needs (or, pinned in another area, that area))
+  line: { flexDirection: "row", alignItems: "start", gap: 8 },
   // every line's text starts at the same x: the icon has a column of its own, the story's line too
-  mark: { size: { width: 22 }, flexShrink: 0, flexDirection: "row", justifyContent: "center", alignItems: "center" },
-  markIcon: { fontSize: 17, color: "$warn" },
-  storyIcon: { fontSize: 17, color: "$muted" },
-  name: { fontSize: 19, flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
-  need: { fontSize: 16, color: "$muted", flexShrink: 0, maxSize: { width: 150 } },
-  rule: { size: { height: 1 }, background: "$border", margin: { top: 2 } },
-  next: { fontSize: 17, color: "$muted", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
-  nextName: { color: "$accent" },
+  mark: { size: { width: 26, height: 24 }, flexShrink: 0, flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  markIcon: { fontSize: 16, color: "$warn" },
+  storyIcon: { fontSize: 16, color: "$muted" },
+  // (a line pinned in the window: the dot the window's rows and map points have, in the icon's corner)
+  pinned: { position: "absolute", inset: { right: 0, bottom: 0 }, size: { width: 10, height: 10 }, borderRadius: 5,
+    background: "#e9b949", border: 2, borderColor: "#1b140b" },
+  texts: { flexDirection: "column", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  name: { fontSize: 17 },
+  need: { fontSize: 14, color: "$muted" },
+  pages: { flexDirection: "row", gap: 5, alignItems: "center", margin: { left: 34 } },
+  page: { size: { width: 6, height: 6 }, borderRadius: 3, background: "$border" },
+  pageOn: { background: "$warn" },
+  rule: { size: { height: 1 }, background: "$border" },
+  next: { fontSize: 15, color: "$muted", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   pin: { flexDirection: "column", alignItems: "center", gap: 2 },
   pinDot: { size: { width: 44, height: 44 }, borderRadius: 22, background: "#120f0bd0", border: 3, borderColor: "$warn",
     justifyContent: "center", alignItems: "center" },
@@ -57,29 +70,56 @@ export const named = (kind: string, name: string): string => t("{kind}: {name}",
 
 // ---- the corner panel ----
 
-function Corner({ c, states, area }: { c: Catalogue; states: State[]; area: string }): UiNode {
-  const tx = textsNow();
-  const here = c.lines.map((x, i) => i).filter((i) => c.lines[i].area === area && c.lines[i].place !== STORY
-    && states[i] === "available");
-  const next = nextStep(c, states);
+/** A line of the corner panel (and of the pause menu's page, `big`): its icon, the game's map icon when it has one (a
+ *  dot in its corner when pinned), then on two lines its short name (withoutPlace) and, in small, what it needs (pinned
+ *  in another area: that area first); with nothing it needs, its name on up to two */
+export function PanelLine({ c, states, line, area, big = false }: { c: Catalogue; states: State[]; line: number;
+  area: string; big?: boolean }): UiNode {
+  const tx = textsNow(), l = c.lines[line], icon = mapIconOf(c, l), need = tx.parts(l)[1];
+  // (its icon says its kind and the area's name heads the panel, or is the first word under a line pinned elsewhere:
+  //  neither is said again in its name)
+  const name = withoutPlace(tx.name(l), [placeName(l.area), tx.place(l.area)]);
+  const under = l.area === area ? need : [placeName(l.area), need].filter(Boolean).join(" · ");
+  const k = big ? 1.5 : 1;
+  return (
+    <Box style={s.line}>
+      <Box style={[s.mark, { size: { width: 26 * k, height: 24 * k } }]}>
+        {icon ? <Icon mapIcon={icon.icon} grey={states[line] === "locked"} style={{ fontSize: 24 * k }} />
+          : <Icon name={KIND_ICONS[kindOf(c, l)] ?? "dot"} style={[s.markIcon, { fontSize: 16 * k }]} />}
+        {isMarked(l.id) ? <Box style={[s.pinned, { size: { width: 10 * k, height: 10 * k }, borderRadius: 5 * k }]} /> : null}
+      </Box>
+      <Box style={s.texts}>
+        <Text style={[s.name, { fontSize: 17 * k }]} maxLines={under ? 1 : 2}>{name}</Text>
+        {under ? <Text style={[s.need, { fontSize: 14 * k }]} maxLines={1}>{under}</Text> : null}
+      </Box>
+    </Box>
+  );
+}
+
+type Layout = ReturnType<typeof cornerLines>;
+
+function Corner({ c, states, area, page, lay }: { c: Catalogue; states: State[]; area: string; page: number;
+  lay: Layout }): UiNode {
+  const tx = textsNow(), { feasible, lines, pages } = lay;
+  // (the story's step pinned: among the lines, not again below them)
+  const next = nextStep(c, states), story = next >= 0 && !lines.includes(next);
   return (
     <Box style={s.corner}>
       <Box style={s.head}>
         <Text style={s.area} maxLines={1}>{placeName(area)}</Text>
-        <Text style={s.count}>{t("{n} feasible", { n: here.length })}</Text>
+        <Text style={s.count}>{t("{n} feasible", { n: feasible })}</Text>
       </Box>
-      {here.slice(0, CORNER_LINES).map((i) => (
-        <Box key={i} style={s.line}>
-          <Box style={s.mark}><Icon name={KIND_ICONS[kindOf(c, c.lines[i])] ?? "dot"} style={s.markIcon} /></Box>
-          <Text style={s.name} maxLines={1}>{fullName(c, tx, c.lines[i], named)}</Text>
-          <Text style={s.need} maxLines={1}>{tx.parts(c.lines[i])[1]}</Text>
+      {lines.map((i) => <PanelLine key={i} c={c} states={states} line={i} area={area} />)}
+      {pages > 1 ? (
+        <Box style={s.pages}>
+          {Array.from({ length: pages }, (_, k) => <Box key={k} style={[s.page, k === page % pages ? s.pageOn : null]} />)}
         </Box>
-      ))}
-      {next >= 0 ? <Box style={s.rule} /> : null}
-      {next >= 0 ? (
+      ) : null}
+      {story ? <Box style={s.rule} /> : null}
+      {story ? (
         <Box style={s.line}>
           <Box style={s.mark}><Icon name={KIND_ICONS.story} style={s.storyIcon} /></Box>
-          <Text style={s.next} maxLines={1}>{t("Story: {step}", { step: tx.name(c.lines[next]) })}</Text>
+          <Text style={s.next} maxLines={2}>{tx.name(c.lines[next])}</Text>
         </Box>
       ) : null}
     </Box>
@@ -94,28 +134,51 @@ let corner: Mounted | null = null;
 export function hideCorner(): void {
   corner?.unmount();
   corner = null;
+  cornerEnd?.off();
+  cornerEnd = null;
+}
+
+/** On entering an area, the panel's end: each page its PAGE_SECONDS, CORNER_SECONDS at least, from when it showed; set
+ *  again when its pages change while it shows (a line feasible meanwhile: a page more, shown before it goes) */
+let cornerEnd: { off(): void } | null = null;
+
+function endCorner(pages: number): void {
+  cornerEnd?.off();
+  const left = Math.max(CORNER_SECONDS, pages * PAGE_SECONDS) - (now() - cornerSince) / 1000;
+  cornerEnd = after(Math.max(0, left), () => {
+    cornerEnd = null;
+    hideCorner();
+  });
 }
 
 /** `inPlace`: the panel shown is drawn again with `states`, its seconds left as they are (always shown, or on entering an
- *  area while it still shows that area) */
-function showCorner(c: Catalogue, states: State[], area: string, always: boolean, inPlace: boolean): void {
-  const el = <Corner c={c} states={states} area={area} />;
+ *  area while it still shows that area). Gives how many pages it has */
+function showCorner(c: Catalogue, states: State[], area: string, page: number, inPlace: boolean): number {
+  const lay = cornerLines(c, states, area, markedIds(), CORNER_LINES, PINNED_MAX, page);
+  const el = <Corner c={c} states={states} area={area} page={page} lay={lay} />;
   if (corner?.isMounted && inPlace) {
     corner.update(el);
-    return;
+    return lay.pages;
   }
   corner?.unmount();
+  // (on entering an area, it goes at its end: endCorner)
   corner = mount(el, { surface: "hud", id: "corner", title: t("Progress: the area's corner"), region: "right",
-    margin: 24, ...(always ? {} : { for: CORNER_SECONDS }) });
+    margin: 24 });
+  return lay.pages;
 }
 
 /** Ticks in play since the last load or cutscene: the corner waits CORNER_AFTER of them, so it shows once the player
  *  plays, not under a load's or an entrance cutscene's hidden HUD (where its seconds would run out unseen) */
 let inPlay = 0;
 const CORNER_AFTER = 3;
-/** What the panel shows: its area, the states, whether it was always shown, its language */
+/** What the panel shows: its area, the states, its page and the pins, whether it was always shown, its language */
 let cornerArea = "";
 let cornerStates: State[] | null = null;
+let cornerPage = 0;
+let cornerPages = 1;
+let cornerPins = "";
+/** When the panel shown was mounted (its pages turn from there) */
+let cornerSince = 0;
 let cornerWasAlways = false;
 let cornerLang = "";
 
@@ -131,12 +194,19 @@ function updateCorner(changed: boolean): void {
       cornerArea = "";
     }
   }
-  if (g.mode === "title" || mode === CORNER_OFF || (!always && cornerWasAlways))
+  // (out of play: a film (a door's, a warp's, before its load), a load, the pause menu: shown again once Link plays,
+  //  CORNER_AFTER ticks later)
+  if (g.mode !== "play" || mode === CORNER_OFF || (!always && cornerWasAlways))
     hideCorner();
   // (the title: the next save's first area is an entry, the same area as the last save's included)
   if (g.mode === "title")
     cornerArea = "";
   cornerWasAlways = always;
+  // (set to Always while it shows on entering an area: it stays)
+  if (always && cornerEnd) {
+    cornerEnd.off();
+    cornerEnd = null;
+  }
   if (g.mode !== "play" || mode === CORNER_OFF) {
     follow("corner", false);
     return;
@@ -147,17 +217,35 @@ function updateCorner(changed: boolean): void {
     void load();
     return;
   }
+  // (inside Hyrule Field, Link's area is the nearest line's: none until the map's placements are read, where the save's
+  //  place, written when it last saved, would name the area he came from)
+  if (!areaKnown(c)) {
+    follow("corner", false);
+    return;
+  }
   const area = hereNow(c), shown = corner?.isMounted === true;
   // (the game's values needed on entering an area, while it shows, or always shown: on entering an area, once its
   //  seconds are over, nothing is read until the next area)
   const reads = inPlay >= CORNER_AFTER && !windowOpen() && (area !== cornerArea || shown || always);
   follow("corner", reads);
-  const now = reads ? statesNow() : null;
-  // (shown, it is drawn again only when a line's state changed, its seconds left as they are)
-  if (now && (area !== cornerArea || (shown ? now !== cornerStates : always))) {
-    showCorner(c, now, area, always, always || area === cornerArea);
+  const states = reads ? statesNow() : null;
+  // (shown, it is drawn again only when a line's state, its page (one of several) or the pins changed, its seconds left
+  //  as they are)
+  const fresh = area !== cornerArea || !shown;
+  const page = fresh ? 0 : Math.floor((now() - cornerSince) / (PAGE_SECONDS * 1000)), pins = markedIds().join();
+  const turned = page % cornerPages !== cornerPage % cornerPages;
+  if (states && (area !== cornerArea || (shown ? states !== cornerStates || turned || pins !== cornerPins : always))) {
+    const pages = cornerPages;
+    cornerPages = showCorner(c, states, area, page, always || area === cornerArea);
+    if (fresh)
+      cornerSince = now();
+    // (on entering an area: three pins and eight lines to show are three pages, the third from the eighth second)
+    if (!always && (fresh || cornerPages !== pages))
+      endCorner(cornerPages);
     cornerArea = area;
-    cornerStates = now;
+    cornerStates = states;
+    cornerPage = page;
+    cornerPins = pins;
   }
 }
 
@@ -270,11 +358,24 @@ function startLoop(): void {
   });
 }
 
+// (a door, a warp, a song: the panel goes as the load starts, not at its seconds' end in the next map, and shows again
+//  once Link plays there, CORNER_AFTER ticks after the load)
+mapLoading.on(() => {
+  hideCorner();
+  inPlay = 0;
+});
 mapLoaded.on(() => {
   clearMarks();
   if (now() - lastTick > LOOP_LOST_MS)
     startLoop();
 });
-// (a read of the game moved a line's state: the panel and the marks show it, on the frame after the event's)
+// (a read of the game moved a line's state: the panel and the marks show it, on the frame after the event's. A line
+//  pinned or unpinned, in the window or by itself (a pinned line done loses its pin): the panel shows it as on
+//  entering an area, once the window closes, so a pin done shows the panel without it; a save loaded takes every pin
+//  away, on the title, where the panel shows nothing)
 onChange(() => tick(true));
+onMarks(() => {
+  cornerArea = "";
+  updateCorner(true);
+});
 startLoop();

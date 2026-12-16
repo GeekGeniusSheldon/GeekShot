@@ -453,6 +453,10 @@ pub struct Core {
     /// The Canvas with `onPointer` the pointer is over: told "move" as the pointer moves over it, "leave" as it goes.
     canvas_over: Option<Key>,
     press: Option<Key>,
+    /// The List with `clickSelectsFirst` the held click went down on, and the row it may press: the selected row the
+    /// button went down on, none when it went down off it (another row, or no row). Its release presses that row only
+    /// if it is still the selected one. Cleared as the left button goes down.
+    list_chose: Option<(Key, Option<u32>)>,
     /// Briefly show the pressed style when a pause page's button is confirmed by keys or a pad.
     pause_confirm: Option<(Key, f32)>,
     editor: Option<(Key, Editor, Arc<str>)>,
@@ -817,6 +821,7 @@ impl Core {
             bar_to: 0.0,
             canvas_over: None,
             press: None,
+            list_chose: None,
             pause_confirm: None,
             editor: None,
             widgets: Widgets::default(),
@@ -5874,6 +5879,8 @@ impl Core {
     /// grip (a resize) or the control under the pointer; outside every window, the input back to the game.
     fn left_press(&mut self, inp: &Input, over_window: Option<Key>) {
         let p = inp.pointer;
+        // (a List's click that chose its row is this press's alone: none kept from a press whose release never came)
+        self.list_chose = None;
         // (a click anywhere ends a hold of the keys')
         if !inp.pause_pointer_isolated() || self.reorder_held().is_none_or(|r| !self.in_pause_body(r.list)) {
             self.reorder_cancel_keys();
@@ -6018,16 +6025,21 @@ impl Core {
             }
             Kind::Compare => self.widgets.drag = Some(Drag::Compare(k)),
             Kind::List => {
-                // (the row under the pointer selected; pressed when let go over the list)
+                // (the row under the pointer selected; the selected row pressed when let go over the list, unless with
+                //  `clickSelectsFirst` the button went down anywhere but on it: another row, or no row)
                 let y = (p[1] - h.rect[1]) / h.scale + self.scroll_now(k);
-                if h.props.item_size > 0.0 && y >= 0.0 {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let row = (y / h.props.item_size).floor() as u32;
-                    if row < h.props.count && self.widgets.selected_of(k, &h.props) != Some(row) {
-                        self.select_list_row(k, row, h.props.selected_index);
-                        self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(row)));
-                        self.dirty_root_of(k);
-                    }
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let row = (h.props.item_size > 0.0 && y >= 0.0)
+                    .then(|| (y / h.props.item_size).floor() as u32)
+                    .filter(|&r| r < h.props.count);
+                let selected = self.widgets.selected_of(k, &h.props);
+                if h.props.click_selects_first {
+                    self.list_chose = Some((k, row.filter(|_| row == selected)));
+                }
+                if let Some(row) = row.filter(|&r| Some(r) != selected) {
+                    self.select_list_row(k, row, h.props.selected_index);
+                    self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(row)));
+                    self.dirty_root_of(k);
                 }
             }
             Kind::TextInput if take_focus => {
@@ -6088,6 +6100,7 @@ impl Core {
 
     /// The left button let go: a press over its control, a drag's end.
     fn left_release(&mut self, p: [f32; 2], over_footer: bool) {
+        let chose = self.list_chose.take();
         // A release over an overlapping action cancels a body click. Always finish active drags.
         if let Some(k) = self.press.take().filter(|_| !over_footer) {
             let still = if self.in_pause_body(k) {
@@ -6103,11 +6116,13 @@ impl Core {
             if still && kind == Some(Kind::Pressable) {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::None);
             }
-            // (a List's row: the one selected as it was pressed)
+            // (a List's row: the one selected as it is let go; with `clickSelectsFirst`, only the selected row the
+            //  button went down on, if the selection has not moved meanwhile)
             if still
                 && kind == Some(Kind::List)
                 && let Some(props) = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| Arc::clone(&n.props))
                 && let Some(n) = self.widgets.selected_of(k, &props)
+                && chose.is_none_or(|(c, row)| c != k || row == Some(n))
             {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::Number(f64::from(n)));
             }

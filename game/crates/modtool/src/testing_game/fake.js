@@ -634,6 +634,10 @@
       layout: (target) => call("ui.layout", uiTarget(target)),
       press: (target) => { call("ui.press", uiTarget(target)); },
       click: (target) => { call("ui.click", uiTarget(target)); },
+      /** The pointer's left button pressed over it and held, the frames presenting it held, until up(). */
+      down: (target) => { call("ui.down", uiTarget(target)); },
+      /** The left button held since down() let go where it went down. */
+      up: () => { call("ui.up"); },
       /** The player gives a control a value at once: a Slider's or a Choice's number, a Tabs' tab, a List's row, a
        *  TextInput's text, a Keybind's key. */
       change: (target, value) => { call("ui.change", { target: uiTarget(target), value }); },

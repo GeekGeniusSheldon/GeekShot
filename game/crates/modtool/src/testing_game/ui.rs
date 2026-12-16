@@ -57,6 +57,8 @@ struct Inner {
     /// The wheel turned since the last frame (`game.ui.wheel`): where, and its lines (up positive), given the UI with
     /// the next frame's present and its dt, as the renderer gives it the wheel turned since its last present.
     wheel: Option<([f32; 2], f32)>,
+    /// Where the left button is held (`game.ui.down`, until `game.ui.up`): each frame's present holds it there.
+    held: Option<[f32; 2]>,
 }
 
 impl Default for Inner {
@@ -77,6 +79,7 @@ impl Default for Inner {
             map: Arc::default(),
             pointer: None,
             wheel: None,
+            held: None,
         }
     }
 }
@@ -231,11 +234,15 @@ impl FakeUi {
                 // (the present on the host's clock, the fake's: the frame's, as longshot/time's now() reads it; with the
                 //  wheel turned since the last one, at the place it turned)
                 let (wheel_at, lines) = with(|g| g.wheel.take()).map_or((None, 0.0), |(at, l)| (Some(at), l));
+                let held = with(|g| g.held);
                 self.tick(&Input {
                     dt,
                     now_ns: host_sys::time::now_ns(),
                     wheel: [0.0, lines],
                     wheel_at,
+                    pointer: held.unwrap_or_default(),
+                    buttons: if held.is_some() { button::LEFT } else { 0 },
+                    flags: if held.is_some() { flag::POINTER_IN } else { 0 },
                     ..Input::default()
                 });
                 Ok(J::Null)
@@ -304,6 +311,28 @@ impl FakeUi {
                 self.tick(&at(0, 0, 0));
                 self.tick(&at(button::LEFT, 0, button::LEFT));
                 self.tick(&at(0, button::LEFT, 0));
+                Ok(J::Null)
+            }
+            // (the left button pressed over a node and held there, the frames presenting it held, until `up`: a click
+            //  the mod draws between)
+            "down" => {
+                let key = self.target(a)?;
+                let p = with(|g| g.core.middle_of(key)).ok_or("game.ui.down: it is not drawn")?;
+                let at = |pressed, buttons| Input {
+                    flags: flag::POINTER_IN,
+                    pointer: p,
+                    pressed,
+                    buttons,
+                    ..Input::default()
+                };
+                self.tick(&at(0, 0));
+                self.tick(&at(button::LEFT, button::LEFT));
+                with(|g| g.held = Some(p));
+                Ok(J::Null)
+            }
+            "up" => {
+                let p = with(|g| g.held.take()).ok_or("game.ui.up: no button held (game.ui.down first)")?;
+                self.tick(&Input { flags: flag::POINTER_IN, pointer: p, released: button::LEFT, ..Input::default() });
                 Ok(J::Null)
             }
             "nav" => {

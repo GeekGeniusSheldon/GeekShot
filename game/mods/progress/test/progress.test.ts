@@ -8,9 +8,9 @@ import log from "longshot/log";
 import { LimitError } from "longshot";
 import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
-import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, doorKey,
+import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
   bestMap, drawnWith, firstView, fitted, floorAt, floorOf, fullName, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, zones }
+  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
   from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
 import s_de from "../strings/de.json" with { type: "json" };
@@ -68,6 +68,19 @@ const markers = (): unknown[] => registry("markers").list().map((e) => e.entry);
 
 /** The text of the line chosen's mark on the spot button, on the card itself (the header's has "Remove the marks") */
 const cardMark = (game: FakeGame): string => game.ui.text(game.ui.find({ focusKey: "mark" }));
+
+/** How many texts on screen read `label` whole (the hint bar's, beside a card button's of the same word) */
+const saying = (game: FakeGame, label: string): number =>
+  game.ui.findAll({ kind: "Text" }).filter((n) => n.text === label).length;
+
+/** The save's place, as its caption names it (state().savedPlace: the area its last save was made in). A text flag,
+ *  which setFlag's type leaves out */
+const savedAt = (game: FakeGame, place: string): FakeGame =>
+  game.setFlag("CaptionData.LocationName", place as unknown as number);
+
+/** The text of the HUD roots shown (the corner panel's) */
+const hudText = (game: FakeGame): string =>
+  game.ui.tree().filter((r) => r.surface === "hud" && !r.closed).map((r) => game.ui.text(r.node)).join(" ");
 
 /** An area chosen in the areas list: its name then over the right column, its counts after it */
 async function chooseArea(game: FakeGame, name: string): Promise<void> {
@@ -481,6 +494,17 @@ export default {
     assert.equal(firstView(null, floors, -1), 2, "nor Link in it: the first floor pictured (1F)");
   },
 
+  // (under its area's name, "Lost Woods, bridge" said the area again)
+  "a line's name under its area's leaves the area's name out": async (_game, assert) => {
+    const woods = ["Lost Woods", "Lost Woods"];
+    assert.equal(withoutPlace("Lost Woods, bridge", woods), "Bridge");
+    assert.equal(withoutPlace("Lost Woods, Sacred Forest Meadow stage", woods), "Sacred Forest Meadow stage");
+    assert.equal(withoutPlace("Bois Perdus : pont", ["", "Bois Perdus"]), "Pont", "the catalogue's name, a space before the colon");
+    assert.equal(withoutPlace("Lost Woods", woods), "Lost Woods", "nothing after it: as it is");
+    assert.equal(withoutPlace("Lost Woodsman's gift", woods), "Lost Woodsman's gift", "no separator after it: as it is");
+    assert.equal(withoutPlace("Waterfall", woods), "Waterfall", "another name: as it is");
+  },
+
   // (a 69-byte label of the catalogue's: the registry took it, the marker layer drew no mark)
   "a mark's label fits the marker layer's bytes, cut at a character's end": async (_game, assert) => {
     // (UTF-8's length, as encodeURIComponent writes it: a lone half of a pair would throw)
@@ -700,7 +724,7 @@ export default {
   },
 
   // (the List showed the line chosen in full with no mark: only the map tab read the area's places)
-  "the line chosen is marked on the spot from the List too, by a click or the D-pad and A on its button": async (game, assert) => {
+  "the line chosen is marked on the spot from the List too, by a click, the D-pad and A on its button, or A on its row": async (game, assert) => {
     const F = "FireTemple", NAME = "Red Rupee Chest on the Three-Chest Ledge, away from the Pillar";
     const chests = Array.from({ length: 11 }, (_, i) => ({ id: (0xf0001 + i).toString(16).padStart(16, "0"),
       actor: "Obj_TBox_A_01", position: [i, 0, i] as [number, number, number] }));
@@ -748,6 +772,54 @@ export default {
     game.ui.nav("confirm");
     await drawn(game);
     assert.equal(markers().length, 1, "and sets it again");
+    // (A on the row itself, the line chosen: its button's press, one input fewer)
+    game.ui.nav("up");
+    await drawn(game);
+    assert.ok(focusOn("lines"), "up: the row");
+    game.ui.nav("confirm");
+    await drawn(game);
+    assert.deepEqual(markers(), [], "A on the row takes it away");
+    assert.ok(under().startsWith(NAME), "the same line still chosen");
+    game.ui.nav("confirm");
+    await drawn(game);
+    assert.equal(markers().length, 1, "and sets it again");
+    // (A right after the D-pad's move, no frame between: the line reached toggled at once)
+    game.ui.nav("up");
+    game.ui.nav("down");
+    game.ui.nav("confirm");
+    await drawn(game);
+    assert.ok(under().startsWith(NAME), "back on the chest's line");
+    assert.deepEqual(markers(), [], "A right after the move takes its mark away");
+    game.ui.nav("confirm");
+    await drawn(game);
+    assert.equal(markers().length, 1, "and sets it again");
+    // (a click on another row, the list drawn again before its button is let go: the row chosen as the button goes
+    //  down, and only chosen as it is let go. The fake aims at a node's middle as laid out, the list's scroll aside:
+    //  the row checked is the one the List chose, a line, not the chest's)
+    const chosenRow = (): unknown => lines().props?.selected;
+    const onLine = (): boolean => saying(game, "Mark") === 1 || saying(game, "Pin") === 2
+      || saying(game, "Remove the mark") === 2;   // (A's hint beside its card's button: a line chosen, not a heading)
+    const chestRow = chosenRow();
+    const held = game.ui.findAll({ kind: "Text" }, { within: lines() }).find((n) => n.text && n.text !== NAME
+      && n.text.length > 20 && !n.text.startsWith("Later"));
+    assert.ok(held, "another row");
+    game.ui.down(held!);
+    await drawn(game);
+    const heldRow = chosenRow();
+    assert.ok(typeof heldRow === "number" && heldRow !== chestRow, `another row chosen: ${heldRow} (the chest's ${chestRow})`);
+    assert.ok(!under().startsWith(NAME) && onLine(), `a line chosen and drawn, the button held: ${under().slice(0, 60)}`);
+    game.ui.up();
+    await drawn(game);
+    assert.equal(chosenRow(), heldRow, "the same row chosen once let go");
+    assert.notEqual(cardMark(game), "Remove the mark", "the click's release marks nor pins its row");
+    assert.deepEqual(game.markers.map((m) => m.label), [markLabel(`Chest: ${NAME}`)], "the mark stays the chest's");
+    game.ui.change(lines(), 1);
+    await drawn(game);
+    // (the first heading, the way out above the list: A does nothing there, and the hint bar says nothing of a mark)
+    assert.equal(saying(game, "Pin"), 2, "on a line, its card's button and A's hint");
+    game.ui.change(lines(), 0);
+    await drawn(game);
+    assert.equal(saying(game, "Pin"), 1, "on the heading, its card's button alone: no hint for A");
     // (a click on another row only chooses it, as on the map: the mark stays the chest's)
     const other = game.ui.findAll({ kind: "Text" }, { within: lines() }).find((n) => n.text && n.text !== NAME
       && n.text.length > 20 && !n.text.startsWith("Later"));
@@ -1121,6 +1193,263 @@ export default {
     // (8 s from when it showed, not from the change: drawn again in place, its seconds left as they were)
     await game.frames(8 * 60 - 120 + 40);
     assert.equal(feasible(), -1, "the panel gone: " + game.ui.text().slice(0, 300));
+  },
+
+  // (it stayed up through a door's load for its seconds, then showed the last area's name in the next one)
+  "the panel goes as a map starts loading, and shows no area before the next one's": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_marks", false);
+    await catalogueRead(game);
+    const huds = (): number => game.ui.tree().filter((r) => r.surface === "hud" && !r.closed).length;
+    assert.ok(huds() > 0, "the panel on entering the area");
+    game.setState({ mode: "loading", loading: true });
+    await game.frames(1);
+    assert.equal(huds(), 0, "gone as the load starts: " + game.ui.text().slice(0, 200));
+    game.enterMap("KakarikoVillage_Child");
+    await game.frames(5 * 60);
+    assert.ok(huds() > 0, "the next area's, once Link plays there");
+    // (a door's or a warp's film plays before its load: the panel goes then too, at its next tick)
+    game.setState({ mode: "movie" });
+    await game.frames(70);
+    assert.equal(huds(), 0, "gone while a film plays");
+    game.setState({ mode: "play" });
+    game.enterMap("KakarikoVillage_Child");
+    for (let f = 0; f < 4 * 60; f += 10) {
+      await game.frames(10);
+      assert.ok(!game.ui.text().includes("Gerudo Valley"), `${f} frames after the load: not the last area's`);
+    }
+  },
+
+  "the side panel shows the lines pinned first, from any area, then a page of the area's feasible ones": async (_game, assert) => {
+    const c = cat([{}, {}, {}, {}, {}, {}, {}, { area: "B" }, { area: "B" }]);
+    const st: State[] = ["available", "available", "available", "available", "available", "available", "locked",
+      "available", "done"];
+    const ids = (pins: string[], page: number, max = 5) => {
+      const got = cornerLines(c, st, "A", pins, max, 3, page);
+      return { feasible: got.feasible, lines: got.lines.map((i) => c.lines[i].id.slice(8)), pages: got.pages };
+    };
+    assert.deepEqual(ids([], 0), { feasible: 6, lines: ["l0", "l1", "l2", "l3", "l4"], pages: 2 });
+    assert.deepEqual(ids([], 1), { feasible: 6, lines: ["l5"], pages: 2 }, "the next page");
+    assert.deepEqual(ids([], 2), ids([], 0), "the pages wrap round");
+    assert.deepEqual(ids(["chest.a.l7", "chest.a.l3", "chest.a.l6"], 0),
+      { feasible: 6, lines: ["l7", "l3", "l6", "l0", "l1"], pages: 3 },
+      "pinned first in their order, another area's and one not yet included; the rest two a page");
+    assert.deepEqual(ids(["chest.a.l8", "nowhere"], 0).lines.slice(0, 1), ["l0"], "a pinned line done, or unknown, left out");
+    assert.deepEqual(ids(["chest.a.l7", "chest.a.l3", "chest.a.l6", "chest.a.l0"], 0).lines.slice(0, 3), ["l7", "l3", "l6"],
+      "three pinned at most");
+  },
+
+  // (the panel shown on entering an area, the area the same: the pin shows it again, once the window closes)
+  "a line placed nowhere is pinned from its card, and heads the side panel once the window closes": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_corner", 1);
+    await catalogueRead(game);
+    await pressKey(game);
+    game.ui.activate("All");
+    await drawn(game);
+    const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
+    for (let k = 1; k < 80 && cardMark(game) !== "Pin"; k++) {
+      game.ui.change(lines(), k);
+      await game.frames(3);
+    }
+    // (A's hint says what its card's button says)
+    assert.equal(saying(game, "Pin"), 2, "the card's button and A's hint: Pin");
+    assert.equal(saying(game, "Mark"), 0, "not Mark");
+    // (the line shown in full under the list: its name first)
+    const all = game.ui.text(), inList = game.ui.text(lines());
+    const card = all.slice(all.indexOf(inList) + inList.length).trim();
+    await markIt(game);
+    assert.equal(cardMark(game), "Remove the mark", "pinned: its button takes it away");
+    assert.deepEqual(game.markers, [], "nothing drawn in the world: it has no place");
+    await pressKey(game);
+    await game.frames(120);
+    const first = (game.ui.text().split(/\d+ feasible/)[1] ?? "").trim();
+    assert.ok(first.length > 6 && card.startsWith(first.slice(0, 12)),
+      `the pinned line first in the panel: "${first.slice(0, 80)}", the card: "${card.slice(0, 80)}"`);
+  },
+
+  // (Pin is for a line placed in none of the area's maps: an adult's chest seen as a child is marked in the adult's map,
+  //  the other age's maps being the area's too)
+  "a line placed only in the other age's maps is marked on the spot there, not pinned": async (game, assert) => {
+    valley(game, undefined, undefined, true);
+    game.setSetting("progress_marks", false);
+    game.enterMap("GerudoValley_Child", { age: "child" });
+    await catalogueRead(game);
+    await pressKey(game);
+    game.ui.activate("All");
+    await drawn(game);
+    const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
+    const under = (): string => {
+      const all = game.ui.text(), inList = game.ui.text(lines());
+      return all.slice(all.indexOf(inList) + inList.length).trim();
+    };
+    for (let k = 1; k < 80 && !under().startsWith("Cliff Chest"); k++) {
+      game.ui.change(lines(), k);
+      await game.frames(3);
+    }
+    await drawn(game);
+    assert.ok(under().startsWith("Cliff Chest"), under().slice(0, 80));
+    assert.equal(cardMark(game), "Mark on the spot", under().slice(0, 200));
+    await markIt(game);
+    assert.deepEqual((markers() as { map: string }[]).map((m) => m.map), [VALLEY], "its mark in the adult's map");
+  },
+
+  // (on entering an area, the panel went at 8 s, as its third page would show: a pin and nine lines are three pages)
+  "the panel shown on entering an area shows each of its pages before it goes": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_corner", 1);
+    await catalogueRead(game);
+    await pressKey(game);
+    game.ui.activate("All");
+    await drawn(game);
+    const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
+    for (let k = 1; k < 80 && cardMark(game) !== "Pin"; k++) {
+      game.ui.change(lines(), k);
+      await game.frames(3);
+    }
+    await markIt(game);
+    await pressKey(game);
+    game.enterMap("KakarikoVillage_Adult");
+    await untilText(game, "9 feasible");
+    // (the pin, then four lines a page: three pages, each its 4 s)
+    const seen = new Set<string>();
+    for (let f = 0; f < 16 * 60 && hudText(game); f += 30) {
+      seen.add(hudText(game));
+      await game.frames(30);
+    }
+    assert.equal(seen.size, 3, `three pages shown: ${[...seen].map((p) => p.slice(30, 150)).join(" | ")}`);
+  },
+
+  // (its end was fixed as it showed: a line feasible meanwhile made a third page, due as it went at 8 s)
+  "the panel shown on entering an area stays for a page more that came while it shows": async (game, assert) => {
+    const CUCCOS = "MiniGame_CatchCucco_IsCompleted";
+    valley(game);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_corner", 1);
+    game.setFlag(CUCCOS, 1, { kind: "bool" });
+    await catalogueRead(game);
+    await pressKey(game);
+    game.ui.activate("All");
+    await drawn(game);
+    const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
+    for (let k = 1; k < 80 && cardMark(game) !== "Pin"; k++) {
+      game.ui.change(lines(), k);
+      await game.frames(3);
+    }
+    await markIt(game);
+    await pressKey(game);
+    // (the pin and Kakariko's eight lines: two pages; the cucco lady's game feasible again a second in: three)
+    game.enterMap("KakarikoVillage_Adult");
+    await untilText(game, "8 feasible");
+    await game.frames(60);
+    game.setFlag(CUCCOS, 0, { kind: "bool" });
+    await game.frames(4 * 60);
+    const second = hudText(game);
+    await game.frames(4 * 60);
+    const third = hudText(game);
+    assert.ok(third.includes("9 feasible") && third !== second,
+      `its third page shown, 9 s in: "${third.slice(0, 150)}", the second: "${second.slice(0, 150)}"`);
+  },
+
+  // (the pause menu's page named the save's place inside Hyrule Field once Link's update stopped, a quarter second in)
+  "the pause menu's page inside Hyrule Field names the area of Link's last place, the save's place another": async (game, assert) => {
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: FIELD_CHESTS }, mapFrames: FIELD_FRAMES });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    // (by the lake's grotto, the save last made at the ranch)
+    game.enterMap(FIELD, { age: "adult" }).setPlayer({ position: { x: -215, y: 98, z: 640 } });
+    savedAt(game, "LonLonRanch");
+    await game.frames(2);
+    game.menu.openPause({ id: "progress" });
+    await game.frames(1);
+    // (the game paused: his update stops)
+    game.setPlayer(null);
+    await untilText(game, "feasible");
+    await game.frames(2 * 60);
+    assert.ok(game.ui.text().includes("Lake Hylia") && !game.ui.text().includes("Lon Lon Ranch"),
+      "the lake, his last place's area: " + game.ui.text().slice(0, 300));
+  },
+
+  // (a successful read with none of the catalogue's placements: the panel and the pause page waited for ever)
+  "inside Hyrule Field, placements read with none of the catalogue's name the field, on the panel and the pause page": async (game, assert) => {
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: [{ id: "00000000000dead1", actor: "Obj_Nothing",
+      position: [0, 0, 0] }] }, mapFrames: FIELD_FRAMES });
+    game.setSetting("progress_corner", 2);
+    game.setSetting("progress_marks", false);
+    game.enterMap(FIELD, { age: "adult" }).setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    savedAt(game, "LakeHylia");
+    for (let f = 0; f < 8 * 60 && !hudText(game).includes("feasible"); f += 10)
+      await game.frames(10);
+    assert.ok(hudText(game).startsWith("Hyrule Field"), "the panel names the field: " + hudText(game).slice(0, 200));
+    game.menu.openPause({ id: "progress" });
+    await game.frames(3 * 60);
+    assert.ok(!game.ui.text().includes("Reading the save") && game.ui.text().includes("Hyrule Field"),
+      "the page names it too: " + game.ui.text().slice(0, 300));
+  },
+
+  // (the placements read, none of the catalogue's, and Link's place not known: the save's place named the lake)
+  "inside Hyrule Field, placements read with none of the catalogue's and no place of Link's: the pause page names the field, not the save's place": async (game, assert) => {
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: [{ id: "00000000000dead1", actor: "Obj_Nothing",
+      position: [0, 0, 0] }] }, mapFrames: FIELD_FRAMES });
+    game.setSetting("progress_corner", 2);
+    game.setSetting("progress_marks", false);
+    game.enterMap(FIELD, { age: "adult" }).setPlayer(null);
+    savedAt(game, "LakeHylia");
+    await game.frames(60);
+    game.menu.openPause({ id: "progress" });
+    await game.frames(3 * 60);
+    assert.ok(game.ui.text().includes("Hyrule Field") && !game.ui.text().includes("Lake Hylia"),
+      "the pause page names the field: " + game.ui.text().slice(0, 300));
+  },
+
+  // (inside Hyrule Field, before the map's placements are read, the save's place named the area Link had left)
+  "inside Hyrule Field, the panel waits for the map's placements: the area the save last named never shows": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_marks", false);
+    await catalogueRead(game);
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: FIELD_CHESTS }, mapFrames: FIELD_FRAMES });
+    // (out in the field, the save last made at the lake; the field's placements read late: refused at first, as a
+    //  big map's read takes the game seconds)
+    game.revoke("content.read");
+    game.setState({ mode: "loading", loading: true });
+    await game.frames(1);
+    game.enterMap(FIELD, { age: "adult" }).setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    savedAt(game, "LakeHylia");
+    for (let f = 0; f < 6 * 60; f += 10) {
+      assert.ok(!hudText(game), `${f} frames in, the placements not read: no panel: ${hudText(game).slice(0, 100)}`);
+      await game.frames(10);
+    }
+    game.grant("content.read");
+    for (let f = 0; f < 6 * 60 && !hudText(game).includes("feasible"); f += 10)
+      await game.frames(10);
+    assert.ok(hudText(game).startsWith("Hyrule Field"), "the field, once read: " + hudText(game).slice(0, 200));
+  },
+
+  // (the controller's way in with no chord: Start, then the shoulders to the page)
+  "the pause menu's Progress page, after Collection, lists Link's area and opens the window with X": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    await game.frames(1);
+    const menu = game.menu;
+    assert.deepEqual(menu.pausePages.map((p) => typeof p === "string" ? p : p.id),
+      ["collection", "progress", "equipment", "items", "system"], "after Collection");
+    menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    assert.ok(/Gerudo Valley[\s\S]*2 feasible[\s\S]*Waterfall[\s\S]*Link Wakes Up/.test(game.ui.text()),
+      "the area, its feasible lines and the story's step: " + game.ui.text().slice(0, 400));
+    assert.deepEqual(menu.pauseFooter, [{ label: "Open the Progress window", button: "x", enabled: true }]);
+    menu.pressFooterButton("x");
+    await game.frames(1);
+    await drawn(game);
+    assert.ok(game.ui.window(TITLE)?.open, "X opens the window over the menu");
+    // (a chest opened while the page shows: it leaves it at the next read)
+    await pressKey(game);
+    game.setFlag(CLIFF_CHEST, 1, { kind: "bool" });
+    await game.frames(READ);
+    assert.ok(!game.ui.text().includes("Cliff Chest"), "opened, it leaves the page: " + game.ui.text().slice(0, 300));
   },
 
   "the panel set to Off while it shows goes at once, the labels off too": async (game, assert) => {

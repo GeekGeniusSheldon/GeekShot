@@ -196,6 +196,8 @@ export class PlacementReads {
   /** The map whose placements were read last (or are being read), and their positions by id */
   private map = "";
   private positions = new Map<string, [number, number, number]>();
+  /** Whether that map's read came (none of the catalogue's placements in it, as well as some) */
+  private done = false;
   /** When a read refused is asked again, and the refusals in a row since the last load */
   private retryAt = 0;
   private refused = 0;
@@ -214,6 +216,7 @@ export class PlacementReads {
     if (map && map !== this.map && this.clock() >= this.retryAt) {
       this.map = map;
       this.positions = new Map();
+      this.done = false;
       const got = this.positions, wanted = new Set(c.lines.flatMap((l) => l.placements));
       let asked: Promise<readonly { id: string; position: [number, number, number] }[] | null>;
       try {
@@ -228,6 +231,7 @@ export class PlacementReads {
         for (const p of list ?? [])
           if (wanted.has(p.id))
             got.set(p.id, p.position);
+        this.done = true;
         this.read();
       }, (e: unknown) => {
         if (this.positions !== got)
@@ -243,10 +247,16 @@ export class PlacementReads {
     return this.positions;
   }
 
+  /** Whether `map`'s placements were read (asked by `of`): its positions are all there is, none included */
+  readOf(map: string | null): boolean {
+    return !!map && this.map === map && this.done;
+  }
+
   /** A map loaded: what was read or refused before goes, its next read asked at once */
   reset(): void {
     this.map = "";
     this.positions = new Map();
+    this.done = false;
     this.retryAt = 0;
     this.refused = 0;
   }
@@ -767,6 +777,24 @@ export function groups(c: Catalogue, states: State[], zone: string, show: Show, 
   return [...by.values()].filter((g) => g.lines.length).sort((a, b) => rank(c.kinds, a.kind) - rank(c.kinds, b.kind));
 }
 
+/** What the corner panel shows in `area` at its `page`: `feasible`, how many of the area's lines are feasible; `lines`,
+ *  the pinned lines not done (by `pinned`'s order, `pinnedMax` at most, from any area), then a page of the rest (the
+ *  pins past `pinnedMax`, then the area's feasible lines not pinned), `max` lines in all; `pages`, how many pages the
+ *  rest takes (the page asked wraps round) */
+export function cornerLines(c: Catalogue, states: State[], area: string, pinned: readonly string[], max: number,
+  pinnedMax: number, page: number): { feasible: number; lines: number[]; pages: number } {
+  const index = new Map(c.lines.map((l, i) => [l.id, i]));
+  const all = pinned.map((id) => index.get(id)).filter((i): i is number => i !== undefined && states[i] !== "done");
+  const pins = all.slice(0, pinnedMax);
+  const here = c.lines.map((_, i) => i).filter((i) => c.lines[i].area === area && c.lines[i].place !== STORY
+    && states[i] === "available");
+  const rest = [...all.slice(pinnedMax), ...here.filter((i) => !all.includes(i))];
+  const room = Math.max(1, max - pins.length);
+  const pages = Math.max(1, Math.ceil(rest.length / room));
+  const from = (page % pages) * room;
+  return { feasible: here.length, lines: [...pins, ...rest.slice(from, from + room)], pages };
+}
+
 /** The story's next step: its first line not done, what is feasible first (-1 when all is done) */
 export function nextStep(c: Catalogue, states: State[]): number {
   let best = -1;
@@ -849,6 +877,17 @@ export function fullName(c: Catalogue, tx: Texts, l: Line, form: (kind: string, 
   const name = tx.name(l), house = l.kind === "quest" && (l.id.split(".")[2] ?? "").startsWith("skulltula_house");
   const word = tx.get(`named.${house ? "skulltula_house" : kindOf(c, l)}`);
   return word ? form(word, name) : name;
+}
+
+/** A line's name under its area's (the corner panel, the pause menu's page): the area's name and its separator at its
+ *  start are not said again ("Lost Woods, bridge" under Lost Woods: "Bridge"); as it is when nothing follows them */
+export function withoutPlace(name: string, places: string[]): string {
+  for (const p of places) {
+    if (!p || !name.toLowerCase().startsWith(p.toLowerCase())) continue;
+    const rest = name.slice(p.length).replace(/^\s*[,:\-–·：，、]\s*/, "");
+    if (rest && rest.length < name.length - p.length) return capital(rest);
+  }
+  return name;
 }
 
 /** The most bytes (UTF-8) of a mark's label the game's marker layer takes: a mark with a longer one is not drawn */

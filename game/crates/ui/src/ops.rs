@@ -451,6 +451,8 @@ pub struct NodeProps {
     pub multiline: bool,
     pub axis: Axis,
     pub follow_end: bool,
+    /// A List's (`clickSelectsFirst`): a click whose button went down on a row not selected only selects it (no press).
+    pub click_selects_first: bool,
     /// A Slider's unit, after its value.
     pub unit: Option<Arc<str>>,
     /// A Slider's value shown times this (`displayScale`), with as many decimals as it has (`0.1`: 40 shows as
@@ -1027,6 +1029,7 @@ impl NodeProps {
                 }
                 "fullscreen" => self.fullscreen = flag(&[K::Window])?,
                 "follow" => self.follow_end = on(&[K::Scroll, K::List])? && word(v, k, &["none", "end"])? == "end",
+                "clickSelectsFirst" => self.click_selects_first = flag(&[K::List])?,
                 "action" => {
                     self.action = given(on(&[K::ButtonPrompt])?, || pick(v, k, &ACTIONS[..7]))?.unwrap_or_default()
                 }

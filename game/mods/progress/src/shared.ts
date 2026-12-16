@@ -151,15 +151,44 @@ export function positionsNow(c: Catalogue): ReadonlyMap<string, [number, number,
   return placements.of(c, state().map ?? null);
 }
 
-/** The area Link is in now (inside Hyrule Field, the area of the line nearest him) */
-export function hereNow(c: Catalogue): string {
-  const g = state(), me = playerState()?.position;
-  const near = me ? nearestArea(c, positionsNow(c), [me.x, me.y, me.z]) : null;
-  return areaOf(g.map ?? null, g.savedPlace ?? null, near);
+/** Whether Link's area can be told now: anywhere but inside Hyrule Field, where it is the nearest line's, once the
+ *  map's placements are read (before, the save's place, written when it last saved, would name the area he came
+ *  from). The corner panel and the pause menu's page wait for it */
+export function areaKnown(c: Catalogue): boolean {
+  const map = state().map ?? null;
+  if (areaOf(map, null) !== "HyruleField")
+    return true;
+  positionsNow(c);
+  return placements.readOf(map);
 }
 
-// (a read of the map before that ends after the load is not taken for this one's)
-mapLoaded.on(() => placements.reset());
+/** Link's last place seen, and the map it is in: the pause menu stops his update a quarter second in (player.state()
+ *  has none then), and its page still names his area by it. Gone with the map or the save */
+let seen: { map: string; at: [number, number, number] } | null = null;
+
+/** Link's place kept, while he is there (game.paused's start: the pause menu's page names his area by it) */
+export function seeLink(): void {
+  const map = state().map, me = playerState()?.position;
+  if (map && me)
+    seen = { map, at: [me.x, me.y, me.z] };
+}
+
+/** The area Link is in now (inside Hyrule Field, the area of the line nearest him, or of his last place seen in this
+ *  map while the pause menu stops his update; the field when the map's placements are read and name no area by him:
+ *  none of the catalogue's, or no place of his known) */
+export function hereNow(c: Catalogue): string {
+  const g = state(), map = g.map ?? null;
+  seeLink();
+  const at = seen && seen.map === map ? seen.at : null;
+  const near = at ? nearestArea(c, positionsNow(c), at) : null;
+  return areaOf(map, g.savedPlace ?? null, near ?? (areaKnown(c) ? "HyruleField" : null));
+}
+
+// (a read of the map before that ends after the load is not taken for this one's; Link's place was the last map's)
+mapLoaded.on(() => {
+  placements.reset();
+  seen = null;
+});
 
 // ---- the areas' names, the game's own ----
 
@@ -315,6 +344,8 @@ export function areaPlaces(c: Catalogue, area: string): Promise<ReadonlyMap<stri
 const marked = new Map<string, { remove(): void }>();
 
 export const isMarked = (id: string): boolean => marked.has(id);
+/** The lines marked, in the order they were (the corner panel shows them first, pinned) */
+export const markedIds = (): string[] => [...marked.keys()];
 export const markCount = (): number => marked.size;
 
 /** Who shows the marks (the window's header): told once a mark is set or taken away */
@@ -346,16 +377,17 @@ export function clearMarks(): void {
 }
 
 /** A line marked on the spot at `p` (at its spawn `spot`, for a line shown at several), labelled `label` (cut to what
- *  the marker layer takes: markLabel), or its mark taken away when it has one */
+ *  the marker layer takes: markLabel), or its mark taken away when it has one. With no `p` (a line placed nowhere: a
+ *  story step, a trade), it is pinned alone: the corner panel shows it first, the world draws nothing */
 export function toggleMark(id: string, p: Place | null, label: string, spot?: number): void {
   const had = marked.get(id);
   markSpots.delete(id);
   if (had) {
     had.remove();
     marked.delete(id);
-  } else if (p) {
-    marked.set(id, registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, label: markLabel(label),
-      color: MARK_COLOR }));
+  } else {
+    marked.set(id, p ? registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, label: markLabel(label),
+      color: MARK_COLOR }) : { remove: () => {} });
     if (spot !== undefined)
       markSpots.set(id, spot);
   }
@@ -365,8 +397,12 @@ export function toggleMark(id: string, p: Place | null, label: string, spot?: nu
 /** A mark's colour: the window's accent */
 const MARK_COLOR = "#e9b949";
 
-// (a save loaded, or the title screen: the marks were the last save's, its lines' states not this one's)
-save.loaded.on(clearMarks);
+// (a save loaded, or the title screen: the marks were the last save's, its lines' states not this one's, and Link's
+//  place)
+save.loaded.on(() => {
+  clearMarks();
+  seen = null;
+});
 
 // (a line marked and since done: its mark goes, at the read that tells it)
 onChange(() => {

@@ -34,6 +34,7 @@ import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, curren
   from "./view.ts";
 import type { Catalogue, MapPoint, Show, State, Zone } from "./view.ts";
 import { hideCorner, named } from "./companions.tsx";
+import { pausePage } from "./pause.tsx";
 
 const ZONE_ROW = 44;
 /** How often the open window looks at Link's age, seconds */
@@ -397,6 +398,9 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
   const area = list.find((x) => x.key === chosen);
   const markIn = (line: number) => markOf(c, states, chosen, placed?.key === chosen ? placed.places : null, line);
   const pickedLine = pickRow < 0 ? -1 : (rows[pickRow] as { line: number }).line;
+  // (what A does on the row chosen, in the hint bar, in its card's button's word: on the first heading (the way out
+  //  above the list), or a line with nothing to mark, nothing, and no hint)
+  const pickMark = pickedLine < 0 || sel !== pickRow ? null : markIn(pickedLine);
   return (
     <>
       <Head c={c} states={states} list={list} kept={kept} off={off} keep={keep} marks={marks} />
@@ -421,6 +425,7 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
             <Box style={s.panel}>
               {kept.map ? null : <>
                 <Lines c={c} states={states} rows={rows} sel={sel} pickRow={pickRow} arrive={arrive} arrived={arrived}
+                  onMark={(line) => markIn(line)?.press()}
                   onPick={(i, r) => {
                     // (a kind's heading is no stop: the line past it, the way the cursor went; the first heading is,
                     //  on the way up out of the list)
@@ -442,7 +447,9 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
       <HintBar inset={EDGE} hints={[
         { action: "tabs", label: t("List / Map") },
         ...(kept.map ? [{ action: "updown" as const, also: "leftright" as const, label: t("Points") }]
-          : [{ action: "updown" as const, label: t("Line") }, { action: "leftright" as const, label: t("Areas and lines") }]),
+          : [{ action: "updown" as const, label: t("Line") }, { action: "leftright" as const, label: t("Areas and lines") },
+            ...(pickMark ? [{ action: "confirm" as const,
+              label: pickMark.on ? t("Remove the mark") : pickMark.spot ? t("Mark") : t("Pin") }] : [])]),
         { action: "back", label: t("Close") },
       ]} />
     </>
@@ -540,8 +547,9 @@ function Zones({ c, states, list, chosen, link, onChoose }: { c: Catalogue; stat
 }
 
 /** The area chosen's lines kind by kind, each with its icon (its state), name and value cell */
-function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: Catalogue; states: State[]; rows: Row[];
-  sel: number; pickRow: number; arrive: boolean; arrived: () => void; onPick: (i: number, r: Row) => void }): UiNode {
+function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick, onMark }: { c: Catalogue; states: State[];
+  rows: Row[]; sel: number; pickRow: number; arrive: boolean; arrived: () => void; onPick: (i: number, r: Row) => void;
+  onMark: (line: number) => void }): UiNode {
   const tx = textsNow();
   return (
     <>
@@ -550,6 +558,13 @@ function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: 
         <List items={rows} itemSize={ROW} style={s.list} focusKey="lines" selected={sel} autoFocus={arrive} onFocus={arrived}
           keyOf={rowKey}
           onChange={onPick}
+          // (A on the line chosen marks it, or pins it, as its card's button; a click on the line chosen marks it as A
+          //  does. A click on another row only chooses it: the List presses only the row selected before the click)
+          clickSelectsFirst
+          onPress={(r) => {
+            if ("line" in r)
+              onMark(r.line);
+          }}
           render={(r, i) => {
             if (!("line" in r))
               return (
@@ -919,17 +934,20 @@ const pointKey = (p: MapPoint): string => `${p.line}:${p.spot ?? ""}`;
 
 /** The mark on the spot of `line`, the same in the List and on the map: at its place among `places` (the area's, read by
  *  areaPlaces) in the maps of `chosen` for Link's age and the map he is in, the place its point shows (the window
- *  draws again once it is set or taken away: Atlas's onMarks). None for a line done or placed nowhere, unless it is marked (A then takes it away) */
+ *  draws again once it is set or taken away: Atlas's onMarks). A line placed nowhere in them is pinned alone (`spot`
+ *  false: the corner panel shows it first). None for a line done, or while the area's places are being read, unless it
+ *  is marked (A then takes it away) */
 function markOf(c: Catalogue, states: State[], chosen: string, places: ReadonlyMap<string, readonly Place[]> | null,
-  line: number, spot?: number): { on: boolean; press: () => void } | null {
+  line: number, spot?: number): { on: boolean; spot: boolean; press: () => void } | null {
   const l = c.lines[line], on = isMarked(l.id), g = gameState();
   // (a Big Poe's mark at the spawn picked on the map: poeSpots)
   const p = places ? placeIn(c.lines[spot ?? line], places, areaMaps(mapAreaOf(chosen), g.age === "adult", g.map ?? null))
     : undefined;
-  if (!on && (states[line] === "done" || !p))
+  if (!on && (states[line] === "done" || !places))
     return null;
   return {
     on,
+    spot: p !== undefined,
     press: () => toggleMark(l.id, p ?? null, fullName(c, textsNow(), l, named), spotOf(c, line, spot)),
   };
 }
@@ -937,7 +955,7 @@ function markOf(c: Catalogue, states: State[], chosen: string, places: ReadonlyM
 /** The line chosen, in full, under the list: its icon, name, what it gives and needs, how to do it;
  *  its mark on the spot (A on its button, or a click) */
 function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line: number;
-  mark?: { on: boolean; press: () => void } | null }): UiNode {
+  mark?: { on: boolean; spot: boolean; press: () => void } | null }): UiNode {
   const l = c.lines[line], tx = textsNow();
   const [gives, needs, how] = tx.parts(l);
   return (
@@ -951,7 +969,7 @@ function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line
         </Box>
         {mark ? (
           <Pressable style={s.markButton} focusKey="mark" onPress={mark.press}>
-            <Text style={s.markText} maxLines={1}>{mark.on ? t("Remove the mark") : t("Mark on the spot")}</Text>
+            <Text style={s.markText} maxLines={1}>{mark.on ? t("Remove the mark") : mark.spot ? t("Mark on the spot") : t("Pin")}</Text>
           </Pressable>
         ) : null}
       </Box>
@@ -959,12 +977,20 @@ function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line
   );
 }
 
-// The window's key opens and closes it; the corner panel goes first, at once (it would show through the window's card)
+/** The window opened; the corner panel goes first, at once (it would show through the window's card) */
+function open(): void {
+  hideCorner();
+  openWindow(<Progress onClose={closeWindow} />);
+}
+
+// The window's key opens and closes it; the pause menu's Progress page opens it too (X)
 action("progress_open").pressed.on(() => {
   if (windowOpen())
     closeWindow();
-  else {
-    hideCorner();
-    openWindow(<Progress onClose={closeWindow} />);
-  }
+  else
+    open();
+});
+pausePage(() => {
+  if (!windowOpen())
+    open();
 });
