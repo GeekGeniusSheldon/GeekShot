@@ -14755,7 +14755,17 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
         stats_tick();
     }
+    // Reserve the fallback before any early return, including unsupported native targets.
+    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
+    mesh_count(d);   // (MeshCountDraws: the game's mesh draws by kind, for draw_mesh_report)
+    if (memory_admission_on())   // (longshot: the records it copies, admitted before they are bound: vk_internal.h memory_admit)
+        if (const uint64_t n = mesh_convert_bytes(d)) {
+            const BufferDemand dm{d.indirect, n, DemandClass::Gather, false};
+            cmd = replay_admit(cmd, &dm, 1);
+        }
+    // (once a draw: the batch gives its slot to the first call, and a second one would convert the draw again on its own)
     if (lean_mode == 1) {
+        mesh_conv_buf = VK_NULL_HANDLE;   // (a draw that converts nothing: not the records of the one before it)
         if (draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]]
             mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
     } else {
@@ -14765,15 +14775,6 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                  (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
         }
     }
-    // Reserve the fallback before any early return, including unsupported native targets.
-    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
-    mesh_count(d);   // (MeshCountDraws: the game's mesh draws by kind, for draw_mesh_report)
-    if (memory_admission_on())   // (longshot: the records it copies, admitted before they are bound: vk_internal.h memory_admit)
-        if (const uint64_t n = mesh_convert_bytes(d)) {
-            const BufferDemand dm{d.indirect, n, DemandClass::Gather, false};
-            cmd = replay_admit(cmd, &dm, 1);
-        }
-    mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
     VkPrimitiveTopology topo = kMeshDrawTopology;
     if (!d.mesh && !topology(d.prim, topo)) {
         static int logged[32];
