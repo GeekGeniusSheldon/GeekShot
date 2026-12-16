@@ -120,6 +120,18 @@ static VkResult vmaEndDefragmentationPass(VmaAllocator, VmaDefragmentationContex
 static void vmaEndDefragmentation(VmaAllocator, VmaDefragmentationContext, VmaDefragmentationStats* s) { *s = {}; }
 static VkResult vmaBindImageMemory(VmaAllocator, VmaAllocation, VkImage) { return VK_SUCCESS; }
 
+static std::atomic<uint64_t> stub_ring_mark{42};
+static std::vector<uint64_t> seen_reap_rings;
+namespace rec {
+inline uint64_t ring_mark() { return stub_ring_mark.load(std::memory_order_acquire); }
+struct RetiredCompleted {
+    explicit RetiredCompleted(uint64_t mark) {
+        std::lock_guard lk(stub_mu);
+        seen_reap_rings.push_back(mark);
+    }
+};
+}  // namespace rec
+
 #include "cut/vma_compaction.inc"
 
 #include "cut/vma_reaper.inc"
@@ -148,7 +160,7 @@ static void hand_over(Made& m) {
     if (m.n % 5 == 0) memory.push_back(m.obj()), m.memory++;
     image_bytes_held += (int64_t)kMB;
     m.n++, m.views += 2;
-    destroy_image_later(image, alloc, std::move(views), buffer, buffer_alloc, std::move(memory));
+    destroy_image_later(image, alloc, std::move(views), buffer, buffer_alloc, std::move(memory), UINT64_MAX);
 }
 struct Entry { bool image = false, image_ram = false, dedicated = false, buffer = false, buffer_ram = false, buffer_dedicated = false; };
 static void hand(Made& m, Entry e) {   // (one entry as asked, nothing else with it)
@@ -160,7 +172,7 @@ static void hand(Made& m, Entry e) {   // (one entry as asked, nothing else with
         buffer = m.obj(), buffer_alloc = m.obj(), buffer_alloc->ram = e.buffer_ram, buffer_alloc->dedicated = e.buffer_dedicated;
         buffer_bytes_held += (int64_t)kMB;
     }
-    destroy_image_later(image, alloc, {}, buffer, buffer_alloc, {});
+    destroy_image_later(image, alloc, {}, buffer, buffer_alloc, {}, UINT64_MAX);
 }
 static bool drained(int seconds = 20);
 static bool all_once(const Made& m);
@@ -260,6 +272,22 @@ static int run_case(const char* mode) {
         NEED(ms < 40, "40 hand-overs waited for the frees (80 ms of them)");
         NEED(drained() && all_once(m), "the hand-over case did not drain");
     }
+    {   // (RetiredCompleted write-position ring mark: explicit ring passed through; UINT64_MAX falls back to rec::ring_mark())
+        Made m;
+        free_us = 0;
+        { std::lock_guard lk(stub_mu); seen_reap_rings.clear(); }
+        stub_ring_mark.store(777, std::memory_order_release);
+        VkImage img1 = m.obj(); VmaAllocation a1 = m.obj();
+        image_bytes_held += (int64_t)kMB; m.n++;
+        destroy_image_later(img1, a1, {}, nullptr, nullptr, {}, 123);   // explicit Pooled::ring / Dead::ring
+        VkImage img2 = m.obj(); VmaAllocation a2 = m.obj();
+        image_bytes_held += (int64_t)kMB; m.n++;
+        destroy_image_later(img2, a2, {}, nullptr, nullptr, {}, UINT64_MAX);   // default: rec::ring_mark()
+        NEED(drained() && all_once(m), "ring mark hand-over case did not drain");
+        std::lock_guard lk(stub_mu);
+        NEED(seen_reap_rings.size() == 2 && seen_reap_rings[0] == 123 && seen_reap_rings[1] == 777,
+             "destroy_image_later did not forward explicit ring mark or rec::ring_mark()");
+    }
     {   // (cap: 700 images of 1 MB at once, the frees slow: the queue holds at most its cap, 512 MB; the rest go here)
         Made m;
         free_us = 500;
@@ -346,11 +374,11 @@ TEST_CASE("the renderer's side: dead images handed to the reaper, a pass waits f
     std::string loop = frame.substr(src_at(frame, "for (auto it = dead.begin(); it != dead.end();) {"));
     loop = loop.substr(0, src_at(loop, "pool_trim();"));
     CHECK(src_has(loop, "if (compact.in_pass) break;"));
-    CHECK(src_has(loop, "destroy_image_later(it->image, it->allocation, std::move(it->views), it->buffer, it->buffer_alloc, std::move(it->memory));"));
+    CHECK(src_has(loop, "destroy_image_later(it->image, it->allocation, std::move(it->views), it->buffer, it->buffer_alloc, std::move(it->memory), it->ring);"));
     std::string rest = loop;
     for (size_t at; (at = rest.find("destroy_image_later(")) != std::string::npos;) rest.erase(at, 20);
     for (const char* inline_free : {"vkDestroyImageView", "destroy_image(", "destroy_buffer(", "vkFreeMemory"}) CHECK_MESSAGE(!src_has(rest, inline_free), inline_free);
-    CHECK(src_has(blk(tex, "void pool_destroy(Pooled& p)"), "destroy_image_later(p.image, p.allocation, std::move(views));"));
+    CHECK(src_has(blk(tex, "void pool_destroy(Pooled& p)"), "destroy_image_later(p.image, p.allocation, std::move(views), VK_NULL_HANDLE, nullptr, {}, p.ring);"));
     const std::string reaper = blk(vma, "void reaper()");
     CHECK(src_has(reaper, "reap_cv.wait(lk, [] { return !reap_queue.empty() && !compact_in_pass && !pass_waiting; });"));
     in_order(reaper, {"std::unique_lock lk(reap_mu);", "reaping++;", "lk.unlock();", "reap(r);", "lk.lock();", "reaped_one(r, false);",
@@ -379,6 +407,11 @@ TEST_CASE("the renderer's side: dead images handed to the reaper, a pass waits f
         CHECK_MESSAGE(src_has(reap, c), c);
     CHECK(!src_has(reap, "vmaDestroyImage"));
     CHECK(!src_has(reap, "vmaDestroyBuffer"));
+    // Verify destroy_image_later forwards explicit write-position ring marks (e.g. Pooled::ring / Dead::ring) and falls back
+    // to rec::ring_mark(), never completed_mark().
+    CHECK(src_has(blk(vma, "void destroy_image_later("), "r.ring = (ring != UINT64_MAX) ? ring : rec::ring_mark();"));
+    CHECK(!src_has(vma, "completed_mark"));
+    CHECK(!src_has(tex, "completed_mark"));
 }
 
 LS_SELF_MAIN(run_case)

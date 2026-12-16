@@ -92,7 +92,7 @@ static const threaded::Choice& threaded_choice() {
                              env_on("RX_VK_LOW_SPEC") ? "RX_VK_LOW_SPEC" : getenv("RX_VK_DUMP") ? "RX_VK_DUMP" :
                              getenv("RX_VK_BENCH") ? "RX_VK_BENCH" : nullptr;
         threaded::Choice c = threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr);
-        if (threaded::auto_picked(c) && !pools_mirrored()) {
+        if (threaded::auto_picked(c) && !pools_mirrored() && !deck_render_thread_ok()) {
             c = threaded::without_mirrors(c);
             unsafe = "the buffer pools have no mirrors";
         }

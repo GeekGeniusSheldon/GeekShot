@@ -50,6 +50,7 @@ namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }   // (vk_work.h: a
 struct PresentRect;   // (the helpers' declaration of vk_framegen.cpp's framegen_hudless_for_dlssg, #3202)
 namespace ui { inline void popouts_fence_done(VkFence) {} }   // (vk_paint.cpp: the pop-outs' reads of the frame's fence, #3175)
 struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
+struct PresentSettled { PresentSettled() {} };     // (RX_VK_PRESENT_SETTLED_WAITS: WSI/copy waits skip recorder settle)
 inline void fps_wait(int, int64_t) {}
 struct Lost {};
 template <class T> bool has(const std::vector<T>& v, T x) { return std::find(v.begin(), v.end(), x) != v.end(); }

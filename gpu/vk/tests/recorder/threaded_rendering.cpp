@@ -84,10 +84,12 @@ static LsSettings start_settings;
 static const LsSettings& settings_start() { return start_settings; }
 static unsigned fake_cores = 0;
 static bool fake_mirrors = false;
+static bool fake_deck = false;
 static int mirrors_asked = 0;
 static unsigned usable_cpus() { return fake_cores * 2; }
 static unsigned usable_cores() { return fake_cores; }
 static bool pools_mirrored() { return mirrors_asked++, fake_mirrors; }
+static bool deck_render_thread_ok() { return fake_deck; }
 static void logf(const char* f, ...) {
     va_list ap;
     va_start(ap, f);
@@ -246,33 +248,34 @@ TEST_CASE("the menu's threaded_choice: Auto's safety gates and the mirrors, run"
     const std::string body = src_block(read_repo_file("gpu/vk/settings/settings.cpp"), "static const threaded::Choice& threaded_choice() {");
     CHECK(!src_has(body, "RX_VK_ASYNC"));   // (the row's answer alone: the switches are read over it by their readers)
     CHECK(!src_has(body, "RX_VK_RECORDER"));
-    const struct { int setting; unsigned cores; bool mirrors; const char* gate; const char* value; int render, recorder, asked; const char* line; } cases[] = {
-        {AUTO, 4, 1, nullptr, nullptr, 1, 1, 1, "Auto: on, the render thread and the recorder thread (4 cores of 8 logical processors)"},
-        {AUTO, 5, 1, nullptr, nullptr, 1, 1, 1, "Auto: on, the render thread and the recorder thread (5 cores of 10 logical processors)"},
-        {AUTO, 3, 1, nullptr, nullptr, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "},
-        {AUTO, 3, 0, nullptr, nullptr, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "},
-        {AUTO, 4, 0, nullptr, nullptr, 0, 1, 1, "Auto: the recorder thread only (4 cores of 8 logical processors; the render thread off: the buffer pools have no mirrors)"},
-        {AUTO, 8, 0, nullptr, nullptr, 0, 1, 1, "Auto: the recorder thread only (8 cores of 16 logical processors; the render thread off: the buffer pools have no mirrors)"},
-        {AUTO, 8, 0, "RX_VK_CAPTURE", "0", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_CAPTURE)"},
-        {AUTO, 8, 0, "RX_VK_LOW_SPEC", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_LOW_SPEC)"},
-        {AUTO, 8, 0, "RX_VK_DUMP", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_DUMP)"},
-        {AUTO, 4, 1, "RX_VK_CAPTURE", "0", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_CAPTURE)"},
-        {AUTO, 4, 1, "RX_VK_CAPTURE", "1", 1, 1, 1, "Auto: on, "},
-        {AUTO, 4, 1, "RX_VK_LOW_SPEC", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_LOW_SPEC)"},
-        {AUTO, 4, 1, "RX_VK_LOW_SPEC", "0", 1, 1, 1, "Auto: on, "},
-        {AUTO, 4, 1, "RX_VK_DUMP", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_DUMP)"},
-        {AUTO, 4, 1, "RX_VK_BENCH", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_BENCH)"},
-        {AUTO, 16, 1, "RX_VK_BENCH", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_BENCH)"},
-        {ON, 2, 0, "RX_VK_CAPTURE", "0", 1, 1, 0, "On"},   // (On is the player's word: nothing checked)
-        {OFF, 16, 1, nullptr, nullptr, 0, 0, 0, "Off"}};
+    const struct { int setting; unsigned cores; bool mirrors, deck; const char* gate; const char* value; int render, recorder, asked; const char* line; } cases[] = {
+        {AUTO, 4, 1, 0, nullptr, nullptr, 1, 1, 1, "Auto: on, the render thread and the recorder thread (4 cores of 8 logical processors)"},
+        {AUTO, 5, 1, 0, nullptr, nullptr, 1, 1, 1, "Auto: on, the render thread and the recorder thread (5 cores of 10 logical processors)"},
+        {AUTO, 3, 1, 0, nullptr, nullptr, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "},
+        {AUTO, 3, 0, 0, nullptr, nullptr, 0, 1, 0, "Auto: the recorder thread only (3 cores of 6 logical processors; "},
+        {AUTO, 4, 0, 0, nullptr, nullptr, 0, 1, 1, "Auto: the recorder thread only (4 cores of 8 logical processors; the render thread off: the buffer pools have no mirrors)"},
+        {AUTO, 4, 0, 1, nullptr, nullptr, 1, 1, 1, "Auto: on, the render thread and the recorder thread (4 cores of 8 logical processors)"},
+        {AUTO, 8, 0, 0, nullptr, nullptr, 0, 1, 1, "Auto: the recorder thread only (8 cores of 16 logical processors; the render thread off: the buffer pools have no mirrors)"},
+        {AUTO, 8, 0, 0, "RX_VK_CAPTURE", "0", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_CAPTURE)"},
+        {AUTO, 8, 0, 0, "RX_VK_LOW_SPEC", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_LOW_SPEC)"},
+        {AUTO, 8, 0, 0, "RX_VK_DUMP", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_DUMP)"},
+        {AUTO, 4, 1, 0, "RX_VK_CAPTURE", "0", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_CAPTURE)"},
+        {AUTO, 4, 1, 0, "RX_VK_CAPTURE", "1", 1, 1, 1, "Auto: on, "},
+        {AUTO, 4, 1, 0, "RX_VK_LOW_SPEC", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_LOW_SPEC)"},
+        {AUTO, 4, 1, 0, "RX_VK_LOW_SPEC", "0", 1, 1, 1, "Auto: on, "},
+        {AUTO, 4, 1, 0, "RX_VK_DUMP", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_DUMP)"},
+        {AUTO, 4, 1, 0, "RX_VK_BENCH", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_BENCH)"},
+        {AUTO, 16, 1, 0, "RX_VK_BENCH", "1", 0, 0, 0, "Auto: off (not safe on this run: RX_VK_BENCH)"},
+        {ON, 2, 0, 0, "RX_VK_CAPTURE", "0", 1, 1, 0, "On"},   // (On is the player's word: nothing checked)
+        {OFF, 16, 1, 0, nullptr, nullptr, 0, 0, 0, "Off"}};
     for (const auto& k : cases) {
-        INFO("row ", k.setting, ", ", k.cores, " cores, mirrors ", k.mirrors, ", ", k.gate ? k.gate : "-", "=", k.value ? k.value : "-");
+        INFO("row ", k.setting, ", ", k.cores, " cores, mirrors ", k.mirrors, ", deck ", k.deck, ", ", k.gate ? k.gate : "-", "=", k.value ? k.value : "-");
         std::string out;
         CHECK(in_child([&] {
                   for (const char* g : {"RX_VK_CAPTURE", "RX_VK_LOW_SPEC", "RX_VK_DUMP", "RX_VK_BENCH"}) unsetenv(g);
                   if (k.gate) setenv(k.gate, k.value, 1);
                   mkwvk::start_settings.threaded_rendering = k.setting;
-                  mkwvk::fake_cores = k.cores, mkwvk::fake_mirrors = k.mirrors;
+                  mkwvk::fake_cores = k.cores, mkwvk::fake_mirrors = k.mirrors, mkwvk::fake_deck = k.deck;
                   const Choice& c = mkwvk::threaded_choice();
                   std::printf("render=%d recorder=%d asked=%d\n", (int)c.render_thread, (int)c.recorder_thread, mkwvk::mirrors_asked);
                   return c.render_thread == (bool)k.render && c.recorder_thread == (bool)k.recorder && mkwvk::mirrors_asked == k.asked ? 0 : 1;

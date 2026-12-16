@@ -17,7 +17,7 @@ using VmaAllocation = void*;
 using mkwvk::NewNothrow;
 constexpr uint64_t MB = 1ull << 20;
 std::mutex cap_free_mu;
-struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; };
+struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; uint64_t ring = UINT64_MAX; };
 std::vector<FreeBuf> cap_free;
 uint64_t cap_free_bytes, cap_reserved_bytes;
 int cap_prewarm_busy;
@@ -97,6 +97,14 @@ static void cap_note_arena_given_back(uint64_t bytes) {
     given_back += bytes;
     arena_cv.notify_all();
 }
+#if defined(__APPLE__)
+struct { std::mutex present_mu; int queue = 0; } dev;
+static void vkQueueWaitIdle(int) {}
+#endif
+namespace rec {
+inline uint64_t ring_mark() { return 0; }
+struct RetiredCompleted { explicit RetiredCompleted(uint64_t) {} };
+}  // namespace rec
 #include "cut/cap_arena_pressure.inc"
 #include "cut/cap_free_queue.inc"
 #include "cut/cap_spares.inc"

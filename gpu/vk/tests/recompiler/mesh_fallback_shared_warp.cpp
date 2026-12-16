@@ -185,7 +185,7 @@ TEST_CASE("the shared warp's constants and the host's counters") {
     const size_t first_send = must_at(record, "send(stages[0]");
     const size_t read = must_at(record, "fallback_warp_counters(cmd, *f);");
     bool before = false, after = false;
-    for (size_t b = record.find("full_barrier(cmd);"); b != std::string::npos; b = record.find("full_barrier(cmd);", b + 1)) {
+    for (size_t b = record.find("stage_barrier(cmd,"); b != std::string::npos; b = record.find("stage_barrier(cmd,", b + 1)) {
         before |= clear < b && b < first_send;
         after |= first_send < b && b < read;
     }

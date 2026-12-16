@@ -1611,6 +1611,48 @@ const std::vector<SharedCode>& codes_of(const NvnState& s) {
     return v;
 }
 
+/// (longshot) Header-only stage metadata by serial (shader_mu held): reuses created_codes or
+/// reads headers without running Ampere::LowerToMaxwellRules(), which is only needed on a
+/// cache miss that must translate the program.
+std::unordered_map<uint64_t, std::vector<SharedCode>> code_heads;
+Code parse_code_head(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t key);
+Code read_code_head(const nvn_stage_data& sd);
+bool created_code_heads(uint64_t serial, std::vector<SharedCode>& v);
+bool kept_code_heads(uint64_t serial, std::vector<SharedCode>& v) {   // (shader_mu held)
+    std::vector<StageBytes> bytes;
+    {
+        std::lock_guard lk(kept_mu);
+        const auto it = kept.find(serial);
+        if (it == kept.end()) return false;
+        if (!it->second.lowered.empty()) return v = it->second.lowered, true;
+        bytes = it->second.bytes;
+    }
+    for (const StageBytes& b : bytes) {
+        Code c = parse_code_head(b.control.data(), b.area, b.key);
+        if (c.ok) v.push_back(std::make_shared<const Code>(std::move(c)));
+    }
+    return true;
+}
+const std::vector<SharedCode>& codes_head_of(const NvnState& s) {
+    auto env_active = [](const char* name, bool dash_off = false) {
+        const char* v = getenv(name);
+        return v && *v && (!dash_off || std::strcmp(v, "-") != 0);
+    };
+    static const bool need_full = env_active("RX_VK_DUMP_STAGES") || env_active("RX_VK_DUMP_NATIVE") ||
+                                  env_active("RX_VK_REJECT_STAGES") || env_active("RX_VK_REJECT_KEYS", true) ||
+                                  env_active("RX_VK_LOWER_SKIP");
+    if (need_full) return codes_of(s);
+    if (const auto it = codes.find(s.prog.serial); it != codes.end() && !it->second.empty()) return it->second;
+    auto& v = code_heads[s.prog.serial];
+    if (v.empty() && !kept_code_heads(s.prog.serial, v) && !created_code_heads(s.prog.serial, v)) {
+        std::vector<SharedCode> read;
+        for (uint32_t i = 0; i < s.prog.nstage && i < 6; i++)
+            if (Code c = read_code_head(s.prog.sd[i]); c.ok) read.push_back(std::make_shared<const Code>(std::move(c)));
+        if (!kept_code_heads(s.prog.serial, v)) v = std::move(read);
+    }
+    return v;
+}
+
 std::atomic<int64_t> st_translated, st_failed, st_translate_ns;
 // (longshot) The "not translated" lines name 30 programs each, so that a log is not flooded; these count every program each
 // line stands for, the ones past its 30 too, and shader_fail_lines logs them after the preparation's "N failed". Each failure
@@ -2734,7 +2776,7 @@ uint64_t turf_program_key(uint64_t stock_key, bool actor_turf) {
 
 const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[8], bool actor_turf) {
     if (!dev.mesh_shader && !dev.mesh_fallback) return nullptr;
-    const auto& cs = codes_of(s);
+    const auto& cs = codes_head_of(s);
     SharedCode fsc, prim, task, mesh;
     for (const auto& c : cs) {
         if (c->header_only) prim = c;
@@ -2759,14 +2801,39 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
         if (p->failed) return nullptr;
         if (still_valid(s, *p)) return p.get();
     }
-    miss_note(key, "mesh", mesh->key, fsc ? fsc->key : 0, s, color_types, variants.size());
+    // (cache miss: lower stage code only when translation is actually needed; recompute identity if lowering dropped a stage)
+    fsc.reset(), prim.reset(), task.reset(), mesh.reset();
+    for (const auto& c : codes_of(s)) {
+        if (c->header_only) prim = c;
+        else if (c->stage == 6) task = c;
+        else if (c->stage == 7) mesh = c;
+        else if (c->stage == 1) fsc = c;
+    }
+    if (!mesh.get()) return nullptr;
+    const bool lowered_fallback = dev.uses_mesh_fallback(task != nullptr);
+    const uint64_t lowered_key = turf_program_key(mesh_key(task.get(), *mesh, fsc.get(), prim.get(), color_types), actor_turf);
+    const uint64_t lowered_codes[4] = {mesh->key, fsc ? fsc->key : 0, task ? task->key : 0, prim ? prim->key : 0};
+    auto* target_variants = &variants;
+    if (lowered_key != key || lowered_fallback != fallback) {
+        target_variants = &programs[lowered_key];
+        if (lowered_key != key) program_cache_load(lowered_key, *target_variants);
+        for (auto& p : *target_variants)
+            if (!p->codes[0]) std::memcpy(p->codes, lowered_codes, sizeof lowered_codes);
+        for (auto& p : *target_variants) {
+            if (p->fallback != lowered_fallback || p->mesh == lowered_fallback) continue;
+            if (!p->ready.load(std::memory_order_acquire)) return p.get();
+            if (p->failed) return nullptr;
+            if (still_valid(s, *p)) return p.get();
+        }
+    }
+    miss_note(lowered_key, "mesh", mesh->key, fsc ? fsc->key : 0, s, color_types, target_variants->size());
     auto p = std::make_unique<Program>();
-    p->key = key;
-    p->mesh = !fallback;
-    p->fallback = fallback;
-    std::memcpy(p->codes, codes, sizeof codes);
+    p->key = lowered_key;
+    p->mesh = !lowered_fallback;
+    p->fallback = lowered_fallback;
+    std::memcpy(p->codes, lowered_codes, sizeof lowered_codes);
     Program* raw = p.get();
-    variants.push_back(std::move(p));
+    target_variants->push_back(std::move(p));
     struct Job {
         Program* p;
         NvnState s;
@@ -2850,7 +2917,7 @@ std::string program_code_keys(const NvnState& s) {
     std::string out;
     if (!s.has_prog) return out;
     std::lock_guard lk(shader_mu);
-    for (const auto& c : codes_of(s)) {
+    for (const auto& c : codes_head_of(s)) {
         char b[40];
         snprintf(b, sizeof b, " %u:%016llx", c->stage, (unsigned long long)c->key);
         out += b;
@@ -2862,7 +2929,7 @@ std::string program_code_keys(const NvnState& s) {
 uint64_t compute_code_key(const NvnState& s) {
     if (!s.has_prog) return 0;
     std::lock_guard lk(shader_mu);
-    for (const auto& c : codes_of(s))
+    for (const auto& c : codes_head_of(s))
         if (c->stage == 5 && !c->header_only) return c->key;
     return 0;
 }
@@ -2892,7 +2959,7 @@ uint32_t answer_stage_mask(const Program& p) {
     uint32_t mask = 0;
     for (const Program::Answer& a : p.answers) {
         const Stage& st = p.stages[a.stage];
-        if (st.nvn_stage < 0 || st.nvn_stage > 4) return ~0u;
+        if (st.nvn_stage < 0 || st.nvn_stage >= kNvnStages || st.nvn_stage == 5) return ~0u;
         bool c2;
         if (is_texel(a) && a.image) {   // (longshot: a texel buffer descriptor's codec, read from its handle as the others)
             const auto& d = st.info.image_buffer_descriptors[slot_of(a)];
@@ -2924,11 +2991,11 @@ struct ProgFast {
     uint32_t amask = ~0u;           // (answer_stage_mask of p, ~0 for a compute program)
     uint64_t tex_gen[kNvnStages]{};   // (the stages' tex_gen it was kept at)
 };
-thread_local ProgFast prog_fast[2];
+constexpr int kProgFastSlots = 4;
+thread_local ProgFast prog_fast[kProgFastSlots];
 
 const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf) {
     if (!s.has_prog) return nullptr;
-    if (kind == ProgramKind::Mesh) return mesh_program_for(s, color_types, actor_turf);
     {   // (the mods' CURVE hooks changed: the picks before it name the other variant of the programs they take)
         static thread_local uint64_t curves_seen = 0;
         const program_hooks::Table* hooks = program_hooks_now();
@@ -2936,20 +3003,24 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
         if (curves_now != curves_seen) {
             curves_seen = curves_now;
             picks.clear();
-            prog_fast[0].on = prog_fast[1].on = false;
+            for (ProgFast& f : prog_fast) f.on = false;
         }
     }
     const bool compute = kind == ProgramKind::Compute;
+    const bool mesh = kind == ProgramKind::Mesh;
+    static constexpr uint32_t kZeroVattr[16]{};
+    const int fast_nvattr = (compute || mesh) ? 0 : s.nvattr;
+    const uint32_t* const fast_vattr = (compute || mesh) ? kZeroVattr : s.vattr;
     static int64_t st_hit, st_none, st_differ, st_calls, st_by_tex;   // (logged now and then: how the cache does)
     if (++st_calls % 200000 == 0)
         logf("vk: program picks: %lld kept (%lld by the last picks' textures, a uniform buffer bound since), %lld new, %lld with other textures (of %lld)",
              (long long)st_hit, (long long)st_by_tex, (long long)st_none, (long long)st_differ, (long long)st_calls);
     const uint64_t stages = prog_stage_sig(s.prog);
     const uint64_t bind = s.bind_gen, reg = registrations_generation(), ub = ub_generation();
-    // (longshot) the pair of the last picks stood only while nothing at all was bound anew, and the game binds a uniform buffer for nearly every
+    // (longshot) the recent picks stood only while nothing at all was bound anew, and the game binds a uniform buffer for nearly every
     // draw: a draw of the same program with the same textures found its program through the full pick (the key, the answers' handles, a
     // compare). It stands now while the textures its answers are read from do (answer_stage_mask)
-    for (const ProgFast& f : prog_fast) {   // (the draw before this one, and the one that took turns with it)
+    for (const ProgFast& f : prog_fast) {
         if (f.actor_turf != actor_turf) continue;
         if (!(f.on && f.p && f.p->ready.load(std::memory_order_acquire) && !f.p->failed)) continue;
         uint64_t fbind = f.bind;
@@ -2960,28 +3031,42 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
                 if ((f.amask >> k & 1) && f.tex_gen[k] != s.tex_gen[k]) by_tex = false;
             if (by_tex) fbind = bind;
         }
-        if (prog_same((int)kind, s.prog.serial, stages, bind, reg, ub, s.nvattr, s.vattr, color_types, f.kind, f.serial,
+        if (prog_same((int)kind, s.prog.serial, stages, bind, reg, ub, fast_nvattr, fast_vattr, color_types, f.kind, f.serial,
                       f.stages, fbind, f.reg, f.ub, f.nvattr, f.vattr, f.ct)) {
             st_by_tex += by_tex && f.bind != bind;
             return st_hit++, f.p;
         }
     }
-    const uint64_t key = turf_program_key((compute ? 0x5EED : pick_inputs(s, color_types)) * 1099511628211ull ^ s.prog.serial,
-                                          actor_turf);
+    uint64_t input_hash = 0x5EED;
+    if (mesh) {
+        uint64_t ct = 0;
+        std::memcpy(&ct, color_types, 8);
+        input_hash = 0x4E54ull * 1099511628211ull ^ ct;
+    } else if (!compute) {
+        input_hash = pick_inputs(s, color_types);
+    }
+    const uint64_t key = turf_program_key(input_hash * 1099511628211ull ^ s.prog.serial, actor_turf);
     // (held across program_pick below and written through after it, though an insert into the FlatMap picks would move it
     // (flat_map.h): nothing in between inserts into this thread's picks. program_pick takes shader_mu, which is not recursive,
     // so it cannot reach program_for again; a callback from it into the draw path would have to look pk up anew)
     Pick& pk = picks[key];
     auto keep = [&](const Program* p) {
         if (!p || !p->ready.load(std::memory_order_acquire) || p->failed) return p;
-        if (!(prog_fast[0].on && prog_fast[0].p == p)) prog_fast[1] = prog_fast[0];
+        int replace = kProgFastSlots - 1;
+        for (int i = 0; i < kProgFastSlots; i++)
+            if (prog_fast[i].on && prog_fast[i].p == p && prog_fast[i].kind == (int)kind &&
+                prog_fast[i].serial == s.prog.serial && prog_fast[i].actor_turf == actor_turf) {
+                replace = i;
+                break;
+            }
+        for (int i = replace; i > 0; i--) prog_fast[i] = prog_fast[i - 1];
         ProgFast& f = prog_fast[0];
         f.on = true, f.kind = (int)kind, f.serial = s.prog.serial, f.stages = stages, f.bind = bind, f.reg = reg, f.ub = ub;
         f.actor_turf = actor_turf;
-        f.nvattr = s.nvattr, f.p = p;
+        f.nvattr = fast_nvattr, f.p = p;
         f.amask = compute ? ~0u : answer_stage_mask(*p);
         std::memcpy(f.tex_gen, s.tex_gen, sizeof f.tex_gen);
-        std::memcpy(f.vattr, s.vattr, sizeof f.vattr);
+        std::memcpy(f.vattr, fast_vattr, sizeof f.vattr);
         std::memcpy(f.ct, color_types, sizeof f.ct);
         return p;
     };
@@ -2998,7 +3083,8 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
     } else {
         st_none++;
     }
-    const Program* picked = program_pick(s, kind, color_types, actor_turf);
+    const Program* picked = mesh ? mesh_program_for(s, color_types, actor_turf)
+                                 : program_pick(s, kind, color_types, actor_turf);
     if (picked && picked->ready.load(std::memory_order_acquire) && !picked->failed) {
         pk.p = picked;
         answer_handles(s, *picked, pk.handles);
@@ -3013,7 +3099,7 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     PROF_EXACT();   // (the picks' slow path: a translation, a cache read; PROF_PROGRAM samples the rest)
     const bool compute = kind == ProgramKind::Compute;
     std::lock_guard lk(shader_mu);
-    const auto& cs = codes_of(s);
+    const auto& cs = codes_head_of(s);
     SharedCode stage_code[8];
     for (const auto& c : cs)
         if (!c->header_only) stage_code[c->stage] = c;
@@ -3038,20 +3124,42 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
         if (p->failed) return nullptr;
         if (still_valid(s, *p)) return p.get();
     }
-    miss_note(key, compute ? "compute" : "graphics", stage_code[compute ? 5 : 0]->key, stage_code[1] ? stage_code[1]->key : 0, s, color_types,
-              variants.size());
+    // (cache miss: lower stage code only when translation is actually needed; recompute identity if lowering dropped a stage)
+    for (auto& sc : stage_code) sc.reset();
+    for (const auto& c : codes_of(s))
+        if (!c->header_only) stage_code[c->stage] = c;
+    if (compute ? !stage_code[5] : !stage_code[0]) return nullptr;
+    auto lowered_curve = compute ? nullptr : curve_for(stage_code[1].get());
+    const bool lowered_turf = actor_turf && compute && Shader::Optimization::IsSimTurfPoolProducer(stage_code[5]->key);
+    const uint64_t lowered_key = compute ? turf_program_key(stage_code[5]->key, lowered_turf)
+                                         : graphics_key(*stage_code[0], stage_code[1].get(), s.vattr, color_types, lowered_curve.get());
+    const uint64_t lowered_codes[4] = {stage_code[compute ? 5 : 0]->key, !compute && stage_code[1] ? stage_code[1]->key : 0, 0, 0};
+    auto* target_variants = &variants;
+    if (lowered_key != key) {
+        target_variants = &programs[lowered_key];
+        program_cache_load(lowered_key, *target_variants);
+        for (auto& p : *target_variants)
+            if (!p->codes[0]) std::memcpy(p->codes, lowered_codes, sizeof lowered_codes);
+        for (auto& p : *target_variants) {
+            if (!p->ready.load(std::memory_order_acquire)) return p.get();   // (being translated)
+            if (p->failed) return nullptr;
+            if (still_valid(s, *p)) return p.get();
+        }
+    }
+    miss_note(lowered_key, compute ? "compute" : "graphics", stage_code[compute ? 5 : 0]->key,
+              stage_code[1] ? stage_code[1]->key : 0, s, color_types, target_variants->size());
     auto p = std::make_unique<Program>();
-    p->key = key;
+    p->key = lowered_key;
     p->compute = compute;
-    p->curve = std::move(curve);
-    std::memcpy(p->codes, codes, sizeof codes);
+    p->curve = std::move(lowered_curve);
+    std::memcpy(p->codes, lowered_codes, sizeof lowered_codes);
     Program* raw = p.get();
-    variants.push_back(std::move(p));
+    target_variants->push_back(std::move(p));
     static const bool sync = env_on("RX_VK_SYNC_SHADERS");
     if (compute || sync) {   // (compute: dispatches are never left out, so they are translated where they are)
         const auto t0 = std::chrono::steady_clock::now();
         translate_into(*raw, s, stage_code[0].get(), stage_code[1].get(), compute ? stage_code[5].get() : nullptr, color_types,
-                       actor_turf);
+                       lowered_turf);
         st_translate_wait_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
         return raw->failed ? nullptr : raw;
     }
@@ -3681,6 +3789,7 @@ double shader_translate_wait_ms() {
 void program_released(const nvn_prog* p) {
     if (!p) return;
     std::lock_guard lk(shader_mu);
+    code_heads.erase(p->serial);
     const auto it = codes.find(p->serial);
     if (it == codes.end()) return;
     bool held;
@@ -3748,6 +3857,7 @@ KeptDropped program_kept_drop(bool (*bound)(uint64_t serial)) {
         }
         d.programs++, d.bytes += it->second.size;
         codes.erase(it->first);
+        code_heads.erase(it->first);
         it = kept.erase(it);
     }
     d.now = kept.size();
@@ -3761,18 +3871,13 @@ KeptDropped program_kept_drop(bool (*bound)(uint64_t serial)) {
 namespace {
 std::mutex created_mu;
 std::unordered_map<uint64_t, std::vector<Code>> created_codes;
-Code read_code_head(const nvn_stage_data& sd) {
+Code parse_code_head(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t key) {
     Code c;
-    uint8_t ctl[kControlSize];
-    uint32_t end = 0;
-    if (!sd.control || !sd.data || !host->gpu_read(sd.control, ctl, sizeof ctl) || !control_end(ctl, &end)) return c;
-    std::vector<uint8_t> area(end);
-    if (!host->gpu_read(sd.data, area.data(), end)) return c;
     uint32_t len;
     uint16_t st;
     std::memcpy(&len, ctl + 0x38, 4);
     std::memcpy(&st, ctl + 0x56, 2);
-    c.key = code_key(ctl, area.data(), end);
+    c.key = key;
     c.stage = st;
     if (st == 1) c.words = program_hooks::Words::of(area.data(), area.size()), c.has_words = true;   // (as parse_code)
     const bool graphics = st != 5;
@@ -3780,6 +3885,22 @@ Code read_code_head(const nvn_stage_data& sd) {
     c.header_only = graphics && len <= kAmpereHeader + 16;
     c.ok = true;
     return c;
+}
+Code read_code_head(const nvn_stage_data& sd) {
+    uint8_t ctl[kControlSize];
+    uint32_t end = 0;
+    if (!sd.control || !sd.data || !host->gpu_read(sd.control, ctl, sizeof ctl) || !control_end(ctl, &end)) return {};
+    std::vector<uint8_t> area(end);
+    if (!host->gpu_read(sd.data, area.data(), end)) return {};
+    return parse_code_head(ctl, area, code_key(ctl, area.data(), end));
+}
+bool created_code_heads(uint64_t serial, std::vector<SharedCode>& v) {
+    std::lock_guard lk(created_mu);
+    const auto it = created_codes.find(serial);
+    if (it == created_codes.end() || it->second.empty()) return false;
+    v.reserve(it->second.size());
+    for (const Code& c : it->second) v.push_back(std::make_shared<const Code>(c));
+    return true;
 }
 struct CreatedStages {
     const Code *vs = nullptr, *fs = nullptr, *task = nullptr, *mesh = nullptr, *prim = nullptr, *compute = nullptr;

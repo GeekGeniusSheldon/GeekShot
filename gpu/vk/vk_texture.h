@@ -345,6 +345,19 @@ uint64_t texture_bytes();
 /// A full memory barrier (all commands, all accesses): what separates dependent work for now
 /// (why: its label in RX_VK_PASS_TIMING's barrier lines)
 void full_barrier(VkCommandBuffer cmd, const char* why = "barrier (other)");
+/// (RX_VK_FALLBACK_BARRIERS=0: off) Narrow stage/access memory barrier for mesh-fallback compute and indirect-mesh conversion.
+/// When disabled, delegates to full_barrier(). Dedupes against an immediately preceding full_barrier on cmd without advancing
+/// last_barrier_epoch, so a subsequent full_barrier is never skipped.
+bool fallback_narrow_barriers_on();
+void stage_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                   VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, const char* why = "barrier (stage)");
+int64_t stage_barriers_made();
+bool barrier_cmd_is(VkCommandBuffer cmd);
+uint64_t barrier_last_epoch();
+bool barrier_or_frag_clean(VkCommandBuffer cmd);
+/// Marks cmd clean for pass_start_barrier (clears other_work_since_barrier and syncs last_frag_epoch to work_epoch) after
+/// self-contained fallback/meshconv work that ran after a full_barrier and only wrote private buffers already synced by stage_barrier.
+void note_pass_start_clean(VkCommandBuffer cmd);
 inline bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
 }

@@ -51,8 +51,24 @@ static void emit_all_fast_ops(uint32_t seed, bool do_poison) {
     for (int i = 0; i < 8; i++) en[i] = (i + seed) & 1, wm[i] = 0xF >> (i & 3);
     vkCmdSetColorBlendEnableEXT(cb, 0, 8, en);
     vkCmdSetColorWriteMaskEXT(cb, 0, 8, wm);
+    VkDescriptorBufferInfo dbuf[2] = {{H<VkBuffer>(0xA100 + seed), 64, 256}, {H<VkBuffer>(0xA200 + seed), 128, 512}};
+    VkDescriptorImageInfo dimg[2] = {{H<VkSampler>(0xC100 + seed), H<VkImageView>(0xD100 + seed), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                     {VK_NULL_HANDLE, H<VkImageView>(0xD200 + seed), VK_IMAGE_LAYOUT_GENERAL}};
+    VkBufferView dtex = H<VkBufferView>(0xE100 + seed);
+    VkWriteDescriptorSet dws[4]{};
+    dws[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, dbuf, nullptr};
+    dws[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &dimg[0], nullptr, nullptr};
+    dws[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &dimg[1], nullptr, nullptr};
+    dws[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, nullptr, nullptr, &dtex};
+    vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 0, 4, dws);
+    uint8_t tpl_bytes[32];
+    for (int i = 0; i < 32; i++) tpl_bytes[i] = (uint8_t)(0x30 + i + seed);
+    rec::g_template_bytes = sizeof tpl_bytes;
+    vkCmdPushDescriptorSetWithTemplateKHR(cb, H<VkDescriptorUpdateTemplate>(0x5500 + (seed & 7)), lay, 0, tpl_bytes);
+    rec::g_template_bytes = 0;
     if (do_poison) poison(blend, 4), poison(pc, 256), poison(vbs, 16), poison(offs, 16), poison(szs, 16), poison(strs, 16),
-                   poison(vps, 16), poison(scs, 16), poison(en, 8), poison(wm, 8);
+                   poison(vps, 16), poison(scs, 16), poison(en, 8), poison(wm, 8), poison(dbuf, 2), poison(dimg, 2),
+                   poison(&dtex), poison(dws, 4), poison(tpl_bytes, sizeof tpl_bytes);
 }
 static void emit_over_cap_and_cold(uint32_t seed, bool do_poison) {   // (over the caps: legacy packets)
     const VkCommandBuffer cb = H<VkCommandBuffer>(0x100);
@@ -73,12 +89,20 @@ static void emit_over_cap_and_cold(uint32_t seed, bool do_poison) {   // (over t
     for (int i = 0; i < 9; i++) en[i] = i & 1, wm[i] = 0xF;
     vkCmdSetColorBlendEnableEXT(cb, 0, 9, en);
     vkCmdSetColorWriteMaskEXT(cb, 0, 9, wm);
+    VkDescriptorBufferInfo big_bi[17]{};
+    VkWriteDescriptorSet big_ws[17]{};
+    for (int i = 0; i < 17; i++) {
+        big_bi[i] = {H<VkBuffer>(0xA500 + i), (VkDeviceSize)i * 16, 64};
+        big_ws[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, (uint32_t)i, 0, 1,
+                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &big_bi[i], nullptr};
+    }
+    vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, H<VkPipelineLayout>(0x300), 0, 17, big_ws);
     vkCmdSetLineWidth(cb, 2.5f);
     vkCmdFillBuffer(cb, H<VkBuffer>(0xE001), 0, 64, 0x12345678u);
     VkViewport vp{0, 0, 800, 600, 0, 1};
     vkCmdSetViewport(cb, 0, 1, &vp);
     if (do_poison) poison(pc, sizeof pc), poison(vbs, 17), poison(offs, 17), poison(szs, 17), poison(strs, 17), poison(vps, 17),
-                   poison(scs, 17), poison(en, 9), poison(wm, 9), poison(&vp);
+                   poison(scs, 17), poison(en, 9), poison(wm, 9), poison(big_bi, 17), poison(big_ws, 17), poison(&vp);
 }
 /// what f(true) gives the driver on the recorder thread against what f(false) gives it directly
 template <class F>

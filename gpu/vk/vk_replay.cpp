@@ -30,6 +30,7 @@
 #include <string>
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -76,6 +77,8 @@
 #if defined(__APPLE__)
 #include "system_memory.h"   // (the Mac: system memory in the slow submit and frame lines and at a lost device)
 #endif
+#include "batch_inflight.h"
+#include "queue_fences.h"
 
 #include "vk_internal.h"
 #include "ubo_ssbo_fast.h"
@@ -443,6 +446,9 @@ bool wait_seq_submitted(uint64_t seq, uint64_t& timeout_ns) {
 std::vector<uint64_t> rec_open_values;      // (the submissions finished in the recording being made; replay_mu)
 std::mutex rec_map_mu;
 std::map<uint64_t, uint64_t> value_rec;     // submission value (or a recording's own) -> the recording that finished it
+// (the submissions recorded whole, put here with their recording: value_rec also has one stopped at a wait, under the recording
+// made for its first piece. The render thread's wait for one queue's fence, wait_inner; rec_map_mu)
+std::set<uint64_t> value_whole;
 // (longshot) A submission is recorded in parts (maybe_split), and each part writes back, at its own end, the pages the GPU
 // wrote in it (memory_end_submission). A CPU read of GPU results needs the part that writes its pages back, not the
 // submission's last one: part (Recording::part) -> its number on the recordings' timeline, once it is submitted
@@ -465,7 +471,8 @@ const bool rec_thread_hook = (::mkwvk::rec::g_thread_start_hook = [] {
 #endif
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     const char* pin = getenv("RX_VK_RECORDER_PIN");
-    if (!pin || !*pin) return;
+    if (!pin) pin = dev.policy.gpu_clock_adapt ? "next" : nullptr;
+    if (!pin || !*pin || env_value_off(pin) || !strcmp(pin, "none")) return;
     const uint64_t reserved = host && host->reserved_cpus ? host->reserved_cpus() : 0;
     uint64_t m = 0;
     if (!strcmp(pin, "next")) m = reserved ? reserved >> __builtin_popcountll(reserved) : 0;
@@ -703,9 +710,20 @@ uint64_t completed() {
 /// next wait or present while the GPU sat idle, and with serial replay the game waits for it mid-frame (take_capture's late
 /// pages), so the GPU would start cold just as it was waited for. ~10 flushes a frame of ~3.7 command buffers each: batching
 /// still groups the submits while the GPU is busy
+uint32_t batch_inflight_min() {
+    static const uint32_t v = [] {
+        const uint32_t dflt = dev.policy.gpu_clock_adapt ? batch_inflight::kDeckDefault : batch_inflight::kDefault;
+        const uint32_t m = batch_inflight::parse(getenv("RX_VK_BATCH_INFLIGHT"), dflt);
+        if (m != dflt)
+            logf("vk: batched submits in-flight floor %u (RX_VK_BATCH_INFLIGHT)", (unsigned)m);
+        return m;
+    }();
+    return v;
+}
 bool batch_gpu_idle() {
     uint64_t done = 0;
-    return vkGetSemaphoreCounterValue(dev.device, batch_tl, &done) == VK_SUCCESS && done >= batch_flushed;
+    return vkGetSemaphoreCounterValue(dev.device, batch_tl, &done) == VK_SUCCESS &&
+           batch_inflight::should_flush(done, batch_flushed, batch_inflight_min());
 }
 bool batch_on() {
     static const bool on = [] {
@@ -799,17 +817,30 @@ namespace {
 uint64_t queue_flush_for(int why, uint64_t settle_ns = UINT64_MAX) {
     const auto t0 = std::chrono::steady_clock::now();
     const bool met = rec::settle_parts(rec::B_QUEUE_LOCK, settle_ns);
-    const uint64_t spent = met && settle_ns == 0 ? 0 : (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                          std::chrono::steady_clock::now() - t0).count();
-    if (!pend_held.load(std::memory_order_acquire)) return spent;   // (nothing held: nothing to send, the mutex not taken)
+    const auto elapsed = [&t0, settle_ns]() -> uint64_t {
+        if (settle_ns == 0) return 0;
+        return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now() - t0).count();
+    };
+    if (!pend_held.load(std::memory_order_acquire)) return elapsed();   // (nothing held: nothing to send, the mutex not taken)
     rec::Settled settled;   // (the parts waited for above: the lock waits for none)
     std::unique_lock lk(dev.present_mu, std::defer_lock);
-    if (met) lk.lock();
-    else if (!lk.try_lock()) return spent;
-    if (pend.cbs.empty()) return spent;
+    if (met && settle_ns == UINT64_MAX) {
+        lk.lock();
+    } else if (met && settle_ns != 0) {
+        while (!lk.try_lock()) {
+            const uint64_t spent = elapsed();
+            if (spent >= settle_ns || !pend_held.load(std::memory_order_acquire)) return spent;
+            std::this_thread::sleep_for(std::chrono::nanoseconds(std::min<uint64_t>(settle_ns - spent, 200000ull)));
+        }
+        if (const uint64_t spent = elapsed(); spent >= settle_ns) return spent;
+    } else if (!lk.try_lock()) {
+        return elapsed();
+    }
+    if (pend.cbs.empty()) return elapsed();
     flush_reason = why;
     queue_flush_locked();
-    return spent;
+    return elapsed();
 }
 /// (what is left of a wait's time once spent of it is gone)
 uint64_t time_left(uint64_t timeout_ns, uint64_t spent) { return timeout_ns == UINT64_MAX ? timeout_ns : spent < timeout_ns ? timeout_ns - spent : 0; }
@@ -818,7 +849,8 @@ uint64_t time_left(uint64_t timeout_ns, uint64_t spent) { return timeout_ns == U
 // batching is there to avoid. RX 7800 XT, RADV, Kokiri: 525 -> 67 poll flushes per 120 presents, 38 -> 42.5 fps; issues
 // 413, 528)
 void queue_flush_poll() {
-    static const int64_t us = settings_start().batch_poll_us > 0 ? settings_start().batch_poll_us - 1 : 2000;   // (0 Auto, else n + 1)
+    static const int64_t us = settings_start().batch_poll_us > 0 ? settings_start().batch_poll_us - 1
+                                                                 : (dev.policy.gpu_clock_adapt ? 8000 : 2000);   // (0 Auto, else n + 1)
     if (!pend_held.load(std::memory_order_acquire)) return;   // (nothing held: nothing to send, the mutex not taken)
     rec::Settled settled;   // (RX_VK_RECORDER_PARTS: a poll sends what is held, and waits for no part the recorder has yet to hold)
     std::lock_guard lk(dev.present_mu);
@@ -1520,10 +1552,15 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
             if (it == value_rec.end()) value_rec.emplace(v, seq);
             else if (it->second < seq) it->second = seq;
         };
-        for (uint64_t v : rec_open_values) finished_in(v);
+        for (uint64_t v : rec_open_values) finished_in(v), value_whole.insert(v);
         if (r.value) finished_in(r.value);
         rec_open_values.clear();
-        while (value_rec.size() > 8192) value_rec.erase(value_rec.begin());
+        // (past 8192, what the main timeline has passed: never a submission a thread may still wait for)
+        if (value_rec.size() > 8192) {
+            const uint64_t done = completed();
+            value_rec.erase(value_rec.begin(), value_rec.upper_bound(done));
+            value_whole.erase(value_whole.begin(), value_whole.upper_bound(done));
+        }
         if (r.part) part_rec.emplace_hint(part_rec.end(), r.part, seq);
         while (part_rec.size() > 8192) part_rec.erase(part_rec.begin());
         rec_map_cv.notify_all();
@@ -4665,8 +4702,10 @@ static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {
     }
     rec::Settled settled;
     // (a batched submit holds its recordings' signal until the batch goes out: the readback wait in invalidate came here
-    // without a flush, and the job that waited held up the main thread, so nothing flushed it: the load hang on RADV)
-    queue_flush_for(FR_WAIT);
+    // without a flush, and the job that waited held up the main thread, so nothing flushed it: the load hang on RADV.
+    // Pass timeout_ns so a zero-timeout poll tries dev.present_mu without blocking behind a present and a timed wait deducts
+    // flush time from its remaining budget.)
+    timeout_ns = time_left(timeout_ns, queue_flush_for(FR_WAIT, timeout_ns));
     VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     wi.semaphoreCount = 1;
     wi.pSemaphores = &rec_timeline;
@@ -4688,8 +4727,37 @@ static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {
     if (lost) wait_lost("a wait for recording", seq);
 }
 uint64_t fence();
+/// (longshot, the render thread) The game's fences per queue there too: queue_fences.h. RX_VK_ASYNC_QUEUE_FENCES=0: every queue's work
+/// up to the newest submission, as before. So too where a part's uniform updates wait for the recording's end (split_ub_flush
+/// off, Intel without mirrors): a submission finished in a burst's earlier part would count as done before they are written
+QueueFences& async_fences() {
+    static QueueFences* const f = new QueueFences;   // (never destroyed: a game's thread may submit at the exit)
+    return *f;
+}
+bool async_queue_fences_on() {
+    static const bool v = async_on() && rec_timeline && !per_queue_fences_off() && dev.policy.split_ub_flush &&
+                          env_on_or("RX_VK_ASYNC_QUEUE_FENCES", 1);
+    return v;
+}
+/// Until submission f is recorded whole (its recording then known: value_rec), timeout_ns at most; false: not in that time
+bool async_wait_whole(uint64_t f, uint64_t timeout_ns) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::unique_lock mk(rec_map_mu);
+    for (;;) {
+        if (value_whole.count(f) || completed() >= f) return true;
+        const uint64_t left = time_left(
+            timeout_ns, (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        if (!left) return false;
+        // (woken as recordings are mapped, map_recording; looked at every 100 ms besides)
+        rec_map_cv.wait_for(mk, std::chrono::nanoseconds(std::min<uint64_t>(left, 100000000)));
+    }
+}
 /// (longshot) A fence of one queue (nvnQueueFenceSync): the value of that queue's last submission
 uint64_t fence_q(uint64_t queue) {
+    if (async_queue_fences_on() && queue) {
+        const uint64_t last = async_fences().last(queue);
+        return last ? last : fence();
+    }
     if (async_on() || !sync_waits_on() || per_queue_fences_off() || !queue) return fence();
     std::lock_guard lk(sync_order_mu);
     auto it = q_last.find(queue);
@@ -4752,6 +4820,22 @@ int wait_inner(uint64_t f, uint64_t timeout_ns) {
         if (mine) {
             GpuWaiter waiting(timeout_ns > 1000000);   // (a wait for the GPU, not a poll: sync_watch holds the stopped queues meanwhile)
             if (wait_recorded(f, timeout_ns, &ok)) return ok;
+        }
+    }
+    // (longshot, the render thread) the same there: the queue's own work up to the fence, once it is recorded. The timeline below
+    // passes a value only when nothing older is stopped, and what is stopped may wait for the thread that waits here
+    if (async_queue_fences_on() && async_fences().known(f)) {
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            FpsWait fw(fps_gpu_wait_kind());
+            if (!async_wait_whole(f, timeout_ns)) return 0;
+        }
+        timeout_ns = time_left(timeout_ns,
+                               (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        int ok = 0;
+        if (wait_recorded(f, timeout_ns, &ok)) {
+            if (!ok && wait_rec_result == VK_ERROR_DEVICE_LOST) device_lost();   // (as the main timeline's wait below)
+            return ok;
         }
     }
     // (a wait that needs stopped work: another queue's submit usually lets that on in a moment. Forced at once, as the main thread
@@ -6401,12 +6485,13 @@ void log_frame_stats() {
             static int64_t l_made, l_left;
             int64_t made = 0, left = 0;
             barrier_stats(&made, &left);
-            static int64_t l_relaxed, l_game_frag;
-            const int64_t relaxed = pass_barriers_relaxed(), game_frag = game_barriers_relaxed();
+            static int64_t l_relaxed, l_game_frag, l_stage;
+            const int64_t relaxed = pass_barriers_relaxed(), game_frag = game_barriers_relaxed(), stage = stage_barriers_made();
             logf("vk: a frame: %.1f full barriers recorded, %.1f left out (nothing recorded since the one before), %.1f pass starts "
-                 "and %.1f of the game's barriers ordered in their fragment stages only (draw passes after draw passes)",
-                 (made - l_made) / 120.0, (left - l_left) / 120.0, (relaxed - l_relaxed) / 120.0, (game_frag - l_game_frag) / 120.0);
-            l_made = made, l_left = left, l_relaxed = relaxed, l_game_frag = game_frag;
+                 "and %.1f of the game's barriers ordered in their fragment stages only (draw passes after draw passes), %.1f narrow stage barriers",
+                 (made - l_made) / 120.0, (left - l_left) / 120.0, (relaxed - l_relaxed) / 120.0, (game_frag - l_game_frag) / 120.0,
+                 (stage - l_stage) / 120.0);
+            l_made = made, l_left = left, l_relaxed = relaxed, l_game_frag = game_frag, l_stage = stage;
             std::string fl;   // (NVN's barrier bits: ORDER_PRIMITIVES 1, ORDER_FRAGMENTS 2, ORDER_FRAGMENTS_TILED 4, ORDER_INDIRECT_DATA 8, INVALIDATE_TEXTURE 0x10, _SHADER 0x20, _TEXTURE_DESCRIPTOR 0x40, _ZCULL 0x80)
             std::lock_guard lk(st_barrier_flags_mu);
             for (const auto& [bits, n] : st_barrier_flags) {
@@ -8422,6 +8507,19 @@ int present_slots_for(int framegen, bool two_sets) {
 // never, the queue finishes nothing, and the GPU hang watch ends the game. So the acquire signals
 // acquire_fence; a copy goes to the queue only once the image is free; an image not free in kImageFreeNs is held (frames are
 // not shown meanwhile, the game goes on) and looked at again, without waiting, at each present until it is
+// (longshot, RX_VK_PRESENT_SETTLED_WAITS) Present-side WSI acquires and swapchain/copy fence waits/resets touch no recorder
+// command buffer or guest resource; settling recorder parts before them stalled present_image behind unrelated active frames.
+static bool present_settled_waits_on() {
+    static const bool v = env_on_or("RX_VK_PRESENT_SETTLED_WAITS", 1);
+    return v;
+}
+struct PresentSettled {
+    const bool on = present_settled_waits_on();
+    PresentSettled() { if (on) rec::t_settled++; }
+    ~PresentSettled() { if (on) rec::t_settled--; }
+    PresentSettled(const PresentSettled&) = delete;
+    PresentSettled& operator=(const PresentSettled&) = delete;
+};
 static VkFence acquire_fence = VK_NULL_HANDLE;
 static VkSemaphore acquire_semaphore = VK_NULL_HANDLE;
 struct RetiredAcquire { VkFence fence; VkSemaphore semaphore; };
@@ -8502,11 +8600,15 @@ static bool image_free(uint64_t timeout_ns) {
     {
         const gpu_wait_stats::Exclude pacing;   // (the display's pace, not the GPU's work: not counted as a GPU wait)
         FpsRtWait rt_image(-1);   // (on the render thread, for RX_VK_RT_HOME=1's guard: its own wait, as the present's fence)
+        PresentSettled settled;
         r = vkWaitForFences(dev.device, 1, &acquire_fence, VK_TRUE, timeout_ns);
     }
     if (r == VK_ERROR_DEVICE_LOST) device_lost();
     if (r != VK_SUCCESS) return false;   // (VK_TIMEOUT: not yet)
-    if (vkResetFences(dev.device, 1, &acquire_fence) == VK_ERROR_DEVICE_LOST) device_lost();
+    {
+        PresentSettled settled;
+        if (vkResetFences(dev.device, 1, &acquire_fence) == VK_ERROR_DEVICE_LOST) device_lost();
+    }
     return true;
 }
 // (fences held_image_drop let go unsignaled: the presentation engine may still signal them, so they are neither reset nor
@@ -8542,6 +8644,7 @@ static bool acquire_fence_ready() {
     if (acquire_fence) return true;
     for (auto& retired : retired_acquires) {
         if (!retired.fence) continue;
+        PresentSettled settled;
         if (vkWaitForFences(dev.device, 1, &retired.fence, VK_TRUE, 0) != VK_SUCCESS) continue;
         if (vkResetFences(dev.device, 1, &retired.fence) != VK_SUCCESS) continue;
         acquire_fence = retired.fence;
@@ -8553,10 +8656,14 @@ static bool acquire_fence_ready() {
         VkResult r;
         {
             const gpu_wait_stats::Exclude pacing;   // (a look, no wait: not counted as a GPU wait)
+            PresentSettled settled;
             r = vkWaitForFences(dev.device, 1, &was, VK_TRUE, 0);
         }
         if (r != VK_SUCCESS) continue;   // (not signaled yet; a lost device: the next wait that meets it says so)
-        if (vkResetFences(dev.device, 1, &was) != VK_SUCCESS) continue;
+        {
+            PresentSettled settled;
+            if (vkResetFences(dev.device, 1, &was) != VK_SUCCESS) continue;
+        }
         fences_let_go.erase(it);
         acquire_fence = was;
         return true;
@@ -8589,7 +8696,7 @@ static VkSemaphore take_retired_acquire() {
     next %= retired_acquires.size();
     const auto it = retired_acquires.begin() + next;
     if (it->fence) {
-        const VkResult ready = vkWaitForFences(dev.device, 1, &it->fence, VK_TRUE, 0);
+        const VkResult ready = [&] { PresentSettled settled; return vkWaitForFences(dev.device, 1, &it->fence, VK_TRUE, 0); }();
         if (ready == VK_ERROR_DEVICE_LOST) device_lost();
         if (ready != VK_SUCCESS) { ++next; return VK_NULL_HANDLE; }
         if (fences_let_go.size() < 8) fences_let_go.push_back(it->fence);
@@ -8726,7 +8833,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // (rt_fence, for RX_VK_RT_HOME=1's guard: the wait is its own, not time lost; kind -1 sums it in the waits alone, not in
     // the counter's render lane, which has it as the GPU wait from fps_wait below. A hold that starts in it is not seen, as
     // in a recording slot's wait. In a lambda, so that its scope is the wait alone)
-    const VkResult copy_ready = [&] { FpsRtWait rt_fence(-1); return vkWaitForFences(dev.device, 1, &f.done, VK_TRUE, UINT64_MAX); }();
+    const VkResult copy_ready = [&] { FpsRtWait rt_fence(-1); PresentSettled settled; return vkWaitForFences(dev.device, 1, &f.done, VK_TRUE, UINT64_MAX); }();
     if (copy_ready == VK_ERROR_DEVICE_LOST) device_lost();
     if (copy_ready != VK_SUCCESS) return;
     if (f.retired_acquire) {
@@ -8758,7 +8865,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     const int64_t image_t0 = image_count ? fps_clock() : 0;
     // (rt_acquire: on the render thread, for RX_VK_RT_HOME=1's guard, an acquire that waits for an image is its own wait, as
     // the present's fence)
-    if (!was_held) { FpsRtWait rt_acquire(-1); res = vkAcquireNextImageKHR(dev.device, dev.swapchain, acquire_timeout, acquire_semaphore, acquire_fence, &index); }
+    if (!was_held) { FpsRtWait rt_acquire(-1); PresentSettled settled; res = vkAcquireNextImageKHR(dev.device, dev.swapchain, acquire_timeout, acquire_semaphore, acquire_fence, &index); }
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
     res = exclusive_lost_as_out_of_date(res, "acquire");   // (Alt+Tab: made again)
     if (acquire_t0) fps_wait(fps_stats::kPace, fps_clock() - acquire_t0);
@@ -8836,7 +8943,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         if (was_held && told) told = false, logf("vk: the window's image was given back: frames are shown again");
     }
     ui::popouts_fence_done(f.done);
-    if (vkResetFences(dev.device, 1, &f.done) == VK_ERROR_DEVICE_LOST) device_lost();
+    { PresentSettled settled; if (vkResetFences(dev.device, 1, &f.done) == VK_ERROR_DEVICE_LOST) device_lost(); }
     if (vkResetCommandPool(dev.device, f.pool, 0) == VK_ERROR_DEVICE_LOST) device_lost();
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -10920,6 +11027,7 @@ void enqueue(Job&& j) {
     }
     if (j.kind == JOB_SUBMIT || j.kind == JOB_PRESENT) j.value = ++q_values;
     if (j.kind == JOB_SUBMIT) gf_note_value(j.value);
+    if (j.kind == JOB_SUBMIT && async_queue_fences_on()) async_fences().submitted(j.queue, j.value, completed);   // (q_mu: in the values' order)
     q_handed++;
     if ((j.kind == JOB_SUBMIT || j.kind == JOB_PRESENT) && skip_tail_on()) {
         handed_values.emplace_back(j.value, q_handed);
@@ -11792,7 +11900,11 @@ int skip_tail_wait(uint64_t f, uint64_t timeout_ns) {
     // and what it reads of guest memory in place is not in memory_in_place_part. Where a part since the frame before's read
     // guest memory in place, that rest may too: the old wait. Measured: ~1 % of frames, Castle Town, the render thread on and
     // off)
-    if (blocked_n.load() && memory_in_place_part() > before) return in_place++, -1;
+    // The render thread's fences per queue are the same case: f's own submission may be stopped still, or its tail not recorded
+    // yet, where the newest submission's job came after it had gone on. The same rule, not the old wait at once: that was half the
+    // frames on an RTX 3090, about 2 % of its fps
+    const bool unrecorded = async_queue_fences_on() && async_fences().known(f) && !async_wait_whole(f, 0);
+    if ((blocked_n.load() || unrecorded) && memory_in_place_part() > before) return in_place++, -1;
     const int done = vk_part_or_next_wait(part, timeout_ns ? left() : 0);   // (3)
     if (done < 0) return -1;
     if (done == 0) return timeout_ns ? (out_of_time++, -1) : 0;

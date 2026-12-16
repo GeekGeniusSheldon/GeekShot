@@ -61,6 +61,7 @@ static void logf(const char*, ...) {}
 static void full_barrier(VkCommandBuffer, const char* = nullptr) {}
 static std::set<const void*> destroyed, written;   // (textures evicted, or images freed or pooled; textures written back)
 
+namespace rec { inline uint64_t ring_mark() { return UINT64_MAX; } }
 namespace {
 #include "cut/rb_dead.inc"
 ;
@@ -77,7 +78,7 @@ bool flush_finish(Flush& f, bool gpu_ok) {
 void evict_destroyed(Texture& t) { destroyed.insert(&t); }   // (the eviction's destroy_later, in rb_evict_tail)
 void memory_sparse_done(uint64_t) {}
 uint64_t pool_cap() { return 256ull << 20; }
-void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView>, VkBuffer, VmaAllocation, std::vector<VkDeviceMemory>) {
+void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView>, VkBuffer, VmaAllocation, std::vector<VkDeviceMemory>, uint64_t = UINT64_MAX) {
     if (i) destroyed.insert(i);
 }
 std::atomic<uint64_t> dead_pooled_n{0};

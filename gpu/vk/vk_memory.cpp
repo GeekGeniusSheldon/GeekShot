@@ -1888,7 +1888,7 @@ uint64_t cap_bytes = 0;
 constexpr size_t kKeep = 24;
 constexpr uint64_t kCapBytesMax = 768ull << 20;   // (and no more than this in them: loads capture hundreds of MB)
 // (retired buffers, for the next captures: making and freeing a 5 MB buffer every submit cost the replay too)
-struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; };
+struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; uint64_t ring = UINT64_MAX; };
 std::vector<FreeBuf> cap_free;
 uint64_t cur_cap_value = 0;   // (the submission being recorded: what its syncs' copies wait for)
 uint64_t cur_cap_gen = 0;     // (its capture's generation)
@@ -1971,7 +1971,8 @@ uint64_t cap_arena_bytes_wanted() {
     static const uint64_t v = [] {
         const char* e = getenv("RX_VK_CAP_ARENA_MB");
         uint64_t mb = e && *e ? (uint64_t)std::max(0ll, atoll(e)) : (cap_ready_on() ? 768 : 0);
-        if (!(e && *e) && cap_spare_max() < (768ull << 20)) mb = 0;   // (where the spares are held small: none)
+        if (!(e && *e) && cap_spare_max() < (768ull << 20))
+            mb = (cap_ready_on() && dev.policy.gpu_clock_adapt) ? 256 : 0;   // (Steam Deck UMA: 1 pre-faulted 256 MB block; elsewhere none)
         return std::min<uint64_t>(mb, 2048) << 20;
     }();
     return v;
@@ -2008,6 +2009,7 @@ struct CapGone {
     VmaAllocation alloc;
     uint64_t arena_bytes;
     CapGoneClock::time_point queued_at;
+    uint64_t ring;
 };
 std::vector<CapGone> cap_gone;
 bool cap_gone_started = false;
@@ -2016,13 +2018,14 @@ uint64_t cap_gone_arena_bytes = 0, cap_gone_arena_peak_bytes = 0;
 CapGoneClock::time_point cap_gone_arena_oldest;
 CapGoneClock::duration cap_gone_arena_peak_age{};
 
-bool destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc, uint64_t arena_bytes = 0) {
+bool destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc, uint64_t arena_bytes = 0, uint64_t ring = UINT64_MAX) {
     {
         std::lock_guard lk(cap_gone_mu);
         const auto queued_at = arena_bytes ? CapGoneClock::now() : CapGoneClock::time_point{};
+        if (ring == UINT64_MAX) ring = rec::ring_mark();
         try {
             const NewNothrow nothrow;
-            cap_gone.push_back({buffer, alloc, arena_bytes, queued_at});
+            cap_gone.push_back({buffer, alloc, arena_bytes, queued_at, ring});
         } catch (const std::bad_alloc&) {
             return false;   // (the caller still owns the buffer, and destroys it outside cap_gone_mu)
         }
@@ -2048,7 +2051,10 @@ bool destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc, uint64_t arena_b
 #endif
                         for (auto it = batch.begin(); it != batch.end(); ++it) {
                             if (cap_shutting_down.load()) break;
-                            destroy_buffer(it->buffer, it->alloc);
+                            {
+                                rec::RetiredCompleted retired(it->ring);
+                                destroy_buffer(it->buffer, it->alloc);
+                            }
                             if (!it->arena_bytes) continue;
                             {
                                 std::lock_guard lk(cap_gone_mu);
@@ -2139,7 +2145,7 @@ void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size
         }
         if (!(from_worker && pressure) && cap_spare_place(size, workers) && size <= (256ull << 20) &&
             cap_free_bytes + size + pending <= limit) {
-            cap_free.push_back({buffer, alloc, map, size});
+            cap_free.push_back({buffer, alloc, map, size, rec::ring_mark()});
             cap_free_bytes += size;
             kept = true;
         }
@@ -2148,7 +2154,8 @@ void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size
     for (size_t i = 0; i < displaced_n; ++i) {
         const FreeBuf& f = displaced[i];
         cap_note_let_go(f.size);
-        if (cap_free_async_on() && !cap_shutting_down.load() && destroy_buffer_later(f.buffer, f.alloc)) continue;
+        if (cap_free_async_on() && !cap_shutting_down.load() && destroy_buffer_later(f.buffer, f.alloc, 0, f.ring)) continue;
+        rec::RetiredCompleted retired(f.ring);
         destroy_buffer(f.buffer, f.alloc);
     }
     if (kept) return;
@@ -2161,13 +2168,30 @@ void cap_buf_retire(std::map<uint64_t, CapBuf>::iterator it) {
     cap_buf_free(it->second.buffer, it->second.alloc, it->second.map, it->second.size);
     cap_bufs.erase(it);
 }
+bool cap_trim_async_on() {
+    static const bool on = env_on_or("RX_VK_CAP_TRIM_ASYNC", 1);
+    return on;
+}
 void cap_free_trim(uint64_t keep_bytes) {
-    std::lock_guard lk(cap_free_mu);
-    while (!cap_free.empty() && cap_free_bytes > keep_bytes) {
-        const FreeBuf f = cap_free.back();
-        cap_free.pop_back();
-        cap_free_bytes -= std::min(cap_free_bytes, f.size);
-        destroy_buffer(f.buffer, f.alloc);
+    const bool async = cap_trim_async_on() && cap_free_async_on() && !cap_shutting_down.load();
+    for (;;) {
+        FreeBuf victims[16];
+        size_t n = 0;
+        {
+            std::lock_guard lk(cap_free_mu);
+            while (n < 16 && !cap_free.empty() && cap_free_bytes > keep_bytes) {
+                victims[n++] = cap_free.back();
+                cap_free_bytes -= std::min(cap_free_bytes, cap_free.back().size);
+                cap_free.pop_back();
+            }
+        }
+        if (!n) break;
+        for (size_t i = 0; i < n; ++i) {
+            const FreeBuf& f = victims[i];
+            if (async && destroy_buffer_later(f.buffer, f.alloc, 0, f.ring)) continue;
+            rec::RetiredCompleted retired(f.ring);
+            destroy_buffer(f.buffer, f.alloc);
+        }
     }
 }
 // (a capture's buffer by its size class: 2, 4, 8, then 16 MB and up to the MB. It was never under 16 MB, for captures of ~1 MB:
@@ -4789,8 +4813,9 @@ bool late_defer_on() {   // (readback_early.h's defer: where no pool has a mirro
     static const bool on = [] {
         const SettingText set = setting_choice(settings_start().late_defer);   // (the late_defer setting, RX_VK_LATE_DEFER's text)
         const char* e = set.c_str();
-        const bool v = readback_early::defer(e, mirror_on(), readback_early_on());
-        logf("vk: late pages left to their reads %s", v ? (e ? "on (late_defer)" : "on, with the early reads (late_defer Off: off)")
+        const bool early = readback_early_on(), rt = replay_render_thread_on();
+        const bool v = readback_early::defer(e, mirror_on(), early, rt);
+        logf("vk: late pages left to their reads %s", v ? (e ? "on (late_defer)" : early ? "on, with the early reads (late_defer Off: off)" : "on, with the render thread (late_defer Off: off)")
              : mirror_on() ? "off: the pools have mirrors"
              : e ? "off (late_defer)" : "off, as the early reads (late_defer On: on)");
         return v;
@@ -5831,6 +5856,7 @@ void import_stats_log(const char* when) {
          (long long)st_imports_made.load(), (long long)st_imports_refused.load(), (long long)st_imports_held.load());
 }
 bool pools_mirrored() { return mirror_on(); }
+bool deck_render_thread_ok() { return dev.policy.gpu_clock_adapt; }
 uint64_t test_vram_bytes(uint64_t heap) {
     static const uint64_t cap = getenv("RX_VK_TEST_VRAM_MB") ? (uint64_t)std::max(0, atoi(getenv("RX_VK_TEST_VRAM_MB"))) << 20 : 0;
     return cap && heap > cap ? cap : heap;
@@ -7514,8 +7540,9 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         }
     }
     std::lock_guard lk(pools_mu);
-    {   // (longshot, smoothness: import_in_background above. Reads up to 4 MB)
-        static const bool async_import = [] { const char* e = getenv("RX_VK_ASYNC_IMPORT"); return e && atoi(e) != 0; }();
+    {   // (longshot, smoothness: import_in_background above. Reads up to 4 MB; opt-in only because
+        // host->gpu_ptr() reads live guest RAM rather than submit-time captures)
+        static const bool async_import = env_on("RX_VK_ASYNC_IMPORT");
         if (async_import && !written && size <= (4u << 20) && guest < (1ull << 40) &&
             !(last_pool && guest >= last_pool->lo && guest + size <= last_pool->hi) && import_in_background(guest, size)) {
             uint64_t avail = 0;
@@ -7684,24 +7711,40 @@ namespace {   // (declared in the anonymous namespace above import_dma_buf, its 
 void radv_import_headroom(uint64_t bytes) {
     constexpr uint64_t large_import = 64ull << 20, submit_reserve = 64ull << 20;
     if (dev.driver_id != VK_DRIVER_ID_MESA_RADV || bytes < large_import) return;
-    std::lock_guard lk(cap_free_mu);
-    if (cap_free.empty()) return;
-    uint64_t used = 0, budget = 0;
-    if (!system_heap_usage(&used, &budget)) return;
-    const uint64_t keep = budget - std::min(budget, bytes + submit_reserve);
-    const uint64_t need = used - std::min(used, keep);
-    uint64_t released = 0;
-    for (size_t i = cap_free.size(); i > 0 && released < need;) {
-        const FreeBuf spare = cap_free[--i];
-        if (allocation_in_vram(spare.alloc)) continue;
-        cap_free.erase(cap_free.begin() + i);
-        cap_free_bytes -= spare.size;
-        destroy_buffer(spare.buffer, spare.alloc);
-        released += spare.size;
+    uint64_t used = 0, budget = 0, need = 0, released = 0;
+    bool probed = false;
+    for (;;) {
+        FreeBuf victims[64];
+        size_t n = 0;
+        {
+            std::lock_guard lk(cap_free_mu);
+            if (cap_free.empty()) break;
+            if (!probed) {
+                probed = true;
+                if (!system_heap_usage(&used, &budget)) return;
+                const uint64_t keep = budget - std::min(budget, bytes + submit_reserve);
+                need = used - std::min(used, keep);
+                if (!need) return;
+            }
+            for (size_t i = cap_free.size(); i > 0 && released < need && n < std::size(victims);) {
+                const FreeBuf spare = cap_free[--i];
+                if (allocation_in_vram(spare.alloc)) continue;
+                victims[n++] = spare;
+                cap_free.erase(cap_free.begin() + i);
+                cap_free_bytes -= spare.size;
+                released += spare.size;
+            }
+        }
+        if (!n) break;
+        for (size_t i = 0; i < n; i++) {
+            rec::RetiredCompleted retired(victims[i].ring);
+            destroy_buffer(victims[i].buffer, victims[i].alloc);
+        }
+        if (released >= need) break;
     }
     if (need) {
-        static unsigned logged = 0;   // (cap_free_mu)
-        if (logged++ < 16)
+        static std::atomic<unsigned> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16)
             logf("vk: RADV system heap %llu of %llu MB before %llu MB import: released %llu MB of capture spares, requested %llu MB",
                  (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20), (unsigned long long)(bytes >> 20),
                  (unsigned long long)(released >> 20), (unsigned long long)(need >> 20));

@@ -10,7 +10,7 @@ using VkBuffer = unsigned;
 using VmaAllocation = void*;
 constexpr unsigned VK_NULL_HANDLE = 0;
 constexpr uint64_t MB = 1ull << 20;
-struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; };
+struct FreeBuf { VkBuffer buffer; VmaAllocation alloc; void* map; uint64_t size; uint64_t ring = UINT64_MAX; };
 std::vector<FreeBuf> cap_free;
 std::mutex cap_free_mu, gate;
 std::condition_variable cap_workers_done, gate_cv;
@@ -24,7 +24,11 @@ static uint64_t cap_spare_max() { return 64*MB; }
 static uint64_t linux_pressure_shortfall() { return shortfall.load(); }
 static void destroy_buffer(VkBuffer, VmaAllocation) { ++destroyed; }
 static bool cap_free_async_on() { return false; }   // (RX_VK_CAP_FREE_ASYNC=0: destroyed here, counted; gpu/vk/tests/capture/cap_free_async.cpp runs it on)
-static bool destroy_buffer_later(VkBuffer b, VmaAllocation a, uint64_t = 0) { destroy_buffer(b, a); return true; }
+static bool destroy_buffer_later(VkBuffer b, VmaAllocation a, uint64_t = 0, uint64_t = UINT64_MAX) { destroy_buffer(b, a); return true; }
+namespace rec {
+inline uint64_t ring_mark() { return UINT64_MAX; }
+struct RetiredCompleted { explicit RetiredCompleted(uint64_t) {} };
+}  // namespace rec
 static bool env_on(const char*) { return false; }
 static bool env_on_or(const char*, int) { return false; }   // (RX_VK_CAP_PREFAULT off: the fake buffers below have no pages to touch)
 static unsigned cap_usage() { return 1; }

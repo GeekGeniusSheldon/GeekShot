@@ -9,7 +9,18 @@ between = ["    static constexpr uint32_t pass_ops[] = {", "    thread_local std
 [mesh_conv_real]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {"},
-         {block = "bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {"}]
+         {block = "bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {"},
+         {block = "void fallback_batch_flush(VkCommandBuffer cmd) {"}]
+
+[[mesh_conv_real.mutant]]
+name = "task-to-mesh barrier omits uniform read"
+replace = [["VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |\n                      VK_ACCESS_2_UNIFORM_READ_BIT,\n                      \"barrier (fallback mesh)\"",
+            "VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,\n                      \"barrier (fallback mesh)\""]]
+
+[[mesh_conv_real.mutant]]
+name = "fallback batch ignores prior fragment shader write"
+replace = [["const bool clean_prev = narrow && !prev_other && !prev_shader_write && barrier_cmd_is(cmd);",
+            "const bool clean_prev = narrow && !prev_other && barrier_cmd_is(cmd);"]]
 
 # (draw()'s own step before its pass opens: the statistics tick, the buffers' admission, and the conversion, once a draw)
 [mesh_conv_needed]

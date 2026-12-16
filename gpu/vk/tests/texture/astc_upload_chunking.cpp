@@ -150,6 +150,9 @@ static void memory_table_begin() {}
 static void memory_rb_recording_begun() {}
 static bool memory_rb_refresh(VkCommandBuffer) { return false; }
 static bool memory_table_flush() { return false; }
+namespace rec { static uint64_t ring_mark() { return 0; } }   // (vk_recorder.h: the recorder's write position, none here)
+struct Arena { uint64_t value = 0, ring = UINT64_MAX; };   // (vk_texture.cpp's staging arenas: the fields the uploads' end marks)
+static std::vector<Arena> arenas;
 
 static std::vector<uint8_t> staging_bytes;
 static int staging_calls = 0, fail_staging_at = 0;

@@ -51,6 +51,10 @@ void logf_at(LogLevel, const char*, ...) {}
 // (texture_frame's: Linux memory pressure is on, and it has just begun; VRAM is near what the driver allows. The cases
 // set them)
 bool linux_pressed = false, linux_entered_pressure = false;
+namespace rec {
+inline uint64_t ring_mark() { return 0; }
+struct RetiredCompleted { explicit RetiredCompleted(uint64_t) {} };
+}  // namespace rec
 uint8_t pool_pressure = 0;   // (0 normal, 1 pressed, 2 critical)
 #define steady_clock steady_clock_stand_in   // (the cut's clock is the fixture's)
 #include "cut/burst_arenas.inc"

@@ -437,6 +437,10 @@ replace = [["&& !draws_only;", ";"]]
 source = "gpu/vk/vk_replay.cpp"
 block = "int skip_tail_wait(uint64_t f, uint64_t timeout_ns) {"
 
+[[skip_tail_wait.mutant]]
+name = "a submission not recorded whole taken as recorded"
+replace = [["async_fences().known(f) && !async_wait_whole(f, 0);", "false;"]]
+
 [slow_frame_log]
 source = "gpu/vk/vk_replay.cpp"
 block = "void log_slow_frame() {"
@@ -449,6 +453,69 @@ block = "const auto map_recording = [&] {"
 [[value_rec_map.mutant]]
 name = "the first part's recording kept (emplace)"
 replace = [["else if (it->second < seq) it->second = seq;", ""]]
+
+# (queue_fences: the render thread's fences per queue)
+[async_wait_whole]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool async_wait_whole(uint64_t f, uint64_t timeout_ns) {"
+
+[[async_wait_whole.mutant]]
+name = "a submission stopped at a wait taken as done (its first piece's recording)"
+replace = [["value_whole.count(f)", "value_rec.count(f)"]]
+
+[[async_wait_whole.mutant]]
+name = "the main timeline alone, as before"
+replace = [["value_whole.count(f) || ", ""]]
+
+[async_fence_wait]
+source = "gpu/vk/vk_replay.cpp"
+block = "if (async_queue_fences_on() && async_fences().known(f)) {"
+
+[[async_fence_wait.mutant]]
+name = "recorded whole taken as done on the GPU"
+replace = [["if (wait_recorded(f, timeout_ns, &ok)) {", "if (ok = 1; ok) {"]]
+
+[[async_fence_wait.mutant]]
+name = "a lost device taken as a wait out of time"
+replace = [["device_lost();", "(void)0;"]]
+
+[async_fence_q]
+source = "gpu/vk/vk_replay.cpp"
+block = "uint64_t fence_q(uint64_t queue) {"
+
+[[async_fence_q.mutant]]
+name = "the newest submission of any queue, as before"
+replace = [["return last ? last : fence();", "return fence();"]]
+
+[async_queue_flush_for]
+source = "gpu/vk/vk_replay.cpp"
+block = "uint64_t queue_flush_for(int why, uint64_t settle_ns = UINT64_MAX) {"
+
+[[async_queue_flush_for.mutant]]
+name = "zero-timeout poll blocks on dev.present_mu"
+replace = [["if (met && settle_ns == UINT64_MAX)", "if (met)"]]
+
+[[async_queue_flush_for.mutant]]
+name = "finite wait blocks unconditionally on dev.present_mu past its timeout"
+replace = [["if (met && settle_ns == UINT64_MAX)", "if (met && settle_ns != 0)"]]
+
+[[async_queue_flush_for.mutant]]
+name = "finite wait flushes after acquiring dev.present_mu past its deadline"
+replace = [["if (const uint64_t spent = elapsed(); spent >= settle_ns) return spent;", ""]]
+
+[async_wait_rec_seq]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {"},
+         {block = "bool wait_recorded(uint64_t f, uint64_t timeout_ns, int* ok) {"}]
+strip = ["tracy"]
+
+[[async_wait_rec_seq.mutant]]
+name = "wait_rec_seq calls blocking default flush on zero-timeout poll"
+replace = [["timeout_ns = time_left(timeout_ns, queue_flush_for(FR_WAIT, timeout_ns));", "queue_flush_for(FR_WAIT);"]]
+
+[[async_wait_rec_seq.mutant]]
+name = "wait_rec_seq ignores flush wait time in remaining timeout budget"
+replace = [["timeout_ns = time_left(timeout_ns, queue_flush_for(FR_WAIT, timeout_ns));", "(void)queue_flush_for(FR_WAIT, timeout_ns);"]]
 
 # (test_vk_occlusion_queries: the ring without its switch, OccGuard, the mesh fallback's task batches; the switch alone)
 [occ_ring]

@@ -45,6 +45,13 @@ block = "bool cap_free_async_on() {"
 source = "gpu/vk/vk_memory.cpp"
 between = ["std::mutex cap_gone_mu;", "void cap_buf_free("]
 
+[cap_free_trim]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "bool cap_trim_async_on() {" },
+  { block = "void cap_free_trim(uint64_t keep_bytes) {" },
+]
+
 [copy_pair]
 source = "gpu/vk/vk_memory.cpp"
 between = ["struct CopyPair {", "\n"]

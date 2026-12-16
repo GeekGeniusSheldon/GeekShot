@@ -132,13 +132,25 @@ VmaPool target_images_pool() {
     target_image_pool_type = type;
     const uint64_t block_size =
         device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
+    const size_t prealloc = [&]() -> size_t {
+        const char* e = getenv("RX_VK_TARGET_PREALLOC");
+        if (e && *e) return (size_t)std::clamp(atoi(e), 0, 32);
+        return 0u;   // (default off: VMA minBlockCount keeps blocks pinned through critical memory pressure)
+    }();
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
     pi.blockSize = block_size;
     pi.priority = memory_tiers().targets;
-    if (vmaCreatePool(vma, &pi, &target_image_pool) != VK_SUCCESS) target_image_pool = VK_NULL_HANDLE;
-    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u)%s", (unsigned long long)(block_size >> 20),
-         type, target_image_pool ? "" : ": not made");
+    pi.minBlockCount = prealloc;
+    size_t made = 0;
+    if (prealloc && vmaCreatePool(vma, &pi, &target_image_pool) == VK_SUCCESS) {
+        made = prealloc;
+    } else {
+        pi.minBlockCount = 0;
+        if (vmaCreatePool(vma, &pi, &target_image_pool) != VK_SUCCESS) target_image_pool = VK_NULL_HANDLE;
+    }
+    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u, %zu at start)%s", (unsigned long long)(block_size >> 20),
+         type, made, target_image_pool ? "" : ": not made");
     return target_image_pool;
 }
 
@@ -150,6 +162,7 @@ VmaPool target_images_pool() {
 static size_t blocks_at_start(bool holds_textures) {
     if (!holds_textures) return 0;
     if (const int set = settings_start().image_prealloc_blocks; set > 0) return (size_t)(set - 1);
+    if (dev.policy.gpu_clock_adapt) return 16u;   // (Steam Deck UMA: 16 x 32 MB = 512 MB, avoids mid-frame amdgpu_bo_alloc stalls)
     return (size_t)vram_compact::blocks_at_start(device_local_heap_bytes(), image_block(), holds_textures,
                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
 }
@@ -449,6 +462,7 @@ struct Reaped {
     // (by ledger, what its free gives back to the driver: its dedicated allocations' bytes. A share of a block leaves the block
     // with VMA, and the sparse chunks' sizes are not known here: 0, so the arbiter goes on asking the other pools)
     uint64_t returns[2]{};
+    uint64_t ring = UINT64_MAX;   // (write-position rec::ring_mark at retirement/hand-over: RetiredCompleted)
     /// Something of it in that ledger: its image, its buffer, or (VRAM) a sparse texture's chunks
     bool in(int l) const { return (image_bytes && ledger == l) || (buffer_bytes && buffer_ledger == l) || (l == 0 && !memory.empty()); }
 };
@@ -458,6 +472,7 @@ uint64_t reap_image_bytes[2]{}, reap_buffer_bytes[2]{};
 uint64_t reap_peak_bytes = 0, reap_peak_count = 0, reaped_n = 0, reaped_bytes = 0, reaped_in_place = 0;
 uint64_t reap_held() { return reap_image_bytes[0] + reap_image_bytes[1] + reap_buffer_bytes[0] + reap_buffer_bytes[1]; }
 void reap(Reaped& r) {   // (destroy_image and destroy_buffer: their counts, mem_account.h, go down with them)
+    rec::RetiredCompleted retired(r.ring);
     for (VkImageView v : r.views) vkDestroyImageView(dev.device, v, nullptr);
     if (r.image) destroy_image(r.image, r.allocation);
     if (r.buffer) destroy_buffer(r.buffer, r.buffer_alloc);
@@ -517,8 +532,9 @@ uint64_t reap_cap() {
 bool reaper_started = false;   // (under reap_mu; false again when no thread could be made)
 }  // namespace
 void destroy_image_later(VkImage image, VmaAllocation allocation, std::vector<VkImageView> views, VkBuffer buffer,
-                         VmaAllocation buffer_alloc, std::vector<VkDeviceMemory> memory) {
+                         VmaAllocation buffer_alloc, std::vector<VkDeviceMemory> memory, uint64_t ring) {
     Reaped r{image, allocation, std::move(views), buffer, buffer_alloc, std::move(memory)};
+    r.ring = (ring != UINT64_MAX) ? ring : rec::ring_mark();
     if (!reaper_on()) {
         reap(r);
         return;

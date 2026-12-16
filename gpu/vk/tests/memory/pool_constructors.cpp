@@ -26,7 +26,8 @@ using VmaPool = Pool*;
 struct { struct {
     uint32_t memoryHeapCount = 1;
     struct { uint64_t size = 8ull << 30; int flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT; } memoryHeaps[1];
-} memory; struct { int deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; } props; } dev;
+} memory; struct { int deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; } props;
+  struct { bool gpu_clock_adapt = false; } policy; } dev;
 int vma, calls, successes;
 bool fail_prealloc, fail_all;
 size_t requested[8]{};

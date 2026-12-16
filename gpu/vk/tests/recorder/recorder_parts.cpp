@@ -337,6 +337,7 @@ static int run_case(const std::string& c) {
     rec::g_stats_log = false;
     rec::g_parts = c != "retired_drain";
     rec::g_retired = c != "env_retired_on";       // (each env case starts from the value it must not end with)
+    rec::g_reaper_retired = c != "env_reaper_retired_on";
     rec::g_slot_begin = c != "env_slot_begin_on";
     rec::set_mode(rec::THREAD);
     mkwvk::queue_lock_hook = rec::queue_lock_event;
@@ -437,6 +438,7 @@ static int run_case(const std::string& c) {
     } else if (c.starts_with("env_")) {   // (the switches as mode_init reads them)
         if (rec::mode_init() != rec::THREAD) fail("RX_VK_RECORDER=thread not read");
         if (c.starts_with("env_retired") && rec::g_retired != (c == "env_retired_on")) fail("RX_VK_RECORDER_RETIRED not read as the renderer reads it");
+        if (c.starts_with("env_reaper_retired") && rec::g_reaper_retired != (c == "env_reaper_retired_on")) fail("RX_VK_REAPER_RETIRED not read as the renderer reads it");
         if (c.starts_with("env_slot") && rec::g_slot_begin != (c == "env_slot_begin_on")) fail("RX_VK_RECORDER_SLOT_BEGIN not read as the renderer reads it");
     } else if (c == "retired_on") {   // (do_present's keep: the recorder thread, the switch on, the ring not broken)
         if (!rec::retired_on()) fail("retired_on off with the recorder thread and the switch on");
@@ -480,6 +482,46 @@ static int run_case(const std::string& c) {
         if (before_packet("destroy 208", retired_buffer)) fail("a buffer's destroy within Retired made without the wait");
         if (rec::t_retired) fail("Retired's scope outlived it");
         replay_mu.unlock();
+    } else if (c == "reaper_retired" || c == "reaper_retired_off" || c == "reaper_retired_parent_off" || c == "reaper_retired_unrun") {
+        // Background thread (t_prod == nullptr) destroying GPU-completed resources while recorder is blocked on a live frame packet
+        watchdog("a background RetiredCompleted destroy did not come back");
+        rec::g_retired = c != "reaper_retired_parent_off";
+        rec::g_reaper_retired = c != "reaper_retired_off";
+        replay_mu.lock();
+        const uint64_t mark = rec::ring_mark();   // (write-position mark captured while idle before live frame packet)
+        gate(false);
+        vkCmdSetLineWidth(kC, kGated);   // (recorder blocked inside a live frame packet)
+        rec::t_prod->flush();
+        const uint64_t unrun_mark = rec::ring_mark();
+        replay_mu.unlock();
+        if (!soon([] { std::lock_guard lk(g_mu); return g_in_gate; })) fail("the recorder did not reach the held packet");
+        const bool expect_skip = c == "reaper_retired";
+        const uint64_t use_mark = c == "reaper_retired_unrun" ? unrun_mark : mark;
+        static std::atomic<bool> done{false};
+        done.store(false, std::memory_order_release);
+        std::thread bg([use_mark] {
+            if (rec::t_prod) fail("background thread should have no producer");
+            if (rec::ring_mark() != UINT64_MAX) fail("non-producer ring_mark must be UINT64_MAX");
+            rec::RetiredCompleted retired(use_mark);
+            vkDestroyImageView(kDev, H<VkImageView>(0xE1), nullptr);
+            vkDestroyImage(kDev, H<VkImage>(0xE2), nullptr);
+            vkDestroyBuffer(kDev, H<VkBuffer>(0xD0), nullptr);
+            done.store(true, std::memory_order_release);
+        });
+        if (expect_skip) {
+            if (!soon([] { return done.load(std::memory_order_acquire); })) fail("RetiredCompleted stalled on a live frame packet");
+            const auto l = log_now();
+            if (at(l, "destroy view 225") < 0 || at(l, "destroy image 226") < 0 || at(l, "destroy 208") < 0)
+                fail("RetiredCompleted destroys did not reach the driver");
+            gate(true);
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if (done.load(std::memory_order_acquire)) fail("RetiredCompleted skipped foreign_wait when disabled or unrun");
+            gate(true);
+            if (!soon([] { return done.load(std::memory_order_acquire); })) fail("waiting background destroy did not finish after gate opened");
+        }
+        bg.join();
+        if (rec::t_retired_completed) fail("RetiredCompleted's scope outlived it");
     } else if (c == "slot_begin" || c == "slot_begin_off" || c.starts_with("slot_fail_")) {
         watchdog("a slot's resets and begins waited for the recorder held in another packet");
         const bool on = c != "slot_begin_off";
@@ -565,7 +607,9 @@ static int run_case(const std::string& c) {
 TEST_CASE("the hand-off by part") {
     const char* ok[] = {"handoff", "settle", "queue", "slot", "slot_begin", "slot_begin_off", "timeout", "target", "retired",
                         "retired_off", "retired_drain", "retired_unrun", "retired_unpublished", "retired_no_recorder", "retired_on",
-                        "env_retired_on", "env_retired_off", "env_slot_begin_on", "env_slot_begin_off", "slot_reuse_fence",
+                        "reaper_retired", "reaper_retired_off", "reaper_retired_parent_off", "reaper_retired_unrun",
+                        "env_retired_on", "env_retired_off", "env_reaper_retired_on", "env_reaper_retired_off",
+                        "env_slot_begin_on", "env_slot_begin_off", "slot_reuse_fence",
                         "slot_reuse_batch", "slot_reuse_batch_flushed"};
     const std::pair<const char*, const char*> fatal[] = {
         {"slot_fail_graphics_reset", "FATAL: recording slot graphics vkResetCommandPool failed (-1)"},
@@ -577,6 +621,7 @@ TEST_CASE("the hand-off by part") {
         return in_child([&] {
             ScopedEnv r("RX_VK_RECORDER", c.starts_with("env_") ? "thread" : nullptr),
                 t("RX_VK_RECORDER_RETIRED", c == "env_retired_off" ? "0" : nullptr),
+                rr("RX_VK_REAPER_RETIRED", c == "env_reaper_retired_off" ? "0" : nullptr),
                 s("RX_VK_RECORDER_SLOT_BEGIN", c == "env_slot_begin_off" ? "0" : nullptr), p("RX_VK_RECORDER_PARTS", nullptr);
             return run_case(c);
         }, out);

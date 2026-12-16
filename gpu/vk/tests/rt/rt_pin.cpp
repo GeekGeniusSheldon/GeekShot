@@ -259,7 +259,7 @@ struct {
 enum JobKind { JOB_SUBMIT, JOB_PRESENT, JOB_OTHER };
 struct Job {
     JobKind kind = JOB_OTHER;
-    uint64_t value = 0;
+    uint64_t value = 0, queue = 0;
     fx_steady::time_point queued;
     int64_t game_at = 0, game_wait = 0;   // (a present's time on the game's thread, frame generation's: main's #2184)
 };
@@ -302,6 +302,10 @@ struct FpsWait {
 };
 static int64_t bh_now() { return fx::now_ns; }
 static void gf_note_value(uint64_t) {}
+static bool async_queue_fences_on() { return false; }   // (RX_VK_ASYNC_QUEUE_FENCES: gpu/vk/tests/replay/queue_fences.cpp)
+static uint64_t completed() { return 0; }
+struct QueueFencesStub { void submitted(uint64_t, uint64_t, uint64_t (*)()) {} };
+static QueueFencesStub async_fences() { return {}; }
 static void replay_thread_main() {}
 namespace cxx_escape {   // (main's #2170: enqueue starts the render thread through cxx_escape.h's spawn_needed; here as std::thread did)
 template <class F> void spawn_needed(const char*, F&& f) { std::thread(f).detach(); }

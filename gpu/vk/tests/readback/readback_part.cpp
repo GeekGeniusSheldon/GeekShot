@@ -23,8 +23,11 @@ VkSemaphore rec_timeline = (VkSemaphore)&objs[1], timeline = (VkSemaphore)&objs[
 struct Recording { uint64_t value = 0, part = 0; };
 std::mutex rec_map_mu;
 std::map<uint64_t, uint64_t> value_rec, part_rec;
+std::set<uint64_t> value_whole;
 std::condition_variable rec_map_cv;
 std::vector<uint64_t> rec_open_values;
+static uint64_t done_value;   // (the GPU's progress)
+static uint64_t completed() { return done_value; }
 static void note(Recording& r, uint64_t seq) {
 #include "cut/rb_map_recording.inc"
     ;
@@ -37,6 +40,7 @@ static uint64_t waited_seq, signalled = 10, last_timeout;   // (the recording la
 static std::atomic<uint64_t> pushed{10}, q_values{12};
 static char logged[512];
 static uint64_t queue_flush_for(int why, uint64_t = 0) { flushes += why == FR_VALUE, flushed = true; return 0; }
+static uint64_t time_left(uint64_t timeout_ns, uint64_t spent) { return timeout_ns == UINT64_MAX ? timeout_ns : spent < timeout_ns ? timeout_ns - spent : 0; }
 namespace rec { struct Settled { Settled() {} }; }
 struct FpsWait { FpsWait(int) {} };
 static int fps_gpu_wait_kind() { return 0; }
@@ -59,8 +63,6 @@ namespace {
 #include "cut/rb_waits.inc"
 
 // ---- invalidate's choice of a wait ----
-static uint64_t done_value;   // (the GPU's progress)
-static uint64_t completed() { return done_value; }
 static void wait_value(uint64_t) { unlimited_waits++; }
 #include "cut/rb_wait_value.inc"
 static int waited_whole_value, diag_waits, held_back, in_place;

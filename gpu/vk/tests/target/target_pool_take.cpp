@@ -47,9 +47,11 @@ void vkDestroyImage(VkDevice, VkImage i, const void*) { destroyed_images.push_ba
 #include "cut/target_dead_struct.inc"
 ;
 uint8_t pool_pressure;
+bool pool_linux_cap = false;
 uint64_t cap_bytes = 1ull << 30, st_pool_destroyed, st_pool_trim_cap, st_pool_trim_idle;
 uint64_t pool_cap() { return cap_bytes; }
-void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView> views) {
+void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView> views, VkBuffer = VK_NULL_HANDLE,
+                         VmaAllocation = nullptr, std::vector<VkDeviceMemory> = {}, uint64_t = UINT64_MAX) {
   destroyed_images.push_back((uint64_t)(uintptr_t)i);
   for (const VkImageView v : views) destroyed_views.push_back((uint64_t)(uintptr_t)v);
 }
@@ -319,6 +321,46 @@ TEST_CASE("the dynamic hold keeps a shape's images by its use and their size") {
   CHECK_FALSE(pool_live.count(96));
   run_to(bound + 2, bound + 2 + W + 64);
   CHECK_FALSE(pool_use.count(96));
+}
+
+TEST_CASE("moderate Linux UMA pressure caps the pool at 48 MB, trims at 8 presents, disables dynamic hold, and still flushes at critical") {
+  pool_by_age.clear(), target_pool.clear(), by_class.clear(), taken_by_size.clear();
+  pool_use.clear(), pool_live.clear();
+  pool_bytes = pool_n = 0;
+  use_on = true;
+  cap_bytes = 512 * MB;
+  pool_pressure = 0, pool_linux_cap = false;
+  const uint64_t W = mkwvk::target_pool::kHoldWindow;
+  const uint64_t base = 50000;
+  // Build up a hot shape (96) that would normally be dynamically held for 400 presents
+  pool_live_add(96, +1), pool_live_add(96, +1);
+  run_to(base, base + W);
+  // Enter moderate Linux UMA pressure: pool_pressure = 1, pool_linux_cap = true
+  pool_pressure = 1, pool_linux_cap = true;
+  frame_no = base + W + 1;
+  // Put 4 x 16 MB targets (64 MB > 48 MB cap): pool_trim caps to 48 MB (3 targets kept, 1 trimmed)
+  dead_one(0, 96, 16 * MB);
+  dead_one(1, 96, 16 * MB);
+  dead_one(2, 97, 16 * MB);
+  dead_one(3, 98, 16 * MB);
+  CHECK((pool_n == 4 && pool_bytes == 64 * MB));
+  pool_trim();
+  CHECK((pool_n == 3 && pool_bytes == 48 * MB));
+  // Targets stay warm for 8 presents (reusable on active frames, NOT emptied on present +1!)
+  run_to(base + W + 2, base + W + 9);
+  CHECK((pool_n == 3 && pool_bytes == 48 * MB));
+  // After 8 presents unused, even the hot shape (96) is NOT dynamically held and trims cleanly (no 64/400-present hold)
+  frame_no = base + W + 10;
+  pool_trim();
+  CHECK((pool_n == 0 && pool_bytes == 0));
+  // Critical pressure (pool_pressure = 2) still flushes immediately to 0 MB
+  dead_one(4, 96, 16 * MB);
+  CHECK((pool_n == 1 && pool_bytes == 16 * MB));
+  pool_pressure = 2;
+  pool_trim();
+  CHECK((pool_n == 0 && pool_bytes == 0));
+  pool_pressure = 0, pool_linux_cap = false, use_on = false;
+  pool_live_add(96, -1), pool_live_add(96, -1);
 }
 }  // namespace
 }  // namespace mkwvk

@@ -114,3 +114,27 @@ TEST_CASE("the dynamic hold: a shape's use over the last kHoldWindow presents se
   CHECK_FALSE(half.stale(2 * kHoldWindow - 1));
   CHECK(half.stale(2 * kHoldWindow));
 }
+
+TEST_CASE("UMA Linux pressure caps the target pool and tightens idle without flushing until critical") {
+  static_assert(kLinuxPressureCapMB == 48);
+  const uint64_t full = 450 * MB;
+  // Normal: full cap, base idle, size classes on
+  CHECK(pressure_cap(full, 0, false) == full);
+  CHECK(pressure_idle(64, false) == 64);
+  CHECK(size_classes_allowed(0, false));
+  // VRAM pressed (level 1, not Linux cap): halved cap, base idle, size classes off
+  CHECK(pressure_cap(full, 1, false) == full / 2);
+  CHECK(pressure_idle(64, false) == 64);
+  CHECK_FALSE(size_classes_allowed(1, false));
+  // Moderate Linux UMA pressure (level 1 + linux_cap, VRAM healthy): capped at 48 MB, idle <= 8, size classes on
+  CHECK(pressure_cap(full, 1, true) == 48 * MB);
+  CHECK(pressure_cap(32 * MB, 1, true) == 16 * MB);   // (respects smaller user RX_VK_TARGET_POOL_MB)
+  CHECK(pressure_idle(64, true) == 8);
+  CHECK(pressure_idle(4, true) == 4);
+  CHECK(size_classes_allowed(1, true));
+  // Critical pressure (VRAM >97% OR critical Linux RAM): flushed to 0, size classes off
+  CHECK(pressure_cap(full, 2, false) == 0);
+  CHECK(pressure_cap(full, 2, true) == 0);
+  CHECK_FALSE(size_classes_allowed(2, true));
+  CHECK_FALSE(size_classes_allowed(2, false));
+}
