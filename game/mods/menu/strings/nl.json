@@ -351,7 +351,7 @@
  "Its two motors play the game's vibration.": "Zijn twee motoren spelen de trilling van het spel.",
  "Its voice coils play the game's fine vibration, through its USB cable.": "Zijn spreekspoelen spelen de fijne trilling van het spel, via zijn USB-kabel.",
  "Keep changes?": "Wijzigingen behouden?",
- "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x).": "Houdt textures scherp op oppervlakken die je schuin ziet, zoals de grond voor je: hoger is scherper in de verte, voor wat GPU-tijd. Van het spel is die van de console (1x of 2x).",
+ "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own. Above Game's, a few effects can look grainy: Game's draws them as the console does.": "Houdt textures scherp op oppervlakken die je schuin ziet, zoals de grond voor je: hoger is scherper in de verte, voor wat GPU-tijd. Van het spel is die van de console. Boven 'Van het spel' kunnen enkele effecten korrelig ogen: 'Van het spel' tekent ze zoals de console.",
  "Key %d": "Toets %d",
  "Keyboard": "Toetsenbord",
  "Keyboard + Mouse": "Toetsenbord + muis",

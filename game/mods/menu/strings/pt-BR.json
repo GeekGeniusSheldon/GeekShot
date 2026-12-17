@@ -354,7 +354,7 @@
  "Its two motors play the game's vibration.": "Os dois motores dele reproduzem a vibração do jogo.",
  "Its voice coils play the game's fine vibration, through its USB cable.": "As bobinas de voz dele reproduzem a vibração fina do jogo pelo cabo USB.",
  "Keep changes?": "Manter as alterações?",
- "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x).": "Mantém as texturas nítidas em superfícies vistas em ângulo, como o chão à frente: maior é mais nítido à distância, por um pouco de tempo de GPU. Do jogo é o valor do próprio console (1x ou 2x).",
+ "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own. Above Game's, a few effects can look grainy: Game's draws them as the console does.": "Mantém as texturas nítidas em superfícies vistas em ângulo, como o chão à frente: maior é mais nítido à distância, por um pouco de tempo de GPU. Do jogo é o valor do próprio console. Acima de \"Do jogo\", alguns efeitos podem ficar granulados: \"Do jogo\" os desenha como o console.",
  "Key %d": "Tecla %d",
  "Keyboard": "Teclado",
  "Keyboard + Mouse": "Teclado + mouse",

@@ -481,7 +481,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   Areas already below the limit keep their own resolution. Both settings start at Original and stay independent
   of distance presets and fog density profiles.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
-  console's own. **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
+  console's own. Above Game's, a few effects can look grainy; Game's draws them as the console does.
+  **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
   to 6 GB, High at 8 GB, Highest from 12 GB). Highest is 3072 pixels a side at 16:9, the game's own
   highest. On a picture wider than 16:9 the view covers more ground at the sides, so Highest grows with it (4512 at 21:9,
   5120 at 32:9) to keep the shadows as sharp as at 16:9. On Highest the nearest shadows shimmer less while the camera turns or

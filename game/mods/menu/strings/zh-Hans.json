@@ -354,7 +354,7 @@
  "Its two motors play the game's vibration.": "由它的两个马达产生游戏的振动。",
  "Its voice coils play the game's fine vibration, through its USB cable.": "通过 USB 线，由它的音圈产生游戏的细腻振动。",
  "Keep changes?": "是否保留更改？",
- "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x).": "让斜看的表面（如前方地面）上的纹理保持清晰：越高远处越清晰，GPU耗时略增。“游戏自带”即主机原本的设置（1x或2x）。",
+ "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own. Above Game's, a few effects can look grainy: Game's draws them as the console does.": "让斜看的表面（如前方地面）上的纹理保持清晰：越高远处越清晰，GPU耗时略增。“游戏自带”即主机原本的设置。高于“游戏自带”时，少数特效可能显得有颗粒感：“游戏自带”会按主机的方式绘制。",
  "Key %d": "按键 %d",
  "Keyboard": "键盘",
  "Keyboard + Mouse": "键盘 + 鼠标",

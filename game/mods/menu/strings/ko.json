@@ -355,7 +355,7 @@
  "Its two motors play the game's vibration.": "두 개의 모터가 게임의 진동을 냅니다.",
  "Its voice coils play the game's fine vibration, through its USB cable.": "USB 케이블을 통해 보이스 코일이 게임의 섬세한 진동을 냅니다.",
  "Keep changes?": "변경 사항을 유지할까요?",
- "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x).": "앞쪽 지면처럼 비스듬히 보이는 표면에서도 텍스처를 선명하게 유지합니다. 높을수록 먼 곳이 선명해지며 GPU 시간이 조금 더 듭니다. 게임 기본은 콘솔 기본값(1x 또는 2x)입니다.",
+ "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own. Above Game's, a few effects can look grainy: Game's draws them as the console does.": "앞쪽 지면처럼 비스듬히 보이는 표면에서도 텍스처를 선명하게 유지합니다. 높을수록 먼 곳이 선명해지며 GPU 시간이 조금 더 듭니다. 게임 기본은 콘솔 기본값입니다. '게임 기본'보다 높으면 일부 효과가 자글거려 보일 수 있습니다. '게임 기본'은 콘솔과 똑같이 그립니다.",
  "Key %d": "키 %d",
  "Keyboard": "키보드",
  "Keyboard + Mouse": "키보드 + 마우스",
