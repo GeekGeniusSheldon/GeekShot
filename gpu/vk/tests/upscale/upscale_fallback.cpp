@@ -281,14 +281,26 @@ static int run_case(const std::string &mode) {
         aa_ok = false;
     if (mode == "other")   // (a program that is no fixed share's network nor a gameplay one: the plain stretch)
         key = 0x0123456789abcdefull;
+    // (each fixed share's key: 67%, 58%, 50%, 42%, and 33% as the default; and 50%/42% with the last bit off: the plain stretch)
     if (mode == "k67")
         key = 0x6676619641320ba7ull;
     if (mode == "k58")
         key = 0xf10782f9e58b6a7cull;
     if (mode == "k50")
         key = 0x72ba090c70fe2614ull;
+    if (mode == "k42") {
+        key = 0x19346f9c9299279eull;
+        // 42% (800x450 -> 1920x1080, 2.4x) exceeds FSR 1 EASU's 2x limit: EASU declines and hands off to typed_upscale.
+        source.d.width = src.width = 800;
+        source.d.height = src.height = 450;
+        destination.d.width = dst.width = 1920;
+        destination.d.height = dst.height = 1080;
+        aa_ok = false;
+    }
     if (mode == "near50")
         key = 0x72ba090c70fe2615ull;
+    if (mode == "near42")
+        key = 0x19346f9c9299279full;
     if (mode == "no-storage" || mode == "fd-no-storage" || mode == "9dc-same-no-storage")
         missing_storage = true;
     if (mode == "no-e5-sample" || mode == "fd-no-e5-sample")
@@ -397,14 +409,14 @@ static int run_case(const std::string &mode) {
     assert(full_size_logs == (mode == "9dc" || mode == "9dc-same" ? 1u : 0u));
     assert(world_depth_calls == (mode == "world-depth" ? 1u : 0u));
     const bool fixed_share_path = mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" ||
-                                  mode == "k50" || mode == "aa-failure" || mode == "pipeline-failure";
+                                  mode == "k50" || mode == "k42" || mode == "aa-failure" || mode == "pipeline-failure";
     if (aa_calls != (fixed_share_path ? 1u : 0u)) {
         printf("RED: %s: fixed_share_upscale called %u times\n", mode.c_str(), aa_calls);
         return 9;
     }
     if (mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" || mode == "k50") {
         assert(typed_calls == 0 && views == 2 && blits == 0 && writes == 1 && gameplay_logs == 0 && gameplay_warnings == 0);
-    } else if (mode == "aa-failure" || mode == "other" || mode == "near50" || mode == "fd" || mode == "9dc" || mode == "9dc-same" ||
+    } else if (mode == "k42" || mode == "aa-failure" || mode == "other" || mode == "near50" || mode == "near42" || mode == "fd" || mode == "9dc" || mode == "9dc-same" ||
                mode == "same-fd") {
         if (typed_calls != 1 || views != 2 || blits != 0) {
             puts("RED: RGB9E5 input still used physical-format blit");
@@ -433,7 +445,7 @@ static int run_case(const std::string &mode) {
 }
 
 TEST_CASE("each upscale case") {
-    for (const char *c : {"captured", "world-depth", "k67", "k58", "k50", "near50", "aa-failure", "other", "r11", "movie", "view",
+    for (const char *c : {"captured", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
                           "skip", "mip", "swizzle", "fd", "fd-r11", "fd-view", "fd-pipeline-failure", "fd-no-storage",
                           "fd-no-e5-sample", "fd-no-e5-linear", "fd-null-input-view", "fd-null-output-view", "9dc", "9dc-same",
                           "9dc-same-r11", "9dc-same-no-storage", "9dc-smaller", "same-fd", "same", "pipeline-failure", "no-storage",

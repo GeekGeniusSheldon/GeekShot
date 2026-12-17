@@ -17311,12 +17311,12 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
 // softer. The gameplay networks are never left out. RX_VK_NETWORK_KEEP=all: never
 std::atomic<bool> movie_networks_slow{false};
 bool gameplay_network(uint64_t key) { return key == 0xfd029a317a9a4b94ull || key == 0x9dc98871eb7fc101ull; }
-/// (longshot) The Render resolution row's fixed shares' upscale networks, 67%, 58%, 50% and 33% (the last at 2048x1152). Where
+/// (longshot) The Render resolution row's fixed shares' upscale networks, 67%, 58%, 50%, 42% and 33% (the last at 2048x1152). Where
 /// vk_shader.cpp leaves the cooperative-matrix networks out, upscale_stub
 /// draws their output: fixed_share_upscale
 static bool fixed_share_network(uint64_t key) {
     return key == 0x6676619641320ba7ull || key == 0xf10782f9e58b6a7cull || key == 0x72ba090c70fe2614ull ||
-           key == 0x0775215f8da720e6ull;
+           key == 0x19346f9c9299279eull || key == 0x0775215f8da720e6ull;
 }
 
 static movie_upscale_policy::Mode movie_upscale_mode() {
@@ -17582,7 +17582,7 @@ bool taau_key(uint64_t key) {
 /// (longshot) A fixed share's network left out (fixed_share_network), upscale_stub's RGB9E5 input stretched into its packed
 /// output by AMD FSR 1 EASU (shaders/fixed_share_upscale.comp): the plain linear stretch left every edge of a 640x360 picture
 /// as 2-pixel steps. EASU only up to 2x a side, the most AMD's FSR 1 guide has a mode for (Performance, 2.0x per
-/// dimension): 67%, 58% and 50%, not 33% (3x).
+/// dimension): 67%, 58% and 50%, not 42% (2.4x) or 33% (3x).
 /// RX_VK_FIXED_SHARE_EASU=0, beyond 2x, or no pipeline: false, and typed_upscale's plain stretch draws it
 static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view, const Texture* in,
                                 Texture* out) {

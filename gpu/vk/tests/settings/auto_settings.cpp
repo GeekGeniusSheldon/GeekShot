@@ -229,8 +229,14 @@ TEST_CASE("Auto (this PC) chooses by the card") {
         // (at the smallest step already (share 1): no step reaches the cap. The GPU is the limit all the same (17.5 ms of a
         // 19.2 ms frame): held, not the CPU (the review of #3370: the game's log said "the CPU holds the frame rate")
         expect(windows(t, 17.5f, 900, 52, 60, 1.0f) == LOAD_HELD, "the smallest picture already: not over, and not the CPU");
-        // (the cap reached only at two steps down, not one: still over, the tuning makes both)
-        expect(windows(t, 32.0f, 900, 30, 60, 0.75f * 0.75f) == LOAD_HELD && windows(t, 32.0f, 900, 30, 60, kTwoDown) == LOAD_OVER,
+        // (the cap reached only at two steps down, not one: still over, the tuning makes both; derive from ur::tune_step so
+        // manual 83% on Game's own cannot keep 100% from reaching 67% in two steps)
+        int two_down = ur::tune_step(ur::GAME, ur::tune_step(ur::GAME, RES_FULL, 1), 1);
+        const float two_down_share = (float)ur::percent(two_down) / (float)ur::percent(RES_FULL);
+        expect(two_down == RES_QUALITY && ur::percent(two_down) == 67,
+               "two Game's own tune steps down from 100% still reach 67% (manual 83% does not shorten Auto's reach)");
+        expect(windows(t, 32.0f, 900, 30, 60, 0.75f * 0.75f) == LOAD_HELD &&
+                   windows(t, 32.0f, 900, 30, 60, two_down_share * two_down_share) == LOAD_OVER,
                "a cap two steps away is over; 30 fps with the GPU at 32 ms: 1.3 + 18.0 ms at 75% of the side, 1.3 + 14.4 at 67%");
         // (144 Hz uncapped, 50 fps with the GPU at 19.5 ms of a 20 ms frame: 0.5 + 8.7 ms is over 7.3, so no step reaches 144;
         // the GPU is busy for the whole frame: held, never the CPU)

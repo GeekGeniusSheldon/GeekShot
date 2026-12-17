@@ -134,13 +134,18 @@ players turn them on is in [advanced setup](../../user/advanced.md#optional-upsc
 
 ## Where a fixed share's network is left out
 
-The game's own upscaler has a network for each fixed Render resolution: 67%, 58%, 50% and 33% (`fixed_share_network` in
+The fallback recognizes gameplay networks at 67%, 58%, 50%, 42% and 33% (`fixed_share_network` in
 `vk_draw.cpp`). They need cooperative matrices, so `vk_shader.cpp` leaves them out on a GPU that is not NVIDIA's (unless
 its 16x16x16 tiles run them), on software multiplies and without f16 shaders. `upscale_stub` then draws their output with
-`fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 33%
-is 3x: it is stretched linearly, as is any other program in that fallback. There is no edge smoothing of its own: the
-game runs its own morphological anti-aliasing before the upscale (programs `26fe0c70`, `685adb41` and `6637ac1d`, after
-the tone map), so the input is already smoothed.
+`fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 42%
+(2.4x) and 33% (3x) are beyond 2x: they are stretched linearly, as is any other program in that fallback. At 83%
+(`1600x900 -> 1920x1080`), the game dispatches `9dc98871eb7fc101` (the full-size gameplay network, `gameplay_full = true`
+in `upscale_stub`); when `9dc98871eb7fc101` is left out or forced to stub, `upscale_stub` bypasses `fixed_share_upscale`
+(FSR 1 EASU) and uses `typed_upscale` (bilinear stretch, logging `the full-size network 9dc98871eb7fc101 is drawn by the
+typed fallback`) for packed formats when linear sampling and a usable storage view are available, or falls back to the
+ordinary blit otherwise, matching `gpu/vk/tests/upscale/upscale_fallback.cpp` (`9dc`, `9dc-same`, `9dc-same-no-storage`).
+There is no edge smoothing of its own: the game runs its own morphological anti-aliasing before the upscale (programs
+`26fe0c70`, `685adb41` and `6637ac1d`, after the tone map), so the input is already smoothed.
 
 EASU takes the packed formats the game's scene uses. With the RGBA16F scene (Native HDR with PsychoV35) a fixed share
 does not reach it and is blitted, as before.

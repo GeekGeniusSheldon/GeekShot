@@ -51,6 +51,7 @@ TEST_CASE("the call site") {
         0x6676619641320ba7ull,  // 67%
         0xf10782f9e58b6a7cull,  // 58%
         0x72ba090c70fe2614ull,  // 50%
+        0x19346f9c9299279eull,  // 42%
         0x0775215f8da720e6ull,  // 33%
     };
     for (uint64_t key : fixed_shares) {

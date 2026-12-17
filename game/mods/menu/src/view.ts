@@ -657,7 +657,7 @@ export const UPSCALER = {
 export const RESOLUTION_PERCENT: readonly number[] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 
 /** Ascending fixed Render resolution stops per upscaler, matching `upscaler_rows.h` `snap_render`. */
-const GAME_STOPS: readonly number[] = [4, 3, 2, 1];                  // 50%, 67%, 75%, 100%
+const GAME_STOPS: readonly number[] = [4, 3, 2, 8, 1];               // 50%, 67%, 75%, 83%, 100%
 const FSR3_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9, 1];      // 33%, 50%, 58%, 67%, 75%, 83%, 92%, 100%
 const SLIDER_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9];       // 33%, 50%, 58%, 67%, 75%, 83%, 92%
 const SLIDER_DESC: readonly number[] = [9, 8, 2, 3, 5, 4, 6];        // descending kSlider tie-break order

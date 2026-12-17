@@ -39,7 +39,9 @@ pub mod up {
 /// 42, 83 and 92.
 pub const PERCENT: [i64; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 /// The game's own network's Render resolution steps (`kGameSteps`).
-pub(crate) const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
+pub(crate) const GAME_STEPS: [i64; 6] = [0, 1, 8, 2, 3, 4];
+/// Auto (this PC)'s tuning ladder for Game's own (`kGameTuneSteps`): omits manual 83% so two steps from 100% still reach 67%.
+pub(crate) const GAME_TUNE_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
 /// DLSS's, FSR 4's and XeSS's modes (`kDlssSteps`).
 pub const DLSS_STEPS: [i64; 5] = [0, 3, 5, 4, 6];
 /// FSR 3.1's, Snapdragon GSR 2's, MAKO Scaler's and Off's (`kFsr3Steps`).
@@ -80,6 +82,10 @@ fn steps(u: i64) -> &'static [i64] {
     } else {
         &GAME_STEPS
     }
+}
+
+fn tune_steps(u: i64) -> &'static [i64] {
+    if u == up::GAME { &GAME_TUNE_STEPS } else { steps(u) }
 }
 
 /// `snap`: `v` as one of the upscaler's steps, itself when it is one, else the nearest in size (the larger on a tie);
@@ -403,13 +409,7 @@ pub fn best_step(u: i64) -> i64 {
     if matches!(u, up::DLSS | up::FSR3 | up::FSR4 | up::SGSR2) { QUALITY } else { 1 }
 }
 
-/// `step`: the upscaler `u`'s Render resolution step after `v` (`dir` > 0: the next, smaller one) or before it.
-#[must_use]
-pub fn step(u: i64, v: i64, dir: i64) -> i64 {
-    if full_scale(u) {
-        return v;
-    }
-    let s = steps(u);
+fn step_in(s: &[i64], v: i64, dir: i64) -> i64 {
     let n = s.len();
     if let Some(i) = s.iter().position(|&x| x == v) {
         return s[(i + if dir > 0 { 1 } else { n - 1 }) % n];
@@ -423,6 +423,24 @@ pub fn step(u: i64, v: i64, dir: i64) -> i64 {
     if dir > 0 { s[pos % n] } else { s[pos - 1] }
 }
 
+/// `step`: the upscaler `u`'s Render resolution step after `v` (`dir` > 0: the next, smaller one) or before it.
+#[must_use]
+pub fn step(u: i64, v: i64, dir: i64) -> i64 {
+    if full_scale(u) {
+        return v;
+    }
+    step_in(steps(u), v, dir)
+}
+
+/// Auto (this PC)'s tuning step after `v` (`dir` > 0: lighter, < 0: heavier), matching `upscaler_rows::tune_step`.
+#[must_use]
+pub fn tune_step(u: i64, v: i64, dir: i64) -> i64 {
+    if full_scale(u) {
+        return v;
+    }
+    step_in(tune_steps(u), v, dir)
+}
+
 /// Auto (this PC)'s tuning in play (the renderer's `auto_settings.h` rules, the game's now): `u` the upscaler that runs,
 /// `res` the Render resolution. One step smaller where frames are missed and the GPU is why; one larger, up to
 /// [`best_step`], with room to spare and no step down before; at most [`AUTO_MAX_STEPS`]; else settled. `None`: no steps
@@ -432,7 +450,7 @@ pub fn auto_tune(load: Load, u: i64, res: i64, t: &mut Tuning) -> Option<Tuned> 
     if full_scale(u) || percent(res) == 0 {
         return None;
     }
-    let (lighter, heavier) = (step(u, res, 1), step(u, res, -1));
+    let (lighter, heavier) = (tune_step(u, res, 1), tune_step(u, res, -1));
     let can_lighter = lighter != 0 && percent(lighter) < percent(res);
     let can_heavier = heavier != 0 && percent(heavier) > percent(res) && percent(heavier) <= percent(best_step(u));
     Some(match load {
@@ -491,6 +509,7 @@ mod tests {
         let src = repo_file("gpu/vk/upscaler_rows.h");
         assert_eq!(c_array(&src, "kPercent"), PERCENT);
         assert_eq!(c_array(&src, "kGameSteps"), GAME_STEPS);
+        assert_eq!(c_array(&src, "kGameTuneSteps"), GAME_TUNE_STEPS);
         assert_eq!(c_array(&src, "kDlssSteps"), DLSS_STEPS);
         assert_eq!(c_array(&src, "kFsr3Steps"), FSR3_STEPS);
         assert_eq!(c_array(&src, "kSlider"), SLIDER);
@@ -536,7 +555,10 @@ mod tests {
         assert_eq!(auto_resolution_for(high, up::GAME, chosen), Some(1));
         assert_eq!(auto_resolution_for(high, up::DLSS, chosen), None, "DLSS chosen and running: as it is");
         assert_eq!(auto_resolution_for(high, up::DLSS, 1), Some(chosen), "DLSS running again at the tier's own");
-        assert_eq!(auto_resolution_for(high, up::GAME, step(up::GAME, 1, 1)), None, "a step the tuning made");
+        assert_eq!(tune_step(up::GAME, 1, 1), 2, "tuning's first down-step from 100 % is 75 %");
+        assert_eq!(auto_resolution_for(high, up::GAME, tune_step(up::GAME, 1, 1)), None, "a step the tuning made");
+        assert_eq!(step(up::GAME, 1, 1), 8, "manual Game's own step from 100 % lands on 83 %");
+        assert_eq!(auto_resolution_for(high, up::GAME, step(up::GAME, 1, 1)), None, "manual 83 % is also left alone");
         // (Low with FSR 4 Performance 50 %, the game's own runs: Low's own 75 %)
         let low = AutoChoice { tier: 2, upscaler: up::FSR4, resolution: 4 };
         assert_eq!(auto_resolution_for(low, up::GAME, snap_render(up::FSR4, 4)), Some(2));
@@ -547,12 +569,17 @@ mod tests {
     #[test]
     fn autos_tuning_steps_at_most_twice_and_never_back_up() {
         let mut t = Tuning::default();
-        // (the game's own at 100 %: frames missed with the GPU the cause, one step lighter, 75 %)
+        // (the game's own at 100 %: frames missed with the GPU the cause -> 75 %, then 67 % in two steps)
         assert_eq!(auto_tune(Load::Over, up::GAME, 1, &mut t), Some(Tuned::Step(2)));
         assert_eq!((t.steps, t.went_down), (1, true));
-        assert_eq!(auto_tune(Load::Room, up::GAME, 2, &mut t), Some(Tuned::Settled), "after a step down, never up");
+        assert_eq!(auto_tune(Load::Over, up::GAME, 2, &mut t), Some(Tuned::Step(3)), "second step reaches 67 %");
+        assert_eq!(auto_tune(Load::Room, up::GAME, 3, &mut t), Some(Tuned::Settled), "after a step down, never up");
+        // (starting from manual 83 % still steps down to 75 % -> 67 % and up to 100 %)
         let mut t = Tuning::default();
-        assert_eq!(auto_tune(Load::Room, up::GAME, 2, &mut t), Some(Tuned::Step(1)), "room: one step heavier");
+        assert_eq!(auto_tune(Load::Over, up::GAME, 8, &mut t), Some(Tuned::Step(2)));
+        assert_eq!(auto_tune(Load::Over, up::GAME, 2, &mut t), Some(Tuned::Step(3)));
+        let mut t = Tuning::default();
+        assert_eq!(auto_tune(Load::Room, up::GAME, 2, &mut t), Some(Tuned::Step(1)), "room: one step heavier to 100 %");
         assert_eq!(auto_tune(Load::Room, up::GAME, 1, &mut t), Some(Tuned::Settled), "at the best step: no further");
         let mut t = Tuning::default();
         assert_eq!(

@@ -30,9 +30,26 @@ int main() {
                                    !std::strcmp(ur::dlss_mode_name(6), "Ultra Performance"));
     CHECK("no mode name for Auto, 100% or 75%", !ur::dlss_mode_name(0) && !ur::dlss_mode_name(1) && !ur::dlss_mode_name(2));
 
-    // the game's own: Auto, 100, 75, 67, 50, as before
-    CHECK("game: Right", ur::step(GAME, 0, 1) == 1 && ur::step(GAME, 1, 1) == 2 && ur::step(GAME, 3, 1) == 4 && ur::step(GAME, 4, 1) == 0);
-    CHECK("game: Left", ur::step(GAME, 0, -1) == 4 && ur::step(GAME, 1, -1) == 0 && ur::step(GAME, 4, -1) == 3);
+    // the game's own: Auto, 100, 83, 75, 67, 50 (42% and 33% stay out of manual stops)
+    CHECK("game: Right", ur::step(GAME, 0, 1) == 1 && ur::step(GAME, 1, 1) == 8 && ur::step(GAME, 8, 1) == 2 &&
+                             ur::step(GAME, 2, 1) == 3 && ur::step(GAME, 3, 1) == 4 && ur::step(GAME, 4, 1) == 0);
+    CHECK("game: Left", ur::step(GAME, 0, -1) == 4 && ur::step(GAME, 1, -1) == 0 && ur::step(GAME, 2, -1) == 8 &&
+                            ur::step(GAME, 8, -1) == 1 && ur::step(GAME, 4, -1) == 3);
+    // Auto (this PC) tuning skips manual 83% so two steps from 100% still reach 67%
+    CHECK("game tune_step reaches 67% in two steps from 100%",
+          ur::tune_step(GAME, 1, 1) == 2 && ur::tune_step(GAME, 2, 1) == 3 && ur::tune_step(GAME, 3, 1) == 4 &&
+          ur::tune_step(GAME, 8, 1) == 2 && ur::tune_step(GAME, 8, -1) == 1);
+    // Internal step tables are strictly monotonic in percent (descending after Auto, so stepping upward is strictly ascending).
+    auto check_strict_desc = [](const int* s, int n, int start) {
+        for (int i = start + 1; i < n; i++)
+            if (!(ur::percent(s[i - 1]) > ur::percent(s[i]) && ur::percent(s[i]) > 0)) return false;
+        return n > start;
+    };
+    CHECK("kGameSteps strictly ordered by percent", check_strict_desc(ur::kGameSteps, (int)(sizeof ur::kGameSteps / sizeof ur::kGameSteps[0]), 1));
+    CHECK("kGameTuneSteps strictly ordered by percent", check_strict_desc(ur::kGameTuneSteps, (int)(sizeof ur::kGameTuneSteps / sizeof ur::kGameTuneSteps[0]), 1));
+    CHECK("kDlssSteps strictly ordered by percent", check_strict_desc(ur::kDlssSteps, (int)(sizeof ur::kDlssSteps / sizeof ur::kDlssSteps[0]), 1));
+    CHECK("kFsr3Steps strictly ordered by percent", check_strict_desc(ur::kFsr3Steps, (int)(sizeof ur::kFsr3Steps / sizeof ur::kFsr3Steps[0]), 1));
+    CHECK("kSlider strictly ordered by percent", check_strict_desc(ur::kSlider, ur::kSliderN, 0));
     // DLSS: Auto, Quality 67, Balanced 58, Performance 50, Ultra Performance 33
     CHECK("dlss: Right", ur::step(DLSS, 0, 1) == 3 && ur::step(DLSS, 3, 1) == 5 && ur::step(DLSS, 5, 1) == 4 &&
                              ur::step(DLSS, 4, 1) == 6 && ur::step(DLSS, 6, 1) == 0);
@@ -47,7 +64,9 @@ int main() {
     // another upscaler: the nearest step (the larger on a tie), Auto stays Auto
     CHECK("snap to DLSS", ur::snap(DLSS, 0) == 0 && ur::snap(DLSS, 1) == 3 && ur::snap(DLSS, 2) == 3 && ur::snap(DLSS, 3) == 3 &&
                               ur::snap(DLSS, 4) == 4);
-    CHECK("snap to the game's", ur::snap(GAME, 5) == 4 && ur::snap(GAME, 6) == 4 && ur::snap(GAME, 3) == 3 && ur::snap(GAME, 1) == 1);
+    CHECK("snap to the game's", ur::snap(GAME, 5) == 4 && ur::snap(GAME, 6) == 4 && ur::snap(GAME, 7) == 4 &&
+                                    ur::snap(GAME, 3) == 3 && ur::snap(GAME, 8) == 8 && ur::snap(GAME, 9) == 1 &&
+                                    ur::snap(GAME, 1) == 1);
     CHECK("DLAA keeps the value", ur::snap(DLAA, 5) == 5 && ur::snap(DLAA, 1) == 1);
     CHECK("a value past the row snaps to Auto", ur::snap(GAME, 10) == 0 && ur::snap(DLSS, -3) == 0);
 

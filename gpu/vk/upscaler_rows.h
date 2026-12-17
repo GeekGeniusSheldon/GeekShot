@@ -60,13 +60,20 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// native size or MAKO's sharpening alone), Auto too (the game's dynamic size, stretched as it comes)
 /// FSR 3.1 and Snapdragon GSR 2 (no Native of their own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
-constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
+constexpr int kGameSteps[] = {0, 1, 8, 2, 3, 4};
+// Auto (this PC)'s in-play tuning ladder for Game's own excludes manual 83% so two steps down from 100% still reach 67%
+// (67%^2 = 0.449 pixels, matching auto_settings.h / engine_rules.rs AUTO_MAX_STEPS = 2).
+constexpr int kGameTuneSteps[] = {0, 1, 2, 3, 4};
 constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
 constexpr int kFsr3Steps[] = {0, 1, 9, 8, 2, 3, 5, 4, 6};
 inline const int* steps(int upscaler, int& n) {
     if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO || upscaler == OFF) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
     if (scales_by_mode(upscaler)) return n = sizeof kDlssSteps / sizeof kDlssSteps[0], kDlssSteps;
     return n = sizeof kGameSteps / sizeof kGameSteps[0], kGameSteps;
+}
+inline const int* tune_steps(int upscaler, int& n) {
+    if (upscaler == GAME) return n = sizeof kGameTuneSteps / sizeof kGameTuneSteps[0], kGameTuneSteps;
+    return steps(upscaler, n);
 }
 
 /// DLSS's name for a Render resolution value: nullptr for Auto, or a share that is not one of its modes
@@ -94,12 +101,7 @@ inline const char* xess_mode_name(int v) {
     }
 }
 
-/// The Render resolution row's next value from v (dir +1 Right, -1 Left), wrapping. A value that is not one of the upscaler's
-/// steps (one saved with another upscaler) moves to its neighbour by size. DLAA, FSR 4's native AA: v, unchanged
-inline int step(int upscaler, int v, int dir) {
-    if (full_scale(upscaler)) return v;
-    int n = 0;
-    const int* s = steps(upscaler, n);
+inline int step_in(const int* s, int n, int v, int dir) {
     for (int i = 0; i < n; i++)
         if (s[i] == v) return s[(i + (dir > 0 ? 1 : n - 1)) % n];
     // (not a step: where it would sit, Auto first and then larger shares first)
@@ -107,6 +109,24 @@ inline int step(int upscaler, int v, int dir) {
     int pos = 1;
     while (pos < n && percent(s[pos]) > p) pos++;
     return dir > 0 ? s[pos % n] : s[pos - 1];
+}
+
+/// The Render resolution row's next value from v (dir +1 Right, -1 Left), wrapping. A value that is not one of the upscaler's
+/// steps (one saved with another upscaler) moves to its neighbour by size. DLAA, FSR 4's native AA: v, unchanged
+inline int step(int upscaler, int v, int dir) {
+    if (full_scale(upscaler)) return v;
+    int n = 0;
+    const int* s = steps(upscaler, n);
+    return step_in(s, n, v, dir);
+}
+
+/// Auto (this PC)'s tuning step from v (dir +1 lighter, -1 heavier): matches engine_rules::tune_step so Game's own still
+/// reaches 67% in two steps from 100% while keeping 83% on the manual Render resolution slider.
+inline int tune_step(int upscaler, int v, int dir) {
+    if (full_scale(upscaler)) return v;
+    int n = 0;
+    const int* s = tune_steps(upscaler, n);
+    return step_in(s, n, v, dir);
 }
 
 /// v as one of the upscaler's steps: itself when it is one, else the step nearest in size (the larger on a tie). Auto stays
