@@ -8,7 +8,9 @@
 /* (any thread that reads the controller) The player's read (buttons and sticks after the player's own settings, before
    the stick directions are added), recorded when watched, and changed as the mods set it: their replacement, the
    buttons they keep, the buttons they press. With nothing watched, set or pressed, one load */
-void hos_pad_hook(int connected, uint64_t *buttons, int32_t stick[4]);
+void hos_pad_hook(int connected, int played, uint64_t *buttons, int32_t stick[4]);
+/* (a playback) the word the recording gives the game, with the pause menu's mod buttons' A read from it as from a live read */
+uint64_t hos_pad_menu_played(uint64_t word, const int32_t stick[4]);
 /* (any thread) 1 while a mod's pointer capture holds the mouse: the mouse look leaves its movement */
 int hos_pointer_held(void);
 

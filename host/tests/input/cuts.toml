@@ -629,6 +629,38 @@ replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its press
 name = "the hold works with Enable cheats off"
 replace = [["if ((!vk && !chord) || hos_input_held() || !ff_cheats_on()) return 0;", "if ((!vk && !chord) || hos_input_held()) return 0;"]]
 
+# (pad_menu_button: the pause menu's cursor on a mod's button and the A the host keeps from the game there)
+[pad_menu_button]
+source = "host/pad_mods.c"
+parts = [{between = ["#define MENU_BUTTONS 4", "static int active_now("]}, {block = "void hos_pad_menu_button("},
+         {block = "uint32_t hos_pad_menu_presses("}, {block = "static void menu_button_read("},
+         {block = "static int dir_pushed("}, {block = "uint64_t hos_pad_menu_played("}]
+
+[[pad_menu_button.mutant]]
+name = "an A pressed during the cursor's move is not credited on arrival"
+replace = [["a_at && now - a_at <= MOVE_NS", "0 && a_at && now - a_at <= MOVE_NS"]]
+output = "an A pressed during the move to the button: 0 presses"
+
+[[pad_menu_button.mutant]]
+name = "a credited hold is given to the game once the cursor leaves the button"
+replace = [["if (__atomic_load_n(&button_down, __ATOMIC_ACQUIRE)) __atomic_store_n(&button_ours, 1u, __ATOMIC_SEQ_CST);", ""]]
+output = "a credited hold is not given to the game when the cursor leaves"
+
+[[pad_menu_button.mutant]]
+name = "an A pressed during the cursor's move is never remembered, so its press is lost on arrival"
+replace = [["if (d && t - d <= MOVE_NS) __atomic_store_n(&button_free_a_ns, t, __ATOMIC_RELEASE);", ""]]
+output = "an A pressed during the move to the button: 0 presses"
+
+[[pad_menu_button.mutant]]
+name = "an A used by the button the cursor stood on is credited to the next one"
+replace = [["if (d && t - d <= MOVE_NS) __atomic_store_n", "if (1) __atomic_store_n"]]
+output = "an A used by Title Screen before the move is not the button's: 2 presses"
+
+[[pad_menu_button.mutant]]
+name = "a playback's A is not read for the buttons"
+replace = [["    menu_button_read(&word, dir_pushed(word, stick));\n", ""]]
+output = "a played A during the move to the button: 0 presses"
+
 # (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
 [motion_filter]
 source = "host/hos_motion.h"
