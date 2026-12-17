@@ -315,6 +315,13 @@ impl QuickJsHost {
         self.lend(main, services, || crate::eval::poll(&m, serial, max))
     }
 
+    /// Eval `serial` of mod `id` let go of before it settled (the bridge's job dropped): what it holds let go of, when
+    /// it is still the mod's last eval.
+    pub fn eval_let_go(&mut self, main: &MainThread, services: &mut Services, id: &ModId, serial: i32) {
+        let Some(m) = self.find(id).cloned() else { return };
+        self.lend(main, services, || crate::eval::let_go(&m, serial));
+    }
+
     /// A live run of mod `id`'s tests started (its folder `root`; `filter`: the text a test's name holds to run): its
     /// runner made and its entry run now. The services must grant the runner, `tests:<id>`,
     /// [`crate::testing::RUNNER_GRANTS`].

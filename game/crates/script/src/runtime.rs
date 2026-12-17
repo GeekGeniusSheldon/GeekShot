@@ -1702,4 +1702,21 @@ mod tests {
         assert!(!f.at.is_empty() && !f.what.is_empty(), "{f:?}");
         m.destroy();
     }
+
+    /// An eval let go of before it settled (the bridge dropped its job) holds nothing more, as a settled one; a later
+    /// eval is not let go of by an earlier one's serial.
+    #[test]
+    fn an_eval_let_go_of_before_it_settles_holds_nothing() {
+        let (m, r) = with_entry("");
+        assert_eq!(r, Ok(()));
+        let code = "export default await new Promise(() => {});";
+        let first = crate::eval::start(&m, code).expect("started");
+        assert_eq!(crate::eval::poll(&m, first, 1024), crate::eval::EvalPoll::Pending);
+        crate::eval::let_go(&m, first);
+        assert!(m.eval.borrow().is_clear(), "its promise let go of");
+        let next = crate::eval::start(&m, code).expect("started");
+        crate::eval::let_go(&m, first);
+        assert_eq!(crate::eval::poll(&m, next, 1024), crate::eval::EvalPoll::Pending, "not the first's to free");
+        m.destroy();
+    }
 }

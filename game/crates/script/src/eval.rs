@@ -24,6 +24,12 @@ impl EvalState {
         self.def = None;
         self.promise = None;
     }
+
+    /// Whether it holds nothing.
+    #[cfg(test)]
+    pub fn is_clear(&self) -> bool {
+        self.module.is_none() && self.def.is_none() && self.promise.is_none()
+    }
 }
 
 /// Where an eval is.
@@ -104,6 +110,15 @@ pub(crate) fn start(m: &ModState, code: &str) -> Result<i32, String> {
                 Err("it did not run: the mod's frame budget is spent, or it stopped".into())
             }
         }
+    }
+}
+
+/// Eval `serial` let go of before it settled (no one will take its answer): its promise let go of, as a settled one's
+/// is, when it is still the mod's last eval.
+pub(crate) fn let_go(m: &ModState, serial: i32) {
+    let mut e = m.eval.borrow_mut();
+    if e.serial == serial {
+        e.clear();
     }
 }
 

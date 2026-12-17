@@ -58,7 +58,7 @@ enum JobState {
     Dropped,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Job {
     ticket: i32,
     kind: Kind,
@@ -366,9 +366,11 @@ impl Jobs {
         loader: &mut Loader,
         scripts: &mut QuickJsHost,
     ) {
-        let Some(j) = take(ticket) else { return };
+        let Some(j) = forget(ticket) else { return };
         match j.kind {
             Kind::Test if j.phase == 1 => scripts.cancel_tests(),
+            // (an eval not settled: its promise let go of, no one takes its answer)
+            Kind::Eval if j.phase == 1 => scripts.eval_let_go(main, services, &ModId::new(j.id.as_str()), j.serial),
             // (never left off)
             Kind::Restart if j.phase == 1 => {
                 loader.control_set(main, services, &j.id, true);
@@ -385,18 +387,46 @@ impl Jobs {
         loader: &mut Loader,
         scripts: &mut QuickJsHost,
     ) {
-        let Some(mut j) = take(ticket) else { return };
+        // (none for a job dropped since this frame's look at the jobs: not started now, let go of at the next frame)
+        let Some(mut j) = copy_for_step(ticket) else { return };
         let done = run(main, &mut j, services, loader, scripts);
-        let mut g = lock();
-        if let Some(d) = done {
-            j.state = JobState::Done(d);
-        }
-        g.jobs.push(j);
+        put_back(j, done);
     }
 }
 
-/// The job of that ticket taken out of the list while the main thread works on it (put back by its caller).
-fn take(ticket: i32) -> Option<Job> {
+/// A copy of the job of that ticket for the main thread to work on ([`put_back`] writes it back): the job stays in
+/// the list meanwhile, so the bridge's `mod_job` still answers it waits, its `mod_drop` still finds it, and the
+/// jobs at once still count it. None for a job that is gone or dropped (its step must not start it).
+fn copy_for_step(ticket: i32) -> Option<Job> {
+    lock().jobs.iter().find(|j| j.ticket == ticket && j.state != JobState::Dropped).cloned()
+}
+
+/// The main thread's copy of a job written back over the job (`done`: its reply). One the bridge dropped meanwhile
+/// stays dropped, for the next frame to let go of what it holds, or is forgotten when it is done.
+fn put_back(mut j: Job, done: Option<Reply>) {
+    let mut g = lock();
+    let Some(at) = g.jobs.iter().position(|x| x.ticket == j.ticket) else {
+        // A job being stepped is only removed by the main thread, which is here: it cannot be gone
+        debug_assert!(false, "mod job {} vanished while the main thread stepped it", j.ticket);
+        return;
+    };
+    if g.jobs[at].state == JobState::Dropped {
+        if done.is_some() {
+            g.jobs.remove(at);
+        } else {
+            j.state = JobState::Dropped;
+            g.jobs[at] = j;
+        }
+        return;
+    }
+    if let Some(d) = done {
+        j.state = JobState::Done(d);
+    }
+    g.jobs[at] = j;
+}
+
+/// The job of that ticket taken out of the list for good.
+fn forget(ticket: i32) -> Option<Job> {
     let mut g = lock();
     let at = g.jobs.iter().position(|j| j.ticket == ticket)?;
     Some(g.jobs.remove(at))
@@ -461,9 +491,14 @@ fn run(
                 );
             }
             Kind::Test => {
-                if let Err(why) =
-                    scripts.start_tests(main, services, &id, &r.root, j.arg.as_deref(), crate::runtime::test_hooks())
-                {
+                if let Err(why) = scripts.start_tests(
+                    main,
+                    services,
+                    &id,
+                    &r.root,
+                    j.arg.take().as_deref(),
+                    crate::runtime::test_hooks(),
+                ) {
                     return failed("failed", why);
                 }
                 j.phase = 1;
@@ -471,7 +506,8 @@ fn run(
             }
             Kind::Eval => {
                 j.lines_before = services.log_rings().count(&id);
-                match scripts.eval_start(main, services, &id, j.arg.as_deref().unwrap_or("")) {
+                // (its code taken: the job's later steps, and its copies each frame, do without it)
+                match scripts.eval_start(main, services, &id, j.arg.take().as_deref().unwrap_or("")) {
                     Ok(serial) => {
                         j.serial = serial;
                         j.phase = 1;
@@ -680,5 +716,59 @@ mod tests {
         }
         assert_eq!(job(t)["state"], "done");
         assert_eq!(job(t)["code"], "failed", "taken once");
+    }
+
+    /// A job the main thread is stepping (a restart stopping or starting its mod, a live run starting) is still the
+    /// bridge's: `mod_job` answers it is waiting, not that it was let go.
+    #[test]
+    fn a_job_being_stepped_is_waiting_for_the_bridge() {
+        let t = ask(Kind::Restart, "me/held", None).unwrap();
+        let held = copy_for_step(t).expect("the main thread's step holds it");
+        assert_eq!(job(t)["state"], "waiting", "a job being stepped is not let go");
+        drop(held);
+        lock().jobs.retain(|j| j.ticket != t);
+    }
+
+    /// A job dropped after the frame marked it running but before its step copies it is not started by that step.
+    #[test]
+    fn a_job_dropped_before_its_first_step_is_not_copied() {
+        let t = ask(Kind::Restart, "me/early", None).unwrap();
+        lock().jobs.iter_mut().find(|j| j.ticket == t).unwrap().state = JobState::Running;
+        drop_job(t);
+        assert!(copy_for_step(t).is_none(), "a dropped job is skipped by the step");
+        lock().jobs.retain(|j| j.ticket != t);
+    }
+
+    /// A job the bridge drops while the main thread steps it stays dropped, where its step left it (the next frame lets
+    /// go of what it holds), or is forgotten when that step finished it.
+    #[test]
+    fn a_job_dropped_while_stepped_is_let_go_after() {
+        let state = |t: i32| lock().jobs.iter().find(|j| j.ticket == t).map(|j| (j.state.clone(), j.phase));
+        for done in [None, Some(Ok(json!({})))] {
+            let t = ask(Kind::Restart, "me/dropped", None).unwrap();
+            lock().jobs.iter_mut().find(|j| j.ticket == t).unwrap().state = JobState::Running;
+            let mut held = copy_for_step(t).unwrap();
+            held.phase = 1;
+            drop_job(t);
+            let finished = done.is_some();
+            put_back(held, done);
+            if finished {
+                assert_eq!(state(t), None, "done as it was dropped: forgotten");
+            } else {
+                assert_eq!(state(t), Some((JobState::Dropped, 1)), "its mod stopped: let go of at the next frame");
+                lock().jobs.retain(|j| j.ticket != t);
+            }
+        }
+        // (an eval's serial stays with it, for the next frame to let go of that eval; asked as a restart: an eval is
+        // refused outside dev mode)
+        let t = ask(Kind::Restart, "me/dropped", None).unwrap();
+        lock().jobs.iter_mut().find(|j| j.ticket == t).unwrap().state = JobState::Running;
+        let mut held = copy_for_step(t).unwrap();
+        (held.kind, held.phase, held.serial) = (Kind::Eval, 1, 7);
+        drop_job(t);
+        put_back(held, None);
+        let serial = lock().jobs.iter().find(|j| j.ticket == t).map(|j| (j.state.clone(), j.serial));
+        assert_eq!(serial, Some((JobState::Dropped, 7)));
+        lock().jobs.retain(|j| j.ticket != t);
     }
 }
