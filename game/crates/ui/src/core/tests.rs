@@ -7399,6 +7399,36 @@ fn a_miss_with_every_resident_glyph_drawn_recovers_when_another_mods_root_goes_a
     assert!(atlas_tick(&mut u, 0.0).is_none(), "then idle");
 }
 
+/// A stopped mod's images are let go with it (its stop sends `Msg::Gone` alone): started again under a new serial, as
+/// `mod reload` does, the renderer is told to drop the old instance's, so they do not take its few UI textures
+/// (`kUserTextures`).
+#[test]
+fn a_stopped_mods_images_are_dropped_and_its_restart_keeps_only_its_new_ones() {
+    let mut u = Ui::new();
+    let tree = json!([["style", 1, {"size": {"width": 40, "height": 40}}],
+        ["create", 1, "Image", {"style": 1, "src": "icons/cow.png"}], ["mount", 1, "hud", null]]);
+    let image = |mod_serial, id| Msg::Image {
+        mod_serial,
+        src: Arc::from("icons/cow.png"),
+        id,
+        width: 2,
+        height: 2,
+        rgba: Arc::from([255u8; 16]),
+    };
+    u.commit(tree.clone());
+    u.core.apply(image(1, 7));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert!(f.list.textures.contains(&Texture::Image(7)), "drawn");
+    u.core.apply(Msg::Gone(1));
+    let changes = Shadow::default().commit(&tree, ALL, &|_| Ok(())).expect("its first batch again");
+    u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("test"), name: Arc::from("Test"), changes });
+    u.core.apply(image(2, 8));
+    let f = u.tick(&Input::default()).expect("a frame of the mod started again");
+    assert!(f.list.textures.contains(&Texture::Image(8)), "its new image drawn");
+    assert_eq!(f.dropped_images, [7], "the renderer told to drop the stopped instance's");
+    assert_eq!(f.images.iter().map(|i| i.id).collect::<Vec<_>>(), [8], "and given the new one's alone");
+}
+
 #[test]
 fn a_list_short_of_a_glyph_repacks_nothing_while_its_own_glyphs_fill_the_page_nor_once_painted_with_room() {
     // (the root that missed waits for room; frames that change nothing of the atlas's room repack nothing; painted

@@ -72,7 +72,7 @@ pub enum Msg {
         /// What changed.
         changes: Vec<Change>,
     },
-    /// A mod's UI gone (it stopped).
+    /// A mod's UI gone (it stopped), the images its document holds let go with it.
     Gone(u32),
     /// An image a mod's tree names is ready.
     Image {
@@ -1198,7 +1198,7 @@ impl Core {
         self.serial += 1;
     }
 
-    /// The images an exit held let go of.
+    /// The images an exit or a stopped mod held let go of.
     fn release_images(&mut self, ids: &[u32]) {
         for id in ids {
             if let Some(img) = self.images.get_mut(id) {
@@ -1614,7 +1614,10 @@ impl Core {
 
     /// A mod stopped: everything of its goes at once, its exits too.
     fn mod_gone(&mut self, s: u32) {
-        self.mods.remove(&s);
+        if let Some(d) = self.mods.remove(&s) {
+            let ids: Vec<u32> = d.images.into_values().map(|r| r.id).collect();
+            self.release_images(&ids);
+        }
         let gone: Vec<Ghost> = self.ghosts.extract_if(.., |g| g.key.0 == s).collect();
         self.roots_gone |= !gone.is_empty();
         for g in gone {
