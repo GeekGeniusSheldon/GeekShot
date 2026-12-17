@@ -838,18 +838,30 @@ The zones and how to add one: [profiling](reference/profiling.md#tracy).
 
 ## Record the renderer's play profile
 
-Every build compiles the renderer with `assets/profiles/longshot_vk.profdata.xz`. Record a new one before a minor's
-stable when the renderer changed much, so the nightly testers play has it:
+Every build compiles the renderer with `assets/profiles/longshot_vk.profdata.xz`, one profile for every OS and GPU. It is
+made of the recordings in `assets/profile_recordings/`, one file a PC, and of nothing else; a build only reads the
+finished profile. Record again before a minor's stable when the renderer changed much, so the nightly testers play has it.
+A recording from an OS or a kind of GPU that has none helps the most: the functions' names differ between Windows and
+Linux, and a card without mesh shaders or VRAM mirrors runs other code.
 
 1. Build a counting renderer: `RX_VK_PGO=gen python -I scripts/dev.py rt`. It is slower: never
    measure it.
 2. Record: run the game with `RX_VK_PGO_FILE=<file>`; create `<file>.reset` once the place has loaded and `<file>.dump`
    when done. Or let the pipeline tour play the route: `pipeline_tour.py tour ... --vk-profile <dir>`
-   ([pipeline states](reference/pipeline-states.md#the-pipeline-tour)).
-3. Merge with the same compiler's `llvm-profdata merge`, or `python -I scripts/pipeline_tour.py merge-profile <dir>
-   [--publish]`.
-4. Ship it in a pull request: `assets/profiles/longshot_vk.profdata.xz` (xz -9e) and its note in
-   `assets/profiles/README.md`.
+   ([pipeline states](reference/pipeline-states.md#the-pipeline-tour)). Play with the settings to cover (upscalers, ray
+   tracing, frame generation) more than in many areas: the renderer's code is the same in each.
+3. Put the `.profraw` files in a folder and run `python -I scripts/pipeline_tour.py merge-profile <dir> --publish <name>`,
+   the name the PC's (`steam-deck`, `linux-rx580`). It keeps the recording as
+   `assets/profile_recordings/<name>.profdata.xz`, in place of the one that PC had, and makes the profile again of all of
+   them, so no count of an older recording stays. Without `--publish` it only writes `work/longshot_vk.profdata`, for a
+   test build with `RX_VK_PGO=<file>`. It takes the `llvm-profdata` of the build tools, or another with
+   `--llvm-profdata`: of the same LLVM version as the compiler that counted. llvm-mingw's cannot read a Linux recording
+   (it is built without zlib), so publish one on Linux.
+4. Measure it against main's, and ship it in a pull request: the recording, `SHA256SUMS` beside it, the profile made
+   again, and the recording's note in `assets/profiles/README.md`.
+
+To drop a PC's recording, delete its file and run `merge-profile --remake`. `tests/py/test_pipeline_tour.py` fails when
+the recordings and the profile do not belong together.
 
 A profile holds function names, shape hashes and branch counts of Longshot's own renderer code, nothing of the game.
 

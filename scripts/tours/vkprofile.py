@@ -1,11 +1,15 @@
 """The renderer's play profile recorded on the tour's route (pipeline_tour.py run/tour --vk-profile) and merged into the
 profile the build uses (pipeline_tour.py merge-profile)."""
+import hashlib
 import json
+import lzma
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 import longshot_bridge
@@ -25,6 +29,9 @@ PGO_WAIT_S = 10           # (the writer looks every 500 ms; a written file comes
 RENDERERS = ("longshot_vk.so", "longshot_vk.dll")   # (beside the game's executable: host/rx_backend.c load_vulkan)
 VK_PROFILE = os.path.join("assets", "profiles", "longshot_vk.profdata.xz")
 VK_PROFILE_WORK = os.path.join("work", "longshot_vk.profdata")   # (a profile for RX_VK_PGO=<file>, before it is committed)
+# (the recordings VK_PROFILE is made of, one a PC; not under assets/profiles, which every release carries)
+RECORDINGS = os.path.join("assets", "profile_recordings")
+RECORDING = ".profdata.xz"
 
 
 def drop(path):
@@ -175,6 +182,11 @@ def profile_note(d, raws, tool, run=subprocess.run, today=None):
     except OSError:
         pass
     import platform
+    if not any(games):   # (no <name>.json beside a counter file: not the tour's, so what was played is not known here)
+        return "\n".join([
+            "- Recorded: %s, played by hand (fill in: the build, the GPU and driver, the OS and CPU, the settings, where and how "
+            "long)" % (today or time.strftime("%Y-%m-%d", time.gmtime())),
+            "- Compiler: %s (the llvm-profdata that merged it)" % llvm]) + "\n"
     return "\n".join([
         "- Recorded: %s, the pipeline tour (`scripts/pipeline_tour.py tour --vk-profile`), parts %s from a new save: %d games, "
         "%.0f minutes, an `RX_VK_PGO=gen` renderer on build %s; each game's counters cleared once it had control of Link and "
@@ -185,39 +197,102 @@ def profile_note(d, raws, tool, run=subprocess.run, today=None):
         "- Compiler: %s (the llvm-profdata that merged it)" % llvm]) + "\n"
 
 
+def merge(tool, out, inputs, run, sparse=False):
+    """llvm-profdata's merge of inputs into out. sparse: a function that never ran is left out, so it is compiled as if there
+    were no profile: in with a count of 0 it is taken for code that never runs, on GPUs that run it too"""
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    drop(out)
+    cmd = [tool, "merge", "-o", out] + inputs + (["--sparse"] if sparse else [])
+    print(" ".join(cmd), flush=True)
+    if run(cmd).returncode or not os.path.isfile(out) or not os.path.getsize(out):
+        raise SystemExit("pipeline_tour: merge-profile: llvm-profdata wrote no profile (%s)" % out)
+
+
+def pack(path):
+    """The file path as xz -9e (the preset 9, extreme): its bytes"""
+    with open(path, "rb") as f:
+        return lzma.compress(f.read(), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME)
+
+
+def recordings(root):
+    """The committed recordings: {their file's name: its bytes}, by name"""
+    folder, out = os.path.join(root, RECORDINGS), {}
+    for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if n.endswith(RECORDING):
+            with open(os.path.join(folder, n), "rb") as f:
+                out[n] = f.read()
+    return out
+
+
+def sums(profile, kept):
+    """SHA256SUMS' text of a committed profile's bytes and of the recordings it is made of ({name: bytes})"""
+    files = [(VK_PROFILE, profile)] + [(os.path.join(RECORDINGS, n), kept[n]) for n in sorted(kept)]
+    return "".join("%s  %s\n" % (hashlib.sha256(data).hexdigest(), rel.replace(os.sep, "/")) for rel, data in files)
+
+
+def remake(root, tool, run, new=None):
+    """The committed profile made again of every recording in assets/profile_recordings, and of nothing else: one replaced
+    or deleted there leaves none of its counts behind. new: (a file's name, its bytes), put in place of that recording.
+    Nothing is written before the new profile is made, and SHA256SUMS is of the very bytes it was made of"""
+    folder, kept = os.path.join(root, RECORDINGS), recordings(root)
+    if new:
+        kept[new[0]] = new[1]
+    if not kept:
+        raise SystemExit("pipeline_tour: merge-profile: no recording in %s" % folder)
+    with tempfile.TemporaryDirectory() as d:
+        parts = []
+        for n in sorted(kept):
+            parts.append(os.path.join(d, n[:-len(".xz")]))
+            with open(parts[-1], "wb") as f:
+                f.write(lzma.decompress(kept[n]))
+        merged = os.path.join(d, "merged", "longshot_vk.profdata")
+        merge(tool, merged, parts, run, sparse=True)
+        profile = pack(merged)
+    files = {os.path.join(root, VK_PROFILE): profile, os.path.join(folder, "SHA256SUMS"): sums(profile, kept).encode("utf-8")}
+    if new:
+        files[os.path.join(folder, new[0])] = new[1]
+    for path, data in files.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+    print("merge-profile: %s made of %s" % (VK_PROFILE, ", ".join(n[:-len(RECORDING)] for n in sorted(kept))))
+
+
 def merge_profile(args, root=ROOT, run=subprocess.run):
-    """The --vk-profile folder's counters merged by llvm-profdata into the renderer's play profile (work/longshot_vk.profdata,
-    which a build takes with RX_VK_PGO=<file>); --publish also writes the committed one, assets/profiles/longshot_vk.profdata.xz (xz
-    -9e), and the note for assets/profiles/README.md. Refused when there is nothing counted to merge"""
+    """The --vk-profile folder's counters merged by llvm-profdata into a play profile of the renderer (work/longshot_vk.profdata,
+    which a build takes with RX_VK_PGO=<file>). --publish <name>: also kept as that recording, in place of the one it had,
+    assets/profile_recordings/<name>.profdata.xz (xz -9e), the committed profile made again of all of them, and the note for
+    assets/profiles/README.md. --remake: only that, after a recording was deleted. Refused when there is nothing counted to
+    merge"""
+    tool = args.llvm_profdata or profdata_tool()
+    if args.remake:
+        if args.dir or args.publish is not None or args.out:
+            raise SystemExit("pipeline_tour: merge-profile: --remake takes the committed recordings alone")
+        remake(root, tool, run)
+        return 0
+    # (two words at least: never a name Windows keeps for a device, con or nul, which no checkout there could hold)
+    if args.publish is not None and not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)+", args.publish):
+        raise SystemExit("pipeline_tour: merge-profile: --publish %r: the PC in two words or more of a-z and 0-9, as steam-deck" %
+                         args.publish)
+    if not args.dir:
+        raise SystemExit("pipeline_tour: merge-profile: the folder of the counters, or --remake")
     d = os.path.abspath(args.dir)
     raws = sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".profraw")) if os.path.isdir(d) else []
     if not raws:
-        raise SystemExit("pipeline_tour: merge-profile: no .profraw in %s (a run or tour with --vk-profile %s writes them)" % (d, d))
+        raise SystemExit("pipeline_tour: merge-profile: no .profraw in %s" % d)
     for raw in raws:
         why = raw_problem(raw)
         if why:
             raise SystemExit("pipeline_tour: merge-profile: %s: %s" % (raw, why))
-    tool = args.llvm_profdata or profdata_tool()
     out = os.path.abspath(args.out) if args.out else os.path.join(root, VK_PROFILE_WORK)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    if os.path.exists(out):
-        os.remove(out)
-    cmd = [tool, "merge", "-o", out] + raws
-    print(" ".join(cmd), flush=True)
-    if run(cmd).returncode or not os.path.isfile(out) or not os.path.getsize(out):
-        raise SystemExit("pipeline_tour: merge-profile: llvm-profdata wrote no profile (%s)" % out)
+    merge(tool, out, raws, run, sparse=bool(args.publish))
     print("merge-profile: %d games' counters in %s (%d bytes)" % (len(raws), out, os.path.getsize(out)))
     if args.publish:
-        import lzma
-        with open(out, "rb") as f:
-            data = f.read()
-        shipped = os.path.join(root, VK_PROFILE)
-        with open(shipped, "wb") as f:   # (as xz -9e: the preset 9, extreme)
-            f.write(lzma.compress(data, format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME))
+        kept = os.path.join(root, RECORDINGS, args.publish + RECORDING)
+        remake(root, tool, run, (args.publish + RECORDING, pack(out)))
         note = profile_note(d, raws, tool, run)
         with open(os.path.join(d, "README-note.md"), "w", encoding="utf-8") as f:
             f.write(note)
-        print("merge-profile: %s written (%d bytes). Its note, for assets/profiles/README.md in place of the Recorded, GPU and "
-              "driver, and Compiler lines (also in %s):\n%s" % (shipped, os.path.getsize(shipped),
-                                                                 os.path.join(d, "README-note.md"), note), end="")
+        print("merge-profile: %s written (%d bytes). Its note, for assets/profiles/README.md at %s (also in %s):\n%s" % (
+            kept, os.path.getsize(kept), args.publish, os.path.join(d, "README-note.md"), note), end="")
     return 0

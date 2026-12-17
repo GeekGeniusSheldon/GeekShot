@@ -9,7 +9,8 @@ title. The game is driven through the control bridge (host/control.c, docs/dev/r
     python -I scripts/pipeline_tour.py run  --game <game folder> --out <dir> [--name play] [--part <part>] [--first <stop>] [--stops N]
                                             [--skip-opening] [--env NAME=VALUE ...] [--ini key=value ...] [--window WxH] [--dry-run]
                                             [--vk-profile <dir>] [--settle-quiet FRAMES] [--settle-max FRAMES]
-    python -I scripts/pipeline_tour.py merge-profile <vk-profile dir> [--out <file>] [--publish] [--llvm-profdata <path>]
+    python -I scripts/pipeline_tour.py merge-profile <vk-profile dir> [--out <file>] [--publish <name>] [--llvm-profdata <path>]
+    python -I scripts/pipeline_tour.py merge-profile --remake [--llvm-profdata <path>]
     python -I scripts/pipeline_tour.py merge --out <file> <list> ...
     python -I scripts/pipeline_tour.py compare <new list> <old list>
     python -I scripts/pipeline_tour.py value <run dir> ... [--sub] [--floor 10]
@@ -50,8 +51,10 @@ of Link the counters are cleared (<file>.reset: the loading, the prepare and the
 they are written (<file>.dump) and moved to <dir>/<run name>.profraw, with <run name>.json saying where they were recorded. A
 renderer that takes neither request fails the run rather than leaving nothing. The pipeline lists are made as without it (the
 counting renderer is slower, its pipelines the same). merge-profile then merges <dir>/*.profraw with the toolchain's
-llvm-profdata into work/longshot_vk.profdata (a build takes it with RX_VK_PGO=<that file>); --publish also writes
-assets/profiles/longshot_vk.profdata.xz (xz -9e) and the note for assets/profiles/README.md (<dir>/README-note.md).
+llvm-profdata into work/longshot_vk.profdata (a build takes it with RX_VK_PGO=<that file>); --publish <name> also keeps it as
+that recording (assets/profile_recordings/<name>.profdata.xz, in place of the one it had), makes
+assets/profiles/longshot_vk.profdata.xz again of all the recordings, and writes the note for assets/profiles/README.md
+(<dir>/README-note.md). merge-profile --remake only makes it again, after a recording was deleted.
 
 compare: two lists' pipelines against each other (either may be a tour's merged <out>/<name>.bin, a run's states.bin or a
 tour.bin.xz): how many each has that the other lacks. A faster tour that loses nothing has none in the old list that the new lacks.
@@ -638,7 +641,7 @@ def tour(args):
                                                          "" if not rc else " (a run failed)"))
     if getattr(args, "vk_profile", None):
         raws = sorted(n for n in os.listdir(args.vk_profile) if n.endswith(".profraw")) if os.path.isdir(args.vk_profile) else []
-        print("tour %s: the renderer's counters of %d games in %s; merged by: python -I %s merge-profile %s [--publish]" % (
+        print("tour %s: the renderer's counters of %d games in %s; merged by: python -I %s merge-profile %s [--publish NAME]" % (
             args.name, len(raws), args.vk_profile, os.path.relpath(os.path.abspath(__file__), ROOT), args.vk_profile))
     return rc
 
@@ -776,10 +779,12 @@ def parser():
     t.add_argument("--compare-to", metavar="LIST", help="after the merge: how many pipelines LIST (an older tour's merged list, "
                    "or tour.bin.xz) has that this tour's lacks, and the other way round (compare)")
     mp = sub.add_parser("merge-profile", help="the --vk-profile counters merged into the renderer's play profile")
-    mp.add_argument("dir", help="the --vk-profile folder (its *.profraw)")
+    mp.add_argument("dir", nargs="?", help="the --vk-profile folder (its *.profraw)")
     mp.add_argument("--out", help="the merged profile (default work/longshot_vk.profdata, which RX_VK_PGO=<file> builds with)")
-    mp.add_argument("--publish", action="store_true", help="also write assets/profiles/longshot_vk.profdata.xz (xz -9e) and "
-                    "the note for assets/profiles/README.md")
+    mp.add_argument("--publish", metavar="NAME", help="also keep it as this PC's recording (steam-deck, linux-rx580...) in place of "
+                    "the one it had, and make assets/profiles/longshot_vk.profdata.xz again of all the recordings")
+    mp.add_argument("--remake", action="store_true", help="only make assets/profiles/longshot_vk.profdata.xz again of the recordings "
+                    "in assets/profile_recordings (one was deleted)")
     mp.add_argument("--llvm-profdata", metavar="PATH", help="this llvm-profdata, not the toolchain's (the compiler's that "
                     "built the counting renderer)")
     m = sub.add_parser("merge", help="lists merged, and what each added")

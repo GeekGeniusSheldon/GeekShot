@@ -805,10 +805,10 @@ def vk_profile(tour, a):
             if cmd[1:] == ["--version"]:
                 return types.SimpleNamespace(returncode=0, stdout="LLVM (http://llvm.org/):\n  LLVM version 23.1.5\n")
             with open(cmd[3], "wb") as f:
-                for raw in cmd[4:]:
+                for raw in (x for x in cmd[4:] if x != "--sparse"):
                     f.write(open(raw, "rb").read())
             return types.SimpleNamespace(returncode=0, stdout="")
-        args = types.SimpleNamespace(dir=prof, out=None, publish=True, llvm_profdata="/kit/llvm-profdata")
+        args = types.SimpleNamespace(dir=prof, out=None, publish="pc-b", remake=False, llvm_profdata="/kit/llvm-profdata")
         try:
             vkprofile.merge_profile(args, root, fake_run)
             fail("merge-profile merged an empty folder")
@@ -824,7 +824,7 @@ def vk_profile(tour, a):
             raws.append(raw)
         vkprofile.merge_profile(args, root, fake_run)
         merged = os.path.join(root, "work", "longshot_vk.profdata")
-        assert not (calls[0] != ["/kit/llvm-profdata", "merge", "-o", merged] + sorted(raws)), "merge-profile's command: %s" % calls[0]
+        assert not (calls[0] != ["/kit/llvm-profdata", "merge", "-o", merged] + sorted(raws) + ["--sparse"]), "merge-profile's command: %s" % calls[0]
         data = open(merged, "rb").read()
         assert (not (lzma.decompress(open(os.path.join(root, vkprofile.VK_PROFILE), "rb").read()) != data or \
                 "preset=9 | lzma.PRESET_EXTREME" not in src)), "--publish does not write the merged profile as xz -9e"
@@ -832,9 +832,56 @@ def vk_profile(tour, a):
         for want in ("Fake GPU, driver 1", "child-overworld, dungeons", "2 games", "v0.0.0-test", "LLVM version 23.1.5",
                      "play-dungeons-1", time.strftime("%Y-%m-%d", time.gmtime())[:4]):
             assert not (want not in note), "the profile's note lacks %r:\n%s" % (want, note)
-        os.remove(os.path.join(root, vkprofile.VK_PROFILE))
-        vkprofile.merge_profile(types.SimpleNamespace(dir=prof, out=os.path.join(d, "own.profdata"), publish=False,
-                                                 llvm_profdata="/kit/llvm-profdata"), root, fake_run)
+        by_hand = vkprofile.profile_note(prof, [os.path.join(prof, "hand.profraw")], "/kit/llvm-profdata", fake_run)
+        assert "played by hand" in by_hand and "tour" not in by_hand, "a hand recording's note: %s" % by_hand
+        # (the recordings, each its own file: the committed profile is made of them and nothing else, whichever is added,
+        # replaced or deleted)
+        kept, shipped = os.path.join(root, vkprofile.RECORDINGS), os.path.join(root, vkprofile.VK_PROFILE)
+        def ships():
+            assert open(os.path.join(kept, "SHA256SUMS"), encoding="utf-8").read() == vkprofile.sums(
+                open(shipped, "rb").read(), vkprofile.recordings(root)), "SHA256SUMS is not of now"
+            return lzma.decompress(open(shipped, "rb").read())
+        assert ships() == data, "the one recording is not the profile"
+        open(os.path.join(kept, "pc-a.profdata.xz"), "wb").write(lzma.compress(b"another PC's"))
+        with open(raws[0], "ab") as f:   # (another recording of that PC)
+            f.write(b"newer")
+        vkprofile.merge_profile(args, root, fake_run)
+        newer = open(merged, "rb").read()
+        assert newer != data and b"newer" in newer, "the counters did not change"
+        assert lzma.decompress(open(os.path.join(kept, "pc-b.profdata.xz"), "rb").read()) == newer, "the old recording is kept"
+        assert ships() == b"another PC's" + newer, "a recording published again is not in place of its old one"
+        # (the profile cannot be made, as with a recording this llvm-profdata does not read: everything stays as it was)
+        def there():
+            files = [shipped] + [os.path.join(kept, n) for n in sorted(os.listdir(kept))]
+            return {f: open(f, "rb").read() for f in files}
+        was = there()
+        with open(raws[0], "ab") as f:
+            f.write(b"newest")
+        def no_remake(cmd, **kw):
+            return types.SimpleNamespace(returncode=1) if any("pc-a" in x for x in cmd) else fake_run(cmd, **kw)
+        try:
+            vkprofile.merge_profile(args, root, no_remake)
+            fail("a profile that could not be made passed")
+        except SystemExit:
+            pass
+        assert there() == was, "a failed remake replaced a file"
+        remade = types.SimpleNamespace(dir=None, out=None, publish=None, remake=True, llvm_profdata="/kit/llvm-profdata")
+        os.remove(os.path.join(kept, "pc-b.profdata.xz"))
+        vkprofile.merge_profile(remade, root, fake_run)
+        assert ships() == b"another PC's", "a deleted recording's counts are still in the profile"
+        os.remove(os.path.join(kept, "pc-a.profdata.xz"))
+        for bad in (remade, types.SimpleNamespace(**dict(vars(args), publish="../x")),
+                    types.SimpleNamespace(**dict(vars(args), publish="con")), types.SimpleNamespace(**dict(vars(args), publish="")),
+                    types.SimpleNamespace(**dict(vars(args), dir=None)),
+                    types.SimpleNamespace(**dict(vars(args), remake=True))):
+            try:
+                vkprofile.merge_profile(bad, root, fake_run)
+                fail("merge-profile took %s" % bad)
+            except SystemExit:
+                pass
+        os.remove(shipped)
+        vkprofile.merge_profile(types.SimpleNamespace(dir=prof, out=os.path.join(d, "own.profdata"), publish=None,
+                                                 remake=False, llvm_profdata="/kit/llvm-profdata"), root, fake_run)
         assert not (not os.path.isfile(os.path.join(d, "own.profdata")) or os.path.exists(os.path.join(root, vkprofile.VK_PROFILE))), "merge-profile --out without --publish"
         for bad, why in ((b"not a profile at all, no" + bytes(16), "not an LLVM raw profile"),
                          (RAW_MAGIC + struct.pack("<QQQ", 10, 0, 0) + bytes(64), "no counted functions")):
@@ -963,6 +1010,14 @@ class PipelineTour(unittest.TestCase):
 
     def test_vk_profile(self):
         vk_profile(self.tour, self.a)
+
+    def test_the_committed_profile_is_the_recordings(self):
+        from tours import vkprofile
+        with open(os.path.join(ROOT, vkprofile.RECORDINGS, "SHA256SUMS"), encoding="utf-8") as f:
+            committed = f.read()
+        with open(os.path.join(ROOT, vkprofile.VK_PROFILE), "rb") as f:
+            self.assertEqual(committed, vkprofile.sums(f.read(), vkprofile.recordings(ROOT)),
+                             "a recording changed and the profile was not made again: python -I scripts/pipeline_tour.py merge-profile --remake")
 
     def test_game_copy(self):
         game_copy(self.tour)
