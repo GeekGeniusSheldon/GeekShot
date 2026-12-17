@@ -2,6 +2,7 @@
 // own stand-ins): create's UNDEFINED -> TRANSFER_DST -> clear -> ATTACHMENT, texture_transition_layout and
 // UploadLayoutGuard's r.upload/r.cmd order, begin_pass/clear_depth_stencil (Rule 5), the transfers' layouts.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "source_text.h"
@@ -229,8 +230,11 @@ void widen8_before_pass(VkCommandBuffer, uint64_t) {}   // (Widen8: MoltenVK onl
 struct MeshBatchSt { bool open = false; void draw(int, uint16_t, bool) {} void split() {} };
 struct MeshBp { std::vector<VkCommandBuffer> segs; MeshBatchSt st; };   // (MeshBatch: no batch opens here)
 VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) { return cmd; }
+template <class... A> void perf_cleared(A&&...) {}
 MeshBp& mesh_bp() { static MeshBp b; return b; }
 template <class T, class R> bool mesh_batch_open(VkCommandBuffer, const T&, const R&) { return false; }
+bool perf_timeline_on() { return false; }
+template <class T> void perf_pass_begins(VkCommandBuffer, const T&, const VkRenderingAttachmentInfo*, VkImageAspectFlags) {}
 int64_t st_passes = 0, st_clears = 0, st_load_op_clears = 0;
 struct Trans { Texture* tex; VkImageLayout from, to; bool discard; };
 struct Begin {

@@ -49,6 +49,9 @@ template <class... A> static bool drawid_indirect(A&&...) { return false; }
 template <class... A> static void census_draw(A&&...) {}
 template <class... A> static void census_fan_draw(A&&...) {}
 template <class... A> static void provoking_note(A&&...) {}
+template <class... A> static void perf_drawn(A&&...) {}
+static bool perf_timeline_on() { return false; }
+namespace perf_lines { inline bool lines() { return false; } }
 #include "cut/u8_restart.inc"
 void draw(const DrawArgs& d) {
     VkCommandBuffer cmd = 0;

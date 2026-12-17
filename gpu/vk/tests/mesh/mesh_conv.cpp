@@ -306,6 +306,8 @@ TEST_CASE("RX_VK_MESH_CONV: every indirect mesh draw reads its arguments' count 
     const mesh_conv::Ops& ops = variant == "clearbuf_passes" ? clear : Replay::ops;
     // (the op kinds: as the list's walk, and still so once the list the Ops was made from is overwritten: a table)
     CHECK(kinds_match(Replay::ops, Replay::pass_ops, np, "the replay's Ops"));
+    // (RX_VK_PERF_LINES' discard op is a pass op: the scan goes on past it as it does without the switch)
+    CHECK(mesh_conv::kind_of(Replay::ops, NOP_DISCARD) == mesh_conv::OpKind::Pass);
     CHECK(kinds_match(clear, clear_ops.data(), clear_ops.size(), "the Ops with buffer clears added"));
     {
         std::vector<uint32_t> list(Replay::pass_ops, Replay::pass_ops + np);

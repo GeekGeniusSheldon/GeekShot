@@ -143,6 +143,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "intel_compiles.h"   // (intel_prepare_workers: the preparation's threads where Intel's compiler takes them side by side)
 #include "compute_pin.h"
 #include "mesh_conv.h"   // (RX_VK_MESH_CONV: the indirect mesh draws' ring slots and the batch at the game's barriers)
+#include "vk_perf.h"   // (PerfInstr: RX_VK_PERF_LINES, RX_VK_GPU_TIMELINE)
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
 #include "pipe_fast.h"       // (RX_VK_PIPE_FAST: EDS3-aware 256x2 L1 pipeline cache & direct key computation)
 #include "ubo_ssbo_fast.h"   // (RX_VK_UBO_SSBO_FAST: g_ub_active bypass and 64x2-way L1 ReadSpanTable)
@@ -249,6 +250,7 @@ bool count_rewrite_records(VkCommandBuffer cmd, const BufferRef& args, uint64_t 
     const SegArenaRef dst = seg_arena_take((uint64_t)max_draws * record, align);
     if (!dst) return *why = "no room in the recording's arena for its records", false;
     const count_draws::Window cw = count_draws::window(cnt.offset, 4, align);
+    perf_lines::why(perf_lines::PassEnd::CountDraw);
     end_pass(cmd);
     full_barrier(cmd, "barrier (before a count draw's records)");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cp.pipe);
@@ -387,6 +389,20 @@ void draw_drawid_report(const char* when, double frames) {
     l_ind = ind, l_idx = idx, l_tess = tess, l_fan = fan, l_fi = fi, l_un = un;
 }
 
+/// (PerfInstr: RX_VK_PERF_LINES L3, L4, L6; RX_VK_GPU_TIMELINE's pass labels) a draw recorded into the open pass
+void perf_drawn(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo, int pass_draws) {
+    if (perf_lines::lines()) {
+        perf_lines::DrawFacts f;
+        f.index8 = d.indexed && d.itype == 0 && d.prim != NVN_DRAW_PRIMITIVE_QUADS && !draw_glue::drawn_16bit();   // (Widen8: bound 16-bit)
+        f.fan = topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+        f.occ = d.occ_pool != VK_NULL_HANDLE;
+        f.fallback = p.fallback && d.mesh;
+        f.writes_memory = draw_glue::writes_memory(p);
+        perf_lines::pass_draw(f);
+        for (const Texture* t : draw_glue::sampled()) perf_lines::discard_read(t->gpu, perf_lines::Read::Sampled);
+    }
+    if (perf_timeline_on() && pass_draws == 1) perf_span_prog(cmd, p.key);
+}
 
 // ---- (longshot, IndirectQuads) Quad draws, counted for the frame statistics (draw_quad_report). Quads have no Vulkan topology:
 // draw() makes a direct quad draw's triangles in the stream ({v0, v1, v2, v0, v2, v3} a quad, quad_draws.h), and rewrites an indirect

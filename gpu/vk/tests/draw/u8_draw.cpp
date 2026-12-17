@@ -207,6 +207,9 @@ struct PipeEntry {};
 template <class... A> static void census_draw(A&&...) {}
 template <class... A> static void census_fan_draw(A&&...) {}
 template <class... A> static void provoking_note(A&&...) {}
+template <class... A> static void perf_drawn(A&&...) {}
+static bool perf_timeline_on() { return false; }
+namespace perf_lines { inline bool lines() { return false; } }
 static void draw_tail(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo) {
     const Program p;
     const Targets at;

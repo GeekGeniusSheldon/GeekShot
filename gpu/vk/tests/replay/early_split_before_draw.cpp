@@ -1,6 +1,7 @@
 // RX_VK_READBACK_EARLY's end after a writer keeps RX_VK_SPLIT_BEFORE_DRAW's rule: where a part ends only before a plain
 // draw (Intel by default) the writer's part ends at the next plain draw, so no part begins with a mesh draw or a dispatch;
 // elsewhere right after the writer (the Steam Deck). The replay loop's steps cut from vk_replay.cpp run on op streams.
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"

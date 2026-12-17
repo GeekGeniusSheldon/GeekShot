@@ -66,6 +66,7 @@ namespace {
 static void wait_value(uint64_t) { unlimited_waits++; }
 #include "cut/rb_wait_value.inc"
 static int waited_whole_value, diag_waits, held_back, in_place;
+static bool waited_value, waited_part, waited_held;   // (PerfInstr L5: what the wait was for)
 static bool replay_behind() { return false; }
 static void wait_queue_empty() {}
 static void whole_wait(uint64_t) { waited_whole_value++; }   // (readback_wait_value, in the choice)

@@ -201,6 +201,10 @@ struct MeshTally {
     std::atomic<int64_t> groups_past{0}, count_dispatches{0};
 } mesh_tally;
 uint64_t mesh_census_row(const Program&) { return 0; }
+namespace perf_lines {
+enum class PassEnd : uint8_t { MeshFallback };
+inline void why(PassEnd) {}
+}   // namespace perf_lines
 void end_pass(VkCommandBuffer) {}
 void full_barrier(VkCommandBuffer, const char* = "barrier (other)") {}
 // (fallback_record's narrow barriers since bda37021b: an order the model's in-order commands keep anyway)

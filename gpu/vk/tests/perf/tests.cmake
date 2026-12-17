@@ -9,3 +9,5 @@ ls_test(perf_first_frame SOURCES perf_first_frame.cpp CUTS perf_first_frame INCL
         FLAGS -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(perf_failed_programs SOURCES perf_failed_programs.cpp CUTS perf_failed_start perf_failed_summary
         INCLUDES "${REPO}/gpu/vk" WARN)
+# (PerfInstr: perf_lines.h's bookkeeping on the CPU, the source checks being tests/test_perf_lines.py's; its costs not timed here)
+ls_test(perf_lines SOURCES "${REPO}/tests/perf_lines_test.cpp" INCLUDES "${REPO}/gpu/vk" NO_DOCTEST NEEDS vulkan_headers ARGS --no-cost WARN)

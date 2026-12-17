@@ -1,5 +1,6 @@
 // RX_VK_CMD_FAST (vk_draw.cpp, cut): descriptor update templates, push-constant dedup, the pass's rt_serial shortcut and
 // draw_hazards' empty-sample exit, each with the switch off as before; and where the recorder and loader carry them.
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <iterator>
@@ -140,6 +141,8 @@ static void widen8_before_pass(VkCommandBuffer, uint64_t) {}
 struct MeshBp { std::vector<VkCommandBuffer> segs; };
 static MeshBp& mesh_bp() { static MeshBp b; return b; }
 template <class T, class R> static bool mesh_batch_open(VkCommandBuffer, const T&, const R&) { return false; }
+static bool perf_timeline_on() { return false; }
+template <class T> static void perf_pass_begins(VkCommandBuffer, const T&, const VkRenderingAttachmentInfo*, VkImageAspectFlags) {}
 static bool depth_aspect(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT; }
 static bool has_stencil(VkFormat) { return false; }
 static int64_t st_passes = 0;

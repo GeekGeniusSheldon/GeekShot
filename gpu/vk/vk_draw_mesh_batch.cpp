@@ -151,6 +151,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: inline draw/descriptor/pass lean guards)
 #include "vk_draw_quirks.h"
 #include "vk_draw_mesh_batch.h"
+#include "perf_lines.h"   // (the bench's B arm: perf_lines::bench_b)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -167,14 +168,16 @@ int mesh_batch_members() {
     }();
     return n;
 }
-/// Whether this recording thread batches now: on MoltenVK alone (KosmicKrisp and every other driver never), with RX_VK_MESH_BATCH not 0, the replay recording its own command buffers in order (no recorder
+/// Whether this recording thread batches now: on MoltenVK alone (KosmicKrisp and every other driver never), with RX_VK_MESH_BATCH not 0 or
+/// the bench's B arm asking for it (RX_VK_BENCH_AB=mesh_batch), the replay recording its own command buffers in order (no recorder
 /// thread, no parallel replay), and none of the tools that record work around a pass (dumps, probes, draw statistics, a pass a draw)
 #if LS_MAC_PATHS   // (elsewhere vk_draw_mesh_batch.h's stand-in: mac_paths.h)
 bool mesh_batch_on() {
     if (!dev.policy.mesh_batch) return false;
-    if (!mesh_batch_members()) return false;
     static const bool tools = probe_on() || getenv("RX_VK_DRAW_STATS") || env_on("RX_VK_BARRIER_EVERY_DRAW");
-    return !tools && !dump_on() && !rec::on();
+    if (tools || dump_on() || rec::on()) return false;
+    // (the bench's B arm asked last: only where it turns batching on, perf_lines::bench_b's count)
+    return mesh_batch_members() || perf_lines::bench_b("mesh_batch");
 }
 #endif
 /// The members a batch may hold

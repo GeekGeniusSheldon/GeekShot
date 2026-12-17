@@ -2,6 +2,7 @@
 // after other work or on another command buffer, else fragment-side; RX_VK_PASS_BARRIER=full, RX_VK_GAME_BARRIER_FRAG=0.
 // And the sources: every vkCmd* is counted by vk_work.h or known to need no count, every library recording as other work.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan_core.h>
 #include "self_run.h"
 #include "source_text.h"

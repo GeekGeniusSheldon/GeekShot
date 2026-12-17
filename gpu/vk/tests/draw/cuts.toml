@@ -262,13 +262,13 @@ parts = [
 [[pb_barriers.mutant]]
 name = "other work ignored"
 replace = [
-  ["if (always_full || other_work_since_barrier || cmd != last_barrier_cmd ||", "if (always_full || cmd != last_barrier_cmd ||"],
+  ["always_full || other_work_since_barrier || cmd != last_barrier_cmd ||", "always_full || cmd != last_barrier_cmd ||"],
 ]
 
 [[pb_barriers.mutant]]
 name = "another command buffer trusted"
 replace = [
-  ["other_work_since_barrier || cmd != last_barrier_cmd || work_epoch", "other_work_since_barrier || work_epoch"],
+  ["other_work_since_barrier || cmd != last_barrier_cmd ||", "other_work_since_barrier ||"],
 ]
 
 [[pb_barriers.mutant]]

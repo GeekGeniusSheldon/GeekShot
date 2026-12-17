@@ -2,6 +2,7 @@
 // uniform updates land in stream order as one copy behind one barrier, split where bytes overlap, the buffer changes,
 // the stream moves or is full; bytes no import holds go to the CPU.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "std_all.h"

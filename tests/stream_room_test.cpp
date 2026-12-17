@@ -41,6 +41,7 @@
 #include "fan_indirect.h"
 #include "flat_map.h"
 #include "mesh_batch.h"
+#include "perf_lines.h"
 #include "provoking.h"
 #include "quad_draws.h"
 #define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
@@ -270,6 +271,8 @@ template <typename... A> void motion_capture_after(A&&...) {}   // (#1449: no pr
 void census_draw(const NvnState&, uint64_t) {}
 void provoking_note(const NvnState&, const Program&, const DrawArgs&, VkPrimitiveTopology) {}
 void census_fan_draw(PipeEntry&, VkPipeline, VkPrimitiveTopology, int) {}
+bool perf_timeline_on() { return false; }
+void perf_drawn(VkCommandBuffer, const Program&, const DrawArgs&, VkPrimitiveTopology, int) {}
 bool quad_rotated() { return true; }   // (Apple: quad_draws::rotated)
 void quad_drawn(const Program&, bool) {}
 @SIZES@

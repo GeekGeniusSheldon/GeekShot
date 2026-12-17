@@ -88,6 +88,10 @@ BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool) { return ++binds, BufferRef{
 bool mesh_ring_slot(uint32_t, uint64_t* off, uint64_t* start) { *off = 48; *start = 48; return true; }
 void end_pass(VkCommandBuffer) {}
 
+namespace perf_lines {
+enum class PassEnd : uint8_t { Unnamed, MeshArgs, MeshFallback };
+inline void why(PassEnd) {}
+}
 
 struct SpanPiece { VkBuffer buffer = VK_NULL_HANDLE; uint64_t offset = 0, size = 0; };
 struct SpanRef {

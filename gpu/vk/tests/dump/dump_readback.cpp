@@ -3,6 +3,7 @@
 // completed submission and the cleanup; each with coherent or not and implicit host visibility or not (56 runs).
 #define VK_NO_PROTOTYPES
 #define _CRT_SECURE_NO_WARNINGS
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "ls_paths.h"
 #include "gpu/vk/compat/longshot_env.h"

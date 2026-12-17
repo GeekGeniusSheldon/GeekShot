@@ -23,6 +23,7 @@ static void dlssg_hold(int64_t game_at, int64_t game_wait) {
 }
 struct QueueLock { void lock() {} void unlock() {} };
 int64_t present_game_at = 0;
+int64_t present_perf_host = 0;   // (PerfInstr T1: carried with the present, as game_at)
 int64_t present_game_wait = 0;
 #include "cut/hold_decls.inc"
 static long long recorded = 0;   // (stands in for framegen_record's reads)

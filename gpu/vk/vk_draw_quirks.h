@@ -85,6 +85,7 @@ bool reserve(uint64_t n, uint64_t align);
 VkBuffer stream();                                   // (the recording's stream, VK_NULL_HANDLE without one)
 uint8_t* stream_mapped();                            // (its mapping, nullptr without one)
 bool pass_open();
+bool drawn_16bit();                                  // (Widen8: the draw binds widened indices)
 bool writes_memory(const Program& p);
 const std::vector<const Texture*>& sampled();       // (the draw's sampled attachments)
 uint64_t index_extent(const DrawArgs& d);
@@ -109,6 +110,7 @@ bool drawid_indirect(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology 
 inline bool drawid_indirect(VkCommandBuffer, const Program&, VkPrimitiveTopology, const drawid_direct::Record&) { return false; }
 #endif
 void draw_drawid_report(const char* when, double frames);
+void perf_drawn(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo, int pass_draws);
 bool quad_rotated();
 void quad_drawn(const Program& p, bool indirect);
 bool quad_lost(const DrawArgs& d, const char* why);

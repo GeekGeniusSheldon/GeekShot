@@ -134,6 +134,7 @@ void gprof_begin_recording(int,VkCommandBuffer,VkCommandBuffer){}
 void texture_complete_writes(uint64_t){}   // (vk_texture.cpp: the finished writes' bookkeeping)
 namespace fps_stats { enum RenderPart { kRtWork, kRtGpu, kRtIdle }; }
 struct FpsRtWait { explicit FpsRtWait(int) {} ~FpsRtWait() {} };   // (vk_fps.h: the FPS counter's render lane, a scope)
+void perf_part_begin(int,VkCommandBuffer){}   // (PerfInstr T1: the recording's part on the GPU timeline; RX_VK_GPU_TIMELINE off here)
 uint64_t completed(){return 0;}
 void memory_recording_value(uint64_t,uint64_t){} void memory_recording_part(uint64_t){} void texture_begin_recording(VkCommandBuffer,uint64_t){}
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice,uint32_t,const VkFence*,VkBool32,uint64_t){read_pending();pending.clear();return VK_SUCCESS;}

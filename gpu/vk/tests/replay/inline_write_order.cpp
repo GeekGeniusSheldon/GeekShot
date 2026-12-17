@@ -2,6 +2,7 @@
 // overlapping inline GPU writes keep stream order with barrier deduplication; unaligned writes are copied from the
 // recording's stream; only writes no import holds fall back to the CPU.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "std_all.h"

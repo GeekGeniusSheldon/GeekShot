@@ -2,6 +2,7 @@
 // only once the GPU completed their last use: not by CPU frames, issued or batched signals, or out-of-order retirement.
 // The real submission code of vk_replay.cpp over a queue that runs only on advance(). One process per case.
 #define _CRT_SECURE_NO_WARNINGS
+#include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "settings_stand_in.h"
 #include <vulkan/vulkan.h>
@@ -74,6 +75,12 @@ void gprof_submitted(int slot, bool) {
     flushed_slot = -1;
 }
 void gpu_time_end(Recording&) {}
+void perf_part_submit(int) {}   // (PerfInstr T1: the part's submit on the CPU's clock; RX_VK_GPU_TIMELINE off here)
+void perf_part_held(int) {}
+void perf_batch_sent() {}
+struct Texture;
+Texture* bench_hash_tex = nullptr;   // (PerfInstr B1: no bench here)
+bool perf_bench_copy(Texture*, VkCommandBuffer) { return false; }
 void end_pass(VkCommandBuffer) {}
 void flush_ub_updates(VkCommandBuffer) {}
 void memory_end_submission(VkCommandBuffer, uint64_t) {}

@@ -156,7 +156,7 @@ def at_draw_checks(draw):
              "n = held.buffer == ib.buffer && held.offset == ib.offset ? to_end : 0;",
              "if (!n || cmd != rec_cmd || !cur || n > (indirect ? widen8::kMostIndirect : widen8::kMostDirect) || !w8_pipe().pipe ||",
              "!(dst = seg_arena_take(widen8::dst_bytes(n), align))) {", "w8_tally.at_draw_unbound.fetch_add(1",
-             "if (keeps) {", "end_pass(cmd);",
+             "if (keeps) {", "perf_lines::why(perf_lines::PassEnd::Index8Raw);\n        end_pass(cmd);",
              "w8_at_draw = {w8_serial + 1, c, {d.ibuf, indirect ? 0 : (uint64_t)d.count, indirect}, ib, dst, n};"]
     for a, b in zip(order, order[1:]):
         before(fn, a, b, "widen8_before_draw")
@@ -187,6 +187,9 @@ def at_draw_checks(draw):
     theirs = " ".join(dyn[dyn.index("d.restart = ") + 12:dyn.index(";", dyn.index("d.restart = "))].split())
     if mine != theirs:
         raise SystemExit("draw_restart is not dynamic_state's primitive restart rule: %r, %r" % (mine, theirs))
+    perf = (VK / "perf_lines.h").read_text(encoding="utf-8")
+    if "Index8Raw," not in perf or '"a draw\'s other work",\n                                         "restart-off 8-bit indices"};' not in perf:
+        raise SystemExit("perf_lines.h: PerfInstr L1 does not name the pass ends of the widening at the draw")
 
 
 def bind_checks(draw):
@@ -208,12 +211,19 @@ def bind_checks(draw):
     before(d, "widen8_drawn(cmd, p);", "if (d.mesh) {", "draw: every draw's memory writes noted, mesh and quad draws too")
     before(d, "widen8_drawn(cmd, p);", "if (d.prim == NVN_DRAW_PRIMITIVE_QUADS) {   // (quads", "draw: quad draws' writes noted")
     dr = function(draw, "void widen8_drawn(VkCommandBuffer cmd, const Program& p) {")
-    need(dr, ["t.live(w8_serial, (uint64_t)(uintptr_t)cmd)", "t.drawn(writes_memory(p));"], "widen8_drawn")
+    need(dr, ["w8_drawn16 = false;", "t.live(w8_serial, (uint64_t)(uintptr_t)cmd)", "t.drawn(writes_memory(p));"], "widen8_drawn")
     rg = function(draw, "W8Bind widen8_range(VkCommandBuffer cmd, const DrawArgs& d, const BufferRef& ib, bool restart) {")
     need(rg, ["if (!dev.index8_raw || restart) return {};",
               "pass().open ? t.find(w8_serial, c, d.ibuf, indirect ? 0 : (uint64_t)d.count, indirect,",
               "(uint64_t)(uintptr_t)ib.buffer, ib.offset)", "(r ? w8_tally.off_at_draw : w8_tally.off_8bit).fetch_add(1",
-              "return {(VkBuffer)(uintptr_t)r->dst_buffer, r->dst_offset};"], "widen8_range")
+              "w8_drawn16 = true;", "return {(VkBuffer)(uintptr_t)r->dst_buffer, r->dst_offset};"], "widen8_range")
+    # (perf_drawn lives in vk_draw_quirks.cpp; it reads w8_drawn16 through draw_glue::drawn_16bit)
+    quirks = (VK / "vk_draw_quirks.cpp").read_text(encoding="utf-8")
+    perf = function(quirks, "void perf_drawn(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo,")
+    if "f.index8 = d.indexed && d.itype == 0 && d.prim != NVN_DRAW_PRIMITIVE_QUADS && !draw_glue::drawn_16bit();" not in perf:
+        raise SystemExit("perf_drawn: PerfInstr's L3 counts a draw bound with widened indices as one MoltenVK splits for")
+    if "bool drawn_16bit() { return w8_drawn16; }" not in draw:
+        raise SystemExit("draw_glue::drawn_16bit: not Widen8's w8_drawn16")
     rep = function(draw, "void draw_index8_report(const char* when) {")
     if "widen8_report(when);" not in rep:
         raise SystemExit("draw_index8_report: the widening is not reported with the frame statistics")

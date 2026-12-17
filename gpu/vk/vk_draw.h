@@ -155,6 +155,9 @@ void draw_fan_indirect_report(const char* when, double frames);
 /// and in all: direct (with flat-interpolated inputs, reading the primitive id) and indirect (left out; with a count, indexed). With
 /// the frame statistics ("at present N"). Log-only
 void draw_quad_report(const char* when, double frames);
+/// (longshot, PerfInstr; perf_lines.h, RX_VK_PERF_LINES only) Each op the replay records, before it is: what a pass end it causes
+/// means (L1), NVN's discards (NOP_DISCARD) and the copies that read a texture (L4). Log-only
+void draw_perf_op(NvnState& s, uint32_t op, const uint8_t* a, uint32_t avail);
 /// (longshot, ModeCensus; Apple only, mode_census.h) The graphics pipelines built and draws recorded by polygon mode, and the indexed
 /// strip or fan draws with restart off and those whose indices hold the all-ones value, so far: with the frame statistics ("at present
 /// N") and at close ("at close")

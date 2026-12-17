@@ -176,6 +176,7 @@ static void gpu_time_begin(Recording& r) {
     vkCmdSetLineWidth(r.cmd, 5.0f);
 }
 static void gprof_begin_recording(int, VkCommandBuffer, VkCommandBuffer) {}
+static void perf_part_begin(int, VkCommandBuffer) {}   // (PerfInstr T1: none here)
 static void memory_recording_part(uint64_t) {}
 static uint64_t completed() { return 0; }
 static void memory_recording_value(uint64_t, uint64_t) {}

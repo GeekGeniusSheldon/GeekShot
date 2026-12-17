@@ -15,6 +15,7 @@
 
 #include "vk_draw.h"
 #include "vk_internal.h"
+#include "vk_perf.h"   // (PerfInstr: whether its lines want the host's sleeps timed)
 
 namespace mkwvk {
 
@@ -115,9 +116,9 @@ void fps_presented() {
     static int64_t last_other[2] = {}, last_rt[fs::kRtParts] = {};
     tt.presenter = true;
     if (hold_gap.exchange(false, std::memory_order_acq_rel)) last_at = 0;   // (a hold in the background: no frame across it)
-    {   // (the host times its sleeps only while the Breakdown shows: told when that changes)
+    {   // (the host times its sleeps only while the Breakdown shows, the summary runs, or the PerfInstr lines ask: told when that changes)
         static int told = 0;
-        const int on = level >= fs::kBreakdown || perf;
+        const int on = level >= fs::kBreakdown || perf || perf_wants_sleep_timing();
         if (on != told && host->fps_timing) host->fps_timing(on), told = on;
     }
     if (level < fs::kFrameTime && !perf) {

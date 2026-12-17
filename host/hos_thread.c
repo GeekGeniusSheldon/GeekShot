@@ -2062,16 +2062,49 @@ int hos_site_present_poll_sleep(Ctx *A64_NOESC c) {
     }
     return 0;
 }
+/* (longshot, PerfInstr) The present poll's sleeps in progress: how many, and the sum of their starts, beside hos_poll_slept_ns
+   (the ones ended). The three change together under poll_seq (odd while a writer changes them; writers take turns on it), so a
+   reader's snapshot (a readback wait's start and end, PerfInstr L5) sees a sleep either in progress or ended, never both or
+   neither: a wait that starts and ends inside one sleep is counted inside it, and one that straddles a wake only from its start */
+static volatile int64_t poll_seq, poll_active, poll_since_sum;
+static void poll_write(int64_t active, int64_t since, int64_t slept) {
+    for (;;) {
+        int64_t q = __atomic_load_n(&poll_seq, __ATOMIC_RELAXED);
+        if (!(q & 1) && __atomic_compare_exchange_n(&poll_seq, &q, q + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) break;
+    }
+    __atomic_thread_fence(__ATOMIC_RELEASE);   /* (the odd seq seen before any of the stores below: a seqlock's write side) */
+    __atomic_store_n(&poll_active, poll_active + active, __ATOMIC_RELAXED);
+    __atomic_store_n(&poll_since_sum, poll_since_sum + since, __ATOMIC_RELAXED);
+    __atomic_store_n(&hos_poll_slept_ns, hos_poll_slept_ns + slept, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&poll_seq, 1, __ATOMIC_RELEASE);
+}
+/* (host/rx_backend.c host_slept_ns) the present poll's sleeps so far, the elapsed part of those still asleep included */
+int64_t hos_poll_asleep_ns(void) {
+    for (;;) {
+        const int64_t q = __atomic_load_n(&poll_seq, __ATOMIC_ACQUIRE);
+        if (q & 1) continue;
+        const int64_t slept = __atomic_load_n(&hos_poll_slept_ns, __ATOMIC_RELAXED);
+        const int64_t active = __atomic_load_n(&poll_active, __ATOMIC_RELAXED);
+        const int64_t since = __atomic_load_n(&poll_since_sum, __ATOMIC_RELAXED);
+        const int64_t now = active ? hos_now_ns() : 0;   /* (inside the window: the sleeps were still in progress at now) */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&poll_seq, __ATOMIC_RELAXED) != q) continue;
+        if (!active) return slept;
+        const int64_t in = active * now - since;
+        return slept + (in > 0 ? in : 0);
+    }
+}
 static void slept_since(int present_poll, int64_t t0) {
     if (!t0) return;
     const int64_t d = hos_now_ns() - t0;
-    if (present_poll) InterlockedAdd64(&hos_poll_slept_ns, d);
+    if (present_poll) poll_write(-1, -t0, d);
     else hos_slept_ns[1] += d;
 }
 HLE(_ZN2nn2os11SleepThreadENS_8TimeSpanE) {
     const int64_t t0 = hos_fps_timing ? hos_now_ns() : 0;
     const int present_poll = present_poll_next;   /* (present.pollSleep's mark, taken) */
     present_poll_next = 0;
+    if (present_poll && t0) poll_write(1, t0, 0);   /* (asleep from here: hos_poll_asleep_ns counts it as it goes) */
     hos_sleep_logged((int64_t)ARG(0), c->x[30]);
     slept_since(present_poll, t0);
 }
