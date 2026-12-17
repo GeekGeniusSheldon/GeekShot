@@ -1058,6 +1058,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "attached" => Ok(g.world.attached()),
+        "attachSlotsBusy" => Ok(json!(game_core::attach::busy(main.ok_or("attachSlotsBusy: off the main thread")?))),
         "bones" => {
             let key = str_of(a, "bones(key): the actor's key")?;
             g.world.bones(key).ok_or_else(|| format!("bones: no actor {key:?} (setActor first)"))

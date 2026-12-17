@@ -504,8 +504,10 @@ if (link && pot && attach(pot.actor, link.actor, { bone: "Head", offset: { x: 0,
     if (item) attach(item.actor, link.actor, { bone: HAND });
   });
   ```
-- **Limits**: a mod has at most **16** actors attached at once, all mods together **64** (LimitError past either). In a
-  **co-op room** `attach` is NotAvailableError (its `feature` is `actors.attach`), as spawning is.
+- **Limits**: a mod has at most **16** actors attached at once, all mods together **64** (LimitError past either). An
+  attachment that ended (`attached` false) counts no more; a detached one counts toward the 64 until the game has
+  cleared it at the child's next update or given up waiting for that update (a child frozen out of range may never take
+  it). In a **co-op room** `attach` is NotAvailableError (its `feature` is `actors.attach`), as spawning is.
 - **Not offered: a bind to several bones** (`bones: [{ bone, weight }]`). No action of the game's builds one: its
   multi-bone bind (the model bind's type 5) comes only from an actor's own resource data, and making one would mean a
   record of the game's kind in memory Longshot does not own. A single bone is all `attach` gives.

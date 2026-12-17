@@ -1280,6 +1280,8 @@
       get sites() { return sites; },
       /** The mod's attachments as the game has them: { live, ended }, by the test's actor keys */
       get attached() { return call("attached"); },
+      /** Internal to Longshot's own tests (not in longshot-testing.d.ts): the attach slots the game's side holds now (a cleared bind's slot is given back by the frame's sweep) */
+      get attachSlotsBusy() { return call("attachSlotsBusy"); },
       /** The actor's bones (Root, Spine, Head) as the game has them now, and whether its last update was skipped */
       bones(key) { return call("bones", key); },
       /** The actor's animation controller: its nine slots (state name, speed, cross-fade, time played) and the variables set */

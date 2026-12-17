@@ -432,6 +432,122 @@ export default {
     );
 }
 
+/// `actors.attach` then `detach`, more times than the game has bind slots ([`game_core::attach::SLOTS`]), with no
+/// actor gone meanwhile and with one gone each time: each ended attachment gives its slot back, so every attach still
+/// takes one (none refused for want of a slot, none over the mods' limit). And one the game ends itself (its own bind
+/// of the child, made before the mod's) gives its slot back too, never detached: more than a mod's 16 at once, each a
+/// pot of its own that stays, are all taken. A mod at its limit attaches another in the very update where `attached`
+/// first says false of one the game ended: the end is seen there, not a frame later. Each attach is checked bound by
+/// the game, and each detach true and cleared by it.
+#[test]
+fn an_ended_attachment_gives_its_slot_back() {
+    let s = Scratch::new("attach-again");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/attach-again", "name": "A", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.write", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        format!(
+            r#"import actors from "longshot/actors";
+import {{ update }} from "longshot/game";
+const past = async (game, assert, gone) => {{
+    game.enterMap("test-field").setPlayer({{ life: 12, position: {{ x: 0, y: 0, z: 0 }} }})
+      .setActor("link", {{ type: "Player", life: 12, maxLife: 12, position: {{ x: 0, y: 0, z: 0 }} }})
+      .setActor("pot", {{ type: "Pot", file: "Obj_Pot_A_01", position: {{ x: 1, y: 0, z: 0 }} }});
+    await game.frames(1);
+    const [link] = actors.list({{ type: "Player", limit: 1 }});
+    const [pot] = actors.list({{ file: "Obj_Pot_A_01", limit: 1 }});
+    const refused = [];
+    for (let i = 0; i < {n}; i++) {{
+      let made;
+      try {{ made = actors.attach(pot.actor, link.actor, {{ bone: "Head", offset: {{ x: 0, y: 0.5, z: 0 }} }}); }}
+      catch (e) {{ made = String(e?.message ?? e); }}
+      if (made !== true) refused.push([i, made]);
+      await game.frames(2);
+      // (the game made the bind, and clears it at the detach)
+      if (!game.attached.live.some((a) => a.child === "pot")) refused.push([i, "not bound"]);
+      const cleared = game.attached.ended.length;
+      if (actors.detach(pot.actor) !== true) refused.push([i, "detach false"]);
+      if (gone) game.setActor("rock" + i, {{ type: "Rock", file: "Obj_Rock_01", position: {{ x: 5, y: 0, z: 0 }} }});
+      await game.frames(2);
+      if (game.attached.ended.length !== cleared + 1) refused.push([i, "not cleared"]);
+      if (gone) game.removeActor("rock" + i);
+      await game.frames(1);
+      // (no attach since: only the frame's sweep can have given the slot back)
+      if (game.attachSlotsBusy !== 0) refused.push([i, "slot kept: " + game.attachSlotsBusy]);
+    }}
+    assert.deepEqual(refused, [], "every attach took a slot: " + JSON.stringify(refused.slice(0, 2)));
+    assert.equal(game.attached.live.length, 0, "none left bound");
+}};
+export default {{
+  "attached and detached past the slots": (game, assert) => past(game, assert, false),
+  "the same with an actor gone each time": (game, assert) => past(game, assert, true),
+  "the game's own bind of each, never detached": async (game, assert) => {{
+    game.enterMap("test-field").setPlayer({{ life: 12, position: {{ x: 0, y: 0, z: 0 }} }})
+      .setActor("link", {{ type: "Player", life: 12, maxLife: 12, position: {{ x: 0, y: 0, z: 0 }} }});
+    for (let i = 0; i < 20; i++)
+      game.setActor("pot" + i, {{ type: "Pot", file: "Obj_Test_" + i, position: {{ x: 1 + i, y: 0, z: 0 }} }});
+    await game.frames(1);
+    const [link] = actors.list({{ type: "Player", limit: 1 }});
+    const refused = [];
+    for (let i = 0; i < 20; i++) {{
+      const [pot] = actors.list({{ file: "Obj_Test_" + i, limit: 1 }});
+      let made;
+      try {{ made = actors.attach(pot.actor, link.actor, {{ bone: "Head" }}); }}
+      catch (e) {{ made = String(e?.message ?? e); }}
+      if (made !== true) refused.push([i, made]);
+      game.holdActor("pot" + i);
+      await game.frames(2);
+      if (actors.attached(pot.actor)) refused.push([i, "still attached"]);
+    }}
+    assert.deepEqual(refused, [], "every attach took a slot: " + JSON.stringify(refused.slice(0, 2)));
+  }},
+  "a mod at its 16 attaches another in the update that sees one ended by the game": async (game, assert) => {{
+    game.enterMap("test-field").setPlayer({{ life: 12, position: {{ x: 0, y: 0, z: 0 }} }})
+      .setActor("link", {{ type: "Player", life: 12, maxLife: 12, position: {{ x: 0, y: 0, z: 0 }} }});
+    for (let i = 0; i < 17; i++)
+      game.setActor("pot" + i, {{ type: "Pot", file: "Obj_Test_" + i, position: {{ x: 1 + i, y: 0, z: 0 }} }});
+    await game.frames(1);
+    const [link] = actors.list({{ type: "Player", limit: 1 }});
+    const pot = (i) => actors.list({{ file: "Obj_Test_" + i, limit: 1 }})[0].actor;
+    for (let i = 0; i < 16; i++)
+      assert.equal(actors.attach(pot(i), link.actor, {{ bone: "Head" }}), true, "pot " + i);
+    await game.frames(2);
+    assert.equal(game.attached.live.length, 16, "all 16 bound");
+    const first = pot(0), next = pot(16);
+    let got = null;
+    const sub = update.on(() => {{
+      if (got === null && !actors.attached(first)) {{
+        try {{ got = actors.attach(next, link.actor, {{ bone: "Head" }}); }}
+        catch (e) {{ got = String(e?.message ?? e); }}
+      }}
+    }});
+    game.holdActor("pot0");
+    await game.frames(3);
+    sub.off();
+    assert.equal(got, true, "the attach in that update: " + got);
+    assert.ok(game.attached.live.some((a) => a.child === "pot16"), "and the game made its bind");
+  }},
+}};"#,
+            n = game_core::attach::SLOTS + 16
+        ),
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "attached and detached past the slots").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "the same with an actor gone each time").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "the game's own bind of each, never detached").status, Status::Passed, "{r:#?}");
+    assert_eq!(
+        status_of(&r, "a mod at its 16 attaches another in the update that sees one ended by the game").status,
+        Status::Passed,
+        "{r:#?}"
+    );
+}
+
 /// `actors.sounds` and `actors.playSound` through the script API: the fake game's sound events (`setSounds`) read in
 /// the table's order; a key played at the actor's next update as a write of its own (each one recorded), an unknown
 /// key ArgumentError, at most 8 a second a mod, and nothing outside play or for an actor with no sound events.

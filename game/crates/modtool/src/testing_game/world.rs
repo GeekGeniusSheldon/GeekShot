@@ -431,16 +431,19 @@ fn read_u64(at: u64) -> u64 {
 
 /// A spawn's actor file name, from its text.
 fn spawn_text(at: u64) -> String {
-    let b = host_sys::fake::read(at, 64);
+    text_upto(at, 64)
+}
+
+/// A NUL-ended text in the fake game's memory, read at most `max` bytes.
+fn text_upto(at: u64, max: usize) -> String {
+    let b = host_sys::fake::read(at, max);
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     String::from_utf8_lossy(&b[..n]).into_owned()
 }
 
 /// A NUL-ended text in the fake game's memory.
 fn mem_text(at: u64) -> String {
-    let b = host_sys::fake::read(at, game_core::layout::items::POUCH_NAME_MAX);
-    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..n]).into_owned()
+    text_upto(at, game_core::layout::items::POUCH_NAME_MAX)
 }
 
 /// The two gift sites inside the fake action, before the pouch's add. Use the rest of the cell's page for
@@ -1318,7 +1321,8 @@ impl World {
                 mb + lt::MODELBIND_ID.offset(),
                 &host_sys::fake::read(link + lt::LINK_ID.offset(), 4),
             );
-            let bone = mem_text(read_u64(req + lt::REQ_BONE as u64));
+            // (the bone's room only: the last slot's block ends with it)
+            let bone = text_upto(read_u64(req + lt::REQ_BONE as u64), game_core::attach::BONE_MAX);
             let ty =
                 u32::from_le_bytes(host_sys::fake::read(req + lt::REQ_TYPE as u64, 4).try_into().unwrap_or_default());
             let f = |i: u64| {
@@ -1348,10 +1352,12 @@ impl World {
         read_u64(a.components + game_core::layout::attach::MODELBIND.offset())
     }
 
-    /// The game holds the actor bound itself (`game.holdActor`): its ModelBind names a parent of the game's.
+    /// The game holds the actor bound itself (`game.holdActor`): its ModelBind names a parent of the game's (not
+    /// Link, whom a mod's attach names: a bind already made of his would read as unchanged).
     pub fn hold_actor(&mut self, key: &str) -> bool {
         let Some(a) = self.actor(key) else { return false };
-        host_sys::fake::write_u32(Self::model_bind_of(a) + game_core::layout::attach::MODELBIND_ID.offset(), 1);
+        let parent = LINK_ACTOR_ID + 1;
+        host_sys::fake::write_u32(Self::model_bind_of(a) + game_core::layout::attach::MODELBIND_ID.offset(), parent);
         true
     }
 
