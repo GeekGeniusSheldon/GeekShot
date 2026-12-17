@@ -58,6 +58,11 @@ pub mod op {
     pub const HEADPHONES: u32 = 5;
     /// A DualSense's device container (Windows): `OK` with its 16 bytes, `FAILED` when there is none.
     pub const CONTAINER: u32 = 6;
+    /// The game's vibration on a Steam Deck's own trackpad actuators (build_core::deck_haptics), for the pad that is its
+    /// built-in controls (28de:1205, or Steam Input's stand-in for them): the first argument the Vibration strength
+    /// (percent, at most 200), the data each side's value `{amp_low, freq_low, amp_high, freq_high}` as eight `f32`
+    /// (left, then right). `OK` with `u32`: 1 when the Deck's controls were found to play it, 0 not (yet).
+    pub const DECK_HAPTICS: u32 = 7;
 }
 
 /// One pad's command: flags 1 the ordinary motors, 4 the accelerometer, 8 the gyroscope; `enabled` bit 0 the

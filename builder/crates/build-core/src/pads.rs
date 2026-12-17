@@ -159,6 +159,10 @@ const PRO_CONTROLLER: u16 = 0x2009;
 const DS5_EFFECTS: usize = 47;
 /// A Switch 2 Pro's HD Rumble 2 report.
 const SWITCH2_REPORT: usize = 64;
+/// The Deck's haptics' values: two sides of four `f32`.
+const DECK_VALUES: usize = 32;
+/// The Deck's built-in controls (their own ids, or those Steam Input's stand-in for them gives).
+const DECK_CONTROLS: u16 = 0x1205;
 
 /// One pad output (type 16): what the game asks of a pad beyond the poll's motors and sensors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,6 +200,9 @@ impl Out {
             op::TRIGGERS => o.data.is_empty() && o.a <= 65535 && o.b <= 65535 && o.c <= 1000,
             op::HID_WRITE => plain && !o.data.is_empty(),
             op::HID_CLOSE | op::HEADPHONES | op::CONTAINER => plain && o.data.is_empty(),
+            op::DECK_HAPTICS => {
+                o.data.len() == DECK_VALUES && o.a <= crate::deck_haptics::PERCENT_MAX && o.b == 0 && o.c == 0
+            }
             _ => false,
         };
         ok.then_some(o)
@@ -217,7 +224,8 @@ impl Out {
     /// DualSense's effects to pads of those types; trigger motors to an Xbox One or Series pad; output reports 0x32 and
     /// 0x36 of their sizes to a Sony DualSense, 0x88 and 0x86 to a Steam Controller (2026), 0x10 of its report sizes to
     /// a Switch Pro Controller (057E:2009); a jack and a container
-    /// only of a Sony DualSense. Nothing else, whatever its bytes.
+    /// only of a Sony DualSense; the Deck's haptics only to its built-in controls' pad (28de:1205: theirs, or Steam
+    /// Input's stand-in for them). Nothing else, whatever its bytes.
     #[must_use]
     pub fn fits(&self, kind: &Kind) -> bool {
         let dualsense = kind.ty == PS5;
@@ -241,6 +249,7 @@ impl Out {
             }
             op::HID_CLOSE => true,
             op::HEADPHONES | op::CONTAINER => sony,
+            op::DECK_HAPTICS => u64::from(kind.vendor) == VALVE && kind.product == DECK_CONTROLS,
             _ => false,
         }
     }
@@ -379,6 +388,13 @@ pub trait Devices {
         let _ = pad;
         None
     }
+    /// The game's vibration on a Steam Deck's own haptics ([`crate::deck_haptics`]), `None` silencing them before it
+    /// returns where it can (the session's end, a moment at most): whether the Deck's controls were found and took a
+    /// report. None by default.
+    fn deck_haptics(&self, target: Option<crate::deck_haptics::Target>) -> bool {
+        let _ = target;
+        false
+    }
 }
 
 /// The one session at a time (`occupied`).
@@ -444,6 +460,9 @@ pub struct Session<'a, D: Devices> {
     dev: &'a D,
     pads: [Option<usize>; PADS_MAX],
     kinds: [Kind; PADS_MAX],
+    /// Its kind as the last poll read it: a Steam Input stand-in learns the pad behind it after it opens (the Deck's
+    /// haptics are checked against it).
+    current: [Kind; PADS_MAX],
     enabled: [u32; PADS_MAX],
     virtual_pad: [bool; PADS_MAX],
     scan: Option<u64>,
@@ -465,6 +484,7 @@ impl<'a, D: Devices> Session<'a, D> {
             dev,
             pads: [None; PADS_MAX],
             kinds: [Kind::default(); PADS_MAX],
+            current: [Kind::default(); PADS_MAX],
             enabled: [0; PADS_MAX],
             virtual_pad: [false; PADS_MAX],
             scan: None,
@@ -527,6 +547,7 @@ impl<'a, D: Devices> Session<'a, D> {
                     self.virtual_pad[slot] = dev.is_virtual(id);
                     let info = dev.info(p);
                     self.kinds[slot] = Kind { ty: info.ty, vendor: info.vendor, product: info.product };
+                    self.current[slot] = self.kinds[slot];
                 } else {
                     self.open_failures.failed(id, now_ms);
                 }
@@ -553,6 +574,7 @@ impl<'a, D: Devices> Session<'a, D> {
                 }
             }
             let info = dev.info(p);
+            self.current[i] = Kind { ty: info.ty, vendor: info.vendor, product: info.product };
             let mut s = State {
                 id,
                 buttons: info.buttons & ((1 << BUTTONS) - 1),
@@ -632,7 +654,10 @@ impl<'a, D: Devices> Session<'a, D> {
             return (FAILED, Vec::new());
         };
         let Some(p) = self.pads[i] else { return (FAILED, Vec::new()) };
-        if !o.fits(&self.kinds[i]) {
+        // (the Deck's haptics by the ids the pad gives now, as the game chose them: Steam Input's stand-in can open
+        // unnamed and learn the Deck's later)
+        let kind = if o.op == op::DECK_HAPTICS { self.current[i] } else { self.kinds[i] };
+        if !o.fits(&kind) {
             return (crate::files_rules::result::POLICY, Vec::new());
         }
         let done = |ok: bool| (if ok { OK } else { FAILED }, Vec::new());
@@ -649,6 +674,10 @@ impl<'a, D: Devices> Session<'a, D> {
             }
             op::HEADPHONES => (OK, dev.headphones(p).to_le_bytes().to_vec()),
             op::CONTAINER => dev.container(p).map_or((FAILED, Vec::new()), |g| (OK, g.to_vec())),
+            op::DECK_HAPTICS => match crate::deck_haptics::Target::parse(&o.data, o.a) {
+                Some(t) => (OK, u32::from(dev.deck_haptics(Some(t))).to_le_bytes().to_vec()),
+                None => (FRAME, Vec::new()),
+            },
             _ => (FRAME, Vec::new()),
         }
     }
@@ -660,6 +689,9 @@ impl<D: Devices> Drop for Session<'_, D> {
             Self::let_go(self.dev, *p);
         }
         if self.holds {
+            // (the Deck still first, waited for: the builder may exit soon after, and a next session's values come
+            // after it)
+            self.dev.deck_haptics(None);
             self.dev.motion_end();
             OCCUPIED.store(false, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1208,6 +1240,9 @@ mod sdl {
         /// on a device.
         #[cfg(any(target_os = "linux", windows))]
         hid_imu: crate::hid_imu::Background<crate::hid_imu::Reader<crate::hid_imu::Sys>>,
+        /// The Steam Deck's own haptics, written on a thread of their own beside the reader.
+        #[cfg(any(target_os = "linux", windows))]
+        deck: crate::deck_haptics::Background<crate::hid_imu::Sys>,
         /// The HID writers, made at the first report.
         writer: std::sync::Mutex<Option<Writer>>,
         /// The jacks' readers, by pad.
@@ -1235,6 +1270,8 @@ mod sdl {
                 switches,
                 #[cfg(any(target_os = "linux", windows))]
                 hid_imu: crate::hid_imu::Background::new(crate::hid_imu::Reader::new(crate::hid_imu::Sys)),
+                #[cfg(any(target_os = "linux", windows))]
+                deck: crate::deck_haptics::Background::new(crate::hid_imu::Sys),
                 writer: std::sync::Mutex::new(None),
                 jacks: std::sync::Mutex::new(std::collections::HashMap::new()),
             }
@@ -1583,6 +1620,16 @@ mod sdl {
             // (a Deck's setting put back before the session's end returns: the builder may exit soon after)
             self.hid_imu.end(std::time::Duration::from_millis(500));
         }
+        #[cfg(any(target_os = "linux", windows))]
+        fn deck_haptics(&self, target: Option<crate::deck_haptics::Target>) -> bool {
+            match target {
+                Some(t) => self.deck.set(t),
+                None => {
+                    self.deck.hush(std::time::Duration::from_millis(300));
+                    false
+                }
+            }
+        }
     }
 }
 
@@ -1726,6 +1773,17 @@ mod tests {
         fn container(&self, pad: usize) -> Option<[u8; 16]> {
             self.outs.borrow_mut().push((pad, "container", Vec::new()));
             (!self.refuse).then_some([7; 16])
+        }
+        fn deck_haptics(&self, target: Option<crate::deck_haptics::Target>) -> bool {
+            let mut b = Vec::new();
+            if let Some(t) = target {
+                b.extend_from_slice(&t.percent.to_le_bytes());
+                for v in t.sides.iter().flatten() {
+                    b.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            self.outs.borrow_mut().push((0, if target.is_some() { "deck" } else { "deck hush" }, b));
+            !self.refuse
         }
         fn available(&self) -> bool {
             !self.no_sdl
@@ -1970,10 +2028,14 @@ mod tests {
         for o in [op::HID_CLOSE, op::HEADPHONES, op::CONTAINER] {
             assert!(ok(&out(1, o, &[])));
         }
+        assert!(ok(&Out { id: 1, op: op::DECK_HAPTICS, a: 200, data: vec![0; 32], ..Out::default() }));
         let bad = [
             out(0, op::EFFECT, &[0; 47]),
             out(1, 0, &[]),
-            out(1, 7, &[]),
+            out(1, 8, &[]),
+            out(1, op::DECK_HAPTICS, &[0; 31]),
+            Out { id: 1, op: op::DECK_HAPTICS, a: 201, data: vec![0; 32], ..Out::default() },
+            Out { id: 1, op: op::DECK_HAPTICS, b: 1, data: vec![0; 32], ..Out::default() },
             out(1, op::EFFECT, &[0; 46]),
             out(1, op::EFFECT, &[]),
             Out { id: 1, op: op::EFFECT, a: 1, data: vec![0; 47], ..Out::default() },
@@ -2020,6 +2082,7 @@ mod tests {
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x36, 398))), [dualsense]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x88, 64))), [steam]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x86, 4))), [steam]);
+        assert_eq!(takers(&out(1, op::DECK_HAPTICS, &[0; 32])), [deck], "the Deck's haptics: its own controls' pad");
         let procon = Kind { ty: 7, vendor: 0x057e, product: 0x2009 };
         assert!(
             out(1, op::HID_WRITE, &report(0x10, 64)).fits(&procon)
@@ -2121,7 +2184,49 @@ mod tests {
             fake.outs.borrow_mut().clear();
         }
         let closed: Vec<(usize, &str)> = fake.outs.borrow().iter().map(|(p, w, _)| (*p, *w)).collect();
-        assert_eq!(closed.len(), 6, "the session's end lets go of every pad's handle and reader: {closed:?}");
+        assert_eq!(closed.len(), 7, "the session's end lets go of every pad's handle and reader: {closed:?}");
+        assert!(closed.contains(&(0, "deck hush")), "and silences the Deck's haptics");
+    }
+
+    /// The Deck's haptics: its values to the Deck's writer for its controls' pad, whether it was found in the reply;
+    /// refused for any other pad; silenced at the session's end.
+    #[test]
+    fn the_deck_s_haptics_for_its_controls_pad() {
+        let _one = serial();
+        let fake = Fake::default();
+        fake.present.borrow_mut().extend([0, 1]);
+        fake.kinds.borrow_mut().extend([
+            (0, Kind { ty: 1, vendor: 0x28de, product: 0x1205 }),
+            (1, Kind { ty: 3, vendor: 0x045e, product: 0x0b13 }),
+        ]);
+        let (deck, xbox) = (1, 2);
+        let mut values = Vec::new();
+        for v in [0.5f32, 160.0, 0.25, 320.0, 0.0, 160.0, 0.0, 320.0] {
+            values.extend_from_slice(&v.to_le_bytes());
+        }
+        let ask = |id, a| Out { id, op: op::DECK_HAPTICS, a, data: values.clone(), ..Out::default() }.put();
+        {
+            let mut s = Session::new(&fake);
+            s.serve(&Request::default().bytes(), 1);
+            assert_eq!(s.out(&ask(xbox, 100)).0, crate::files_rules::result::POLICY, "not the Deck's pad");
+            assert!(fake.outs.borrow().is_empty());
+            assert_eq!(s.out(&ask(deck, 150)), (OK, 1u32.to_le_bytes().to_vec()), "found");
+            let outs = fake.outs.borrow();
+            assert_eq!(outs[0].1, "deck");
+            assert_eq!(outs[0].2[..4], 150u32.to_le_bytes(), "the strength");
+            assert_eq!(outs[0].2[4..], values[..], "the values as sent");
+        }
+        assert_eq!(fake.outs.borrow().last().map(|o| o.1), Some("deck hush"), "silenced at the session's end");
+        fake.outs.borrow_mut().clear();
+        // (Steam Input's stand-in opens unnamed, then gives the Deck's ids: taken from the next poll on)
+        fake.kinds.borrow_mut().insert(1, Kind { ty: 1, vendor: 0x28de, product: 0x11ff });
+        let mut s = Session::new(&fake);
+        s.serve(&Request::default().bytes(), 1);
+        assert_eq!(s.out(&ask(xbox, 100)).0, crate::files_rules::result::POLICY, "unnamed: not yet");
+        fake.kinds.borrow_mut().insert(1, Kind { ty: 1, vendor: 0x28de, product: 0x1205 });
+        s.serve(&Request::default().bytes(), 2);
+        assert_eq!(s.out(&ask(xbox, 100)).0, OK, "the Deck's ids now");
+        drop(s);
     }
 
     #[test]

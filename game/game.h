@@ -902,6 +902,15 @@ int game_builder_pad_hid_write(void *pad, const void *data, int size);
 // game/game.h `game_builder_pad_hid_close`: the builder's HID handle to the pad closed, after the writes before.
 void game_builder_pad_hid_close(void *pad);
 
+// game/game.h `game_builder_pad_deck_haptics`: the game's vibration on a Steam Deck's own trackpad actuators, for the
+// pad that is its built-in controls (or Steam Input's stand-in for them): `values` each side's
+// `{amp_low, freq_low, amp_high, freq_high}` (left, then right), `percent` the Vibration strength (0 to 200). 1 when
+// the builder found the Deck's controls to play it, 0 when not (yet), -1 refused or no answer.
+//
+// # Safety
+// `values` points at eight floats, or is null.
+int game_builder_pad_deck_haptics(void *pad, const float *values, int percent);
+
 // game/game.h `game_builder_pad_headphones`: a DualSense's headphone jack, read by the builder: 1 in, 0 out, -1 not
 // known.
 int game_builder_pad_headphones(void *pad);

@@ -608,7 +608,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   The default, 95%, counts a push that close as a full tilt; if your character still runs, lower it to 90%. 100% passes the stick on as the controller reports it.
 - **Vibration:** Auto plays the best each controller can (a DualSense its voice coils, on a cable or over Bluetooth;
   an Xbox One or Series controller all four motors; a Switch Pro Controller its HD rumble; a Steam Controller (2026) its
-  grips, still experimental; any other its two motors); Basic plays the two motors on every controller.
+  grips, still experimental; a Steam Deck the actuators behind its trackpads, each side at the game's own pitch, in
+  place of Steam's own rumble there; any other its two motors); Basic plays the two motors on every controller.
   **Test vibration** says what plays the controller you used last. **DualSense HD Haptics** (on) adds the DualSense's
   speaker and its L2/R2 to that: soft taps from the speaker, and a kick in a trigger you hold when something hits.
   **DualSense game-aware triggers** (on) makes R2 follow what your character holds on ZR: the bow and slingshot draw as you pull,

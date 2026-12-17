@@ -856,6 +856,32 @@ pub extern "C" fn game_builder_pad_hid_close(pad: *mut c_void) {
     let _ = pad_out(pad, op::HID_CLOSE, [0; 3], &[], &mut []);
 }
 
+/// game/game.h `game_builder_pad_deck_haptics`: the game's vibration on a Steam Deck's own trackpad actuators, for the
+/// pad that is its built-in controls (or Steam Input's stand-in for them): `values` each side's
+/// `{amp_low, freq_low, amp_high, freq_high}` (left, then right), `percent` the Vibration strength (0 to 200). 1 when
+/// the builder found the Deck's controls to play it, 0 when not (yet), -1 refused or no answer.
+///
+/// # Safety
+/// `values` points at eight floats, or is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_builder_pad_deck_haptics(pad: *mut c_void, values: *const f32, percent: c_int) -> c_int {
+    if values.is_null() {
+        return -1;
+    }
+    // SAFETY: the caller's contract: eight floats.
+    let v = unsafe { core::slice::from_raw_parts(values, 8) };
+    let mut data = [0u8; 32];
+    for (k, x) in v.iter().enumerate() {
+        data[k * 4..k * 4 + 4].copy_from_slice(&x.to_le_bytes());
+    }
+    let percent = u32::try_from(percent.clamp(0, 200)).unwrap_or(0);
+    let mut back = [0u8; 4];
+    match pad_out(pad, op::DECK_HAPTICS, [percent, 0, 0], &data, &mut back) {
+        Some((r, 4)) if r == GAME_BUILDER_OK => c_int::from(u32::from_le_bytes(back) == 1),
+        _ => -1,
+    }
+}
+
 /// game/game.h `game_builder_pad_headphones`: a DualSense's headphone jack, read by the builder: 1 in, 0 out, -1 not
 /// known.
 #[unsafe(no_mangle)]

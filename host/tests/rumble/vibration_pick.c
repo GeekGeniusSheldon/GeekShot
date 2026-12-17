@@ -25,8 +25,12 @@ int main(void) {
     CHECK(vibration_pad_kind(3, 1, "Steam Virtual Gamepad", 0x28de, 0x11ff) == VIB_PAD_OTHER);
     CHECK(vibration_pad_kind(3, 1, "Steam Controller", 0x28de, 0x1102) == VIB_PAD_OTHER);
     CHECK(vibration_pad_kind(3, 1, "x", 0x045e, 0x1302) == VIB_PAD_OTHER);
+    /* the Steam Deck's built-in controls by their ids: their own pad, or Steam's stand-in for them */
+    CHECK(vibration_pad_kind(3, 1, "Steam Deck", 0x28de, 0x1205) == VIB_PAD_DECK);
+    CHECK(vibration_pad_kind(3, 3, "Steam Virtual Gamepad", 0x28de, 0x1205) == VIB_PAD_DECK);
+    CHECK(vibration_steam_deck(0x28de, 0x1205) && !vibration_steam_deck(0x28de, 0x11ff) && !vibration_steam_deck(0x045e, 0x1205));
     /* Off and Basic, on every pad */
-    for (int k = VIB_PAD_OTHER; k <= VIB_PAD_STEAM; k++) {
+    for (int k = VIB_PAD_OTHER; k <= VIB_PAD_DECK; k++) {
         CHECK(PICK(O, FR, k, 0, 1, 1, 1, 1) == VIB_NONE);
         CHECK(PICK(B, FR, k, 0, 1, 1, 1, 1) == VIB_MOTORS);
         CHECK(PICK(A, VIB_FORCE_MOTORS, k, 0, 1, 1, 1, 1) == VIB_MOTORS);
@@ -59,6 +63,11 @@ int main(void) {
     CHECK(PICK(A, FA, VIB_PAD_STEAM, 1, 0, 1, 0, 0) == VIB_MOTORS);           /* (no HID device to write) */
     CHECK(PICK(A, FA, VIB_PAD_STEAM, 1, 0, 0, 0, 1) == VIB_MOTORS);           /* (RenHDrum not ready) */
     CHECK(PICK(A, FR, VIB_PAD_OTHER, 0, 0, 1, 1, 1) == VIB_MOTORS);
+    /* a Deck's controls: their haptics wherever the builder found them, RenHDrum or not */
+    CHECK(PICK(A, FA, VIB_PAD_DECK, -1, 0, 0, 0, 1) == VIB_DECK);
+    CHECK(PICK(A, VIB_FORCE_HD, VIB_PAD_DECK, -1, 0, 0, 0, 1) == VIB_DECK);
+    CHECK(PICK(A, FA, VIB_PAD_DECK, -1, 0, 1, 0, 0) == VIB_MOTORS);          /* (not found: Steam's rumble) */
+    CHECK(PICK(B, FA, VIB_PAD_DECK, -1, 0, 0, 0, 1) == VIB_MOTORS);
     /* what the page says */
     CHECK(vibration_say(VIB_NONE, VIB_PAD_XBOX, 0, 1, O) == VIB_SAY_OFF);
     CHECK(vibration_say(VIB_RH_DS_USB, VIB_PAD_DUALSENSE, 0, 1, A) == VIB_SAY_FINE_USB);
@@ -67,18 +76,20 @@ int main(void) {
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_DUALSENSE, 1, 1, A) == VIB_SAY_BLUETOOTH);
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_DUALSENSE, 1, 0, A) == VIB_SAY_MOTORS);
     CHECK(vibration_say(VIB_RH_STEAM, VIB_PAD_STEAM, 0, 1, A) == VIB_SAY_GRIPS);
+    CHECK(vibration_say(VIB_DECK, VIB_PAD_DECK, -1, 0, A) == VIB_SAY_DECK);
+    CHECK(vibration_say(VIB_MOTORS, VIB_PAD_DECK, -1, 0, A) == VIB_SAY_MOTORS);
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_XBOX, 0, 0, A) == VIB_SAY_MOTORS);
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_XBOX, 0, 0, B) == VIB_SAY_MOTORS);
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_DUALSENSE, 0, 1, B) == VIB_SAY_MOTORS);   /* (Basic asked for the motors) */
     CHECK(vibration_say(VIB_HD, VIB_PAD_SWITCH, 0, 0, A) == VIB_SAY_HD);
     CHECK(vibration_say(VIB_RH_XBOX, VIB_PAD_XBOX, 0, 1, A) == VIB_SAY_FOUR);
     CHECK(vibration_say(VIB_MOTORS, VIB_PAD_OTHER, 0, 0, A) == VIB_SAY_MOTORS);
-    for (int k = VIB_PAD_OTHER; k <= VIB_PAD_STEAM; k++)
-        for (int s = VIB_SAY_NO_PAD; s <= VIB_SAY_GRIPS; s++) {
+    for (int k = VIB_PAD_OTHER; k <= VIB_PAD_DECK; k++)
+        for (int s = VIB_SAY_NO_PAD; s <= VIB_SAY_DECK; s++) {
             const int st = vibration_status(k, s);
             CHECK(vibration_status_kind(st) == k && vibration_status_say(st) == s);
         }
-    CHECK(VIB_SAY_GRIPS < 16);   /* (the say fits beside the kind) */
+    CHECK(VIB_SAY_DECK < 16 && vibration_status(VIB_PAD_DECK, VIB_SAY_DECK) < 256);   /* (the say fits beside the kind, in a byte) */
     /* the strength as a gain */
     CHECK(vibration_gain(0) == 0.0f && vibration_gain(-5) == 0.0f && vibration_gain(100) == 1.0f);
     CHECK(vibration_gain(25) == 0.25f && vibration_gain(200) == 2.0f && vibration_gain(999) == 2.0f);

@@ -1630,6 +1630,11 @@ int hos_sdl_hid_write(void *hid, const void *data, int size) {
     PAD_REMOTE(hid ? game_builder_pad_hid_write(hid, data, size) : -1);
     return hid && f.HidWrite ? CALL(int (*)(void *, const unsigned char *, size_t), HidWrite)(hid, data, (size_t)size) : -1;
 }
+int hos_sdl_pad_deck_haptics(void *pad, const float values[8], int percent) {
+    PAD_REMOTE(pad && values ? game_builder_pad_deck_haptics(pad, values, percent) : -1);
+    (void)pad, (void)values, (void)percent;
+    return -1;   /* (the game's own SDL: the Deck's node is the builder's to write) */
+}
 void hos_sdl_hid_close(void *hid) {
     PAD_REMOTE_VOID(if (hid) game_builder_pad_hid_close(hid));
     if (hid && f.HidClose) CALL(int (*)(void *), HidClose)(hid);

@@ -49,7 +49,7 @@ The game sends a value per side: a low and a high band, an amplitude and a frequ
 
 | Vibration row | Plays |
 |---|---|
-| Auto (default) | Through RenHDrum, every pad it plays: a DualSense's voice coils (on a cable its own sound card, over Bluetooth HID report `0x36`), a Microsoft Xbox One or Series pad's four motors, an original Nintendo Switch Pro Controller's HD rumble, a Steam Controller (2026)'s grips (HID report `0x88`, experimental in RenHDrum). Switch pads outside the RenHDrum path use Longshot's HD rumble where SDL accepts the reports. Controllers whose driver refuses the reports use their motors (`rumble_map` in `nn_hid.c`) |
+| Auto (default) | Through RenHDrum, every pad it plays: a DualSense's voice coils (on a cable its own sound card, over Bluetooth HID report `0x36`), a Microsoft Xbox One or Series pad's four motors, an original Nintendo Switch Pro Controller's HD rumble, a Steam Controller (2026)'s grips (HID report `0x88`, experimental in RenHDrum). Switch pads outside the RenHDrum path use Longshot's HD rumble where SDL accepts the reports. A Steam Deck's built-in controls (28de:1205, or Steam Input's stand-in for them) play on the actuators behind its trackpads ([below](#the-steam-decks-trackpad-haptics)). Controllers whose driver refuses the reports use their motors (`rumble_map` in `nn_hid.c`) |
 | Basic | Every pad's motors |
 | Off | Nothing |
 
@@ -154,6 +154,24 @@ together), as SDL plays a Switch Pro Controller's or a Joy-Con's motors, so a li
 `HOS_SWITCH2_HD=1` (experimental) plays RenHDrum's HD Rumble 2 reports instead, at the game's own pitches:
 `host/pad_sdl.c` sends each 64-byte report `0x02` through SDL's effect call, which the builder's virtual pad takes and
 its driver writes. The Vibration strength is the encoder's ceiling, so above 100 % it plays as at 100 %.
+
+### The Steam Deck's trackpad haptics
+
+The Deck has no rumble motors: two actuators behind its trackpads. Steam Input plays a game's rumble on them as pulse
+trains made from an XInput pad's two motor strengths, which is weak and loses the game's two bands. In Auto, the pad
+that is the Deck's built-in controls (their ids, which Steam Input's stand-in for them gives too) sends each side's
+value as the game gave it to the builder (pad output `DECK_HAPTICS`, every 50 ms while it plays), and
+[`build_core::deck_haptics`](../../../builder/crates/build-core/src/deck_haptics.rs) plays it on the controls' own HID
+node, beside Steam and the motion reader, on a thread of its own: each pad a held tone (feature report `0xEA`, as SDL's
+`MsgTriggerHaptic`), at the frequency of the band felt more (100 to 1000 Hz) and a gain from both bands' strength,
+lifted as the motors' are, in dB under the top (0 dB, never more: more can harm the actuators; under -30 dB, silence).
+A tone lasts 150 ms and is sent again every 60 ms while it plays. A side the game stopped sending to goes silent
+after 250 ms (as RenHDrum's), and values the builder last got more than 200 ms ago are silence, so a game that stops
+asking leaves the Deck still within 350 ms; the session's end silences both pads before it lets go. The builder takes
+the node only once it has taken a report (both pads' silence), so until it has found the controls (asked again every
+2 s), and where it can't write them, the pad's motors play, through Steam. A Steam Input stand-in that opens unnamed
+and gives the Deck's ids later is taken for the Deck from then on, its old backend let go. Nothing else is written to
+the node. On Linux and Windows.
 
 Vibration strength (`rumble_strength=`, 25 to 200 %) applies to every backend. On a DualSense over Bluetooth and a
 Steam Controller (2026) it is RenHDrum's own volume up to 100 %; above that, where the volume stops, it goes into the
@@ -469,7 +487,7 @@ the game or copied for a recording.
 | `HOS_PAD_VOLUME_PIN` | `1`: Windows holds a cabled DualSense's audio device at full volume while its voice coils play |
 | `HOS_SWITCH2_HD` | `1`: a Switch 2 Pro Controller (USB or Bluetooth) through RenHDrum's HD Rumble 2 reports (experimental) |
 | `HOS_SWITCH_DETAILED` | `1`: a Switch Pro Controller in RenHDrum's Detailed (5 ms) mode (experimental) |
-| `HOS_RUMBLE_BACKEND` | `renhdrum`: also a DualSense whose connection SDL can't tell, through RenHDrum; `motors`: every pad's motors; `hd`: no RenHDrum (a Switch pad its own HD rumble) |
+| `HOS_RUMBLE_BACKEND` | `renhdrum`: also a DualSense whose connection SDL can't tell, through RenHDrum; `motors`: every pad's motors, a Steam Deck's too (Steam's rumble, not its trackpad haptics); `hd`: no RenHDrum (a Switch pad its own HD rumble); a Steam Deck plays its trackpad haptics in Auto, `renhdrum` and `hd` |
 | `HOS_MOUSE_SENS` | The mouse sensitivity over the menu's (the Mouse camera and the inversions are settings: `LONGSHOT_SET=system/controls:mouse_camera=<0 As the stick, 1 Native, 2 Off>`, `invert_mouse_vertical`, `invert_mouse_horizontal`) |
 
 While the item carousel is shown (`hos_mouse_item_choice`), the mouse's motion is no stick: with `system/controls:mouse_item_choice` (on by default) each 120 counts across at Mouse sensitivity 1.00 press D-pad Left or Right once, in turn with the wheel's notches (Windows): one scheduler (`item_choice_buttons`, `host/nn_hid.c`) holds a press 60 ms, starts the next 120 ms after it at the earliest, and drops what waits once the row closes or the input is no longer the game's. Motion during a step is dropped.

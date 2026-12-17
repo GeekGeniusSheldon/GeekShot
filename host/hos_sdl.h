@@ -196,4 +196,8 @@ void *hos_sdl_hid_open(const char *path);
 /* the bytes written, -1 on failure; 0 for a Switch pad's rumble (0x10) through the builder while its last write is under way */
 int hos_sdl_hid_write(void *hid, const void *data, int size);
 void hos_sdl_hid_close(void *hid);
+/* (longshot) the Steam Deck's own trackpad haptics for the pad that is its built-in controls, played by the builder
+   (build_core::deck_haptics): values each side's {amp_low, freq_low, amp_high, freq_high}, left then right; percent the
+   Vibration strength. 1 played on the Deck's controls, 0 none found (yet), -1 refused or not the builder's pads */
+int hos_sdl_pad_deck_haptics(void *pad, const float values[8], int percent);
 int hos_sdl_pad_headphones(void *pad);   /* (longshot) a DualSense's jack: 1 headphones in, 0 out, -1 when it cannot say */

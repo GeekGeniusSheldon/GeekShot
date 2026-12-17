@@ -283,7 +283,7 @@ id = "vibration"
 type = "choice"
 options = ["Auto", "Basic", "Off"]
 label = "Vibration"
-help = "How the controller vibrates. Auto plays the best it can: a DualSense its voice coils, a Switch controller and an Xbox controller RenHDrum's HD rumble, a Steam Controller (2026) its grips, every other controller its motors. Basic plays the motors on every controller. Off stops it."
+help = "How the controller vibrates. Auto plays the best it can: a DualSense its voice coils, a Switch controller and an Xbox controller RenHDrum's HD rumble, a Steam Controller (2026) its grips, a Steam Deck the actuators behind its trackpads, every other controller its motors. Basic plays the motors on every controller. Off stops it."
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]
@@ -319,6 +319,7 @@ textWhen = [
   { when = "status.vibration % 16 == 8", text = "Motors: no sound card" },
   { when = "status.vibration % 16 == 9", text = "Motors (Bluetooth)" },
   { when = "status.vibration % 16 == 10", text = "Grips (RenHDrum)" },
+  { when = "status.vibration % 16 == 11", text = "Trackpad haptics" },
   { text = "Motors" },
 ]
 hintWhen = [
@@ -333,6 +334,7 @@ hintWhen = [
   { when = "status.vibration % 16 == 8", text = "Its fine haptics play through the sound card it has on a USB cable, which was not found: its motors play meanwhile. On Windows, set its speaker device to 4 channels, 48 kHz in Sound settings." },
   { when = "status.vibration % 16 == 9", text = "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the game's fine vibration. On Linux, your distribution's steam-devices package gives that access." },
   { when = "status.vibration % 16 == 10", text = "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller." },
+  { when = "status.vibration % 16 == 11", text = "The actuators behind its trackpads play the game's vibration, each side at its own pitch." },
   { text = "" },
 ]
 type = "button"
