@@ -2057,8 +2057,6 @@ void EmitContext::DefineRescalingInputPushConstant() {
             members.push_back(U64);
             mesh_fallback_indirect_input_member_index = member_index++;
         }
-        members.push_back(U32[1]);
-        mesh_fallback_fit_shift_member_index = member_index++;
     }
     const bool presence{presence_words != 0 && !presence_in_render_area};   // (longshot, NullShader: the presence words, last)
     if (presence) {
@@ -2110,9 +2108,6 @@ void EmitContext::DefineRescalingInputPushConstant() {
             MemberDecorate(push_constant_struct, mesh_fallback_indirect_input_member_index, spv::Decoration::Offset,
                            MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET);
         }
-        MemberDecorate(push_constant_struct, mesh_fallback_fit_shift_member_index, spv::Decoration::Offset,
-                       MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET);
-        MemberName(push_constant_struct, mesh_fallback_fit_shift_member_index, "mesh_fallback_fit_shift");
     }
     if (presence) {
         MemberDecorate(push_constant_struct, presence_member_index, spv::Decoration::Offset, PRESENCE_PUSH_OFFSET);

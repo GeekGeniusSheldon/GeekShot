@@ -1,6 +1,9 @@
-// The ray tracing shaders read the mesh fallback's records with the renderer's own line length: MESH_FALLBACK_RECORD_WORDS
-// (emit_spirv.h) over the program's record words. rt_scene_mesh, rt_scene_omm and rt_hit_uvhash write that size out as
-// `(N << 20)`; the buffer was once doubled and they kept the old one, so every captured mesh draw read the wrong words.
+// The ray tracing shaders read the mesh fallback's records with the renderer's own line length: the records area's words, which the
+// host writes into the records' header (emit_spirv.h MESH_FALLBACK_AREA_WORD) and the fallback's stages divide by a record's words
+// (emit_spirv_mesh.cpp FallbackFit). rt_scene_mesh, rt_scene_omm and rt_hit_uvhash read that word as `r.w[N]`. They wrote the
+// size out as `(N << 20)`: the buffer was once doubled and they kept the old one, so every captured mesh draw read the wrong words;
+// and the area grows past the first MESH_FALLBACK_RECORD_WORDS now. rt_scene_mesh's transform feedback capture, a buffer of the ray
+// tracing's own with no area word, keeps the first area's size.
 // Where the records start, MESH_FALLBACK_HEADER_WORDS, reaches the shaders as a push constant: the header once grew from 8 to 16
 // words and the ray tracing kept an 8 of its own, so each triangle it built took corners of two.
 #include <algorithm>
@@ -15,13 +18,21 @@ TEST_CASE("the ray tracing shaders read the mesh fallback's records at its line 
     std::smatch m;
     REQUIRE_MESSAGE(std::regex_search(header, m, std::regex(R"(MESH_FALLBACK_RECORD_WORDS\s*=\s*(\d+)u\s*<<\s*(\d+)\s*;)")),
                     "MESH_FALLBACK_RECORD_WORDS not found in emit_spirv.h");
-    const uint64_t want = std::stoull(m[1]) << std::stoi(m[2]);
+    const uint64_t first = std::stoull(m[1]) << std::stoi(m[2]);
+    REQUIRE_MESSAGE(std::regex_search(header, m, std::regex(R"(MESH_FALLBACK_AREA_WORD\s*=\s*(\d+)\s*;)")),
+                    "MESH_FALLBACK_AREA_WORD not found in emit_spirv.h");
+    const uint64_t area_word = std::stoull(m[1]);
     for (const char* name : {"rt_scene_mesh.comp", "rt_scene_omm.comp", "rt_hit_uvhash.comp"}) {
         CAPTURE(name);
         const std::string text = read_repo_file(std::string("gpu/vk/shaders/") + name);
+        const auto areas = all_matches(text, std::regex(R"(r\.w\[(\d+)u?\]\s*/\s*max\()"));
+        CHECK_MESSAGE(areas.size() == 1, "expected 1 fit from the header's area word");
+        for (const auto& a : areas) CHECK(std::stoull(a[1]) == area_word);
+        CHECK_MESSAGE(text.find("h + l * fit + k") != std::string::npos, "a line after line record read with the draw's fit");
+        const bool capture = std::string(name) == "rt_scene_mesh.comp";
         const auto sizes = all_matches(text, std::regex(R"(\((\d+)u\s*<<\s*(\d+)\)\s*/\s*max\()"));
-        CHECK_MESSAGE(sizes.size() == 2, "expected 2 uses of the record fit");
-        for (const auto& s : sizes) CHECK((std::stoull(s[1]) << std::stoi(s[2])) == want);
+        CHECK_MESSAGE(sizes.size() == (capture ? 1u : 0u), "the first area's size only for the transform feedback capture");
+        for (const auto& s : sizes) CHECK((std::stoull(s[1]) << std::stoi(s[2])) == first);
     }
 }
 

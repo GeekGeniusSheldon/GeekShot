@@ -381,7 +381,6 @@ uint64_t mesh_args_address = 0;
 thread_local uint64_t fallback_payload_address = 0x1111, fallback_records_address = 0x2222;
 thread_local uint64_t fallback_indirect_input = 0x3333;
 thread_local uint32_t fallback_draw_id = 0;
-thread_local uint32_t fallback_fit_shift = 0;
 void frame_overlap_op(bool) {}
 struct CmdBound {
     VkPipelineLayout push_layout = VK_NULL_HANDLE;

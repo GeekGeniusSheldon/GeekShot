@@ -54,9 +54,8 @@ constexpr u32 MESH_FALLBACK_PUSH_OFFSET = MESH_FIRST_PUSH_OFFSET + 8;
 constexpr u32 MESH_FALLBACK_PAYLOAD_PUSH_OFFSET = MESH_FALLBACK_PUSH_OFFSET;
 constexpr u32 MESH_FALLBACK_RECORDS_PUSH_OFFSET = MESH_FALLBACK_PUSH_OFFSET + 8;
 constexpr u32 MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET = MESH_FALLBACK_PUSH_OFFSET + 16;
-// (longshot) the records' stride and limit, shifted right by this u32 (0 but in a batch of the fallback's draws, vk_draw.cpp
-// fallback_overlap_on: 2^shift draws share the records area, each a slice of its own, its header at the slice's start)
-constexpr u32 MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET = MESH_FALLBACK_PUSH_OFFSET + 24;
+// (+ 24: 4 bytes no stage reads. They held a shift of the records' stride and limit for a batch's slices; a slice's header now
+// carries its own area, MESH_FALLBACK_AREA_WORD, which every stage divides by its record's words: emit_spirv_mesh.cpp FallbackFit)
 constexpr u32 MESH_FALLBACK_PUSH_END = MESH_FALLBACK_PUSH_OFFSET + 32;
 // (longshot, C0) the presence words (reports/2026-11-14-null-descriptors-design.md 3.8): u32 presence[Program::presence_words] after
 // the blocks above, stride 4, one bit per descriptor element of the uniform-texel, storage-texel, sampled-image and storage-image
@@ -123,7 +122,9 @@ constexpr u32 MESH_FALLBACK_DISPATCH_WORD = 5;
 // that row; vk_draw.cpp sums the rows for its report (draw_mesh_report). Nothing is read there unless something was cut
 constexpr u32 MESH_FALLBACK_CENSUS_WORD = 8;
 // (longshot, MeshCountDraws) the records area's words past the header, set by the host at each draw: the area grows on demand
-// (vk_draw.cpp fallback_buffers_of, mesh_area.h), so a mesh workgroup's fit is this over its record's words, not a constant
+// (vk_draw.cpp fallback_buffers_of, mesh_area.h), so a mesh workgroup's fit is this over its record's words, not a constant: the
+// mesh stage's allocator test and its writes and the vertex stage's reads take it from here (emit_spirv_mesh.cpp FallbackFit),
+// as do the ray tracing scene's readers of the records (rt_scene_mesh.comp, rt_scene_omm.comp, rt_hit_uvhash.comp: word 10)
 constexpr u32 MESH_FALLBACK_AREA_WORD = 10;
 constexpr u32 MESH_FALLBACK_HEADER_WORDS = 16;
 // (the census row's words, MESH_CENSUS_ROW_WORDS of them)
@@ -141,9 +142,11 @@ constexpr u32 MESH_CENSUS_ROW_WORDS = 16;
 // (128 MB. Every program takes records from it, so a program with longer records fits fewer: MeshFallbackFit. At 16M words
 // the floor grass at the Grass distance's 4x (#1877) lost its blades: their program's records are 22 words and fit 762600,
 // its partner's 7 words, and each drew ~1.02M records a frame, so the blades past the fit were left out and drawn white.
-// 32M words fit 1.52M of 22 words)
+// 32M words fit 1.52M of 22 words. It is the FIRST area: the host grows it to what a draw needed (mesh_area.h), and the stages
+// take the draw's area from the header (MESH_FALLBACK_AREA_WORD). Fixed, the simulated turf's colour programs at its max (92.5M
+// words a draw) lost their blades past it while their depth partners drew them: white grass and a white river on the fallback)
 constexpr u32 MESH_FALLBACK_RECORD_WORDS = 32u << 20;
-// (emit_spirv_mesh.cpp BufferWordAt makes a word's byte offset in 32 bits)
+// (emit_spirv_mesh.cpp BufferWordAt makes a word's byte offset in 32 bits: a grown area too, mesh_area.h kMostWords)
 static_assert((u64{MESH_FALLBACK_HEADER_WORDS} + MESH_FALLBACK_RECORD_WORDS) * 4 < (u64{1} << 32));
 // (longshot, mma_layout.h mesh_fallback_global_attributes) the mesh workgroups' attribute regions out of workgroup memory: a pool
 // after the records, in the same buffer. Its header is a ticket counter and a word a slot, the ticket generation that may take
@@ -204,7 +207,8 @@ static_assert(MESH_FALLBACK_POOL_OFFSET + MESH_FALLBACK_POOL_BYTES + WARP_COUNTE
 //   allocator, the draw's count and the header are unchanged. A program with per-primitive lines is laid out Soa instead
 //   (asked Packed4, emitted Soa).
 enum class MeshFallbackLayout : u32 { Aos = 0, Soa = 1, Packed4 = 2 };
-/// A line's words: the records of `record_words` words the area holds
+/// A line's words: the records of `record_words` words the first area holds (the stages divide the draw's own area, the
+/// header's, the same way: emit_spirv_mesh.cpp FallbackFit)
 [[nodiscard]] constexpr u32 MeshFallbackFit(u32 record_words) {
     return MESH_FALLBACK_RECORD_WORDS / (record_words ? record_words : 1);
 }

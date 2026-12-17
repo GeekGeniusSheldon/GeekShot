@@ -1047,7 +1047,9 @@ FallbackRotation provoking_fallback(const Program& p, const DrawArgs& d, uint64_
         r.kept = "the mesh fallback's draw, and no drawIndirectFirstInstance";
         return r;
     }
-    const uint32_t words = std::max<uint32_t>(p.fallback_record_words, 1);
+    // (a record's words in the area as the stages divide it: a Packed4 record's without the validity word, provoking.h
+    // fallback_fit_words)
+    const uint32_t words = provoking::fallback_fit_words(p.fallback_record_words, mesh_fallback_layout() == 2);
     const ProvokingRotation l = provoking_rotation(provoking::fallback_corners(area_words, words),
                                                    provoking::fallback_corners(Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS, words));
     if (!l.buffer) {
@@ -1075,7 +1077,9 @@ void provoking_fallback_drawn(const Program& p, const DrawArgs& d, const Fallbac
                 "cut from %llu to %llu words: its rotation list covers %llu corners of the %llu the area holds, and the corners it takes "
                 "past them are not drawn, and counted (vk: mesh fallback cuts) (%lld so far)", d.count_addr ? "count " : "",
                 (unsigned long long)p.key, (unsigned long long)r.records, (unsigned long long)r.area, (unsigned long long)r.corners,
-                (unsigned long long)provoking::fallback_corners(r.records, p.fallback_record_words), (long long)n);
+                (unsigned long long)provoking::fallback_corners(
+                    r.records, provoking::fallback_fit_words(p.fallback_record_words, mesh_fallback_layout() == 2)),
+                (long long)n);
 }
 #endif
 /// (ProvokingFirst) Only on a device without provokingVertexLast: the draws depending on the provoking vertex since the last report, a

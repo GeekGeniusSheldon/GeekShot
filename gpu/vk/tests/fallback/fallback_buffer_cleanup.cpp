@@ -38,14 +38,29 @@ inline bool MeshFallbackCounters() { return mesh_fallback_shared_warp || mesh_fa
 enum class MeshFallbackLayout : uint32_t { Aos = 0, Soa = 1 };
 }
 inline uint32_t mesh_fallback_layout() { return static_cast<uint32_t>(Shader::Backend::SPIRV::MeshFallbackLayout::Aos); }
-// (MeshCountDraws: the records area grows on demand, mesh_area.h; here it stays the first area, MESH_FALLBACK_RECORD_WORDS, the
-// census has no need and no allowance is known, so no growth is tried)
+// (MeshCountDraws: the records area grows on demand, mesh_area.h. Its rule here, small: the first area (MESH_FALLBACK_RECORD_WORDS)
+// up to a need of it, else four times it; the census's need (need_words) is 0, so the first area, unless a case sets it; the
+// allowance is unknown (no growth) unless a case says it holds any; the frame for the growth's cooldown is frame_now)
+static uint64_t need_words = 0, frame_now = 1;
+static bool allowance_known = false;
+static unsigned vram_asks = 0;   // (how often the allowance was asked)
 namespace mesh_area {
-uint64_t words_for(uint64_t) { return Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS; }
-bool affordable(uint64_t, uint64_t, uint64_t) { return false; }
+uint64_t words_for(uint64_t need) {
+    return need <= Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS ? Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS
+                                                                      : Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS * 4;
 }
-uint64_t mesh_area_need() { return 0; }
-bool vram_usage(uint64_t* used, uint64_t* allowed, uint64_t* = nullptr) { return *used = 0, *allowed = 0, false; }
+uint64_t words_within(uint64_t, uint64_t, uint64_t) { return Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS * 64; }
+bool affordable(uint64_t, uint64_t, uint64_t allowed) { return allowed != 0; }
+}
+uint64_t mesh_area_need() { return need_words; }
+uint64_t fallback_records_most_bytes() { return 0; }   // (the device's largest buffer: unknown)
+std::atomic<bool> mesh_area_held{false};
+bool vram_usage(uint64_t* used, uint64_t* allowed, uint64_t* = nullptr) {
+    ++vram_asks;
+    *used = 0, *allowed = allowance_known ? (1ull << 40) : 0;
+    return allowance_known;
+}
+static uint64_t texture_frame_no() { return frame_now; }
 void logf(const char*, ...) {}
 struct Program {
     uint32_t fallback_vertices_per_workgroup = 3;
@@ -330,6 +345,48 @@ static void run(const std::string& name) {
         require(create_calls == 4 && destroy_calls == 1 && live.size() == 2,
                 "a payload with no address left a buffer or took the shared record arena");
         still_usable("the set before a payload with no address is gone");
+    } else if (name == "grows_to_need") {
+        // (#4187: the census's need past the first area makes the records area grow to it on a new thread, the allowance
+        // holding it; the stages' fit is then the header's area, MESH_FALLBACK_AREA_WORD, which fallback_record writes from it)
+        need_words = 48, allowance_known = true;
+        require(fallback_buffers_of(p, out) && out && out->records_address, "a growth to the need failed");
+        require(out->area_words == 64 && out->records_bytes == (8 + 64) * 4, "the records area did not grow to the need's size");
+        require(!mesh_area_held, "an area that holds the need is held");
+        const auto calls = create_calls;
+        require(fallback_buffers_of(p, out) && out->area_words == 64 && create_calls == calls, "the grown set was not reused");
+    } else if (name == "refused_growth_retries") {
+        // (#4187, BeanBot F4: refused by the allowance, the thread keeps the first area, held, and the allowance is not asked again
+        // at each draw; after the cooldown (600 frames) it is, and the area grows then)
+        need_words = 48;
+        require(fallback_buffers_of(p, out) && out && out->area_words == 16, "a refused growth did not keep the first area");
+        require(mesh_area_held && vram_asks == 1, "a refused growth is not held, or the allowance was not asked once");
+        const VkBuffer first = out->records;
+        frame_now += 10;
+        require(fallback_buffers_of(p, out) && out->records == first && vram_asks == 1,
+                "within the cooldown the allowance was asked again, or another set was taken");
+        frame_now += 600, allowance_known = true;
+        require(fallback_buffers_of(p, out) && out->area_words == 64 && vram_asks == 2,
+                "after the cooldown the growth was not asked again, or not made");
+        require(!mesh_area_held, "a grown area that holds the need is still held");
+    } else if (name == "grown_records_fail" || name == "grown_records_crooked" || name == "grown_payload_fails") {
+        // (#4187, BeanBot F3: a grown pair not made whole, its records, their address or its payload, leaves no buffer of its own and
+        // this draw takes the thread's largest set; the growth is held until the cooldown ends)
+        require(fallback_buffers_of(p, out) && out && create_calls == 2, "first program's pair");
+        const VkBuffer first = out->records;
+        need_words = 48, allowance_known = true;
+        if (name == "grown_records_fail") fail_create = create_calls + 1;
+        else if (name == "grown_records_crooked") crooked_address = address_calls + 1;
+        else fail_create = create_calls + 2;   // (the payload: the records' create comes first)
+        require(fallback_buffers_of(p, out) && out && out->records == first && out->area_words == 16,
+                "a grown pair not made whole did not leave the draw the thread's largest set");
+        require(live.size() == 2 && destroy_calls == (name == "grown_records_fail" ? 0u : 1u),
+                "a grown pair not made whole left a buffer, or took the set before it");
+        require(mesh_area_held, "a growth that failed is not held");
+        const auto calls = create_calls;
+        require(fallback_buffers_of(p, out) && out->records == first && create_calls == calls,
+                "within the cooldown the failed size was asked for again");
+        frame_now += 600;
+        require(fallback_buffers_of(p, out) && out->area_words == 64, "after the cooldown the growth was not made");
     } else if (name == "slot_growth_retires" || name == "slot_thread_exit_retires") {
 #ifdef FALLBACK_SLOTS
         slot_case(name);
@@ -354,7 +411,8 @@ TEST_CASE("fallback buffers: failures clean up, retries recover, slot payloads r
                           "records_address_crooked", "aligned_base_shared_on_growth", "records_only_address_zero",
                           "payload_address_zero", "records_only_success", "task_success", "pool_records", "warp_counters",
                           "warp_counters_pool", "invalid_program", "program_isolation", "payload_growth_keeps_records",
-                          "shared_records_payload_failure"}) {   // (the slot cases: RX_VK_FALLBACK_OVERLAP, gone with MeshBatch)
+                          "shared_records_payload_failure", "grows_to_need", "refused_growth_retries", "grown_records_fail",
+                          "grown_records_crooked", "grown_payload_fails"}) {   // (the slot cases: RX_VK_FALLBACK_OVERLAP, gone with MeshBatch)
         CAPTURE(c);
         const SelfRun r = run_self(c);
         CAPTURE(r.out);

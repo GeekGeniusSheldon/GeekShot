@@ -56,6 +56,7 @@ constexpr uint32_t MESH_FALLBACK_CAPACITY = 65535, MESH_FALLBACK_DRAW_WORD = 0, 
 constexpr uint64_t MESH_FALLBACK_POOL_OFFSET = 1ull << 40, MESH_FALLBACK_POOL_BYTES = 0, MESH_FALLBACK_POOL_HEADER_BYTES = 0,
                    WARP_COUNTER_BYTES = 0;
 constexpr uint32_t MESH_FALLBACK_DROPPED_WORD = 0;
+inline bool mesh_fallback_global_attributes = false;
 inline bool MeshFallbackCounters() { return false; }
 inline uint64_t MeshFallbackRecordsBytes() { return 1ull << 40; }
 constexpr uint32_t MESH_FALLBACK_RECORD_WORDS = 240;   // (the first area: 16M words in emit_spirv.h)
@@ -169,6 +170,13 @@ std::vector<FallbackBuffers>& fallback_buffers() {
 }
 void fallback_warp_counters(VkCommandBuffer, FallbackBuffers&) {}
 void fallback_dropped(VkCommandBuffer) {}
+void mesh_census_copy(VkCommandBuffer);   // (defined after Run: it notes when the census rows were copied)
+// (RX_VK_MESH_FB_LAYOUT as vk_shader.cpp reads it: 2 asks Packed4 (packed4; no default asks it), and stage_packed: whether the
+// case's program is laid out so, its records its vertex lines alone (no per-primitive lines), the stages' fit the area over one
+// word fewer)
+uint32_t fb_layout = 1;
+bool stage_packed = false;
+uint32_t mesh_fallback_layout() { return fb_layout; }
 namespace rt {
 inline bool on() { return false; }
 inline void scene_fallback_recorded(VkCommandBuffer, const Program&) {}
@@ -177,7 +185,6 @@ bool gprof_on() { return false; }
 struct GprofSpan {
     GprofSpan(VkCommandBuffer, const char*) {}
 };
-uint32_t fallback_fit_shift = 0;
 bool fallback_buffers_of(const Program&, FallbackBuffers*& f) {
     f = &fb;
     return true;
@@ -196,6 +203,10 @@ struct MeshTally {
 uint64_t mesh_census_row(const Program&) { return 0; }
 void end_pass(VkCommandBuffer) {}
 void full_barrier(VkCommandBuffer, const char* = "barrier (other)") {}
+// (fallback_record's narrow barriers since bda37021b: an order the model's in-order commands keep anyway)
+void stage_barrier(VkCommandBuffer, VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2, const char* = nullptr) {}
+bool writes_memory(const Program&) { return false; }
+void note_pass_start_clean(VkCommandBuffer) {}
 bool gpu_span_any() { return false; }
 SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
 void seg_xfer_refused(const char*, uint64_t, uint64_t, const char*) {}
@@ -248,7 +259,10 @@ struct Run {
     uint64_t taken = 0, past = 0, unfit = 0, past_list = 0, past_area = 0, outside = 0, first_instance_bad = 0, calls = 0, too_many = 0;
     uint64_t runaway = 0;   // (commands whose vertex or index count passes every corner there is: garbage read as a command)
     uint64_t header_area = 0, list = 0;   // (the area word the header carried; the list's corners the code chose, fallback_rotation)
+    uint64_t copies = 0, unfit_copied = 0;   // (mesh_census_copy's calls, and the census's unfit workgroups recorded before the last)
 } run;
+// (vk_draw.cpp's copies the census rows for mesh_area_need; in the model's in-order commands, what the census counted before it)
+void mesh_census_copy(VkCommandBuffer) { run.copies++, run.unfit_copied = run.unfit; }
 void cmd_update_buffer(VkCommandBuffer, VkBuffer dst, uint64_t offset, uint64_t n, const void* data) {
     std::vector<uint32_t>& w = words_of(dst);
     expect(offset % 4 == 0 && n % 4 == 0 && (offset + n) / 4 <= w.size(), "an update inside its buffer");
@@ -472,12 +486,12 @@ Run draw_once(const Case& c, bool provoking_last, uint64_t area, uint32_t count_
     dev.features.drawIndirectFirstInstance = c.first_instance ? VK_TRUE : VK_FALSE;
     dev.features.multiDrawIndirect = c.multi ? VK_TRUE : VK_FALSE;
     dev.props.limits.maxDrawIndirectCount = c.multi ? c.multi : 1;
-    record_words = c.words;
+    record_words = stage_packed && c.words > 1 ? c.words - 1 : c.words;   // (the stages' divisor: a Packed4 record has no validity word)
     fb = {};
     fb.records = make_buffer(Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS + area, 0x5A5A5A5Au);
     fb.records_address = fallback_buffer_address(fb.records);
     fb.area_words = area;
-    corners_area.assign(area / c.words + 4, Rec{});
+    corners_area.assign(area / record_words + 4, Rec{});
     arena = make_buffer(1 << 14, 0xDEADBEEFu), arena_used = 48, commands_taken = {};
     bound_index = VK_NULL_HANDLE, fallback_draw_records = VK_NULL_HANDLE, fallback_draw_offset = 7, fallback_draw_count = 9;
     Program p;
@@ -509,6 +523,9 @@ Run draw_once(const Case& c, bool provoking_last, uint64_t area, uint32_t count_
     const bool ok = fallback_record(kCmd, p, d);
     expect(ok, "fallback_record draws");
     run.header_area = words_of(fb.records)[10];
+    // (single and count draws alike: the census copied once, after every workgroup's count, so the area's growth sees a count
+    // draw's need too: #4187's F12)
+    if (ok) expect(run.copies == 1 && run.unfit_copied == run.unfit, "the census rows copied once, after the draw's last dispatch");
     if (ok) draw_fallback(kCmd, p, d);
     run.list = fallback_rotation.corners;
     const int64_t rotated = provoking_tally.rotated - rotated0, cut = provoking_tally.cut - cut0;
@@ -539,7 +556,9 @@ void check(const Case& c, uint32_t count_value) {
     // allowance; none if never made), apart from the code
     const bool depends = c.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && c.need;
     const bool wanted = depends && (c.count || c.first_instance);
-    const uint64_t want = c.area / c.words, first = kFirst / c.words;
+    // (the host's words for a record: one fewer where Packed4 is asked, provoking.h fallback_fit_words)
+    const uint32_t hw = fb_layout == 2 && c.words > 1 ? c.words - 1 : c.words;
+    const uint64_t want = c.area / hw, first = kFirst / hw;
     if (wanted && list_corners < want) {
         uint64_t n = want;
         if (n > first && !(vram_known && mesh_area::affordable(n * 4, vram_used, vram_allowed))) n = first;
@@ -548,8 +567,8 @@ void check(const Case& c, uint32_t count_value) {
     const bool rotated = wanted && list_corners != 0;
     // (the header's area: the area's own while the list covers every corner it holds, even when its last words hold less than a
     // record (run #32: 16,777,216 words of 31-word records leave 16); else what the list covers)
-    const uint64_t area = rotated && list_corners < want ? list_corners * c.words : c.area;
-    if (rotated && list_corners >= want && c.area % c.words) remainder_draws++;
+    const uint64_t area = rotated && list_corners < want ? list_corners * hw : c.area;
+    if (rotated && list_corners >= want && c.area % hw) remainder_draws++;
     const int kept0 = kept;
     const int64_t cut0 = provoking_tally.cut;
     const Run s = draw_once(c, false, c.area, count_value);
@@ -662,6 +681,26 @@ int main() {
     both({"not dependent", 1, kFirst * 4, true, false, 6, 3, 5, 8, tri, false, true});
     both({"no first instance, single", 1, kFirst * 4, false, false, 1, 3, 5, 8, tri, true, false});
     both({"no first instance, count", 1, kFirst * 4, true, false, 6, 3, 5, 8, tri, true, false});
+    // 5. Packed4 asked (RX_VK_MESH_FB_LAYOUT=packed4): a program of vertex lines alone takes its records without the validity word,
+    // its fit the area over one word fewer, and its list must cover that many corners (#4187's review, finding 4: sized with the
+    // validity word, the list covered fewer, and the draw read indices past its end). Areas past every list made above, so that
+    // each sizes its own; the scenarios take more corners than the list sized with the validity word would cover
+    fb_layout = 2, stage_packed = true;
+    for (const uint32_t multi : {0u, 64u})
+        both({"packed4, words 2", 2, kFirst * 256, true, false, 24, multi, 64, 64, tri, true, true});
+    expect(list_corners == kFirst * 256, "a Packed4 program's list covers its fit: the area over its words less the validity word");
+    both({"packed4, words 5, single", 5, kFirst * 2048, false, false, 1, 0, 2048, 126, tri, true, true});
+    expect(list_corners == kFirst * 2048 / 4, "a Packed4 program's list covers its fit (a single draw)");
+    // (held back: the area cut to the list's corners at the Packed4 record's words, which the stages divide it by again)
+    vram_used = (1ull << 20) - 64, vram_allowed = 1ull << 20;
+    both({"packed4, held back", 2, kFirst * 4096, true, false, 24, 64, 128, 126, tri, true, true});
+    vram_used = 0, vram_allowed = 1ull << 40;
+    // (asked Packed4, a program with per-primitive lines is laid out Soa, with the validity word: its list a few corners longer
+    // than its fit, never shorter)
+    stage_packed = false;
+    both({"packed4 asked, soa laid out", 7, kFirst * 8192, true, false, 9, 3, 64, 64, tri, true, true});
+    expect(list_corners == kFirst * 8192 / 6, "asked Packed4, a list sized at one word fewer than a Soa record's");
+    fb_layout = 1;
     expect(rotated_triangles > 0 && rotated_count_commands > 0 && cut_draws > 0 && reference_cut > 0 && remainder_draws > 0,
            "the cases rotate, cut, and draw areas with a remainder");
     std::printf("mesh_provoking: %d cases, %lld checks, %d failures; %lld triangles rotated (%lld count commands with corners), %lld "

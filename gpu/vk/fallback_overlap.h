@@ -7,9 +7,10 @@
 //
 // Batched, up to 2^shift such draws in a row each take a slice of the one records area (its header, then the area's words >>
 // shift), and their fills, task stages and mesh stages are recorded at the batch's end, each kind side by side behind one
-// barrier, then the draws. The stages find their slice by the records address they are pushed and its size by the pushed
-// shift (emit_spirv.h MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET: a line's records, fit, become fit >> shift), so a slice never
-// writes past its end: records past it are left out, as past the whole area they always were. A draw takes a slice only when
+// barrier, then the draws. The stages find their slice by the records address they are pushed and its size in the slice's
+// header (emit_spirv.h MESH_FALLBACK_AREA_WORD: the area's words >> shift, over a record's words: emit_spirv_mesh.cpp
+// FallbackFit), so a slice never writes past its end: records past it are left out, as past the whole area they always were.
+// The slices are cut from the first area (MESH_FALLBACK_RECORD_WORDS), whatever the records area grew to. A draw takes a slice only when
 // every record it may write is sure to fit (records_bound): one whose count the GPU makes (indirect) is drawn alone.
 #pragma once
 #include <cstdint>
@@ -35,7 +36,8 @@ inline uint64_t slice_bytes(uint32_t header_words, uint32_t area_words, uint32_t
     return (uint64_t)(header_words + (area_words >> shift)) * 4;
 }
 
-/// The records a slice holds of a program with record_words a record: as the stages count them (MeshFallbackFit, then >> shift)
+/// The records a slice holds of a program with record_words a record: as the stages count them, the slice's area over a record's
+/// words ((area >> shift) / words, the same number as (area / words) >> shift)
 inline uint64_t slice_fit(uint32_t area_words, uint32_t record_words, uint32_t shift) {
     return (uint64_t)(area_words / (record_words ? record_words : 1)) >> shift;
 }

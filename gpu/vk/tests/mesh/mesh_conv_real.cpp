@@ -47,7 +47,6 @@ struct FallbackPending {
     VkBuffer records = 0;
     VkDeviceSize offset = 0;
     VkDeviceAddress payload_address = 0, records_address = 0, indirect_input = 0;
-    uint32_t fit_shift = 0;
     uint64_t area = 0;
 };
 struct FallbackCompute {
@@ -70,12 +69,12 @@ constexpr uint64_t MESH_FALLBACK_POOL_OFFSET = 100, MESH_FALLBACK_POOL_BYTES = 1
 constexpr uint64_t WARP_COUNTER_BYTES = 4;
 bool MeshFallbackCounters() { return false; }
 uint64_t MeshFallbackRecordsBytes() { return 128; }
+inline bool mesh_fallback_global_attributes = false;   // (the pool: off)
 }
 struct { bool mesh_shader = false; } dev;
 constexpr uint64_t kMeshRing = 4ull << 20;
 VkBuffer mesh_ring = 2, mesh_conv_buf = 0, fallback_draw_records = 0;
 uint64_t mesh_conv_off = 0, fallback_indirect_input = 0, fallback_payload_address = 0, fallback_records_address = 0;
-uint32_t fallback_fit_shift = 0;
 int mesh_mode = 2;
 std::atomic<bool> mesh_ring_filled{true};
 std::atomic<uint64_t> mesh_ring_pos{0};
@@ -196,6 +195,7 @@ bool bind_descriptors(VkCommandBuffer, int, Program&) { return true; }
 void push_constants(VkCommandBuffer, Program&, void*, uint32_t) {}
 void fallback_warp_counters(VkCommandBuffer, const FallbackBuffers&) {}
 void fallback_dropped(VkCommandBuffer) {}
+void mesh_census_copy(VkCommandBuffer) {}   // (the census rows' copy for the area's growth: none here)
 namespace rt {   // (vk_rt.h: ray tracing off here)
 bool on() { return false; }
 void scene_fallback_recorded(VkCommandBuffer, const Program&) {}

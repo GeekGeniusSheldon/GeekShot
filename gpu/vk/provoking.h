@@ -128,8 +128,18 @@ constexpr uint32_t rotation(uint32_t j) { return j - j % 3 + (j % 3 == 0 ? 2u : 
 // workgroups took from the shared allocator, its first vertex the allocator before it: a multiple of 3 for triangles, as each
 // workgroup takes whole primitives. A draw's rotation list must cover every corner the epilogue lets it take: its fit, the header's
 // area words over a record's words. Then position firstVertex + k of the list reads record firstVertex + rotation(k).
-/// The corners a records area of area_words holds for a program whose record takes `words` words (the epilogue's fit): what the
-/// rotation list of a draw on it covers
+/// The words a record takes in the area as the stages divide it (emit_spirv_mesh.cpp FallbackFit), for a program of `record_words`
+/// (Program::fallback_record_words: the validity word, then the vertex and primitive lines) where the Packed4 layout is asked or not
+/// (RX_VK_MESH_FB_LAYOUT, vk_shader.cpp mesh_fallback_layout() == 2): a program of vertex lines alone is laid out Packed4, its
+/// records without the validity word, one word fewer. One with per-primitive lines is laid out Soa, with it; the host cannot tell
+/// the two apart (the program cache keeps no line counts), so its list is sized one word short too: it covers a few corners more
+/// than the program can take, never fewer. Sized with the validity word, a Packed4 program's list covered fewer corners than its
+/// fit let it take, and its rotated draw read indices past the list's end
+constexpr uint32_t fallback_fit_words(uint32_t record_words, bool packed4) {
+    return packed4 && record_words > 1 ? record_words - 1 : (record_words ? record_words : 1u);
+}
+/// The corners a records area of area_words holds for a program whose record takes `words` words (the epilogue's fit,
+/// fallback_fit_words): what the rotation list of a draw on it covers
 constexpr uint64_t fallback_corners(uint64_t area_words, uint32_t words) { return area_words / (words ? words : 1u); }
 /// The area words a rotated draw's header carries (MESH_FALLBACK_AREA_WORD): its records area's, unchanged, when its list of n
 /// corners covers every corner the area holds (fallback_corners: the area's last words, fewer than a record's, hold none); else

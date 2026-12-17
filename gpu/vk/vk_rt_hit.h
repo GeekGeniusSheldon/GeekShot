@@ -88,6 +88,8 @@ uint32_t mesh_level();
 /// their header word, rt_scene_omm.comp in the low 8
 constexpr uint32_t kMeshRecordsHeader = Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS;
 static_assert(kMeshRecordsHeader <= 0xff, "rt_scene_omm.comp reads the header's words from 8 bits");
+static_assert(Shader::Backend::SPIRV::MESH_FALLBACK_AREA_WORD == 10,
+              "rt_scene_mesh.comp, rt_scene_omm.comp and rt_hit_uvhash.comp read the records' area at header word 10 (their fit)");
 
 /// The ALPHA builds of the shaders (shaders/rt_alpha_build.sh), by the device's position fetch and whether the reflections' debug pictures are
 /// asked for: the SPIR-V of rt_refl_lookup.frag to be linked into the game's lit modules, and its words' count

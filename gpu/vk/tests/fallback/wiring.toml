@@ -67,27 +67,64 @@ why = "fallback_compute_pipelines asks the size policy (RX_VK_FALLBACK_PHI_LIMIT
 [[rule]]
 file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.h"
 has = [
-  "constexpr u32 MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET = MESH_FALLBACK_PUSH_OFFSET + 24;",
+  "constexpr u32 MESH_FALLBACK_AREA_WORD = 10;",
   "constexpr u32 MESH_FALLBACK_PUSH_END = MESH_FALLBACK_PUSH_OFFSET + 32;",
 ]
-why = "the slice's stride shift has its push constant"
+lacks = ["MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET"]
+why = "a draw's (or a batch slice's) area is its header's word, not a pushed shift; the push block keeps its end"
 
 [[rule]]
 file = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
-has = [
-  "mesh_fallback_fit_shift_member_index = member_index++;",
-  "MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET);",
-]
-why = "the stages declare the shift's push member"
+has = ["mesh_fallback_records_member_index = member_index++;"]
+lacks = ["mesh_fallback_fit_shift_member_index"]
+why = "the stages declare no shift push member: their fit is the header's area over a record's words"
 
 [[rule]]
 file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_mesh.cpp"
 has = [
+  "LoadWord(ctx, BufferWord(ctx, ctx.mesh_fallback_records_member_index, ctx.Const(MESH_FALLBACK_AREA_WORD)))",
   "ctx.OpIMul(ctx.U32[1], word, fit_now)",
-  "const Id fit_now{packed ? ctx.Const(fit) : FallbackFitShifted(ctx, fit)};",
-  "const Id stride_now{lines ? FallbackFitShifted(ctx, stride) : ctx.Const(stride)};",
+  "const Id fit_now{FallbackFit(ctx, words)};",
+  "const Id fit_now{FallbackFit(ctx, fit_words)};",
+  "const Id fit{FallbackFit(ctx, vertex_lines)};",
+  "const Id stride{lines ? FallbackFit(ctx, words) : Id{}};",
 ]
-why = "the epilogue's Soa lines, the allocator's check and the generated vertex stage's reads use the shifted fit"
+lacks = ["MeshFallbackFit(", "MeshFallbackFitPacked4("]
+why = "the epilogue's Soa lines and Packed4 columns, the allocator's check and the generated vertex stage's reads use the draw's fit: the header's area (grown past the first, or a batch slice's) over a record's words"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "const bool fixed_area = Shader::Backend::SPIRV::MeshFallbackCounters();",
+  "return Shader::Backend::SPIRV::MeshFallbackCounters() || mesh_area_held.load(std::memory_order_relaxed) ? 0 : mesh_census().address;",
+  "mesh_area::words_within(fallback_records_most_bytes(), header, 4096 + warp_counters)",
+  "return grown ? grown_failed(\"its records\") : false;",
+  "return grown ? grown_failed(\"its address\") : false;",
+  "return grown ? grown_failed(\"its payload\") : false;",
+  "if (refused && frame >= refused_frame + kGrowRetryFrames) refused = 0;",
+  "if (!fixed_area && !shared) mesh_area_held.store(need > f.area_words, std::memory_order_relaxed);",
+  "if (r.bytes >= bytes) return false;",
+  "mesh_census_copy(cmd);   // (the census rows for the area's growth",
+  "mesh_census_copy(cmd);   // (a count draw's census rows too, after its last dispatch",
+  "if (k.ready_at && vk_timeline_completed() >= k.ready_at) {",
+  "Shader::Backend::SPIRV::mesh_fallback_global_attributes &&",
+]
+why = "the records area grows in every layout (only the pool and the counters stay on the fixed one), within the device's largest buffer; its need is read from a copy of the census once its recording completed, and kept with the census off too while it can grow; a grown pair not made whole falls back to the thread's largest, the growth asked again after a cooldown; outgrown batch members are retired; the pool is cleared only with the pool on"
+
+[[rule]]
+file = "gpu/vk/shaders/rt_scene_mesh.comp"
+has = ["fit = captured ? (32u << 20) / max(pc.words & 0xffffu, 1u) : r.w[10] / max(pc.words & 0xffffu, 1u);", "h + l * fit + k"]
+why = "the ray tracing scene reads the fallback's records with the draw's fit (header word 10), a transform feedback capture's with the first area's"
+
+[[rule]]
+file = "gpu/vk/shaders/rt_scene_omm.comp"
+has = ["fit = r.w[10] / max(pc.words & 0xffffu, 1u);", "h + l * fit + k"]
+why = "the cards' opacity reads the fallback's records with the draw's fit (header word 10)"
+
+[[rule]]
+file = "gpu/vk/shaders/rt_hit_uvhash.comp"
+has = ["fit = r.w[10] / max(pc.words & 0xffffu, 1u);", "h + l * fit + k"]
+why = "the cards' hash reads the fallback's records with the draw's fit (header word 10)"
 
 [[rule]]
 file = "gpu/vk/vk_draw.cpp"

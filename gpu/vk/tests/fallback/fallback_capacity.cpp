@@ -49,9 +49,13 @@ static uint64_t vkGetBufferDeviceAddress(int, const VkBufferDeviceAddressInfo* i
 template <class... T> void logf(const char*, T...) {}
 namespace mesh_area {
 uint64_t words_for(uint64_t) { return SPV::MESH_FALLBACK_RECORD_WORDS; }
+uint64_t words_within(uint64_t, uint64_t, uint64_t) { return SPV::MESH_FALLBACK_RECORD_WORDS; }
 bool affordable(uint64_t, uint64_t, uint64_t) { return false; }
 }
 uint64_t mesh_area_need() { return 0; }
+uint64_t fallback_records_most_bytes() { return 0; }   // (the device's largest buffer: unknown)
+std::atomic<bool> mesh_area_held{false};
+uint64_t texture_frame_no() { return 1; }   // (the growth's cooldown: no growth is tried here)
 bool vram_usage(uint64_t* used, uint64_t* allowed, uint64_t* = nullptr) { return *used = 0, *allowed = 0, false; }
 uint32_t mesh_fallback_layout() { return static_cast<uint32_t>(SPV::MeshFallbackLayout::Aos); }
 #include "cut/fallback_capacity_buffers.inc"
@@ -61,9 +65,10 @@ void Require(bool condition, const std::string& message) {
 }
 /// The records a program's draw counts after workgroups taking `taken` records each, up to `load` in all (the last one what
 /// is left), take theirs from the area one after another: a workgroup's are written and drawn only where all of them fit, as
-/// MeshFallbackEpilogue's atomic add and its test (base <= fit && taken <= fit - base)
-uint64_t Drawn(uint32_t words, uint64_t load, uint32_t taken) {
-    const uint32_t fit{SPV::MeshFallbackFit(words)};
+/// MeshFallbackEpilogue's atomic add and its test (base <= fit && taken <= fit - base), fit the area's words (the header's) over
+/// a record's words (emit_spirv_mesh.cpp FallbackFit)
+uint64_t Drawn(uint32_t words, uint64_t load, uint32_t taken, uint64_t area = SPV::MESH_FALLBACK_RECORD_WORDS) {
+    const uint64_t fit{area / words};
     uint64_t alloc{0}, drawn{0};
     for (uint64_t left = load; left; ) {
         const uint32_t t{static_cast<uint32_t>(left < taken ? left : taken)};
@@ -81,6 +86,17 @@ void GrassPair(uint64_t load) {
     const uint64_t blades{Drawn(kBladeWords, load, kWorkgroup)}, partner{Drawn(kPartnerWords, load, kWorkgroup)};
     Require(partner == load, "the 7-word program dropped records");
     Require(blades == partner, "the 22-word program draws fewer records than its partner: the blades are drawn white");
+}
+/// The simulated turf at its max preset (2026-12-16, the census on the compute path in Hyrule Field: the most a draw needed was
+/// 92500188 words of area): on the first area its colour program's records past the fit were cut while its depth partner drew
+/// them, and those blades drew white (and the river with them). The area grows to that need: mesh_area.h words_for, 128M words
+/// (tests/mesh_area_test.cpp), where both programs draw every record. (A 22-word colour record stands for the turf's.)
+void TurfMax() {
+    constexpr uint64_t kNeed = 92500188, load = kNeed / kBladeWords, grown = 128ull << 20;
+    Require(Drawn(kBladeWords, load, kWorkgroup) < Drawn(kPartnerWords, load, kWorkgroup),
+            "the first area holds the turf's colour records: no longer the load the census measured");
+    Require(Drawn(kBladeWords, load, kWorkgroup, grown) == load, "the grown area cut the turf's colour records: blades drawn white");
+    Require(Drawn(kPartnerWords, load, kWorkgroup, grown) == load, "the grown area cut the turf's depth records");
 }
 /// The far trees from Death Mountain's summit (#3920): their programs (3cb76827, 4f0c0b40, task workgroups of 32) draw
 /// indirect, 2671 to 2896 task workgroups a frame (read back from the GPU), which the CPU cannot split. Every one of them
@@ -132,6 +148,7 @@ static int run_case(const std::string& name) {
     try {
         if (name == "grass_pair_measured") GrassPair(1023009);   // (a6a6's most a frame at 4x, standing in the field)
         else if (name == "grass_pair_cap") GrassPair(1290000);   // (the most #1877's caps let through: extrapolated)
+        else if (name == "turf_max") TurfMax();                  // (the turf's colour programs at its max: the grown area)
         else if (name == "far_trees_one_line") FarTrees(32);     // (a payload of one 128-byte line)
         else if (name == "far_trees_25_lines") FarTrees(800);    // (25 lines: the size MESH_FALLBACK_CAPACITY's note measured)
         else Buffers(name.find("pool") != std::string::npos, name.find("warp") != std::string::npos);
@@ -143,7 +160,7 @@ static int run_case(const std::string& name) {
 }
 
 TEST_CASE("the grass pair, and the records buffer with the pool and the counters off and on") {   // (one process a case)
-    for (const char* c : {"grass_pair_measured", "grass_pair_cap", "buffers", "buffers_pool", "buffers_warp", "buffers_pool_warp"}) {
+    for (const char* c : {"grass_pair_measured", "grass_pair_cap", "turf_max", "buffers", "buffers_pool", "buffers_warp", "buffers_pool_warp"}) {
         const SelfRun r = run_self(c);
         CHECK_MESSAGE(r.status == 0, c, ": ", r.out);
     }
