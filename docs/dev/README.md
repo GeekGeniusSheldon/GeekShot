@@ -38,7 +38,8 @@ Features: [crash window](reference/crash-window.md) · [fullscreen monitor](refe
 [saves](reference/saves.md) · [upscalers and frame generation](reference/upscalers.md) ·
 [UI's draw list](reference/ui-draw-list.md) (the mods' UI in Rust: the renderer contract)
 
-The game's code as Longshot changes it: [hook sites](reference/hooks.md), [the site table](reference/site-table.md) (one
-row per place, one entry per game build, and what a build with no entry means for a mod),
+The game's code as Longshot changes it: [hook sites](reference/hooks.md), [the site table](reference/site-table.md) (how
+Longshot reaches the game's code at all: one row per place, one entry per game build, and what a build with no entry means
+for a mod),
 [reverse engineering](reference/reverse-engineering.md) (finding them) and the [parity gates](reference/parity-gates.md)
 that check a refactor of it against `main`.

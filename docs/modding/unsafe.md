@@ -146,7 +146,9 @@ holds `hooks.unsafe`. It is in the one format of every owner's sites, the game's
 read by the same reader ([hooks.md](../dev/reference/hooks.md#the-format)): a row a site, with what finds it in any game
 build (its signature) and, for each build you know, where it is there (a `builds.<build>` entry). A mod whose rows only
 hook the game's own sites by name (`site = "items.pouchAdd"`) is not of the unsafe tier: it needs `hooks.observe` to hear
-them and `hooks.change` for a filter that changes them ([hooks.md](../dev/reference/hooks.md#permissions)).
+them and `hooks.change` for a filter that changes them ([hooks.md](../dev/reference/hooks.md#permissions)). What that
+table is for, what a `builds.<build>` entry says, and what the game does when a build has no entry for one of your sites,
+is in [the site table](../dev/reference/site-table.md).
 
 ```toml
 format = 1

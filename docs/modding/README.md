@@ -18,6 +18,11 @@ Players install mods as [using mods](../user/using-mods.md) says. These pages ar
 
 Most mods are script mods, often with some files of their own.
 
+**When the game is updated.** A mod written against named calls and named locations carries on working: the game keeps a
+table of where each name is, for each game build it supports. A mod that declares sites of its own, or that addresses the
+game by number, needs an entry for the new build, and until it has one the game holds the mod back and names the site.
+[The site table](../dev/reference/site-table.md) explains both, in plain language.
+
 ## Where to start
 
 1. **[Your first mod](getting-started.md)**: a tutorial, from `Longshot.exe mod init` to a mod ready to share:
