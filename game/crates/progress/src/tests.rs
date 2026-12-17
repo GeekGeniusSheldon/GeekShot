@@ -153,7 +153,11 @@ fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
             let detail = s.get(&format!("{}.detail", i.id)).map(|d| d.to_lowercase()).unwrap_or_default();
             for said in std::iter::once(&name).chain(area.as_ref()) {
                 let again = detail.strip_prefix(said.as_str()).map(str::trim_start);
-                assert!(!again.is_some_and(|r| r.starts_with([',', ':', ';'])), "{} in {l}: its detail says {said:?} again", i.id);
+                assert!(
+                    !again.is_some_and(|r| r.starts_with([',', ':', ';'])),
+                    "{} in {l}: its detail says {said:?} again",
+                    i.id
+                );
             }
         }
     }
