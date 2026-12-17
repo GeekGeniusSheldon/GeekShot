@@ -435,13 +435,7 @@ impl Engine {
             None => Some(full),
         }?;
         let clip = if kind == MapKind::Pause { self.pause_area(screen, hud, clip).0 } else { clip };
-        Some(Placement {
-            clip,
-            round: kind == MapKind::Minimap,
-            origin: [m.tx, m.ty],
-            scale: [m.a, m.d],
-            alpha: game::alpha(screen),
-        })
+        Some(Placement { clip, origin: [m.tx, m.ty], scale: [m.a, m.d], alpha: game::alpha(screen) })
     }
 
     /// The pause map's area: `clip` (its icons' clip, the whole screen) narrowed to its parchment ([`lm::PAUSE_AREA`])
@@ -857,7 +851,7 @@ fn visible_targets(
         let at = m.apply(g.spot.xz);
         (Target::Game(g), at)
     }));
-    out.retain(|(_, at)| geom::inside(clip, false, *at));
+    out.retain(|(_, at)| geom::inside(clip, *at));
     out
 }
 
@@ -1296,9 +1290,9 @@ pub fn to_screen(kind: MapKind, spot: &Spot) -> Option<[f32; 2]> {
         }
         let (m, _, _) = e.to_hud(kind)?;
         let at = m.apply(spot.xz);
-        // (only on the map's visible area and shape, as the anchors are placed)
+        // (only on the map's visible area, as the anchors are placed)
         let p = e.placement(kind)?;
-        geom::inside(p.clip, p.round, at).then_some(at)
+        geom::inside(p.clip, at).then_some(at)
     })
 }
 
@@ -1311,7 +1305,7 @@ pub fn from_screen(point: [f32; 2]) -> Option<Spot> {
     with(|e| {
         let s = e.screen(MapKind::Pause).filter(|s| s.open && !s.page.is_empty())?;
         let p = e.placement(MapKind::Pause)?;
-        if !geom::inside(p.clip, p.round, point) {
+        if !geom::inside(p.clip, point) {
             // (the tab bar, the floor list, the controls: not the map)
             return None;
         }
@@ -1966,6 +1960,97 @@ mod tests {
     }
 
     const MAP_CLASS: u64 = 0x8f00_0000;
+
+    /// An engine with a minimap in the stand-in's memory, on a 3840 x 2160 picture: its icons placed by a pane of
+    /// scale 1, and its layout's panes `clips`, each a name, its scale and the HUD rect it is drawn at with a scale of
+    /// 1 (left, top, width, height).
+    fn fake_minimap(clips: &[(&str, f32, [f32; 4])]) -> Engine {
+        const SCREEN: u64 = 0x8e10_0000;
+        const ICONS: u64 = 0x8e20_0000;
+        const PARENT: u64 = 0x8e30_0000;
+        const LAYOUT: u64 = 0x8e40_0000;
+        const TABLE: u64 = 0x8e50_0000;
+        const RES: u64 = 0x8e60_0000;
+        const NAMES: u64 = 0x8e70_0000;
+        const PANES: u64 = 0x8e80_0000;
+        host_sys::fake::reset();
+        set_hud_size(lm::CANVAS);
+        fake_screen(SCREEN, MapKind::Minimap, ICONS);
+        for (at, size) in [
+            (ICONS, 0x500),
+            (PARENT, 0x100),
+            (LAYOUT, 0x100),
+            (TABLE, 0x200),
+            (RES, 0x100),
+            (NAMES, 0x1000),
+            (PANES, 0x1000),
+        ] {
+            host_sys::fake::map(at, size);
+        }
+        for (field, v) in
+            [(lm::ICONS_SCALE, 300.0), (lm::ICONS_ACROSS, 960.0), (lm::ICONS_UP, 1.0), (lm::ICONS_ZOOM, 1.0)]
+        {
+            let _ = field.write(ICONS, v);
+        }
+        let _ = lm::ICONS_PLACE_PARENT.write(ICONS, PARENT);
+        let _ = lm::PANE_SCALE_X.write(PARENT, 1.0);
+        let _ = lm::PANE_SCALE_Y.write(PARENT, 1.0);
+        let pane = |at: u64, scale: f32, centre: [f32; 2], size: [f32; 2]| {
+            let mut f = [0.0f32; lm::PANE_TRANSFORM_FLOATS + 2];
+            (f[0], f[4], f[9], f[10]) = (scale, scale, centre[0], centre[1]);
+            (f[lm::PANE_TRANSFORM_FLOATS], f[lm::PANE_TRANSFORM_FLOATS + 1]) = (size[0], size[1]);
+            let bytes: Vec<u8> = f.iter().flat_map(|v| v.to_le_bytes()).collect();
+            host_sys::fake::write(at + lm::PANE_TRANSFORM, &bytes);
+        };
+        pane(PARENT, 1.0, [0.0, 0.0], [0.0, 0.0]);
+        let _ = lm::SCREEN_LAYOUT.write(SCREEN, LAYOUT);
+        let _ = lm::LAYOUT_TABLE.write(LAYOUT, TABLE);
+        let _ = lm::TABLE_RES.write(TABLE, RES);
+        let _ = lm::TABLE_FIRST_PANE.write(TABLE, PANES);
+        let _ = lm::TABLE_COUNT.write(TABLE, u16::try_from(clips.len()).expect("a few panes"));
+        let _ = lm::RES_PANE_NAMES.write(RES, NAMES);
+        for (i, (name, scale, [x, y, w, h])) in (0u64..).zip(clips) {
+            let text = NAMES + 0x100 + 0x40 * i;
+            host_sys::fake::write(text, format!("{name}\0").as_bytes());
+            host_sys::fake::write_u64(NAMES + 8 * i, text);
+            let centre = [x + w / 2.0 - lm::CANVAS[0] / 2.0, lm::CANVAS[1] / 2.0 - (y + h / 2.0)];
+            pane(PANES + lm::PANE_STRIDE * i, *scale, centre, [*w, *h]);
+        }
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: SCREEN, icons: ICONS, ..Rec::default() });
+        e
+    }
+
+    /// A dungeon's minimap is the square its icons are clipped to, drawn by the game to its corners: a spot in a
+    /// corner is on it.
+    #[test]
+    fn a_spot_in_a_dungeon_minimaps_corner_is_on_it() {
+        let mut e = fake_minimap(&[
+            ("S_MapIcon_00", 1.0, [3181.0, 1495.0, 550.0, 550.0]),
+            ("S_FieldMini_00", 0.0, [2832.0, 1374.0, 960.0, 960.0]),
+            ("S_MapTex_00", 1.0, [3180.0, 1494.0, 552.0, 552.0]),
+        ]);
+        let p = e.placement(MapKind::Minimap).expect("the minimap placed");
+        assert_eq!(p.clip, Rect { x: 3181.0, y: 1495.0, w: 550.0, h: 550.0 });
+        assert!(geom::inside(p.clip, [3186.0, 1500.0]), "its top-left corner");
+        assert!(geom::inside(p.clip, [3726.0, 2040.0]), "its bottom-right corner");
+    }
+
+    /// A field's minimap is its field's area (`S_FieldMini_00`, cut by the picture's bottom), the game drawing the
+    /// field's icons to its corners: the picture pane `S_MapTex_00`, which can keep a dungeon's size on a field after
+    /// one, narrows nothing.
+    #[test]
+    fn a_field_minimap_is_its_fields_area_to_its_corners() {
+        let mut e = fake_minimap(&[
+            ("S_MapIcon_00", 1.0, [1392.0, -66.0, 3840.0, 3840.0]),
+            ("S_FieldMini_00", 1.0, [2832.0, 1374.0, 960.0, 960.0]),
+            ("S_MapTex_00", 1.0, [3180.0, 1494.0, 552.0, 552.0]),
+        ]);
+        let p = e.placement(MapKind::Minimap).expect("the minimap placed");
+        assert_eq!(p.clip, Rect { x: 2832.0, y: 1374.0, w: 960.0, h: 786.0 });
+        assert!(geom::inside(p.clip, [2846.0, 1388.0]), "its top-left corner");
+        assert!(geom::inside(p.clip, [3778.0, 2146.0]), "its bottom-right corner, at the picture's edge");
+    }
 
     /// #4048 F1: a facility put away by an override is put back once the last override is removed: the icon update
     /// stays needed until the screen's update has put it back.

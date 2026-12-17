@@ -7550,7 +7550,7 @@ fn a_scrolled_thumb_uses_the_scaled_parents_unscrolled_centre() {
 /// anchors given (node, point as fractions).
 fn map_frame(minimap: bool, alpha: f32, anchors: &[(u32, [f32; 2])]) -> Msg {
     let cursor = (!minimap).then_some([0.9, 0.9]);
-    let v = crate::map::MapView { clip: [0.25, 0.25, 0.75, 0.75], round: minimap, alpha, cursor };
+    let v = crate::map::MapView { clip: [0.25, 0.25, 0.75, 0.75], alpha, cursor };
     let mut f = crate::map::MapFrame::default();
     let i = if minimap { crate::map::view::MINIMAP } else { crate::map::view::PAUSE };
     f.views[usize::from(i)] = Some(v);
@@ -7613,7 +7613,7 @@ fn a_map_anchor_sits_centred_on_its_spot_and_follows_it_with_no_layout() {
 }
 
 #[test]
-fn a_map_roots_drawing_is_cut_to_the_map_and_to_the_minimaps_circle() {
+fn a_map_roots_drawing_is_cut_to_the_maps_rect_on_either_map() {
     let mut u = map_ui("both");
     u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
     let f = u.tick(&Input::default()).expect("a frame");
@@ -7630,12 +7630,13 @@ fn a_map_roots_drawing_is_cut_to_the_map_and_to_the_minimaps_circle() {
     assert_eq!(side, [1376.0, 294.0, 1416.0, 314.0]);
     let sq = red.iter().find(|q| (q.rect[0] - 1376.0).abs() < 0.5).expect("the side's box");
     assert_eq!(cut(&f, sq).rect, [504.0, 294.0, 1416.0, 786.0]);
-    // (the minimap, round: its circle; no side there)
+    // (the minimap: its rect too; no side there)
     u.core.apply(map_frame(true, 1.0, &[(2, [0.5, 0.5])]));
     let f = u.tick(&Input::default()).expect("a frame");
     let red: Vec<_> = f.list.quads.iter().filter(|q| q.color[0] > 0.5 && q.color[1] < 0.1).collect();
     assert_eq!(red.len(), 1, "the side is not drawn beside the minimap");
-    assert_eq!(cut(&f, red[0]).radii, [270.0; 4], "cut to the circle in the map's rect");
+    assert_eq!(cut(&f, red[0]).rect, map, "cut to the minimap's rect");
+    assert_eq!(cut(&f, red[0]).radii, [0.0; 4], "its corners square");
     assert!(u.core.hit((1, 7)).is_none());
 }
 
@@ -7805,41 +7806,25 @@ fn a_still_mouse_over_the_pause_map_leaves_the_cursor_to_the_stick() {
     assert_eq!((feed.mouse, feed.click), (Some([610.0, 400.0]), true));
 }
 
-/// A map control reaching into the minimap's cut-away corner takes no press there, and the host is not told to capture
-/// the pointer there; inside the circle it is the control's.
+/// A map control reaching past the minimap's edge takes no press there, and the host is not told to capture the
+/// pointer there; on the map it is the control's.
 #[test]
-fn a_minimap_controls_corner_past_the_circle_takes_no_clicks() {
+fn a_minimap_controls_part_past_the_map_takes_no_clicks() {
     let mut u = map_ui("minimap");
-    // (the anchor's 40 x 20 Pressable centred near the map's top-left corner: (499, 281), the map 480..1440 x 270..810)
-    u.core.apply(map_frame(true, 1.0, &[(2, [499.0 / 1920.0, 281.0 / 1080.0])]));
+    // (the anchor's 40 x 20 Pressable centred on the map's top-left corner: the map 480..1440 x 270..810)
+    u.core.apply(map_frame(true, 1.0, &[(2, [480.0 / 1920.0, 270.0 / 1080.0])]));
     u.tick(&Input::default());
-    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
-    let corner = [b[0] + 2.0, b[1] + 2.0];
-    assert!(inside(b, corner));
-    click(&mut u, &Input::default(), corner);
+    assert_eq!(u.core.hit((1, 3)).map(|h| h.rect), Some([460.0, 260.0, 500.0, 280.0]));
+    let (past, on) = ([470.0, 265.0], [490.0, 275.0]);
+    click(&mut u, &Input::default(), past);
     let evs = u.core.take_events();
-    assert!(!evs.iter().any(|e| e.node == 3 && e.kind == Ev::Press), "no press past the circle: {evs:?}");
+    assert!(!evs.iter().any(|e| e.node == 3 && e.kind == Ev::Press), "no press past the map: {evs:?}");
     let hits = u.core.output().hits;
-    assert!(!hits.contains(&b), "no capture there: {hits:?}");
-    // (a control's part inside the circle: the mod's, captured, pressed)
-    u.core.apply(map_frame(true, 1.0, &[(2, [0.5, 0.5])]));
-    u.tick(&Input::default());
-    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
-    let mid = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-    click(&mut u, &Input::default(), mid);
+    assert!(!hits.iter().any(|r| crate::map::in_rect(*r, past)), "no capture there: {hits:?}");
+    assert!(hits.iter().any(|r| crate::map::in_rect(*r, on)), "captured on the map: {hits:?}");
+    click(&mut u, &Input::default(), on);
     assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
-    assert!(u.core.output().hits.contains(&b));
-    // (pressed inside, let go past the circle: no onPress)
-    // (on the circle's edge, 45 degrees up-left of its centre: the box half in, half out)
-    u.core.apply(map_frame(true, 1.0, &[(2, [620.0 / 1920.0, 349.0 / 1080.0])]));
-    u.tick(&Input::default());
-    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
-    let on = (0..40)
-        .map(|i| [b[2] - 1.0 - i as f32 * 0.5, b[3] - 1.0 - i as f32 * 0.25])
-        .find(|p| crate::map::inside([480.0, 270.0, 1440.0, 810.0], true, *p))
-        .expect("a point of it in the circle");
-    let off = [b[0] + 1.0, b[1] + 1.0];
-    assert!(!crate::map::inside([480.0, 270.0, 1440.0, 810.0], true, off));
+    // (pressed on the map, let go past its edge: no onPress)
     u.tick(&Input {
         pointer: on,
         pressed: button::LEFT,
@@ -7847,25 +7832,20 @@ fn a_minimap_controls_corner_past_the_circle_takes_no_clicks() {
         flags: flag::POINTER_IN,
         ..Input::default()
     });
-    u.tick(&Input { pointer: off, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
-    assert!(!u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press), "let go off the circle");
+    u.tick(&Input { pointer: past, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    assert!(!u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press), "let go past the map");
 }
 
 /// The host tests each click at its own point against the rects the UI last gave, computed wherever the pointer was
-/// then: on the minimap, for a control across the circle's edge, the host's answer (captured or the game's) and the UI's
+/// then: on the minimap, for a control across the map's edge, the host's answer (captured or the game's) and the UI's
 /// (a press or none) agree for every click, wherever the pointer was when the rects were made.
 #[test]
 fn the_hosts_capture_and_the_uis_press_agree_for_a_click_away_from_where_the_rects_were_made() {
-    let circle = [480.0, 270.0, 1440.0, 810.0];
-    // (the box half in the circle, 45 degrees up-left of its centre)
-    let frame = || map_frame(true, 1.0, &[(2, [620.0 / 1920.0, 349.0 / 1080.0])]);
-    let mut u = map_ui("minimap");
-    u.core.apply(frame());
-    u.tick(&Input::default());
-    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
-    let corner = [b[0] + 1.0, b[1] + 1.0];
-    let inner = [b[2] - 2.0, b[3] - 2.0];
-    assert!(!crate::map::inside(circle, true, corner) && crate::map::inside(circle, true, inner));
+    let map = [480.0, 270.0, 1440.0, 810.0];
+    // (the box across the map's top-left corner)
+    let frame = || map_frame(true, 1.0, &[(2, [480.0 / 1920.0, 270.0 / 1080.0])]);
+    let (corner, inner) = ([470.0, 265.0], [490.0, 275.0]);
+    assert!(!crate::map::inside(map, corner) && crate::map::inside(map, inner));
     let far = [1300.0, 700.0];
     for (made_at, click_at) in [(corner, inner), (far, corner), (inner, corner), (far, inner), (corner, corner)] {
         let mut u = map_ui("minimap");
@@ -7874,7 +7854,7 @@ fn the_hosts_capture_and_the_uis_press_agree_for_a_click_away_from_where_the_rec
         // (the rects made with the pointer at `made_at`)
         u.tick(&Core::pointer_input(made_at));
         let hits = u.core.output().hits;
-        let host_takes = crate::map::in_rects(&hits, click_at);
+        let host_takes = hits.iter().any(|r| crate::map::in_rect(*r, click_at));
         // (the click at its own point: given to the UI, as the host would only when it takes it; the UI's answer)
         click(&mut u, &Input::default(), click_at);
         let pressed = u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press);

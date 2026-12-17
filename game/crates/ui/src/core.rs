@@ -1693,13 +1693,7 @@ impl Core {
             anchors.insert(*id, [p[0] * size[0], p[1] * size[1]]);
         }
         let clip = crate::map::to_px(view.clip, size);
-        Some(paint::MapPaint {
-            clip,
-            radii: crate::map::clip_radii(clip, view.round),
-            anchors,
-            screen: size,
-            sides: v == crate::map::view::PAUSE,
-        })
+        Some(paint::MapPaint { clip, anchors, screen: size, sides: v == crate::map::view::PAUSE })
     }
 
     /// Root `k`'s place in the world, `None` none (on the HUD).
@@ -2694,16 +2688,16 @@ impl Core {
         }
         // (the map roots' controls the pointer reaches, and the pause map itself while the built-in cursor is on: a click
         //  there is the UI's, which gives what no control took to the cursor (`Output::map_cursor`), never the game's
-        //  bound mouse button as well). Each control's rects are where its presses are taken ([`Self::map_click_rects`]:
-        //  on a round map, strips inside the circle), the same whatever the pointer: the host tests each click at its own
-        //  point against them, so it and the UI agree on whose every click is
+        //  bound mouse button as well). Each control's rect is where its presses are taken
+        //  ([`Self::map_click_rect`]), the same whatever the pointer: the host tests each click at its own point
+        //  against it, so it and the UI agree on whose every click is
         for k in self.map.roots.keys() {
             if let Some(r) = self.roots.get(k) {
                 for h in r.painted.hits.iter().filter(|h| {
                     !h.props.disabled
                         && (h.kind == Kind::Pressable || h.kind == Kind::Canvas && h.props.want & want::POINTER != 0)
                 }) {
-                    hits.extend(self.map_click_rects(*k, h.visible).unwrap_or_default());
+                    hits.extend(self.map_click_rect(*k, h.visible));
                 }
             }
         }
@@ -2724,13 +2718,7 @@ impl Core {
         }
         match self.map.views[usize::from(crate::map::view::PAUSE)].filter(|v| v.cursor.is_some()) {
             #[allow(clippy::cast_precision_loss)]
-            Some(v)
-                if crate::map::inside(
-                    crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]),
-                    v.round,
-                    p,
-                ) =>
-            {
+            Some(v) if crate::map::inside(crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]), p) => {
                 c::NONE
             }
             _ => c::DEFAULT,
@@ -2748,7 +2736,7 @@ impl Core {
         for k in self.map.roots.keys() {
             if let Some(r) = self.roots.get(k)
                 && let Some(h) = r.painted.hits.iter().rev().find(|h| {
-                    reaches(h) && self.map_click_rects(*k, h.visible).is_some_and(|rs| crate::map::in_rects(&rs, p))
+                    reaches(h) && self.map_click_rect(*k, h.visible).is_some_and(|r| crate::map::in_rect(r, p))
                 })
             {
                 top = Some(h.clone());
@@ -2757,14 +2745,18 @@ impl Core {
         top
     }
 
-    /// Where a control of map root `k` with box `b` (target px) takes clicks: the rects the host is told, and the UI's
-    /// own test of a press and its release ([`crate::map::click_rects`]: on the minimap, strips inside its circle). None
-    /// for a root on no map.
-    fn map_click_rects(&self, k: Key, b: [f32; 4]) -> Option<Vec<[f32; 4]>> {
+    /// The visible area (target px) of the map that map root `k` shows on; none for a root on no map.
+    fn map_clip(&self, k: Key) -> Option<[f32; 4]> {
         let v = self.map.roots.get(&k).and_then(|&v| self.map.views[usize::from(v)])?;
         #[allow(clippy::cast_precision_loss)]
-        let clip = crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]);
-        Some(crate::map::click_rects(clip, v.round, b))
+        Some(crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]))
+    }
+
+    /// Where a control of map root `k` with box `b` (target px) takes clicks: the rect the host is told, and the UI's
+    /// own test of a press and its release ([`crate::map::click_rect`]: the box cut to the map's rect). None for a root
+    /// on no map, or a box with nothing on its map.
+    fn map_click_rect(&self, k: Key, b: [f32; 4]) -> Option<[f32; 4]> {
+        crate::map::click_rect(self.map_clip(k)?, b)
     }
 
     /// A map root's control pressed: a Pressable held (its `onPress` as it is let go over it), a Canvas told "down".
@@ -2788,7 +2780,7 @@ impl Core {
         };
         #[allow(clippy::cast_precision_loss)]
         let clip = crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]);
-        let over = |p: [f32; 2]| crate::map::inside(clip, v.round, p);
+        let over = |p: [f32; 2]| crate::map::inside(clip, p);
         let p = inp.pointer;
         let on = free && over(p);
         let wp = inp.wheel_point();
@@ -6107,8 +6099,8 @@ impl Core {
                 self.pause_release_exposed(k, p)
             } else {
                 let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
-                self.hit(k).is_some_and(|h| match root.and_then(|r| self.map_click_rects(r, h.visible)) {
-                    Some(rs) => crate::map::in_rects(&rs, p),
+                self.hit(k).is_some_and(|h| match root.and_then(|r| self.map_clip(r)) {
+                    Some(clip) => crate::map::click_rect(clip, h.visible).is_some_and(|r| crate::map::in_rect(r, p)),
                     None => inside(h.visible, p),
                 })
             };

@@ -7,7 +7,8 @@
 //! **Its coordinates.** A page's map space is the world's x and z (a world point is at `[x, z]` on any page); a screen
 //! draws it at `origin + xz * scale` HUD pixels: the pause map from (640, 360) at 1 pixel a metre, the minimap from
 //! (1180, 140) at a quarter, unless the test says otherwise (`open(page, { origin, scale })`). The UI's map surface sees
-//! the pause map's area as the 960 x 540 rectangle round (640, 360) and the minimap as a 200 px circle round (1180, 140).
+//! the pause map's area as the 960 x 540 rectangle round (640, 360) and the minimap as a 200 px square round
+//! (1180, 140).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
@@ -447,18 +448,12 @@ impl MapGame for FakeMap {
     fn placement(&self, kind: MapKind) -> Option<Placement> {
         let st = self.lock();
         let s = st.shown(kind).filter(|s| s.screen.open)?;
-        // (the pause map's area: 960 x 540 round its origin's default; the minimap: a 200 px circle round its own)
+        // (the pause map's area: 960 x 540 round its origin's default; the minimap: a 200 px square round its own)
         let clip = match kind {
             MapKind::Pause => Rect { x: 160.0, y: 90.0, w: 960.0, h: 540.0 },
             MapKind::Minimap => Rect { x: 1080.0, y: 40.0, w: 200.0, h: 200.0 },
         };
-        Some(Placement {
-            clip,
-            round: kind == MapKind::Minimap,
-            origin: s.origin,
-            scale: [s.scale, s.scale],
-            alpha: 1.0,
-        })
+        Some(Placement { clip, origin: s.origin, scale: [s.scale, s.scale], alpha: 1.0 })
     }
     fn marker_spot(&self, owner: u32, layer: &str, id: &str) -> Option<Spot> {
         let st = self.lock();

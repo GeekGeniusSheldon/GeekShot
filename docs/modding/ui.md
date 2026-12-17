@@ -700,7 +700,7 @@ break the order, which is the layout's.
 | `windows()`, `window(title)` | the windows open, back to front, each `{ mod, root, title, open, focused, x, y, width, height }` (target px), and one by its title (open or closed by the player) |
 | `close(window)`, `move(window, dx, dy)`, `resize(window, dx, dy)`, `clickOutside()` | the player presses a window's close box, drags its title bar or its grip, clicks where no window is (the input back to the game) |
 | `worlds()` | each World root and where the game placed it this frame (`visible`, `x`, `y`, `depth`, `alpha`, `point`), through the fake camera |
-| `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px; null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null), its anchors shown (`{ node, x, y, box }`: `x` and `y` its spot's point, `box` `{ x, y, width, height }` where the anchor is drawn; one not listed is hidden) and its sides drawn (`{ node, box }`), all target px |
+| `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px, `round` always false (no map is round); null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null), its anchors shown (`{ node, x, y, box }`: `x` and `y` its spot's point, `box` `{ x, y, width, height }` where the anchor is drawn; one not listed is hidden) and its sides drawn (`{ node, box }`), all target px |
 | `canvas(target?)` | a Canvas's draw list as the game keeps it, a command an object (`{ op: "circle", x, y, r, fill, ... }`), its colours as `color()` gives them |
 | `image(target?)` | an image as the game has it: `{ src, state, width, height, bytes, why }` (`"ready"`, `"failed"` with the game's reason, `"loading"`) |
 | `host(mod, surface?, window?)`, `menu()`, `help()`, `openDebug(mod?)`, `closeDebug()`, `debugPage()`, `setDebugKey(key)`, `pressDebugKey()` | a page hosted as the Insert menu hosts one (a settings page, its top Tabs' titles on the banner; in a window of a size of its own), the Insert menu round it (`{ compact, density, card, help, banner, tabs, hints }`, pixels), the player opening and closing the debug page, and the debug page mounted (`{ root, title, open }`) |
@@ -1194,9 +1194,8 @@ loaded, or on a floor it does not show. A mod's map roots place 512 anchors at m
 top. The game's map runs right to its own controls, so there is no room beside it: the panel covers the map's edge, and
 is cut to the area less the gap, so it never reaches the controls. It does not show on the minimap.
 
-**What is cut**: everything else a map root draws is cut to the map's visible area: its rectangle, and on the minimap
-its circle (a round map's rectangle cut with corners half its shorter side, the circle itself for the minimap's square;
-an anchor's spot is tested against the ellipse exactly).
+**What is cut**: everything else a map root draws is cut to the map's visible area, its rectangle (on the minimap a
+dungeon's square or a field's area, to whose corners the game draws its icons).
 
 ### Over the game's map, under its controls
 
@@ -1216,24 +1215,23 @@ nothing, so no mod's anchor covers it.
 ### Clicks and the map's cursor
 
 A `Pressable` on a map root takes the pointer's clicks (`onPress` as the button is let go over it), and a `Canvas` with
-`onPointer` hears `"down"`, only on the map's visible shape: a control reaching past the minimap's circle takes no click
-there, and a press let go off the shape is no press. On the minimap the game and the UI test a click against the same
-strips of the control inside the circle, so a click is always one's or the other's; only a sliver at the circle's edge,
-inside it but between the strips, is the game's. Nothing on a map root takes the focus or the keys. While the game's
-built-in map cursor is on (a mod asked for it), the pointer over the pause map is the cursor's: the mouse moved there,
-the wheel (whole steps, a touchpad's small turn one step) and a click elsewhere than on a mod's control move and confirm
-the cursor, never the mouse button's own control in the game as well. A mouse resting over the map leaves the cursor to
-the stick until it moves or clicks again. No mod needs a window of its own over the map for it. With the cursor
-off, a click on the map is the game's, as before.
+`onPointer` hears `"down"`, only on the map's visible area: a control reaching past the map's edge takes no click there,
+and a press let go off the area is no press. The game and the UI test a click against the same part of the control, its
+part on the map, so a click is always one's or the other's. Nothing on a map root takes the focus or the keys. While the
+game's built-in map cursor is on (a mod asked for it), the pointer over the pause map is the cursor's: the mouse moved
+there, the wheel (whole steps, a touchpad's small turn one step) and a click elsewhere than on a mod's control move and
+confirm the cursor, never the mouse button's own control in the game as well. A mouse resting over the map leaves the
+cursor to the stick until it moves or clicks again. No mod needs a window of its own over the map for it. With the
+cursor off, a click on the map is the game's, as before.
 
 ### What a game run must confirm
 
 Game-free tests check the placing, the cutting, the fade, the hiding rules, the cursor's reticle and the clicks; only
 the game shows the map itself: that an anchor stays on its spot as the pause map scrolls, zooms and slides to another
-page, and as the floor changes; that it hides off the map and in the minimap's corners; that the root fades with the
-map; that the title and button hints are never covered; that the reticle sits on the cursor over every anchor; and
-that a click on the map moves the cursor. While a mod has UI, the log says each map's state as it changes (`mods: UI:
-the map surface: ...`): whether it is up, its area and the panes it was read from, or why it is not up.
+page, and as the floor changes; that it hides off the map and shows to the minimap's corners; that the root fades
+with the map; that the title and button hints are never covered; that the reticle sits on the cursor over every
+anchor; and that a click on the map moves the cursor. While a mod has UI, the log says each map's state as it changes
+(`mods: UI: the map surface: ...`): whether it is up, its area and the panes it was read from, or why it is not up.
 
 ## Slots: mods' UI together
 

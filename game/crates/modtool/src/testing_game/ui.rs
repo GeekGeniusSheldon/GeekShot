@@ -591,7 +591,7 @@ impl FakeUi {
                     g.map.views[i].map(|v| {
                         let c = game_ui::map::to_px(v.clip, size);
                         json!({ "clip": { "x": c[0], "y": c[1], "width": c[2] - c[0], "height": c[3] - c[1] },
-                            "round": v.round, "alpha": v.alpha,
+                            "round": false, "alpha": v.alpha,
                             "cursor": v.cursor.map(|c| json!({ "x": c[0] * size[0], "y": c[1] * size[1] })) })
                     })
                 };

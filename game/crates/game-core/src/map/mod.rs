@@ -242,10 +242,8 @@ pub struct Rect {
 /// Where a map screen's map is drawn this frame, for the UI's map surface: its clip and the page→screen transform.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
-    /// The map's visible area (the minimap's circle is the ellipse inside it when `round`).
+    /// The map's visible area.
     pub clip: Rect,
-    /// The minimap's round map.
-    pub round: bool,
     /// screen = origin + xz * scale (the map is never rotated).
     pub origin: [f32; 2],
     /// Pixels a metre, in x and in z.

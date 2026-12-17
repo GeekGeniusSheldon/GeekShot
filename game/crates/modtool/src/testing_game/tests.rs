@@ -3789,6 +3789,31 @@ globalThis.b = mount(one(20), { surface: "map", map: "pause" });"#,
     assert_eq!(status_of(&r, "own anchors").status, Status::Passed, "{r:#?}");
 }
 
+/// The fake game's minimap is a rectangle, as the game's are: an anchor in its corner shows.
+#[test]
+fn an_anchor_in_the_minimaps_corner_shows() {
+    let s = a_mod(
+        "minimap-corner",
+        r#"import { Box, MapAnchor, Text, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const at = (xz) => jsx(MapAnchor, { at: { page: "Field", xz }, children: jsx(Text, { children: "a" }) });
+globalThis.root = mount(jsx(Box, { children: [at([0, 0]), at([-380, -380])] }), { surface: "map", map: "minimap" });"#,
+        r#"export default {
+  "its corner": async (game, assert) => {
+    game.map.minimap("Field");
+    await game.frames(2);
+    const m = game.ui.maps();
+    assert.ok(m.minimap, `the minimap up: ${JSON.stringify(m.minimap)}`);
+    assert.strictEqual(m.minimap.round, false, "a rectangle");
+    const at = m.roots[0].anchors.map((a) => [Math.round(a.x), Math.round(a.y)]).sort();
+    assert.deepEqual(at, [[1085, 45], [1180, 140]], `its top-left corner and its middle: ${JSON.stringify(m.roots)}`);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "its corner").status, Status::Passed, "{r:#?}");
+}
+
 /// #4048: a map root that is itself a `MapAnchor` or a `MapSide` is drawn as one inside a Box is: the anchor centred
 /// on its spot, the side docked inside the map's area, each as large as what it holds; `game.ui.maps()` gives the box
 /// each is drawn in.
@@ -3857,7 +3882,8 @@ export default {
     game.map.open("Field");
     await game.frames(2);
     const up = game.ui.maps();
-    assert.ok(up.pause && !up.pause.round, "the pause map up");
+    assert.ok(up.pause, "the pause map up");
+    assert.strictEqual(up.pause.round, false, "kept for the tests that read it: no map is round");
     assert.equal(up.roots[0].on, "pause");
     const at = up.roots[0].anchors.map((a) => [Math.round(a.x), Math.round(a.y)]).sort();
     assert.deepEqual(at, [[641, 363], [650, 356]], `each on its spot: ${JSON.stringify(up.roots[0].anchors)}`);

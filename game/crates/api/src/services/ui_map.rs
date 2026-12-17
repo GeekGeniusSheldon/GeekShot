@@ -21,7 +21,6 @@ pub fn map_view(p: &Placement, picture: [f32; 2], cursor: Option<[f32; 2]>) -> M
     let c = p.clip;
     MapView {
         clip: [c.x / w, c.y / h, (c.x + c.w) / w, (c.y + c.h) / h],
-        round: p.round,
         alpha: if p.alpha.is_finite() { p.alpha.clamp(0.0, 1.0) } else { 0.0 },
         cursor: cursor.map(|c| [c[0] / w, c[1] / h]),
     }
@@ -30,7 +29,7 @@ pub fn map_view(p: &Placement, picture: [f32; 2], cursor: Option<[f32; 2]>) -> M
 /// Where `spot` is on the map `screen` placed at `p` (HUD pixels, as `to_screen` gives it: `origin + xz * scale`), or
 /// none when it does not show there: another page than the one loaded (or none loaded), another floor than the one
 /// shown (a spot on every floor shows on each; a page with no floors shows every spot), or off the map's visible
-/// area (its rect, and its ellipse when round).
+/// area (its rect).
 #[must_use]
 pub fn anchor_point(screen: &Screen, p: &Placement, spot: &Spot) -> Option<[f32; 2]> {
     if screen.page.is_empty() || spot.page != screen.page {
@@ -43,7 +42,7 @@ pub fn anchor_point(screen: &Screen, p: &Placement, spot: &Spot) -> Option<[f32;
     }
     let at = [p.origin[0] + spot.xz[0] * p.scale[0], p.origin[1] + spot.xz[1] * p.scale[1]];
     let c = p.clip;
-    game_ui::map::inside([c.x, c.y, c.x + c.w, c.y + c.h], p.round, at).then_some(at)
+    game_ui::map::inside([c.x, c.y, c.x + c.w, c.y + c.h], at).then_some(at)
 }
 
 /// A layer's marker's spot, by the layer's name and the marker's id (`game_core::map::marker_spot`, its owner bound).
@@ -242,10 +241,9 @@ mod tests {
     }
 
     /// A 1000 x 500 map at (100, 50), 2 px a metre, its page's origin at the map's centre.
-    fn placed(round: bool) -> Placement {
+    fn placed() -> Placement {
         Placement {
             clip: Rect { x: 100.0, y: 50.0, w: 1000.0, h: 500.0 },
-            round,
             origin: [600.0, 300.0],
             scale: [2.0, 2.0],
             alpha: 1.0,
@@ -259,7 +257,7 @@ mod tests {
     #[test]
     fn an_anchor_follows_the_maps_scroll_and_zoom() {
         let s = screen("Field", None);
-        let mut p = placed(false);
+        let mut p = placed();
         assert_eq!(anchor_point(&s, &p, &spot("Field", [10.0, -20.0], None)), Some([620.0, 260.0]));
         // (scrolled 100 px left and zoomed in twice: the same spot where the map has it now)
         p.origin = [500.0, 300.0];
@@ -269,7 +267,7 @@ mod tests {
 
     #[test]
     fn an_anchor_hides_off_its_page_its_floor_and_the_map() {
-        let p = placed(false);
+        let p = placed();
         let on = spot("Dungeon01", [0.0, 0.0], Some(2));
         assert!(anchor_point(&screen("Dungeon01", Some(2)), &p, &on).is_some());
         assert!(anchor_point(&screen("Dungeon01", Some(1)), &p, &on).is_none(), "another floor shown");
@@ -284,22 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn on_the_round_minimap_an_anchor_in_a_corner_hides() {
-        let s = screen("Field", None);
-        // (the rect's top-left corner, inside the rect and off the ellipse)
-        let corner = spot("Field", [-245.0, -120.0], None);
-        assert!(anchor_point(&s, &placed(false), &corner).is_some());
-        assert!(anchor_point(&s, &placed(true), &corner).is_none());
-        assert!(anchor_point(&s, &placed(true), &spot("Field", [0.0, 0.0], None)).is_some());
+    fn an_anchor_shows_to_the_maps_corners() {
+        let (s, p) = (screen("Field", None), placed());
+        assert_eq!(anchor_point(&s, &p, &spot("Field", [-250.0, -125.0], None)), Some([100.0, 50.0]), "top-left");
+        assert_eq!(anchor_point(&s, &p, &spot("Field", [250.0, 125.0], None)), Some([1100.0, 550.0]), "bottom-right");
+        assert!(anchor_point(&s, &p, &spot("Field", [-251.0, -125.0], None)).is_none(), "just past it");
     }
 
     #[test]
     fn a_maps_view_is_fractions_of_the_picture() {
-        let v = map_view(&placed(true), [2000.0, 1000.0], Some([500.0, 250.0]));
+        let v = map_view(&placed(), [2000.0, 1000.0], Some([500.0, 250.0]));
         assert_eq!(v.clip, [0.05, 0.05, 0.55, 0.55]);
         assert_eq!(v.cursor, Some([0.25, 0.25]));
-        assert!(v.round);
-        let mut p = placed(false);
+        let mut p = placed();
         p.alpha = f32::NAN;
         assert!(map_view(&p, [2000.0, 1000.0], None).alpha.abs() < f32::EPSILON, "a broken fade hides it");
     }

@@ -212,10 +212,8 @@ pub struct PaintCx<'a> {
 /// A map root's map as painting reads it: everything in target px.
 #[derive(Debug, Clone, Copy)]
 pub struct MapPaint<'a> {
-    /// The map's visible area: what the root draws is cut to it, its rounded corners `radii`.
+    /// The map's visible area: what the root draws is cut to it.
     pub clip: [f32; 4],
-    /// [`crate::map::clip_radii`].
-    pub radii: [f32; 4],
     /// Each `MapAnchor` shown, by its id: its spot's point. One not here is hidden.
     pub anchors: &'a HashMap<u32, [f32; 2]>,
     /// The screen's size, for a `MapSide`'s room.
@@ -1798,7 +1796,7 @@ pub fn paint_root(lay: &RootLayout, doc: &ModDoc, cx: &mut PaintCx<'_>) -> Paint
     };
     // (a map root: everything it draws cut to the map, its sides apart)
     if let Some(m) = p.cx.map {
-        p.map_clip = p.out.list.clip(0, m.clip, m.radii);
+        p.map_clip = p.out.list.clip(0, m.clip, [0.0; 4]);
     }
     if !lay.nodes.is_empty() {
         let clip = p.map_clip;

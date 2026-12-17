@@ -121,12 +121,11 @@ pub mod panes {
     pub const CLIP_ICONS: &str = "S_MapIcon_00";
     /// The minimap's field's clip.
     pub const CLIP_FIELD_MINI: &str = "S_FieldMini_00";
-    /// The minimap's picture's clip.
-    pub const CLIP_PICTURE: &str = "S_MapTex_00";
 }
 
-/// The panes that clip the minimap's map, intersected: its icons, its field and its picture.
-pub const MINIMAP_CLIPS: [&str; 3] = [panes::CLIP_ICONS, panes::CLIP_FIELD_MINI, panes::CLIP_PICTURE];
+/// The panes that clip the minimap's map, intersected: its icons' (a dungeon's square) and its field's. Not the
+/// dungeon picture's (`S_MapTex_00`), which on a field can keep a dungeon's size while the field's icons are past it.
+pub const MINIMAP_CLIPS: [&str; 2] = [panes::CLIP_ICONS, panes::CLIP_FIELD_MINI];
 /// The panes that clip the pause map's: its icons' area (as large as the screen: [`PAUSE_AREA`] narrows it).
 pub const PAUSE_CLIPS: [&str; 1] = [panes::CLIP_ICONS];
 /// The pause map's parchment, where it shows the map (the area the mods' map UI and the cursor keep to), when the

@@ -5,8 +5,8 @@
 //! The main thread works out where each map is and where each anchor's spot is on it (`api::services::ui_map`, from
 //! `game_core::map::placement`), once a frame and with no script running, and tells the UI thread one [`MapFrame`] when
 //! anything moved. The UI thread lays a map root out over the whole screen, and at paint moves each anchor's subtree
-//! to its point ([`anchor_shift`]) and cuts it to the map ([`clip_radii`]); the root is faded by the map's alpha as it
-//! is pushed. Everything here is plain maths, tested without the game.
+//! to its point ([`anchor_shift`]) and cuts it to the map's rect; the root is faded by the map's alpha as it is pushed.
+//! Everything here is plain maths, tested without the game.
 
 use std::collections::BTreeMap;
 
@@ -33,8 +33,6 @@ pub mod view {
 pub struct MapView {
     /// The map's visible area: left, top, right, bottom, 0 to 1 of the picture.
     pub clip: [f32; 4],
-    /// The visible area is the ellipse inside `clip` (the minimap's circle).
-    pub round: bool,
     /// The map's own fade, 0 to 1, as it slides or fades in and out.
     pub alpha: f32,
     /// The built-in map cursor's point while it is on (fractions of the picture): the pointer over this map (and not
@@ -69,10 +67,7 @@ impl MapFrame {
             match (a, b) {
                 (None, None) => {}
                 (Some(a), Some(b)) => {
-                    if a.round != b.round
-                        || a.cursor.is_some() != b.cursor.is_some()
-                        || (a.alpha - b.alpha).abs() > 0.004
-                    {
+                    if a.cursor.is_some() != b.cursor.is_some() || (a.alpha - b.alpha).abs() > 0.004 {
                         return true;
                     }
                     if let (Some(x), Some(y)) = (a.cursor, b.cursor)
@@ -138,85 +133,31 @@ pub fn to_px(r: [f32; 4], size: [f32; 2]) -> [f32; 4] {
     [r[0] * size[0], r[1] * size[1], r[2] * size[0], r[3] * size[1]]
 }
 
-/// Whether point `p` is on the map's visible area: inside `clip` (left, top, right, bottom), and inside its ellipse
-/// when `round`. An empty clip holds nothing.
+/// Whether point `p` is on the map's visible area: inside `clip` (left, top, right, bottom). An empty clip holds
+/// nothing.
 #[must_use]
-pub fn inside(clip: [f32; 4], round: bool, p: [f32; 2]) -> bool {
+pub fn inside(clip: [f32; 4], p: [f32; 2]) -> bool {
     let (w, h) = (clip[2] - clip[0], clip[3] - clip[1]);
     if !(w > 0.0 && h > 0.0) || !p[0].is_finite() || !p[1].is_finite() {
         return false;
     }
-    if p[0] < clip[0] || p[0] > clip[2] || p[1] < clip[1] || p[1] > clip[3] {
-        return false;
-    }
-    if !round {
-        return true;
-    }
-    let dx = (p[0] - (clip[0] + clip[2]) * 0.5) / (w * 0.5);
-    let dy = (p[1] - (clip[1] + clip[3]) * 0.5) / (h * 0.5);
-    dx * dx + dy * dy <= 1.0
+    p[0] >= clip[0] && p[0] <= clip[2] && p[1] >= clip[1] && p[1] <= clip[3]
 }
-
-/// The most strips a control's box is cut into on a round map ([`click_rects`]).
-pub const CLICK_STRIPS: usize = 16;
 
 /// Where a map control with box `b` (left, top, right, bottom, pixels) takes clicks on the map `clip`: the box cut to
-/// the map's rect, and on a round map to strips across it that lie inside its ellipse ([`CLICK_STRIPS`] at most, each
-/// as wide as the ellipse is at the strip's edge farther from its middle). The same rects are the host's capture (it
-/// tests each click at its own point against them, with no pointer of the UI's) and the UI's own test of a press and a
-/// release ([`in_rects`]), so the two always agree on whose a click is; only a sliver at the circle's edge, inside it but
-/// outside every strip, is neither's (the game's).
+/// the map's rect, none when nothing of it is on the map. The same rect is the host's capture (it tests each click at
+/// its own point against it, with no pointer of the UI's) and the UI's own test of a press and a release ([`in_rect`]),
+/// so the two always agree on whose a click is.
 #[must_use]
-pub fn click_rects(clip: [f32; 4], round: bool, b: [f32; 4]) -> Vec<[f32; 4]> {
+pub fn click_rect(clip: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
     let r = [b[0].max(clip[0]), b[1].max(clip[1]), b[2].min(clip[2]), b[3].min(clip[3])];
-    if !(r[2] > r[0] && r[3] > r[1]) || !r.iter().all(|v| v.is_finite()) {
-        return Vec::new();
-    }
-    let corners = [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
-    if !round || corners.iter().all(|c| inside(clip, true, *c)) {
-        return vec![r];
-    }
-    let (cx, cy) = ((clip[0] + clip[2]) * 0.5, (clip[1] + clip[3]) * 0.5);
-    let (a, bb) = ((clip[2] - clip[0]) * 0.5, (clip[3] - clip[1]) * 0.5);
-    #[allow(clippy::cast_precision_loss)]
-    let n = CLICK_STRIPS as f32;
-    let band = ((r[3] - r[1]) / n).max(2.0);
-    let mut out = Vec::new();
-    let mut y0 = r[1];
-    while y0 < r[3] {
-        let y1 = (y0 + band).min(r[3]);
-        // (the ellipse's narrowest across the strip: at its edge farther from the middle row, a strip across that row
-        // included, so every point of the strip is inside)
-        let far = if (y0 - cy).abs() >= (y1 - cy).abs() { y0 } else { y1 };
-        let d = (far - cy) / bb;
-        if d.abs() < 1.0 {
-            let hw = a * (1.0 - d * d).sqrt();
-            let (x0, x1) = (r[0].max(cx - hw), r[2].min(cx + hw));
-            if x1 > x0 {
-                out.push([x0, y0, x1, y1]);
-            }
-        }
-        y0 = y1;
-    }
-    out
+    (r[2] > r[0] && r[3] > r[1] && r.iter().all(|v| v.is_finite())).then_some(r)
 }
 
-/// Whether `p` is in any of `rects` (as the host tests them: the left and top edges in, the right and bottom out).
+/// Whether `p` is in `r` (as the host tests it: the left and top edges in, the right and bottom out).
 #[must_use]
-pub fn in_rects(rects: &[[f32; 4]], p: [f32; 2]) -> bool {
-    rects.iter().any(|r| p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3])
-}
-
-/// The corners of the rounded clip the map's drawing is cut to: none for a square map; for a round one the circle
-/// inside `clip` (its corners half its shorter side each: the circle itself for a square clip, the minimap's; a
-/// stadium for a wider one, whose ellipse [`inside`] tests anchors' points against exactly).
-#[must_use]
-pub fn clip_radii(clip: [f32; 4], round: bool) -> [f32; 4] {
-    if !round {
-        return [0.0; 4];
-    }
-    let r = ((clip[2] - clip[0]).min(clip[3] - clip[1]) * 0.5).max(0.0);
-    [r; 4]
+pub fn in_rect(r: [f32; 4], p: [f32; 2]) -> bool {
+    p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]
 }
 
 /// How far an anchor's box `laid` (left, top, right, bottom, pixels, where layout put it) moves so its centre sits on
@@ -316,33 +257,13 @@ mod tests {
     const MAP: [f32; 4] = [100.0, 100.0, 300.0, 200.0];
 
     #[test]
-    fn a_square_map_holds_its_rect_and_nothing_else() {
-        assert!(inside(MAP, false, [100.0, 100.0]), "its corner");
-        assert!(inside(MAP, false, [299.0, 199.0]));
-        assert!(!inside(MAP, false, [99.9, 150.0]));
-        assert!(!inside(MAP, false, [200.0, 200.1]));
-        assert!(!inside([10.0, 10.0, 10.0, 50.0], false, [10.0, 20.0]), "an empty clip holds nothing");
-        assert!(!inside(MAP, false, [f32::NAN, 150.0]));
-    }
-
-    #[test]
-    fn a_round_map_holds_its_ellipse_not_its_corners() {
-        assert!(inside(MAP, true, [200.0, 150.0]), "its centre");
-        assert!(inside(MAP, true, [299.0, 150.0]), "the end of its long axis");
-        assert!(inside(MAP, true, [200.0, 101.0]), "the end of its short one");
-        assert!(!inside(MAP, true, [105.0, 105.0]), "a corner of the rect is off the ellipse");
-        // (on the ellipse's edge at 45 degrees: x = cx + a cos, y = cy + b sin)
-        let (a, b) = (100.0_f32, 50.0_f32);
-        let c = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(inside(MAP, true, [200.0 + a * c * 0.99, 150.0 + b * c * 0.99]));
-        assert!(!inside(MAP, true, [200.0 + a * c * 1.02, 150.0 + b * c * 1.02]));
-    }
-
-    #[test]
-    fn a_round_maps_drawing_is_cut_to_its_circle() {
-        assert_eq!(clip_radii(MAP, false), [0.0; 4]);
-        assert_eq!(clip_radii([0.0, 0.0, 120.0, 120.0], true), [60.0; 4], "a square clip: its circle");
-        assert_eq!(clip_radii(MAP, true), [50.0; 4], "a wide one: half its height");
+    fn a_map_holds_its_rect_to_its_corners() {
+        assert!(inside(MAP, [100.0, 100.0]), "its top-left corner");
+        assert!(inside(MAP, [300.0, 200.0]), "its bottom-right corner");
+        assert!(!inside(MAP, [99.9, 150.0]));
+        assert!(!inside(MAP, [200.0, 200.1]));
+        assert!(!inside([10.0, 10.0, 10.0, 50.0], [10.0, 20.0]), "an empty clip holds nothing");
+        assert!(!inside(MAP, [f32::NAN, 150.0]));
     }
 
     #[test]
@@ -401,33 +322,20 @@ mod tests {
     }
 
     #[test]
-    fn a_controls_click_rects_are_inside_the_round_maps_circle() {
+    fn a_controls_click_rect_is_its_box_cut_to_the_map() {
         let clip = [480.0, 270.0, 1440.0, 810.0];
-        // (a box inside the circle, and any on a square map: the box, cut to the map)
-        assert_eq!(click_rects(clip, true, [900.0, 500.0, 1000.0, 600.0]), [[900.0, 500.0, 1000.0, 600.0]]);
-        assert_eq!(click_rects(clip, false, [400.0, 250.0, 520.0, 300.0]), [[480.0, 270.0, 520.0, 300.0]]);
-        // (a box across the edge: strips, every point of them inside the ellipse, its corner past it in none)
-        let b = [600.0, 339.0, 640.0, 359.0];
-        let rs = click_rects(clip, true, b);
-        assert!(!rs.is_empty() && rs.len() <= CLICK_STRIPS);
-        for r in &rs {
-            for c in [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]] {
-                assert!(inside(clip, true, c), "{r:?}");
-            }
-        }
-        assert!(!in_rects(&rs, [602.0, 341.0]), "the cut-away corner");
-        assert!(in_rects(&rs, [638.0, 357.0]), "the part in the circle");
-        // (wholly past the circle: none)
-        assert!(click_rects(clip, true, [482.0, 272.0, 500.0, 290.0]).is_empty());
-        // (a box at the ellipse's left edge, with a strip across its middle row: that strip too stays inside)
-        let rs = click_rects(clip, true, [470.0, 502.0, 520.0, 582.0]);
-        assert!(rs.iter().any(|r| r[1] < 540.0 && r[3] > 540.0), "a strip crosses the middle row: {rs:?}");
-        for r in &rs {
-            for c in [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]] {
-                assert!(inside(clip, true, c), "{r:?}");
-            }
-        }
-        assert!(!in_rects(&rs, [480.0, 538.0]), "the ellipse's edge, beside the middle row");
+        assert_eq!(
+            click_rect(clip, [900.0, 500.0, 1000.0, 600.0]),
+            Some([900.0, 500.0, 1000.0, 600.0]),
+            "inside: the box"
+        );
+        // (a box across the map's corner: its part on the map, the part past the edge in none)
+        let r = click_rect(clip, [460.0, 250.0, 500.0, 290.0]).unwrap();
+        assert_eq!(r, [480.0, 270.0, 500.0, 290.0]);
+        assert!(!in_rect(r, [470.0, 260.0]), "past the map's corner");
+        assert!(in_rect(r, [481.0, 271.0]), "the part on the map");
+        // (wholly past the map: none)
+        assert_eq!(click_rect(clip, [400.0, 200.0, 470.0, 260.0]), None);
     }
 
     #[test]
@@ -447,8 +355,7 @@ mod tests {
     #[test]
     fn a_frame_differs_only_when_something_moved() {
         let mut a = MapFrame::default();
-        a.views[0] =
-            Some(MapView { clip: [0.1, 0.1, 0.9, 0.9], alpha: 1.0, cursor: Some([0.5, 0.5]), ..MapView::default() });
+        a.views[0] = Some(MapView { clip: [0.1, 0.1, 0.9, 0.9], alpha: 1.0, cursor: Some([0.5, 0.5]) });
         a.roots.insert((1, 1), view::PAUSE);
         a.anchors.insert((1, 2), [0.5, 0.5]);
         let mut b = a.clone();

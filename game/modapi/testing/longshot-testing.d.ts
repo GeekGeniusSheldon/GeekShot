@@ -654,8 +654,9 @@ declare module "longshot/testing" {
   export type UiTarget = UiTreeNode | number | string;
   /** longshot/ui as the game runs it, headless: UI's own layout, text and drawing (docs/modding/ui.md, "Testing
    *  it"). The UI shows from the end of the first frame; what the player does reaches the mod at its next frame. */
-  /** A map screen up, as the game placed it this frame: its visible area (target px; round: the ellipse inside it),
-   *  its fade, and whether the built-in map cursor takes the pointer over it. */
+  /** A map screen up, as the game placed it this frame: its visible area (target px), its fade, and whether the
+   *  built-in map cursor takes the pointer over it. `round` is always false (no map is round), kept for the tests that
+   *  read it. */
   export interface UiMapView {
     clip: { x: number; y: number; width: number; height: number }; round: boolean; alpha: number; cursor: boolean;
   }

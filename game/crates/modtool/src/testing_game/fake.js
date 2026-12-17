@@ -709,9 +709,10 @@
        *  point } (x and y target px; point its world point, offset included; not visible: behind the camera, too far,
        *  off the picture). */
       worlds: () => call("ui.worlds"),
-      /** The map screens up ({ clip, round, alpha, cursor }: clip target px; null while down) and each map root: the
-       *  map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y, box }: x and y the spot's
-       *  point, box { x, y, width, height } where the anchor is drawn, target px) and its sides drawn ({ node, box }). */
+      /** The map screens up ({ clip, round, alpha, cursor }: clip target px, round always false; null while down) and
+       *  each map root: the map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y, box }:
+       *  x and y the spot's point, box { x, y, width, height } where the anchor is drawn, target px) and its sides
+       *  drawn ({ node, box }). */
       maps: () => call("ui.maps"),
       /** A window by its title (open or closed by the player), or null. */
       window: (title) => call("ui.windows").find((w) => w.title === title) ?? null,

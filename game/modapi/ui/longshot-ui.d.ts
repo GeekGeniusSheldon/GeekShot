@@ -498,7 +498,7 @@ declare module "longshot/ui" {
    *  place or a point, or `marker` a marker of one of the mod's own map layers (`map.layer`), followed as the layer
    *  changes. `floor`: the floor it is on (left out: every floor). `offset`: virtual px from the spot (`[0, -24]`
    *  above it). Hidden while its spot is off the map's visible area, on a page not loaded, or on a floor not shown;
-   *  cut to the map (its circle on the minimap). A Pressable in it takes clicks; nothing in it takes the focus. */
+   *  cut to the map's visible area. A Pressable in it takes clicks; nothing in it takes the focus. */
   export function MapAnchor(props: NodeProps & ChildrenProps & (
     | { at: MapAt; marker?: undefined }
     | { marker: { layer: string; id: string | number }; at?: undefined }
