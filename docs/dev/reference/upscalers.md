@@ -157,7 +157,7 @@ is this frame's scene). It checks the scene's camera, depth, formats and size, t
 |---|---|
 | `color` | RGBA16F at the render size. Tone-mapped and square-root encoded (LDR), or linear light past 1 when the engine's `hdr()` says it takes native HDR |
 | `depth` | R32F, 0..1. Reversed (`1 - d`) for an engine with `fsr_depth` (FSR 3.1) when the projection puts the near plane at 0; `depth_reversed` says so. Anything else reading this depth must check that flag |
-| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion) |
+| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion), and the simulated turf's blades drawn again with the direction each had the frame before, a blade found again by its root, within 20 units of the camera (`gpu/vk/dlss_turf.h`; `RX_VK_DLSS_TURF=0` leaves them the camera's motion, `=all` takes every blade), and the decorative short blades' corners of a patched copy of their mesh program drawn with this frame's and the frame before's constants (`gpu/vk/dlss_meshcap.h`; `RX_VK_DLSS_MESHCAP=0`) |
 | `output` | RGBA16F at the output size (at the render size for DLAA and the native AA modes, scaled afterwards) |
 | `jitter`, `jitter_phases` | This frame's sub-pixel offset in render pixels, and the sequence length (`dlss_jitter_phases`: 8 to 64 by scale) |
 | `projection`, `near_z`, `far_z`, `fov_y` | The scene's projection without the jitter |

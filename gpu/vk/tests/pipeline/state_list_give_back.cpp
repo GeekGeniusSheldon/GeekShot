@@ -148,6 +148,9 @@ namespace rt {   // (the ray tracing rows, vk_rt.h: off here)
 bool on() { return false; }
 void scene_program_translated(const Program&, const std::vector<std::vector<uint32_t>>&) {}
 }   // namespace rt
+// (longshot, #1449: the mesh capture's kept SPIR-V, vk_temporal.h: no program is listed here)
+bool temporal_meshcap_program(uint64_t) { return false; }
+void temporal_meshcap_translated(uint64_t, uint64_t, const std::vector<std::vector<uint32_t>>&) {}
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
 

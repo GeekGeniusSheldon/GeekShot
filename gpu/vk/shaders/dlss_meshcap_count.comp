@@ -1,0 +1,57 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// (longshot, #1449) The mesh capture's counts for its status line (vk_temporal.cpp meshcap_motion; gpu/vk/dlss_meshcap.h
+// kStats): one invocation a slot of run A. Whether it has a partner in run B, whether their counts agree, and how far each
+// corner moved between the two runs in render pixels (both runs are in this frame's clip space: that is the blade's own
+// move, the wind's and the push's, with no camera in it), in four classes and the largest. Atomics into the arena's
+// words kStats.. (cleared with the arena). And the upscale's instance count: run A's counter held to max_slots (a
+// workgroup counts whether a slot was left for it or not), written by invocation 0 alone into a word no other reads
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint w[]; };
+layout(push_constant) uniform P {
+    uint64_t arena;
+    uint slots_a, slots_b, map, max_slots;
+    float half_w, half_h;   // (the render size's halves: clip to pixels)
+    float limit;            // (the guard's: a corner that moved more is a wrong pairing, dlss_meshcap.vert)
+    uint pad;
+} pc;
+
+const uint kHead = 4u, kCorners = 96u, kSlotWordsA = kHead + kCorners * 5u, kSlotWordsB = kHead + kCorners * 4u;
+const uint kStats = 5u;   // (+0 slots, +1 no partner, +2 counts differ, +3 paired, +4..+7 corners under 1, 4, 16 px and over, +8 the largest x 16)
+const uint kInstances = 1u, kCounterA = 14u;   // (dlss_meshcap.h: the draw's instance count, run A's counter)
+
+vec4 corner(Words a, uint at, uint c) {
+    const uint q = at + kHead + c * 4u;
+    return uintBitsToFloat(uvec4(a.w[q], a.w[q + 1u], a.w[q + 2u], a.w[q + 3u]));
+}
+
+void main() {
+    Words a = Words(pc.arena);
+    const uint i = gl_GlobalInvocationID.x;
+    const uint slots = min(a.w[kCounterA], pc.max_slots);
+    if (i == 0u) a.w[kInstances] = slots;
+    if (i >= slots) return;
+    atomicAdd(a.w[kStats], 1u);
+    const uint sa = pc.slots_a + i * kSlotWordsA;
+    const uint key = a.w[sa], vertices = min(a.w[sa + 1u], kCorners);
+    if (key >= pc.slots_a - pc.map) { atomicAdd(a.w[kStats + 1u], 1u); return; }   // (past the map: no partner to look up)
+    const uint b1 = a.w[pc.map + key];
+    if (b1 == 0u || b1 > pc.max_slots) { atomicAdd(a.w[kStats + 1u], 1u); return; }
+    const uint sb = pc.slots_b + (b1 - 1u) * kSlotWordsB;
+    if (a.w[sb] != key || a.w[sb + 1u] != a.w[sa + 1u] || a.w[sb + 2u] != a.w[sa + 2u]) { atomicAdd(a.w[kStats + 2u], 1u); return; }
+    atomicAdd(a.w[kStats + 3u], 1u);
+    uint n[4] = uint[4](0u, 0u, 0u, 0u);
+    float most = 0.0;
+    for (uint c = 0u; c < vertices; c++) {
+        const vec4 p = corner(a, sa, c), q = corner(a, sb, c);
+        if (p.w <= 1e-6 || q.w <= 1e-6) continue;
+        const vec2 d = (p.xy / p.w - q.xy / q.w) * vec2(pc.half_w, pc.half_h);
+        const float px = length(d);
+        n[px < 1.0 ? 0 : px < 4.0 ? 1 : px < 16.0 ? 2 : 3]++;
+        most = max(most, px);
+    }
+    for (uint k = 0u; k < 4u; k++)
+        if (n[k] != 0u) atomicAdd(a.w[kStats + 4u + k], n[k]);
+    atomicMax(a.w[kStats + 8u], uint(min(most, 1.0e6) * 16.0));
+}

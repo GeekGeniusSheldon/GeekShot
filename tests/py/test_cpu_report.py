@@ -342,7 +342,8 @@ class Helpers(unittest.TestCase):
         # (a new text switch there: one that takes a file or folder has a name that says so, as PATH_SWITCH wants, or is none)
         text = re.findall(r"^SW\((\w+), \w+, string,", (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8"), re.M)
         self.assertEqual({k for k in text if k.startswith(rep.RENDERING) and not rep.PATH_SWITCH.search(k)},
-                         {"LONGSHOT_SET", "RX_VK_DLSS_CAPTURE", "RX_VK_DLSS_FAIL_CREATE", "RX_VK_DLSS_PRESET"})   # (CAPTURE: program keys in hex)
+                         {"LONGSHOT_SET", "RX_VK_DLSS_CAPTURE", "RX_VK_DLSS_FAIL_CREATE", "RX_VK_DLSS_MESHCAP",
+                          "RX_VK_DLSS_PRESET", "RX_VK_DLSS_TURF"})   # (CAPTURE, MESHCAP: program keys in hex; TURF: 0, a reach, "all" or "show")
 
     def test_names_and_rules(self):
         self.assertEqual(rep.calls_key("imp__ZN2nn2os9LockMutexEPNS0_9MutexTypeE"), "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE")

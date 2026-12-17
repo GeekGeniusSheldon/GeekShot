@@ -60,6 +60,7 @@
 #include "fan_key.h"   // (FanKey: the stamp's word on MoltenVK)
 #include "vk_rt.h"   // (gi_patch_fragment)
 #include "thread_stack.h"   // (thread_stack::thread: the loaders' threads, a big stack on macOS)
+#include "vk_temporal.h"   // (longshot, #1449: temporal_meshcap_program / temporal_meshcap_translated, the mesh capture's code)
 
 namespace mkwvk {
 
@@ -1188,6 +1189,10 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
         }
         bool ok = !r.bad && n <= 8;   // (a program has at most a few stages)
         uint64_t id = kept_id_head(*p);
+        // (longshot, #1449: a program the mesh capture lists keeps its stages' SPIR-V for its patched copy: a compressed
+        // record without the shader store keeps no place to read them again, program_cache_stage_code)
+        const bool keep_code = temporal_meshcap_program(key);
+        std::vector<std::vector<uint32_t>> kept_code;
         for (uint64_t k = 0; ok && k < n; k++) {
             p->stages.emplace_back();
             Stage& st = p->stages.back();
@@ -1212,6 +1217,7 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
                 ok = false;
                 break;
             }
+            if (keep_code) kept_code.push_back(spirv);
             st.module = make_module(spirv, key, nullptr);
             st.phis = fallback_size::spirv_phis(spirv.data(), spirv.size());
             st.calls = fallback_size::spirv_calls(spirv.data(), spirv.size());
@@ -1235,6 +1241,7 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
             continue;
         }
         descriptor_arrays_note(*p);   // (and every program read: vk_programs.cpp)
+        if (keep_code && kept_code.size() == p->stages.size()) temporal_meshcap_translated(key, p->variant, kept_code);
         kept_id_add(id);
         p->ready.store(true, std::memory_order_release);
         variants.push_back(std::move(p));

@@ -64,6 +64,10 @@
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
+#include "dlss_turf.h"   // (longshot, #1449: the simulated turf's motion, turf_motion_note)
+#include "dlss_meshcap.h"   // (longshot, #1449: the mesh capture, mesh_capture_after)
+#include "mesh_capture_spirv.h"
+#include "vk_progcache.h"
 #include "hidden_mesh.h"      // (longshot: a hidden mesh's depth draws left out, hidden_depth_draw)
 #include "span_xfer.h"   // (SegXfer: the side readers' copies of a range across a segment's cut, per piece)
 #include "vk_rt.h"
@@ -1424,6 +1428,12 @@ void ensure_layout(Program& p) {
     VkDescriptorSetLayout rt_sets[3] = {p.set_layout, p.rt_gi ? rt::gi_set_layout() : VK_NULL_HANDLE, VK_NULL_HANDLE};
     uint32_t rt_set_count = p.rt_gi ? 2 : 1;
     if (p.rt_refl) rt_sets[rt_set_count++] = rt::refl_set_layout();
+    // (longshot, #1449: the mesh capture's copy samples a set of its own, mesh_capture_spirv.h kSet. A copy has no ray
+    // tracing set, so that is set 1; a program with one would put it elsewhere, and is not drawn with)
+    if (p.mesh_cap) {
+        if (rt_set_count == mesh_capture_spirv::kSet) rt_sets[rt_set_count++] = temporal_meshcap_set_layout();
+        else p.failed = true;
+    }
     if (rt_set_count > 1 && rt_sets[1] && rt_sets[rt_set_count - 1]) {
         pi.setLayoutCount = rt_set_count, pi.pSetLayouts = rt_sets;
     } else if (rt_set_count > 1) {   // (rt::gi_patch_fragment / refl_patch_fragment patch no module without their layout: not reached)
@@ -14440,6 +14450,233 @@ static const char* capture_stages_unfit(const Program& p) {
     return vertex ? nullptr : "no vertex stage";
 }
 
+/// (longshot, #1449) A draw of one of the game's turf programs (dlss_turf::program) into a scene-sized depth target,
+/// noted for the simulated turf's motion (vk_temporal.h TurfDraw; vk_temporal.cpp turf_motion draws its blades into the
+/// motion image at the upscale). Read here, as the draw has them: the pool's address (c0, where the program's stage
+/// reads it), the records where that stage reads them (the renderer's own pool when the stage's pool descriptor is the
+/// Longshot renderer's, Shader::IsSimTurfStorage, and one is there for the address, as sim_turf_private_binding binds
+/// it; else the game's: a switch to Original leaves the renderer's pool in place, with its last records), the header in
+/// the game's buffer, and the words the blades' corners go by (the camera's place in c3, the turf block in c4, the
+/// pre-pass's cut in the fragment stage's c5)
+static void turf_motion_note(const dlss_turf::Known& known, const Program& p, const NvnState& s, const Targets& at) {
+    if (!at.depth || !temporal_scene_size(at.width, at.height) || !temporal_turf_on()) return;
+    const Stage* reader = nullptr;
+    const Stage* fragment = nullptr;
+    bool renderer_pool = false;
+    for (const Stage& st : p.stages) {
+        if (st.nvn_stage == 1) {
+            fragment = &st;
+            continue;
+        }
+        for (const auto& d : st.info.storage_buffers_descriptors)
+            if (d.cbuf_index == 0 && Shader::SimTurfStorageOrig(d) == dlss_turf::kPoolAt)
+                reader = &st, renderer_pool = Shader::IsSimTurfStorage(d);
+    }
+    if (!reader) return;
+    TurfDraw t;
+    t.pool = turf_list_address(s, *reader, dlss_turf::kPoolAt);
+    if (!t.pool) return;
+    t.type = known.type, t.depth = at.depth;
+    const uint64_t salign = storage_binding_align();
+    const uint64_t base = t.pool & ~(salign - 1), prefix = t.pool - base;
+    if (prefix & 3) return;   // (the stages read whole words)
+    if (renderer_pool) {
+        std::lock_guard lock(sim_turf_mu);
+        for (const SimTurfPrivate& g : sim_turf_private[1])
+            if (g.addr == t.pool && g.buf) t.records = g.buf, t.records_range = g.size, t.capacity = g.policy.capacity();
+    }
+    {   // (said when the source changes, 16 times at most: a switch of the Grass renderer shows here)
+        static std::atomic<int> told{-1}, changes{0};
+        const int now = t.records ? 1 : 0;
+        if (told.exchange(now, std::memory_order_relaxed) != now && changes.fetch_add(1, std::memory_order_relaxed) < 16)
+            logf("vk: turf motion: the blades are read from %s", now ? "the Longshot renderer's pool" : "the game's pool");
+    }
+    if (!t.records) {   // (the game's pool, at its cap)
+        const uint64_t bytes = prefix + Shader::Optimization::kSimTurfListHeader +
+                               (uint64_t)Shader::Optimization::kSimTurfPoolCap * dlss_turf::kRecordBytes;
+        const BufferRef own = gpu_buffer_bind(base, bytes, false);
+        if (!own) return;
+        t.records = own.buffer, t.records_offset = own.offset, t.records_range = bytes, t.capacity = Shader::Optimization::kSimTurfPoolCap;
+    }
+    t.records_at = (uint32_t)prefix + dlss_turf::kRecordsAt;
+    const BufferRef header = gpu_buffer_bind(base, prefix + 16, false);
+    if (!header) return;
+    t.header = header.buffer, t.header_offset = header.offset, t.header_range = prefix + 16;
+    t.count_at = ((uint32_t)prefix + dlss_turf::kCountAt) / 4;
+    const auto word = [&](const Stage& st, uint32_t cbuf, uint32_t w) { return std::bit_cast<float>(stage_cbuf_word(s, st, cbuf, w * 4)); };
+    for (int i = 0; i < 3; i++) {
+        t.eye[i] = word(*reader, 3, dlss_turf::kEyeWords[i]);
+        t.origin[i] = word(*reader, 4, dlss_turf::kOriginWord + (uint32_t)i);
+        if (!std::isfinite(t.eye[i]) || !std::isfinite(t.origin[i])) return;
+    }
+    t.shape[0] = word(*reader, 4, dlss_turf::kWidthWord);
+    t.shape[1] = word(*reader, 4, dlss_turf::kFadeWord), t.shape[2] = word(*reader, 4, dlss_turf::kFadeWord + 1);
+    if (!std::isfinite(t.shape[0]) || !std::isfinite(t.shape[1]) || !std::isfinite(t.shape[2])) return;
+    t.unfaded = (stage_cbuf_word(s, *reader, 4, dlss_turf::kFlagWord * 4) & dlss_turf::kUnfadedBit) != 0;
+    if (known.cut && fragment) {
+        const float cut = word(*fragment, 5, dlss_turf::kCutWord);
+        if (std::isfinite(cut) && cut > 0.0f && cut <= 1.0f) t.cut = cut;
+    }
+    temporal_turf_note(t);
+}
+
+/// (longshot, #1449) The lanes a subgroup of a native mesh stage is known to hold, for the mesh capture's patch (its
+/// workgroup's slot goes from lane 0 to the others by a subgroup broadcast: mesh_capture_spirv::patch_mesh refuses a
+/// workgroup larger than this). 32 where build_graphics pins the stage to 32 (pin_subgroup), the device's size where it
+/// has one fixed size, else 0: no capture. None without subgroup operations in mesh stages, or without the basic and the
+/// ballot classes (OpGroupNonUniformElect is basic, OpGroupNonUniformBroadcastFirst ballot)
+static uint32_t mesh_capture_lanes() {
+    constexpr VkSubgroupFeatureFlags kNeeds = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT;
+    if (!(dev.subgroup_stages & VK_SHADER_STAGE_MESH_BIT_EXT) || (dev.subgroup_ops & kNeeds) != kNeeds) return 0;
+    if (pins_32(VK_SHADER_STAGE_MESH_BIT_EXT)) return 32;
+    const bool fixed = dev.subgroup_min ? dev.subgroup_min == dev.subgroup_max : dev.subgroup_size == dev.subgroup_max;
+    return fixed ? dev.subgroup_size : 0;
+}
+
+/// (longshot, #1449) The mesh capture's patched copy of a program (mesh_capture_spirv.h: its task stage keeps its
+/// workgroup's number in the payload, its mesh stage reads c4 and c5 from set 1 and writes what it draws into the arena),
+/// made once from its stages' SPIR-V: as translated in this run (temporal_meshcap_stage_code), else as the program
+/// cache keeps it (as vk_rt_lit.cpp makes its lit variants). Null: not to be had. A program whose SPIR-V is not to be
+/// had yet (translated in this run before its record was saved, or a cache form that keeps none) is tried again after
+/// kRetry frames, as rt_emit's lit programs are; one the patch refuses stays refused (said once a program)
+static Program* mesh_capture_variant(const Program& plain) {
+    static std::mutex mu;
+    static std::unordered_map<uint64_t, std::unique_ptr<Program>> made;   // (by key and variant; a null: refused for good)
+    static std::unordered_map<uint64_t, uint64_t> retry_at;               // (the frame a program's code is looked for again)
+    constexpr uint64_t kRetry = 120;
+    const uint64_t id = (plain.key * 0x9e3779b97f4a7c15ull) ^ (plain.variant + 0x6d65736863617031ull);
+    std::lock_guard lk(mu);
+    if (const auto it = made.find(id); it != made.end()) return it->second.get();
+    const uint64_t frame = texture_frame_no();
+    if (const auto r = retry_at.find(id); r != retry_at.end() && frame < r->second) return nullptr;
+    const char* why = nullptr;
+    auto v = std::make_unique<Program>();
+    if (plain.failed || plain.compute || plain.fallback || !plain.mesh || !temporal_meshcap_set_layout()) why = "not a mesh program, or no set 1";
+    bool task = false, mesh = false;
+    for (size_t k = 0; k < plain.stages.size() && !why; k++) {
+        const Stage& st = plain.stages[k];
+        std::vector<uint32_t> code, patched;
+        if (!temporal_meshcap_stage_code(plain.key, plain.variant, k, code) && !program_cache_stage_code(plain, k, code)) {
+            for (Stage& made_st : v->stages)
+                if (made_st.module) vkDestroyShaderModule(dev.device, made_st.module, nullptr);
+            if (!retry_at.count(id))
+                logf("vk: upscaler: mesh capture: program %016llx: its SPIR-V is not to be had yet; tried again every %llu frames",
+                     (unsigned long long)plain.key, (unsigned long long)kRetry);
+            retry_at[id] = frame + kRetry;
+            return nullptr;   // (not kept as refused: a later try may find it)
+        }
+        const char* no = nullptr;
+        if (st.vk_stage == VK_SHADER_STAGE_TASK_BIT_EXT) {
+            if (!mesh_capture_spirv::patch_task(code, patched, &no)) why = no;
+            else code.swap(patched), task = true;
+        } else if (st.vk_stage == VK_SHADER_STAGE_MESH_BIT_EXT) {
+            if (!mesh_capture_spirv::patch_mesh(code, patched, &no, mesh_capture_lanes())) why = no;
+            else code.swap(patched), mesh = true;
+        }
+        if (why) break;
+        v->stages.push_back(st);
+        v->stages.back().module = make_module(code, plain.key, nullptr);
+        v->stages.back().code_at = 0, v->stages.back().code_words = 0;   // (its module stays: nothing lets it go)
+        if (!v->stages.back().module) why = "a module not made";
+    }
+    if (!why && (!task || !mesh)) why = "no task or no mesh stage";
+    std::unique_ptr<Program>& slot = made[id];   // (from here kept: made, or refused for good)
+    if (why) {
+        for (Stage& st : v->stages)
+            if (st.module) vkDestroyShaderModule(dev.device, st.module, nullptr);
+        logf("vk: upscaler: mesh capture: program %016llx not captured: %s", (unsigned long long)plain.key, why);
+        return nullptr;
+    }
+    v->key = plain.key;
+    v->workgroup = plain.workgroup, v->shared_memory = plain.shared_memory;
+    v->mesh = plain.mesh, v->curve = plain.curve;
+    v->answers = plain.answers, v->questions = plain.questions;
+    std::copy(std::begin(plain.codes), std::end(plain.codes), std::begin(v->codes));
+    v->mesh_cap = true;
+    v->variant = plain.variant ^ 0x4d43000000000000ull;   // (a number of its own: its pipelines are keyed by it)
+    ensure_layout(*v);
+    if (!v->layout || v->failed) {
+        for (Stage& st : v->stages)   // (its modules are its own: let them go with it)
+            if (st.module) vkDestroyShaderModule(dev.device, st.module, nullptr), st.module = VK_NULL_HANDLE;
+        logf("vk: upscaler: mesh capture: program %016llx not captured: its layout with set 1 not made", (unsigned long long)plain.key);
+        return nullptr;
+    }
+    v->ready.store(true, std::memory_order_release);
+    logf("vk: upscaler: mesh capture: program %016llx's patched copy made", (unsigned long long)plain.key);
+    slot = std::move(v);
+    return slot.get();
+}
+
+/// Its pipeline for the draw's state (the draw's own targets and state, its stages the patched copy's), once a state
+static VkPipeline mesh_capture_pipeline(const Program& v, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {
+    static std::mutex mu;
+    static std::unordered_map<uint64_t, VkPipeline> made;   // (a null: not made, not tried again)
+    const uint64_t key = pipeline_key(v, s, at, topo);
+    std::lock_guard lk(mu);
+    if (const auto it = made.find(key); it != made.end()) return it->second;
+    const auto t0 = std::chrono::steady_clock::now();
+    const VkPipeline pl = build_graphics(v, s, at, topo);
+    static int timed = 0;
+    if (timed++ < 8)
+        logf("vk: upscaler: mesh capture: a pipeline of program %016llx %s in %.2f ms", (unsigned long long)v.key, pl ? "made" : "not made",
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    made[key] = pl;
+    return pl;
+}
+
+/// (longshot, #1449) After a listed mesh program's draw (temporal_meshcap_program, RX_VK_DLSS_MESHCAP), its two runs:
+/// the patched copy drawn again with the same arguments (issue), nothing rasterized, run A with this frame's c4 and c5
+/// and run B with the frame before's (vk_temporal.h temporal_meshcap_runs, which keeps this frame's for the next). Only
+/// into the scene's depth target, one draw, with native mesh shaders. The draw's own state stays bound but its pipeline:
+/// the next draw binds its own
+template <class Issue>
+static void mesh_capture_after(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+                               const DrawArgs& d, Issue issue) {
+    if (!temporal_meshcap_on() || !temporal_meshcap_program(p.key)) return;
+    if (!dlss_meshcap::wanted(true, p.fallback, d.max <= 1 && !d.count_addr, at.depth && temporal_scene_depth_is(at.depth))) {
+        static std::atomic<int> told{0};
+        if (told++ < 4)
+            logf("vk: upscaler: mesh capture: program %016llx's draw not captured (fallback %d, %d draws, count %d, scene depth %d)",
+                 (unsigned long long)p.key, (int)p.fallback, d.max, d.count_addr ? 1 : 0, at.depth && temporal_scene_depth_is(at.depth));
+        return;
+    }
+    // (the mesh stage's c4 and c5 as the draw reads them: NVN bindings 4 and 5 of stage 7)
+    constexpr int kMesh = 7;
+    std::vector<uint8_t> c[2];
+    for (int i = 0; i < 2; i++) {
+        const nvn_p_bind_buf& u = s.ubo[kMesh][1 + i];
+        const uint32_t n = (uint32_t)std::min<uint64_t>(u.size ? u.size : dlss_meshcap::kCopyBytes, dlss_meshcap::kCopyBytes);
+        if (u.size > dlss_meshcap::kCopyBytes) {   // (the copy holds the first kCopyBytes: a read past them is of something else)
+            // (so the draw is not captured: its corners from reads past the copy would be wrong, and so would their
+            // motion; its blades keep the camera's (BeanBot F21 on #4044))
+            static std::atomic<int> long_told{0};
+            if (long_told++ < 2)
+                logf("vk: upscaler: mesh capture: program %016llx's c%d is %llu bytes, the copy holds %u: its draws are "
+                     "not captured", (unsigned long long)p.key, 4 + i, (unsigned long long)u.size,
+                     (unsigned)dlss_meshcap::kCopyBytes);
+            return;
+        }
+        if (!u.addr || !n) return;
+        c[i].resize(n);
+        if (!ub_read(u.addr, c[i].data(), n)) return;
+    }
+    Program* v = mesh_capture_variant(p);
+    if (!v) return;
+    VkDescriptorSet a = VK_NULL_HANDLE, b = VK_NULL_HANDLE;
+    if (!temporal_meshcap_runs(p.key, c[0].data(), (uint32_t)c[0].size(), c[1].data(), (uint32_t)c[1].size(), &a, &b)) return;
+    const VkPipeline pl = mesh_capture_pipeline(*v, s, at, topo);
+    if (!pl) return;
+    CmdBound& cb = bound();
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl), cb.pipeline = pl;
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
+    cb.dyn_valid = false;   // (the rasterizer's state is not the draws' any more: the next one sets its own)
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, mesh_capture_spirv::kSet, 1, &a, 0, nullptr);
+    issue(cmd);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, mesh_capture_spirv::kSet, 1, &b, 0, nullptr);
+    issue(cmd);
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_FALSE);
+}
+
 template <class Query>
 static void motion_capture_after(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
                                  const DrawArgs& d, uint32_t first_index, bool stats, Query& occ) {
@@ -15917,6 +16154,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (stats_query.cmd && gpu_dump_on) stats_query.state = &s, stats_query.prog = p.key;
     }
     if (d.mesh) {
+        // (longshot, #1449) a turf program's draw: noted for the simulated turf's motion
+        if (const dlss_turf::Known* turf = dlss_turf::program(p.key)) [[unlikely]] turf_motion_note(*turf, p, s, at);
         if (p.fallback) {   // (longshot: the generated vertex stage reads the records; one vertex a corner)
             occ.issue();
             // (each command's count: the records taken. A single draw's is the header's; a count draw's (MeshCountDraws) are the
@@ -16000,6 +16239,17 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                     vkCmdDrawMeshTasksIndirectCountEXT(cmd, mesh_conv_buf, mesh_conv_off, cnt.buffer, cnt.offset, conv_n, 12);
                 else
                     vkCmdDrawMeshTasksIndirectEXT(cmd, mesh_conv_buf, mesh_conv_off, conv_n, 12);
+                // (longshot, #1449: a listed program's two runs for its motion, the same arguments)
+                if (temporal_meshcap_program(p.key)) [[unlikely]] {
+                    const VkBuffer cb_ = mesh_conv_buf;
+                    const VkDeviceSize co = mesh_conv_off;
+                    mesh_capture_after(cmd, p, s, at, topo, d, [&](VkCommandBuffer c) {
+                        if (cnt && vkCmdDrawMeshTasksIndirectCountEXT)
+                            vkCmdDrawMeshTasksIndirectCountEXT(c, cb_, co, cnt.buffer, cnt.offset, conv_n, 12);
+                        else
+                            vkCmdDrawMeshTasksIndirectEXT(c, cb_, co, conv_n, 12);
+                    });
+                }
                 mesh_conv_buf = VK_NULL_HANDLE;
                 st_mesh++, mesh_tally.drawn[0]++;
                 if (cnt && d.max > 4096) mesh_tally.past_ring++;   // (MeshCountDraws: records past the ring's 4096 not drawn)
@@ -16022,6 +16272,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 vkCmdDrawMeshTasksIndirectCountEXT(cmd, mesh_args.buffer, mesh_args.offset, cnt.buffer, cnt.offset, d.max, step);
             else
                 vkCmdDrawMeshTasksIndirectEXT(cmd, mesh_args.buffer, mesh_args.offset, (uint32_t)std::max(d.max, 1), step);
+            // (longshot, #1449: a listed program's two runs for its motion, the same arguments)
+            if (temporal_meshcap_program(p.key)) [[unlikely]]
+                mesh_capture_after(cmd, p, s, at, topo, d, [&](VkCommandBuffer c) {
+                    if (cnt && vkCmdDrawMeshTasksIndirectCountEXT)
+                        vkCmdDrawMeshTasksIndirectCountEXT(c, mesh_args.buffer, mesh_args.offset, cnt.buffer, cnt.offset, d.max, step);
+                    else
+                        vkCmdDrawMeshTasksIndirectEXT(c, mesh_args.buffer, mesh_args.offset, (uint32_t)std::max(d.max, 1), step);
+                });
         } else {
             if (mesh_args_ready()) {   // (a direct draw's first: in an entry of its own, or entry 0's 0)
                 uint32_t at = 0;

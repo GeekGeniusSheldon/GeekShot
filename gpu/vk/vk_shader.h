@@ -120,6 +120,7 @@ struct Program {
     // its fragment module has global illumination's term (vk_rt.h gi_patch_fragment): its layout has a set 1
     bool rt_gi = false;
     uint8_t rt_refl = 0;   // (the descriptor set of the traced reflection lookup, 0 none; not written to the program cache)
+    bool mesh_cap = false;   // (longshot, #1449: the mesh capture's patched copy, its set 1 vk_temporal.h's; not cached)
     // (its lit variants once made, by rows wanted (vk_rt_lit.cpp): a draw finds one without the variants' lock and table)
     std::atomic<Program*> rt_lit[4]{};
     // (longshot) the GPU has no mesh shaders: the task and mesh stages are compute pipelines, and a generated vertex

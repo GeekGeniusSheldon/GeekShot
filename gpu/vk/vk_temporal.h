@@ -148,6 +148,51 @@ bool temporal_capture_take(uint64_t model, uint32_t corners, const Texture* dept
 /// The capture just taken did not run (no capturing vertex stage yet, its pipeline not made): its room is not used
 void temporal_capture_drop();
 
+/// (longshot, #1449) The simulated turf's motion (gpu/vk/dlss_turf.h): a draw of one of the game's turf programs
+/// (dlss_turf::program) into a scene-sized depth target, as vk_draw.cpp saw it. The pool's records where the draw read
+/// them (the Longshot renderer's own pool when the draw binds it, else the game's), its header in the game's buffer,
+/// and what the blades' corners go by: the camera's place, the turf block's origin, width, fade and flag, and the
+/// pre-pass's cut. At the upscale each pool's blades are paired with the frame before's by their roots and drawn into
+/// the motion over the camera's, the actors' and the captures' (vk_temporal.cpp turf_motion)
+struct TurfDraw {
+    uint64_t pool = 0;                    // (the pool's guest address: the mesh draw's indirect arguments)
+    uint32_t type = 0;                    // (dlss_turf::Type)
+    const Texture* depth = nullptr;
+    VkBuffer records = VK_NULL_HANDLE;    // (the binding the records are read through, and the first record's byte in it)
+    VkDeviceSize records_offset = 0, records_range = 0;
+    uint32_t records_at = 0, capacity = 0;
+    VkBuffer header = VK_NULL_HANDLE;     // (the same for the header, and the word in it that counts the records)
+    VkDeviceSize header_offset = 0, header_range = 0;
+    uint32_t count_at = 0;
+    float eye[3]{}, origin[3]{}, shape[3]{};   // (shape: the width a unit of distance, the fade's two terms)
+    uint32_t unfaded = 0;
+    float cut = 0;                        // (0: this draw's fragment stage cuts nothing)
+};
+/// Whether turf draws are noted at all (RX_VK_DLSS_TURF, a temporal upscaler or frame generation's inputs)
+bool temporal_turf_on();
+void temporal_turf_note(const TurfDraw& t);
+
+/// (longshot, #1449) The mesh capture (gpu/vk/dlss_meshcap.h, mesh_capture_spirv.h): a mesh program whose corners move
+/// by its own rule each frame (the decorative short blades) is drawn twice more after the game's draw by a patched copy,
+/// nothing rasterized: run A with this frame's c4 and c5, run B with the frame before's. Whether any is (RX_VK_DLSS_MESHCAP,
+/// a temporal upscaler or frame generation's inputs), and whether this program is
+bool temporal_meshcap_on();
+bool temporal_meshcap_program(uint64_t program);
+/// The set 1 of the patched copies (null: none can be made)
+VkDescriptorSetLayout temporal_meshcap_set_layout();
+/// A mesh program translated in this run (vk_rt_scene.cpp scene_program_translated, for every translated program): a
+/// listed one keeps its stages' SPIR-V here, for its patched copy (vk_draw.cpp mesh_capture_variant). The program cache
+/// has a stage only once the program's record is saved, and none in some of its forms (a compressed record without the
+/// shader store); #3997's vertex capture keeps its stages the same way
+void temporal_meshcap_translated(uint64_t key, uint64_t variant, const std::vector<std::vector<uint32_t>>& spirv);
+/// A kept stage's SPIR-V (false: none kept for it)
+bool temporal_meshcap_stage_code(uint64_t key, uint64_t variant, size_t stage, std::vector<uint32_t>& spirv);
+/// At the program's draw: this frame's c4 and c5 as the draw reads them, kept for the next frame. True: the runs can be
+/// recorded now, run A with set *a and run B with set *b (the frame before had this program's copies, and this
+/// frame's arena is clean); one program's draw a frame
+bool temporal_meshcap_runs(uint64_t key, const void* c4, uint32_t c4_bytes, const void* c5, uint32_t c5_bytes, VkDescriptorSet* a,
+                           VkDescriptorSet* b);
+
 /// (longshot) The hidden-mesh rule's switches (vk_draw.cpp hidden_depth_draw, gpu/vk/hidden_mesh.h). Bit 0: the depth
 /// draws of hidden meshes are left out (unless RX_VK_DLSS_FADED=0); bit 1: the detailed log (RX_VK_DLSS_FADED_LOG=1). 0:
 /// nothing runs. Read once; the first call logs what it is

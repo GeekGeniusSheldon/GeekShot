@@ -1,0 +1,69 @@
+#version 450
+// (longshot, #1449) The simulated turf's motion, its first pass (vk_temporal.cpp turf_motion; dlss_turf.glsl): one
+// invocation a record of a pool. Each blade's direction goes into this frame's table by its root, for the next frame's
+// draw to find; the counts for the log go into the work buffer, with the pool's draw arguments (its corners).
+#extension GL_GOOGLE_include_directive : require
+#include "dlss_turf.glsl"
+
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Records { uint w[]; } rec;   // (the pool's records)
+layout(std430, binding = 1) readonly buffer Header { uint w[]; } head;   // (its header in the game's buffer: the count)
+layout(std430, binding = 2) buffer Now { uint w[]; } now;                // (this frame's table)
+layout(std430, binding = 3) readonly buffer Then { uint w[]; } then;     // (the frame before's)
+// (the work buffer: words 0-15 the counts (0 records, 1 in reach, 2 kept, 3 no room, 4 found in the frame before's table,
+// 5 of those with another direction, 6 sharing a slot's tag with another blade), words 16 on four words a pool: its
+// draw's arguments)
+layout(std430, binding = 4) buffer Work { uint w[]; } work;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    const uint count = min(head.w[pc.count_at], pc.capacity);
+    if (i == 0u) {
+        const uint a = 16u + ((pc.mode >> 8) & 0xffu) * 4u;
+        work.w[a] = count * (pc.type == 1u ? 12u : 3u), work.w[a + 1u] = 1u, work.w[a + 2u] = 0u, work.w[a + 3u] = 0u;
+        atomicAdd(work.w[0], count);
+    }
+    if (i >= count) return;
+    const uint r = (pc.records_at >> 2) + i * 12u;
+    const vec3 root = uintBitsToFloat(uvec3(rec.w[r + 4u], rec.w[r + 5u], rec.w[r + 6u]));
+    const uvec3 lean = uvec3(rec.w[r + 8u], rec.w[r + 9u], rec.w[r + 10u]);
+    if (any(isnan(root)) || any(isinf(root))) return;
+    if (pc.reach > 0.0 && distance(root, pc.eye_now) > pc.reach) return;
+    atomicAdd(work.w[1], 1u);
+    uint slot, tag;
+    turf_key(root, pc.type, slot, tag);
+    const uint mask = turf_slots() - 1u;
+    if ((pc.mode & 2u) != 0u) {
+        for (uint k = 0u; k < kProbes; k++) {
+            const uint s = ((slot + k) & mask) * 4u;
+            const uint t = then.w[s];
+            if (t == 0u) break;
+            if ((t & kTagBits) != tag) continue;
+            if ((t & kShared) != 0u) break;   // (shared: not paired, dlss_turf.vert)
+            atomicAdd(work.w[4], 1u);
+            if (any(notEqual(uvec3(then.w[s + 1u], then.w[s + 2u], then.w[s + 3u]), lean))) atomicAdd(work.w[5], 1u);
+            break;
+        }
+    }
+    for (uint k = 0u; k < kProbes; k++) {
+        const uint s = ((slot + k) & mask) * 4u;
+        // (who a slot is: its place, slot + k of the root's hash's low bits (the table's 18 to 22), and the tag, 31 more
+        // bits of the hash. Two roots with the same hash (one place of the grid, or a hash alike) meet here and mark the
+        // slot shared: neither is paired. A root that only shares the tag must start its probes within kProbes of the
+        // slot: with 150,000 blades in reach in 2^22 slots, about one blade in 25,000 frames gets another's direction
+        // for one frame)
+        const uint was = atomicCompSwap(now.w[s], 0u, tag);
+        if (was == 0u) {   // (the slot is this blade's: it alone writes the direction)
+            now.w[s + 1u] = lean.x, now.w[s + 2u] = lean.y, now.w[s + 3u] = lean.z;
+            atomicAdd(work.w[2], 1u);
+            return;
+        }
+        if ((was & kTagBits) != tag) continue;
+        // (a blade with the same tag has the slot: the slot is marked shared, and neither blade is paired in the next
+        // frame. Its direction stays the first blade's, never words of two)
+        atomicOr(now.w[s], kShared);
+        atomicAdd(work.w[6], 1u);
+        return;
+    }
+    atomicAdd(work.w[3], 1u);
+}

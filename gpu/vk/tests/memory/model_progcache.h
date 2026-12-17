@@ -142,6 +142,9 @@ template <class P, class S> inline void scene_program_translated(const P&, const
 inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
 inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
 }
+// (longshot, #1449: the mesh capture's kept SPIR-V, vk_temporal.h: no program is listed here)
+inline bool temporal_meshcap_program(uint64_t) { return false; }
+inline void temporal_meshcap_translated(uint64_t, uint64_t, const std::vector<std::vector<uint32_t>>&) {}
 
 size_t ZSTD_compressBound(size_t src_size) { return src_size + 32; }
 size_t ZSTD_compress(void* dst, size_t dst_cap, const void* src, size_t src_size, int) {

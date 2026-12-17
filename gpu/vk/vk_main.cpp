@@ -970,6 +970,7 @@ bool create_device() {
         dev.subgroup_size = sg.subgroupSize;
         dev.subgroup_min = sc.minSubgroupSize;
         dev.subgroup_stages = sg.supportedStages;
+        dev.subgroup_ops = sg.supportedOperations;
         fc.pNext = nullptr;
         dev.float_controls = fc;
         dev.subgroup_max = sc.maxSubgroupSize > sg.subgroupSize ? sc.maxSubgroupSize : sg.subgroupSize;
