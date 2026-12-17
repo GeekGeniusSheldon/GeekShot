@@ -1,8 +1,9 @@
 // The Progress window's two companions while the player plays, each switched by its setting:
-// - the corner panel (HUD, at the right, under the game's own, never takes input): on entering an area, for CORNER_SECONDS
-//   (longer when it has more than two pages: each its own PAGE_SECONDS), the lines pinned in the window (its marks)
-//   then what is feasible there, CORNER_LINES at most, the rest in pages that turn every PAGE_SECONDS, and the story's
-//   next step; or always shown, kept up to date;
+// - the corner panel (HUD, at the right, under the game's own, never takes the game's input): on entering an area, for
+//   CORNER_SECONDS (longer when its pages turn on their own: each its own seconds), the lines pinned in the window (its
+//   marks) then what is feasible there, CORNER_LINES at most, the rest in pages, and the story's next step; or always
+//   shown, kept up to date. Its pages turn on their own at the progress_corner_scroll setting's pace (off by default), and
+//   at its next page key; its show/hide key hides it until pressed again, or shows it for the area Link is in;
 // - the marks in the world: over the chests, Pieces of Heart and Gold Skulltulas feasible now in the map Link is in,
 //   the nearest MARKS_MAX to the camera within the progress_marks_distance setting of it, dimmed behind walls (not hidden: a Gold Skulltula
 //   is in a wall, a tree or a pipe, so its own place is behind the scene's depth). Their places are the map's
@@ -18,6 +19,7 @@ import { mapLoaded, mapLoading, state } from "longshot/game";
 import { state as playerState } from "longshot/player";
 import { state as cameraState } from "longshot/camera";
 import settings from "longshot/settings";
+import { action } from "longshot/input";
 import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
 import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markedIds, markedPlaces, onChange, onMarks, placeName,
@@ -29,8 +31,9 @@ import type { Catalogue, State } from "./view.ts";
 const CORNER_SECONDS = 8;
 /** The panel's lines at most, the pinned ones (PINNED_MAX at most) and a page of the area's feasible ones */
 const CORNER_LINES = 5, PINNED_MAX = 3;
-/** How long a page of the area's lines shows before the next */
-const PAGE_SECONDS = 4;
+/** How long a page of the area's lines shows before the next, by the progress_corner_scroll setting: off, slow, fast */
+const PAGE_SECONDS = [0, 8, 4];
+const pageSeconds = (): number => PAGE_SECONDS[Number(settings.get("progress_corner_scroll"))] ?? 0;
 const MARKS_MAX = 24;
 const COMPANION_EVERY = 1;
 /** The corner setting's choices: off, on entering an area, always */
@@ -144,15 +147,19 @@ export function hideCorner(): void {
   corner = null;
   cornerEnd?.off();
   cornerEnd = null;
+  cornerPeek = false;
 }
 
-/** On entering an area, the panel's end: each page its PAGE_SECONDS, CORNER_SECONDS at least, from when it showed; set
- *  again when its pages change while it shows (a line feasible meanwhile: a page more, shown before it goes) */
+/** On entering an area, the panel's end: CORNER_SECONDS, or each page its seconds when they turn on their own, from
+ *  when it showed; CORNER_SECONDS from its key's last press. Set again when its pages change while it shows (a line
+ *  feasible meanwhile: a page more, shown before it goes), at its key and when the pace of its pages changes */
 let cornerEnd: { off(): void } | null = null;
 
 function endCorner(pages: number): void {
   cornerEnd?.off();
-  const left = Math.max(CORNER_SECONDS, pages * PAGE_SECONDS) - (now() - cornerSince) / 1000;
+  const left = cornerTurnedAt > cornerSince
+    ? CORNER_SECONDS - (now() - cornerTurnedAt) / 1000
+    : Math.max(CORNER_SECONDS, pages * pageSeconds()) - (now() - cornerSince) / 1000;
   cornerEnd = after(Math.max(0, left), () => {
     cornerEnd = null;
     hideCorner();
@@ -187,11 +194,22 @@ let cornerPages = 1;
 let cornerPins = "";
 /** When the panel shown was mounted (its pages turn from there) */
 let cornerSince = 0;
+/** Its pages turned by its key since it showed, and when last */
+let cornerTurns = 0;
+let cornerTurnedAt = 0;
+/** Hidden by its show/hide key, until pressed again or the setting changes; shown by it, the setting off: once, as on
+ *  entering an area, until it goes */
+let cornerHidden = false;
+let cornerPeek = false;
+/** The area the panel shown by its key is of: it goes when Link leaves it (a load, or another area of the same map) */
+let cornerPeekArea = "";
 let cornerWasAlways = false;
 let cornerLang = "";
 
 function updateCorner(changed: boolean): void {
-  const mode = Number(settings.get("progress_corner")), always = mode === CORNER_ALWAYS, g = state();
+  const setting = Number(settings.get("progress_corner")), g = state();
+  const mode = cornerHidden ? CORNER_OFF : setting === CORNER_OFF && cornerPeek ? 1 : setting;
+  const always = mode === CORNER_ALWAYS;
   if (!changed)
     inPlay = g.mode === "play" ? inPlay + 1 : 0;
   // (the language changed in the menu: shown again, in it)
@@ -231,7 +249,15 @@ function updateCorner(changed: boolean): void {
     follow("corner", false);
     return;
   }
-  const area = hereNow(c), shown = corner?.isMounted === true;
+  const area = hereNow(c);
+  if (cornerPeek && cornerPeekArea && area !== cornerPeekArea) {
+    hideCorner();
+    follow("corner", false);
+    return;
+  }
+  if (cornerPeek)
+    cornerPeekArea = area;
+  const shown = corner?.isMounted === true;
   // (the game's values needed on entering an area, while it shows, or always shown: on entering an area, once its
   //  seconds are over, nothing is read until the next area)
   const reads = inPlay >= CORNER_AFTER && !windowOpen() && (area !== cornerArea || shown || always);
@@ -240,7 +266,11 @@ function updateCorner(changed: boolean): void {
   // (shown, it is drawn again only when a line's state, its page (one of several) or the pins changed, its seconds left
   //  as they are)
   const fresh = area !== cornerArea || !shown;
-  const page = fresh ? 0 : Math.floor((now() - cornerSince) / (PAGE_SECONDS * 1000)), pins = markedIds().join();
+  if (fresh)
+    cornerTurns = 0;
+  const secs = pageSeconds(), pins = markedIds().join();
+  const turning = secs ? Math.floor((now() - Math.max(cornerSince, cornerTurnedAt)) / (secs * 1000)) : 0;
+  const page = fresh ? 0 : cornerTurns + turning;
   const turned = page % cornerPages !== cornerPage % cornerPages;
   if (states && (area !== cornerArea || (shown ? states !== cornerStates || turned || pins !== cornerPins : always))) {
     const pages = cornerPages;
@@ -446,5 +476,40 @@ onMarks(() => {
   cornerArea = "";
   updateCorner(true);
   updateMarks();
+});
+// (its keys, none until the player chooses them, while Link plays: the next page, while it shows, from the page shown (the
+//  pages turning on their own start again from there), the panel then shown CORNER_SECONDS from the press; show or hide
+//  what is on screen)
+action("progress_corner_page").pressed.on(() => {
+  if (!corner?.isMounted || windowOpen() || state().mode !== "play")
+    return;
+  cornerTurns = cornerPage + 1;
+  cornerTurnedAt = now();
+  updateCorner(true);
+  if (cornerEnd)
+    endCorner(cornerPages);
+});
+settings.changed.on("progress_corner", () => {
+  cornerHidden = cornerPeek = false;
+});
+settings.changed.on("progress_corner_scroll", () => {
+  if (cornerEnd)
+    endCorner(cornerPages);
+});
+action("progress_corner_toggle").pressed.on(() => {
+  if (windowOpen() || state().mode !== "play")
+    return;
+  const setting = Number(settings.get("progress_corner"));
+  if (!cornerHidden && corner?.isMounted) {
+    hideCorner();
+    cornerHidden = true;
+    return;
+  }
+  cornerHidden = false;
+  cornerPeek = setting === CORNER_OFF;
+  cornerPeekArea = "";
+  cornerArea = "";
+  inPlay = Math.max(inPlay, CORNER_AFTER);
+  updateCorner(true);
 });
 startLoop();

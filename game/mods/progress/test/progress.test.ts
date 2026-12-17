@@ -1382,11 +1382,13 @@ export default {
     assert.deepEqual((markers() as { map: string }[]).map((m) => m.map), [VALLEY], "its mark in the adult's map");
   },
 
-  // (on entering an area, the panel went at 8 s, as its third page would show: a pin and nine lines are three pages)
+  // (on entering an area, the pages turning fast, the panel went at 8 s, as its third page would show: a pin and nine
+  //  lines are three pages)
   "the panel shown on entering an area shows each of its pages before it goes": async (game, assert) => {
     valley(game);
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
+    game.setSetting("progress_corner_scroll", 2);
     await catalogueRead(game);
     await pressKey(game);
     game.ui.activate("All");
@@ -1415,6 +1417,7 @@ export default {
     valley(game);
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
+    game.setSetting("progress_corner_scroll", 2);
     game.setFlag(CUCCOS, 1, { kind: "bool" });
     await catalogueRead(game);
     await pressKey(game);
@@ -1823,4 +1826,157 @@ export default {
     assert.ok(shows("map:GerudoValley_Child_00"), "the child's map: " + JSON.stringify(game.ui.findAll({ kind: "Image" }).map((n) => game.ui.image(n).src)));
     assert.ok(!shows(`map:${VALLEY}_00`), "the adult's no longer");
   },
+
+  // (HumanBean, 16/12: the pages turning on their own by default were in the way; off by default, a key turns them)
+  "the side panel's pages stay put by default, and it goes at its 8 s": async (game, assert) => {
+    await kakariko(game);
+    const seen = new Set<string>();
+    let shownFor = 0;
+    for (let f = 0; f < 16 * 60; f += 30) {
+      if (hudText(game)) {
+        seen.add(hudText(game));
+        shownFor = f;
+      }
+      await game.frames(30);
+    }
+    assert.equal(seen.size, 1, `its first page alone: ${[...seen].map((p) => p.slice(30, 150)).join(" | ")}`);
+    assert.ok(shownFor >= 7 * 60 && shownFor < 9 * 60, `gone at its 8 s, seen until frame ${shownFor}`);
+  },
+
+  "the side panel's next page key turns its page, and it stays 8 s from the press": async (game, assert) => {
+    game.setSetting("progress_corner_page", { key: "F3", pad: null });
+    await kakariko(game);
+    const first = hudText(game);
+    await game.frames(2 * 60);
+    await key(game, "F3");
+    const second = hudText(game);
+    assert.ok(second && second !== first, `its second page: "${second.slice(0, 150)}"`);
+    await key(game, "F3");
+    assert.equal(hudText(game), first, "then the first again");
+    await game.frames(7 * 60);
+    assert.ok(hudText(game), "still shown 9 s in, 7 s after the press");
+    await game.frames(2 * 60);
+    assert.equal(hudText(game), "", "gone 8 s after the press");
+    await key(game, "F3");
+    assert.equal(hudText(game), "", "the key shows nothing once it is gone");
+  },
+
+  "the side panel's show/hide key hides it until pressed again, and shows it with the setting off": async (game, assert) => {
+    game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
+    await kakariko(game, 2);
+    assert.ok(hudText(game), "always shown");
+    await key(game, "F4");
+    assert.equal(hudText(game), "", "hidden by the key");
+    await game.frames(3 * 60);
+    assert.equal(hudText(game), "", "and stays hidden");
+    await key(game, "F4");
+    assert.ok(hudText(game).includes("9 feasible"), "shown again by the key");
+    game.setSetting("progress_corner", 0);
+    await game.frames(60);
+    assert.equal(hudText(game), "", "the setting off: gone");
+    await key(game, "F4");
+    assert.ok(hudText(game).includes("9 feasible"), "the key shows it for the area");
+    await game.frames(9 * 60);
+    assert.equal(hudText(game), "", "for its 8 s");
+  },
+
+  "the side panel's pages turn every 8 s when Slow, and its next page key starts their count again": async (game, assert) => {
+    game.setSetting("progress_corner_scroll", 1);
+    game.setSetting("progress_corner_page", { key: "F3", pad: null });
+    await kakariko(game, 2);
+    const first = hudText(game);
+    await game.frames(6 * 60);
+    assert.equal(hudText(game), first, "its first page 6 s in");
+    await game.frames(4 * 60);
+    const second = hudText(game);
+    assert.ok(second && second !== first, "its second page 10 s in");
+    await game.frames(5 * 60);
+    await key(game, "F3");
+    assert.equal(hudText(game), first, "the key: the first again, 15 s in");
+    await game.frames(3 * 60);
+    assert.equal(hudText(game), first, "and it stays its 8 s, not turned at 16 s");
+  },
+
+  "the side panel shown by its key, the setting off, goes with its area; hidden by it, a change of the setting shows it": async (game, assert) => {
+    game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
+    valley(game);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_corner", 1);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(10 * 60);
+    game.enterMap("KakarikoVillage_Adult");
+    await game.frames(3 * 60);
+    assert.equal(hudText(game), "", "the setting off: none");
+    await key(game, "F4");
+    assert.ok(hudText(game).includes("9 feasible"), "shown by the key");
+    await game.frames(2 * 60);
+    game.enterMap("ShadowTemple");
+    await game.frames(4 * 60);
+    assert.equal(hudText(game), "", "not shown again in the next area");
+    game.setSetting("progress_corner", 2);
+    await game.frames(60);
+    assert.ok(hudText(game), "Always: shown");
+    await key(game, "F4");
+    assert.equal(hudText(game), "", "hidden by the key");
+    game.setSetting("progress_corner", 1);
+    await game.frames(30);
+    game.setSetting("progress_corner", 2);
+    await game.frames(2 * 60);
+    assert.ok(hudText(game), "the setting changed: shown again");
+  },
+
+  "the side panel's next page key keeps it 8 s from the press, its pages turning on their own too": async (game, assert) => {
+    game.setSetting("progress_corner_scroll", 1);
+    game.setSetting("progress_corner_page", { key: "F3", pad: null });
+    await kakariko(game);
+    await game.frames(2 * 60);
+    await key(game, "F3");
+    await game.frames(7 * 60);
+    assert.ok(hudText(game), "still shown 7 s after the press");
+    await game.frames(2 * 60);
+    assert.equal(hudText(game), "", "gone 8 s after the press, not at its two pages' 16 s");
+  },
+
+  "the side panel's end follows a change of its pages' pace while it shows": async (game, assert) => {
+    await kakariko(game);
+    const first = hudText(game);
+    await game.frames(2 * 60);
+    game.setSetting("progress_corner_scroll", 1);
+    await game.frames(9 * 60);
+    assert.ok(hudText(game), "Slow: its two pages' 16 s, still shown 11 s in");
+    assert.notEqual(hudText(game), first, "on its second page");
+    await game.frames(6 * 60);
+    assert.equal(hudText(game), "", "and gone after them");
+  },
+
+  "the side panel's show/hide key, pressed as Always brings it back after a load, shows it": async (game, assert) => {
+    game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
+    await kakariko(game, 2);
+    game.enterMap("ShadowTemple");
+    await game.frames(40);
+    const before = hudText(game);
+    await key(game, "F4");
+    await game.frames(3 * 60);
+    assert.ok(hudText(game), `shown, not hidden by a press while it was out (${before ? "shown" : "out"} at the press)`);
+  },
 } satisfies Tests;
+
+/** Kakariko as the adult, its nine lines feasible (two pages) in the side panel (`corner`: the setting) */
+async function kakariko(game: FakeGame, corner = 1): Promise<void> {
+  valley(game);
+  game.setSetting("progress_marks", false);
+  game.setSetting("progress_corner", corner);
+  await catalogueRead(game);
+  await game.frames(10 * 60);
+  game.enterMap("KakarikoVillage_Adult");
+  await untilText(game, "9 feasible");
+}
+
+/** A key pressed and let go, and the frames for the panel to show it */
+async function key(game: FakeGame, name: string): Promise<void> {
+  game.input.holdKey(name);
+  await game.frames(1);
+  game.input.releaseKey(name);
+  await game.frames(3);
+}
