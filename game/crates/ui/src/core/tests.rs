@@ -7894,6 +7894,27 @@ fn the_hosts_capture_and_the_uis_press_agree_for_a_click_away_from_where_the_rec
     }
 }
 
+/// A PNG a mod's map layers name is one of its UI images (`api::services::ui`) and can be ready before the mod's first
+/// batch (#3999): an Image node naming it draws it once a batch makes one, and it is let go when no longer named.
+#[test]
+fn an_image_ready_before_its_mods_first_batch_shows_and_is_let_go() {
+    let mut u = Ui::new();
+    let src: Arc<str> = Arc::from("icons/cow.png");
+    let rgba: Arc<[u8]> = Arc::from([255u8; 16]);
+    u.core.apply(Msg::Image { mod_serial: 1, src: Arc::clone(&src), id: 7, width: 2, height: 2, rgba });
+    u.commit(json!([["style", 1, {"size": {"width": 40, "height": 40}}],
+        ["create", 1, "Image", {"style": 1, "src": "icons/cow.png"}], ["mount", 1, "hud", null]]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert_eq!(u.core.image_of((1, 1)), Some((Arc::clone(&src), Some([2, 2]))), "the UI thread has its pixels");
+    assert!(f.list.textures.contains(&Texture::Image(7)), "drawn with them, not the placeholder");
+    assert_eq!((&*u.core.mods[&1].id, &*u.core.mods[&1].name), ("test", "Test"), "the batch names the document");
+    u.commit(json!([["unmount", 1], ["remove", 1]]));
+    u.core.apply(Msg::ImageGone { mod_serial: 1, src });
+    let f = u.tick(&Input::default()).expect("a frame without it");
+    assert_eq!(f.dropped_images, [7], "the renderer told");
+    assert!(!u.core.images.contains_key(&7), "let go");
+}
+
 /// The action wraps above Back, overlapping the bottom of the hosted page.
 #[test]
 fn pause_clipped_controls_cannot_claim_focus_or_a_click_on_their_row() {

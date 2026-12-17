@@ -74,7 +74,7 @@ pub enum Msg {
     },
     /// A mod's UI gone (it stopped), the images its document holds let go with it.
     Gone(u32),
-    /// An image a mod's tree names is ready.
+    /// An image a mod's tree or its map layers name is ready (one a layer names can come before the mod's first batch).
     Image {
         /// The mod's.
         mod_serial: u32,
@@ -1422,10 +1422,10 @@ impl Core {
                 let img =
                     self.images.entry(id).or_insert_with(|| Img { width, height, rgba, uploaded: false, users: 0 });
                 img.users += 1;
-                if let Some(d) = self.mods.get_mut(&mod_serial) {
-                    d.images.insert(src, ImageRef { id, width, height });
-                    d.all_dirty = true;
-                }
+                // (a PNG the mod's map layers name can be ready before its first batch: its document made here, #3999)
+                let d = self.mods.entry(mod_serial).or_insert_with(|| ModDoc::new(mod_serial, Arc::from("")));
+                d.images.insert(src, ImageRef { id, width, height });
+                d.all_dirty = true;
             }
             Msg::ImageGone { mod_serial, src } => {
                 if let Some(r) = self.mods.get_mut(&mod_serial).and_then(|d| d.images.remove(&src))
