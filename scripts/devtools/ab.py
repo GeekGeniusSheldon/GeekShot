@@ -61,6 +61,8 @@ SCENES = {
     "kakariko": ("kokiri-start", "Kakariko Village", "child", None, "Kakariko Village, child"),
     "lost-woods": ("kokiri-start", "Lost Woods", "child", None, "Lost Woods, child (the heaviest cloth: #2036's scene)"),
     "zora-river": ("kokiri-start", "Zora's River", "child", None, "Zora's River, child (the plants: many small mesh draws)"),
+    "hyrule-field-market": ("kokiri-start", "Hyrule Field (Market side)", "child", None, "Hyrule Field by the Market, child"),
+    "goron-city": ("kokiri-start", "Goron City", "child", None, "Goron City, child"),
     "zora-river-adult": ("kokiri-start", "Zora's River", "adult", None, "Zora's River, adult"),
     "lake-hylia": ("kokiri-start", "Lake Hylia", "adult", None, "Lake Hylia, adult (water)"),
     "deku-tree": ("kokiri-start", "Inside the Deku Tree", "child", None, "Inside the Deku Tree, child (a dungeon)"),

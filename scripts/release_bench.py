@@ -33,9 +33,15 @@ def run(a, out, pinned, side, k):
     from tours import drive, route
     d = os.path.join(out, "%s%d" % (side, k))
     os.makedirs(d)
-    trace = os.path.join(rt, ab.TRACE)
-    if os.path.exists(trace):
-        os.remove(trace)
+    # (the frame trace: a release builder's game folder writes it to diagnostics/logs/, made at its first start; a dev
+    # runtime beside the game)
+    places = [os.path.join(rt, "diagnostics", "logs", ab.TRACE), os.path.join(rt, ab.TRACE)]
+    for p in places:
+        if os.path.exists(p):
+            os.remove(p)
+
+    def trace():
+        return ab.read_trace(next((p for p in places if os.path.exists(p)), places[0]))
     opts, no_env, noise = os.path.join(d, "options.ini"), os.path.join(d, "empty-env.txt"), os.path.join(d, "noise.jsonl")
     shutil.copyfile(pinned, opts)
     open(no_env, "w").close()
@@ -69,14 +75,14 @@ def run(a, out, pinned, side, k):
             t0, warm = time.monotonic(), False
             while time.monotonic() - t0 < ab.WARM_MAX_S:
                 time.sleep(1)
-                if time.monotonic() - t0 >= 15 and ab.settled(ab.read_trace(trace)):
+                if time.monotonic() - t0 >= 15 and ab.settled(trace()):
                     warm = True
                     break
-            start, wall = ab.num(ab.read_trace(trace)[-1], "at_ns"), time.time()
+            start, wall = ab.num(trace()[-1], "at_ns"), time.time()
             time.sleep(a.seconds)
             wall_end = time.time()
             time.sleep(3)   # (the trace is flushed every 60 frames)
-            rows = ab.window(ab.read_trace(trace), start, a.seconds)
+            rows = ab.window(trace(), start, a.seconds)
             s = ab.frame_stats([ab.num(x, "ms") for x in rows])
             s.update(warm=warm, cold=sum(1 for x in rows if ab.cold(x)))
             n = ab.measured_noise(noise, wall, wall_end)

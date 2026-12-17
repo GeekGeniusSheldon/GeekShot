@@ -12,13 +12,17 @@ release from before it), the way a player's launcher builds it, never a dev pack
 
 1. The tags: the newest `v*` stable, and main's newest `nightly-<n>-<hash>` (on main's head, or say which commit).
 2. Download each release's builder, `longshot-builder-<tag>-linux-x64` (`Longshot-<tag>-x86_64.AppImage` for a release
-   from before it), and `SHA256SUMS` into a folder of its own on a disk (never `/tmp`);
-   `sha256sum -c --ignore-missing SHA256SUMS`.
-3. Build each through the queue. `longshot-builder` reads a .nup's romfs in place (keep the .nup where it is):
+   from before it), and `SHA256SUMS` into a folder of its own a side, `<dir>/<side>/`, on a disk (never `/tmp`);
+   `sha256sum -c --ignore-missing SHA256SUMS`, then rename the builder `longshot-builder`: the bench starts a game
+   folder through the `longshot-builder` up to two folders above it, so each side runs through its own release's.
+3. Build each through the queue, as the launcher does: into a profile, the game folder `<dir>/<side>/builds/default`.
+   `longshot-builder` reads a .nup's romfs in place (keep the .nup where it is). `--accept-licenses nvidia` builds DLSS
+   in, as a player on an NVIDIA GPU has it; leave it out on other GPUs:
 
    ```sh
-   python -I scripts/dev.py queue run rel-<side>-build --mode build -- <dir>/longshot-builder-<tag>-linux-x64 build \
-       --game <your .nup> --out <dir>/game-<side> --work <dir>/work-<side> --language en-US --compile-shaders most
+   python -I scripts/dev.py queue run rel-<side>-build --mode build --desc "release bench <tag> build" -- \
+       <dir>/<side>/longshot-builder build --profile <dir>/<side>/profile --builds-dir <dir>/<side>/builds \
+       --game <your .nup> --language en-US --accept-licenses nvidia --compile-shaders most
    ```
 
    An AppImage, beside an existing game folder of the same dump so the 25 GB romfs is hard-linked:
@@ -42,12 +46,20 @@ frame_generation=0
 ```
 
 ```sh
-python -I scripts/release_bench.py --a <dir>/game-stable --b <dir>/game-main --label-a v3.1.1 --label-b nightly-786 \
-    --options <dir>/options-1080p.ini      # then the same with options-4k.ini
+python -I scripts/release_bench.py --a <dir>/stable/builds/default --b <dir>/main/builds/default \
+    --label-a v4.1.0 --label-b nightly-1639 --options <dir>/options-1080p.ini   # then the same with options-4k.ini
 ```
 
-Two pairs (A, B, A, B), one game session a run visiting Kokiri Forest, the Market and Hyrule Field. A first start of
-each new folder rebuilds its pipeline cache (a few minutes); the area's warm-up waits it out.
+By default two pairs (A, B, A, B), 45 s in each area, one game session a run visiting Kokiri Forest, the Market and
+Hyrule Field. The person may ask for others: `--areas market,hyrule-field,zora-river,goron-city` (the names are
+`dev.py ab`'s scenes, `SCENES` in `scripts/devtools/ab.py`), `--seconds 60`, `--pairs 3` (three runs a side). A first
+start of each new folder rebuilds its pipeline cache (a few minutes); the area's warm-up waits it out.
+
+**An area must be one the stable can reach.** The bench teleports by the place's index in main's Debug tab list
+(`teleport_to` in `game/mods/cheats/mod.toml`); a place added since the stable is not in its list, and a list
+reordered since would send it elsewhere. Before the runs, compare the stable's list (`jj file show -r <tag>
+game/mods/cheats/mod.toml`) with main's for each area's place and index; when one is missing, ask the person which
+area to use in its place. `hyrule-field-market` (Hyrule Field (Market side)) is newer than v4.1.0.
 
 ## 3. Report
 
