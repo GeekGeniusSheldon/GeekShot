@@ -268,7 +268,9 @@ a screen is `map.changed` at the next frame.
 - `open(page, { floor, view, origin, scale })` and `close()`: the pause map; `minimap(page, ...)` the minimap (`null`
   hides it). A page opens on its first floor unless `floor` says.
 - `page(page, { floors, icons })`: a page's floors and the game's icons on it (`gameIcons`), each `{ kind, xz,
-  placement?, floor?, shown?, done? }`; `places({ map: { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
+  placement?, floor?, shown?, done? }`, answered as the game answers `gameIcons` (an open screen first, the pause map's
+  before the minimap's; the minimap shows no `skull` or `heart` but those an override shows `"always"`); `places({ map:
+  { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
 - `markers`: every marker the mods' layers hand the game, as it draws them (`{ layer, order, id, page, xz, floor, icon,
   done, state, pause, minimap, scale }`, a PNG's icon `{ texture }`), read after a frame; `overrides`: the overrides
   of the game's icons (`{ kind | placement, show, done, screen }`, `screen` null for both) and the counters' totals.

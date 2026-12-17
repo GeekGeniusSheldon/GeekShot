@@ -166,9 +166,11 @@ override("counters", { totals: true });                        // the area's cou
   its own rule from the frame it opens (a rule changed at `changed` would draw the other screen's for that frame);
   left out, it is both screens'. One for a screen stands over one for both there, and letting one for a screen go
   (`show: "game"`) leaves the one for both elsewhere; one for both replaces the selection's every override.
-  `gameIcons` tells `shown` and `done` as the screen showing the page draws them (the pause map's before the
-  minimap's). `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals
-  there are beside those found. Overrides stand until the mod changes them or stops.
+  `gameIcons` tells `shown` and `done` as the screen showing the page draws them (an open one first, then one closed on
+  the page, the pause map's before the minimap's; a page neither shows, by the pause map's rules): the minimap draws
+  none of the game's `skull` and `heart` icons but those an override shows `"always"`.
+  `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals there are beside
+  those found. Overrides stand until the mod changes them or stops.
 
 | Kind | `show` by kind | `show` by placement | `done` |
 |---|---|---|---|

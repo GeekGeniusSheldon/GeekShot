@@ -3846,6 +3846,48 @@ mount(jsx(MapSide, { children: jsx(Text, { children: "side" }) }), { surface: "m
     assert_eq!(status_of(&r, "drawn where the map puts it").status, Status::Passed, "{r:#?}");
 }
 
+/// `gameIcons` answers as the open screen draws the page, as the game's: the minimap before a pause map closed on it,
+/// and the minimap draws none of the game's Skulltulas and hearts but those an override shows always.
+#[test]
+fn game_icons_answer_as_the_open_screen_draws_them() {
+    let s = a_mod(
+        "game-icons-screen",
+        r#"import { override } from "longshot/map";
+override("skull", { show: "always", screen: "minimap" });
+override({ placement: "00000000000000a1" }, { show: "never" });
+override({ placement: "00000000000000a1" }, { show: "game", screen: "minimap" });"#,
+        r#"import { gameIcons } from "longshot/map";
+export default {
+  "as the open screen": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0] }, { kind: "heart", xz: [4, 0] }] });
+    game.map.open("Field");
+    game.map.close();
+    game.map.minimap("Field");
+    await game.frames(1);
+    const shown = () => gameIcons("Field").map((i) => i.shown);
+    assert.deepEqual(shown(), [true, false], "the minimap's: the heart not drawn, the Skulltula shown always there");
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(shown(), [true, true], "the pause map open: its own");
+  },
+  "a placement's rule over its kind's": async (game, assert) => {
+    game.map.page("Lake", { icons: [{ kind: "skull", xz: [0, 0], placement: "00000000000000a1" },
+      { kind: "skull", xz: [4, 0] }] });
+    game.map.minimap("Lake");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Lake").map((i) => i.shown), [false, true],
+      "its placement's rule (the game's on the minimap: no tick) over its kind's always; the other the kind's");
+  },
+};"#,
+    );
+    // (an override needs map.draw and the claim)
+    let manifest = MANIFEST.replace("ui.hud\"]", r#"map.draw"], "claims": ["map.game-icons"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "as the open screen").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "a placement's rule over its kind's").status, Status::Passed, "{r:#?}");
+}
+
 /// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the
 /// fake game's pause map with its anchors on their spots; `game.ui.maps()` lists it, hidden while no map is up (its anchors placed once the fake game has a map up).
 #[test]

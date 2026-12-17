@@ -667,6 +667,8 @@ impl Engine {
                         lm::ICONS_MAP_HELD.read(icons).unwrap_or(0) != 0
                             && lm::ICONS_COMPASS.read(icons).unwrap_or(0) != 0
                     }),
+                    // (the minimap draws no tick of the game's but those an override shows always: `map.minimapTicks`)
+                    GameIconKind::Skull | GameIconKind::Heart if screen == MapKind::Minimap => false,
                     GameIconKind::Heart => !i.game_hidden,
                     _ => true,
                 };
@@ -2096,6 +2098,30 @@ mod tests {
         let _ = lm::SCREEN_ICONS.write(PAUSE, 0x8f70_0000);
         assert_eq!(e.showing("Field", None), Some(0));
         assert_eq!(e.showing("Other", None), None);
+    }
+
+    /// The minimap draws none of the game's ticks but those an override shows always (`map.minimapTicks`): the
+    /// minimap's answer says so, the pause map's is the game's own.
+    #[test]
+    fn the_minimap_shows_none_of_the_games_ticks_but_those_shown_always() {
+        host_sys::fake::reset();
+        const MINI: u64 = 0x8f80_0000;
+        const ICONS: u64 = 0x8f90_0000;
+        fake_screen(MINI, MapKind::Minimap, ICONS);
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: MINI, icons: ICONS, page: "Field".to_owned(), ..Rec::default() });
+        let tick = |kind, id| game::RawIcon { kind, id, xz: [0.0, 0.0], floor: None, at: 0, game_hidden: false };
+        e.loaded.insert(
+            "Field".to_owned(),
+            Arc::new(vec![tick(GameIconKind::Skull, 0x13), tick(GameIconKind::Heart, 0x14)]),
+        );
+        let shown = |e: &Engine, on| e.game_icons("Field", on).iter().map(|i| i.shown).collect::<Vec<_>>();
+        assert_eq!(shown(&e, None), [false, false], "the minimap shows the page: no tick of the game's");
+        assert_eq!(shown(&e, Some(MapKind::Pause)), [true, true]);
+        let mut o = Overrides::default();
+        o.screens[screen_at(MapKind::Minimap)].kinds.insert(kind_key(GameIconKind::Skull), (Show::Always, None));
+        e.overrides = Arc::new(o);
+        assert_eq!(shown(&e, None), [true, false], "the Skulltulas' shown always");
     }
 
     #[test]
