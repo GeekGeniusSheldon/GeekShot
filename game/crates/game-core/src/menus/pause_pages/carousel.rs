@@ -134,8 +134,8 @@ pub(in crate::menus) fn update(screen: u64, now: i64) {
         }
         scene.carousel = table.and_then(|table| Carousel::bind(table, STOCK_PAGES));
     }
-    let selected = scene.selected;
-    let Some(carousel) = &mut scene.carousel else {
+    let Scene { selected, carousel, .. } = &mut *scene;
+    let Some(carousel) = carousel else {
         BACKDROP.store(0, Ordering::Relaxed);
         publish_slide(None);
         registered::unbound(screen, selected.map(|i| STOCK_PAGES[i].id));
@@ -144,8 +144,23 @@ pub(in crate::menus) fn update(screen: u64, now: i64) {
     if carousel.turn.as_ref().is_some_and(|turn| carousel.landed(turn)) {
         carousel.turn = None;
     }
-    carousel.place(selected, view_width(), |shown, progress| registered::update_body_pose(shown, progress, now));
-    let (destination, settled) = carousel.selection(selected);
+    // A pickup can reopen the same screen directly on its item's category, bypassing
+    // the turn hook. Only a centred native page outside a turn supersedes the last tab.
+    if carousel.turn.is_none()
+        && let Some(previous) = *selected
+        && let Some(x) = at::OVERLAY_LOCAL_X.read(carousel.strip)
+        && x != page_x(previous)
+        && let Some(page) = centred_page(x, carousel.pages.len())
+        && x == page_x(page)
+    {
+        *selected = Some(page);
+        carousel.effect_pages = None;
+        let id = carousel.pages[page].id;
+        registered::refocus(screen, id);
+        super::header::refocus(screen, id);
+    }
+    carousel.place(*selected, view_width(), |shown, progress| registered::update_body_pose(shown, progress, now));
+    let (destination, settled) = carousel.selection(*selected);
     registered::native(screen, destination, settled, animation(screen, carousel), now);
 }
 
@@ -504,6 +519,10 @@ pub(in crate::menus) mod tests {
         let layout = BASE + 0x1800;
         fake::write_u64(screen + at::SCREEN_LAYOUT.offset(), layout);
         fake::write_u64(layout + at::OVERLAY_TABLE.offset(), BASE);
+        centre_body(page);
+    }
+
+    pub(in crate::menus) fn centre_body(page: PageId) {
         let strip = PANES + 6 * at::OVERLAY_PANE_SIZE;
         fake::write_u32(strip + at::OVERLAY_LOCAL_X.offset(), page_x(index(page)).to_bits());
     }

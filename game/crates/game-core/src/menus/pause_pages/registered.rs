@@ -288,6 +288,8 @@ struct Scene {
     input_closed: bool,
     // A recent native draw can outlive a close observed on the script thread.
     manager_closed: bool,
+    // Native updates in the new visit, independent of whether Link updated between visits.
+    reopen_updates: u8,
     // Stock-only caption clicks wait for the native slide before requesting a turn.
     stock_click: Option<(PageId, i64)>,
     selected: Option<u64>,
@@ -426,6 +428,15 @@ impl Scene {
         self.input_closed = true;
         self.visit = 0;
         self.consumed_input = Default::default();
+    }
+
+    // The first update can still show the previous category. With no opening
+    // animation to sample, wait for the next update of this visit.
+    fn reopening_body_ready(&self) -> bool {
+        match self.body_animation {
+            Some((alpha, _)) => self.reopen_updates > 0 && alpha > 0.0,
+            None => self.reopen_updates >= 2,
+        }
     }
 
     fn reopen_input(&mut self) {
@@ -952,12 +963,28 @@ pub(super) fn unbound(screen: u64, destination: Option<PageId>) {
     s.last_native_turn = None;
     if s.body_bound {
         s.body_bound = false;
+        s.reopen_updates = 0;
         s.header_ready = false;
         s.settled = false;
         s.body_animation = None;
         s.jump.take_if(|jump| jump.custom.is_some());
         s.return_to = None;
         s.release_body();
+    }
+}
+
+/// The game replaced the parked category without a turn. Retire the old visit
+/// before placing the new body, without starting a second animation or sound.
+pub(super) fn refocus(screen: u64, page: PageId) {
+    let mut r = lock(&REGISTRY);
+    let scene = &mut r.scene;
+    if scene.screen == screen {
+        scene.native = Some(page);
+        scene.return_to = None;
+        scene.last_native_turn = None;
+        scene.jump = None;
+        scene.stock_click = None;
+        scene.release_body();
     }
 }
 
@@ -976,6 +1003,10 @@ pub(in crate::menus) fn native(
     s.body_bound = true;
     s.native = selected;
     s.body_animation = animation;
+    if s.manager_closed {
+        // Closing frames can still paint the old category after the manager lets go.
+        s.reopen_updates = if manager_open() == Some(false) { 0 } else { s.reopen_updates.saturating_add(1) };
+    }
     s.settled = settled.is_some();
     if s.motion.as_ref().is_some_and(|m| m.progress(now) >= 1.0) {
         s.motion = None;
@@ -1301,6 +1332,9 @@ fn menu_open() -> bool {
 pub fn active_page() -> Option<(u64, u64)> {
     let active = {
         let mut r = lock(&REGISTRY);
+        if r.scene.manager_closed {
+            return None;
+        }
         let now = r.scene.now();
         r.active_page(now)?
     };
@@ -1312,7 +1346,7 @@ pub fn active_page() -> Option<(u64, u64)> {
 /// A cached screen can close and reopen entirely between controller reads.
 #[must_use]
 pub fn step_page() -> Option<(u64, u64)> {
-    let (active, owner, on_open, on_close) = {
+    let (active, owner, on_open, on_close, reopening) = {
         let mut r = lock(&REGISTRY);
         if r.scene.screen == 0 {
             return None;
@@ -1327,9 +1361,17 @@ pub fn step_page() -> Option<(u64, u64)> {
         }
         let owner = (r.session, scene.selected, scene.visit);
         let on_open = scene.manager_closed || scene.input_closed || restore;
-        (active, owner, on_open, !scene.manager_closed || pending)
+        // A reopen can be cancelled before the cached page becomes visible.
+        let on_close = !scene.manager_closed || pending || scene.reopen_updates != 0;
+        // A renderer-free menu has no native body to wait for.
+        let reopening = (scene.manager_closed && active.is_some() && scene.painted_native.is_some())
+            .then_some((scene.screen, scene.reopening_body_ready()));
+        (active, owner, on_open, on_close, reopening)
     };
     let open = menu_open();
+    if open && reopening.is_some_and(|(screen, ready)| !ready || !super::header::body_visible(screen)) {
+        return None;
+    }
     if (open && on_open) || (!open && on_close) {
         // The input thread may have moved on while the registry was unlocked.
         let mut r = lock(&REGISTRY);
@@ -1340,6 +1382,7 @@ pub fn step_page() -> Option<(u64, u64)> {
                 let now = r.scene.now();
                 r.scene.restore_stock(now);
             } else {
+                r.scene.reopen_updates = 0;
                 r.scene.close_input();
             }
         }
@@ -2269,6 +2312,93 @@ mod tests {
         header::scene_gone(screen);
         gone(screen);
         assert_eq!((word, destination, custom), (0, System, None));
+    }
+
+    #[test]
+    fn a_pickup_can_open_a_cached_mod_page_on_its_own_stock_category() {
+        use super::super::carousel;
+        use host_sys::fake;
+
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        let screen = 0x8000_0200;
+        for page in [Items, Collection] {
+            fake::reset();
+            fake::map(0x8000_0000, 0x4000);
+            carousel::tests::mount_body(screen, System);
+            crate::menus::pause_scene_started(screen);
+            assert!(carousel::initial_focus(screen, System));
+            carousel::update(screen, 0);
+            header_ready(true);
+            assert!(add_page(135, "test", "notes", "Notes", 100.0, After(page)));
+            assert!(choose(screen, Tab::Custom(135), 0));
+            fake::advance(SLIDE_END_NS);
+            carousel::update(screen, SLIDE_END_NS);
+            assert_eq!(hosted_page().unwrap().key, 135);
+            filter_for_screen(0, false, SLIDE_END_NS);
+
+            // The game opens directly on the new item's category without a shoulder turn.
+            fake::advance(SLIDE_END_NS);
+            let now = host_sys::time::now_ns();
+            carousel::tests::centre_body(page);
+            carousel::initial_focus(screen, page);
+            carousel::update(screen, now);
+            filter_for_screen(0, true, now);
+            assert_eq!(carousel::mouse_selection(screen), (Some(page), Some(page)));
+            assert!(hosted_page().is_none());
+            assert!(!custom_controls_active());
+            assert_eq!(filter_for_screen(R, true, now), 0);
+            assert_eq!(filter_for_screen(0, true, now), R);
+            assert_eq!(native_turn(screen, page, if page == Items { System } else { Equipment }, now), System);
+            assert_eq!(tabs().custom, Some(135), "the first shoulder turn visits the neighbouring mod tab");
+            crate::menus::pause_scene_gone(screen);
+            remove_page(135);
+        }
+        fake::reset();
+    }
+
+    #[test]
+    fn a_cached_page_enters_only_when_the_reopening_body_is_visible() {
+        use super::super::header;
+        use crate::layout::menus::PAUSE_BODY_VTABLE;
+
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        for (animated, pickup) in [(true, false), (false, false), (false, true)] {
+            host_sys::fake::reset();
+            let screen = 7;
+            crate::menus::pause_scene_started(screen);
+            header_ready(true);
+            native(screen, Some(System), Some(System), None, 0);
+            assert!(add_page(136, "test", "journal", "Journal", 100.0, After(Items)));
+            assert!(choose(screen, Tab::Custom(136), 0));
+            host_sys::fake::advance(crate::player::seen_ns().unwrap_or_default() + SLIDE_END_NS);
+            let before = host_sys::time::now_ns();
+            update_body_pose(System, 1.0, before);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, before);
+            assert_eq!(step_page().map(|(_, key)| key), Some(136));
+
+            // Close without a player update. The old body must not count towards the reopen.
+            host_sys::fake::advance(crate::menus::MENU_UP_NS);
+            let now = host_sys::time::now_ns();
+            assert_eq!(step_page(), None, "closed");
+
+            // The first update still has the previous category. The next may replace it.
+            native(screen, Some(System), Some(System), animated.then_some((0.0, 0.0)), now);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now);
+            assert_eq!(step_page(), None);
+            assert_eq!(active_page(), None);
+            let next = if pickup { Collection } else { System };
+            if pickup {
+                refocus(screen, next);
+            }
+            update_body_pose(next, 1.0, now + 1);
+            native(screen, Some(next), Some(next), animated.then_some((0.1, 0.0)), now + 1);
+            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now + 1);
+            assert_eq!(step_page().map(|(_, key)| key), (!pickup).then_some(136));
+            assert_eq!(active_page(), step_page());
+            crate::menus::pause_scene_gone(screen);
+            remove_page(136);
+            host_sys::fake::reset();
+        }
     }
 
     #[test]

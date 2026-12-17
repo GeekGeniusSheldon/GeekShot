@@ -323,6 +323,17 @@ pub(in crate::menus) fn focus(screen: u64, page: PageId) {
     }
 }
 
+/// A direct change of category isn't a tab turn. There is no outgoing highlight to fade.
+pub(super) fn refocus(screen: u64, page: PageId) {
+    let mut header = lock(&HEADER);
+    if header.body == screen {
+        header.selected = Some(super::index(page));
+        header.follow_selection = true;
+        header.custom = None;
+        header.outgoing = None;
+    }
+}
+
 pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64, vtable: u64, now: i64) {
     match vtable {
         at::PAUSE_BODY_VTABLE => {
@@ -456,6 +467,11 @@ pub fn template_visible() -> bool {
 pub fn overlay_visible(include_stock: bool) -> bool {
     let header = lock(&HEADER);
     (include_stock || header.view.is_some()) && header.body_is_up(host_sys::time::now_ns(), crate::player::seen_ns())
+}
+
+pub(super) fn body_visible(screen: u64) -> bool {
+    let header = lock(&HEADER);
+    header.body == screen && header.body_is_up(host_sys::time::now_ns(), crate::player::seen_ns())
 }
 
 /// The pause overlay can stop drawing while the manager still owns the same visit.
@@ -1166,6 +1182,26 @@ mod tests {
             extra: vec![],
             prompts: [Pane::new(base + 0x400).unwrap(), Pane::new(base + 0x500).unwrap()],
         }
+    }
+
+    #[test]
+    fn a_pickup_clears_the_cached_highlight_without_a_tab_fade() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        scene_started(7);
+        {
+            let mut header = lock(&HEADER);
+            header.custom = Some(21);
+            header.outgoing = Some(20);
+            header.follow_selection = false;
+        }
+        refocus(7, PageId::Collection);
+        {
+            let header = lock(&HEADER);
+            assert_eq!(header.selected, Some(super::super::index(PageId::Collection)));
+            assert!(header.follow_selection);
+            assert_eq!((header.custom, header.outgoing), (None, None));
+        }
+        scene_gone(7);
     }
 
     #[test]
