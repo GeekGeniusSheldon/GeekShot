@@ -154,6 +154,9 @@ pub struct Settings {
     pub vulkan_loader: Option<PathBuf>,
     /// `LONGSHOT_KOSMICKRISP`: `libvulkan_kosmickrisp.dylib` for a macOS arm64 game through the loader.
     pub kosmickrisp: Option<PathBuf>,
+    /// `LONGSHOT_OPENXR`: the folder of Khronos' OpenXR loader to put beside the game
+    /// ([`crate::OPENXR_LOADER_DLL`], [`crate::OPENXR_LOADER_SO`]: tools.lock's `openxr`); none, no loader beside it.
+    pub openxr: Option<PathBuf>,
     /// `LONGSHOT_NGX_SDK`: NVIDIA's NGX SDK (DLSS).
     pub ngx_sdk: Option<PathBuf>,
     /// `LONGSHOT_SL_SDK`: NVIDIA Streamline's SDK, a developer's (DLSS Frame Generation through Streamline, Windows),
@@ -262,6 +265,7 @@ impl Settings {
             moltenvk: path(get("LONGSHOT_MOLTENVK")),
             vulkan_loader: path(get("LONGSHOT_VULKAN_LOADER")),
             kosmickrisp: path(get("LONGSHOT_KOSMICKRISP")),
+            openxr: path(get("LONGSHOT_OPENXR")),
             ngx_sdk: path(get("LONGSHOT_NGX_SDK")),
             sl_sdk: path(get("LONGSHOT_SL_SDK")),
             fsr: get("LONGSHOT_FSR").as_deref() == Some("1"),
@@ -412,6 +416,15 @@ mod tests {
         assert!(!s.a64_rt_o2, "RX_A64_RT_O2 set but empty is off");
         assert_eq!(s.third_party_objects, Some(None));
         assert_eq!(settings(&[("RX_VK_PGO", "gen")]).vk_pgo, Pgo::Generate);
+    }
+
+    #[test]
+    fn the_openxr_loader_s_folder_is_its_variable_s() {
+        assert_eq!(settings(&[]).openxr, None);
+        assert_eq!(
+            settings(&[("LONGSHOT_OPENXR", "/t/openxr")]).openxr.as_deref(),
+            Some(std::path::Path::new("/t/openxr"))
+        );
     }
 
     #[test]

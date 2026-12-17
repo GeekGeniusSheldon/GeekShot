@@ -253,6 +253,29 @@ impl Compile for FakeCompile {
     }
 }
 
+/// The OpenXR loader's file for the build's system.
+fn loader_name(windows: bool) -> &'static str {
+    if windows { build_compile::OPENXR_LOADER_DLL } else { build_compile::OPENXR_LOADER_SO }
+}
+
+/// [`FakeCompile`], with the OpenXR loader in the build folder as `place_loader` leaves it: tools.lock's, or none.
+struct LoaderCompile {
+    loader: AtomicBool,
+}
+
+impl Compile for LoaderCompile {
+    fn compile(&self, o: &build_compile::Options, r: &Reporter) -> Result<Outcome> {
+        let out = FakeCompile { fail: AtomicBool::new(false) }.compile(o, r)?;
+        let at = o.build_dir.join(loader_name(o.settings.windows));
+        if self.loader.load(Ordering::SeqCst) {
+            std::fs::write(&at, b"the loader").unwrap();
+        } else {
+            let _ = std::fs::remove_file(&at);
+        }
+        Ok(out)
+    }
+}
+
 #[derive(Clone, Default)]
 struct Buf(Arc<Mutex<Vec<u8>>>);
 
@@ -438,6 +461,44 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     build::build(&o, &p, &st, &r).unwrap();
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "game_language=ja\nfps=60\n", "the choice kept");
     assert!(!out.join("config/language.txt").exists(), "no language.txt");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A game folder built with tools.lock's openxr, then by a builder without it: the loader the first build put there is
+/// taken out (the game would still open it), and a player's own copy stays.
+#[cfg(not(target_os = "macos"))] // (a macOS game has no loader: MACOS_BESIDE)
+#[test]
+fn a_build_without_the_openxr_tool_takes_out_the_loader_an_earlier_one_installed() {
+    let d = scratch("openxr-loader");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let out = d.join("Longshot");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    o.prepare_shaders = false;
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = LoaderCompile { loader: AtomicBool::new(true) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places::of(&o).unwrap();
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    let name = loader_name(build_compile::Settings::from_env().windows);
+    let loader = out.join(name);
+    let noted = || build_driver::folder::installed(&out).contains(&name.to_string());
+
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read(&loader).unwrap(), b"the loader", "the tool's, beside the game");
+    assert!(noted(), "the builder's own, in the folder's note");
+
+    compile.loader.store(false, Ordering::SeqCst);
+    build::build(&o, &p, &st, &r).unwrap();
+    assert!(!loader.exists(), "an earlier build's loader taken out");
+    assert!(!noted());
+
+    std::fs::write(&loader, b"the player's own").unwrap();
+    build::build(&o, &p, &st, &r).unwrap();
+    assert_eq!(std::fs::read(&loader).unwrap(), b"the player's own", "a loader the builder never put there stays");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

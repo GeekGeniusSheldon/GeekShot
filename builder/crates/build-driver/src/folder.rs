@@ -612,7 +612,7 @@ pub fn put_back(out: &Path, rel: &str, src: &Path) -> Result<()> {
         let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?;
         let mut from = std::fs::File::open(src)?;
         std::io::copy(&mut from, &mut to)?;
-        to.set_permissions(writable(from.metadata()?.permissions()))
+        to.set_permissions(fsx::owner_writable(from.metadata()?.permissions()))
     });
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&new);
@@ -771,7 +771,7 @@ pub fn install_with<T>(
                 std::io::copy(&mut from, &mut to)?;
                 // (the source's permissions as fs::copy kept them, the game's executable executable, but writable by
                 // the player: a read-only source, a Nix store or a packaged install, gave read-only files)
-                to.set_permissions(writable(from.metadata()?.permissions()))
+                to.set_permissions(fsx::owner_writable(from.metadata()?.permissions()))
             });
             if let Err(e) = copied {
                 unstage(&staged);
@@ -878,19 +878,6 @@ pub fn install_with<T>(
     }
     count.note_unwritten = write_note(out, &note).err();
     Ok((count, held))
-}
-
-/// `p`, writable by its owner (and no one more).
-fn writable(mut p: std::fs::Permissions) -> std::fs::Permissions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.set_mode(p.mode() | 0o200);
-    }
-    #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)] // (Windows: the read-only attribute, not a mode)
-    p.set_readonly(false);
-    p
 }
 
 // ---- the folder's own files

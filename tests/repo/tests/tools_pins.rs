@@ -167,6 +167,12 @@ fn each_tag_archive_is_checked_after_it_is_unpacked_and_before_it_is_used() {
             < at(&ffmpeg, "tree_is \"$DEPS/src-dav1d\" \"$DAV1D_TREE\" dav1d.tar.gz")
     );
     assert!(at(&ffmpeg, "tree_is \"$DEPS/src-dav1d\"") < at(&ffmpeg, "meson setup build"));
+    let openxr = read("builder/tools/linux-x64/openxr.sh");
+    assert!(
+        at(&openxr, "tar -xzf \"$DL/openxr-sdk-$OPENXR_VER.tar.gz\"")
+            < at(&openxr, "tree_is \"$DEPS/src-openxr\" \"$OPENXR_SDK_TREE\" \"openxr-sdk-$OPENXR_VER.tar.gz\"")
+    );
+    assert!(at(&openxr, "tree_is \"$DEPS/src-openxr\"") < at(&openxr, "cmake -S"));
     let headers = &headers_sh[at(&headers_sh, "get_headers() {")..at(&headers_sh, "STAGE=")];
     assert!(at(headers, "tar -xzf") < at(headers, "tree_is \"$DEPS/headers/$3/$2\" \"$4\" \"$3-$2.tar.gz\""));
     let calls: Vec<String> = Regex::new(r#"(?m)^get_headers \S+ "\$\w+" \S+(.*)$"#)
@@ -202,11 +208,14 @@ fn every_pin_is_a_sha256() {
         .captures_iter(&pins_sh)
         .map(|m| (m[1].to_owned(), m[2].to_owned()))
         .collect();
-    assert_eq!(pins.keys().collect::<Vec<_>>(), ["DAV1D_TREE", "SPIRV_HEADERS_TREE", "VK_HEADERS_TREE", "VMA_TREE"]);
+    assert_eq!(
+        pins.keys().collect::<Vec<_>>(),
+        ["DAV1D_TREE", "OPENXR_SDK_TREE", "SPIRV_HEADERS_TREE", "VK_HEADERS_TREE", "VMA_TREE"]
+    );
     for (name, value) in &pins {
         assert!(sha.is_match(value), "{name}");
     }
-    assert_eq!(pins.values().collect::<std::collections::BTreeSet<_>>().len(), 4);
+    assert_eq!(pins.values().collect::<std::collections::BTreeSet<_>>().len(), 5);
     for m in Regex::new(r"(?m)^(\w+_SHA256)=(\S+)$").unwrap().captures_iter(&pins_sh) {
         assert!(sha.is_match(&m[2]), "{}", &m[1]);
     }

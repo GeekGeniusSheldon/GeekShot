@@ -111,20 +111,25 @@ class Sdk(object):
         return dev_sdk(self.default)
 
 
-def dev_sdk(name):
-    """sdk/<name> in this PC's development folder (scripts/devtools/common.py dev_home; loaded by its path, as the tests
-    load this file)"""
+def devtools_common():
+    """scripts/devtools/common.py, loaded by its path, as the tests load this file"""
     spec = importlib.util.spec_from_file_location("devtools_common", os.path.join(ROOT, "scripts", "devtools", "common.py"))
     common = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(common)
-    return os.path.join(common.dev_home(), "sdk", name)
+    return common
+
+
+def dev_sdk(name):
+    """sdk/<name> in this PC's development folder (scripts/devtools/common.py dev_home)"""
+    return os.path.join(devtools_common().dev_home(), "sdk", name)
 
 
 # ---- NVIDIA DLSS: an SDK folder a build reads (LONGSHOT_NGX_SDK), per platform ----
 
 def host_platform():
-    """The platform a build here is for: Windows on Windows or with RX_TARGET=windows (a cross build), else Linux"""
-    return "windows" if os.name == "nt" or os.environ.get("RX_TARGET", "").lower() == "windows" else "linux"
+    """The platform a build here is for: Windows on Windows or with RX_TARGET=windows (a cross build: here or in
+    dev_build.json's "env", as dev.py's builds take it, devtools common.cross), else Linux"""
+    return "windows" if os.name == "nt" or devtools_common().cross() else "linux"
 
 
 class Dlss(Sdk):

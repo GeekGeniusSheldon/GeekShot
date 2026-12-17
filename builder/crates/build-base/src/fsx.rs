@@ -19,6 +19,21 @@ fn parent_made(path: &Path) -> Result<()> {
     }
 }
 
+/// `p`, writable by its owner (and no one more): Unix, the owner's write bit; Windows, the read-only attribute cleared.
+/// For a copy, which keeps its source's permissions (a read-only one's too: a package store's, Homebrew's 0444 dylibs).
+#[must_use]
+pub fn owner_writable(mut p: fs::Permissions) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.set_mode(p.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)] // (Windows: the read-only attribute, not a mode)
+    p.set_readonly(false);
+    p
+}
+
 /// The temporary name `path` is written to before it takes its place: beside it, so the rename stays on one drive;
 /// this process's and this call's own, so two writers (two builds, two threads) never share one.
 pub fn temporary(path: &Path) -> PathBuf {

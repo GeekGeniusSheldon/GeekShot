@@ -1092,6 +1092,7 @@ no such tool (a checkout without `tools/`), or for a developer who sets `LONGSHO
 | `LONGSHOT_SHADERC=<dir>` | `lib/libshaderc_combined.a` for the game's Rust (`toolchain/shaderc`), else CMake and Ninja build it |
 | `LONGSHOT_SDL2=<file or dir>` | `libSDL2-2.0.so.0`, or its folder, to put beside a Linux game (`tools/sdl`) |
 | `LONGSHOT_SDL_DIR=<dir>` | `SDL2.dll` and `SDL3.dll` to put beside a Windows game (`tools/sdl`; else the tree's `third_party/sdl2`) |
+| `LONGSHOT_OPENXR=<dir>` | Khronos' OpenXR loader, `openxr_loader.dll` or `libopenxr_loader.so.1`, to put beside the game for the headset (`tools/openxr`; none: no loader there, [headset](headset.md#the-loader)) |
 | `LONGSHOT_BUILDER_EXE=<path>` (`dev`: `--builder-exe`) | Given by a launcher: `longshot_version.txt` names the builder that made the folder |
 
 **The read stage** takes the ExeFS patches of the profile's code mods (the Mod API's layer gives them;
@@ -1326,7 +1327,7 @@ is at every later build, as are the work folders, the object store and the lifts
 cache can change what the next build compiles: it is the player's own folder (or the launcher's, `LONGSHOT_CACHE`), and
 nothing else should be given write access to it. The environment it runs in is trusted the same way. `LONGSHOT_ROOT`
 (`dev`'s `--root`) builds from another tree, and `LONGSHOT_OWN_TOOLS=1` from the environment's compiler. The tools'
-variables (`LONGSHOT_LLVM`, `LONGSHOT_SYSROOT`, `LONGSHOT_FFMPEG`, `LONGSHOT_SDL2`, `LONGSHOT_SDL_DIR`,
+variables (`LONGSHOT_LLVM`, `LONGSHOT_SYSROOT`, `LONGSHOT_FFMPEG`, `LONGSHOT_SDL2`, `LONGSHOT_SDL_DIR`, `LONGSHOT_OPENXR`,
 `LONGSHOT_MINGW`, `LONGSHOT_HEADERS`, the `LONGSHOT_*_HEADERS`) name the compiler and libraries when the tree carries none. The
 stores and the cache are `LONGSHOT_CACHE`, `LONGSHOT_STORE`, `LONGSHOT_SHADER_STORE`, `LONGSHOT_OBJ_STORE` and `LONGSHOT_THIRD_PARTY_OBJECTS`;
 `LONGSHOT_NGX_SDK` names the DLSS SDK; `LONGSHOT_PERF_URL` is where `perf-report` sends. The build switches (`RX_*`,

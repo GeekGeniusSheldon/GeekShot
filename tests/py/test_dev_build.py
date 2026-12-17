@@ -5,6 +5,7 @@ from tests.py.support import ROOT, tmpdir
 import contextlib
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -108,6 +109,80 @@ class Linux(OnSystem):
         with open(SCRIPT, encoding="utf-8") as f:
             self.assertIn("env = environment(quiet=True, tree=tree)", f.read())
 
+    def test_an_older_tree_without_the_openxr_loader(self):
+        # (`dev.py builder --tree` of a tree from before tools.lock named openxr: its tools, and no LONGSHOT_OPENXR)
+        old = os.path.join(self.tmp, "old")
+        os.makedirs(old)
+        with open(os.path.join(db.ROOT, "tools.lock"), encoding="utf-8") as f:
+            lines = [l for l in f if l.startswith("tool ") and " linux-x64 " in l and l.split()[1] != "openxr"]
+        with open(os.path.join(old, "tools.lock"), "w", encoding="utf-8") as f:
+            f.write("".join(lines))
+        for name, d in db.tool_dirs(old).items():
+            if name != "openxr":
+                os.makedirs(d)
+        env, cmd = installed(self, old)
+        self.assertNotIn("openxr", cmd[cmd.index("--only") + 1:])
+        self.assertNotIn("LONGSHOT_OPENXR", env)
+        self.assertEqual(env["LONGSHOT_SDL2"], db.tool_dirs(old)["sdl"])
+
+    def test_rx_target_from_dev_build_json_is_the_build_s(self):
+        # (RX_TARGET=windows set in dev_build.json's "env", not in this environment: the build's target all the same,
+        # so no Linux loader folder; a LONGSHOT_OPENXR named here or there is kept)
+        for d in db.tool_dirs().values():
+            os.makedirs(d)
+        conf = common.config_file(db.CONFIG)
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+
+        def build_env(config, here=None):
+            with open(conf, "w", encoding="utf-8") as f:
+                json.dump({"env": config}, f)
+            ok = subprocess.CompletedProcess([], 0, "", "")
+            with mock.patch.dict(os.environ, here or {}), mock.patch.object(packs, "cargo", return_value="game-cargo"), \
+                    mock.patch.object(packs, "dev_cargo", return_value="cargo"), \
+                    mock.patch.object(packs.subprocess, "run", lambda *a, **k: ok), \
+                    mock.patch.object(db, "not_on_ram", lambda *a: None):
+                for k in ("RX_TARGET", "LONGSHOT_OPENXR"):
+                    if k not in (here or {}):
+                        os.environ.pop(k, None)
+                return db.environment(quiet=True), db.cross(), db.renderer_name(), common.work_dir(db.ROOT)
+
+        env, cross, vk, work = build_env({"RX_TARGET": "windows"})
+        self.assertTrue(cross)
+        self.assertEqual(vk, "longshot_vk.dll")
+        self.assertEqual(os.path.basename(os.path.dirname(work)), "work-windows", "the Windows build's work folder")
+        self.assertEqual(env["RX_TARGET"], "windows")
+        self.assertNotIn("LONGSHOT_OPENXR", env)
+        self.assertNotIn("LONGSHOT_FFMPEG", env, "Linux's FFmpeg is no Windows game's")
+        self.assertEqual(env["LONGSHOT_SDL2"], db.tool_dirs()["sdl"])
+        env, _, _, _ = build_env({"RX_TARGET": "windows", "LONGSHOT_OPENXR": "/own/openxr"})
+        self.assertEqual(env["LONGSHOT_OPENXR"], "/own/openxr")
+        env, _, _, _ = build_env({"RX_TARGET": "windows"}, {"LONGSHOT_OPENXR": "/mine/openxr"})
+        self.assertEqual(env["LONGSHOT_OPENXR"], "/mine/openxr")
+        env, cross, vk, work = build_env({"RX_TARGET": "windows"}, {"RX_TARGET": "linux"})
+        self.assertFalse(cross, "this environment's RX_TARGET wins, as environment() applies them")
+        self.assertEqual(vk, "longshot_vk.so")
+        self.assertEqual(os.path.basename(os.path.dirname(work)), "work")
+        self.assertEqual(env["LONGSHOT_OPENXR"], db.tool_dirs()["openxr"])
+        self.assertEqual(env["LONGSHOT_FFMPEG"], db.tool_dirs()["ffmpeg"])
+        env, cross, _, _ = build_env({"LONGSHOT_OPENXR": "/own/openxr", "X": None})
+        self.assertFalse(cross)
+        self.assertEqual(env["LONGSHOT_OPENXR"], "/own/openxr", "dev_build.json's over the tool's default")
+        self.assertNotIn("X", env, "a null in dev_build.json sets nothing")
+        _, cross, _, _ = build_env({"RX_TARGET": "Windows"})
+        self.assertTrue(cross, "any case, as longshot-builder reads it")
+        _, cross, _, _ = build_env({"RX_TARGET": "windows "})
+        self.assertFalse(cross, "nothing trimmed, as longshot-builder reads it")
+
+    def test_a_windows_build_on_linux_takes_no_linux_openxr_loader(self):
+        # (RX_TARGET=windows: Linux's libopenxr_loader.so.1 is no Windows game's; Windows' comes with its own tools)
+        for d in db.tool_dirs().values():
+            os.makedirs(d)
+        with mock.patch.dict(os.environ, {"RX_TARGET": "windows"}):
+            env, _ = installed(self)
+        self.assertNotIn("LONGSHOT_OPENXR", env)
+        env, _ = installed(self)
+        self.assertEqual(env["LONGSHOT_OPENXR"], db.tool_dirs()["openxr"])
+
     def test_toolchain_env(self):
         dirs = db.tool_dirs()
         for d in dirs.values():
@@ -115,11 +190,11 @@ class Linux(OnSystem):
         env, cmd = installed(self)
         self.assertEqual(cmd[:6], ["install", packs.tools_dir(db.ROOT), "--lock", os.path.join(db.ROOT, "tools.lock"), "--system",
                                    "linux-x64"])
-        self.assertEqual(cmd[cmd.index("--only") + 1:], ["ffmpeg", "glslang", "headers", "llvm", "llvm-ar", "sdl", "shaderc",
-                                                         "sysroot"])
+        self.assertEqual(cmd[cmd.index("--only") + 1:], ["ffmpeg", "glslang", "headers", "llvm", "llvm-ar", "openxr", "sdl",
+                                                         "shaderc", "sysroot"])
         chain = os.path.join(packs.tools_dir(db.ROOT), "toolchain")
         self.assertEqual(env, {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_LLVM": dirs["llvm"], "LONGSHOT_SYSROOT": dirs["sysroot"],
-                               "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL2": dirs["sdl"],
+                               "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL2": dirs["sdl"], "LONGSHOT_OPENXR": dirs["openxr"],
                                "LONGSHOT_HEADERS": dirs["headers"], "LONGSHOT_SHADERC": os.path.join(chain, "shaderc"),
                                "LONGSHOT_GLSLANG": os.path.join(chain, "glslang", "bin", "glslangValidator" + packs.EXE)})
         with open(TOOLS_RS, encoding="utf-8") as f:
@@ -315,7 +390,8 @@ class Windows(OnSystem):
         self.assertIn("windows-x64", cmd)
         self.assertEqual({k: env[k] for k in ("LONGSHOT_OWN_TOOLS", *db.TOOL_ENV["windows-x64"].values())},
                          {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_MINGW": dirs["llvm-mingw"], "LONGSHOT_HEADERS": dirs["headers"],
-                          "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL_DIR": dirs["sdl"]})
+                          "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL_DIR": dirs["sdl"],
+                          "LONGSHOT_OPENXR": dirs["openxr"]})
 
     def test_ngx_and_shell(self):
         ngx, lib = db.ngx_sdk()

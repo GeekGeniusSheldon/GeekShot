@@ -45,10 +45,21 @@ fn every_third_party_part_is_credited_with_its_licence() {
     if listed != want {
         failures.push(format!("credits.ts lists {listed:?}; third_party has {folders:?} (but {LEFT_OUT:?})"));
     }
-    let split = Regex::new(r",? and |, | OR ").unwrap();
+    // (a part a credit names apart, "JsonCpp MIT": its licence the last word, its name in the PROVENANCE.md)
+    let split = Regex::new(r",? and |, | OR |; ").unwrap();
     for (folder, licence) in &credits {
         let text = read_lossy(&format!("third_party/{folder}/PROVENANCE.md")).to_lowercase();
         for part in split.split(licence) {
+            // (a part a credit names apart: what it names must be in the PROVENANCE.md too)
+            let part = match part.rsplit_once(' ') {
+                Some((who, last)) if spellings(part).is_none() && spellings(last).is_some() => {
+                    if !text.contains(&who.to_lowercase()) {
+                        failures.push(format!("{folder}: its PROVENANCE.md does not name {who}"));
+                    }
+                    last
+                }
+                _ => part,
+            };
             match spellings(part) {
                 None => failures.push(format!("{folder}: {part:?} is no licence this check knows (add its spellings)")),
                 Some(words) if !words.iter().any(|w| text.contains(&w.to_lowercase())) => {

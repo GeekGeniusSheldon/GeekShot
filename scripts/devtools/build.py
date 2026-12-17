@@ -57,12 +57,12 @@ system = packs.system
 HOT_QUICK = {"RX_HOT_OPT": "O1"}   # (docs/dev/developing.md, Build quickly: the hot units' level, in their objects' keys)
 # (each tool's variable, build-driver's tools/mod.rs TOOLS: the folder longshot-builder takes it from, with LONGSHOT_OWN_TOOLS=1)
 TOOL_ENV = {"windows-x64": {"llvm-mingw": "LONGSHOT_MINGW", "headers": "LONGSHOT_HEADERS", "ffmpeg": "LONGSHOT_FFMPEG",
-                            "sdl": "LONGSHOT_SDL_DIR"},
+                            "sdl": "LONGSHOT_SDL_DIR", "openxr": "LONGSHOT_OPENXR"},
             "linux-x64": {"llvm": "LONGSHOT_LLVM", "sysroot": "LONGSHOT_SYSROOT", "headers": "LONGSHOT_HEADERS",
-                          "ffmpeg": "LONGSHOT_FFMPEG", "sdl": "LONGSHOT_SDL2"}}
+                          "ffmpeg": "LONGSHOT_FFMPEG", "sdl": "LONGSHOT_SDL2", "openxr": "LONGSHOT_OPENXR"}}
 # (what host/rx_backend.c asks the renderer's DLL for: without mkwvk_init the game draws nothing)
 RENDERER_EXPORTS = ("mkwvk_init",)
-CONFIG = "dev_build.json"   # (in the development folder's config/, beside the job queue's job_queue.json)
+CONFIG = common.DEV_BUILD   # (in the development folder's config/, beside the job queue's job_queue.json)
 
 
 def die(text):
@@ -79,8 +79,8 @@ def own_dir():
 
 
 def cross():
-    """Whether the build is Windows' cross-built on Linux (RX_TARGET=windows)"""
-    return not common.WINDOWS and os.environ.get("RX_TARGET", "").strip().lower() == "windows"
+    """Whether the build is Windows' cross-built on Linux (RX_TARGET=windows, here or in dev_build.json's "env")"""
+    return common.cross()
 
 
 def renderer_name():
@@ -150,15 +150,25 @@ def tool_dirs(tree=ROOT):
     return {name: os.path.join(b, "tools", name) for name in TOOL_ENV[system()]}
 
 
+# (the tools whose variable a Windows game built on Linux reads for Windows' own files: Linux's would be linked or put
+# beside it; the developer names Windows' (docs/dev/setup.md, "Linux"). The headers are one archive, both systems')
+CROSS_OWN = ("ffmpeg", "openxr")
+
+
 def toolchain(tree=ROOT):
     """tree's tools.lock's tools for this system (this checkout's, or the tree `dev.py builder --tree` builds with),
-    installed once (packs.install_tools), as {variable: path}"""
+    installed once (packs.install_tools), as {variable: path}. A tool the tree's lock does not name (an older tree's:
+    no openxr before it shipped the OpenXR loader) is left out, its variable unset; so are this system's libraries a
+    Windows build made on Linux would take for Windows' (CROSS_OWN: RX_TARGET=windows, which names its own)"""
     b = packs.install_tools(tree)
+    named = set(packs.lock_names(tree))
     dirs, env = tool_dirs(tree), {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_SHADERC": os.path.join(b, "toolchain", "shaderc"),
                                   "LONGSHOT_GLSLANG": packs.toolchain_env(tree)["LONGSHOT_GLSLANG"]}
     for name, var in TOOL_ENV[system()].items():
+        if name not in named or (name in CROSS_OWN and cross()):
+            continue
         if not os.path.isdir(dirs.get(name, "")):
-            die("tools.lock has no %s for %s: its tool folder %s is not there" % (name, system(), dirs.get(name)))
+            die("tools.lock's %s for %s left no tool folder %s: install the tools again" % (name, system(), dirs.get(name)))
         env[var] = dirs[name]
     return env
 
@@ -201,7 +211,7 @@ def game_source(c):
 
 def ngx_sdk():
     """(folder, the library a build links) of the development folder's NGX SDK, where scripts/fetch.py dlss puts it"""
-    if common.WINDOWS:
+    if common.WINDOWS or cross():   # (the build's system: Windows' SDK for a Windows game built on Linux)
         return common.dev_path("sdk/ngx-windows"), "nvsdk_ngx_s.lib"
     return common.dev_path("sdk/ngx-linux"), "libnvsdk_ngx.a"
 
@@ -216,10 +226,10 @@ def environment(quiet=False, tree=ROOT):
     ngx, ngx_lib = ngx_sdk()
     if "LONGSHOT_NGX_SDK" not in env and os.path.isfile(os.path.join(ngx, "lib", ngx_lib)):
         env["LONGSHOT_NGX_SDK"] = ngx
-    elif "LONGSHOT_NGX_SDK" not in env and not quiet:
+    elif "LONGSHOT_NGX_SDK" not in env and common.build_var("LONGSHOT_NGX_SDK") is None and not quiet:
         common.say(WHO, "no NVIDIA DLSS in this build: python -I scripts/fetch.py dlss puts its SDK in %s" % ngx, err=True)
     for k, v in (c.get("env") or {}).items():
-        if k not in os.environ:
+        if k not in os.environ and v is not None:   # (a null: not set, as common.build_var has it)
             env[k] = str(v)
     env.setdefault("LONGSHOT_STORE", packs.store())
     not_on_ram(env["LONGSHOT_STORE"], "the store")

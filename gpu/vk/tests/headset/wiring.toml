@@ -24,3 +24,21 @@ why = "the renderer exports them under the names the host looks up, and a contro
 file = "gpu/vk/vk_headset.cpp"
 has = ["controls::make(s.proc, s.instance, s.session);", "controls::frame(s.room, fs.predictedDisplayTime);"]
 why = "the controllers' actions are made on the session and read each frame"
+# (the loader: the order headset_rules.h checks, and only with the row on)
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = [
+  "const std::vector<std::string> places = rules::loader_places(game_folder_path(), windows);",
+  "rules::by_name(at) ? LOAD_LIBRARY_SEARCH_DEFAULT_DIRS",
+  ": LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);",
+  "GetProcAddress(m, \"xrGetInstanceProcAddr\");",
+  "[](HMODULE m) { FreeLibrary(m); });",
+  "return dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL); },",
+  "dlsym(m, \"xrGetInstanceProcAddr\");",
+  "[](void* m) { dlclose(m); });",
+  "if (proc) logf(\"vk: headset: the OpenXR loader %s\",",
+  "bool connect() {",
+  "asked() && connect()",
+]
+lacks = ["dlopen(\"libopenxr_loader", "LoadLibraryExA(\"openxr_loader"]
+why = "the loader is searched in loader_places' order by first_loader, a library without the entry point let go, and only by connect, which runs only when the Headset row is on"

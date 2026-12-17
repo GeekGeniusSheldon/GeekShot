@@ -9,6 +9,48 @@ source = "gpu/vk/headset_rules.h"
 whole = true
 
 [[headset_rules.mutant]]
+name = "the game's loader before the system's"
+replace = [
+  ["return {name, game_folder + name};", "return {game_folder + name, name};"],
+]
+
+[[headset_rules.mutant]]
+name = "no loader beside the game"
+replace = [
+  ["return {name, game_folder + name};", "return {name};"],
+]
+
+[[headset_rules.mutant]]
+name = "Windows' loader on Linux"
+replace = [
+  ["windows ? \"openxr_loader.dll\" : \"libopenxr_loader.so.1\"", "\"openxr_loader.dll\""],
+]
+
+[[headset_rules.mutant]]
+name = "a library without the entry point taken"
+replace = [
+  ["if (const Entry e = entry(m)) return e;\n        close(m);", "return entry(m);"],
+]
+
+[[headset_rules.mutant]]
+name = "a library without the entry point left open"
+replace = [
+  ["if (const Entry e = entry(m)) return e;\n        close(m);", "if (const Entry e = entry(m)) return e;"],
+]
+
+[[headset_rules.mutant]]
+name = "the search stops at a library without the entry point"
+replace = [
+  ["if (const Entry e = entry(m)) return e;\n        close(m);", "if (const Entry e = entry(m)) return e;\n        close(m);\n        break;"],
+]
+
+[[headset_rules.mutant]]
+name = "a path searched as a bare name"
+replace = [
+  ["return place.find_first_of(\"\\\\/\") == std::string::npos;", "return true;"],
+]
+
+[[headset_rules.mutant]]
 name = "the screen not at the head's height"
 replace = [
   ["head.place.y, head.place.z + ahead.z", "head.place.y + ahead.y, head.place.z - ahead.z"],

@@ -308,14 +308,15 @@ fn finished_files(
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
-    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it)
+    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it. The
+    // OpenXR loader, the headset's, on Windows and Linux alone: the compile put tools.lock's beside the game)
     let macos = cfg!(target_os = "macos") && !windows;
     let beside: &[&str] = if windows {
-        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER]
+        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, build_compile::OPENXR_LOADER_DLL]
     } else if macos {
         MACOS_BESIDE
     } else {
-        &["libSDL2-2.0.so.0"]
+        &["libSDL2-2.0.so.0", build_compile::OPENXR_LOADER_SO]
     };
     let mut names: Vec<String> = beside.iter().map(|s| s.to_string()).collect();
     if windows {
@@ -336,12 +337,14 @@ fn finished_files(
     files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
     // (shaderc's: linked into the game's Rust, for the mods' screen effects)
     let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
-    // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c)
+    // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c. OpenXR's: its headers compiled into every
+    // renderer, and on Windows and Linux the loader beside the game, with the JsonCpp it includes)
     for (vendor, licences) in [
         ("reshade_fx", &["LICENSE.md"][..]),
         ("stb_image", &["LICENSE"][..]),
         ("shaderc", &shaderc[..]),
         ("renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
+        ("openxr", &["Apache-2.0.txt", "src/external/jsoncpp/LICENSE"][..]),
     ] {
         for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
             let src = p.root.join("third_party").join(vendor).join(name);
@@ -767,9 +770,15 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             let noted = rel == build_core::game_layout::ROMFS_NOTE;
             // (a macOS driver, loader or manifest an earlier build installed and this one did not make)
             let runtime = cfg!(target_os = "macos") && !windows && MACOS_BESIDE.contains(&rel);
+            // (the OpenXR loader an earlier build put there, when this one has none: a builder without tools.lock's
+            // openxr. The game would still open it; a player's own copy stays, as every removal's. Neither name is a
+            // macOS file)
+            let loader = !(cfg!(target_os = "macos") && !windows)
+                && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
             made || noted
                 || library
                 || runtime
+                || loader
                 || crate::sdk::is_tools(rel)
                 || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
@@ -1336,6 +1345,51 @@ echo '@@done shaders'
         assert_eq!((s.ngx_sdk, s.sl_sdk), (None, None));
         let mut s = build_compile::Settings::from_lookup(vars(false));
         assert!(matches!(asked_sdks(&mut s, &[Upscaler::Dlss]), Err(Error::Player { code: "dlss_sdk_missing", .. })));
+    }
+
+    #[test]
+    fn the_openxr_loader_goes_beside_the_game_with_its_notices() {
+        let root = crate::scratch("openxr-loader");
+        let places = Places {
+            root: root.join("tree"),
+            out: root.join("game"),
+            work: Work::at(root.join("work")),
+            stores: Stores { root: root.join("stores") },
+            jobs: 1,
+        };
+        let notices = places.root.join("third_party/openxr");
+        std::fs::create_dir_all(notices.join("src/external/jsoncpp")).unwrap();
+        for f in ["Apache-2.0.txt", "src/external/jsoncpp/LICENSE", "PROVENANCE.md"] {
+            std::fs::write(notices.join(f), f).unwrap();
+        }
+        std::fs::create_dir_all(&places.work.build).unwrap();
+        for (windows, loader) in [(true, build_compile::OPENXR_LOADER_DLL), (false, build_compile::OPENXR_LOADER_SO)] {
+            let exe = places.work.build.join(build_core::game_layout::program_name(windows));
+            std::fs::write(&exe, b"the game").unwrap();
+            let built = build_compile::Built { game: Some(exe), ..build_compile::Built::default() };
+            let into = |files: &[(PathBuf, PathBuf)]| -> Vec<PathBuf> {
+                files.iter().map(|(_, to)| to.strip_prefix(&places.out).unwrap().to_path_buf()).collect()
+            };
+            // (a builder without tools.lock's openxr: the compile put none in the build folder, and none is installed)
+            let _ = std::fs::remove_file(places.work.build.join(loader));
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            assert!(!into(&files).contains(&PathBuf::from(loader)), "{windows}: no loader made, none installed");
+            std::fs::write(places.work.build.join(loader), b"the loader").unwrap();
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            let placed = into(&files);
+            // (a macOS build, the same call on a Mac: MACOS_BESIDE, no loader)
+            let ships = windows || !cfg!(target_os = "macos");
+            assert_eq!(placed.contains(&PathBuf::from(loader)), ships, "{windows}: beside the executable, {placed:?}");
+            for f in ["Apache-2.0.txt", "src/external/jsoncpp/LICENSE", "PROVENANCE.md"] {
+                let at = Path::new("data/licenses/openxr").join(f);
+                assert!(placed.contains(&at), "{windows}: {}", at.display());
+            }
+            let other = if windows { build_compile::OPENXR_LOADER_SO } else { build_compile::OPENXR_LOADER_DLL };
+            std::fs::write(places.work.build.join(other), b"the other system's").unwrap();
+            let (files, _) = finished_files(&places, &built, windows).unwrap();
+            assert!(!into(&files).contains(&PathBuf::from(other)), "{windows}: the other system's loader is not taken");
+            std::fs::remove_file(places.work.build.join(other)).unwrap();
+        }
     }
 
     #[test]

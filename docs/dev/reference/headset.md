@@ -13,9 +13,8 @@ instance is made, so a change takes a restart. A run with no window starts the h
 
 ## The start
 
-1. Before the instance: the OpenXR loader (`openxr_loader.dll` in the executable's folder or the game folder,
-   `libopenxr_loader.so.1` of the system: [the player's](../../user/advanced.md#headset), never shipped) is opened by name,
-   then the active runtime, then its headset. The instance extensions it asks for are added.
+1. Before the instance: the OpenXR loader is opened ([the loader](#the-loader)), then the active runtime, then its
+   headset. The instance extensions it asks for are added.
 2. Before the device: the GPU it drives must be the game's, and the device has every extension it asks for. With more than
    one GPU the player chooses the headset's in **GPU device**: the game does not move to it by itself.
 3. `start`: the session on the replay's own device, on a queue of its own, then the thread.
@@ -26,6 +25,27 @@ and, for Monado and WiVRn, its socket; another runtime spoken to through a socke
 confined) may not be reached with it on, and then looks like no runtime. With the sandbox on, quit and start the game
 after turning the row on: a restart from the Insert menu keeps the sandbox's rules of the run before. On Windows the
 sandbox gives a headset nothing yet: leave it off (the default).
+
+## The loader
+
+A build whose builder carries the tool (every release's) puts Khronos' OpenXR loader, of the version of `third_party/openxr`'s headers, beside the game's executable:
+tools.lock's `openxr` (`openxr_loader.dll`, Khronos' own x64 build; `libopenxr_loader.so.1`, built from OpenXR-SDK by
+`builder/tools/linux-x64/openxr.sh`), which the compile copies from `LONGSHOT_OPENXR` ([the build](build.md#build-switches))
+and the finish installs with its notices in `data/licenses/openxr/` (`third_party/openxr/PROVENANCE.md` says where each
+comes from). A builder without the tool, a developer's own, puts none there, and takes out one an earlier build put there
+(a player's own copy stays).
+
+The game looks for it only when the row is on, in `headset_rules.h`'s `loader_places` order, and takes the first that
+opens and gives `xrGetInstanceProcAddr` (`first_loader`: a library of that name without it is closed and the search goes
+on):
+
+- **Windows:** `openxr_loader.dll` by the system's search, which starts in the executable's folder (the one the build put
+  there), then the game folder's.
+- **Linux:** `libopenxr_loader.so.1` by the system's search first (a distribution's package, the loader the runtimes
+  there are set up with: Monado, WiVRn, SteamVR's), then the game folder's, only when the system has none that works. The
+  [sandbox](sandbox.md) maps a shared object beside the executable, so it opens confined too.
+
+The log's `vk: headset: the OpenXR loader <file>` line names the file it took.
 
 ## The picture
 

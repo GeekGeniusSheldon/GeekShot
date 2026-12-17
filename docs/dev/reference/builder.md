@@ -179,6 +179,7 @@ that changed are made again.
 | `longshot_vk.so` / `longshot_vk.dll` | The renderer, beside the game |
 | `longshot_nvngx.dll_nr.dll` | Windows, a build with NVIDIA's NGX SDK: DLSS 5's forwarder beside the renderer, through which it calls the community FP16 model ([DLSS 5](../../user/dlss5.md)); `gpu/vk/dlss_nr_forwarder.c`, linked by `build-compile`'s `link_forwarder` |
 | `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
+| `libopenxr_loader.so.1` / `openxr_loader.dll` | Khronos' OpenXR loader, the headset's (tools.lock's `openxr`; on Linux the system's comes first: [headset](headset.md#the-loader)) |
 | `image.bin` | The game's image: its modules laid out, patched and relocated. Made from the dump: it never leaves the PC |
 | `longshot_romfs.idx` | The romfs's index: where each file of the romfs is in the player's .nup ([below](#the-romfs-read-in-place)) |
 | `longshot_romfs.dir` | Only for an unpacked dump whose romfs can't be hard-linked into the game folder: the path of the dump's `romfs` folder |

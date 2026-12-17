@@ -1108,7 +1108,7 @@ pub(crate) fn game_exe_name(linux: bool) -> &'static str {
     build_core::game_layout::program_name(!linux)
 }
 
-/// A file copied beside the game when it is not there with the same size.
+/// A file copied beside the game when it is not there with the same bytes.
 fn beside(from: &Path, to: &Path) -> Result<()> {
     if !from.is_file() {
         return Ok(());
@@ -1117,16 +1117,121 @@ fn beside(from: &Path, to: &Path) -> Result<()> {
     let same = std::fs::metadata(to).map(|m| m.len()).ok() == std::fs::metadata(from).map(|m| m.len()).ok()
         && matches!((std::fs::read(from), std::fs::read(to)), (Ok(a), Ok(b)) if a == b);
     if !same {
-        // (copied to a temporary name first and renamed over the old copy, so a failed copy leaves the installed one in place;
-        // the rename also replaces a read-only copy (Homebrew's 0444 dylibs), which fs::copy keeps from its source)
+        // (copied to a temporary name first and renamed over the old copy, so a failed copy leaves the installed one in place)
         // (a fresh name for each copy (process id and a counter), so it is never a configured input sitting in the same folder)
+        // (fs::copy keeps its source's permissions, a read-only one too (Homebrew's 0444 dylibs, a package store's DLL): the
+        // copy is made the owner's to write. Windows refuses a rename over a read-only file, so an older read-only copy is
+        // made writable first there; its rename says why if that fails. Unix renames over one as it is)
         let tmp = build_base::fsx::temporary(to);
-        if let Err(e) = std::fs::copy(from, &tmp).at(&tmp).and_then(|_| std::fs::rename(&tmp, to).at(to)) {
+        #[cfg(windows)]
+        let _ = owner_writable(to);
+        let placed = std::fs::copy(from, &tmp)
+            .at(&tmp)
+            .and_then(|_| owner_writable(&tmp))
+            .and_then(|()| std::fs::rename(&tmp, to).at(to));
+        if let Err(e) = placed {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
     }
     Ok(())
+}
+
+/// `path` made writable by its owner when it is a read-only file (build_base::fsx::owner_writable). A link is left as
+/// it is, never its target's permissions changed; nothing there, nothing to do.
+fn owner_writable(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() && m.permissions().readonly() => {
+            std::fs::set_permissions(path, build_base::fsx::owner_writable(m.permissions())).at(path)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The OpenXR loader `name` from the tool's folder `from` (`LONGSHOT_OPENXR`) in the build folder `out`, by [`beside`]
+/// (the same bytes left alone, other bytes renamed in over the last copy, a read-only one too); a tool folder without it
+/// is an error that names the variable. With no tool, an earlier build's taken out, so the finish installs none.
+fn place_loader(from: Option<&Path>, out: &Path, name: &str) -> Result<()> {
+    let to = out.join(name);
+    match from {
+        Some(dir) if !dir.join(name).is_file() => Err(Error::format(
+            dir.join(name).display().to_string(),
+            format!("LONGSHOT_OPENXR (tools.lock's openxr) has no {name}"),
+        )),
+        Some(dir) => beside(&dir.join(name), &to),
+        None => {
+            // (Windows may refuse a read-only file's removal: made writable first, the removal says why if that fails)
+            #[cfg(windows)]
+            let _ = owner_writable(&to);
+            build_base::fsx::remove_file(&to)
+        }
+    }
+}
+
+#[cfg(test)]
+mod place_loader_tests {
+    use super::*;
+
+    #[test]
+    fn the_loader_is_the_tool_s_every_time_and_none_without_it() {
+        let d = crate::testdir("place-loader");
+        let (tool, out) = (d.join("tools/openxr"), d.join("build"));
+        std::fs::create_dir_all(&tool).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let src = tool.join(OPENXR_LOADER_SO);
+        std::fs::write(&src, b"loader 2").unwrap();
+        std::fs::write(out.join(OPENXR_LOADER_SO), b"loader 1").unwrap();
+        place_loader(Some(&tool), &out, OPENXR_LOADER_SO).unwrap();
+        assert_eq!(std::fs::read(out.join(OPENXR_LOADER_SO)).unwrap(), b"loader 2", "the same size, replaced");
+        place_loader(None, &out, OPENXR_LOADER_SO).unwrap();
+        assert!(!out.join(OPENXR_LOADER_SO).exists(), "no tool: the earlier build's taken out");
+        place_loader(None, &out, OPENXR_LOADER_SO).unwrap();
+        assert!(place_loader(Some(&d.join("none")), &out, OPENXR_LOADER_SO).is_err(), "a tool without its file");
+        // (the same bytes again: left alone, nothing but the loader in the folder, no temporary copy)
+        std::fs::write(&src, b"loader 2").unwrap();
+        place_loader(Some(&tool), &out, OPENXR_LOADER_SO).unwrap();
+        let before = std::fs::metadata(out.join(OPENXR_LOADER_SO)).unwrap().modified().unwrap();
+        place_loader(Some(&tool), &out, OPENXR_LOADER_SO).unwrap();
+        assert_eq!(std::fs::metadata(out.join(OPENXR_LOADER_SO)).unwrap().modified().unwrap(), before, "left alone");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "no temporary copy left");
+        // (a read-only source, as a package store's: its copy is the builder's to replace and remove. On Windows, which
+        // refuses a rename over a read-only file (and may refuse its removal), what LONGSHOT_OPENXR naming a read-only DLL
+        // comes to)
+        let set_readonly = |path: &Path, ro: bool| {
+            let mut p = std::fs::metadata(path).unwrap().permissions();
+            p.set_readonly(ro);
+            std::fs::set_permissions(path, p).unwrap();
+        };
+        let copy = out.join(OPENXR_LOADER_SO);
+        std::fs::write(&src, b"loader 3").unwrap();
+        set_readonly(&src, true);
+        place_loader(Some(&tool), &out, OPENXR_LOADER_SO).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"loader 3");
+        assert!(!std::fs::metadata(&copy).unwrap().permissions().readonly(), "the copy is writable");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let (from, mode) = (
+                std::fs::metadata(&src).unwrap().permissions().mode() & 0o777,
+                std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            );
+            assert_eq!(mode, from | 0o200, "the source's mode and the owner's write bit alone: {from:o}, {mode:o}");
+        }
+        // (a read-only copy an older build left (beside() kept the source's attribute): replaced by new bytes...)
+        set_readonly(&src, false);
+        std::fs::write(&src, b"loader 4").unwrap();
+        set_readonly(&copy, true);
+        place_loader(Some(&tool), &out, OPENXR_LOADER_SO).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"loader 4", "a read-only copy replaced");
+        assert!(!std::fs::metadata(&copy).unwrap().permissions().readonly());
+        // (...and taken out by a build without the tool)
+        set_readonly(&copy, true);
+        place_loader(None, &out, OPENXR_LOADER_SO).unwrap();
+        assert!(!copy.exists(), "a read-only copy taken out");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "no temporary copy left");
+        place_loader(None, &out, OPENXR_LOADER_SO).unwrap();
+        assert!(!out.join(OPENXR_LOADER_SO).exists());
+    }
 }
 
 /// What the links made.
@@ -1310,6 +1415,7 @@ fn links(
             if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
                 std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
             }
+            place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_SO)?;
         } else if tc.macos {
             // (the runtime dylibs beside the game: SDL by name, MoltenVK directly or under the loader, SDL3 for the compat SDL2;
             // FFmpeg stays where the compile linked it (an absolute prefix), for this Mac's own build)
@@ -1351,6 +1457,7 @@ fn links(
             for f in ["SDL2.dll", "SDL3.dll"] {
                 beside(&sdl.join(f), &l.out.join(f))?;
             }
+            place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_DLL)?;
         }
         game = Some(exe);
     }
@@ -1704,6 +1811,13 @@ fn link_renderer(
     }
     Ok(Ok(Some(vdll)))
 }
+
+/// Khronos' OpenXR loader beside a Windows game (tools.lock's `openxr`, `LONGSHOT_OPENXR`): the one the headset loads,
+/// from the executable's folder (gpu/vk/vk_headset.cpp).
+pub const OPENXR_LOADER_DLL: &str = "openxr_loader.dll";
+/// Khronos' OpenXR loader beside a Linux game (tools.lock's `openxr`, `LONGSHOT_OPENXR`): the headset's when the system
+/// has none of its own, which it opens first (gpu/vk/vk_headset.cpp).
+pub const OPENXR_LOADER_SO: &str = "libopenxr_loader.so.1";
 
 /// (longshot) DLSS 5's forwarder, a library of its own beside the renderer: the renderer calls the community FP16 model
 /// through it (gpu/vk/vk_dlss.cpp `NrDirect`; the model refuses a caller whose module name lacks "nvngx.dll").

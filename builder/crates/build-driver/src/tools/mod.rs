@@ -21,16 +21,18 @@ use std::path::{Path, PathBuf};
 
 /// Each tool's system, name, and the variable that names its folder to the compile (build-compile's options.rs): the
 /// one table of them.
-pub const TOOLS: [(&str, &str, &str); 9] = [
+pub const TOOLS: [(&str, &str, &str); 11] = [
     ("linux-x64", "llvm", "LONGSHOT_LLVM"),
     ("linux-x64", "sysroot", "LONGSHOT_SYSROOT"),
     ("linux-x64", "headers", "LONGSHOT_HEADERS"),
     ("linux-x64", "ffmpeg", "LONGSHOT_FFMPEG"),
     ("linux-x64", "sdl", "LONGSHOT_SDL2"),
+    ("linux-x64", "openxr", "LONGSHOT_OPENXR"),
     ("windows-x64", "llvm-mingw", "LONGSHOT_MINGW"),
     ("windows-x64", "headers", "LONGSHOT_HEADERS"),
     ("windows-x64", "ffmpeg", "LONGSHOT_FFMPEG"),
     ("windows-x64", "sdl", "LONGSHOT_SDL_DIR"),
+    ("windows-x64", "openxr", "LONGSHOT_OPENXR"),
 ];
 
 /// The tools whose archives the compiler stamp is of, as the stamp names them: what compiles the renderer and its
@@ -45,7 +47,7 @@ pub fn compiler_tools(system: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// Whether the tool in `root`'s tools/ is `system`'s, as two systems' have the same folders (`ffmpeg`, `sdl`): by the stamp
+/// Whether the tool in `root`'s tools/ is `system`'s, as two systems' have the same folders (`ffmpeg`, `sdl`, `openxr`): by the stamp
 /// an install wrote beside it, the hash of that system's line of `root`'s tools.lock. A tree without one (a release's,
 /// unpacked for its own system) is taken as it is.
 fn of_system(root: &Path, name: &str, system: &str) -> bool {

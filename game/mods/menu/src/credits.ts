@@ -19,7 +19,7 @@ export const CREDITS: readonly Credit[] = [
   { folder: "kenney_input", name: "Kenney Input Prompts", licence: "CC0", url: "https://kenney.nl/assets/input-prompts" },
   { folder: "kenney_input_keyboard", name: "Kenney Input Prompts: Keyboard & Mouse", licence: "CC0", url: "https://kenney.nl/assets/input-prompts" },
   { folder: "mako", name: "MAKO (its spatial upscaler)", licence: "GPL-3.0-or-later", url: "https://github.com/eugeniosegala/MAKO" },
-  { folder: "openxr", name: "Khronos OpenXR headers", licence: "Apache-2.0 OR MIT", url: "https://github.com/KhronosGroup/OpenXR-SDK" },
+  { folder: "openxr", name: "Khronos OpenXR headers and loader", licence: "Apache-2.0 OR MIT; JsonCpp MIT", url: "https://github.com/KhronosGroup/OpenXR-SDK" },
   { folder: "opus", name: "libopus", licence: "BSD-3-Clause", url: "https://opus-codec.org" },
   { folder: "oxc-formatter", name: "oxc formatter", licence: "MIT", url: "https://github.com/oxc-project/oxc" },
   { folder: "oxc-runtime", name: "@oxc-project/runtime", licence: "MIT", url: "https://github.com/oxc-project/oxc" },

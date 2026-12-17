@@ -21,6 +21,14 @@ LLVM_SHA256=f72edb0b36580ece7f52e23858f00c18fad4e87395ea7ad05d7e55c39f8fc78a
 SDL_VER=2.32.10
 SDL_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
 
+# ---- Khronos' OpenXR loader: both systems' openxr, of the OpenXR version third_party/openxr's headers are ----
+OPENXR_VER=1.1.65
+# (windows-x64: Khronos' own release of the loader for Windows, whose x64/bin/openxr_loader.dll is taken)
+OPENXR_LOADER_WINDOWS_SHA256=859d7de35b7a968112db770b09ed8bddeed3cb16fd8ae070643a857676bea6fd
+# (linux-x64: the OpenXR-SDK repository's tag, the loader's sources the headers come with, built here: GitHub's tag
+# archive, pinned by what it unpacks to as the headers below)
+OPENXR_SDK_TREE=fd3ba08d89f477b9205a1d4bb188b866adb40c9ac4a8314415a3cbf9825a803f
+
 # ---- FFmpeg and dav1d: both systems' ffmpeg ----
 FFMPEG_VER=9.0.2
 FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e

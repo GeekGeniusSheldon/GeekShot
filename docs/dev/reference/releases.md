@@ -354,8 +354,8 @@ builds from source, and a file it removes is a build that stops until the line h
 
 | System | Carried (`tools/`) | Download (zstd), unpacked | Only to build a builder (`toolchain/`) |
 |---|---|---|---|
-| Linux | `llvm` (clang and lld for x86-64, clang's headers, the builtins and profile runtimes), `sysroot` (glibc 2.35, GCC 13's runtime), `ffmpeg` (static, with dav1d), `sdl`, `headers` (Vulkan, SPIR-V and VMA) | 65.8 MB, 312 MB (`llvm` 48.6 MB, 199 MB) | `rust`, `glslang`, `shaderc`, `llvm-ar` |
-| Windows | `llvm-mingw` (clang and lld for x86_64-w64-mingw32, its llvm-ar, its MinGW-w64 headers and libraries, clang's headers and runtimes), `ffmpeg` (with dav1d, built with llvm-mingw), `headers` (the same archive), `sdl` (`SDL2.dll`, `SDL3.dll`) | 58 MB, 410 MB (upstream's llvm-mingw zip is 191 MB, 750 MB) | `rust`, `glslang`, `shaderc` |
+| Linux | `llvm` (clang and lld for x86-64, clang's headers, the builtins and profile runtimes), `sysroot` (glibc 2.35, GCC 13's runtime), `ffmpeg` (static, with dav1d), `sdl`, `openxr` (`libopenxr_loader.so.1`), `headers` (Vulkan, SPIR-V and VMA) | 65.9 MB, 313 MB (`llvm` 48.6 MB, 199 MB) | `rust`, `glslang`, `shaderc`, `llvm-ar` |
+| Windows | `llvm-mingw` (clang and lld for x86_64-w64-mingw32, its llvm-ar, its MinGW-w64 headers and libraries, clang's headers and runtimes), `ffmpeg` (with dav1d, built with llvm-mingw), `headers` (the same archive), `sdl` (`SDL2.dll`, `SDL3.dll`), `openxr` (`openxr_loader.dll`) | 58.7 MB, 413 MB (upstream's llvm-mingw zip is 191 MB, 750 MB) | `rust`, `glslang`, `shaderc` |
 
 Our own archives are in the store as a file `<sha256>-<name>.tar.zst` of the organization's generic package
 `<name>-<system>`, version `<version>` (`headers` and Linux's `sdl` keep the packages they were first uploaded as,
@@ -369,8 +369,8 @@ by `cc`, naga, whose GLSL has no combined samplers), and no upstream ships a sta
 Each archive is made from pinned sources and releases, and comes out the same every time. Everything that makes them
 is in [builder/tools/](../../../builder/tools/make.sh), apart from what uses them: `pins.sh` holds every upstream pin (a
 version and its SHA-256), one recipe per tool makes its folder (`linux-x64/llvm.sh`: LLVM 23.1.5's release trimmed by
-its `trim_llvm`; `linux-x64/ffmpeg.sh`, `sdl.sh`, `headers.sh`, `sysroot.sh`, `shaderc.sh`, `llvm-ar.sh`; `windows-x64/llvm-mingw.sh`:
-llvm-mingw's release trimmed by `trim_llvm_mingw`; `windows-x64/ffmpeg.sh` with `dav1d.sh`, `sdl.sh`, `shaderc.sh`), and
+its `trim_llvm`; `linux-x64/ffmpeg.sh`, `sdl.sh`, `openxr.sh`, `headers.sh`, `sysroot.sh`, `shaderc.sh`, `llvm-ar.sh`; `windows-x64/llvm-mingw.sh`:
+llvm-mingw's release trimmed by `trim_llvm_mingw`; `windows-x64/ffmpeg.sh` with `dav1d.sh`, `sdl.sh`, `openxr.sh`, `shaderc.sh`), and
 `make.sh` runs them and packs each with `build-tools make`: sorted, every time and owner fixed, zstd 1.5.7 at `-19 --long=27`. `lib.sh`
 builds that zstd and the nasm FFmpeg and dav1d are assembled with (2.16.03) from their pins, so a PC's own changes
 nothing. `docker.sh` runs `make.sh` in `builder/tools/Dockerfile`'s Ubuntu 22.04 on any distribution.

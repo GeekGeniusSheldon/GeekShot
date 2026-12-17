@@ -144,9 +144,9 @@ set yourself (such as `LONGSHOT_HEADERS`) wins over it.
    and the checks, not the build.
 2. The build tools: `mise run tools` (`dev.py tools`) links `tools.lock`'s trimmed llvm-mingw
    (clang, lld, llvm-ar and the x86-64 MinGW-w64 headers and libraries), `headers` (Vulkan, SPIR-V and VMA), `ffmpeg` (with
-   dav1d) and `sdl` (`SDL2.dll`, `SDL3.dll`) from the shared tools-store into the checkout's `tools\`, where
+   dav1d), `sdl` (`SDL2.dll`, `SDL3.dll`) and `openxr` (`openxr_loader.dll`) from the shared tools-store into the checkout's `tools\`, where
    `longshot-builder --root .` takes them. Your own llvm-mingw instead: `LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_MINGW`,
-   `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG` and `LONGSHOT_SDL_DIR`.
+   `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG`, `LONGSHOT_SDL_DIR` and `LONGSHOT_OPENXR`.
 3. Rust is mise's, whose Windows host is MSVC: its build scripts and macros, and `build-tools` (which installs the
    rest), link with Visual Studio's C++ build tools. Longshot's own crates are never built for MSVC, whose compiler
    refuses the cloth's kernels and QuickJS-ng: `dev.py`'s builds and `python -I scripts/dev.py cargo -- build|test|clippy ...`
@@ -156,7 +156,7 @@ set yourself (such as `LONGSHOT_HEADERS`) wins over it.
 
 ### Linux
 
-The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`dev.py tools`) links `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the
+The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`dev.py tools`) links `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the OpenXR loader, the
 headers) from the shared tools-store into the checkout's `tools/`, as longshot-builder carries them. Without them, the PC's: clang from `LONGSHOT_LLVM`,
 `EMSDK` or the PATH, the headers from `LONGSHOT_HEADERS`, else `LONGSHOT_VULKAN_HEADERS` / `LONGSHOT_SPIRV_HEADERS` /
 `LONGSHOT_VMA_HEADERS`, else `/usr/local` and `/usr`, and FFmpeg from `LONGSHOT_FFMPEG` with `lib/libavcodec.a`, else
@@ -168,10 +168,12 @@ build: CI makes each archive from its pins and uploads it, and `tools.lock` name
 (`builder/tools/make.sh`, or the Check tools workflow: [bumping a tool](reference/releases.md#bumping-a-tool)).
 
 `RX_TARGET=windows` builds the Windows game on Linux, with llvm-mingw's Linux build in `LONGSHOT_MINGW` and Windows'
-`headers`, `ffmpeg` and `sdl` in a folder of their own (both systems' have the same names, so never in the checkout):
-`cargo run --release -p build-tools -- install <folder> --system windows-x64 --only headers ffmpeg sdl`, then
-`LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG` and `LONGSHOT_SDL_DIR` naming `<folder>/tools/`'s. Its
-game's Rust still builds shaderc with CMake and Ninja.
+`headers`, `ffmpeg`, `sdl` and `openxr` in a folder of their own (both systems' have the same names, so never in the checkout):
+`cargo run --release -p build-tools -- install <folder> --system windows-x64 --only headers ffmpeg sdl openxr`, then
+`LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG`, `LONGSHOT_SDL_DIR` and `LONGSHOT_OPENXR` naming `<folder>/tools/`'s. Its
+game's Rust still builds shaderc with CMake and Ninja. `dev.py` takes `RX_TARGET` from your environment, else from
+dev_build.json's `"env"`, and for a Windows build sets neither `LONGSHOT_FFMPEG` nor `LONGSHOT_OPENXR` from Linux's
+tools, so it uses the ones you name and never Linux's.
 
 ### Upscaler SDKs (optional)
 

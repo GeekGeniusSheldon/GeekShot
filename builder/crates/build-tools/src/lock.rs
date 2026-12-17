@@ -21,8 +21,8 @@ use std::path::Path;
 pub const SYSTEMS: [&str; 2] = ["windows-x64", "linux-x64"];
 /// The tools each system's builds need, the game's and a builder's: a lock without one of them is refused by `check`.
 pub const REQUIRED: [(&str, &[&str]); 2] = [
-    ("windows-x64", &["llvm-mingw", "headers", "ffmpeg", "sdl", "rust", "glslang", "shaderc"]),
-    ("linux-x64", &["llvm", "headers", "ffmpeg", "sdl", "sysroot", "rust", "glslang", "shaderc", "llvm-ar"]),
+    ("windows-x64", &["llvm-mingw", "headers", "ffmpeg", "sdl", "openxr", "rust", "glslang", "shaderc"]),
+    ("linux-x64", &["llvm", "headers", "ffmpeg", "sdl", "openxr", "sysroot", "rust", "glslang", "shaderc", "llvm-ar"]),
 ];
 /// The store's owner: each archive of ours is a file of a generic package of this organization.
 pub const OWNER: &str = "MagicBeanDev";

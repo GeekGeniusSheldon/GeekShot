@@ -17,6 +17,8 @@
 #   linux-x64/ffmpeg       FFmpeg's libavcodec, libswscale, libswresample, libavutil, static and LGPL, with dav1d for the game's
 #                          AV1 movies (VP8 / VP9 too), linked into the game
 #   linux-x64/sdl          libSDL2-2.0.so.0: the window, sound and controllers, placed beside the game
+#   linux-x64/openxr       libopenxr_loader.so.1, Khronos' OpenXR loader built from its SDK: placed beside the game, the
+#                          headset's loader when the system has none
 #   linux-x64/headers      Vulkan-Headers, SPIRV-Headers and VulkanMemoryAllocator: their include/ folders and licenses,
 #                          both systems' (tools.lock's two lines are the one archive)
 #   linux-x64/llvm-ar      LLVM's archiver, for a builder compiled from source
@@ -26,6 +28,8 @@
 #                          ABI the game links with
 #   windows-x64/shaderc    linux-x64/shaderc, cross-built the same way
 #   windows-x64/sdl        SDL3.dll and SDL2.dll (sdl2-compat), libsdl's own win32-x64 releases
+#   windows-x64/openxr     openxr_loader.dll, Khronos' own x64 release of its OpenXR loader: placed beside the game for
+#                          the headset
 #
 # Each archive goes to <out>/<system>/<name>.tar.zst (default build-linux/tools-made), its tools.lock version beside it in
 # <name>.version, and <out>/add.sh gets its `longshot-builder dev tools add ... --no-upload` line, which writes its line
@@ -40,7 +44,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 TOOLS=$ROOT/builder/tools
-ALL="linux-x64/llvm linux-x64/sysroot linux-x64/ffmpeg linux-x64/sdl linux-x64/headers linux-x64/llvm-ar linux-x64/shaderc windows-x64/llvm-mingw windows-x64/ffmpeg windows-x64/sdl windows-x64/shaderc"
+ALL="linux-x64/llvm linux-x64/sysroot linux-x64/ffmpeg linux-x64/sdl linux-x64/openxr linux-x64/headers linux-x64/llvm-ar linux-x64/shaderc windows-x64/llvm-mingw windows-x64/ffmpeg windows-x64/sdl windows-x64/openxr windows-x64/shaderc"
 usage() { echo "usage: builder/tools/make.sh [--out <folder>] [--check] <system>/<name> ... | all"; exit 2; }
 
 OUT=$ROOT/build-linux/tools-made

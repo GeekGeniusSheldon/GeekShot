@@ -121,13 +121,18 @@ def tools_dir(tree):
 NOT_INSTALLED = ("rust",)
 
 
+def lock_names(tree):
+    """The tools tree's tools.lock names for this system but Rust, sorted: an older tree's names fewer"""
+    with open(os.path.join(tree, "tools.lock"), encoding="utf-8") as f:
+        return sorted({l.split()[1] for l in f if l.startswith("tool ") and " %s " % system() in l} - set(NOT_INSTALLED))
+
+
 def install_tools(tree):
     """tree's tools.lock's tools for this system but Rust, installed once into the PC's tools-store (the build-tools
     program of the checkout, downloaded on first use, each archive checked by its size and SHA-256): the folder, whose
     tools/ a build of the game takes and toolchain/ a build of longshot-builder"""
     b = tools_dir(tree)
-    with open(os.path.join(tree, "tools.lock"), encoding="utf-8") as f:
-        names = sorted({l.split()[1] for l in f if l.startswith("tool ") and " %s " % system() in l} - set(NOT_INSTALLED))
+    names = lock_names(tree)
     if not {"glslang", "shaderc"} <= set(names):
         sys.exit("%s is from before tools.lock named everything a build takes: build it with its own scripts/dev.py" % tree)
     env = dict(os.environ, CARGO_TARGET_DIR=builder_target(ROOT), **rust_cache_env())

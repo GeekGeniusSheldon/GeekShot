@@ -61,14 +61,13 @@ Iris Xe GPUs, and on other GPUs whose Vulkan driver supports what it needs. Ther
 
 ## Headset
 
-The **VR Headset** row (Graphics, More graphics settings) needs two things Longshot doesn't include:
-
-1. **Your headset's OpenXR runtime** (SteamVR, Meta Quest Link, Monado, WiVRn), set as the active one.
-2. **Khronos' OpenXR loader:**
-   - **Windows:** put `openxr_loader.dll` (x64, from an
-     [OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases) release) in the game folder.
-   - **Linux:** install your distribution's OpenXR loader package, which has `libopenxr_loader.so.1` (Debian and
-     Ubuntu: `libopenxr-loader1`).
+The **VR Headset** row (Graphics, More graphics settings) needs your headset's OpenXR runtime (SteamVR, Meta Quest Link,
+Monado, WiVRn), set as the active one. Khronos' OpenXR loader, which finds that runtime, comes with the game: a release's
+builder (the Longshot Launcher's) puts it in the game folder (`openxr_loader.dll` on Windows, `libopenxr_loader.so.1` on
+Linux). A developer's build with its own tools gets it only with `LONGSHOT_OPENXR` set ([setting up the
+compiler](../dev/setup.md#3-set-up-the-compiler)). On Linux the system's own
+loader is used first when it has one (your distribution's package, such as Debian's and Ubuntu's `libopenxr-loader1`), and
+the game's only when it has none.
 
 Start your headset's runtime (SteamVR, Monado, WiVRn) before the game. With [the sandbox](#the-sandbox) on, the game
 cannot start other programs, so a runtime that would start itself from the game (SteamVR does when it is not running)

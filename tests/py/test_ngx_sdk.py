@@ -3,6 +3,7 @@
 from tests.py.support import ROOT, load
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -88,6 +89,14 @@ class TableTests(unittest.TestCase):
         if os.name != "nt":
             with mock.patch.dict(os.environ, {"RX_TARGET": ""}):
                 self.assertEqual(fetch.host_platform(), "linux")
+            # (RX_TARGET=windows in dev_build.json's "env" alone: the build dev.py makes is Windows', so is the SDK)
+            with tempfile.TemporaryDirectory(prefix="longshot-ngx-home-") as home:
+                os.makedirs(os.path.join(home, "config"))
+                with open(os.path.join(home, "config", "dev_build.json"), "w", encoding="utf-8") as f:
+                    json.dump({"env": {"RX_TARGET": "windows"}}, f)
+                with mock.patch.dict(os.environ, {"LONGSHOT_DEV_HOME": home}):
+                    os.environ.pop("RX_TARGET", None)
+                    self.assertEqual(fetch.host_platform(), "windows")
 
 class FetchTests(unittest.TestCase):
     def setUp(self):

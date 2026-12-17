@@ -114,11 +114,29 @@ def work_dir(tree, windows=None):
     (work-windows/ for the Windows game built on Linux, RX_TARGET=windows), keyed by the checkout's folder, so two checkouts
     (two agents) never build in one"""
     if windows is None:
-        windows = not WINDOWS and os.environ.get("RX_TARGET", "").strip().lower() == "windows"
+        windows = cross()
     tree = os.path.abspath(tree)
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(tree)) or "tree"
     key = "%s-%s" % (name, hashlib.sha1(os.path.normcase(tree).encode("utf-8")).hexdigest()[:8])
     return os.path.join(dev_home(), "work-windows" if windows else "work", key)
+
+
+DEV_BUILD = "dev_build.json"   # (the development folder's build settings: build.py's CONFIG)
+
+
+def build_var(name):
+    """A variable as dev.py's builds have it (build.py's environment(), in its order): this environment's, else
+    dev_build.json's "env"'s; None when neither sets it"""
+    if name in os.environ:
+        return os.environ[name]
+    v = (read_config(DEV_BUILD).get("env") or {}).get(name)
+    return None if v is None else str(v)
+
+
+def cross():
+    """Whether the build is Windows' made on Linux: RX_TARGET=windows, here or in dev_build.json's "env" (as
+    longshot-builder reads it: any case, nothing trimmed)"""
+    return not WINDOWS and (build_var("RX_TARGET") or "").lower() == "windows"
 
 
 def config_file(name):
