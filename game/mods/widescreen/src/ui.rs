@@ -584,8 +584,13 @@ impl Ui {
         ]
         .map(f32::to_bits);
         // (the menus' prompt clicks: the system overlay's units span the whole picture while it is kept whole)
-        let overlay_units = if r > 0.0 && keep_mask & KEEP_SYSTEM_OVERLAY != 0 && !overlay { GAME / r } else { 1.0 };
+        let kept = r > 0.0 && overlay_whole;
+        let overlay_units = if r > GAME * 1.001 && kept { GAME / r } else { 1.0 };
         game_core::menus::set_system_overlay_units(overlay_units);
+        // (... and below 16:9 the kept-whole overlay spreads over the whole height: up is ratio/(16:9) there)
+        game_core::menus::set_system_overlay_up(if kept && r < GAME * 0.999 { r / GAME } else { 1.0 });
+        // (... and the prompt bar's squeeze, which a forced keep mask can skip: the Back fallback follows it)
+        game_core::menus::set_system_overlay_footer_squeeze(if kept { whole_squeeze_up } else { 1.0 });
         // (... and the tabs' clicks: the tab bars spread as the plan spreads them, Extended)
         game_core::menus::set_tab_spread(if ui.menus { ui.mwx() } else { 1.0 });
         let mut line = None;

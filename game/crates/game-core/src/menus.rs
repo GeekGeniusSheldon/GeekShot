@@ -372,6 +372,43 @@ fn system_overlay_units() -> f32 {
     f32::from_bits(SYSTEM_OVERLAY_UNITS.load(Ordering::Relaxed))
 }
 
+/// The system overlay's layout units over the middle 16:9's up (the bits of an f32): 1 as the game draws it; `ratio /
+/// (16:9)` below 16:9, where the kept-whole overlay spreads over the whole height ([`set_system_overlay_up`]).
+static SYSTEM_OVERLAY_UP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Tells the prompts' clicks the system overlay's units up (1 as the game draws it; `ratio / (16:9)` below 16:9).
+pub fn set_system_overlay_up(k: f32) {
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    SYSTEM_OVERLAY_UP.store(k.to_bits(), Ordering::Relaxed);
+}
+
+fn system_overlay_up() -> f32 {
+    f32::from_bits(SYSTEM_OVERLAY_UP.load(Ordering::Relaxed))
+}
+
+/// How much the prompt bar is squeezed about the bottom edge (the bits of an f32): 1 when it is not (16:9 and wider,
+/// or a forced keep mask that skips the squeeze); `ratio / (16:9)` when the Widescreen mod squeezes it
+/// ([`set_system_overlay_footer_squeeze`]).
+static SYSTEM_OVERLAY_FOOTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Tells the Back fallback how much the prompt bar is squeezed about the bottom edge (1: not squeezed).
+pub fn set_system_overlay_footer_squeeze(k: f32) {
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    SYSTEM_OVERLAY_FOOTER.store(k.to_bits(), Ordering::Relaxed);
+}
+
+fn system_overlay_footer_squeeze() -> f32 {
+    f32::from_bits(SYSTEM_OVERLAY_FOOTER.load(Ordering::Relaxed))
+}
+
+/// A system screen's click y (middle 16:9's units) as the fixed Back box's layout y, the game's own. A click at `y`
+/// is at `y * up` in the overlay's units (drawn over the whole height). When the prompt bar is squeezed about the
+/// bottom edge by `s` (`-1080 + (box + 1080) * s`), the box is at `(y * up + 1080) / s - 1080`; with no squeeze
+/// (`s` is 1) it is `y * up`. At up 1 and s 1 it is the game's `y`.
+fn back_box_y(y: f32) -> f32 {
+    (y * system_overlay_up() + 1080.0) / system_overlay_footer_squeeze() - 1080.0
+}
+
 /// The guides' keys as their fills set them: (overlay, guide, key), the last 64.
 static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
 
@@ -428,9 +465,11 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 fn prompt_at(x: f32, y: f32, pause_guides: bool) -> Option<u32> {
     let keys = lock(&GUIDE_KEYS).clone();
     keys.into_iter().find_map(|(overlay, guide, key, _)| {
-        let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
-            layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
-            layout::PAUSE_OVERLAY_VTABLE if pause_guides => (layout::PAUSE_OVERLAY_GUIDES, x),
+        let ((count_at, panes_at), x, y) = match mem::read::<u64>(overlay, 0)? {
+            layout::SYSTEM_OVERLAY_VTABLE => {
+                (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units(), y * system_overlay_up())
+            }
+            layout::PAUSE_OVERLAY_VTABLE if pause_guides => (layout::PAUSE_OVERLAY_GUIDES, x, y),
             _ => return None,
         };
         let count = mem::read::<i32>(overlay, count_at)?;
@@ -1347,7 +1386,9 @@ impl Mouse {
             let prompt = if back.is_none() { prompt_at(x, y, pause || page >= 0) } else { None };
             let tap = match prompt.and_then(guide_tap) {
                 Some(tap) => Some(tap),
-                None if back.unwrap_or_else(|| on_back_prompt(x, y)) => Some(BACK_TAP),
+                None if back.unwrap_or_else(|| on_back_prompt(x, if pause { y } else { back_box_y(y) })) => {
+                    Some(BACK_TAP)
+                }
                 None => None,
             };
             if trace() {
@@ -1964,6 +2005,7 @@ mod tests {
 
     #[test]
     fn a_click_finds_the_shown_prompt_under_it_in_the_overlay_s_units() {
+        let _alone = lock(&MENU_STATE);
         const OVERLAY: u64 = 0x5200_0000;
         const PANES: u64 = 0x5200_1000;
         const PANE: u64 = 0x5200_2000;
@@ -2015,6 +2057,11 @@ mod tests {
         assert_eq!(prompt_at(1000.0, -1000.0, true), Some(3));
         assert_eq!(prompt_at(800.0, -1000.0, true), None);
         set_system_overlay_units(1.0);
+        // (a narrower picture: across as drawn, up the ratio's share: 4:3 is 0.75, so -1333 here is -1000 there)
+        set_system_overlay_up(0.75);
+        assert_eq!(prompt_at(800.0, -1333.0, true), Some(3));
+        assert_eq!(prompt_at(800.0, -1000.0, true), None);
+        set_system_overlay_up(1.0);
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 0);
         assert_eq!(prompt_at(800.0, -1000.0, true), None, "hidden");
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
@@ -2540,6 +2587,52 @@ mod tests {
             hidden: false,
         };
         host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+    }
+
+    #[test]
+    fn the_back_fallback_converts_a_click_s_y_below_16_9_through_the_mouse() {
+        let _alone = lock(&MENU_STATE);
+        host_sys::fake::reset();
+        host_sys::fake::map(0x8000_0000, 0x1000);
+        host_sys::fake::set_now(1_000_000_000_000);
+        // (a screen with no guide noted and no tabs: the fixed Back box alone)
+        let plain = screen(0x8000_0600, 0x1234);
+        let mut m = Mouse::new();
+        // (a 4:3 client of 2880 x 2160: the pointer's pixels from the scale `Mouse::tick` reads them with)
+        let (w, h) = (2880, 2160);
+        let scale = (3840.0 / w as f32).max(2160.0 / h as f32);
+        let click = |m: &mut Mouse, y: i32| {
+            let before = host_sys::fake::taps().len();
+            host_sys::fake::advance(300_000_000);
+            let pointer = host_sys::mouse::Pointer {
+                x: w / 2 + (1700.0 / scale).round() as i32,
+                y: h / 2 - (y as f32 / scale).round() as i32,
+                width: w,
+                height: h,
+                pressed: MOUSE_LEFT,
+                wheel: 0,
+                hidden: false,
+            };
+            assert!(pointer.x < w && pointer.y < h, "the click is inside the window");
+            host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+            m.tick(&mut crate::call::OwnThread, plain);
+            host_sys::fake::taps().len() - before
+        };
+        assert_eq!(click(&mut m, -1000), 1, "as drawn (up 1): in the box");
+        set_system_overlay_up(0.75);
+        set_system_overlay_footer_squeeze(0.75);
+        // (the bar squeezed about the bottom edge: the box's -1080..-960 draws at -1440..-1320 at 4:3)
+        assert_eq!(click(&mut m, -1000), 0, "4:3: above the drawn box");
+        assert_eq!(click(&mut m, -1300), 0, "4:3: still above the drawn box");
+        assert_eq!(click(&mut m, -1400), 1, "4:3: on the drawn box");
+        // (a forced keep mask: the overlay whole but the bar not squeezed; the box is where the game draws it, in
+        // the overlay's units: -1080..-960 over the whole height is -1440..-1280 in the middle 16:9's)
+        set_system_overlay_footer_squeeze(1.0);
+        assert_eq!(click(&mut m, -1300), 1, "4:3, bar not squeezed: on the box");
+        assert_eq!(click(&mut m, -1200), 0, "4:3, bar not squeezed: above the box");
+        set_system_overlay_footer_squeeze(1.0);
+        set_system_overlay_up(1.0);
+        assert!(host_sys::fake::taps().iter().all(|t| t.contains("B/")), "Back is B: {:?}", host_sys::fake::taps());
     }
 
     /// The built-in map cursor shown: the Map page's wheel is its own (the floors, fed by the UI over the map), with no

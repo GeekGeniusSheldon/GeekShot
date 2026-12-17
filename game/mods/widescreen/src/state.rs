@@ -105,12 +105,18 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
         placements: [0, 1, 2].map(|g| PLACEMENTS[g].load(Ordering::Relaxed)),
         hud_area: picture::hud_area(),
     };
-    let out = with_ui(|ui| {
-        let out = ui.tick(&inp, &GameMem);
-        // (the shape changes only here: published for the pane sites until the next present)
-        PANES_PLANNED.store(ui.panes_planned(), Ordering::Release);
-        out
-    });
+    // (RUNNING again under the planner's lock: `release` resets the prompt scales under it, so a present that
+    //  began before the stop cannot install a scale after it)
+    let Some(out) = with_ui(|ui| {
+        RUNNING.load(Ordering::Acquire).then(|| {
+            let out = ui.tick(&inp, &GameMem);
+            // (the shape changes only here: published for the pane sites until the next present)
+            PANES_PLANNED.store(ui.panes_planned(), Ordering::Release);
+            out
+        })
+    }) else {
+        return Sides::NONE;
+    };
     if out.changed {
         REMAKE.store(true, Ordering::Release);
     }
@@ -163,11 +169,15 @@ pub(crate) fn title_fill_now() -> bool {
 
 /// The mod stopped: the panes put back, nothing noted, the screens kept whole and the projection the game's.
 pub(crate) fn release() {
-    with_ui(|ui| ui.release(&mut GameMem));
+    with_ui(|ui| {
+        ui.release(&mut GameMem);
+        game_core::menus::set_system_overlay_units(1.0);
+        game_core::menus::set_system_overlay_up(1.0);
+        game_core::menus::set_system_overlay_footer_squeeze(1.0);
+    });
     // (the planner made new: nothing planned until the next start's first present)
     PANES_PLANNED.store(false, Ordering::Release);
     picture::set_keep_mask(picture::KEEP_ALL);
-    game_core::menus::set_system_overlay_units(1.0);
     game_core::menus::set_tab_spread(1.0);
     game_core::menus::pause_pages::set_menu_projection([1.0; 2]);
     QX.store(0, Ordering::Relaxed);
