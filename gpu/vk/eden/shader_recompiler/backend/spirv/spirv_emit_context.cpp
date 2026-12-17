@@ -669,9 +669,6 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
         mesh_info = program.mesh;
         DefineRescalingInputPushConstant();
     }
-    if (wants_draw_base && !draw_base_in_render_area) {   // (longshot, DrawBase)
-        DefineRescalingInputPushConstant();
-    }
     DefineMesh(program);
     DefineLocalMemory(program);
     DefineSharedMemory(program);
@@ -687,6 +684,12 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineAttributeMemAccess(program.info);
     DefineWriteStorageCasLoopFunction(program.info);
     DefineGlobalMemoryFunctions(program.info);
+    // (longshot, DrawBase) made after the global memory setup, which may ask for the page table's member: a vertex stage that
+    // loads DrawID and follows pointers gets both in its one push block (made earlier, the table's member was left out and its
+    // lookup read member 0)
+    if (wants_draw_base && !draw_base_in_render_area && rescaling_push_constants.value == 0) {
+        DefineRescalingInputPushConstant();
+    }
     DefineRescalingInput(program.info);
     // (longshot, NullShader) a stage that reads a presence bit has the push block that holds them, whatever else it reads: made
     // last, so that the members asked for above are in it (the render area's block holds them instead, DefineRenderArea)

@@ -22,10 +22,11 @@ holds it only to look. It runs vk_draw.cpp's own create_cached, play_cache_make,
   locks is taken: a pipeline is made with pcache, and in play with the generation's cache, while pcache_mu and the generation's
   lock are held alone by another thread; with them on, a pipeline made with pcache waits for pcache_mu;
 - worker_caches::runs and claim: a program variant's notes taken whole by one worker, cut at kRunMax, every item exactly once.
-In the source: device_policy.h turns the caches on for MoltenVK alone (RX_VK_WORKER_CACHES either way); precompile_at_create (the
-mesh fallback's compute pipelines) makes a set under worker_caches_on, enters it in its workers and merges it after the join (the
-start's preparation and precompile compile with pcache, as on main); prepare_run's compute warm keeps Intel's gate around its
-compile (#252); and pcache_mu is taken before the fetch lock in the save (#190's PcacheFetch).
+In the source: device_policy.h turns the caches on for MoltenVK alone (RX_VK_WORKER_CACHES either way), and prepare_run, precompile_run,
+precompile_warm and precompile_at_create each make a set under worker_caches_on, enter it in their workers and merge it after the
+join; precompile_run puts a program variant's notes together and hands them out in runs only with the caches on; prepare_run's
+compute warm keeps Intel's gate around its compile (#252) and goes through create_cached with the caches on; and pcache_mu is
+taken before the fetch lock in the save (#190's PcacheFetch).
 
 No GPU or game. python -I -B tests/test_worker_caches.py --headers <Vulkan-Headers/include> [--cxx clang++]
 """
@@ -523,6 +524,14 @@ def check_source(draw, vendor, fails):
         if text not in vendor:
             fails.append("device_policy.h lacks %s" % text)
     phases = {
+        "bool prepare_run(": ("worker_caches_on()", "worker_caches::Scope own_cache(caches.get());",
+                              'worker_caches_merge(*caches, "the compute warm")', "create_cached(guarded_compute_held, &ci, &pl)"),
+        "void precompile_run(": ("const bool own_caches = worker_caches_on();", "worker_caches::Scope own_cache(pre->caches.get());",
+                                 'worker_caches_merge(*pre->caches, "the precompile")', "worker_caches::claim(pre->next, pre->runs, &n)",
+                                 "pre->runs = worker_caches::runs(", "std::stable_sort(notes.begin(), notes.end()"),
+        "void precompile_warm(": ("worker_caches_on() && n", "worker_caches::Scope own_cache(caches.get());",
+                                  'worker_caches_merge(*caches, "the noted pipelines\' warm")',
+                                  'worker_caches_merge(*caches, "the compute pipelines\' warm")'),
         "void precompile_at_create(": ("worker_caches_on()", "worker_caches::Scope own_cache(pass->caches.get());",
                                        "worker_caches_merge(*pass->caches,"),
     }
@@ -537,15 +546,23 @@ def check_source(draw, vendor, fails):
                 fails.append("%s lacks %s" % (head.split("(")[0], text))
     # (each merge right after its workers are joined: warm_bounded::run joins its own; the precompile's stragglers left running
     # are merged as far as they got, the joined workers' after the join)
-    for head, joined in (("void precompile_at_create(", "t.join();\n        if (pass->caches) worker_caches_merge(*pass->caches,"),):
+    for head, joined in (("bool prepare_run(", 't.join();\n    if (caches) worker_caches_merge(*caches, "the compute warm")'),
+                         ("void precompile_at_create(", "t.join();\n        if (pass->caches) worker_caches_merge(*pass->caches,"),
+                         ("void precompile_run(", 't.join();\n        compute_counts();\n        if (pre->caches) '
+                                                 'worker_caches_merge(*pre->caches, "the precompile");')):
         if head in draw and joined not in block(draw, head):
             fails.append("%s does not merge its worker caches right after the join" % head.split("(")[0])
+    run = block(draw, "void precompile_run(") if "void precompile_run(" in draw else ""
+    if "if (own_caches)\n        std::stable_sort" not in run:
+        fails.append("precompile_run does not sort the notes with the worker caches alone (other drivers keep the notes' order)")
     # (#252: Intel's gate around the warm's compile, whichever cache it goes into; with the caches, create_cached's path, which
     # cached_compute would take under the gate a second time)
     warm = block(draw, "bool prepare_run(") if "bool prepare_run(" in draw else ""
     if "guarded_compute_held(pcache, &ci, &pl)" in warm and \
             "IntelDriverGate gate;" not in warm[warm.index("const auto warm_compute = "):warm.index("guarded_compute_held(pcache, &ci, &pl)")]:
         fails.append("prepare_run's compute warm compiles outside Intel's gate")
+    if "caches ? create_cached(guarded_compute_held, &ci, &pl) : guarded_compute_held(pcache, &ci, &pl)" not in warm:
+        fails.append("prepare_run's compute warm compiles with pcache whatever the worker caches")
     # (the worker caches' locks only where they are on; never with #190's fetch lock, and before it where both are)
     on = block(draw, "bool worker_caches_on() {") if "bool worker_caches_on() {" in draw else ""
     if "!pcache_fetch_lock_on()" not in on:

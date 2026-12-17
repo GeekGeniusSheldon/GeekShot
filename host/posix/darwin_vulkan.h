@@ -59,6 +59,11 @@ int hos_darwin_vulkan_driver(const char *requested, const char *user_files, int 
 /* Once: points VK_DRIVER_FILES at the packaged driver hos_darwin_vulkan_driver chose (setenv), logged. main() calls it after
    longshot_env.txt and before any other thread; the library's first load calls it too, so it is never later than that */
 void hos_darwin_vulkan_choose_driver(void);
+/* Once, from main() right after the driver's choice: RX_VK_METAL_CACHE_DIR handed to Metal before SDL, the Vulkan library or
+   any other thread can use Metal (host/posix/darwin_metal_cache.h), logged */
+void hos_darwin_metal_cache_ask(void);
+/* The renderer's thread, once its device is made (MkwVkHost.metal_cache_check): logs whether Metal took that folder */
+void hos_darwin_metal_cache_check(void);
 /* One library, retained for the process lifetime: SDL and the renderer must never use different loaders. */
 void *hos_darwin_vulkan_library(void);
 void hos_darwin_vulkan_sdl(void *module, int version);

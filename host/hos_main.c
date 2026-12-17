@@ -1200,6 +1200,11 @@ int main(int argc, char **argv) {
     {   /* (the packaged Vulkan driver, KosmicKrisp or MoltenVK, set in the environment before any thread reads it) */
         void hos_darwin_vulkan_choose_driver(void);
         hos_darwin_vulkan_choose_driver();
+        /* (RX_VK_METAL_CACHE_DIR: Metal fixes its shader cache's folder the first time anything in the process uses it, and
+           with a window that was before the renderer's thread started (start #35): asked here, before SDL is loaded and makes
+           the window, before the Vulkan library and before any other thread) */
+        void hos_darwin_metal_cache_ask(void);
+        hos_darwin_metal_cache_ask();
     }
 #endif
     driver_cache_room();

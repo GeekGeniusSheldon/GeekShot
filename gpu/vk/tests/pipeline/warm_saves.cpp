@@ -24,7 +24,7 @@ TEST_CASE("the long loops tick the save; the tick does not force it") {
                 {"prepare_progress_log(\"noted pipelines\", done.load(), total, t0, log_at);\n        warm_save_tick(save_at);",
                  "prepare_progress_log(\"compute pipelines\", computes_done.load(), computes.size(), c0, log_at);\n        warm_save_tick(save_at);"});
     CHECK(src_has(src_block(draw, "void precompile_run(void (*progress)(size_t done, size_t total))"),
-                  "prepare_progress_log(\"noted pipelines\", done.load(), total, built0, log_at);\n        warm_save_tick(save_at);"));
+                  "prepare_progress_log(\"noted pipelines\", done.load(), total, built0, log_at);\n            warm_save_tick(save_at);"));
     const std::string tick = src_block(draw, "void warm_save_tick(std::chrono::steady_clock::time_point& next)");
     CHECK(src_has(tick, "pipeline_cache_save(false)"));
     CHECK(!src_has(tick, "pipeline_cache_save(true)"));

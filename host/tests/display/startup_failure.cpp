@@ -186,6 +186,15 @@ static void hos_darwin_vulkan_choose_driver() {
     require(!loads && !inits && !threads && !windows && !offscreen, "Vulkan driver chosen after display or game work began");
     ++chose_driver;
 }
+// Darwin's main hands RX_VK_METAL_CACHE_DIR to Metal after longshot_env.txt (which may set it) and the driver's choice, and
+// before SDL is loaded, a window is made or any thread starts: Metal fixes its shader cache's folder on its first use, and with
+// a window that came before the renderer (host/posix/darwin_metal_cache.h, start #35)
+static int asked_metal_cache;
+[[maybe_unused]] static void hos_darwin_metal_cache_ask() {   // (unused by a main that never asks: the require below fails)
+    require(env_loads == 1 && chose_driver == 1 && !loads && !inits && !threads && !windows && !offscreen,
+            "Metal's shader cache folder asked before longshot_env.txt or the driver's choice, or after SDL, display or game work began");
+    ++asked_metal_cache;
+}
 #endif
 static int game_mod_tool(int, char**) { return -1; }   // (game/game.h: not the mod tools' command line, the game starts)
 static int game_start_args(int, char**) { return -1; }   // (game/game.h: no test mode's switches here, the game starts)
@@ -243,6 +252,7 @@ int fixture_main(int argc, char** argv) {
         require(game_argc == app_argc && game_argv == app_argv, "changed argument handoff");
 #if defined(__APPLE__)
         require(chose_driver == 1, "packaged Vulkan driver not chosen once at startup");
+        require(asked_metal_cache == 1, "Metal's shader cache folder not asked once at startup");
 #endif
         if (mode == "load_failure" || mode == "init_failure" || mode == "window_failure") {
             require(status == 1, "unexpected display failure did not exit nonzero");

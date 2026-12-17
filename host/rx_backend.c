@@ -841,6 +841,7 @@ static const MkwVkHost vk_host = {
     .guest_import_pin = hos_posix_guest_import_pin,
     .guest_import_unpin = hos_posix_guest_import_unpin,
     .guest_backing_generation = hos_posix_guest_backing_generation,
+    .metal_cache_check = hos_darwin_metal_cache_check,
 #endif
 };
 

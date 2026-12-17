@@ -50,6 +50,7 @@
 #include "fallback_size_policy.h"
 #include "fallback_lanes.h"
 #include "spirv_lengths.h"
+#include "private_memory.h"
 #include "vk_paths.h"
 #include "spirv_pack.h"
 #include "vk_internal.h"
@@ -909,6 +910,34 @@ bool read_code(FILE* in, std::mutex* mu, int64_t code_at, const Stage& st, std::
 }
 /// The bytes of a stage's code the record itself holds: none when they are in the store
 uint64_t program_cache_code_in_record(int64_t code_at, uint64_t words) { return (code_at & kInStore) ? 0 : words * 4; }
+// (longshot, GiantCompile2: precompile_handoff.h heavy_compile) a module of more than 100,000 words (a giant compile's): its local
+// memory's weight, the largest Private or Function array's access chains times its words, noted on the stage with its phis, so for
+// every translated program and every one read from the cache, whatever RX_VK_LMEM_LOG. The precompile compiles a heavy one alone.
+// macOS only: only the precompile under compiler_service (Metal's compiler service) reads it; elsewhere nothing is scanned
+static void note_local_weight(const Program& p, size_t k, const std::vector<uint32_t>& spirv) {
+#if defined(__APPLE__)
+    if (k >= p.stages.size() || spirv.size() <= 100000) return;
+    const private_memory::Sizes w = private_memory::scan(spirv.data(), spirv.size());
+    p.stages[k].local_weight = private_memory::local_weight(w.largest_chains, w.largest);
+#else
+    (void)p, (void)k, (void)spirv;
+#endif
+}
+
+// (longshot, MetalScratch: private_memory.h) RX_VK_LMEM_LOG=1: what stage k of p asks of memory a thread, noted on the stage for its
+// pipelines' first binds and logged once for the module; noted with its phis, so for every translated program and every one read
+// from the cache. Unset: nothing scanned
+static void note_private_memory(const Program& p, size_t k, const std::vector<uint32_t>& spirv) {
+    if (!private_memory::on() || k >= p.stages.size()) return;
+    const private_memory::Sizes s = private_memory::scan(spirv.data(), spirv.size());
+    const Stage& st = p.stages[k];
+    st.private_bytes = (uint32_t)std::min<uint64_t>(s.per_thread(), UINT32_MAX);
+    const uint32_t bits = (uint32_t)st.vk_stage;
+    for (const std::string& line : private_memory::census().note(private_memory::kind_name(p.compute, p.fallback, bits), p.key, p.variant,
+                                                                 k, private_memory::stage_name(bits), s, spirv.size(),
+                                                                 private_memory::min_bytes()))
+        logf("%s", line.c_str());
+}
 
 namespace {
 /// A stage of a program translated in this run, where its SPIR-V is in the shader store (the cache keeps what it saves there)
@@ -1015,6 +1044,9 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
             p.stages[k].calls = fallback_size::spirv_calls(spirv[k].data(), spirv[k].size());
             p.stages[k].lane_free = fallback_lanes::spirv_lane_free(spirv[k].data(), spirv[k].size());
             if (dev.policy.set_for_lengths) p.stages[k].array_length = spirv_lengths::array_length(spirv[k].data(), spirv[k].size());
+            p.stages[k].words = (uint32_t)std::min<size_t>(spirv[k].size(), UINT32_MAX);
+            note_private_memory(p, k, spirv[k]);   // (RX_VK_LMEM_LOG)
+            note_local_weight(p, k, spirv[k]);
         }
     descriptor_arrays_note(p);   // (its indexed descriptor arrays counted: every translated program passes here, vk_programs.cpp)
     // (it asks itself whether ray tracing is on; and with it off it still keeps a program the motion capture lists,
@@ -1223,6 +1255,9 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
             st.calls = fallback_size::spirv_calls(spirv.data(), spirv.size());
             st.lane_free = fallback_lanes::spirv_lane_free(spirv.data(), spirv.size());
             if (dev.policy.set_for_lengths) st.array_length = spirv_lengths::array_length(spirv.data(), spirv.size());
+            st.words = (uint32_t)std::min<size_t>(spirv.size(), UINT32_MAX);
+            note_private_memory(*p, (size_t)k, spirv);   // (RX_VK_LMEM_LOG)
+            note_local_weight(*p, (size_t)k, spirv);
             ok = ok && st.module;
         }
         ok = ok && answers_fit(*p, p->answers);   // (longshot: an answer past the stages or their slots: not this record)
@@ -1353,6 +1388,9 @@ bool complete_from(Program& p, FILE* in, std::mutex* mu, bool* busy = nullptr) {
     st.lane_free = fallback_lanes::spirv_lane_free(spirv.data(), spirv.size());
     if (dev.policy.set_for_lengths)   // (a light program's layout may be made already; MoltenVK's set_for_lengths alone reads it)
         st.array_length = spirv_lengths::array_length(spirv.data(), spirv.size());
+    st.words = (uint32_t)std::min<size_t>(spirv.size(), UINT32_MAX);
+    note_private_memory(p, 0, spirv);   // (RX_VK_LMEM_LOG)
+    note_local_weight(p, 0, spirv);
     module_id_learned(p.key, p.variant, st.module);   // (the next run's load makes its pipeline without this read: vk_programs.h)
     return true;
 }
@@ -2111,7 +2149,8 @@ unsigned prepare_cpus() {
     MEMORYSTATUSEX m{sizeof m};
     if (GlobalMemoryStatusEx(&m)) avail_mb = m.ullAvailPhys >> 20;
 #endif
-    return prepare_workers::count(half_cpus(), usable_cpus(), avail_mb, segment_heap(), prepare_reserved_mb());
+    // (macOS: every usable CPU, prepare_workers.h kEveryCpu)
+    return prepare_workers::count(half_cpus(), usable_cpus(), avail_mb, segment_heap(), prepare_reserved_mb(), prepare_workers::kEveryCpu);
 }
 
 } // namespace mkwvk

@@ -51,6 +51,8 @@ VkResult create_cached(VkResult (*create)(VkPipelineCache, const CI*, VkPipeline
     return create(nullptr, ci, pl);
 }
 bool intel_compiles_side_by_side();
+static bool compiles_watched() { return false; }   // (compiler_service, RX_VK_SLOW_COMPILE_S: off here)
+template <class F, class C> VkResult create_watched(F, const C*, VkPipeline*) { return VK_SUCCESS; }
 #include "cut/intel_gate.inc"
 #include "cut/intel_rows.inc"
 #include "cut/intel_cached.inc"
@@ -224,7 +226,7 @@ TEST_CASE("a dispatch's module on Intel: not waited for, counted, and its quick 
     CHECK(!src_has(d, "code_words"));
     CHECK(src_has(draw, "use.pipeline_made(made_how->load("));
     const std::string dispatch = src_block(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,");
-    std::string build = dispatch.substr(src_at(dispatch, "auto build = [job, on_worker, made_how] {"));
+    std::string build = dispatch.substr(src_at(dispatch, "auto build = [job, on_worker, made_how, board_on] {"));
     build = build.substr(0, src_at(build, "if (serial) jobs_push_serial(std::move(build)"));
     CHECK(src_has(build, "const bool quick = serial && intel_quick_compute() && !(ci.flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT);"));
     CHECK(src_has(build, "if (quick) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;"));

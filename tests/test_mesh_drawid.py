@@ -32,7 +32,7 @@ RUN_ALL_SKIP = {"windows": "builds the SPIR-V back end with test_seg_shader.py's
                            "Linux and macOS"}
 
 ROOT = Path(__file__).resolve().parents[1]
-SHAPES = ("task_cs", "mesh_cs", "mesh_only_cs", "vertex", "vertex_ra")
+SHAPES = ("task_cs", "mesh_cs", "mesh_only_cs", "vertex", "vertex_ra", "vertex_gm")
 
 
 def build(args, tree, folder):
@@ -91,7 +91,7 @@ def main():
             fails.append("modules %s, not %s" % (sorted(rows), sorted(want)))
         for name in sorted(rows):
             spv = tmp / "head-modules" / (name + ".spv")
-            r = subprocess.run([val, "--target-env", "vulkan1.3", str(spv)], capture_output=True, text=True)
+            r = subprocess.run([val, "--target-env", "vulkan1.3", "--uniform-buffer-standard-layout", str(spv)], capture_output=True, text=True)
             print("%s words %s spirv-val %d %s" % (name, rows[name]["words"], r.returncode, (r.stdout + r.stderr).strip()[:300]))
             if r.returncode:
                 fails.append("%s: spirv-val failed" % name)
@@ -105,6 +105,9 @@ def main():
             elif d.get("drawindex_builtin") != "0" or d.get("drawparameters") != "0" or d.get("draw_id_member") != "1":
                 fails.append("drawid-%s: not the pushed draw index (BuiltIn DrawIndex %s, DrawParameters %s, member at 76 %s)" %
                              (s, d.get("drawindex_builtin"), d.get("drawparameters"), d.get("draw_id_member")))
+            if s == "vertex_gm" and (d.get("guest_pages") != "1" or p.get("guest_pages") != "1"):
+                fails.append("%s-vertex_gm: a vertex stage that follows a pointer has no page table member in its push block" %
+                             ("drawid" if d.get("guest_pages") != "1" else "plain"))
             if p.get("draw_id_member") != "0" or p.get("drawindex_builtin") != "0":
                 fails.append("plain-%s: a stage that does not load DrawID has its member or builtin" % s)
         if args.base:

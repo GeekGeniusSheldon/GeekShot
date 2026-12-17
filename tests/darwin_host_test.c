@@ -1,6 +1,7 @@
-/* Game-free Darwin host behavior, linked to the real shim, fibers and jumps. */
+/* Game-free Darwin host behavior, linked to the real shim, fibers, jumps and profiler. */
 #include "hos.h"
 #include "darwin_fiber.h"
+#include "darwin_prof.h"
 #include <windows.h>
 #include <psapi.h>
 #include <dlfcn.h>
@@ -20,16 +21,29 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line=%d: %s (errno=%d winerr=%u)\n", __LINE__, #x, errno, GetLastError()); exit(1); } } while (0)
 __attribute__((returns_twice)) int recomp_sj_setjmp(void **);
 void hos_setjmp_return(Ctx *, uint64_t);
+static _Atomic unsigned log_seen;
+static _Atomic uint64_t profile_guest;
 void hos_log(const char *fmt, ...) {
     char line[8192];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
+    if (strstr(line, "prof: busiest threads")) atomic_fetch_or(&log_seen, 1);
+    if (strstr(line, "prof: threads in")) atomic_fetch_or(&log_seen, 2);
+    if (strstr(line, "prof-sample leaf")) atomic_fetch_or(&log_seen, 4);
+    if (strstr(line, "prof-sample ours")) atomic_fetch_or(&log_seen, 8);
     puts(line);
 }
 void hos_log_flush(void) { fflush(stdout); }
 int64_t hos_now_ns(void) { return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+/* The fixture has no guest. This authored registry entry lets HOS_SAMPLE_ALL exercise its guest selection,
+   in addition to the real kernel/shim thread names, without linking or running any game-derived object. */
+int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
+    if (!id || id != atomic_load(&profile_guest)) return 0;
+    snprintf(out, cap, "mkw_vk_fixture");
+    return 1;
+}
 static void until(_Atomic int *flag) {
     const int64_t end = hos_now_ns() + 5000000000LL;
     while (!atomic_load(flag) && hos_now_ns() < end) Sleep(1);
@@ -232,6 +246,17 @@ static DWORD WINAPI second_fiber_thread(void *arg) {
     recomp_sj_pop(slot);
     return 22;
 }
+static int symbol_is(uintptr_t pc, const void *function) {
+    Dl_info info;
+    return dladdr((const void *)pc, &info) && info.dli_saddr == function;
+}
+static void sample_fiber(HANDLE h) {
+    for (int i = 0; i < 10; i++) {
+        DarwinSample sample;
+        CHECK(darwin_prof_sample(GetThreadId(h), &sample) >= 2);
+        CHECK(symbol_is(sample.pc[0], (const void *)moving_fiber));
+    }
+}
 static void *fresh_root;
 static void fresh_fiber(void *arg) {
     (void)arg;
@@ -265,6 +290,7 @@ static void test_fibers(void) {
     CHECK(GetLastError() == ERROR_INVALID_PARAMETER);
     CHECK(ConvertFiberToThread());
     guarded(fiber_stack);
+    sample_fiber(a);
     atomic_store(&allow_a, 1);
     CHECK(WaitForSingleObject(a, 5000) == WAIT_OBJECT_0);
     DWORD code;
@@ -285,6 +311,7 @@ static void test_fibers(void) {
     HANDLE b = CreateThread(NULL, 0, second_fiber_thread, NULL, 0, NULL);
     CHECK(b);
     until(&b_waiting);
+    sample_fiber(b);
     atomic_store(&allow_b, 1);
     CHECK(WaitForSingleObject(b, 5000) == WAIT_OBJECT_0);
     CHECK(GetExitCodeThread(b, &code) && code == 22);
@@ -304,9 +331,90 @@ static void test_fibers(void) {
         CHECK(GetExitCodeThread(h, &code) && code == (i == 1 ? 73u : 0u));
         CHECK(CloseHandle(h));
     }
-    puts("fibers migration=after_creator_exit nonlocal=root_and_fiber native_TLS=current guards=both_native_pages exit_modes=3");
+    puts("fibers migration=after_creator_exit nonlocal=root_and_fiber native_TLS=current guards=both_native_pages interrupted_samples=20 exit_modes=3");
 }
 
+static _Atomic int sampling_ready, sampling_end;
+static volatile uint64_t sink;
+/* A real call forces the framed canary to keep its own record on arm64. -fno-omit-frame-pointer alone
+   permits leaf-frame omission there. The original frameless loop is tested separately below, not waived. */
+__attribute__((noinline, optnone)) static uint64_t sampling_seed(void) { return atomic_load(&profile_guest); }
+__attribute__((noinline, optnone)) void sample_leaf(void) {
+    sink = sampling_seed();
+    atomic_store(&sampling_ready, 1);   /* publish only after returning into the framed target */
+    while (!atomic_load(&sampling_end)) { sink++; __asm__ volatile("" ::: "memory"); }
+}
+__attribute__((noinline, optnone)) void sample_frameless(void) {
+    atomic_store(&sampling_ready, 1);
+    while (!atomic_load(&sampling_end)) { sink++; __asm__ volatile("" ::: "memory"); }
+}
+__attribute__((noinline)) void sample_middle(void) { sample_leaf(); sink++; }
+__attribute__((noinline)) void sample_outer(void) { sample_middle(); sink++; }
+static DWORD WINAPI sampling_thread(void *arg) {
+    CHECK(SetThreadDescription(GetCurrentThread(), L"mkw_vk_fixture") == S_OK);
+    atomic_store(&profile_guest, darwin_thread_id(GetCurrentThread()));
+    if (arg) sample_frameless();
+    else sample_outer();
+    return 0;
+}
+static void test_sampling(int profile) {
+    HANDLE h = CreateThread(NULL, 0, sampling_thread, NULL, 0, NULL);
+    CHECK(h);
+    until(&sampling_ready);
+    DarwinProfileThread threads[128];
+    int omitted;
+    const int n = darwin_prof_threads(threads, 128, &omitted);
+    CHECK(n > 0 && !omitted);
+    int found = 0;
+    for (int i = 0; i < n; i++)
+        if (threads[i].id == darwin_thread_id(h)) {
+            CHECK(!strcmp(threads[i].name, "mkw_vk_fixture"));
+            found++;
+        }
+    CHECK(found == 1);
+    darwin_prof_release(threads, n);
+    unsigned interrupted = 0, callers = 0;
+    for (int i = 0; i < 100; i++) {
+        DarwinSample sample;
+        const int frames = darwin_prof_sample(GetThreadId(h), &sample);
+        CHECK(frames >= 3 && sample.error == KERN_SUCCESS);
+        interrupted += symbol_is(sample.pc[0], (const void *)sample_leaf);
+        int middle = 0, outer = 0;
+        for (int k = 1; k < frames; k++) {
+            middle |= symbol_is(sample.pc[k], (const void *)sample_middle);
+            outer |= symbol_is(sample.pc[k], (const void *)sample_outer);
+        }
+        callers += middle && outer;
+    }
+    printf("framed_sampling interrupted_PC=%u caller_chains=%u required=100\n", interrupted, callers);
+    CHECK(interrupted == 100 && callers == 100);
+    DarwinSample self;
+    CHECK(!darwin_prof_sample(GetCurrentThreadId(), &self) && self.error == KERN_INVALID_ARGUMENT);
+    if (profile) {
+        hos_prof_start();
+        const int64_t end = hos_now_ns() + 5000000000LL;
+        while (atomic_load(&log_seen) != 15 && hos_now_ns() < end) Sleep(20);
+        CHECK(atomic_load(&log_seen) == 15);
+    }
+    atomic_store(&sampling_end, 1);
+    CHECK(WaitForSingleObject(h, 5000) == WAIT_OBJECT_0 && CloseHandle(h));
+    printf("sampling requested=100 interrupted_PC=%u caller_chains=%u self_refused=1 live_profiler=%d\n", interrupted, callers, profile);
+    atomic_store(&sampling_ready, 0);
+    atomic_store(&sampling_end, 0);
+    h = CreateThread(NULL, 0, sampling_thread, (void *)(uintptr_t)1, 0, NULL);
+    CHECK(h);
+    until(&sampling_ready);
+    unsigned frameless = 0;
+    for (int i = 0; i < 100; i++) {
+        DarwinSample sample;
+        CHECK(darwin_prof_sample(GetThreadId(h), &sample) >= 1);
+        frameless += symbol_is(sample.pc[0], (const void *)sample_frameless);
+    }
+    atomic_store(&sampling_end, 1);
+    CHECK(WaitForSingleObject(h, 5000) == WAIT_OBJECT_0 && CloseHandle(h));
+    printf("frameless_sampling interrupted_PC=%u required=100 omitted_callers=not_claimed\n", frameless);
+    CHECK(frameless == 100);
+}
 static void test_modules(void) {
     char path[MAX_PATH], loaded[MAX_PATH];
     const DWORD n = GetModuleFileNameA(NULL, path, sizeof path);
@@ -354,11 +462,14 @@ static void test_memory(void) {
 }
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    (void)argc, (void)argv;
-    test_threads();
-    test_fibers();
-    test_modules();
-    test_memory();
+    if (argc == 2 && !strcmp(argv[1], "--profile")) test_sampling(1);
+    else {
+        test_threads();
+        test_fibers();
+        test_modules();
+        test_memory();
+        test_sampling(0);
+    }
     puts("darwin_host PASS");
     return 0;
 }

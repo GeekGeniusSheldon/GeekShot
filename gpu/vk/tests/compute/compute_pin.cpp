@@ -82,5 +82,5 @@ TEST_CASE("every game compute pipeline pins through the rule, from the program's
     const std::string refuse = "if (gate && compute_refused(compute_described, compute_pinned(ci))) gate = nullptr, stopped = true;";
     CHECK(src_at(turn, refuse) < src_at(turn, "gate->enter("));
     CHECK(src_has(src_block(draw, "VkResult cached_compute("), "if (!turn.ok()) return *pl = VK_NULL_HANDLE,"));
-    CHECK(src_has(prepare, "if (turn.ok() && guarded_compute_held("));
+    CHECK(src_has(prepare, "if (turn.ok()) {\n                const Tagged tagged(compute_tag(p));"));   // (longshot: warm_variant's compile, through the worker caches)
 }

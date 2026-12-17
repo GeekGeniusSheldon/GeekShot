@@ -37,6 +37,9 @@
 #if defined(__x86_64__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
+#if defined(__APPLE__)
+#include "posix/darwin_prof.h"
+#endif
 #ifdef __EMSCRIPTEN__
 #include <sched.h>
 #include <stdatomic.h>
@@ -740,13 +743,20 @@ int hos_thread_handles(HANDLE *out, const char **names, int max) {
 }
 
 #if defined(__APPLE__)
-/* The host's profiler has no macOS sampler yet (host/posix/prof.c reads Linux's /proc): asked for, it says so */
-void hos_prof_start(void) {
-    static const char *const asked[] = {"HOS_PROFILE", "HOS_THREAD_TIMES", "HOS_WATCH"};
-    for (int i = 0; i < 3; i++)
-        if (getenv(asked[i]) && *getenv(asked[i])) hos_log("prof: %s is not available on macOS", asked[i]);
+int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    int found = 0;
+    out[0] = 0;
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads; i++) {
+        if (!threads[i]->handle || darwin_thread_id(threads[i]->handle) != id) continue;
+        snprintf(out, cap, "%s", threads[i]->name);
+        found = 1;
+        break;
+    }
+    ReleaseSRWLockShared(&threads_lock);
+    return found;
 }
-void hos_prof_relist(void) {}
 #endif
 
 /* (mkw-recomp) Every guest thread's name and guest registers as of its last call out of lifted code, with its

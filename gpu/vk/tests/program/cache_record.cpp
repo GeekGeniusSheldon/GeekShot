@@ -1,6 +1,7 @@
 // longshot_programs.bin's records (vk_progcache.cpp, cut over memory/model_progcache.h): the Reader stays in a record's bytes,
 // descriptor counts are bounded, a head comes back whole (fallback or not; the prediction once read 0 programs), and the
 // source: one stamp for the cache, the index after its record, the cache's reads outside the translator stamp's files.
+#include "gpu/vk/private_memory.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "source_text.h"

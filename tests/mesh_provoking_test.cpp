@@ -219,6 +219,7 @@ uint64_t fallback_buffer_address(VkBuffer b) { return (uint64_t)reinterpret_cast
 uint32_t mesh_count_word() { return 0; }
 uint64_t fallback_count_bytes(const DrawArgs& d) { return (uint64_t)std::max(d.max, 1) * (uint64_t)(d.stride > 0 ? d.stride : 8); }
 bool bind_descriptors(VkCommandBuffer, VkPipelineBindPoint, const Program&) { return true; }
+void private_memory_bound(VkPipeline, const Program&, bool, int = -1) {}
 VkBuffer mesh_conv_buf = VK_NULL_HANDLE;
 uint64_t mesh_conv_off = 0;
 uint64_t fallback_indirect_input = 0, fallback_payload_address = 0, fallback_records_address = 0;

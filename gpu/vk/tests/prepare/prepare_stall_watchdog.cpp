@@ -142,7 +142,7 @@ TEST_CASE("the run's watchdog, its parts' progress and its ends in the source") 
     std::string flat;   // (whitespace folded)
     for (char ch : precompile) if (!std::isspace((unsigned char)ch) || (!flat.empty() && flat.back() != ' ')) flat += std::isspace((unsigned char)ch) ? ' ' : ch;
     CHECK(src_has(flat, "prepare_only_run && next.load() >= total && prepare_compiling() && prepare_compiler_busy() ? 0 : stall_s;"));
-    CHECK((src_has(precompile, "std::chrono::seconds(limit_s)") && src_has(precompile, "static const bool prepare_only_run = env_on(\"LONGSHOT_PREPARE_ONLY\");")));
+    CHECK(src_has(precompile, "static const bool prepare_only_run = env_on(\"LONGSHOT_PREPARE_ONLY\");"));   // (precompile_handoff.h wait)
     CHECK(!src_has(precompile, "900"));
     CHECK(src_has(src_block(draw, "bool prepare_long_compiles() {"), "return dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;"));
 }

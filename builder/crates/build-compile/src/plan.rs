@@ -557,6 +557,7 @@ pub(crate) fn host_sources(host: &Path, posix: &Path, linux: bool, macos: bool, 
                 "darwin_control_sockets.c",
                 "darwin_cpu.c",
                 "darwin_guest_mem.c",
+                "darwin_prof.c",
                 "darwin_vulkan.c",
                 "darwin_wait_state.c",
             ]

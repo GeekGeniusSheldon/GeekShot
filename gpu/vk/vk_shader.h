@@ -48,6 +48,16 @@ struct Stage {
     // above: 1, 0, or -1 while its SPIR-V has not been seen, a compute program read from the cache without its code until its first
     // dispatch reads it (program_cache_read_light). vk_draw.cpp layout_pushes, MoltenVK's set_for_lengths
     mutable int8_t array_length = -1;
+    // (longshot) its SPIR-V's size in 32-bit words, noted with phis above: what a slow compile's line gives and the precompile's
+    // order sorts by where Metal's compiler service compiles (precompile_handoff.h); 0 while its SPIR-V has not been seen
+    mutable uint32_t words = 0;
+    // (longshot, MetalScratch) with RX_VK_LMEM_LOG=1, its SPIR-V's Private and Function bytes a thread (private_memory.h), noted
+    // with phis above; 0 with the switch unset or while its SPIR-V has not been seen. vk_draw.cpp names first binds by it
+    mutable uint32_t private_bytes = 0;
+    // (longshot, GiantCompile2) for SPIR-V of more than 100,000 words, its local memory's weight (private_memory.h
+    // local_weight: the largest Private or Function array's access chains times its words), noted with phis above: the precompile
+    // compiles a heavy one alone (heavy_compile). 0 for smaller modules, off macOS, and while its SPIR-V has not been seen
+    mutable uint64_t local_weight = 0;
 };
 
 /// A texture handle the stage reads from a storage buffer: its handle program (Shader::Info::handle_programs, Eden's

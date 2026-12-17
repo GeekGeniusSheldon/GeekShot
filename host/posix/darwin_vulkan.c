@@ -6,6 +6,7 @@
 #if defined(__APPLE__)
 #include "darwin_vulkan.h"
 #include "darwin_process.h"
+#include "darwin_metal_cache.h"
 #include <dlfcn.h>
 #include <limits.h>
 #include <pthread.h>
@@ -127,6 +128,12 @@ void hos_darwin_vulkan_choose_driver(void) {
     pthread_once(&driver_once, choose_driver);
 }
 
+/* RX_VK_METAL_CACHE_DIR (darwin_metal_cache.h): asked once by main(), after longshot_env.txt (which may set it) and before SDL,
+   the Vulkan library or any other thread; checked by the renderer once its device is made (MkwVkHost.metal_cache_check), on a
+   thread started after the ask */
+static DarwinMetalCacheAsked metal_cache_asked;
+void hos_darwin_metal_cache_ask(void) { metal_cache_asked = darwin_metal_cache_ask(darwin_metal_cache_system(), hos_log); }
+void hos_darwin_metal_cache_check(void) { darwin_metal_cache_check(&metal_cache_asked, hos_log); }
 
 static pthread_once_t library_once = PTHREAD_ONCE_INIT;
 static void *library;

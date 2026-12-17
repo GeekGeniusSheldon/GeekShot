@@ -25,16 +25,16 @@ constexpr u32 kBuiltInDecoration{11};       // (spv::DecorationBuiltIn)
 // before the change too, for --base)
 constexpr u32 kDrawIdOffset{Backend::SPIRV::MESH_FIRST_PUSH_OFFSET + 4};
 
-enum class Shape { Task, MeshAfterTask, MeshOnly, Vertex, VertexRenderArea };
+enum class Shape { Task, MeshAfterTask, MeshOnly, Vertex, VertexRenderArea, VertexGlobal };
 const char* name_of(Shape s) {
     return s == Shape::Task ? "task_cs" : s == Shape::MeshAfterTask ? "mesh_cs" : s == Shape::MeshOnly ? "mesh_only_cs"
-         : s == Shape::Vertex ? "vertex" : "vertex_ra";
+         : s == Shape::Vertex ? "vertex" : s == Shape::VertexRenderArea ? "vertex_ra" : "vertex_gm";
 }
 
 /// The program: storage buffer 0's word at lane * 4 (compute-like stages) or 0 (the vertex stage) is the draw index, or 7
 void build(Fixture& f, Shape shape, bool draw_id) {
     IR::Block& b{f.block()};
-    const bool vertex{shape == Shape::Vertex || shape == Shape::VertexRenderArea};
+    const bool vertex{shape == Shape::Vertex || shape == Shape::VertexRenderArea || shape == Shape::VertexGlobal};
     const Stage stage{shape == Shape::Task ? Stage::Task : vertex ? Stage::VertexB : Stage::Mesh};
     f.program.stage = stage;
     const bool workgroups{stage != Stage::VertexB};
@@ -53,6 +53,11 @@ void build(Fixture& f, Shape shape, bool draw_id) {
     const IR::U32 lane{workgroups ? ir.LocalInvocationIdX() : ir.Imm32(0u)};
     const IR::U32 value{draw_id ? ir.GetAttributeU32(IR::Attribute::DrawID) : ir.Imm32(7u)};
     append(b, Op::WriteStorage32, {ir.Imm32(0u), ir.ShiftLeftLogical(lane, ir.Imm32(2u)), value});
+    if (shape == Shape::VertexGlobal) {   // (and a load through a guest pointer read from constant buffer 3: the page table's lookup)
+        const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(3u), ir.Imm32(0x400u)),
+                                                                     ir.GetCbuf(ir.Imm32(3u), ir.Imm32(0x404u))))};
+        append(b, Op::WriteStorage32, {ir.Imm32(0u), ir.Imm32(4u), ir.LoadGlobal32(address)});
+    }
     IR::IREmitter tail{b};
     tail.Epilogue();
     f.finish();
@@ -60,6 +65,11 @@ void build(Fixture& f, Shape shape, bool draw_id) {
     Optimization::CollectShaderInfoPass(env, f.program);
     f.program.info.storage_buffers_descriptors.push_back({0, 0x10, 1, true});
     if (shape == Shape::VertexRenderArea) f.program.info.uses_render_area = true;
+    if (shape == Shape::VertexGlobal) {   // (as gm_loop_ir.cpp's: c0 read by the back end, c3 the program's)
+        add_cbuf(f.program.info, 0);
+        add_cbuf(f.program.info, 3);
+        f.program.info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;
+    }
 }
 
 RuntimeInfo runtime(Shape shape) {
@@ -71,6 +81,7 @@ RuntimeInfo runtime(Shape shape) {
 }
 
 /// MODULE name=<..> words=<n> drawindex_builtin=<0|1> drawparameters=<0|1> push_offsets=<a,b,..> draw_id_member=<0|1> loads=<0|1>
+/// guest_pages=<0|1> (a member at GUEST_PAGES_PUSH_OFFSET)
 void report(const std::string& name, const std::vector<u32>& code, bool loads) {
     const Module m{parse(code)};
     bool builtin{}, member{};
@@ -85,9 +96,11 @@ void report(const std::string& name, const std::vector<u32>& code, bool loads) {
     }
     std::string list;
     for (const u32 o : offsets) list += (list.empty() ? "" : ",") + std::to_string(o);
-    std::printf("MODULE name=%s words=%zu drawindex_builtin=%d drawparameters=%d push_offsets=%s draw_id_member=%d loads=%d\n",
+    std::printf("MODULE name=%s words=%zu drawindex_builtin=%d drawparameters=%d push_offsets=%s draw_id_member=%d loads=%d "
+                "guest_pages=%d\n",
                 name.c_str(), code.size(), builtin ? 1 : 0, m.capabilities.contains(kDrawParameters) ? 1 : 0,
-                list.empty() ? "-" : list.c_str(), member ? 1 : 0, loads ? 1 : 0);
+                list.empty() ? "-" : list.c_str(), member ? 1 : 0, loads ? 1 : 0,
+                offsets.contains(Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET) ? 1 : 0);
 }
 
 }   // namespace md
@@ -103,7 +116,7 @@ int main(int argc, char** argv) {
     try {
         const Profile renderer{renderer_profile()};
         for (const md::Shape shape : {md::Shape::Task, md::Shape::MeshAfterTask, md::Shape::MeshOnly, md::Shape::Vertex,
-                                     md::Shape::VertexRenderArea})
+                                     md::Shape::VertexRenderArea, md::Shape::VertexGlobal})
             for (const bool draw_id : {false, true}) {
                 Fixture f;
                 md::build(f, shape, draw_id);

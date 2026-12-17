@@ -33,6 +33,7 @@
 #include <malloc.h>   // (malloc_trim: compute_gate.h trims)
 #endif
 #if defined(__APPLE__)
+#include <pthread/qos.h>   // (the precompile's workers below the game's QoS class: compile_qos_apply)
 #endif
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -77,9 +78,11 @@
 #include "upscaler_rows.h"
 #include "linux_pressure.h"
 #include "pcache_stamp.h"
+#include "prepare_workers.h"   // (kEveryCpu: the preparation's log line)
 #include "worker_caches.h"     // (a pipeline cache per preparation worker: dev.policy.worker_caches)
 #include "pcache_load.h"     // (longshot: whether the pipeline cache file is read)
 #include "nvidia_cache_limit.h"   // (longshot: how big NVIDIA's own shader cache may grow)
+#include "precompile_handoff.h"   // (the precompile behind the game, slow compiles named: dev.policy.compiler_service)
 #include "skip_log.h"   // (RX_VK_SKIP_LOG: each dispatch left out named once, dispatch's skip_named)
 #ifndef _WIN32
 #include <unistd.h>          // (sysconf: the RAM, pcache_load_off)
@@ -114,6 +117,7 @@
 #include "quad_draws.h"   // (IndirectQuads: the triangles a quad becomes)
 #include "widen8.h"   // (Widen8: restart-off 8-bit draws' indices widened zero-extended by LS at the draw, MoltenVK only: index8_raw)
 #include "mesh_batch.h"   // (MeshBatch: on MoltenVK, a pass's mesh fallback draws in that pass, their dispatches first)
+#include "private_memory.h"   // (MetalScratch: RX_VK_LMEM_LOG's first binds; log-only)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/clear_f_frag_spv.h"

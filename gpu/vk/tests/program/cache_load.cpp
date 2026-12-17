@@ -1,6 +1,7 @@
 // The program cache's loader (vk_progcache.cpp, cut over memory/model_progcache.h), each case in its own process: a bad
 // record's modules are all let go, none twice; a compute program's first dispatch reads its variants without their code, then
 // only the taken one's, and takes the same variants either way (RX_VK_LOAD_ALL_VARIANTS=1, the shader store or not).
+#include "gpu/vk/private_memory.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"

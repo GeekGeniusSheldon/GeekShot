@@ -159,6 +159,7 @@ uint64_t mesh_convert_bytes(const DrawArgs& d) {
 }
 uint64_t mesh_census_row(const Program&) { return 0; }
 void cmd_update_buffer(VkCommandBuffer, VkBuffer, uint64_t, uint64_t, const void*) {}
+void private_memory_bound(int, const Program&, bool, int = -1) {}
 bool fallback_record_count(VkCommandBuffer, Program&, const DrawArgs&, FallbackBuffers&, const FallbackRotation&) { return false; }
 uint32_t fallback_draw_id = 0;
 uint64_t fallback_draw_offset = 0;

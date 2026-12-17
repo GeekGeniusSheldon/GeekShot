@@ -346,7 +346,11 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     }
     std::sort(held.begin(), held.end());
     std::vector<std::string> want_held = {"return create_cached(guarded_compute_held, ci, pl);", "return guarded_compute_held(cache, ci, out);",
-                                          "if (turn.ok() && guarded_compute_held(pcache, &ci, &pl) == VK_SUCCESS && pl) {",
+                                          // (the port: the compiler service's watched create, and prepare_run through the worker caches)
+                                          "if (compiles_watched()) return create_watched(guarded_compute_held, ci, pl);   // (longshot: compiler_service, RX_VK_SLOW_COMPILE_S)",
+                                          "const VkResult r = caches && compiles_watched() ? create_watched(guarded_compute_held, &ci, &pl)",
+                                          ": caches ? create_cached(guarded_compute_held, &ci, &pl) : guarded_compute_held(pcache, &ci, &pl);",   // (two calls, the line twice)
+                                          ": caches ? create_cached(guarded_compute_held, &ci, &pl) : guarded_compute_held(pcache, &ci, &pl);",
                                           // (cached_compute's ask of the caches before its turn: compiles nothing)
                                           "if (!asking.busy && create_cached(guarded_compute_held, &ask, &hit) == VK_SUCCESS) return *pl = hit, VK_SUCCESS;"};
     std::sort(want_held.begin(), want_held.end());
@@ -413,8 +417,9 @@ TEST_CASE("every compile of a game compute program takes its turn at the gate fi
     // is built again in play, not left out)
     const std::string at_create = fn(draw, "void precompile_at_create(void (*progress)(size_t done, size_t total)) {");
     CHECK(src_has(at_create, "compute_turn_cancel = &pass->gone;"));
-    CHECK(src_has(at_create, "store(!made && compute_turn_cancelled ? 0 : 2"));
-    CHECK(src_has(fn(draw, "bool fallback_compute_pipelines(Program& p) {"), "if (compute_turn_cancelled) {"));
+    CHECK(src_has(at_create, "store(fallback_state_after(made)"));
+    CHECK(src_has(fn(draw, "bool fallback_compute_pipelines(Program& p) {"), "if (compute_turn_cancelled || service_skipped) {"));
+    CHECK(src_has(fn(draw, "int fallback_state_after(bool made) {"), "!made && fallback_retry ? 0 : 2"));
     const std::string cgroup = read_repo_file("gpu/vk/compute_gate.h");
     for (const char* needle : {"\"/proc/self/cgroup\"", "/memory.max", "/memory.current", "cgroup_room_mb(max, current)"}) {
         CAPTURE(needle);

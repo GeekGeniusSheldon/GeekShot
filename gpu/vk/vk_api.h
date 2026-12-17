@@ -483,6 +483,9 @@ typedef struct MkwVkHost {
     /* (macOS, version 109) A number for guest offsets [lo, hi) that changes whenever the host replaces pages there or
        changes their protection (host/posix/darwin_guest_mem.c): a refused import is asked again only once it changed. */
     uint64_t (*guest_backing_generation)(uint64_t lo, uint64_t hi);
+    /* (macOS, version 110) RX_VK_METAL_CACHE_DIR: the host asked Metal for that folder at its start, before anything used Metal
+       (host/posix/darwin_metal_cache.h); called once the device is made, it logs whether Metal took it */
+    void (*metal_cache_check)(void);
 #endif
 } MkwVkHost;
 

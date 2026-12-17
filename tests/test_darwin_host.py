@@ -1,7 +1,7 @@
 """Narrow game-free Darwin host lifecycle/process/diagnostic checks (macOS 14.4 target).
 
 Uses the existing arm64_host check's real, game-independent runtime-header generator and jump ABI fixture,
-then real host objects for threads, migrating fibers, and module/memory queries.
+then real host objects for threads, migrating fibers, module/memory queries and interrupted-PC profiling.
 Child spawning, same-PID restart, concurrent unflagged socket creation, and IPC use authored local processes.
 The menu's three process functions are compiled verbatim; their desktop targets are redirected to an authored
 substitute, never open/pbcopy/a browser/Discord. No game, Vulkan device or performance measurement.
@@ -49,7 +49,7 @@ def check(args, out):
         return 1
     generated = cpu_out / "generated"
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "SDKROOT", "DEVELOPER_DIR") if k in os.environ}
-    helper_names = ("darwin_wait", "darwin_mem", "darwin_fault", "darwin_process", "win32_posix")
+    helper_names = ("darwin_wait", "darwin_mem", "darwin_fault", "darwin_process", "darwin_prof", "win32_posix")
     inputs = [source / "host" / "posix" / (name + suffix)
               for name in (*helper_names, "darwin_cpu", "darwin_fiber") for suffix in (".c", ".h")
               if (source / "host" / "posix" / (name + suffix)).is_file()]
@@ -75,7 +75,7 @@ def check(args, out):
         objects = {}
         for name in helper_names:
             obj = target / (name + ".o")
-            warnings = ["-Wall", "-Wextra"] + (["-Werror"] if name == "darwin_process" else [])
+            warnings = ["-Wall", "-Wextra"] + (["-Werror"] if name in ("darwin_process", "darwin_prof") else [])
             code, _ = cpu.run([args.cc, *flags, *warnings, "-c", "host/posix/" + name + ".c", "-o", str(obj)], source, env, target, name)
             if code:
                 failures += 1
@@ -96,15 +96,30 @@ def check(args, out):
         failures += bool(code)
         if all(name in objects for name in helper_names):
             executable = target / "darwin_host_test"
+            exported = ["-Wl,-export_dynamic"]
+            for name in ("sample_leaf", "sample_middle", "sample_outer", "sample_frameless", "moving_fiber"):
+                exported.append("-Wl,-exported_symbol,_" + name)
             cpu_objects = [cpu_out / arch / (name + ".o") for name in ("hos_setjmp", "darwin_cpu", "darwin_fiber")]
             code, _ = cpu.run([args.cc, *flags, "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/darwin_host_test.c"),
                                str(ROOT / "tests/darwin_fiber_registers.S"),
                                *(str(objects[name]) for name in helper_names), *(str(obj) for obj in cpu_objects),
-                               "-Wl,-dead_strip", "-o", str(executable)], source, env, target, "host-link")
+                               "-Wl,-dead_strip", *exported, "-o", str(executable)], source, env, target, "host-link")
             failures += bool(code)
             if not code:
                 code, _ = cpu.run([*launcher, str(executable)], source, env, target, "host-execute", timeout=30)
                 failures += bool(code)
+                profile_env = dict(env, HOS_PROFILE="1", HOS_THREAD_TIMES="1", HOS_SAMPLE="mkw_vk_fixture",
+                                   HOS_SAMPLE_FILE=str(target / "single.samples"), HOS_SAMPLE_ALL=str(target / "all.samples"))
+                (target / "all.samples.go").write_text("authored fixture\n", encoding="utf-8")
+                code, _ = cpu.run([*launcher, str(executable), "--profile"], source, profile_env, target, "profile-execute", timeout=15)
+                failures += bool(code)
+                if not code:
+                    one = (target / "single.samples").read_text(encoding="utf-8").splitlines()
+                    every = (target / "all.samples").read_text(encoding="utf-8").splitlines()
+                    good = bool(one) and all("+" in row and ";" in row for row in one)
+                    good = good and any(" mkw_vk_fixture|" in row and ";" in row for row in every)
+                    print(f"profile_files arch={arch} single_lines={len(one)} all_lines={len(every)} valid={int(good)}", flush=True)
+                    failures += not good
         if "darwin_process" in objects and "hos_relaunch" in objects:
             executable = target / "darwin_process_test"
             code, _ = cpu.run([args.cc, *flags, "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/darwin_process_test.c"),
