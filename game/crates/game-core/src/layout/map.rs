@@ -71,6 +71,11 @@ pub const PANE_TRANSFORM: u64 = 0x28;
 pub const PANE_TRANSFORM_FLOATS: usize = 12;
 /// A pane's own width and height (two floats).
 pub const PANE_SIZE: u64 = 0x58;
+/// A pane's own scale, across and up: every map layer divides an icon's spot by its parent pane's before that pane
+/// draws it.
+pub const PANE_SCALE_X: Field<f32> = Field::new(0x60);
+/// ... up.
+pub const PANE_SCALE_Y: Field<f32> = Field::new(0x64);
 /// The most panes a layout's table is read for.
 pub const PANES_MAX: u16 = 1024;
 /// The longest pane name read.
