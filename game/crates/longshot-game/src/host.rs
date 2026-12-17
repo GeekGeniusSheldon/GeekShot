@@ -5,6 +5,8 @@ use core::ffi::{c_char, c_int};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use host_sys::files::save_user;
+
 /// `hos_mem_region`'s classes.
 pub use host_sys::mem::region;
 
@@ -83,20 +85,6 @@ pub fn zs_read_file(path: &Path, limit: usize) -> Option<Vec<u8>> {
     host_sys::files::zs_read(path, limit)
 }
 
-/// The save folder's last part (the user id), `None` before the game mounted its saves (storage's `save_user`).
-#[must_use]
-pub fn save_user() -> Option<String> {
-    host_sys::files::save_root().and_then(|root| last_part(&root))
-}
-
-/// A path's last part, its trailing slashes dropped.
-#[must_use]
-pub fn last_part(path: &str) -> Option<String> {
-    let t = path.trim_end_matches('/');
-    let last = t.rsplit('/').next().unwrap_or(t);
-    (!last.is_empty()).then(|| last.to_owned())
-}
-
 /// The class of guest memory `[addr, addr + size)` is wholly in ([`region`]), 0 when not wholly mapped.
 #[must_use]
 pub fn mem_region(addr: u64, size: u64) -> i32 {
@@ -120,16 +108,4 @@ pub fn movie_stats() -> [i64; 5] {
 #[must_use]
 pub fn version_text() -> *const c_char {
     host_sys::info::version_c()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_save_folders_last_part_is_the_user() {
-        assert_eq!(last_part("C:/game/user/save/0123abcd/").as_deref(), Some("0123abcd"));
-        assert_eq!(last_part("abc").as_deref(), Some("abc"));
-        assert_eq!(last_part("/"), None);
-    }
 }

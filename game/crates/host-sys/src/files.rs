@@ -38,7 +38,7 @@ pub fn zs_write(path: &Path, data: &[u8]) -> bool {
     unsafe { crate::host::hos_zs_write(p.as_ptr(), data.as_ptr(), data.len()) != 0 }
 }
 
-/// The save folder's host path (`/` separators), `None` before the game mounted it.
+/// The save folder's host path (`/` separators), `None` before the game mounted it. Acquires the shared save lock.
 #[must_use]
 pub fn save_root() -> Option<String> {
     let mut buf = vec![0 as core::ffi::c_char; 4096];
@@ -53,25 +53,62 @@ pub fn save_root() -> Option<String> {
     Some(root)
 }
 
+/// Generation of the active writable save mount. Zero means no mount has been identified.
+#[must_use]
+pub fn save_mount() -> u64 {
+    // SAFETY: This reads the active generation without borrowing a host pointer.
+    unsafe { crate::host::hos_fs_save_mount() }
+}
+
+/// The active save's user ID, also available during the final storage flush.
+#[must_use]
+pub fn save_user() -> Option<String> {
+    let mut uid = [0 as core::ffi::c_char; 33];
+    // SAFETY: The buffer holds the 32 ASCII digits and their NUL terminator.
+    if unsafe { crate::host::hos_fs_save_user(uid.as_mut_ptr(), uid.len()) } == 0 {
+        return None;
+    }
+    crate::host_str(uid.as_ptr())
+}
+
 /// The game's saves by number, one for each `progress.sav` opened for writing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The power menu (#4036) uses the slot fields to reject a write to a different destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SaveProgress {
     /// The latest opened.
-    pub begun: u32,
+    pub begun: u64,
+    /// The physical slot of the latest writer, or -1 when unknown.
+    pub begun_slot: i32,
     /// A progress file is still open for writing or its close is being processed.
     pub writing: bool,
-    /// The latest committed with its caption, 0 none.
-    pub done: u32,
-    /// When that was ([`crate::time::now_ns`]'s clock).
+    /// Highest write number committed with its caption, or 0 before the first publication.
+    pub done: u64,
+    /// The physical slot of `done`, or -1 when unknown.
+    pub done_slot: i32,
+    /// When `done` was published on [`crate::time::now_ns`]'s clock. An older write may commit later.
     pub done_ns: i64,
+}
+
+impl Default for SaveProgress {
+    fn default() -> Self {
+        Self { begun: 0, begun_slot: -1, writing: false, done: 0, done_slot: -1, done_ns: 0 }
+    }
 }
 
 /// The game's saves so far.
 #[must_use]
 pub fn save_progress() -> SaveProgress {
     let mut p = SaveProgress::default();
-    // SAFETY: three places writable for the call.
-    p.writing = unsafe { crate::host::hos_fs_save_progress(&mut p.begun, &mut p.done, &mut p.done_ns) } != 0;
+    // SAFETY: Each output points to a writable field for the duration of the call.
+    p.writing = unsafe {
+        crate::host::hos_fs_save_progress(
+            &mut p.begun,
+            &mut p.begun_slot,
+            &mut p.done,
+            &mut p.done_slot,
+            &mut p.done_ns,
+        )
+    } != 0;
     p
 }
 

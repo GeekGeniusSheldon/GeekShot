@@ -1186,8 +1186,8 @@ impl Services {
             return;
         }
         let mode = self.game_mode();
-        let played =
-            matches!(mode, GameMode::Play | GameMode::Paused | GameMode::Movie) && self.storage.get_mut().save_open();
+        let played = matches!(mode, GameMode::Play | GameMode::Paused | GameMode::Movie)
+            && self.storage.get_mut().actor_play_open();
         game_core::spawn::play(played);
         let frame = self.frame_no();
         let running: Vec<ModId> = self.running_ids();
@@ -1580,7 +1580,7 @@ impl ActorsApi for Services {
                 ));
             }
             drop(s);
-            game_core::spawn::play(self.storage.borrow().save_open());
+            game_core::spawn::play(self.storage.borrow().actor_play_open());
         }
         Ok(done)
     }

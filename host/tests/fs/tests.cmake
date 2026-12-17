@@ -20,7 +20,7 @@ ls_test(zs_write_same SOURCES zs_keep.cpp zs_keep.c "${REPO}/host/romfs.c" "${RE
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> $<$<NOT:$<PLATFORM_ID:Windows>>:dl> FLAGS -O1 -w $<$<COMPILE_LANGUAGE:C>:-std=gnu11> TIMEOUT 120)
 # (left-3: staged save commits through nn_fs.c whole, over the Linux Win32 layer, with failure injection by --wrap)
 set(sc_wraps)
-foreach(w hos_romfs_file_read MoveFileExA DeleteFileA pthread_rwlock_wrlock pthread_rwlock_rdlock Sleep)
+foreach(w hos_romfs_file_read MoveFileExA DeleteFileA CloseHandle FlushFileBuffers pthread_rwlock_wrlock pthread_rwlock_rdlock Sleep)
   list(APPEND sc_wraps "-Wl,--wrap=${w}")
 endforeach()
 ls_test(fs_save_commit SOURCES save_commit.cpp save_commit_stubs.c "${REPO}/host/nn_fs.c" "${REPO}/host/romfs.c"

@@ -55,7 +55,7 @@ enum At {
     Asked,
     /// `before` is the last save number at request time. Check for a missing write from `hold` onward.
     /// The host must commit by `until`.
-    Waiting { before: u32, until: i64, hold: i64 },
+    Waiting { before: u64, until: i64, hold: i64 },
     /// Committed.
     Saved,
     /// The menu stopped waiting without confirming a save.
@@ -70,7 +70,7 @@ struct Save {
     /// The latest request came while an earlier one's save was being made: it is made after that one.
     again: bool,
     /// Last write number before a request whose write has yet to start.
-    pending_before: Option<u32>,
+    pending_before: Option<u64>,
 }
 
 impl Save {
@@ -109,7 +109,7 @@ impl Save {
                     // The game can combine requests made before the first write starts.
                     At::Failed(Why::Busy)
                 } else if saves.writing {
-                    // Mod storage takes the pending snapshot when progress.sav closes. A new request replaces it.
+                    // The completion counter alone cannot distinguish this write from a new request.
                     At::Failed(Why::Other)
                 } else if request() {
                     self.pending_before = Some(saves.begun);
@@ -292,11 +292,11 @@ pub fn step(caller: &mut impl Caller) {
 mod tests {
     use super::*;
 
-    fn saves(begun: u32, done: u32, done_ns: i64) -> SaveProgress {
-        SaveProgress { begun, writing: false, done, done_ns }
+    fn saves(begun: u64, done: u64, done_ns: i64) -> SaveProgress {
+        SaveProgress { begun, done, done_ns, ..SaveProgress::default() }
     }
 
-    fn told(s: &mut Save, begun: u32) {
+    fn told(s: &mut Save, begun: u64) {
         s.step(0, saves(begun, 0, 0), || None, || true);
     }
 

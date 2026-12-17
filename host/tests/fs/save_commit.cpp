@@ -4,6 +4,7 @@
 // (hos_close_finish waits for a Commit in progress and lets none start after). Kills and other processes are forks.
 #include "self_run.h"
 #include "a64.h"
+#include "../../../game/game.h"
 #include <csignal>
 #include <fcntl.h>
 #include <functional>
@@ -13,9 +14,52 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
+using WriteNote = std::tuple<int, uint64_t, int>;
+static std::vector<WriteNote> write_notes;
+struct WriteEvent {
+  uint64_t mount;
+  int64_t at_ns;
+};
+static std::map<std::pair<uint64_t, int>, WriteEvent> write_events;
+using StartedNote = std::tuple<uint64_t, int, uint64_t, uint64_t>;
+static std::vector<StartedNote> started_notes;
+using FileNote = std::tuple<int, std::string, uint64_t>;
+static std::vector<FileNote> file_notes;
+using DeletedSlotNote = std::tuple<std::string, int, uint64_t>;
+static std::vector<DeletedSlotNote> deleted_slot_notes;
+using MountNote = std::tuple<uint64_t, std::string, size_t>;
+static std::vector<MountNote> mount_notes;
+static std::vector<WriteNote> shutdown_notes;
+static std::string shutdown_user;
+extern "C" int hos_fs_save_user(char* out, size_t cap);
+extern "C" uint64_t hos_fs_save_mount();
+extern "C" void game_shutdown() {
+  shutdown_notes = write_notes;
+  char user[33];
+  if (hos_fs_save_user(user, sizeof user)) shutdown_user = user;
+}
+extern "C" void game_save_write_note(int kind, uint64_t write, int slot, uint64_t mount, int64_t at_ns) {
+  write_notes.emplace_back(kind, write, slot);
+  write_events[{write, kind}] = {mount, at_ns};
+}
+extern "C" void game_save_write_started(uint64_t write, int slot, uint64_t mount, int64_t at_ns,
+                                         uint64_t active_mount) {
+  started_notes.emplace_back(write, slot, mount, active_mount);
+  game_save_write_note(GAME_SAVE_WRITE_STARTED, write, slot, mount, at_ns);
+}
+extern "C" void game_save_note(int kind, const char* rel, uint64_t mount) {
+  file_notes.emplace_back(kind, rel ? rel : "", mount);
+}
+extern "C" void game_save_slot_deleted(const char* uid, int slot, uint64_t mount) {
+  deleted_slot_notes.emplace_back(uid ? uid : "", slot, mount);
+}
+extern "C" void game_save_mount(uint64_t mount, const char* uid) {
+  mount_notes.emplace_back(mount, uid ? uid : "", write_notes.size());
+}
 extern "C" {
 extern unsigned char test_guest[];
 extern char test_logs[];
@@ -33,12 +77,18 @@ int64_t __wrap_hos_romfs_file_read(HosRomfsFile* f, uint64_t off, void* buf, uin
   return fail_romfs ? -1 : got;
 }
 extern int test_fail_renames, test_crash_apply, test_fail_journal_move, test_fail_journal_delete, test_committed_deletes,
-    test_save_locks, test_save_lock_asked, test_save_lock_got;
+    test_save_locks, test_save_lock_asked, test_save_lock_got, test_fail_close, test_fail_flush;
 int test_save_lock_event(void);
 void test_hold_save_lock(void);
 void test_release_save_lock(void);
+void test_pause_next_save_lock(void);
+void test_wait_for_save_pause(void);
+void test_resume_save(void);
+extern int test_pause_publish, test_hold_clock;
+extern int64_t test_next_clock;
+int64_t hos_now_ns();
 int test_save_lock_free(void);
-int hos_fs_save_progress(uint32_t* begun, uint32_t* done, int64_t* done_ns);
+int hos_fs_save_progress(uint64_t* begun, int32_t* begun_slot, uint64_t* done, int32_t* done_slot, int64_t* done_ns);
 int hos_fs_save_root(char* out, size_t cap);
 void hos_fs_save_end(void);
 int hos_save_dir_choose(void);
@@ -148,10 +198,15 @@ struct Fs {
     return n;
   }
 };
-static std::pair<uint32_t, uint32_t> saves(bool writing = false) {
-  uint32_t b, d;
+static std::pair<uint64_t, uint64_t> saves(bool writing = false, int32_t* begun_slot = nullptr,
+                                          int32_t* done_slot = nullptr, int64_t* done_ns = nullptr) {
+  uint64_t b, d;
+  int32_t bs, ds;
   int64_t at;
-  CHECK(hos_fs_save_progress(&b, &d, &at) == writing);
+  CHECK(hos_fs_save_progress(&b, &bs, &d, &ds, &at) == writing);
+  if (begun_slot) *begun_slot = bs;
+  if (done_slot) *done_slot = ds;
+  if (done_ns) *done_ns = at;
   return {b, d};
 }
 static fs::path base() {
@@ -399,7 +454,7 @@ TEST_CASE("(confined) the user folder's parent refused, as the sandbox does: Com
 TEST_CASE("(save) a save counts once both its files are written and committed; not a failed write, nor another file's") {
   Fs f = fresh("which-save");
   f.mount();
-  const uint32_t first = saves().first;
+  const uint64_t first = saves().first;
   f.replace("slot_00/progress.sav", "progress");
   CHECK(f.commit() == 0);
   CHECK(saves().first == first + 1);
@@ -422,7 +477,7 @@ TEST_CASE("(save) a save counts once both its files are written and committed; n
   CHECK(saves().second == first + 3);   // (a Commit that replays the journal)
   for (const char* spoiled : {"progress.sav", "caption.sav"}) {
     CAPTURE(spoiled);
-    const uint32_t before = saves().second;
+    const uint64_t before = saves().second;
     for (const char* name : {"progress.sav", "caption.sav"}) {
       const uint64_t h = f.open(std::string("slot_00/") + name);
       saves(!strcmp(name, "progress.sav"));
@@ -437,6 +492,263 @@ TEST_CASE("(save) a save counts once both its files are written and committed; n
     f.replace("slot_00/caption.sav", "caption");
     CHECK(f.commit() == 0);
     CHECK(saves().second > before);
+  }
+  f.unmount();
+}
+
+TEST_CASE("a caption committed alone cannot complete a later progress write") {
+  Fs f = fresh("old-caption");
+  f.mount();
+  const auto before = saves();
+  f.replace("slot_27/caption.sav", "caption");
+  CHECK(f.commit() == 0);
+  f.replace("slot_27/progress.sav", "progress");
+  CHECK(f.commit() == 0);
+  CHECK(saves().first == before.first + 1);
+  CHECK(saves().second == before.second);
+  f.unmount();
+}
+
+TEST_CASE("one Commit reports both complete writes with their physical slots") {
+  Fs f = fresh("paired-notes");
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  REQUIRE(mount != 0);
+  write_notes.clear();
+  file_notes.clear();
+  const auto before = saves();
+  const auto first = before.first + 1, second = first + 1;
+  CHECK(f.call(H_open, {1024, f.path("slot_29/progress.sav"), 3}) != 0);
+  CHECK(write_notes.empty());
+
+  f.replace("slot_17/caption.sav", "first caption");
+  f.replace("slot_29/progress.sav", "first progress");
+  f.replace("slot_17/progress.sav", "second progress");
+  f.replace("slot_29/caption.sav", "second caption");
+  const std::vector<WriteNote> staged = {
+      {GAME_SAVE_WRITE_STARTED, first, 29}, {GAME_SAVE_WRITE_STAGED, first, 29},
+      {GAME_SAVE_WRITE_STARTED, second, 17}, {GAME_SAVE_WRITE_STAGED, second, 17}};
+  CHECK(write_notes == staged);
+  for (const auto& [kind, write, slot] : staged) {
+    const auto event = write_events.at({write, kind});
+    CHECK(event.mount == mount);
+    CHECK(event.at_ns > 0);
+  }
+  CHECK(saves().second == before.second);
+
+  test_fail_renames = 100;
+  CHECK(f.commit() == ERROR);
+  CHECK(write_notes == staged);
+  test_fail_renames = 0;
+  const auto earliest_commit = hos_now_ns();
+  test_next_clock = earliest_commit;
+  const auto result = f.commit();
+  test_next_clock = 0;
+  CHECK(result == 0);
+  CHECK(f.commit() == 0);
+
+  auto published = staged;
+  published.emplace_back(GAME_SAVE_WRITE_PUBLISHED, first, 29);
+  published.emplace_back(GAME_SAVE_WRITE_PUBLISHED, second, 17);
+  CHECK(write_notes == published);
+  CHECK(file_notes.empty());   // Write stages and publication use only the identified events.
+  int32_t begun_slot, done_slot;
+  int64_t done_ns;
+  CHECK(saves(false, &begun_slot, &done_slot, &done_ns) == std::make_pair(second, second));
+  for (auto write : {first, second}) {
+    const auto event = write_events.at({write, GAME_SAVE_WRITE_PUBLISHED});
+    CHECK(event.mount == mount);
+    CHECK(event.at_ns >= earliest_commit);
+    CHECK(event.at_ns == done_ns);
+  }
+  CHECK(begun_slot == 17);
+  CHECK(done_slot == 17);
+  CHECK(rd(f.c / "slot_29/progress.sav") == "first progress");
+  CHECK(rd(f.c / "slot_17/caption.sav") == "first caption");
+  f.unmount();
+}
+
+TEST_CASE("overwrites, missing files, failed closes and remounts do not complete a stale pair") {
+  Fs f = fresh("invalid-pairs");
+  f.mount();
+  for (const char* reason : {"overlap", "close", "untouched", "truncate", "removed", "missing", "recreated", "unmount", "alias"}) {
+    CAPTURE(reason);
+    const auto before = saves();
+    const auto write = before.first + 1;
+    write_notes.clear();
+    f.replace("slot_45/caption.sav", "caption");
+    if (!there(f.w / "slot_45/progress.sav")) f.create("slot_45/progress.sav");
+    const auto progress = f.open("slot_45/progress.sav");
+    CHECK(saves(true).first == write);
+    CHECK(write_notes == std::vector<WriteNote>{{GAME_SAVE_WRITE_STARTED, write, 45}});
+    if (strcmp(reason, "untouched") != 0) CHECK(f.write(progress, "progress") == 0);
+    if (!strcmp(reason, "overlap")) f.replace("slot_45/progress.sav", "overlap");
+    if (!strcmp(reason, "close")) test_fail_close = 1;
+    if (!strcmp(reason, "truncate")) CHECK(f.call(H_resize, {progress, 0}) == 0);
+    f.close(progress);
+    if (!strcmp(reason, "removed")) CHECK(f.call(H_remove, {f.path("slot_45/caption.sav")}) == 0);
+    if (!strcmp(reason, "missing") || !strcmp(reason, "recreated"))
+      CHECK(fs::remove(f.w / "slot_45/caption.sav"));
+    if (!strcmp(reason, "recreated")) f.create("slot_45/caption.sav", 8);
+    if (!strcmp(reason, "unmount")) { f.unmount(); f.mount(); }
+    const auto commit_mount = !strcmp(reason, "alias") ? f.put(4096, "alias", 6) : 64;
+    if (commit_mount != 64) CHECK(f.call(H_mount, {commit_mount, 128}) == 0);
+    CHECK(f.call(H_commit, {commit_mount}) == 0);
+    if (commit_mount != 64) f.call(H_unmount, {commit_mount});
+    CHECK(saves().second == before.second);
+    CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, saves().first, 45));
+
+    write_notes.clear();
+    f.replace("slot_45/progress.sav", "fresh progress");
+    f.replace("slot_45/caption.sav", "fresh caption");
+    const auto fresh_write = saves().first;
+    CHECK(f.commit() == 0);
+    CHECK(saves().second == fresh_write);
+    CHECK(write_notes == std::vector<WriteNote>{{GAME_SAVE_WRITE_STARTED, fresh_write, 45},
+        {GAME_SAVE_WRITE_STAGED, fresh_write, 45}, {GAME_SAVE_WRITE_PUBLISHED, fresh_write, 45}});
+  }
+  f.unmount();
+}
+
+TEST_CASE("a lone failed half can be retried in either order without Commit") {
+  Fs f = fresh("retry-pair");
+  f.mount();
+  for (const auto& [failed, first, second] : {std::tuple{"progress", "caption", "progress"},
+                                             std::tuple{"caption", "progress", "caption"}}) {
+    const std::string file = std::string("slot_74/") + failed + ".sav";
+    if (!there(f.w / file)) f.create(file);
+    const auto old = f.open(file);
+    CHECK(limited(2, [&] { return f.write(old, std::string(64, 'N')); }) == ERROR);
+    f.close(old);
+    write_notes.clear();
+    f.replace(std::string("slot_74/") + first + ".sav", "first");
+    f.replace(std::string("slot_74/") + second + ".sav", "second");
+    const auto write = saves().first;
+    CHECK(f.commit() == 0);
+    CHECK(write_notes == std::vector<WriteNote>{{GAME_SAVE_WRITE_STARTED, write, 74},
+        {GAME_SAVE_WRITE_STAGED, write, 74}, {GAME_SAVE_WRITE_PUBLISHED, write, 74}});
+  }
+  f.unmount();
+}
+
+TEST_CASE("a dropped missing file cannot become part of a successful Commit retry") {
+  Fs f = fresh("missing-on-retry");
+  f.mount();
+  const auto before = saves().second;
+  f.replace("slot_75/caption.sav", "caption");
+  f.replace("slot_75/progress.sav", "progress");
+  const auto write = saves().first;
+  CHECK(fs::remove(f.w / "slot_75/caption.sav"));
+  test_fail_renames = 100;
+  CHECK(f.commit() == ERROR);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, write, 75));
+  wr(f.w / "slot_75/caption.sav", "outside the write attempt");
+  test_fail_renames = 0;
+  CHECK(f.commit() == 0);
+  CHECK_FALSE(there(f.c / "slot_75/caption.sav"));
+  CHECK(saves().second == before);
+  f.unmount();
+}
+
+TEST_CASE("the other file may be deleted and recreated before its first open") {
+  Fs f = fresh("recreate-counterpart");
+  f.mount();
+  f.replace("slot_46/progress.sav", "old progress");
+  f.replace("slot_46/caption.sav", "old caption");
+  CHECK(f.commit() == 0);
+  for (const auto& [first, second] : {std::pair{"progress", "caption"}, std::pair{"caption", "progress"}}) {
+    const std::string a = std::string("slot_46/") + first + ".sav", b = std::string("slot_46/") + second + ".sav";
+    f.replace(a, "new");
+    CHECK(f.call(H_remove, {f.path(b)}) == 0);
+    f.replace(b, "new");
+    CHECK(f.commit() == 0);
+    CHECK(saves().first == saves().second);
+  }
+  f.unmount();
+}
+
+TEST_CASE("an older save can publish after a newer save on another account") {
+  Fs a = fresh("publication-order");
+  a.mount();
+  const auto first_mount = hos_fs_save_mount();
+  a.replace("slot_71/progress.sav", "first progress");
+  a.replace("slot_71/caption.sav", "first caption");
+  const auto older = saves().first;
+
+  const auto other = a.put(4096, "other", 6);
+  test_guest[128] = 2;
+  CHECK(a.call(H_mount, {other, 128}) == 0);
+  test_guest[128] = 1;
+  const auto second_mount = hos_fs_save_mount();
+  CHECK(second_mount > first_mount);
+  file_notes.clear();
+  a.close(a.open("slot_71/progress.sav", 1));
+  CHECK(a.call(H_mkdir, {a.path("slot_70")}) == 0);
+  CHECK(a.call(H_rmtree, {a.path("slot_70")}) == 0);
+  CHECK(file_notes.empty());
+  const auto other_path = [&](const char* relative) {
+    const auto guest = std::string("other:/slot_72/") + relative;
+    return a.put(256, guest.c_str(), guest.size() + 1);
+  };
+  for (const char* name : {"progress.sav", "caption.sav"}) {
+    CHECK(a.call(H_create, {other_path(name), 0}) == 0);
+    CHECK(a.call(H_open, {1024, other_path(name), 3}) == 0);
+    uint64_t h;
+    memcpy(&h, test_guest + 1024, sizeof h);
+    CHECK(a.write(h, "second") == 0);
+    a.close(h);
+  }
+  const auto newer = saves().first;
+  write_notes.clear();
+  test_next_clock = hos_now_ns();
+  CHECK(a.call(H_commit, {other}) == 0);
+  CHECK(a.commit() == 0);
+  test_next_clock = 0;
+  CHECK(write_notes == std::vector<WriteNote>{{GAME_SAVE_WRITE_PUBLISHED, newer, 72},
+      {GAME_SAVE_WRITE_PUBLISHED, older, 71}});
+  int32_t done_slot;
+  int64_t done_ns;
+  CHECK(saves(false, nullptr, &done_slot, &done_ns).second == newer);
+  const auto first_publication = write_events.at({older, GAME_SAVE_WRITE_PUBLISHED});
+  const auto second_publication = write_events.at({newer, GAME_SAVE_WRITE_PUBLISHED});
+  CHECK(first_publication.mount == first_mount);
+  CHECK(second_publication.mount == second_mount);
+  CHECK(first_publication.at_ns > second_publication.at_ns);
+  CHECK(second_publication.at_ns == done_ns);
+  CHECK(done_slot == 72);
+  a.call(H_unmount, {other});
+  CHECK(hos_fs_save_mount() == second_mount);
+  a.unmount();
+}
+
+TEST_CASE("operations waiting for the lock cannot act on a remounted save") {
+  Fs f = fresh("stale-save-operation");
+  f.mount();
+  for (const auto op : {H_open, H_commit}) {
+    CAPTURE(op);
+    f.replace("slot_73/progress.sav", "old progress");
+    f.replace("slot_73/caption.sav", "old caption");
+    const auto before = saves();
+    uint64_t code = 0;
+    const auto path = f.path("slot_73/progress.sav", 4096);
+    std::thread stale([&] {
+      test_pause_next_save_lock();
+      code = op == H_open ? f.call(H_open, {1024, path, 3}) : f.commit();
+    });
+    test_wait_for_save_pause();
+    f.unmount();
+    f.mount();
+    f.replace("slot_73/progress.sav", "new progress");
+    f.replace("slot_73/caption.sav", "new caption");
+    const auto current = saves().first;
+    CHECK(current == before.first + 1);
+    test_resume_save();
+    stale.join();
+    CHECK(code != 0);
+    CHECK(saves().first == current);
+    CHECK(saves().second == before.second);
+    CHECK(f.commit() == 0);
+    CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, current, 73));
   }
   f.unmount();
 }
@@ -575,25 +887,522 @@ TEST_CASE("(h) the work copy failing at mount falls back to writes in place") {
   f.close(h);
   CHECK(rd(f.c / "option.sav").rfind("direct", 0) == 0);
   CHECK(f.said("using the committed folder") > 0);
-  const uint32_t before = saves().first;
-  f.create("progress.sav");
-  f.create("caption.sav");
-  for (const char* n : {"progress.sav", "caption.sav"}) {
+  const uint64_t before = saves().first;
+  const auto notes_start = write_notes.size();
+  f.create("slot_42/progress.sav");
+  f.create("slot_42/caption.sav");
+  for (const char* n : {"slot_42/progress.sav", "slot_42/caption.sav"}) {
     h = f.open(n);
     CHECK(f.call(H_resize, {h, 8}) == 0);
     CHECK(f.write(h, "in place") == 0);
     f.close(h);
   }
+  CHECK(saves().second < before + 1);
   CHECK(f.commit() == 0);
   CHECK(saves() == std::make_pair(before + 1, before + 1));
-  h = f.open("progress.sav");
+  CHECK(std::vector<WriteNote>(write_notes.begin() + notes_start, write_notes.end()) == std::vector<WriteNote>{
+    {GAME_SAVE_WRITE_STARTED, before + 1, 42}, {GAME_SAVE_WRITE_STAGED, before + 1, 42},
+    {GAME_SAVE_WRITE_PUBLISHED, before + 1, 42}});
+  h = f.open("slot_42/progress.sav");
   CHECK(f.call(H_resize, {h, ALL}) == ERROR);
   f.close(h);
-  h = f.open("caption.sav");
+  h = f.open("slot_42/caption.sav");
   CHECK(f.write(h, "in place") == 0);
   f.close(h);
   CHECK(f.commit() == 0);
-  CHECK(saves().second == before + 1);   // (not counted with a failed write in place)
+  CHECK(saves().second == before + 1);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, before + 2, 42));
+  h = f.open("slot_42/progress.sav");
+  CHECK(limited(2, [&] { return f.write(h, std::string(64, 'N')); }) == ERROR);
+  f.close(h);
+  h = f.open("slot_42/caption.sav");
+  CHECK(f.write(h, "matching caption") == 0);
+  f.close(h);
+  CHECK(f.commit() == 0);
+  CHECK(saves().second == before + 1);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, before + 3, 42));
+  for (const char* n : {"slot_42/progress.sav", "slot_42/caption.sav"}) {
+    h = f.open(n);
+    CHECK(f.write(h, "fresh") == 0);
+    f.close(h);
+  }
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, before + 4, 42));
+  fs::create_directory_symlink(outside, f.c / "slot_43");
+  f.create("slot_43/progress.sav");
+  f.create("slot_43/caption.sav");
+  for (const char* n : {"slot_43/progress.sav", "slot_43/caption.sav"}) {
+    h = f.open(n);
+    CHECK(f.write(h, "linked") == 0);
+    f.close(h);
+  }
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, before + 5, 43));
+  CHECK(saves().second == before + 4);
+  for (const char* n : {"slot_42/progress.sav", "slot_42/caption.sav"}) {
+    h = f.open(n);
+    CHECK(f.write(h, "regular") == 0);
+    f.close(h);
+  }
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, before + 6, 42));
+  f.unmount();
+}
+
+TEST_CASE("an in-place linked mutation discards the pair at its physical destination") {
+  Fs f = fresh("in-place-linked-mutations");
+  fs::create_directories(f.c / "slot_42");
+  wr(f.c / "slot_42/progress.sav", "old");
+  wr(f.c / "slot_42/caption.sav", "old");
+  fs::create_directory_symlink(f.c / "slot_42", f.c / "slot_43");
+  fs::create_directory_symlink(f.c / "slot_42", f.c / "alias");
+  f.mount();
+  CHECK(f.said("using the committed folder") > 0);
+  char uid[33];
+  CHECK((hos_fs_save_user(uid, sizeof uid) && std::string(uid) == UID));
+  for (const char* method : {"open", "in flight", "rename", "delete"}) {
+    CAPTURE(method);
+    uint64_t h = 0;
+    if (!strcmp(method, "in flight")) h = f.open("alias/caption.sav");
+    const auto before = saves().second;
+    for (const char* file : {"slot_42/progress.sav", "slot_42/caption.sav"}) {
+      const auto regular = f.open(file);
+      CHECK(f.write(regular, "regular") == 0);
+      f.close(regular);
+    }
+    const auto write = saves().first;
+    if (!strcmp(method, "open")) h = f.open("slot_43/caption.sav");
+    if (h) {
+      CHECK(f.write(h, "linked") == 0);
+      f.close(h);
+    } else if (!strcmp(method, "rename")) {
+      wr(f.c / "replacement", "linked");
+      CHECK(f.call(H_rename, {f.path("replacement"), f.path("alias/caption.sav", 512)}) == 0);
+    } else {
+      CHECK(f.call(H_remove, {f.path("alias/caption.sav")}) == 0);
+      wr(f.c / "slot_42/caption.sav", "linked");
+    }
+    CHECK(rd(f.c / "slot_42/caption.sav").starts_with("linked"));
+    CHECK(f.commit() == 0);
+    CHECK(saves().second == before);
+    REQUIRE_FALSE(write_notes.empty());
+    CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, write, 42));
+  }
+  for (const char* file : {"slot_42/caption.sav", "slot_42/progress.sav"}) {
+    const auto h = f.open(file);
+    CHECK(f.write(h, "fresh") == 0);
+    f.close(h);
+  }
+  const auto fresh_write = saves().first;
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, fresh_write, 42));
+  f.unmount();
+}
+
+TEST_CASE("in-place progress and caption files cannot share a hard link") {
+  Fs f = fresh("in-place-hard-link");
+  fs::create_directories(f.c / "slot_48");
+  wr(f.c / "slot_48/progress.sav", "old");
+  std::error_code ec;
+  fs::create_hard_link(f.c / "slot_48/progress.sav", f.c / "slot_48/caption.sav", ec);
+  if (ec) return;   // (no hard links on this file system)
+  fs::create_directory_symlink(f.c / "slot_48", f.c / "force-fallback");
+  f.mount();
+  CHECK(f.said("using the committed folder") > 0);
+  const auto before = saves().second;
+  for (const char* file : {"slot_48/progress.sav", "slot_48/caption.sav"}) {
+    const auto h = f.open(file);
+    CHECK(f.write(h, "linked") == 0);
+    f.close(h);
+  }
+  const auto write = saves().first;
+  CHECK(f.commit() == 0);
+  CHECK(saves().second == before);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, write, 48));
+  f.unmount();
+}
+
+TEST_CASE("a failed FlushFileBuffers leaves the pair unconfirmed") {
+  for (const bool direct : {false, true}) {
+    CAPTURE(direct);
+    Fs f = fresh(direct ? "direct-flush-failed" : "staged-flush-failed");
+    if (direct) fs::create_directory_symlink(f.c, f.c / "force-fallback");
+    f.mount();
+    const auto before = saves().second;
+    for (const char* file : {"slot_49/progress.sav", "slot_49/caption.sav"}) {
+      f.create(file);
+      const auto h = f.open(file);
+      CHECK(f.write(h, "data") == 0);
+      if (strstr(file, "caption.sav")) {
+        test_fail_flush = 1;
+        f.call(H_flush, {h});
+        CHECK(test_fail_flush == 0);
+      }
+      f.close(h);
+    }
+    const auto write = saves().first;
+    CHECK(f.commit() == 0);
+    CHECK(saves().second == before);
+    CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, write, 49));
+    f.unmount();
+  }
+}
+
+TEST_CASE("a writable mount still tracks in-place saves after a read-only mount of the same account") {
+  Fs f = fresh("readonly-before-writable");
+  const auto alias = f.put(4096, "alias", 6);
+  CHECK(f.call(H_readonly, {alias, 0, 128}) == 0);
+  f.mount();
+  CHECK_FALSE(there(f.w));
+  char active_user[33];
+  CHECK((hos_fs_save_user(active_user, sizeof active_user) && std::string(active_user) == UID));
+  f.create("slot_61/progress.sav");
+  f.create("slot_61/caption.sav");
+  const auto write = [&] {
+    for (const char* file : {"slot_61/progress.sav", "slot_61/caption.sav"}) {
+      auto h = f.open(file);
+      CHECK(f.write(h, "direct") == 0);
+      f.close(h);
+    }
+    return saves().first;
+  };
+  const auto first = write();
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, first, 61));
+
+  const auto second = write();
+  const auto mount = hos_fs_save_mount();
+  const char path[] = "alias:/slot_61/progress.sav";
+  CHECK(f.call(H_open, {1024, f.put(256, path, sizeof path), 3}) == 0);
+  uint64_t h;
+  memcpy(&h, test_guest + 1024, sizeof h);
+  CHECK(f.write(h, "aliased") == 0);
+  f.close(h);
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_DISCARDED, second, 61));
+  const auto discarded = write_events.at({second, GAME_SAVE_WRITE_DISCARDED});
+  CHECK(discarded.mount == mount);
+  CHECK(discarded.at_ns >= write_events.at({second, GAME_SAVE_WRITE_STAGED}).at_ns);
+  CHECK(saves().second == first);
+  const auto third = write();
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, third, 61));
+  f.unmount();
+  f.call(H_unmount, {alias});
+  char user[33], root[1024];
+  CHECK((hos_fs_save_user(user, sizeof user) && std::string(user) == UID));
+  CHECK(hos_fs_save_mount() == mount);
+  const int have_root = hos_fs_save_root(root, sizeof root);
+  if (have_root) hos_fs_save_end();
+  CHECK(have_root == 0);
+}
+
+TEST_CASE("an active in-place save reports slot creation, reading and deletion") {
+  Fs f = fresh("direct-slot-notes");
+  const auto alias = f.put(4096, "alias", 6);
+  CHECK(f.call(H_readonly, {alias, 0, 128}) == 0);
+  f.mount();
+  REQUIRE_FALSE(there(f.w));
+  const auto mount = hos_fs_save_mount();
+  REQUIRE(mount != 0);
+
+  file_notes.clear();
+  CHECK(f.call(H_mkdir, {f.path("slot_62")}) == 0);
+  f.create("slot_62/progress.sav");
+  f.close(f.open("slot_62/progress.sav", 1));
+  const char alias_path[] = "alias:/slot_62/progress.sav";
+  REQUIRE(f.call(H_open, {1024, f.put(256, alias_path, sizeof alias_path), 1}) == 0);
+  uint64_t handle;
+  memcpy(&handle, test_guest + 1024, sizeof handle);
+  f.close(handle);
+  fs::create_directory_symlink(f.c / "slot_62", f.c / "slot_63");
+  f.close(f.open("slot_63/progress.sav", 1));
+  CHECK(f.call(H_rmtree, {f.path("slot_63")}) == 0);
+  CHECK(there(f.c / "slot_62/progress.sav"));
+  fs::create_directories(f.c / "slot_64");
+  fs::create_hard_link(f.c / "slot_62/progress.sav", f.c / "slot_64/progress.sav");
+  f.close(f.open("slot_64/progress.sav", 1));
+  CHECK(f.call(H_rmtree, {f.path("slot_62")}) == 0);
+  CHECK(f.call(H_rmtree, {f.path("slot_62")}) == 0);
+  CHECK(file_notes == std::vector<FileNote>{{3, "slot_62", mount}, {1, "slot_62/progress.sav", mount},
+                                            {5, "slot_63/progress.sav", mount}, {5, "slot_64/progress.sav", mount},
+                                            {4, "slot_62", mount}});
+
+  const auto relocated = f.root / "relocated";
+  fs::rename(f.c, relocated);
+  fs::create_directory_symlink(relocated, f.c);
+  char user[33];
+  CHECK(hos_fs_save_user(user, sizeof user) == 0);
+  file_notes.clear();
+  CHECK(f.call(H_mkdir, {f.path("slot_65")}) == 0);
+  CHECK(file_notes.empty());
+  mount_notes.clear();
+  f.mount();
+  CHECK(hos_fs_save_mount() > mount);
+  CHECK(mount_notes == std::vector<MountNote>{{hos_fs_save_mount(), "", write_notes.size()}});
+  f.unmount();
+  f.call(H_unmount, {alias});
+}
+
+TEST_CASE("a linked save folder reports a known staged load and an unknown in-place load") {
+  Fs staged = fresh("linked-staged-load");
+  fs::remove(staged.c);
+  const auto staged_target = staged.root / "save-target";
+  fs::create_directories(staged_target / "slot_31");
+  wr(staged_target / "slot_31/progress.sav", "progress");
+  fs::create_directory_symlink(staged_target, staged.c);
+  staged.mount();
+  REQUIRE(there(staged.w));
+  char uid[33];
+  CHECK((hos_fs_save_user(uid, sizeof uid) && std::string(uid) == UID));
+  staged.replace("slot_31/progress.sav", "updated!");
+  staged.replace("slot_31/caption.sav", "preview");
+  REQUIRE(staged.commit() == 0);
+  staged.unmount();
+  staged.mount();
+  const auto staged_mount = hos_fs_save_mount();
+  CHECK((hos_fs_save_user(uid, sizeof uid) && std::string(uid) == UID));
+  CHECK(staged.said("mod save data") == 0);
+  file_notes.clear();
+  const auto progress = staged.open("slot_31/progress.sav", 1);
+  CHECK(staged.read(progress, 8) == "updated!");
+  staged.close(progress);
+  CHECK(file_notes == std::vector<FileNote>{{1, "slot_31/progress.sav", staged_mount}});
+  staged.unmount();
+
+  Fs direct = fresh("linked-direct-load");
+  fs::remove(direct.c);
+  const auto direct_target = direct.root / "save-target";
+  fs::create_directories(direct_target / "slot_32");
+  wr(direct_target / "slot_32/progress.sav", "progress");
+  fs::create_directory_symlink(direct_target, direct.c);
+  const auto alias = direct.put(4096, "alias", 6);
+  REQUIRE(direct.call(H_readonly, {alias, 0, 128}) == 0);
+  direct.mount();
+  REQUIRE_FALSE(there(direct.w));
+  CHECK(direct.said("mod save data") > 0);
+  CHECK(hos_fs_save_user(uid, sizeof uid) == 0);
+  const auto direct_mount = hos_fs_save_mount();
+  file_notes.clear();
+  direct.close(direct.open("slot_32/progress.sav", 1));
+  CHECK(file_notes == std::vector<FileNote>{{5, "slot_32/progress.sav", direct_mount}});
+  direct.unmount();
+  direct.call(H_unmount, {alias});
+}
+
+TEST_CASE("a staged slot deletion reaches storage once its Commit succeeds") {
+  Fs f = fresh("staged-slot-delete");
+  fs::create_directories(f.c / "slot_66");
+  wr(f.c / "slot_66/progress.sav", "retained until Commit");
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  file_notes.clear();
+
+  REQUIRE(f.call(H_rmtree, {f.path("slot_66")}) == 0);
+  CHECK(there(f.c / "slot_66"));
+  CHECK_FALSE(there(f.w / "slot_66"));
+  CHECK(file_notes.empty());
+
+  test_fail_journal_delete = 1;
+  const auto failed = f.commit();
+  test_fail_journal_delete = 0;
+  CHECK(failed == ERROR);
+  CHECK_FALSE(there(f.c / "slot_66"));
+  CHECK(there(f.j));
+  CHECK(file_notes.empty());
+
+  CHECK(f.commit() == 0);
+  CHECK_FALSE(there(f.j));
+  CHECK(file_notes == std::vector<FileNote>{{4, "slot_66", mount}});
+  CHECK(f.commit() == 0);
+  CHECK(file_notes == std::vector<FileNote>{{4, "slot_66", mount}});
+  f.unmount();
+}
+
+TEST_CASE("a live older name starts a write for its own generation and the active account mount") {
+  Fs f = fresh("older-name-write");
+  f.mount();
+  f.create("slot_67/progress.sav");
+  f.create("slot_67/caption.sav");
+  const auto older_mount = hos_fs_save_mount();
+  const auto alias = f.put(4096, "second", 7);
+  REQUIRE(f.call(H_mount, {alias, 128}) == 0);
+  const auto active_mount = hos_fs_save_mount();
+  REQUIRE(active_mount > older_mount);
+  file_notes.clear();
+  f.close(f.open("slot_67/progress.sav", 1));
+  CHECK(file_notes == std::vector<FileNote>{{1, "slot_67/progress.sav", active_mount}});
+
+  started_notes.clear();
+  f.replace("slot_67/progress.sav", "progress");
+  f.replace("slot_67/caption.sav", "caption");
+  const auto write = saves().first;
+  CHECK(started_notes == std::vector<StartedNote>{{write, 67, older_mount, active_mount}});
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, write, 67));
+  CHECK(write_events.at({write, GAME_SAVE_WRITE_PUBLISHED}).mount == older_mount);
+  f.call(H_unmount, {alias});
+
+  // Closing the newer name leaves the original one usable for the same account.
+  file_notes.clear();
+  f.close(f.open("slot_67/progress.sav", 1));
+  CHECK(file_notes == std::vector<FileNote>{{1, "slot_67/progress.sav", active_mount}});
+  started_notes.clear();
+  f.replace("slot_67/progress.sav", "again");
+  f.replace("slot_67/caption.sav", "again");
+  CHECK(started_notes == std::vector<StartedNote>{{saves().first, 67, older_mount, active_mount}});
+  CHECK(f.commit() == 0);
+  file_notes.clear();
+  REQUIRE(f.call(H_rmtree, {f.path("slot_67")}) == 0);
+  REQUIRE(f.commit() == 0);
+  CHECK(file_notes == std::vector<FileNote>{{4, "slot_67", active_mount}});
+  f.unmount();
+}
+
+TEST_CASE("committing a staged deletion through an older alias reaches the active mount of the same account") {
+  for (const bool same_account : {true, false}) {
+    CAPTURE(same_account);
+    Fs f = fresh(same_account ? "delete-commit-shared-work" : "delete-commit-inactive-account");
+    fs::create_directories(f.c / "slot_66");
+    wr(f.c / "slot_66/progress.sav", "old progress");
+    f.mount();
+    const auto original_mount = hos_fs_save_mount();
+    const auto alias = f.put(4096, "second", 7);
+    test_guest[128] = same_account ? 1 : 2;
+    const auto mounted = f.call(H_mount, {alias, 128});
+    test_guest[128] = 1;
+    REQUIRE(mounted == 0);
+    const auto active_mount = hos_fs_save_mount();
+    CHECK(active_mount > original_mount);
+    file_notes.clear();
+    deleted_slot_notes.clear();
+
+    f.close(f.open("slot_66/progress.sav", 1));
+    const std::vector<FileNote> reads = same_account ? std::vector<FileNote>{{1, "slot_66/progress.sav", active_mount}}
+                                                    : std::vector<FileNote>{};
+    CHECK(file_notes == reads);
+    file_notes.clear();
+
+    const char* path = same_account ? "second:/slot_66" : "save:/slot_66";
+    REQUIRE(f.call(H_rmtree, {f.put(256, path, strlen(path) + 1)}) == 0);
+    CHECK(file_notes.empty());
+    CHECK(f.commit() == 0);
+    CHECK_FALSE(there(f.c / "slot_66"));
+    CHECK(f.commit() == 0);
+    const std::vector<FileNote> expected = same_account ? std::vector<FileNote>{{4, "slot_66", active_mount}}
+                                                       : std::vector<FileNote>{};
+    CHECK(file_notes == expected);
+    const std::vector<DeletedSlotNote> deleted = same_account ? std::vector<DeletedSlotNote>{}
+                                                            : std::vector<DeletedSlotNote>{{UID, 66, original_mount}};
+    CHECK(deleted_slot_notes == deleted);
+    f.call(H_unmount, {alias});
+    f.unmount();
+  }
+}
+
+TEST_CASE("a staged slot that survives Commit or unmount keeps its storage") {
+  Fs f = fresh("preserved-staged-slot");
+  for (const char* slot : {"slot_67", "slot_68", "slot_69"}) {
+    fs::create_directories(f.c / slot);
+    wr(f.c / slot / "progress.sav", "old progress");
+  }
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  file_notes.clear();
+
+  REQUIRE(f.call(H_rmtree, {f.path("slot_67")}) == 0);
+  REQUIRE(f.call(H_mkdir, {f.path("slot_67")}) == 0);
+  f.replace("slot_67/progress.sav", "replacement");
+
+  REQUIRE(f.call(H_rmtree, {f.path("slot_68")}) == 0);
+  wr(f.c / "slot_68/kept.sav", "file outside the work copy");
+
+  REQUIRE(f.call(H_mkdir, {f.path("slot_70")}) == 0);
+  REQUIRE(f.call(H_rmtree, {f.path("slot_70")}) == 0);
+
+  CHECK(f.commit() == 0);
+  CHECK(rd(f.c / "slot_67/progress.sav") == "replacement");
+  CHECK(there(f.c / "slot_68/kept.sav"));
+  CHECK_FALSE(there(f.c / "slot_70"));
+  CHECK(file_notes == std::vector<FileNote>{{3, "slot_67", mount}, {3, "slot_70", mount}});
+
+  file_notes.clear();
+  REQUIRE(f.call(H_rmtree, {f.path("slot_69")}) == 0);
+  f.unmount();
+  f.mount();
+  CHECK(there(f.c / "slot_69/progress.sav"));
+  CHECK(there(f.w / "slot_69/progress.sav"));
+  CHECK(f.commit() == 0);
+  CHECK(file_notes.empty());
+  f.unmount();
+}
+
+TEST_CASE("a read-only mount of another account preserves the active user") {
+  Fs f = fresh("other-readonly-account");
+  mount_notes.clear();
+  write_notes.clear();
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  f.replace("slot_65/progress.sav", "progress");
+  f.replace("slot_65/caption.sav", "caption");
+  CHECK(f.commit() == 0);
+  REQUIRE(write_notes.size() == 3);
+  CHECK(std::get<0>(write_notes.back()) == GAME_SAVE_WRITE_PUBLISHED);
+  const auto alias = f.put(4096, "alias", 6);
+  test_guest[128] = 2;
+  CHECK(f.call(H_readonly, {alias, 0, 128}) == 0);
+  char user[33];
+  CHECK((hos_fs_save_user(user, sizeof user) && std::string(user) == UID));
+  CHECK(hos_fs_save_mount() == mount);
+  CHECK(mount_notes == std::vector<MountNote>{{mount, UID, 0}});
+  f.mount();
+  test_guest[128] = 1;
+  const auto other_mount = hos_fs_save_mount();
+  CHECK(other_mount > mount);
+  CHECK(mount_notes == std::vector<MountNote>{{mount, UID, 0},
+      {other_mount, "00000000000000000000000000000002", 3}});
+  f.call(H_unmount, {alias});
+  f.unmount();
+}
+
+TEST_CASE("a read-only mount alone does not establish a staged save root or UID") {
+  Fs f = fresh("readonly-only");
+  const auto mount = hos_fs_save_mount();
+  char initial_user[33] = "", initial_root[1024] = "";
+  const int had_user = hos_fs_save_user(initial_user, sizeof initial_user);
+  const int had_root = hos_fs_save_root(initial_root, sizeof initial_root);
+  if (had_root) hos_fs_save_end();
+  CHECK(f.call(H_readonly, {64, 0, 128}) == 0);
+  f.unmount();
+  char user[33] = "", root[1024] = "";
+  CHECK(hos_fs_save_mount() == mount);
+  CHECK(hos_fs_save_user(user, sizeof user) == had_user);
+  CHECK(std::string(user) == initial_user);
+  const int have_root = hos_fs_save_root(root, sizeof root);
+  if (have_root) hos_fs_save_end();
+  CHECK(have_root == had_root);
+  CHECK(std::string(root) == initial_root);
+}
+
+TEST_CASE("a read-only alias does not send a live staged save's next writable mount in place") {
+  Fs f = fresh("staged-before-readonly");
+  f.mount();
+  f.replace("slot_63/progress.sav", "progress");
+  f.replace("slot_63/caption.sav", "caption");
+  const auto write = saves().first;
+  const auto read_alias = f.put(4096, "read", 5), write_alias = f.put(4112, "write", 6);
+  CHECK(f.call(H_readonly, {read_alias, 0, 128}) == 0);
+  CHECK(f.call(H_mount, {write_alias, 128}) == 0);
+  const char marker_path[] = "write:/work-only";
+  CHECK(f.call(H_create, {f.put(256, marker_path, sizeof marker_path), 0}) == 0);
+  CHECK(there(f.w / "work-only"));
+  CHECK_FALSE(there(f.c / "work-only"));
+  CHECK(f.call(H_commit, {read_alias}) == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_STAGED, write, 63));
+  CHECK(f.commit() == 0);
+  CHECK(write_notes.back() == WriteNote(GAME_SAVE_WRITE_PUBLISHED, write, 63));
+  f.call(H_unmount, {write_alias});
+  f.call(H_unmount, {read_alias});
   f.unmount();
 }
 
@@ -606,7 +1415,11 @@ TEST_CASE("ownership unavailable: the mount refused, recovery files untouched") 
   wr(f.j, "R option.sav\nE\n");
   wr(f.c / "0.longshot-new", "pending");
   const auto before = stamps(f.root, true);
+  const auto mount = hos_fs_save_mount();
+  const auto mount_note_count = mount_notes.size();
   CHECK(f.call(H_mount, {64, 128}) != 0);
+  CHECK(hos_fs_save_mount() == mount);
+  CHECK(mount_notes.size() == mount_note_count);
   CHECK(f.said("journal recovery must finish before mounting") > 0);
   CHECK(f.said("another running copy") == 0);
   CHECK(stamps(f.root, true) == before);
@@ -975,6 +1788,38 @@ static int run_case(const char* name) {
   signal(SIGXFSZ, SIG_IGN);
   int bad = 0;
   const std::string n = name, user = getenv("TEST_USER") ? getenv("TEST_USER") : "", dir = getenv("TEST_DIR") ? getenv("TEST_DIR") : "";
+  if (n == "close-paired" || n == "close-failed") {
+    const bool fail = n == "close-failed";
+    Fs f{fs::path(user)};
+    EXPECT(f.mount() == 0);
+    f.replace("slot_83/progress.sav", "late progress");
+    f.replace("slot_83/caption.sav", "late caption");
+    uint64_t begun, done;
+    int32_t begun_slot, done_slot;
+    int64_t done_ns;
+    hos_fs_save_progress(&begun, &begun_slot, &done, &done_slot, &done_ns);
+    /* Exercise lock ordering without the runtime's three-second wall-clock deadline. */
+    test_hold_clock = 1;
+    test_pause_publish = 1;
+    test_fail_renames = fail ? 100 : 0;
+    uint64_t result = ALL;
+    std::thread writer([&] { result = f.commit(); });
+    test_wait_for_save_pause();
+    std::thread release([] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      test_resume_save();
+    });
+    hos_close_finish();
+    writer.join();
+    release.join();
+    EXPECT(result == (fail ? ERROR : 0));
+    std::vector<WriteNote> expected = {{GAME_SAVE_WRITE_STARTED, begun, 83}, {GAME_SAVE_WRITE_STAGED, begun, 83}};
+    if (!fail) expected.emplace_back(GAME_SAVE_WRITE_PUBLISHED, begun, 83);
+    EXPECT(shutdown_notes == expected);
+    EXPECT(shutdown_user == UID);
+    fflush(stderr);
+    _exit(bad);
+  }
   if (n == "close") {   // (a Commit holds save_lock from its start to its end: the close waits for it; none starts after)
     Fs f{fs::path(user)};
     wr(f.c / "option.sav", "old");
@@ -1026,6 +1871,8 @@ static int run_case(const char* name) {
     if (got != dir + "/save/" + UID) std::fprintf(stderr, "save root %s\n", root);
     EXPECT(got == dir + "/save/" + UID);
     f.unmount();
+    char user_id[33];
+    EXPECT(hos_fs_save_user(user_id, sizeof user_id) && std::string(user_id) == UID);
   }
   return bad;
 }
@@ -1060,4 +1907,13 @@ TEST_CASE("the close waits for a Commit in progress and lets none start after it
   ScopedEnv e1("TEST_USER", user.c_str()), e2("HOS_SAVE_DIR", nullptr), e3("LONGSHOT_PROFILE", nullptr);
   const SelfRun r = run_self("close");
   CHECK_MESSAGE(r.status == 0, r.out);
+}
+
+TEST_CASE("shutdown sees the final successful publication and leaves a failed Commit unconfirmed") {
+  for (const char* name : {"close-paired", "close-failed"}) {
+    const std::string user = (base() / name).string();
+    ScopedEnv e1("TEST_USER", user.c_str()), e2("TEST_SAID_saves", nullptr), e3("LONGSHOT_PROFILE", nullptr);
+    const SelfRun r = run_self(name);
+    CHECK_MESSAGE(r.status == 0, r.out);
+  }
 }

@@ -295,10 +295,13 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n);
 int hos_fs_save_root(char *out, size_t cap);
 /* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
 void hos_fs_save_end(void);
-/* host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
-   committed with its caption (0 none), and when that was (hos_now_ns). Returns 1 while a progress.sav writer is open
-   or the host is processing its close, else 0. */
-int hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns);
+/* host/nn_fs.c: the 32-character UID of the last writable account save mount, available during shutdown. */
+int hos_fs_save_user(char *out, size_t cap);
+/* host/nn_fs.c: the serial of the last writable account save mount, or zero before one is established. */
+uint64_t hos_fs_save_mount(void);
+/* host/nn_fs.c: the newest progress writer and the highest published write ID, with their physical slots and the
+   publication time (hos_now_ns). Zero means no write ID yet. Returns 1 while a progress writer is open or closing. */
+int hos_fs_save_progress(uint64_t *begun, int32_t *begun_slot, uint64_t *done, int32_t *done_slot, int64_t *done_ns);
 /* host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
    3 the heap, 4 an address region), 0 when it is not wholly mapped. */
 int hos_mem_region(uint64_t addr, uint64_t size);

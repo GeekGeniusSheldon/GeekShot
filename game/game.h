@@ -288,6 +288,18 @@ struct MkwUiOutput;
 // The ints a `bind` holds: each Switch button's pad input, then its first key, then the movement keys' first keys.
 #define GAME_PROMPTS_BINDS 36
 
+// The host opened `progress.sav` for writing.
+#define GAME_SAVE_WRITE_STARTED 1
+
+// The host wrote and closed `progress.sav` successfully.
+#define GAME_SAVE_WRITE_STAGED 2
+
+// The host published matching progress and caption files.
+#define GAME_SAVE_WRITE_PUBLISHED 3
+
+// The host discarded a write or could no longer pair its files.
+#define GAME_SAVE_WRITE_DISCARDED 4
+
 // The largest side a pack's image is given at (`game_texture_replacement_image`'s `max_side` 0).
 #define GAME_TEXTURE_PACK_MAX_SIDE 8192
 
@@ -1605,14 +1617,32 @@ int hos_mods_dir_extras(const char *rel, int all, GameDirVisit visit, void *arg_
 // `guest` null or NUL-terminated; `path` NUL-terminated and writable for `cap` bytes.
 int hos_stand_in_damaged(const char *guest, char *path, size_t cap);
 
-// game/game.h `game_save_note`: the host's file system saw the game do `kind` ([`READ`], [`WRITTEN`], [`CREATED`],
-// [`DELETED`], [`COMMITTED`]) to `rel`, a path under the save mount (`slot_03/progress.sav`; ignored for a Commit).
-// Any thread; cheap (queued, acted on at the next frame). Paths that are no slot's are ignored.
+// Record a writable mount in the same order as the writes that cross a change of account.
 //
 // # Safety
 //
-// `rel` is null or a NUL-terminated string.
-void game_save_note(int kind, const char *rel);
+// `uid` is null or a NUL-terminated account identifier valid until this call returns.
+void game_save_mount(uint64_t mount, const char *uid);
+
+// Remove mod data for a deleted slot on an inactive account.
+//
+// # Safety
+//
+// `uid` is null or a NUL-terminated account identifier valid until this call returns.
+void game_save_slot_deleted(const char *uid, int slot, uint64_t mount);
+
+// Record the opening name and the active generation that can supply its snapshot, or zero if unrelated.
+void game_save_write_started(uint64_t write, int slot, uint64_t mount, int64_t at_ns, uint64_t active_mount);
+
+// Queue a load or directory change on its original mount. Writes take the identified path below.
+//
+// # Safety
+//
+// `rel` must point to a NUL-terminated path for the duration of this call, or be null.
+void game_save_note(int kind, const char *rel, uint64_t mount);
+
+// Queue an identified write. The host clock records the phase even if the next frame is late.
+void game_save_write_note(int kind, uint64_t write, int slot, uint64_t mount, int64_t at_ns);
 
 // The game's settings as the host reads them: the latest snapshot, NULL before `game_init`. A snapshot handed out stays
 // valid for the run (never freed); read the pointer again for the values now. Any thread.

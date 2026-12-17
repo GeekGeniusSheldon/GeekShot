@@ -24,7 +24,30 @@ static void first(int *at) {
     __atomic_compare_exchange_n(at, &zero, now, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 void hos_hle_counted(HleCount *h, void (*fn)(Ctx *c), Ctx *c) { (void)h, fn(c); }
-void game_save_note(int kind, const char *rel) { (void)kind, (void)rel; }
+
+static pthread_mutex_t save_test_gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t save_test_changed = PTHREAD_COND_INITIALIZER;
+static int save_test_paused;
+static _Thread_local int pause_save_lock;
+void test_pause_next_save_lock(void) { pause_save_lock = 1; }
+static void save_test_pause(void) {
+    pthread_mutex_lock(&save_test_gate);
+    save_test_paused = 1;
+    pthread_cond_broadcast(&save_test_changed);
+    while (save_test_paused) pthread_cond_wait(&save_test_changed, &save_test_gate);
+    pthread_mutex_unlock(&save_test_gate);
+}
+void test_wait_for_save_pause(void) {
+    pthread_mutex_lock(&save_test_gate);
+    while (!save_test_paused) pthread_cond_wait(&save_test_changed, &save_test_gate);
+    pthread_mutex_unlock(&save_test_gate);
+}
+void test_resume_save(void) {
+    pthread_mutex_lock(&save_test_gate);
+    save_test_paused = 0;
+    pthread_cond_broadcast(&save_test_changed);
+    pthread_mutex_unlock(&save_test_gate);
+}
 
 static pthread_rwlock_t *test_save_lock;
 int __real_pthread_rwlock_wrlock(pthread_rwlock_t *lock);
@@ -32,6 +55,10 @@ int __real_pthread_rwlock_rdlock(pthread_rwlock_t *lock);
 int __wrap_pthread_rwlock_wrlock(pthread_rwlock_t *lock) {
     if (!test_save_lock) test_save_lock = lock;   /* (the first mount takes save_lock first) */
     if (lock != test_save_lock) return __real_pthread_rwlock_wrlock(lock);
+    if (pause_save_lock) {
+        pause_save_lock = 0;
+        save_test_pause();
+    }
     __atomic_fetch_add(&test_save_locks, 1, __ATOMIC_SEQ_CST);
     first(&test_save_lock_asked);
     const int r = __real_pthread_rwlock_wrlock(lock);
@@ -79,12 +106,21 @@ void hos_fatal(Ctx *c, const char *fmt, ...) { (void)c, (void)fmt; abort(); }
 int hos_vcore_away(void) { return 0; }
 void hos_vcore_back(void) {}
 int hos_commit(uint64_t a, uint64_t n) { return a < sizeof test_guest && n <= sizeof test_guest - a; }
+int test_hold_clock;
+int64_t test_next_clock;
 int64_t hos_now_ns(void) {
+    if (test_hold_clock) return 1000000000LL;
+    if (test_next_clock) return test_next_clock++;
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-void hos_sleep_ns(int64_t n) { (void)n; }
+void hos_sleep_ns(int64_t n) {
+    if (test_hold_clock) {
+        const struct timespec delay = {n / 1000000000LL, n % 1000000000LL};
+        nanosleep(&delay, NULL);
+    }
+}
 int hos_mods_romfs(const char *r, char *o, size_t n) { (void)r, (void)o, (void)n; return 0; }
 int hos_mods_dir_extras(const char *r, const char *b, void (*f)(void *, const char *, int, uint64_t), void *a) {
     (void)r, (void)b, (void)f, (void)a; return 0;
@@ -100,10 +136,15 @@ static int ends(const char *s, const char *end) {
     const size_t n = strlen(s), m = strlen(end);
     return n >= m && !strcmp(s + n - m, end);
 }
+int test_pause_publish;
 BOOL __real_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags);
 BOOL __wrap_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) {
     if (ends(a, ".journal") && test_fail_journal_move) return SetLastError(ERROR_ACCESS_DENIED), FALSE;
     if (ends(a, ".longshot-new")) {
+        if (test_pause_publish) {
+            test_pause_publish = 0;
+            save_test_pause();
+        }
         if (test_crash_apply && ++test_apply_count == test_crash_apply) _exit(86);
         if (test_fail_renames) return test_fail_renames--, SetLastError(ERROR_ACCESS_DENIED), FALSE;
     }
@@ -120,13 +161,31 @@ BOOL __wrap_DeleteFileA(LPCSTR path) {
     return __real_DeleteFileA(path);
 }
 
+int test_fail_flush;
+BOOL __real_FlushFileBuffers(HANDLE handle);
+BOOL __wrap_FlushFileBuffers(HANDLE handle) {
+    if (!test_fail_flush) return __real_FlushFileBuffers(handle);
+    test_fail_flush = 0;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+int test_fail_close;
+BOOL __real_CloseHandle(HANDLE handle);
+BOOL __wrap_CloseHandle(HANDLE handle) {
+    const BOOL closed = __real_CloseHandle(handle);
+    if (!test_fail_close) return closed;
+    test_fail_close = 0;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
 /* (hos_close_finish's other calls: what it waits for is nn_fs.c's) */
 void hos_log_flush(void) {}
 void hos_input_movie_close(void) {}
 void hos_pad_speaker_shutdown(void) {}
 void hos_sdl_vibration_shutdown(void) {}
 void hos_ab_end(void) {}
-void game_shutdown(void) {}
 void hos_net_finish(void) {}
 void hos_crash_clean_end(void) {}
 #include "cut/fs_close_finish.inc"

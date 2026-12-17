@@ -30,7 +30,6 @@ static int CloseHandle(HANDLE h) { (void)h; return 1; }
 static int hos_trace;
 static int fs_trace(void) { return 0; }
 static void hos_log(const char *f, ...) { (void)f; }
-static void game_save_note(int kind, const char *rel) { (void)kind; (void)rel; }   /* (game/game.h: the mods' storage told of a save) */
 static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
 
 /* the thread's virtual core, as hos_vcore_away / hos_vcore_back keep it (host/hos_thread.c) */
@@ -38,13 +37,25 @@ static int held, takes;
 int hos_vcore_away(void) { if (!held) return 0; held = 0; return 1; }
 void hos_vcore_back(void) { if (!held) held = 1, takes++; }
 
-/* host_path: the mount's path (here, the build of a prompt file would run in it); -1 = not called */
+/* resolve_path builds the prompt file on the first open. */
+typedef struct { int handles, writers; char work[HOS_FS_PATH]; } Save;
+enum { MOUNT_PLAIN, MOUNT_STAGED, SLOT_PROGRESS = 1, SAVE_READ = 1, SAVE_UNKNOWN_LOAD = 5 };
+typedef struct { Save *owner; uint64_t serial; int mode; } SaveMount;
+static Save staged;
+static int mount_current(SaveMount access) { (void)access; return 1; }
+static int slot_directory(const char *p) { (void)p; return -1; }
+static int slot_part(const char *p) { (void)p; return 0; }
+static void save_slot_note(SaveMount access, int kind, const char *relative) { (void)access; (void)kind; (void)relative; }
+static void slot_changed(Save *owner, const char *p) { (void)owner; (void)p; }
+static int save_path_aliased(Save *owner, const char *p) { (void)owner; (void)p; return 0; }
+static int save_file_aliased(HANDLE h) { (void)h; return 0; }
 static int path_ok, path_writable, held_in_path, held_in_create, create_ok, blank;
 static int lock_touches, locked, locked_in_path, locked_in_create, checked_locked, held_at_lock;
-static int host_path(const char *g, char *out, size_t cap, int *writable) {
+static int resolve_path(const char *g, char *out, size_t cap, int *writable, SaveMount *access, char *relative) {
     held_in_path = held, locked_in_path = locked;
     snprintf(out, cap, "%s", g);
     if (writable) *writable = path_writable;
+    if (path_ok == 2) { access->owner = &staged; access->serial = 1; access->mode = MOUNT_STAGED; strcpy(relative, "option.sav"); }
     return path_ok;
 }
 int hos_ultrawide_redirect(const char *guest, char *out, size_t cap) { (void)guest, (void)out, (void)cap; return 0; }
@@ -62,9 +73,6 @@ static HANDLE CreateFileA(const char *p, DWORD a, DWORD s, void *sa, DWORD d, DW
     return create_ok ? (HANDLE)(intptr_t)0x1234 : INVALID_HANDLE_VALUE;
 }
 typedef struct { int writers; } SaveNote;
-typedef struct { int handles, writers; char work[HOS_FS_PATH]; } Save;
-static Save staged;
-static Save *save_for_path(const char *p, char *r) { (void)p; strcpy(r, "option.sav"); return &staged; }
 static int save_relative(const char *p) { (void)p; return 1; }
 static int save_path(char *o, const char *r, const char *p) { (void)o; (void)r; (void)p; checked_locked = locked; return 1; }
 static SaveNote *save_note(Save *s, const char *p, char k) { (void)s; (void)p; (void)k; return NULL; }
@@ -84,10 +92,10 @@ static HosRomfsFile *hos_romfs_open(const char *rel) {
     return rom_found ? &rom_file : NULL;
 }
 static void hos_romfs_file_close(HosRomfsFile *f) { (void)f; }
-typedef struct { HANDLE h; HosRomfsFile *rom; int writable; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; } Handle;
+typedef struct { HANDLE h; HosRomfsFile *rom; int writable, aliased; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; } Handle;
 static uint64_t new_handle(Handle *h) { free(h); return 7; }
 /* (which files are a save slot's: host/tests/fs/save_commit.cpp's) */
-static void slot_opened(Handle *h, const char *path) { (void)h; (void)path; }
+static void slot_opened(Handle *h, SaveMount access, const char *path) { (void)h; (void)access; (void)path; }
 static int writes_open;
 
 #include "cut/vc_fs_open.inc"

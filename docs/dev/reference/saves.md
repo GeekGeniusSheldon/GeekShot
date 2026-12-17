@@ -64,6 +64,25 @@ they were. A folder that cannot be made or written ends the start. With no such
 mod the saves are the folder above, untouched. A transfer to an emulator copies `save/<user id>/` alone. (In these docs
 a "profile" is the launcher's alone; the mod API keeps its names, `storage.saves.profile` and `SaveProfile`.)
 
+## When a slot reaches disk
+
+The game can save from the System tab without sending a save request. The host tracks the files in [nn_fs.c](../../../host/nn_fs.c) so these saves and scheduled autosaves report the same events. Set `HOS_GAME_TRACE_SAVES=1` to see the phase, write number and physical folder number in the log.
+
+- `Started` assigns a process-local write number when the game opens `progress.sav` for writing. The game can open `caption.sav` first.
+- `Staged` means progress received data and closed successfully. The caption may still be pending.
+- `Published` means the host saw both files written and closed for that slot on the same mount and a successful commit. In-place writes also need a commit. An in-place save through a linked account folder, linked slot directory or linked file can change another destination. The host withholds confirmation for these writes, even if the game wrote the files successfully.
+- `Discarded` means the host lost evidence for the pair. Keep any unconfirmed work pending.
+
+Internal readers call [`StorageNotes::save_write_events`](../../../game/crates/api/src/storage.rs) with a separate `SaveWriteCursor` each. Match the mount generation, write number and physical slot. A remount starts a new generation even for the same account. Each phase carries the host's monotonic time in nanoseconds. Writes published together share one commit time. If `missed` is nonzero, drop associations that depended on the missing history. Read once more at shutdown after the last commit, even if no more frames run.
+
+Mod storage drains requests, loads, account changes and writes in order, including at shutdown. An open write keeps its destination across a load or account change. A late publication can finish the outgoing save without replacing the new playthrough. Staged slot deletions reach storage only after a successful commit confirms the folder is gone. In-place deletions take effect on removal.
+
+A linked account folder can still use a staged save. If the game has to write in place through that link, the host cannot verify the account. It logs `mod save data unavailable on this mount` and skips per-save mod data for that mount. The game can still write its own files.
+
+A second mount of the same account keeps the working playthrough. If the storage queue overflows, storage drops uncertain snapshots and replays the last displaced mount and load before the surviving requests. If the host cannot identify the loaded slot, for example after reading through a linked file, storage suspends new snapshots until a known load or a return to the title screen.
+
+The observation order places file events relative to requests and grants. A write number identifies a file operation. It cannot prove which native request caused the write, which rewards the game serialized or whether the mod data reached disk.
+
 ## The script
 
 ```sh

@@ -1704,6 +1704,12 @@ int hos_posix_save_owner(LPCSTR name, int *busy) {
     }
     return fd;
 }
+/* An in-place save cannot be attributed to one slot when another name refers to the same file. */
+int hos_posix_save_file_single_link(HANDLE handle) {
+    HFile *file = (HFile *)handle;
+    struct stat st;
+    return fstat(file->fd, &st) == 0 && st.st_nlink == 1;
+}
 /* (save journals need directory entries on disk too, before relying on a flushed file's name) */
 BOOL hos_posix_sync_directory(LPCSTR name) {
     char path[PATH_MAX];

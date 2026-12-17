@@ -100,9 +100,7 @@ cleaned up.
 follows it:
 
 - **Changes are kept in memory** until the game saves. Nothing of `save` is on the disk before that.
-- **When the game asks to save**, the data is taken as it is at that frame; **when the game has written its save
-  file**, that data is committed to the same slot. A crash between the two leaves the slot's last committed data,
-  as the game's own save would be.
+- **When the game asks to save**, Longshot takes a snapshot of the mod data on the next frame. When the game successfully commits both save files, Longshot queues that snapshot for the same slot. The mod files are written separately, so an interruption can leave them behind the game save.
 - **When the game loads a slot** (the file select), `save` holds that slot's committed data, `slot()` says which,
   and `save.loaded` fires.
 - **When the game goes back to its save** (reading the slot's save file again, as loading it does), changes since the
@@ -374,23 +372,17 @@ Written and tested without the game. These rest on the game's own save code and 
 
 - **Which file calls are a load and a save.** The game's slot moments are seen where it reads and writes
   `slot_NN/progress.sav`: an open for reading is a load, and a write that closes and is committed is a save. Making
-  a slot folder during a pending save request keeps the current playthrough. With no save pending, making a slot
-  folder while another slot is loaded starts a new game. Deleting a slot folder removes its mod data. If the file select
+  a slot folder during a pending save request keeps the current playthrough. Deleting a slot folder removes its mod data. If the file select
   reads every slot's `progress.sav` to show it (rather than `caption.sav`), or the game loads a slot it read earlier
   without reading it again, `slot()` would name the wrong slot, and `save.loaded` would fire for a slot that was only shown.
 - **Going back after a game over.** The data goes back exactly when the game reads its save file again. If the game
   restores from a copy in memory instead, the mod's data would not go back with it.
 - **Copies in the game.** Saving the loaded playthrough into another slot carries its data there, including when
   autosave or Save as New makes the destination folder after asking for the save. `save.loaded` does not fire for
-  that save. If the game makes a different slot folder without asking for a save, its data starts empty.
-- **The save request.** The data is taken at the save request site (the one Transition autosave uses), at the next
-  frame; requests the game makes elsewhere fall back to the data as it is when the save is written. The save manager
-  holds back the requests made shortly after a load or a save, and never writes them: a request's snapshot waits 10
-  seconds for its save, then is let go, and a later save the game makes without a request, such as the pause menu's
-  Save, keeps the data as it is then. The cutoff is when the save's `progress.sav` closes, not when the game commits
-  it: a file closed within those 10 seconds takes the request's snapshot, even if its commit comes later; one closed
-  after them takes the data as it is then. (A game that reports no close, such as modtool's test game, is judged at
-  the commit.)
+  that save. Save on the System tab can also copy the current playthrough into a new slot without a request.
+  If Longshot missed the title screen and sees a new folder for a different slot without a pending request or write,
+  it treats the folder as a new game and starts with empty data.
+- **The save request.** The game can suppress a request, especially after a load or another save. Longshot keeps the latest request snapshot for up to 10 seconds. A `progress.sav` write that opens within that time keeps the snapshot through close and commit. A save without a waiting request, such as Save on the System tab, uses the data at close. If a load or return to title intervenes first, Longshot keeps the outgoing data before switching playthroughs. Test hosts that omit file opens use the first close or completion to check the deadline.
 - **The title screen.** It is seen through `game.state()`'s `mode` (`"title"`). If that mode is late or missed at the
   title, a new game started after playing another slot, without a restart and in a slot the game does not make anew,
   begins with that slot's data.

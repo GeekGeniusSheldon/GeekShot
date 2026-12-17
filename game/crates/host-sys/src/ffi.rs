@@ -221,10 +221,13 @@ unsafe extern "C" {
     pub fn hos_fs_save_root(out: *mut c_char, cap: usize) -> c_int;
     /// host/nn_fs.c: lets go of what `hos_fs_save_root` held.
     pub fn hos_fs_save_end();
-    /// host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
-    /// committed with its caption (0 none), and when that was (hos_now_ns). Returns 1 while a progress.sav writer is open
-    /// or the host is processing its close, else 0.
-    pub fn hos_fs_save_progress(begun: *mut u32, done: *mut u32, done_ns: *mut i64) -> c_int;
+    /// host/nn_fs.c: the 32-character UID of the last writable account save mount, available during shutdown.
+    pub fn hos_fs_save_user(out: *mut c_char, cap: usize) -> c_int;
+    /// host/nn_fs.c: the serial of the last writable account save mount, or zero before one is established.
+    pub fn hos_fs_save_mount() -> u64;
+    /// host/nn_fs.c: the newest progress writer and the highest published write ID, with their physical slots and the
+    /// publication time (hos_now_ns). Zero means no write ID yet. Returns 1 while a progress writer is open or closing.
+    pub fn hos_fs_save_progress(begun: *mut u64, begun_slot: *mut i32, done: *mut u64, done_slot: *mut i32, done_ns: *mut i64) -> c_int;
     /// host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
     /// 3 the heap, 4 an address region), 0 when it is not wholly mapped.
     pub fn hos_mem_region(addr: u64, size: u64) -> c_int;
@@ -766,7 +769,9 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_zs_write(_: *const c_char, _: *const u8, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_fs_save_root(_: *mut c_char, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_fs_save_end() {}
-    pub unsafe extern "C" fn hos_fs_save_progress(_: *mut u32, _: *mut u32, _: *mut i64) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_fs_save_user(_: *mut c_char, _: usize) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_fs_save_mount() -> u64 { 0 }
+    pub unsafe extern "C" fn hos_fs_save_progress(_: *mut u64, _: *mut i32, _: *mut u64, _: *mut i32, _: *mut i64) -> c_int { 0 }
     pub unsafe extern "C" fn hos_mem_region(_: u64, _: u64) -> c_int { 0 }
     pub unsafe extern "C" fn hos_game_language() -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_game_language_id() -> *const c_char { core::ptr::null() }
