@@ -17,10 +17,12 @@
 namespace mkwvk::target_pool {
 
 inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
-// Under moderate Linux UMA RAM pressure (PressureHold active, not OOM-critical), keep a small working-set cap instead of
-// emptying the pool to 0 MB: emptying forces vkCreateImage/vkDestroyImage every frame for transient targets (~1.4 MB/frame on
-// Steam Deck) while the reaper queue and 16 MB VMA image blocks hold ~19+ MB in flight anyway.
-inline constexpr uint64_t kLinuxPressureCapMB = 48;
+// Maximum working-set cap kept in the render-target pool under high VRAM (97% < used <= 100% of driver allowance) or moderate
+// Linux UMA RAM pressure (RX_VK_TARGET_POOL_FLOOR_MB / target_pool_floor_mb, default 48 MB, bounded by full_cap / 2; 0 disables).
+// Emptying the pool to 0 MB before a genuine memory emergency (used > allowed, driver OOM / submit refusal, or critical Linux RAM)
+// forces vkCreateImage/vkDestroyImage every frame for transient targets while the reaper queue and 16 MB VMA image blocks hold
+// ~19+ MB in flight anyway. Inspired by Veix's dynamic pool hold (#2895) and #4025 review discussion.
+inline constexpr uint64_t kPressureFloorMB = 48;
 // How long an image waits in the pool for the next target of its shape, in presents (RX_VK_POOL_IDLE). The dead targets come
 // back to the pool every present (dead_targets.h), and a shape the game makes every frame is taken again within a present or two.
 // One that waits longer is a shape that is not coming back: the game gives each character near the camera a depth map whose side it
@@ -33,27 +35,49 @@ inline uint64_t default_mb(uint64_t allowed) {
     return std::clamp<uint64_t>((allowed >> 20) / 12, kMinMB, kMaxMB);
 }
 
+/// Minimum target-pool floor in bytes kept under high VRAM (97% < used <= 100%) or moderate Linux UMA pressure
+/// (RX_VK_TARGET_POOL_FLOOR_MB): default kPressureFloorMB (48 MB); <= 0 disables the floor (restores 0 MB flush under pressure).
+inline uint64_t floor_bytes(const char* env) {
+    if (!env || !*env) return kPressureFloorMB << 20;
+    const long long v = std::strtoll(env, nullptr, 10);
+    return v <= 0 ? 0 : ((uint64_t)std::min<long long>(v, (long long)kMaxMB) << 20);
+}
+
+/// Whether the driver's VRAM count has passed its allowance (used > allowed, where the driver pages VRAM out to system memory,
+/// matching vram_compact::floor_within): the pressure floor gives way to 0 MB immediately.
+inline bool emergency_vram(bool known, uint64_t used, uint64_t allowed) { return known && allowed && used > allowed; }
+
 /// Whether an image put into the pool at present `since` has waited too long at present `now`
 inline bool idle_out(uint64_t now, uint64_t since, uint64_t idle) { return now - since > idle; }
 
-/// Effective pool byte cap under VRAM and Linux UMA pressure: 0 at critical pressure (>=2), halved at VRAM pressure (1), and
-/// further capped at kLinuxPressureCapMB while moderate Linux UMA pressure is active.
-inline uint64_t pressure_cap(uint64_t full_cap, uint8_t pressure, bool linux_cap) {
-    if (pressure >= 2) return 0;
-    const uint64_t cap = (pressure == 1) ? (full_cap / 2) : full_cap;
-    return linux_cap ? std::min(cap, kLinuxPressureCapMB << 20) : cap;
+/// Effective pool byte cap under VRAM and Linux UMA pressure:
+/// - 0 when the pool is disabled (full_cap == 0) or under a memory emergency (used > allowed, driver OOM / submit refusal,
+///   or critical Linux RAM).
+/// - Under high VRAM pressure (level >= 2, >97% within allowance) without emergency: keeps min(full_cap / 2, floor).
+/// - Under moderate Linux UMA pressure (linux_cap): caps at min(cap, min(full_cap / 2, floor)).
+/// - Under moderate VRAM pressure (level == 1, >90% allowance): halves full_cap.
+/// - Normal (0): full_cap. Monotonically non-increasing from level 0 -> 1 -> 2 -> emergency for all full_cap and floor.
+inline uint64_t pressure_cap(uint64_t full_cap, uint8_t pressure, bool linux_cap,
+                             uint64_t floor = kPressureFloorMB << 20, bool emergency = false) {
+    if (!full_cap || emergency) return 0;
+    const uint64_t half = full_cap / 2;
+    const uint64_t floored = std::min(half, floor);
+    if (pressure >= 2) return floored;
+    const uint64_t cap = (pressure == 1) ? half : full_cap;
+    return linux_cap ? std::min(cap, floored) : cap;
 }
 
-/// Effective idle wait (presents) for pool_trim: tightened to at most kIdlePresents (8) during Linux UMA pressure so only
-/// active-frame transient shapes stay warm.
-inline uint64_t pressure_idle(uint64_t base_idle, bool linux_cap) {
-    return linux_cap ? std::min(base_idle, kIdlePresents) : base_idle;
+/// Effective idle wait (presents) for pool_trim: tightened to at most kIdlePresents (8) while floored or in emergency so unheld
+/// one-off shapes trim promptly while dynamically held shapes stay warm inside the floor.
+inline uint64_t pressure_idle(uint64_t base_idle, bool floored_pressure) {
+    return floored_pressure ? std::min(base_idle, kIdlePresents) : base_idle;
 }
 
-/// Whether size-class rounding (RX_VK_TARGET_REUSE_MEMORY=2) may allocate new render targets: always at normal pressure (0),
-/// and also under moderate Linux UMA pressure (1) when VRAM itself is not pressed so varying shadow-map sizes keep reusing
-/// pooled memory inside the capped pool.
-inline bool size_classes_allowed(uint8_t pressure, bool linux_cap_vram_ok) {
+/// Whether size-class rounding (RX_VK_TARGET_REUSE_MEMORY=2) may allocate new render targets: never when the effective pool cap
+/// is 0 (disabled or draining under emergency), always at normal pressure (0) when the cap is positive, and under moderate Linux
+/// UMA pressure (1) when VRAM itself is not pressed so varying shadow-map sizes keep reusing pooled memory inside the capped pool.
+inline bool size_classes_allowed(uint8_t pressure, bool linux_cap_vram_ok, uint64_t effective_cap = 1) {
+    if (!effective_cap) return false;
     return pressure == 0 || (linux_cap_vram_ok && pressure == 1);
 }
 

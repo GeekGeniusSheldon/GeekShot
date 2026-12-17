@@ -228,6 +228,7 @@ typedef struct LsSettings {
     int32_t retire_seconds;                  /* retire_seconds (memory-settings: renderer, at the next start) */
     int32_t sparse_spare_mb;                 /* sparse_spare_mb (memory-settings: renderer, at the next start) */
     int32_t target_pool_mb;                  /* target_pool_mb (memory-settings: renderer, at the next start) */
+    int32_t target_pool_floor_mb;            /* target_pool_floor_mb (memory-settings: renderer, at the next start) */
     int32_t target_reuse_memory;             /* target_reuse_memory (memory-settings: renderer, at the next start) */
     int32_t texture_ahead_us;                /* texture_ahead_us (memory-settings: renderer, at the next start) */
     int32_t upload_budget_us;                /* upload_budget_us (memory-settings: renderer, at the next start) */
@@ -558,6 +559,7 @@ typedef struct LsSettings {
     "retire_seconds int32_t 0\n" \
     "sparse_spare_mb int32_t 0\n" \
     "target_pool_mb int32_t 0\n" \
+    "target_pool_floor_mb int32_t 0\n" \
     "target_reuse_memory int32_t 0\n" \
     "texture_ahead_us int32_t 0\n" \
     "upload_budget_us int32_t 0\n" \
@@ -872,6 +874,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(retire_seconds, "retire_seconds") \
     X(sparse_spare_mb, "sparse_spare_mb") \
     X(target_pool_mb, "target_pool_mb") \
+    X(target_pool_floor_mb, "target_pool_floor_mb") \
     X(target_reuse_memory, "target_reuse_memory") \
     X(texture_ahead_us, "texture_ahead_us") \
     X(upload_budget_us, "upload_budget_us") \

@@ -115,26 +115,53 @@ TEST_CASE("the dynamic hold: a shape's use over the last kHoldWindow presents se
   CHECK(half.stale(2 * kHoldWindow));
 }
 
-TEST_CASE("UMA Linux pressure caps the target pool and tightens idle without flushing until critical") {
-  static_assert(kLinuxPressureCapMB == 48);
+TEST_CASE("universal target pool cap keeps working set warm under 97-100% VRAM and moderate Linux UMA pressure, flushing to 0 on emergency") {
+  static_assert(kPressureFloorMB == 48);
   const uint64_t full = 450 * MB;
-  // Normal: full cap, base idle, size classes on
+  // RX_VK_TARGET_POOL_FLOOR_MB parsing: unset -> 48 MB, <=0 / non-numeric -> 0 (off), clamped to kMaxMB without overflow
+  CHECK(floor_bytes(nullptr) == 48 * MB);
+  CHECK(floor_bytes("") == 48 * MB);
+  CHECK(floor_bytes("0") == 0);
+  CHECK(floor_bytes("-16") == 0);
+  CHECK(floor_bytes("abc") == 0);
+  CHECK(floor_bytes("64") == 64 * MB);
+  CHECK(floor_bytes("9999") == kMaxMB * MB);
+  CHECK(floor_bytes("99999999999") == kMaxMB * MB);
+  // VRAM emergency boundary (matches vram_compact::floor_within: cap holds through 100% allowance, drops past it)
+  CHECK_FALSE(emergency_vram(false, 9000 * MB, 8000 * MB));
+  CHECK_FALSE(emergency_vram(true, 9000 * MB, 0));
+  CHECK_FALSE(emergency_vram(true, 7900 * MB, 8000 * MB));
+  CHECK_FALSE(emergency_vram(true, 8000 * MB, 8000 * MB));
+  CHECK(emergency_vram(true, 8000 * MB + 1, 8000 * MB));
+  // Normal: full cap, base idle, size classes on (unless effective cap is 0)
   CHECK(pressure_cap(full, 0, false) == full);
   CHECK(pressure_idle(64, false) == 64);
-  CHECK(size_classes_allowed(0, false));
+  CHECK(size_classes_allowed(0, false, full));
+  CHECK_FALSE(size_classes_allowed(0, false, 0));   // (F4: emergency or disabled cap turns off size-class rounding even at pressure 0)
   // VRAM pressed (level 1, not Linux cap): halved cap, base idle, size classes off
   CHECK(pressure_cap(full, 1, false) == full / 2);
   CHECK(pressure_idle(64, false) == 64);
-  CHECK_FALSE(size_classes_allowed(1, false));
-  // Moderate Linux UMA pressure (level 1 + linux_cap, VRAM healthy): capped at 48 MB, idle <= 8, size classes on
+  CHECK_FALSE(size_classes_allowed(1, false, full / 2));
+  // Moderate Linux UMA pressure (level 1 + linux_cap, VRAM healthy): capped at up to 48 MB, idle <= 8, size classes on if cap > 0
   CHECK(pressure_cap(full, 1, true) == 48 * MB);
-  CHECK(pressure_cap(32 * MB, 1, true) == 16 * MB);   // (respects smaller user RX_VK_TARGET_POOL_MB)
+  CHECK(pressure_cap(32 * MB, 1, true) == 16 * MB);   // (respects smaller user RX_VK_TARGET_POOL_MB, stays monotonic)
   CHECK(pressure_idle(64, true) == 8);
   CHECK(pressure_idle(4, true) == 4);
-  CHECK(size_classes_allowed(1, true));
-  // Critical pressure (VRAM >97% OR critical Linux RAM): flushed to 0, size classes off
-  CHECK(pressure_cap(full, 2, false) == 0);
-  CHECK(pressure_cap(full, 2, true) == 0);
-  CHECK_FALSE(size_classes_allowed(2, true));
-  CHECK_FALSE(size_classes_allowed(2, false));
+  CHECK(size_classes_allowed(1, true, 48 * MB));
+  CHECK_FALSE(size_classes_allowed(1, true, 0));      // (F4: zero floor disables size classes under Linux pressure too)
+  // High VRAM pressure (level 2, 97-100% allowance, no emergency): keeps up to 48 MB cap (or custom cap; 0 disables)
+  CHECK(pressure_cap(full, 2, false) == 48 * MB);
+  CHECK(pressure_cap(full, 2, true) == 48 * MB);
+  CHECK(pressure_cap(32 * MB, 2, false) == 16 * MB);   // (monotonic with level 1 when full_cap < 2 * cap)
+  CHECK(pressure_cap(full, 2, false, 64 * MB, false) == 64 * MB);
+  CHECK(pressure_cap(full, 2, false, 0, false) == 0);
+  CHECK(pressure_cap(full, 1, true, 0, false) == 0);
+  CHECK_FALSE(size_classes_allowed(2, true, 48 * MB));
+  CHECK_FALSE(size_classes_allowed(2, false, 48 * MB));
+  // Memory emergency (used > allowed, driver OOM / submit refusal, or critical Linux RAM) or cap 0: always 0
+  CHECK(pressure_cap(full, 0, false, 48 * MB, true) == 0);
+  CHECK(pressure_cap(full, 1, true, 48 * MB, true) == 0);
+  CHECK(pressure_cap(full, 2, false, 48 * MB, true) == 0);
+  CHECK(pressure_cap(full, 2, true, 48 * MB, true) == 0);
+  CHECK(pressure_cap(0, 0, false, 48 * MB, false) == 0);
 }

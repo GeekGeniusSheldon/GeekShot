@@ -410,6 +410,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("sparse_spare_mb", "&env:RX_VK_SPARSE_SPARE_MB"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_pool_idle_presents", "&env:RX_VK_POOL_IDLE"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_pool_hold", "&env:RX_VK_TARGET_POOL_HOLD"), // (main's #2843, a hidden setting from the start, 2026-11-30)
+    ("target_pool_floor_mb", "&env:RX_VK_TARGET_POOL_FLOOR_MB"),
     ("target_pool_mb", "&env:RX_VK_TARGET_POOL_MB"), // (a switch that became a hidden setting, 2026-11-30)
     ("target_reuse_memory", "&env:RX_VK_TARGET_REUSE_MEMORY"), // (a switch that became a hidden setting, 2026-11-30)
     ("task_mesh_cap", "&env:RX_VK_TASK_CAP"),  // (a switch that became a hidden setting, 2026-11-30)

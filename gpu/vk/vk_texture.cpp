@@ -372,12 +372,23 @@ std::unordered_map<uint64_t, uint64_t> taken_by_size;
 uint64_t st_miss[(int)target_pool::Miss::count], st_small_gap_pct, st_pool_trim_cap, st_pool_trim_idle;
 std::atomic<uint64_t> dead_pooled_n{0};   // (render targets' images in the dead queue on their way to the pool)
 uint64_t st_pool_put, st_pool_idle_out;   // (TEST, local, the trace's pool columns: put back; of the destroyed, those gone for idleness)
-uint8_t pool_pressure = 0;   // 0: normal, 1: pressed (>90%, halve pool), 2: critical (>97%, flush pool)
-bool pool_linux_cap = false; // (RX_VK_UMA_PRESSURE_POOL: moderate Linux UMA pressure caps the pool instead of flushing it to 0)
+uint8_t pool_pressure = 0;    // 0: normal, 1: pressed (>90%, halve pool), 2: high (>97% within allowance, floor pool)
+bool pool_linux_cap = false;  // (RX_VK_UMA_PRESSURE_POOL: moderate Linux UMA pressure caps the pool at the floor)
+bool pool_emergency = false;  // (used > allowed, driver OOM / submit refusal, or critical Linux RAM: flush to 0 MB)
 bool pool_vram_short = false;
 bool uma_pressure_pool_on() {
     static const bool v = env_on_or("RX_VK_UMA_PRESSURE_POOL", 1);
     return v;
+}
+uint64_t pool_floor_bytes() {
+    static const uint64_t bytes = [] {
+        const SettingText t = setting_number(settings_start().target_pool_floor_mb, 1);
+        const uint64_t v = target_pool::floor_bytes(t.c_str());
+        if (t.set)
+            logf("vk: render target pool: pressure cap up to %llu MB (RX_VK_TARGET_POOL_FLOOR_MB)", (unsigned long long)(v >> 20));
+        return v;
+    }();
+    return bytes;
 }
 bool compact_on() {   // (longshot: the textures in a pool of their own, compacted: compact_step. On unless RX_VK_COMPACT=0)
     static const bool v = vram_compact::enabled(getenv("RX_VK_COMPACT"));
@@ -517,11 +528,11 @@ void pool_live_add(uint64_t key, int d) {
     else if (auto l = pool_live.find(key); l != pool_live.end() && !--l->second) pool_live.erase(l);
 }
 /// (under pool_mu) Whether the pooled image `p` is kept for its own shape: its wait longer than the base and not over yet. The
-/// trim and the take by size leave it
+/// trim and the take by size leave it. Safe under pressure too: pool_trim enforces pool_bytes <= cap before consulting pool_held,
+/// so held shapes never exceed the pressure floor (RX_VK_TARGET_POOL_FLOOR_MB) and flush to 0 MB on pool_emergency.
 bool pool_held(const Pooled& p) {
     if (!pool_dynamic_hold()) return false;
     const uint64_t wait = pool_wait(p);
-    if (pool_linux_cap) return false;
     return wait > pool_idle_base && !target_pool::idle_out(frame_no, p.since, wait);
 }
 bool pool_take(uint64_t key, VkImage& image, VmaAllocation& allocation, std::unordered_map<uint64_t, VkImageView>& views) {
@@ -556,6 +567,17 @@ void pool_put(Dead& d) {
     struct { uint64_t bytes = 0, offset = 0; uint32_t memory_type = UINT32_MAX; bool dedicated = true; } fit;
     allocation_fit_info(d.allocation, &fit.bytes, &fit.offset, &fit.memory_type, &fit.dedicated);
     std::lock_guard lk(pool_mu);
+    const uint64_t cap = target_pool::pressure_cap(pool_cap(), pool_pressure, pool_linux_cap, pool_floor_bytes(), pool_emergency);
+    const bool pressed = pool_emergency || pool_pressure > 0 || pool_linux_cap;
+    if (!cap || (pressed && d.bytes > cap)) {
+        std::vector<VkImageView> views;
+        for (auto& kv : d.view_map)
+            if (kv.second) views.push_back(kv.second);
+        destroy_image_later(d.image, d.allocation, std::move(views), VK_NULL_HANDLE, nullptr, {}, rec::ring_mark());
+        st_pool_destroyed++;
+        if (pressed) ++st_pool_trim_cap;
+        return;
+    }
     st_pool_put++;   // (TEST, local)
     pool_by_age.push_back({d.image, d.allocation, std::move(d.view_map), d.bytes, frame_no, d.pool_key, fit.bytes, fit.offset,
                            fit.memory_type, fit.dedicated});
@@ -568,6 +590,22 @@ void pool_put(Dead& d) {
         by_class[target_pool::class_key(fit.memory_type, fit.bytes)].push_back(node);
     }
     pool_bytes += d.bytes, pool_n++;
+    if (pressed) {
+        while (pool_bytes > cap && !pool_by_age.empty()) {
+            auto oldest_it = pool_by_age.begin();
+            Pooled& oldest = *oldest_it;
+            ++st_pool_trim_cap;
+            pool_unindex(oldest_it);
+            auto bucket = target_pool.find(oldest.key);
+            if (auto it = std::find(bucket->second.begin(), bucket->second.end(), oldest_it); it != bucket->second.end())
+                bucket->second.erase(it);
+            if (bucket->second.empty()) target_pool.erase(bucket);
+            pool_destroy(oldest);
+            pool_bytes -= oldest.bytes;
+            --pool_n;
+            pool_by_age.erase(oldest_it);
+        }
+    }
 }
 // (longshot) the target_reuse_memory setting (RX_VK_TARGET_REUSE_MEMORY): 0 off, 1 a pooled image's memory taken by size, 2
 // also the size classes; Auto, 2 on an integrated GPU and 1 elsewhere (target_pool::reuse_level)
@@ -670,9 +708,10 @@ size_t pool_trim() {
                                                             dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     std::lock_guard lk(pool_mu);
     const uint64_t full_cap = pool_cap();
-    const uint64_t cap = target_pool::pressure_cap(full_cap, pool_pressure, pool_linux_cap);
-    const uint64_t trim_idle = target_pool::pressure_idle(idle, pool_linux_cap);
-    const size_t most = (pool_pressure > 0) ? 64 : 16;
+    const bool pressed = pool_emergency || pool_pressure > 0 || pool_linux_cap;
+    const uint64_t cap = target_pool::pressure_cap(full_cap, pool_pressure, pool_linux_cap, pool_floor_bytes(), pool_emergency);
+    const uint64_t trim_idle = target_pool::pressure_idle(idle, pool_linux_cap || pool_pressure >= 2 || pool_emergency);
+    const size_t most = (pool_pressure > 0 || pool_emergency) ? 64 : 16;
     size_t n = 0;
     pool_idle_base = trim_idle;
     if (pool_dynamic_hold()) {   // (the dynamic hold: once a present, each shape's alive count into its window)
@@ -718,7 +757,7 @@ size_t pool_trim() {
     // (over the bound: the oldest, held or not; then the idle ones from the oldest, but the images held for their shape stay:
     // the dynamic hold. Off: the walk never skips, so it always takes the oldest, as before)
     auto at = pool_by_age.begin();
-    while (at != pool_by_age.end() && n < most) {
+    while (at != pool_by_age.end() && ((pressed && pool_bytes > cap) || n < most)) {
         Pooled& oldest = *at;
         if (pool_bytes <= cap && !target_pool::idle_out(frame_no, oldest.since, trim_idle)) break;
         if (pool_bytes <= cap && pool_held(oldest)) {
@@ -5058,7 +5097,9 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                // (longshot, RX_VK_TARGET_REUSE_MEMORY) one of the pooled kind on an allocation of its size class, so the next of
                // a slightly different size takes it: not while the pool is pressed (halved or given back), where its room costs most)
                !(pool_key && reuse_memory_level() >= 2 &&
-                 target_pool::size_classes_allowed(pool_pressure, pool_linux_cap && !pool_vram_short) &&
+                 target_pool::size_classes_allowed(
+                     pool_pressure, pool_linux_cap && !pool_vram_short,
+                     target_pool::pressure_cap(pool_cap(), pool_pressure, pool_linux_cap, pool_floor_bytes(), pool_emergency)) &&
                  create_image_in_class(need, x.image, x.allocation)) &&
                !create_image(ci, x.image, x.allocation, false, as_target && !is_bc(x.format) && !is_astc(x.format), false, &need) &&
                // (a compressed image refused: made again without its raw attachment usage, then without its raw storage
@@ -8531,7 +8572,8 @@ uint64_t account_ask(const mem_account::Ask& a, uint64_t used, uint64_t allowed)
     // the target pool 4. The first two hold buffers nothing uses; the blocks are returned by a compaction, which costs copies;
     // the pool's images are taken again every frame, so it goes last and by its own bound)
     // (asked last: pool_trim's own bound for the level, which texture_frame has just set (pool_pressure: half the pool's cap
-    // near the allowance, none of it at the driver's line), now and not at the next present. What that destroyed)
+    // near the allowance, floored at RX_VK_TARGET_POOL_FLOOR_MB in 97-100%, none of it on pool_emergency), now and not at the
+    // next present. What that destroyed)
     add({"target pool", [](Report& r) { both(r, account.pool), r.reuse[VRAM] = account.pool[VRAM], r.reuse[RAM] = account.pool[RAM]; }, 4,
          [](const Ask& a) -> uint64_t {
              if (a.ledger != VRAM) return 0;
@@ -8760,14 +8802,22 @@ void texture_frame(uint64_t completed) {
     rewrites_frame();   // (RX_VK_LOG_REWRITES)
     reuse_retire_frame();
     pack_frame();   // (longshot: texture packs' decoded images, and the unused ones past the budget)
+    bool submit_refused = false;
     if (memory_refused.exchange(false, std::memory_order_relaxed)) {   // (#1879: a submit refused for want of memory since the last)
+        submit_refused = true;
         linux_entered_pressure = true;   // (every idle arena below)
+        pool_emergency = true;
         const uint64_t freed = reap_now(UINT64_MAX, true) + reap_now(UINT64_MAX, false);
         static int told;
         if (told++ < 16)
             logf("vk: a submit was refused for want of memory: the idle staging arenas freed, and %llu MB of the reaper's queue",
                  (unsigned long long)(freed >> 20));
     }
+    static int64_t pool_refusals_seen = 0;
+    const int64_t pool_refusals = st_driver_out_of_memory.load(std::memory_order_relaxed);
+    const bool pipeline_refused = pool_refusals != pool_refusals_seen;
+    pool_refusals_seen = pool_refusals;
+    if (pipeline_refused) pool_emergency = true;
 #if defined(__APPLE__)
     unified_memory_watch();   // (longshot, macOS: the unified memory allowance asked again as the GPU's memory moves: vk_vma.cpp)
 #endif
@@ -9048,8 +9098,9 @@ void texture_frame(uint64_t completed) {
     // pool's "flush". At level 0, a card with room, nothing more happens here than before)
     static mem_account::Arbiter arbiter;
     const mem_account::Ask asked = arbiter.look(pressure, used, known ? allowed : 0);
-    pool_pressure = (uint8_t)asked.level;   // (target pool: halve at >90%, flush at >97%)
+    pool_pressure = (uint8_t)asked.level;   // (target pool: halve at >90%, cap at >97% within allowance, 0 on emergency)
     pool_linux_cap = false;
+    pool_emergency = submit_refused || pipeline_refused || target_pool::emergency_vram(known, used, allowed);
     pool_vram_short = asked.level > 0;
     compact.pressed = known && vram_compact::pressed(used, allowed);   // (longshot, RX_VK_COMPACT: by the driver's own count)
     // (and near the allowance the pools that keep memory only to use it again are asked for it, in their order, before the
@@ -9057,6 +9108,7 @@ void texture_frame(uint64_t completed) {
     // stays while a spare buffer or a pooled image can go in its place. Not off the 97% rule's: there the driver is about to
     // page, and space freed inside a block is not yet the driver's)
     const uint64_t given_back = asked.level ? account_ask(asked, used, allowed) : 0;
+    if (pool_emergency || pool_pressure > 0) pool_trim();
     const uint64_t size_budget = budget;   // (the budget as a size, before the rules that take an excess off it: rule_target)
     ahead_budget_bytes = size_budget;      // (and what textures prepared ahead stay under: texture_ahead_run)
     if (known && pressure > allowed / 10 * 9) {
@@ -9126,6 +9178,11 @@ void texture_frame(uint64_t completed) {
                  (long long)(refusals - refusals_seen), (unsigned long long)(used >> 20), (unsigned long long)(allowed >> 20),
                  (unsigned long long)(over >> 20));
     }
+    if (refusals != pool_refusals_seen) {
+        pool_refusals_seen = refusals;
+        pool_emergency = true;
+        pool_trim();
+    }
     refusals_seen = refusals;
     // (longshot) and Windows' commit limit (RAM plus the page file): every VRAM block is charged to the process's commit, as the
     // guest's memory is. A run on an RTX 4060 Ti held private commit at the VRAM blocks plus ~21 GB the whole way (19.3 GB at the
@@ -9194,9 +9251,12 @@ void texture_frame(uint64_t completed) {
                         if (!uma_pressure_pool_on() ||
                             linux_pressure::is_critical(cached_avail, cached_swap, avail_res, commit_res, cached_has_swap)) {
                             pool_pressure = 2;   // (the hold on an iGPU: the pool given back, as before)
+                            pool_emergency = true;
+                            pool_trim();
                         } else {
                             pool_linux_cap = true;
                             if (pool_pressure < 1) pool_pressure = 1;
+                            pool_trim();
                         }
                         compact.pressed = true;
                         if (compact.next_check > frame_no + vram_compact::rest(true))
@@ -9242,9 +9302,10 @@ void texture_frame(uint64_t completed) {
                  (unsigned long long)st_pool_reused, (unsigned long long)st_pool_made, (unsigned long long)st_pool_destroyed,
                  (unsigned long long)st_pool_resized, reuse_memory_level(),
                  (unsigned long long)st_pool_stolen, (unsigned long long)pool_n, (unsigned long long)(pool_bytes >> 20),
-                 pool_cap() ? (pool_pressure >= 2 ? ", VRAM critical: given back"
-                               : pool_linux_cap   ? ", Linux RAM pressure: capped"
-                               : pool_pressure == 1 ? ", VRAM short: halved" : "")
+                 pool_cap() ? (pool_emergency        ? ", memory emergency: given back"
+                               : pool_pressure >= 2  ? (pool_floor_bytes() ? ", VRAM high: floored" : ", VRAM critical: given back")
+                               : pool_linux_cap      ? (pool_floor_bytes() ? ", Linux RAM pressure: floored" : ", Linux RAM pressure: given back")
+                               : pool_pressure == 1  ? ", VRAM short: halved" : "")
                             : " (RX_VK_TARGET_POOL_MB=0)");
             if (reuse_memory_on()) {
                 using target_pool::Miss;

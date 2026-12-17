@@ -249,6 +249,23 @@ hidden = true
 abi = ["renderer"]
 
 [[settings]]
+id = "target_pool_floor_mb"
+switch = "RX_VK_TARGET_POOL_FLOOR_MB"
+switchAdd = 1
+type = "slider"
+min = 0
+max = 769
+step = 1
+default = 0
+label = "Render target pool pressure cap"
+help = "Maximum cap, in MB, on the render target pool under high VRAM (97-100% of allowance) or moderate Linux UMA RAM pressure (bounded by half of Render target pool; dynamic hold stays active inside the cap). 0 Auto: 48 MB; else the value minus one (1 sets the cap to 0 MB and empties the pool under either pressure condition; emergencies always flush to 0 MB). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
 id = "target_reuse_memory"
 switch = "RX_VK_TARGET_REUSE_MEMORY"
 switchValues = ["", "0", "1", "2"]

@@ -48,8 +48,11 @@ void vkDestroyImage(VkDevice, VkImage i, const void*) { destroyed_images.push_ba
 ;
 uint8_t pool_pressure;
 bool pool_linux_cap = false;
-uint64_t cap_bytes = 1ull << 30, st_pool_destroyed, st_pool_trim_cap, st_pool_trim_idle;
+bool pool_emergency = false;
+uint64_t cap_bytes = 1ull << 30, floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+uint64_t st_pool_destroyed, st_pool_trim_cap, st_pool_trim_idle;
 uint64_t pool_cap() { return cap_bytes; }
+uint64_t pool_floor_bytes() { return floor_bytes_cfg; }
 void destroy_image_later(VkImage i, VmaAllocation, std::vector<VkImageView> views, VkBuffer = VK_NULL_HANDLE,
                          VmaAllocation = nullptr, std::vector<VkDeviceMemory> = {}, uint64_t = UINT64_MAX) {
   destroyed_images.push_back((uint64_t)(uintptr_t)i);
@@ -306,60 +309,111 @@ TEST_CASE("the dynamic hold keeps a shape's images by its use and their size") {
   pool_live_add(99, -1);
   run_to(late + 24 + settle + 5, late + 30 + settle + 5);
   CHECK((pool_use[99].in_use > 0 && st_pool_scale_resets == looked + 1));
-  const uint64_t bound = moved + 1100 + W;   // (over the bound, and VRAM critical: held images go as any)
+  const uint64_t bound = moved + 1100 + W;   // (over the bound, high VRAM floor, and memory emergency: held images go over cap/emergency)
   frame_no = bound;
   dead_one(6, 96, 4 * MB), dead_one(7, 96, 4 * MB);
   frame_no = bound + 1;
   cap_bytes = 4 * MB;
   pool_trim();
   CHECK((pool_n == 1 && pool_bytes == 4 * MB));
-  cap_bytes = 1ull << 30, pool_pressure = 2;
+  cap_bytes = 1ull << 30, pool_pressure = 2, pool_emergency = false;
   pool_trim();
-  CHECK(pool_n == 0);
-  pool_pressure = 0;
+  CHECK((pool_n == 1 && pool_bytes == 4 * MB));   // (high VRAM pressure keeps held shape inside the 48 MB floor)
+  pool_emergency = true;
+  pool_trim();
+  CHECK(pool_n == 0);   // (memory emergency flushes to 0 MB even for held shapes)
+  pool_pressure = 0, pool_emergency = false;
   pool_live_add(96, -1), pool_live_add(96, -1);
   CHECK_FALSE(pool_live.count(96));
   run_to(bound + 2, bound + 2 + W + 64);
   CHECK_FALSE(pool_use.count(96));
 }
 
-TEST_CASE("moderate Linux UMA pressure caps the pool at 48 MB, trims at 8 presents, disables dynamic hold, and still flushes at critical") {
+TEST_CASE("dynamic hold runs unrestricted inside the 48 MB cap under Linux UMA and 97-100% VRAM pressure while emergency drains completely") {
   pool_by_age.clear(), target_pool.clear(), by_class.clear(), taken_by_size.clear();
   pool_use.clear(), pool_live.clear();
   pool_bytes = pool_n = 0;
   use_on = true;
   cap_bytes = 512 * MB;
-  pool_pressure = 0, pool_linux_cap = false;
+  floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+  pool_pressure = 0, pool_linux_cap = false, pool_emergency = false;
   const uint64_t W = mkwvk::target_pool::kHoldWindow;
   const uint64_t base = 50000;
-  // Build up a hot shape (96) that would normally be dynamically held for 400 presents
+  // Build up a hot shape (96) that dynamically holds for 100 presents at 16 MB; shapes 97/98 are unheld one-offs
   pool_live_add(96, +1), pool_live_add(96, +1);
   run_to(base, base + W);
-  // Enter moderate Linux UMA pressure: pool_pressure = 1, pool_linux_cap = true
-  pool_pressure = 1, pool_linux_cap = true;
+  // Put 4 x 16 MB targets (64 MB) before entering moderate Linux UMA pressure
   frame_no = base + W + 1;
-  // Put 4 x 16 MB targets (64 MB > 48 MB cap): pool_trim caps to 48 MB (3 targets kept, 1 trimmed)
   dead_one(0, 96, 16 * MB);
   dead_one(1, 96, 16 * MB);
   dead_one(2, 97, 16 * MB);
   dead_one(3, 98, 16 * MB);
   CHECK((pool_n == 4 && pool_bytes == 64 * MB));
+  // Enter moderate Linux UMA pressure: pool_trim caps to 48 MB (oldest trimmed even though held)
+  pool_pressure = 1, pool_linux_cap = true;
   pool_trim();
   CHECK((pool_n == 3 && pool_bytes == 48 * MB));
-  // Targets stay warm for 8 presents (reusable on active frames, NOT emptied on present +1!)
+  // Post-trim admission while pressed enforces <= 48 MB immediately and drops an oversized (>48 MB) target without evicting warm ones
+  dead_one(4, 99, 64 * MB);
+  CHECK((pool_n == 3 && pool_bytes == 48 * MB && !target_pool.count(99)));
+  // All 3 targets (1 held 96 + 2 unheld 97/98) stay warm for 8 presents
   run_to(base + W + 2, base + W + 9);
   CHECK((pool_n == 3 && pool_bytes == 48 * MB));
-  // After 8 presents unused, even the hot shape (96) is NOT dynamically held and trims cleanly (no 64/400-present hold)
+  // After 8 presents unused, unheld shapes 97/98 trim cleanly while hot shape 96 stays dynamically held inside the 48 MB cap
   frame_no = base + W + 10;
   pool_trim();
-  CHECK((pool_n == 0 && pool_bytes == 0));
-  // Critical pressure (pool_pressure = 2) still flushes immediately to 0 MB
-  dead_one(4, 96, 16 * MB);
-  CHECK((pool_n == 1 && pool_bytes == 16 * MB));
-  pool_pressure = 2;
+  CHECK((pool_n == 1 && pool_bytes == 16 * MB && target_pool.count(96)));
+  // Held shape 96 is also protected from pool_take_memory() under Linux UMA pressure
+  {
+    need = {16 * MB, 64 << 10, 1u << 2};
+    ImageNeed ask{&the_ci};
+    VkImage got_img = VK_NULL_HANDLE;
+    VmaAllocation got_alloc = nullptr;
+    CHECK_FALSE(pool_take_memory(ask, got_img, got_alloc));
+    CHECK(pool_n == 1);
+  }
+  // Discrete 97-100% VRAM pressure (pool_pressure = 2, pool_linux_cap = false, !pool_emergency): keeps up to 48 MB cap,
+  // enforces cap immediately on post-trim admission, trims unheld shapes after 8 presents (not 64), and keeps hot shape 96 held
+  pool_linux_cap = false, pool_pressure = 2;
+  frame_no = base + W + 11;
+  dead_one(5, 96, 16 * MB);
+  dead_one(6, 97, 16 * MB);
+  dead_one(7, 98, 16 * MB);   // (4th 16 MB target: pool_put immediately trims oldest to stay at 48 MB)
+  CHECK((pool_n == 3 && pool_bytes == 48 * MB));
+  run_to(base + W + 12, base + W + 19);
+  CHECK((pool_n == 3 && pool_bytes == 48 * MB));
+  frame_no = base + W + 20;
+  pool_trim();
+  CHECK((pool_n == 1 && pool_bytes == 16 * MB && target_pool.count(96)));
+  // Disabling the cap (RX_VK_TARGET_POOL_FLOOR_MB=0) restores 0 MB flush at pool_pressure = 2
+  floor_bytes_cfg = 0;
   pool_trim();
   CHECK((pool_n == 0 && pool_bytes == 0));
-  pool_pressure = 0, pool_linux_cap = false, use_on = false;
+  // F1: emergency drains MORE than 64 pooled images in a single pool_trim() and rejects post-drain returns via pool_put()
+  floor_bytes_cfg = mkwvk::target_pool::kPressureFloorMB << 20;
+  pool_pressure = 0, pool_linux_cap = false, pool_emergency = false;
+  frame_no = base + W + 21;
+  std::vector<VmaAllocation_T> many_allocs(70);
+  for (int i = 0; i < 70; i++) {
+    many_allocs[i].id = 200 + i;
+    fit_info[&many_allocs[i]] = {1 * MB, 0, 2, false};
+    Dead d{};
+    d.image = (VkImage)(uintptr_t)(0x5000 + i);
+    d.allocation = &many_allocs[i];
+    d.bytes = 1 * MB;
+    d.pool_key = 96;
+    pool_put(d);
+  }
+  CHECK((pool_n == 70 && pool_bytes == 70 * MB));
+  pool_emergency = true;
+  pool_trim();
+  CHECK_MESSAGE((pool_n == 0 && pool_bytes == 0), "emergency trim left images pooled past the 64-item step cap");
+  // Post-drain return while pool_emergency is active must destroy immediately and never re-enter the pool
+  const size_t destroyed_before = destroyed_images.size();
+  dead_one(8, 96, 16 * MB);
+  CHECK((pool_n == 0 && pool_bytes == 0));
+  CHECK(destroyed_images.size() == destroyed_before + 1);
+  pool_pressure = 0, pool_linux_cap = false, pool_emergency = false, use_on = false;
   pool_live_add(96, -1), pool_live_add(96, -1);
 }
 }  // namespace
