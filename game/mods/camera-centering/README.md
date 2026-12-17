@@ -3,8 +3,8 @@
 A system mod.
 
 The Controls row Disable camera centering: with it on, the follow camera no longer turns by itself toward the
-direction Link moves, useful with the native mouse look. The stick, the explicit recenter and the game's own scripted
-camera turns still work.
+direction Link moves, and keeps the aim's direction when an aim ends (`game_core::camera::mouse`).
+The stick, the explicit recenter and the game's own scripted camera turns still work.
 
 ## Settings and keys
 

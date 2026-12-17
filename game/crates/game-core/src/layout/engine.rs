@@ -5,6 +5,10 @@
 pub const MOUSE_CAMERA_REG: usize = 0;
 /// `camera.aim`, `camera.lockOnAim` and `camera.lockOn` (entry): the node is x0.
 pub const MOUSE_NODE_REG: usize = 0;
+/// `camera.aimed` (before the view's direction is made): the node is x19.
+pub const MOUSE_AIMED_NODE_REG: usize = 19;
+/// ... and the angles are where x0 points.
+pub const MOUSE_AIMED_ANGLES_REG: usize = 0;
 /// `camera.turnYaw` and `camera.turnPitch` (return): the turn of this frame, in degrees, is s0.
 pub const MOUSE_TURN_VREG: usize = 0;
 /// `camera.lockOnYaw` and `camera.lockOnPitch` (before the paths' joins): the node is x19.

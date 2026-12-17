@@ -39,7 +39,7 @@ HEADER_TEXT = {"format": re.compile(r"^ls-input-recording/2$"), "source": re.com
 LINES = {
     "pad": {"f", "cmd", "frames", "bits", "buttons", "lx", "ly", "rx", "ry", "fl", "fc", "fh", "cancel", "reorder"},
     "tab": {"f", "cmd", "page"},
-    "cam": {"f", "cmd", "n", "i", "native", "free", "held", "dyaw", "dpitch"},
+    "cam": {"f", "cmd", "n", "i", "native", "free", "held", "last", "dyaw", "dpitch"},
     "gyro": {"f", "cmd", "c", "i", "live", "top", "upto"},
     "motion": {"f", "cmd", "n", "dt", "v"},
     "frames": {"f", "cmd", "count", "reads", "read"},
@@ -136,9 +136,9 @@ def check_lines(lines, saves=SAVES):
         for k, v in e.items():
             if k == "cmd":
                 continue
-            if cmd == "pad" and k in ("cancel", "reorder"):
+            if (cmd, k) in (("pad", "cancel"), ("pad", "reorder"), ("cam", "last")):
                 if type(v) is not int or v not in (0, 1):
-                    problems.append("line %d (pad): %s must be the integer 0 or 1" % (n, k))
+                    problems.append("line %d (%s): %s must be the integer 0 or 1" % (n, cmd, k))
                 continue
             if k in TEXT:
                 ok = isinstance(v, str) and (BUTTONS.match(v) if k == "buttons" else HEX.match(v))

@@ -579,7 +579,7 @@
  "Stick range": "摇杆范围",
  "Stone of Agony": "痛苦之石",
  "Stop test": "停止测试",
- "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. With Mouse camera Native, the camera also keeps the aim's direction when the aim ends.": "阻止镜头逐渐转向你移动的方向，适合配合原生鼠标视角使用。关闭则保持游戏的标准行为。手动镜头操作和视角回正仍然有效。鼠标视角为原生时，结束瞄准后镜头也会保持瞄准的方向。",
+ "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. The camera also keeps the aim's direction when the aim ends.": "阻止镜头逐渐转向你移动的方向，适合配合原生鼠标视角使用。关闭则保持游戏的标准行为。手动镜头操作和视角回正仍然有效。结束瞄准后镜头也会保持瞄准的方向。",
  "Stops the game while another window has the focus or the game's window is minimised: no picture, no sound, and the PC's processor and graphics card left nearly idle. It goes on where it was when you switch back. Turns Mute in background on, and Controller in background off: a paused game can't be played from behind.": "当其他窗口获得焦点或游戏窗口最小化时暂停游戏：没有画面，没有声音，电脑的处理器和显卡几乎空闲。切换回来时从暂停处继续。会打开“后台静音”并关闭“后台手柄输入”：暂停的游戏无法在后台游玩。",
  "Style": "风格",
  "Sun shadow bias": "太阳阴影偏移",

@@ -20,7 +20,7 @@ GOOD = [line(**HEAD),
         line(f=0, cmd="option", id=33, v=-1),
         line(f=0, cmd="pad", frames=9, bits="0x0", buttons="", lx=0, ly=0, rx=0, ry=0),
         line(f=9, cmd="pad", frames=10, bits="0x101", buttons="A+L", lx=0, ly=32767, rx=0, ry=0, fl="0x10002", fc="0x0", fh=1),
-        line(f=0, cmd="cam", n=0, i=0, native=1, free=1, held=0, dyaw=0.5, dpitch=-0.25),
+        line(f=0, cmd="cam", n=0, i=0, native=1, free=1, held=0, last=1, dyaw=0.5, dpitch=-0.25),
         line(f=0, cmd="view", n=0, i=0, yaw=5.25, pitch=0),
         line(f=0, cmd="mark", n=0, i=0, pos=[0, 2, -3], face=-1.5, vel=[0.5, -9.75, 4.25]),
         line(f=5, cmd="motion", n=103, dt=5000000, v=[0.5] * 18),
@@ -69,6 +69,15 @@ class Routes(unittest.TestCase):
                     pad = dict(json.loads(GOOD[2]), **{field: value})
                     valid = not routes.check_lines([GOOD[0], line(**pad)], SAVES)
                     self.assertEqual(valid, type(value) is int and value in (0, 1))
+
+    def test_the_cameras_rule_matches_the_playback_parser(self):
+        cam = json.loads(GOOD[4])
+        del cam["last"]
+        self.assertFalse(routes.check_lines([GOOD[0], line(**cam)], SAVES), "a route from before it")
+        for value in (0, 1, -1, 2, 1.0, 1.5, True, False, "1", None):
+            with self.subTest(value=value):
+                valid = not routes.check_lines([GOOD[0], line(**dict(cam, last=value))], SAVES)
+                self.assertEqual(valid, type(value) is int and value in (0, 1))
 
     def test_only_stock_tab_destinations_are_portable(self):
         for page in ("collection", "equipment", "items", "system"):

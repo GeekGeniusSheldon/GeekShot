@@ -160,6 +160,21 @@ signature = "910303fd aa0103f5 aa0003f3 94000000/fc000000 f9401276 aa1303e0 9400
 builds.e0f3ccfa = { fn = "f_827c0470" }
 
 [[site]]
+name = "camera.aimed"
+engine = "hos_site_mouse_aimed"
+doc = "The aiming node's update has worked out the view's angles (x0 at them: the pitch at +4, the yaw at +8; x19 the node)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:angles", "x19:ptr:node"]
+# e0f3ccfa: the same update, f_827c0470, at the call that makes the view's direction of its angles (f_82ba93f0, x0 at
+# them in its frame): the stick's or the gyroscope's turn, the blend at +0x198 and the limits are in them, and every path
+# of the update comes by here. The follow camera starts from them when an aim ends (game_core::camera::mouse).
+signature_offset = 0x730
+signature = "d10143a0 94000000/fc000000 9100d3e1 2d0687e0 bd003fe2 aa1303e0"   # (sub x0, x29, #0x50; bl *; add x1, sp, #0x34; stp s0, s1, [sp, #0x34]; str s2, [sp, #0x3c]; mov x0, x19)
+builds.e0f3ccfa = { fn = "f_827c0470", offset = 0x734 }   # (bl f_82ba93f0)
+
+[[site]]
 name = "camera.turnYaw"
 engine = "hos_site_mouse_turn_yaw"
 doc = "The right stick's yaw turn of this frame, in degrees, has been worked out (s0)"

@@ -8,15 +8,18 @@
 //!
 //! In its state 3 the camera follows Link by itself: it eases the pitch back toward its rest and turns the yaw back
 //! behind him as he walks. So the angles the mouse chose are kept here (the target) and put back into the camera every
-//! frame: the camera's easing, follow and collision still run inside a frame, but never add up over frames. The game's
-//! own right stick (the camera's keys, a pad) is let through: while it turns the camera, its angles become the
-//! mouse's new start.
+//! frame: the camera's easing, follow and collision still run inside a frame, but never add up over frames.
+//!
+//! That is only while the mouse was the last to turn the camera. Once the game's own right stick has (the camera's keys,
+//! a pad), the camera is the game's again, its follow too, until the mouse moves: someone on a controller has the
+//! camera Mouse camera Off has, whatever the row says. The mouse then starts from the camera's angles at that update.
 //!
 //! The camera is the mouse's only while the game gives it free control: its state is 3 or 4, it ran within the last
 //! 150 ms, and the game holds none of the buttons that take the right stick (L, R). Otherwise the motion is the right
 //! stick's, as before, or another node's: the aim, the cameras the stick turns, the aim while locked on and Z-targeting
 //! take the mouse's motion themselves ([`nodes`]), and this camera yields to them while they run. With Disable camera
-//! centering it starts from where the aim looked when an aim ends. The host keeps that handshake with the controller's reads, the switches and menu rows,
+//! centering it starts from where the aim looked when an aim ends, with the mouse or a controller and whatever Mouse
+//! camera says. The host keeps that handshake with the controller's reads, the switches and menu rows,
 //! and the mouse's motion (host/mouse_native.c, through [`host_sys::mouse::camera`]); this module does the turn.
 //!
 //! A map's load starts the mouse again from the game's angles: while it loads (or when its name is seen changed), while
@@ -182,7 +185,8 @@ impl Host for Live {
 }
 
 /// Whether the Controls row Disable camera centering is on: the camera-centering system mod sets it from its setting
-/// while it runs (off otherwise, the game as shipped). With it, the follow camera keeps the aim's view when an aim ends.
+/// while it runs (off otherwise, the game as shipped). With it, the follow camera keeps the aim's view when an aim ends,
+/// whatever Mouse camera says.
 pub static CENTERING_DISABLED: AtomicBool = AtomicBool::new(false);
 
 /// The mouse look's own state across updates.
@@ -197,9 +201,13 @@ pub(crate) struct MouseLook {
     target_pitch: f32,
     /// Whether the target holds (else it starts again from the camera's angles).
     target_ok: bool,
-    /// Whether the game's own stick turned the camera at the last update: the game turned the angles after that
-    /// update's start was taken, so the target is one turn behind the camera's angles.
+    /// Whether the mouse turned the camera last, not the game's own stick: only then is the target put back.
+    mouse_last: bool,
+    /// Whether the game's own stick turned the camera at the last update: what a recording from before the last mover
+    /// counted (`MovieCam.last` 0) starts the mouse again by.
     was_held: bool,
+    /// Whether the last update was recorded or played: a recording starts as a replay of it does, with no last mover.
+    was_recorded: bool,
     /// Updates left in which the game's angles are the mouse's start after a map's load ([`SETTLE_UPDATES`]); while a
     /// map loads or its arrival's events play it stays at the full count.
     settle: u32,
@@ -226,7 +234,9 @@ impl MouseLook {
             target_yaw: 0.0,
             target_pitch: 0.0,
             target_ok: false,
+            mouse_last: false,
             was_held: false,
+            was_recorded: false,
             settle: 0,
             after_load: false,
             map: None,
@@ -247,7 +257,14 @@ impl MouseLook {
         // off. With one, every update goes through it, the native camera on or not)
         let recorded = h.movie_active();
         let native = if recorded { None } else { Some(h.on()) };
-        if native == Some(false) || !looks_like_camera(cam) {
+        if native == Some(false) {
+            self.leaves_native();
+        }
+        self.nodes.follow_ran();
+        if !recorded {
+            self.was_recorded = false;
+        }
+        if (native == Some(false) && !h.centering_disabled()) || !looks_like_camera(cam) {
             return;
         }
         // (the angles the game left in the camera: the aim's end below, and the trace)
@@ -256,10 +273,25 @@ impl MouseLook {
         let mut mc = Cam::default();
         let movie = if recorded { h.cam_begin(&mut mc, cam) } else { -1 };
         let native = native.unwrap_or_else(|| if movie == 1 { mc.native != 0 } else { h.on() });
+        // (the first update the recording has, not the one it was armed at: the mouse may turn the camera between the two,
+        // and a replay knows nothing of that)
+        if movie >= 0 && !self.was_recorded {
+            self.mouse_last = false;
+        }
+        self.was_recorded = movie >= 0;
         if movie == 0 {
             mc.native = u8::from(native);
+            mc.last = 1;
         }
+        // (a recording from before the last mover counted is played as it was made: held but for the stick's turns)
+        let by_last = movie != 1 || mc.last != 0;
         if !native {
+            if recorded && by_last {
+                self.leaves_native();
+            }
+            if !recorded {
+                self.keep_aim_alone(h, cam, pitch_in);
+            }
             end(h, movie, &mc);
             return;
         }
@@ -300,15 +332,13 @@ impl MouseLook {
         // turns do not go through the turn functions, so it never yields to itself. With an input recording none of
         // those take the mouse (nodes::natives), and nothing here yields to them or keeps the aim's view)
         let now = h.now();
-        let aim_recent = !recorded && self.nodes.aim_ns.is_some_and(|t| now.saturating_sub(t) < nodes::YIELD_NS);
+        let aim_recent = !recorded && self.nodes.aim_recent(now);
         // (the aim's end does not wait out the aim's yield: the camera is put where the aim looked from the first frame
         // it is the view again. Waiting the 50 ms let the game recentre it for about three frames first, a flick up and
         // back seen in play. The motion still waits: the aim may run again in this frame)
-        let keep_aim = !recorded
-            && self.nodes.aim_end.is_some_and(|e| now.saturating_sub(e.ns) < nodes::KEEP_NS)
-            && h.centering_disabled();
+        let keep_aim = if recorded { None } else { self.nodes.aim_view(now).filter(|_| h.centering_disabled()) };
         let turn_recent = !recorded && self.nodes.turn_ns.is_some_and(|t| now.saturating_sub(t) < nodes::YIELD_NS);
-        if !free || (aim_recent && !keep_aim && !self.nodes.aim_kept) || turn_recent {
+        if !free || (aim_recent && keep_aim.is_none() && !self.nodes.aim_kept) || turn_recent {
             // (a menu, an item wheel, a lock-on: the game's camera, and the motion is the right stick's; or another
             // node's)
             self.target_ok = false;
@@ -325,16 +355,21 @@ impl MouseLook {
             }
             self.cameras_seen = self.cameras_seen.saturating_add(1);
         }
-        // (a new camera, one the game's own stick turned, or a new map's: its angles now are where the mouse starts from)
-        // (the update after the stick's last one too: the game turned the camera after this look took its start, so the
-        // target is a turn behind, and putting it back would snap the view back for a frame as the stick is let go)
+        // (the stick: the camera is the game's from here, and an aim's view just kept is the stick's to turn)
+        self.turned_by(held, false);
+        if held {
+            self.nodes.aim_kept = false;
+        }
         let stick = held || self.was_held;
         self.was_held = held;
+        let holds = if by_last { self.mouse_last || (self.nodes.aim_kept && aim_recent) } else { !stick };
+        // (a new camera, one the mouse did not turn last, or a new map's: its angles now are where the mouse starts from.
+        // So the stick's last turn, which the game makes after this update, is never written over by an older target)
         // (a replay wrote the recording's view into the camera at this update (HOS_INPUT_SYNC, or its start): the
         // angles held here are the replay's own, which drifted; the recording's are the camera's now. Without this the
         // correction was written over by the held angles below and never reached the game)
         let put = movie == 1 && mc.put != 0;
-        if !self.target_ok || self.own_camera != cam || stick || settling || put {
+        if !self.target_ok || self.own_camera != cam || !holds || settling || put {
             let (Some(yaw), Some(pitch)) = (layout::PLAYER_CAMERA_YAW.read(cam), layout::PLAYER_CAMERA_PITCH.read(cam))
             else {
                 end(h, movie, &mc);
@@ -345,35 +380,8 @@ impl MouseLook {
             self.target_pitch = pitch;
             self.target_ok = true;
         }
-        // The aim just ended and Disable camera centering is on: the game put this camera back behind Link, at its rest
-        // pitch. It starts from where the aim looked instead (the two cameras' angles are the same ones: the aim takes
-        // its first from this camera's view, f_827bfed0)
-        if keep_aim && let Some(e) = self.nodes.aim_end {
-            let lo = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS).unwrap_or(f32::NAN);
-            let hi = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS + 4).unwrap_or(f32::NAN);
-            // (the aim's pitch is the view's; this camera's is that plus what it differed by as the aim began)
-            self.target_yaw = e.yaw;
-            self.target_pitch = nodes::clamp(e.pitch + self.nodes.aim_follow_dp.unwrap_or(0.0), lo, hi);
-            // The pitch this camera draws is not +0x18c alone: f_80644c80 (80646ba0) draws +0x18c plus (1 - its blend)
-            // times +0x190, and as the aim ends the game puts +0x18c back at rest and +0x190 at the last view less that
-            // rest, so the drawn view starts where the aim looked and eases to the rest. With +0x18c now the aim's,
-            // that offset was added on top: the view jumped by it and eased back (a flick up of about 11 degrees, traced
-            // in play). The offset is moved so the drawn view still starts at the same place, now also where it stays
-            if let Some(blend) = layout::PLAYER_CAMERA_PITCH_BLEND.read(cam)
-                && blend.is_finite()
-                && blend.abs() <= 360.0
-                && pitch_in.is_finite()
-            {
-                let _ = layout::PLAYER_CAMERA_PITCH_BLEND
-                    .write(cam, nodes::blend_offset_kept(pitch_in, blend, self.target_pitch));
-            }
-            h.log(&format!(
-                "mouse native: the camera keeps the aim's view (pitch {:.2}, the aim's {:.2}; yaw {:.2})",
-                f64::from(self.target_pitch),
-                f64::from(e.pitch),
-                f64::from(self.target_yaw)
-            ));
-            self.nodes.aim_kept = true; // (and holds it through the rest of the yield, frame by frame)
+        if let Some(e) = keep_aim {
+            self.start_from_aim(h, cam, e, pitch_in, held);
         }
         self.nodes.aim_end = None;
         let (mut dyaw, mut dpitch, mut moved) = (0.0f32, 0.0f32, false);
@@ -387,6 +395,7 @@ impl MouseLook {
             (dyaw, dpitch) = turn(dx, dy, sens, invert_x, invert_y);
             moved = true;
         }
+        self.turned_by(held, moved);
         if moved {
             let lo = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS).unwrap_or(f32::NAN);
             let hi = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS + 4).unwrap_or(f32::NAN);
@@ -407,6 +416,10 @@ impl MouseLook {
             mc.dpitch = dpitch;
         }
         end(h, movie, &mc);
+        if !(holds || moved || keep_aim.is_some()) {
+            self.trace(h, cam, state, pitch_in, yaw_in, "left to the game (the stick turned it last)");
+            return;
+        }
         // (put back every frame. Never a NaN or an infinity: the angles start again from the game's next update)
         if !self.target_yaw.is_finite() || !self.target_pitch.is_finite() {
             self.target_ok = false;
@@ -415,6 +428,71 @@ impl MouseLook {
         let _ = layout::PLAYER_CAMERA_YAW.write(cam, self.target_yaw);
         let _ = layout::PLAYER_CAMERA_PITCH.write(cam, self.target_pitch);
         self.trace(h, cam, state, pitch_in, yaw_in, "put");
+    }
+
+    /// Mouse camera is not Native: the camera is the game's, and the mouse has to move again once it is.
+    fn leaves_native(&mut self) {
+        self.mouse_last = false;
+        self.target_ok = false;
+    }
+
+    /// The stick or the mouse turned a camera at this update; the stick's is the game's own turn, and wins.
+    fn turned_by(&mut self, stick: bool, mouse: bool) {
+        if stick || mouse {
+            self.mouse_last = !stick;
+        }
+    }
+
+    /// The aim just ended and Disable camera centering is on: the game put this camera back behind Link, at its rest
+    /// pitch. The target starts from where the aim looked instead (the two cameras' angles are the same ones: the aim
+    /// takes its first from this camera's view, f_827bfed0), and is held through the rest of the yield, frame by frame,
+    /// unless the stick turns the camera already.
+    fn start_from_aim(&mut self, h: &mut impl Host, cam: u64, e: nodes::AimEnd, pitch_in: f32, held: bool) {
+        let lo = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS).unwrap_or(f32::NAN);
+        let hi = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS + 4).unwrap_or(f32::NAN);
+        // (the aim's pitch is the view's; this camera's is that plus what it differed by as the aim began)
+        self.target_yaw = e.yaw;
+        self.target_pitch = nodes::clamp(e.pitch + self.nodes.aim_follow_dp.unwrap_or(0.0), lo, hi);
+        // The pitch this camera draws is not +0x18c alone: f_80644c80 (80646ba0) draws +0x18c plus (1 - its blend)
+        // times +0x190, and as the aim ends the game puts +0x18c back at rest and +0x190 at the last view less that
+        // rest, so the drawn view starts where the aim looked and eases to the rest. With +0x18c now the aim's,
+        // that offset was added on top: the view jumped by it and eased back (a flick up of about 11 degrees, traced
+        // in play). The offset is moved so the drawn view still starts at the same place, now also where it stays
+        if let Some(blend) = layout::PLAYER_CAMERA_PITCH_BLEND.read(cam)
+            && blend.is_finite()
+            && blend.abs() <= 360.0
+            && pitch_in.is_finite()
+        {
+            let _ = layout::PLAYER_CAMERA_PITCH_BLEND
+                .write(cam, nodes::blend_offset_kept(pitch_in, blend, self.target_pitch));
+        }
+        h.log(&format!(
+            "mouse native: the camera keeps the aim's view (pitch {:.2}, the aim's {:.2}; yaw {:.2})",
+            f64::from(self.target_pitch),
+            f64::from(e.pitch),
+            f64::from(self.target_yaw)
+        ));
+        self.nodes.aim_end = None;
+        self.nodes.aim_kept = !held;
+    }
+
+    /// Disable camera centering with Mouse camera not Native: nothing here but the aim's view kept as the aim ends.
+    fn keep_aim_alone(&mut self, h: &mut impl Host, cam: u64, pitch_in: f32) {
+        if !layout::PLAYER_CAMERA_STATE.read(cam).is_some_and(|s| layout::PLAYER_CAMERA_FREE.contains(&s)) {
+            return;
+        }
+        self.own_camera = cam; // (the next aim measures its pitch against this camera's)
+        let (now, held) = (h.now(), h.held());
+        if let Some(e) = self.nodes.aim_view(now) {
+            self.start_from_aim(h, cam, e, pitch_in, held);
+        } else if held || !self.nodes.aim_kept || !self.nodes.aim_recent(now) {
+            self.nodes.aim_kept = false;
+            return;
+        }
+        if self.target_yaw.is_finite() && self.target_pitch.is_finite() {
+            let _ = layout::PLAYER_CAMERA_YAW.write(cam, self.target_yaw);
+            let _ = layout::PLAYER_CAMERA_PITCH.write(cam, self.target_pitch);
+        }
     }
 
     /// `HOS_MOUSE_DEBUG`: the follow camera update by update for [`nodes::TRACE_UPDATES`] of them after each aim: its
@@ -549,6 +627,11 @@ pub fn update(cam: u64) {
 /// `camera.aim`'s call: the aiming node at `node`, before its update reads its angles.
 pub fn aim(node: u64) {
     look().aim(&mut Live, node);
+}
+
+/// `camera.aimed`'s call: the aiming node at `node` in its update, the view's angles worked out: `pitch` and `yaw`.
+pub fn aimed(node: u64, pitch: f32, yaw: f32) {
+    look().aimed(&mut Live, node, pitch, yaw);
 }
 
 /// `camera.turnYaw`'s (`axis` 0) and `camera.turnPitch`'s (1) call: the degrees to add to the stick's turn of this

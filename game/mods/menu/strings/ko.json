@@ -580,7 +580,7 @@
  "Stick range": "스틱 범위",
  "Stone of Agony": "고뇌의 돌",
  "Stop test": "테스트 중지",
- "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. With Mouse camera Native, the camera also keeps the aim's direction when the aim ends.": "이동하는 방향으로 카메라가 서서히 돌아가는 것을 막습니다. 네이티브 마우스 카메라와 함께 쓰면 유용합니다. 끔으로 두면 게임의 기본 동작을 유지합니다. 수동 카메라 조작과 시점 재정렬은 그대로 작동합니다. 마우스 카메라가 네이티브일 때는 조준을 마치면 카메라가 조준 방향을 유지합니다.",
+ "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. The camera also keeps the aim's direction when the aim ends.": "이동하는 방향으로 카메라가 서서히 돌아가는 것을 막습니다. 네이티브 마우스 카메라와 함께 쓰면 유용합니다. 끔으로 두면 게임의 기본 동작을 유지합니다. 수동 카메라 조작과 시점 재정렬은 그대로 작동합니다. 또한 조준을 마치면 카메라가 조준 방향을 유지합니다.",
  "Stops the game while another window has the focus or the game's window is minimised: no picture, no sound, and the PC's processor and graphics card left nearly idle. It goes on where it was when you switch back. Turns Mute in background on, and Controller in background off: a paused game can't be played from behind.": "다른 창에 포커스가 있거나 게임 창이 최소화된 동안 게임을 멈춥니다. 화면도 소리도 없고, PC의 프로세서와 그래픽 카드는 거의 쉬게 됩니다. 돌아오면 멈춘 곳에서 이어집니다. '백그라운드에서 음소거'를 켜고 '백그라운드 컨트롤러'를 끕니다. 일시 정지된 게임은 뒤에서 플레이할 수 없습니다.",
  "Style": "스타일",
  "Sun shadow bias": "태양 그림자 바이어스",

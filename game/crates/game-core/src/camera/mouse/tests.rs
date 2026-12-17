@@ -33,6 +33,8 @@ struct Fake {
     map: Option<u32>,
     /// A recording: -1 none, 0 recorded, 1 played (`play` its update).
     movie: i32,
+    /// A recording armed whose first frame is not there yet: active, and the camera's updates are not in it.
+    armed: bool,
     play: Cam,
     ended: Vec<Cam>,
     /// The item wheel is open (L): the other nodes leave the mouse to the stick.
@@ -70,6 +72,7 @@ impl Fake {
             event: false,
             map: Some(1),
             movie: -1,
+            armed: false,
             play: Cam::default(),
             ended: Vec::new(),
             wheel_held: false,
@@ -137,7 +140,7 @@ impl Fake {
 
 impl Host for Fake {
     fn movie_active(&mut self) -> bool {
-        self.movie >= 0
+        self.movie >= 0 || self.armed
     }
     fn cam_begin(&mut self, c: &mut Cam, _cam: u64) -> i32 {
         if self.movie == 1 {
@@ -256,11 +259,18 @@ impl T {
         self.h.clock_ns += FRAME_NS;
         self.look.update(&mut self.h, CAM);
     }
-    /// The camera's angles become the mouse's start (a stick turn of the game's own).
+    /// The camera's angles become the mouse's start, and the mouse's to hold (a stick turn of the game's own, then the
+    /// mouse's: these are a mouse player's cases).
     fn seed(&mut self) {
         self.h.stick_held = true;
         self.frame(0, 0);
         self.h.stick_held = false;
+        self.look.mouse_last = true;
+    }
+    /// The game turns the camera to `y` inside the last frame; the next update then runs.
+    fn game_turns(&mut self, y: f32) {
+        putf(CAM + 0x1a4, y);
+        self.frame(0, 0);
     }
     fn seed_at(&mut self, p: f32, y: f32) {
         putf(CAM + 0x18c, p);
@@ -365,6 +375,128 @@ fn letting_go_of_the_stick_does_not_snap_the_view_back() {
     assert!(near(yaw(), 64.0), "the stick's last turn stays: {}", yaw());
     t.frame(0, 0);
     assert!(near(yaw(), 64.0), "and holds after: {}", yaw());
+}
+
+/// Mouse camera Native with a controller: the game's camera is the one Mouse camera Off has, its follow too. The held
+/// angles undid the follow for a pad as well, whatever had turned the camera.
+#[test]
+fn a_controller_has_the_games_own_camera() {
+    let mut t = T::new();
+    for y in [20.0, 24.0, 28.0] {
+        t.game_turns(y);
+        assert!(near(yaw(), y), "neither has turned it yet: the game's follow stays: {}", yaw());
+    }
+    t.h.stick_held = true;
+    t.game_turns(40.0);
+    t.h.stick_held = false;
+    for y in [41.0, 44.0, 47.0] {
+        t.game_turns(y);
+        assert!(near(yaw(), y), "the stick turned it last: the follow stays: {}", yaw());
+    }
+    // (another state and back, as a door's event: still the stick's)
+    state(CAM, 0);
+    t.game_turns(90.0);
+    state(CAM, 3);
+    t.game_turns(95.0);
+    assert!(near(yaw(), 95.0), "after another camera too: {}", yaw());
+}
+
+/// The mouse takes the camera over from the angles it has then, and holds it across another camera's view (a door's
+/// event) with no new motion, until the stick turns it again.
+#[test]
+fn the_last_to_turn_the_camera_has_it() {
+    let mut t = T::new();
+    t.h.stick_held = true;
+    t.game_turns(40.0);
+    t.h.stick_held = false;
+    putf(CAM + 0x1a4, 50.0);
+    t.frame(10, 0);
+    assert!(near(yaw(), 49.0), "the mouse starts from the camera's angles now: {}", yaw());
+    t.game_turns(60.0);
+    assert!(near(yaw(), 49.0), "and holds them: {}", yaw());
+    state(CAM, 0);
+    t.game_turns(10.0);
+    state(CAM, 3);
+    t.game_turns(12.0);
+    t.game_turns(30.0);
+    assert!(near(yaw(), 12.0), "still the mouse's after another camera, from the game's angles: {}", yaw());
+    t.h.stick_held = true;
+    t.h.move_x = 10;
+    t.game_turns(70.0);
+    t.h.stick_held = false;
+    t.game_turns(75.0);
+    assert!(near(yaw(), 75.0), "both in one update: the stick's: {}", yaw());
+}
+
+/// Leaving Native, the mouse has the camera no more: back in Native it has to move again, whatever Disable camera
+/// centering is (with it on the follow camera's update still keeps an aim's view).
+#[test]
+fn leaving_native_gives_the_camera_back_for_good() {
+    for centering_disabled in [false, true] {
+        let mut t = T::new();
+        t.h.centering_disabled = centering_disabled;
+        t.frame(10, 0);
+        t.game_turns(20.0);
+        assert!(near(yaw(), -1.0), "the mouse's: {}", yaw());
+        t.h.native = false;
+        t.h.stick_held = true;
+        t.game_turns(40.0);
+        t.h.stick_held = false;
+        t.game_turns(45.0);
+        assert!(near(yaw(), 45.0), "Off: the game's: {}", yaw());
+        t.h.native = true;
+        for y in [50.0, 55.0] {
+            t.game_turns(y);
+            assert!(near(yaw(), y), "Native again, the mouse at rest: still the game's: {}", yaw());
+        }
+        t.frame(10, 0);
+        t.game_turns(60.0);
+        assert!(near(yaw(), 54.0), "and the mouse's once it moves: {}", yaw());
+    }
+}
+
+/// A recording says which rule its camera was made with (`MovieCam.last`). One from before is played as it was: its
+/// angles put back with no turn too, but for the stick's, whose last turn stays.
+#[test]
+fn a_recording_is_played_by_the_rule_it_was_made_with() {
+    let mut t = T::new();
+    t.h.movie = 0;
+    t.frame(0, 0);
+    assert_eq!(t.h.ended.last().map(|c| c.last), Some(1), "a new recording says so");
+    for last in [0, 1] {
+        let mut t = T::new();
+        t.h.movie = 1;
+        t.h.play = Cam { native: 1, free: 1, last, ..Cam::default() };
+        putf(CAM + 0x1a4, 10.0);
+        t.frame(0, 0);
+        t.game_turns(20.0);
+        assert!(near(yaw(), if last == 0 { 10.0 } else { 20.0 }), "before the first turn ({last}): {}", yaw());
+        t.h.play.held = 1;
+        t.game_turns(40.0);
+        t.h.play.held = 0;
+        t.game_turns(50.0);
+        assert!(near(yaw(), 50.0), "the stick's last turn stays ({last}): {}", yaw());
+        t.game_turns(60.0);
+        assert!(near(yaw(), if last == 0 { 50.0 } else { 60.0 }), "the stick let go ({last}): {}", yaw());
+    }
+}
+
+/// A recording and its replay start alike: with no last mover, whatever turned the camera before, also between the
+/// recording's arming and its first frame.
+#[test]
+fn a_recording_starts_with_no_last_mover() {
+    let mut t = T::new();
+    t.seed_at(0.0, 10.0);
+    t.h.armed = true;
+    t.frame(10, 0);
+    t.game_turns(30.0);
+    assert!(near(yaw(), 9.0) && t.h.ended.is_empty(), "not recorded yet: the mouse turns and holds it: {}", yaw());
+    t.h.movie = 0;
+    t.game_turns(20.0);
+    assert!(near(yaw(), 20.0), "the mouse's hold does not reach into the recording: {}", yaw());
+    t.frame(10, 0);
+    t.game_turns(40.0);
+    assert!(near(yaw(), 19.0), "its own motion does: {}", yaw());
 }
 
 #[test]

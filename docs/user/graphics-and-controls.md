@@ -588,13 +588,16 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   the start.
 - **Mouse camera:** Native turns the camera with the mouse one to one, as in a PC game: the camera that follows your character,
   and also the aim (the bow, the slingshot, the hookshot, first person), the aim while locked on, the lock-on's own turn,
-  riding the horse and the event and talk cameras you can turn. The aim starts at the pitch the view had. As the stick uses
-  the mouse in the right stick's place (<kbd>-</kbd> and <kbd>=</kbd> change the sensitivity in game); Off leaves the
-  mouse out. A controller's right stick keeps working beside either. **Mouse aim sensitivity** is how far the aims turn
-  for a mouse movement, in percent of Mouse sensitivity: at 100% they turn as far as the camera does. While an input
-  recording is made or played, the aims take the mouse as the stick, so a replay turns them as the recording did.
-  **Disable camera centering** stops the game turning the camera toward your movement; with Mouse camera on Native it
-  also keeps the aim's direction when you stop aiming, instead of swinging the camera back behind your character.
+  riding the horse and the event and talk cameras you can turn. A controller works beside it: whichever of the mouse and
+  the right stick turned the camera last has it. After the mouse, the view stays where you left it and the aim starts at
+  the pitch the view had; after the stick, the camera and the aim are the game's own until the mouse moves again. As the
+  stick uses the mouse in the right stick's place (<kbd>-</kbd> and <kbd>=</kbd> change the sensitivity in game); Off
+  leaves the mouse out. The controller's right stick turns the camera with every choice. **Mouse aim sensitivity** is how
+  far the aims turn for a mouse movement, in percent of Mouse sensitivity: at 100% they turn as far as the camera does.
+  While an input recording is made or played, the aims take the mouse as the stick, so a replay turns them as the
+  recording did.
+  **Disable camera centering** stops the game turning the camera toward your movement, and keeps the aim's
+  direction when you stop aiming, instead of swinging the camera back behind your character.
 - **Camera speed** is how fast the right stick and the camera keys turn the camera, in percent of the game's own.
 - **Stick dead zone:** how far a stick moves before it counts. Lower it for a precise stick, raise it for one that
   drifts. Any whole percent from 0% to 50%, 20% by default (it was 24% before: a dead zone you chose keeps its

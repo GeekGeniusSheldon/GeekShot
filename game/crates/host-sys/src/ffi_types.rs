@@ -54,6 +54,9 @@ pub struct MovieCam {
     /// Playing: the recording's view was written into the camera's block at this update, so the mouse camera takes
     /// the block's angles as its own.
     pub put: u32,
+    /// The mouse's angles are put back only while the mouse turned a camera last; 0 in a recording from before that,
+    /// whose are put back but for the stick's turns.
+    pub last: u32,
 }
 
 /// One menu choice of an input recording's (`MovieMenu` of `host/input_movie.h`).

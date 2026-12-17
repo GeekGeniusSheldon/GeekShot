@@ -251,8 +251,9 @@ smoothing or top speed. A hook site hands it each node (`game/sites/sites.toml`,
 
 | Site | The game's | What the mouse turns |
 |---|---|---|
-| `camera.update` | The camera that follows Link (`f_80644c80`) | Its yaw and pitch, put back each frame so the game's follow does not drift it |
-| `camera.aim` | The aiming node (`f_827c0470`): bow, slingshot, hookshot, first person | Its pitch and goals and the shared yaw; the aim starts at the view's pitch |
+| `camera.update` | The camera that follows Link (`f_80644c80`) | Its yaw and pitch, put back each frame while the mouse turned a camera last, so the game's follow does not drift it |
+| `camera.aim` | The aiming node (`f_827c0470`): bow, slingshot, hookshot, first person | Its pitch and goals and the shared yaw; the aim starts at the view's pitch while the mouse turned a camera last |
+| `camera.aimed` | The same update, its view's angles worked out | Nothing: the view the follow camera keeps when the aim ends |
 | `camera.turnYaw`, `camera.turnPitch` | The stick's turn of a frame (`f_80643e70`, `f_80643ac0`): riding, the tail, fixed and event cameras | The degrees each returns |
 | `camera.lockOnAim` | The aim while locked on (`f_827de2a0`) | Its offsets and the view's angles |
 | `camera.lockOn`, `camera.lockOnYaw`, `camera.lockOnPitch` | Z-targeting (`f_8072da10`), in its player's mode | The yaw offset and the pitch, and the frame's turn |
@@ -260,9 +261,9 @@ smoothing or top speed. A hook site hands it each node (`game/sites/sites.toml`,
 [`host/mouse_native.c`](../../../host/mouse_native.c) keeps the host's half: whose the motion is at each read of the
 controller (a node's, the follow camera's or the stick's), ZR and the item wheel, after ZR goes down a wait of up to 250 ms
 for the aim's first update. The aims turn by Mouse aim sensitivity (the Controls system mod's `mouse_aim_sensitivity`)
-times Mouse sensitivity. A controller's right stick keeps turning every camera as the game has it: the mouse adds to the
-game's own angles and turns. The item wheel (L) and R leave the motion to the stick, as As the stick has it. With Disable
-camera centering, the follow camera keeps the aim's view when an aim ends. `HOS_MOUSE_DEBUG=1` logs whose the mouse is,
+times Mouse sensitivity. A controller's right stick keeps turning every camera as the game has it, and once it has turned one
+the camera is the game's own, its follow too, until the mouse moves. The item wheel (L) and R leave the motion to the stick, as As the stick has it. With Disable
+camera centering, the follow camera keeps the aim's view when an aim ends, whatever turned it and whatever Mouse camera is. `HOS_MOUSE_DEBUG=1` logs whose the mouse is,
 the lock-on node's mode, the aims' starts and the follow camera after each aim.
 
 ## Input recordings
@@ -410,6 +411,9 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
   (`MovieCam.put`, `game_core::camera::mouse`): the mouse camera holds its own angles and writes them over the camera
   every update, so without that the correction was undone in the same update and the replay's camera stayed where it
   had drifted (a route's camera off by degrees, and Link walking another way, until he diverged).
+- **The native mouse camera's rule.** A recording's `cam` lines say `"last":1`: the mouse's angles are put back only while
+  the mouse turned a camera last. One without it was made before that rule and is played by the one it was made with: put
+  back at every update but for the stick's turns.
 - **The host's own time-based choices.** Pause tab cooldowns, synthetic shoulders and timed page transitions
   follow the game clock during recording and playback. The host still uses wall time to tell whether a
   screen was drawn recently. If drawing stalls while the pause manager still holds the menu,

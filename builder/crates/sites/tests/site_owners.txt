@@ -27,6 +27,7 @@ camera.yawSpeedLevel2	core
 camera.pitchSpeedLevel2	core
 camera.update	core
 camera.aim	core
+camera.aimed	core
 camera.turnYaw	core
 camera.turnPitch	core
 camera.lockOnAim	core

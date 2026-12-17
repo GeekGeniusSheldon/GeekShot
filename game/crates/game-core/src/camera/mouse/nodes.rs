@@ -14,7 +14,9 @@
 //! (bits 30 and 53) make the update skip its input, the motion is dropped as the stick's would be. The menu's Mouse aim
 //! sensitivity scales the aims' turn against the camera's (100% the same). The aim begins at the view's pitch (the
 //! blend at +0x198), and with Disable camera centering the follow camera keeps the aim's view when the aim ends
-//! ([`MouseLook::update`]).
+//! ([`MouseLook::update`]). That view is the one the update worked out, after the stick, the gyroscope and the limits: it
+//! has the pitch and the yaw in its frame when it turns them into the view's direction, and hands them to
+//! [`MouseLook::aimed`] there (the site `camera.aimed`).
 //!
 //! **The turn functions**: riding (ExecutePlayerCameraHorse), ExecutePlayerCameraTail, ExecutePlayerCameraFix and the
 //! events' and talks' manual cameras (EventSingle, EventMultiTalk, TalkManualCtrl, TalkOverShoulder) each add what
@@ -44,8 +46,9 @@
 //! as it follows the stick. In the other modes the mouse stays the right stick: that is what makes the game enter the
 //! player's mode.
 //!
-//! A mouse at rest (someone on a controller) writes nothing in any of these, and the turns are exactly 0, but for the
-//! aim's start at the view's pitch. While an input recording is written or played none of these take the mouse: the
+//! A mouse at rest (someone on a controller) writes nothing in any of these, and the turns are exactly 0; the aim's start
+//! at the view's pitch is only made while the mouse turned a camera last. Where an aim looks is noted for its end with
+//! Disable camera centering whatever turns it, Mouse camera Native or not. While an input recording is written or played none of these take the mouse: the
 //! aim, the locked-on aim, lock-on and the turned cameras take it as the right stick, which the recording holds, and a
 //! replay turns them as the recording did (host/mouse_native.c also leaves the follow camera to the game while ZR aims
 //! then). This is host/mouse_native.c's and host/mouse_look.c's before the game side moved to Rust, with their maths.
@@ -125,6 +128,10 @@ pub(super) struct Nodes {
     pub(super) turn_ns: Option<i64>,
     /// Where the aim last looked, until the follow camera has taken it.
     pub(super) aim_end: Option<AimEnd>,
+    /// The aiming node whose update runs: its view is noted when it is worked out ([`MouseLook::aimed`]).
+    aiming: Option<u64>,
+    /// An aiming node ran since the follow camera's last update.
+    aimed: bool,
     /// The aim's last update (for the trace).
     pub(super) aim_last_ns: i64,
     /// The follow camera's pitch less the view's as the aim began: the two are different angles of the same view.
@@ -152,6 +159,8 @@ impl Nodes {
             aim_ns: None,
             turn_ns: None,
             aim_end: None,
+            aiming: None,
+            aimed: false,
             aim_last_ns: 0,
             aim_follow_dp: None,
             aim_kept: false,
@@ -165,6 +174,24 @@ impl Nodes {
             turn_applied: 0,
             lock_on: None,
         }
+    }
+
+    /// The follow camera updates, once a frame whatever its state. With no aiming node since its last update the aim is
+    /// over, and the next is a new one even with the same node and the same bits at +0x198.
+    pub(super) fn follow_ran(&mut self) {
+        if !core::mem::take(&mut self.aimed) {
+            self.entry = None;
+        }
+    }
+
+    /// Where an aim that ended a moment ago looked, until the follow camera has taken it.
+    pub(super) fn aim_view(&self, now: i64) -> Option<AimEnd> {
+        self.aim_end.filter(|e| now.saturating_sub(e.ns) < KEEP_NS)
+    }
+
+    /// Whether the aim ran within its yield: the follow camera leaves it the mouse, and holds its view after it.
+    pub(super) fn aim_recent(&self, now: i64) -> bool {
+        self.aim_ns.is_some_and(|t| now.saturating_sub(t) < YIELD_NS)
     }
 }
 
@@ -260,7 +287,9 @@ pub(super) fn view_pitch(shared: u64) -> Option<f32> {
 impl MouseLook {
     /// `camera.aim`: the aiming node at `node`, on the game's thread, once a frame while the game aims.
     pub(super) fn aim(&mut self, h: &mut impl Host, node: u64) {
-        if node == 0 || !natives(h) || !h.nodes_free() {
+        // (the mouse's, and with Disable camera centering the aim's view noted for its end, whatever turns it)
+        let mouse = natives(h) && h.nodes_free();
+        if node == 0 || !(mouse || (h.centering_disabled() && !h.movie_active())) {
             return;
         }
         let Some(shared) = layout::SHARED.read_ptr(node) else { return };
@@ -280,8 +309,15 @@ impl MouseLook {
         }
         let now = h.now();
         self.nodes.aim_ns = Some(now);
-        h.aim_ran();
-        if self.nodes.last_aim != node {
+        self.nodes.aimed = true;
+        // (while the game takes no turn the stick's and the mouse's are dropped, and neither turned the camera)
+        let dropped = layout::SHARED_FLAGS.read(shared).is_some_and(|f| f & layout::SHARED_NO_INPUT != 0);
+        let held = h.held() && !dropped;
+        self.turned_by(held, false);
+        if mouse {
+            h.aim_ran();
+        }
+        if mouse && self.nodes.last_aim != node {
             self.nodes.last_aim = node;
             if self.nodes.aims_seen < AIMS_SAID {
                 h.log(&format!("mouse native: the aiming camera at {node:#x} turns with the mouse"));
@@ -294,27 +330,32 @@ impl MouseLook {
         }
         // The aim begins (f_827bfed0, the only writer of +0x198): the game starts its pitch at the view's pitch plus a
         // tuned offset and keeps the difference at +0x198 to blend it in, so the view tilted a little as the bow came
-        // up. The pitch starts at the view's own instead; +0x198 keeps only what the limits cut. A new +0x198 is a new aim
+        // up. With the mouse the pitch starts at the view's own instead; +0x198 keeps only what the limits cut. A new
+        // +0x198 is a new aim
         let bits = crate::mem::read::<u32>(node, layout::AIM_BLEND.offset()).unwrap_or(0);
         if self.nodes.entry != Some((node, bits)) {
-            (pitch, pitch_goal) = self.aim_begins(h, node, shared, pitch, pitch_goal, lo, hi);
+            (pitch, pitch_goal) = self.aim_begins(h, node, shared, pitch, pitch_goal, lo, hi, mouse);
             let bits = crate::mem::read::<u32>(node, layout::AIM_BLEND.offset()).unwrap_or(0);
             self.nodes.entry = Some((node, bits));
         }
-        self.nodes.aim_end = Some(AimEnd { pitch, yaw, ns: now });
+        self.nodes.aiming = Some(node);
         self.nodes.aim_last_ns = now;
         self.nodes.aim_kept = false;
         self.nodes.aim_shared = shared;
         if h.debug() {
             self.nodes.trace_updates = TRACE_UPDATES;
         }
+        if !mouse {
+            return;
+        }
         let Some((dx, dy)) = h.take() else { return };
         if dx == 0 && dy == 0 {
             return;
         }
-        if layout::SHARED_FLAGS.read(shared).is_some_and(|f| f & layout::SHARED_NO_INPUT != 0) {
-            return; // (the game takes no turn now: the motion is dropped, as the stick's is)
+        if dropped {
+            return; // (the motion is dropped, as the stick's is)
         }
+        self.turned_by(held, true);
         let scale = h.aim_scale();
         let (by_yaw, by_pitch) = degrees(h, dx, dy, scale);
         let p = clamp(pitch + by_pitch, lo, hi);
@@ -324,7 +365,6 @@ impl MouseLook {
         let _ = layout::AIM_PITCH_GOAL.write(node, pg);
         let _ = layout::SHARED_YAW.write(shared, y);
         let _ = layout::AIM_YAW_GOAL.write(node, wrap180(yaw_goal + by_yaw));
-        self.nodes.aim_end = Some(AimEnd { pitch: p, yaw: y, ns: now });
         self.nodes.aim_applied = self.nodes.aim_applied.wrapping_add(1);
         if self.nodes.aim_applied & 4095 == 1 {
             h.log(&format!(
@@ -336,8 +376,18 @@ impl MouseLook {
         }
     }
 
+    /// `camera.aimed`: the aiming node at `node` worked out the view of this update, `pitch` and `yaw`: after the stick's
+    /// turn, which [`MouseLook::aim`] cannot see yet. The follow camera starts from it when the aim ends.
+    pub(super) fn aimed(&mut self, h: &mut impl Host, node: u64, pitch: f32, yaw: f32) {
+        if self.nodes.aiming.take() != Some(node) || !pitch.is_finite() || !yaw.is_finite() {
+            return;
+        }
+        self.nodes.aim_end = Some(AimEnd { pitch, yaw, ns: h.now() });
+    }
+
     /// The aim's first update: what the follow camera's pitch differs from the view's by (for the aim's end), and the
-    /// aim's pitch put at the view's; the pitch and its goal after.
+    /// aim's pitch put at the view's while the mouse (`mouse`: it may turn this aim) turned a camera last; the pitch and
+    /// its goal after.
     #[allow(clippy::too_many_arguments, reason = "the aim's update's values, read once")]
     fn aim_begins(
         &mut self,
@@ -348,6 +398,7 @@ impl MouseLook {
         pitch_goal: f32,
         lo: f32,
         hi: f32,
+        mouse: bool,
     ) -> (f32, f32) {
         // The view's pitch the aim starts from is read another way than the follow camera's: f_827bfed0 takes it from
         // the view's own direction (f_80738800 of shared +0x450 less +0x45c), the follow camera's +0x18c is the angle
@@ -378,7 +429,7 @@ impl MouseLook {
             );
             h.log(&line);
         }
-        if !blended {
+        if !blended || !mouse || !self.mouse_last {
             return (pitch, pitch_goal);
         }
         let start = wrap180(pitch + blend);
@@ -417,6 +468,8 @@ impl MouseLook {
             return 0.0;
         }
         let by = self.latch_degrees(h, axis, 1.0);
+        // (each node counts as turned where it takes the turn: what the game drops turned nothing)
+        self.turned_by(h.held(), by != 0.0);
         if by != 0.0 {
             self.nodes.turn_applied = self.nodes.turn_applied.wrapping_add(1);
             if self.nodes.turn_applied & 4095 == 1 {
@@ -440,13 +493,20 @@ impl MouseLook {
         if !pitch.is_finite() || !yaw.is_finite() || pitch.abs() > 360.0 || yaw.abs() > 360.0 {
             return;
         }
-        if !self.turn_node_ran(h) || self.nodes.latch.empty() {
+        if !self.turn_node_ran(h) {
+            return;
+        }
+        let (held, moved, dropped) = (h.held(), !self.nodes.latch.empty(), masked(node));
+        if !dropped {
+            self.turned_by(held, moved);
+        }
+        if !moved {
             return;
         }
         let scale = h.aim_scale();
         let by_pitch = self.latch_degrees(h, 1, scale);
         let by_yaw = self.latch_degrees(h, 0, scale);
-        if masked(node) {
+        if dropped {
             return;
         }
         // The offsets, cut as f_827de2a0 cuts them (the pitch's to +0x1d8..+0x1dc and, with the pitch toward the target
@@ -520,7 +580,11 @@ impl MouseLook {
             return 0.0;
         }
         let by = self.latch_degrees(h, axis, 1.0);
-        if by == 0.0 || masked(node) {
+        if masked(node) {
+            return 0.0;
+        }
+        self.turned_by(h.held(), by != 0.0);
+        if by == 0.0 {
             return 0.0;
         }
         let _ = field.write(node, wrap180(angle + by));

@@ -35,7 +35,7 @@ pub struct CameraCentering;
 fn publish(cx: &mut ModCx<'_>) {
     let on = cx.settings().get(DISABLE_CAMERA_CENTERING).is_ok_and(|v: SettingValue| bool::of_value(&v));
     DISABLED.store(on, Ordering::Relaxed);
-    // (with Mouse camera Native, the follow camera also keeps the aim's view when the aim ends)
+    // (the follow camera also keeps the aim's view when the aim ends, whatever Mouse camera says)
     game_core::camera::mouse::CENTERING_DISABLED.store(on, Ordering::Relaxed);
 }
 

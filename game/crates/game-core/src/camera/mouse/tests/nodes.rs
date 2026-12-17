@@ -25,8 +25,22 @@ fn aim_node(n: u64, shared: u64) {
 }
 
 impl T {
+    /// One update of the aiming node at `n`, the game turning nothing in it.
     fn aim(&mut self, n: u64) {
+        self.aim_turned(n, 0.0, 0.0);
+    }
+    /// One update of the aiming node at `n`: the mouse look at its entry, then the game's own turn (the stick's, the
+    /// gyroscope's), then the view it worked out.
+    fn aim_turned(&mut self, n: u64, by_pitch: f32, by_yaw: f32) {
         self.look.aim(&mut self.h, n);
+        let shared = u64::from_le_bytes(fake::read(n + 0x20, 8).try_into().expect("eight bytes"));
+        if by_pitch != 0.0 {
+            putf(n + 0x194, getf(n + 0x194) + by_pitch);
+        }
+        if by_yaw != 0.0 {
+            putf(shared + 0x52c, getf(shared + 0x52c) + by_yaw);
+        }
+        self.look.aimed(&mut self.h, n, getf(n + 0x194), getf(shared + 0x52c));
     }
     fn turn(&mut self, axis: usize) -> f32 {
         self.look.node_turn(&mut self.h, axis)
@@ -156,6 +170,7 @@ fn the_aim_begins_at_the_views_pitch_and_the_follow_camera_keeps_its_view() {
     const N2: u64 = 0x9103_0040;
     const S2: u64 = 0x9104_0000;
     let mut t = T::new();
+    t.look.mouse_last = true; // (a mouse player's aims)
     page(N2);
     page(S2);
     aim_node(N2, S2);
@@ -301,6 +316,136 @@ fn the_aim_begins_at_the_views_pitch_and_the_follow_camera_keeps_its_view() {
     putf(CAM + 0x1a4, 0.0);
     t.update();
     assert!(near(pitch(), -20.0) && near(yaw(), 0.0));
+}
+
+/// A controller's aim: it begins as the game has it (Native moved its start to the view's pitch for a pad too), and with
+/// Disable camera centering the follow camera starts where the aim looked, with every Mouse camera, then is the game's.
+#[test]
+fn a_controllers_aim_begins_as_the_games_and_its_view_is_kept_without_centering() {
+    const N6: u64 = 0x9110_0040;
+    const S6: u64 = 0x9111_0000;
+    for native in [true, false] {
+        let mut t = T::new();
+        t.h.native = native;
+        page(N6);
+        page(S6);
+        aim_node(N6, S6);
+        let aims = |t: &mut T| {
+            t.h.clock_ns += 1_000_000_000;
+            putf(N6 + 0x194, 4.0);
+            putf(N6 + 0x18c, 4.0);
+            putf(N6 + 0x198, 6.0);
+            putf(S6 + 0x52c, 40.0);
+            t.aim(N6);
+            assert!(near(getf(N6 + 0x194), 4.0) && near(getf(N6 + 0x198), 6.0), "the game's own start ({native})");
+            t.h.clock_ns += FRAME_NS;
+            t.aim_turned(N6, 0.0, 20.0);
+            t.h.clock_ns += FRAME_NS;
+            t.aim_turned(N6, 0.0, 5.0); // (the stick still turns it in the aim's last update, after the look's entry)
+            assert!(near(getf(S6 + 0x52c), 65.0));
+        };
+        // (Disable camera centering off: the game puts the camera back behind Link)
+        aims(&mut t);
+        t.game_turns(5.0);
+        assert!(near(yaw(), 5.0), "centering on: the game's ({native}): {}", yaw());
+        // (on: where the aim looked, from the next frame and through the yield)
+        t.h.centering_disabled = true;
+        aims(&mut t);
+        // (two frames: a third at 60 fps is past the yield's 50 ms)
+        for _ in 0..2 {
+            t.game_turns(5.0);
+            assert!(near(yaw(), 65.0), "the aim's view ({native}): {}", yaw());
+        }
+        t.h.clock_ns += 60_000_000;
+        t.game_turns(66.0);
+        t.game_turns(67.0);
+        assert!(near(yaw(), 67.0), "then the game's camera ({native}): {}", yaw());
+        // (the stick turns the camera at once: its turn is not written over)
+        aims(&mut t);
+        t.game_turns(5.0);
+        t.h.stick_held = true;
+        t.game_turns(70.0);
+        t.h.stick_held = false;
+        t.game_turns(72.0);
+        assert!(near(yaw(), 72.0), "the stick's ({native}): {}", yaw());
+        // (another camera has the view as the aim ends: nothing is written into this one)
+        aims(&mut t);
+        state(CAM, 0);
+        t.game_turns(5.0);
+        assert!(near(yaw(), 5.0), "not the view ({native}): {}", yaw());
+        state(CAM, 3);
+    }
+}
+
+/// Two aims at the same node with the same bits at +0x198, a controller's and then the mouse's: the second is a new aim,
+/// which begins at the view's pitch. The same without a follow camera's update between its own: one aim.
+#[test]
+fn the_next_aim_is_a_new_one_with_the_same_blend() {
+    const N7: u64 = 0x9112_0040;
+    const S7: u64 = 0x9113_0000;
+    let mut t = T::new();
+    page(N7);
+    page(S7);
+    aim_node(N7, S7);
+    let begins = |t: &mut T| {
+        putf(N7 + 0x194, 4.0);
+        putf(N7 + 0x18c, 4.0);
+        putf(N7 + 0x198, 6.0);
+        t.h.clock_ns += FRAME_NS;
+        t.aim(N7);
+    };
+    t.h.clock_ns += 1_000_000_000;
+    begins(&mut t);
+    assert!(near(getf(N7 + 0x194), 4.0) && near(getf(N7 + 0x198), 6.0), "the controller's: the game's own start");
+    // (the follow camera still updates in a frame the game aims in: the same aim, once the mouse moved too)
+    state(CAM, 0);
+    t.frame(0, 0);
+    t.h.move_x = 10;
+    t.aim(N7);
+    t.aim(N7);
+    assert!(near(getf(N7 + 0x194), 4.0), "not begun again in the middle: {}", getf(N7 + 0x194));
+    t.frame(0, 0);
+    state(CAM, 3);
+    t.h.clock_ns += 60_000_000;
+    t.frame(10, 0); // (the aim is over, and the mouse has the follow camera)
+    begins(&mut t);
+    assert!(near(getf(N7 + 0x194), 10.0) && near(getf(N7 + 0x198), 0.0), "the mouse's: at the view's pitch");
+}
+
+/// What the game drops turned no camera: the mouse moved while the aim, the locked-on aim or Z-targeting takes no turn
+/// does not get a controller's camera, and the stick then does not take the mouse's.
+#[test]
+fn a_dropped_turn_is_nobodys() {
+    const N8: u64 = 0x9114_0040;
+    const S8: u64 = 0x9115_0000;
+    const L8: u64 = 0x9116_0000;
+    let mut t = T::new();
+    for p in [N8, S8, L8] {
+        page(p);
+    }
+    aim_node(N8, S8);
+    fake::write_u64(L8 + 0x20, S8);
+    t.h.clock_ns += 1_000_000_000;
+    let drops = |on: bool| {
+        fake::write_u64(S8 + 0x218, if on { 1 << 30 } else { 0 });
+        fake::write(S8 + 0x7db, &[if on { 0x10 } else { 0 }]);
+        fake::write(S8 + 0x7d5, &[if on { 0x40 } else { 0 }]);
+    };
+    let each: [fn(&mut T); 3] = [|t| t.aim(N8), |t| t.lock_aim(L8), |t| _ = t.lock_on(L8, 1, 0)];
+    for (i, node) in each.into_iter().enumerate() {
+        for mouse in [false, true] {
+            t.look.mouse_last = !mouse;
+            drops(true);
+            (t.h.move_x, t.h.stick_held) = (if mouse { 10 } else { 0 }, !mouse);
+            node(&mut t);
+            assert!(t.look.mouse_last != mouse && t.h.move_x == 0, "dropped: node {i}, the mouse {mouse}");
+            drops(false);
+            (t.h.move_x, t.h.stick_held) = (if mouse { 10 } else { 0 }, !mouse);
+            node(&mut t);
+            assert_eq!(t.look.mouse_last, mouse, "taken: node {i}, the mouse {mouse}");
+            t.h.stick_held = false;
+        }
+    }
 }
 
 #[test]

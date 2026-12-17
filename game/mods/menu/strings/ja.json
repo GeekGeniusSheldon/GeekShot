@@ -579,7 +579,7 @@
  "Stick range": "スティックの範囲",
  "Stone of Agony": "もだえ石",
  "Stop test": "テストを停止",
- "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. With Mouse camera Native, the camera also keeps the aim's direction when the aim ends.": "移動する方向へカメラが徐々に回り込むのを止めます。マウスカメラのネイティブと組み合わせると便利です。オフにすると、ゲーム標準の動作のままです。手動のカメラ操作や視点リセットは引き続き使えます。マウスカメラがネイティブのときは、照準を終えたときにカメラが照準の向きを保ちます。",
+ "Stops the camera gradually turning toward the direction you move, useful with native mouse look. Off keeps the game's standard behavior. Manual camera controls and recentering still work. The camera also keeps the aim's direction when the aim ends.": "移動する方向へカメラが徐々に回り込むのを止めます。マウスカメラのネイティブと組み合わせると便利です。オフにすると、ゲーム標準の動作のままです。手動のカメラ操作や視点リセットは引き続き使えます。また、照準を終えたときにカメラが照準の向きを保ちます。",
  "Stops the game while another window has the focus or the game's window is minimised: no picture, no sound, and the PC's processor and graphics card left nearly idle. It goes on where it was when you switch back. Turns Mute in background on, and Controller in background off: a paused game can't be played from behind.": "ほかのウィンドウがフォーカスを持っている間、またはゲームのウィンドウが最小化されている間、ゲームを止めます。映像も音も出ず、PC のプロセッサーとグラフィックスカードはほぼ休止します。戻ると止めたところから続きます。「バックグラウンドで消音」をオンにし、「バックグラウンド操作」をオフにします。一時停止中のゲームは背後から操作できません。",
  "Style": "スタイル",
  "Sun shadow bias": "太陽の影のバイアス",
