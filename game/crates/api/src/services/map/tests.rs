@@ -33,6 +33,10 @@ struct Seen {
     room_per_page: usize,
     /// The pages' frames given it (`None`: read, no frame).
     frames: BTreeMap<String, Option<gm::PageFrame>>,
+    /// The PNGs' pictures handed it (`true`) and let go, by key, in order.
+    pictures: Vec<(u64, bool)>,
+    /// The pictures put to rest, by key, in order.
+    rested: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -159,9 +163,15 @@ impl MapGame for Stand {
     fn set_consumers(&self, on: bool) {
         self.seen().consumers.push(on);
     }
+    fn set_picture(&self, key: u64, pixels: Option<(u32, u32, &[u8])>) {
+        self.seen().pictures.push((key, pixels.is_some()));
+    }
+    fn rest_picture(&self, key: u64) {
+        self.seen().rested.push(key);
+    }
 }
 
-/// A UI that takes everything and answers nothing: the mods' images are made, never decoded.
+/// A UI that takes everything (the mods' images too) and answers nothing.
 struct NoUi;
 
 impl crate::services::ui::UiSink for NoUi {
@@ -199,8 +209,13 @@ impl ScriptHost for Quiet {
 
 /// Services over the stand-in with `app/a` (whose manifest claims the game's icons) and `app/b` running.
 fn services(main: &MainThread) -> (Services, Arc<Stand>) {
+    services_on(main, Arc::new(MemDisk::new()))
+}
+
+/// [`services`] over `disk`.
+fn services_on(main: &MainThread, disk: Arc<MemDisk>) -> (Services, Arc<Stand>) {
     host_sys::fake::reset();
-    let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+    let mut s = Services::for_tests(disk);
     let stand = Arc::new(Stand::default());
     s.set_hosts(Hosts {
         map: Some(Arc::clone(&stand) as Arc<dyn MapGame>),
@@ -216,6 +231,39 @@ fn services(main: &MainThread) -> (Services, Arc<Stand>) {
         s.mod_starting(main, &ModId::new(id), m, &m.permissions.iter().cloned().collect(), false);
     }
     (s, stand)
+}
+
+/// [`services`] with a UI ([`NoUi`]) and `app/b`'s folder holding a PNG of each name, `icons/<name>.png`.
+fn with_pngs(main: &MainThread, names: &[String]) -> (Services, Arc<Stand>) {
+    let disk = Arc::new(MemDisk::new());
+    let px = content::assets::png::encode_rgba(2, 2, &[255; 16]).expect("a PNG");
+    for n in names {
+        disk.put(format!("mods/b/icons/{n}.png"), px.clone());
+    }
+    let (s, stand) = services_on(main, disk);
+    let map = s.hosts.borrow().map.clone();
+    s.set_hosts(Hosts {
+        map,
+        ui: Some(Arc::new(NoUi) as Arc<dyn crate::services::ui::UiSink>),
+        drawn: Drawn { map: true, ..Drawn::default() },
+        ..Hosts::default()
+    });
+    s.set_mod_root(&ModId::new("app/b"), Some("mods/b".into()));
+    (s, stand)
+}
+
+/// A marker on `Field` whose picture is `icons/<name>.png`, its id the name.
+fn png(name: &str) -> serde_json::Value {
+    json!({ "id": name, "at": { "page": "Field", "xz": [0, 0] }, "icon": { "file": format!("icons/{name}.png") } })
+}
+
+/// A frame's ends, its PNGs' decoding waited for: the layers handed over, then the pictures decoded.
+fn frame(s: &mut Services, main: &MainThread) {
+    s.map_frame_end(main);
+    s.ui_frame_end(main);
+    s.ui_images_settle();
+    s.ui_frame_end(main);
+    s.map_frame_end(main);
 }
 
 fn j(v: serde_json::Value) -> Json {
@@ -625,23 +673,15 @@ fn layers_changed_in_one_frame_are_handed_over_as_one_batch() {
 #[test]
 fn a_layers_pngs_are_let_go_when_it_is_cleared_or_disposed() {
     let main = MainThread::for_tests();
-    let (s, _) = services(&main);
-    let map = s.hosts.borrow().map.clone();
-    s.set_hosts(Hosts {
-        map,
-        ui: Some(Arc::new(NoUi) as Arc<dyn crate::services::ui::UiSink>),
-        drawn: Drawn { map: true, ..Drawn::default() },
-        ..Hosts::default()
-    });
+    let (s, _) = with_pngs(&main, &["a".to_owned(), "b".to_owned()]);
     let b = ModId::new("app/b");
     let mut host = Host::new();
     let mut cx = CallCx::on_main(&main, &b, &mut host);
-    let png = |id: &str, f: &str| json!({ "id": id, "at": { "page": "Field", "xz": [0, 0] }, "icon": { "file": f } });
     let sets = |s: &Services| s.map.borrow().image_sets.get(&b).cloned().unwrap_or_default();
     let one = MapApi::layer(&s, &mut cx, "one", &MapLayerOptions::default()).unwrap();
     let two = MapApi::layer(&s, &mut cx, "two", &MapLayerOptions::default()).unwrap();
-    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a", "icons/a.png")]))).unwrap();
-    MapLayerApi::set(&s, &mut cx, two, &j(json!([png("b", "icons/b.png")]))).unwrap();
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a")]))).unwrap();
+    MapLayerApi::set(&s, &mut cx, two, &j(json!([png("b")]))).unwrap();
     s.map_frame_end(&main);
     assert_eq!(sets(&s), BTreeSet::from(["icons/a.png".to_owned(), "icons/b.png".to_owned()]));
     MapLayerApi::clear(&s, &mut cx, one).unwrap();
@@ -650,6 +690,110 @@ fn a_layers_pngs_are_let_go_when_it_is_cleared_or_disposed() {
     MapLayerApi::dispose(&s, &mut cx, two).unwrap();
     s.map_frame_end(&main);
     assert!(sets(&s).is_empty(), "the last one's, disposed: the set handed empty");
+}
+
+/// A PNG the game side has is held once no layer names it: a layer naming it again names that picture, shown at once
+/// (not read, decoded and made again, the game's place icon until then); the mod's stop lets it go.
+#[test]
+fn a_png_named_again_is_the_picture_the_game_side_holds_until_the_mods_stop() {
+    let main = MainThread::for_tests();
+    let (mut s, stand) = with_pngs(&main, &["a".to_owned()]);
+    let b = ModId::new("app/b");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &b, &mut host);
+    let one = MapApi::layer(&s, &mut cx, "one", &MapLayerOptions::default()).unwrap();
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a")]))).unwrap();
+    frame(&mut s, &main);
+    let handed = stand.seen().pictures.clone();
+    let [(key, true)] = handed[..] else { panic!("one picture handed: {handed:?}") };
+    MapLayerApi::clear(&s, &mut cx, one).unwrap();
+    frame(&mut s, &main);
+    assert_eq!(stand.seen().rested, [key], "named by no layer: at rest, its textures for other pictures");
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a")]))).unwrap();
+    frame(&mut s, &main);
+    let named: Vec<Picture> = stand.seen().layers.values().flatten().map(|m| m.picture.clone()).collect();
+    assert_eq!(named, [Picture::Texture(key)], "named again: the picture it had");
+    assert_eq!(stand.seen().pictures, [(key, true)], "neither let go nor handed again");
+    s.mod_stopped(&main, &b);
+    s.map_frame_end(&main);
+    assert_eq!(stand.seen().pictures, [(key, true), (key, false)], "let go at the mod's stop");
+}
+
+/// A mod holds at most [`MAX_PICTURES`] PNGs, those its layers name with them: one more named lets go of the one named
+/// longest ago.
+#[test]
+fn a_mod_holds_16_pngs_and_lets_go_of_the_one_named_longest_ago_first() {
+    let names: Vec<String> = (0..=MAX_PICTURES).map(|i| format!("p{i}")).collect();
+    let main = MainThread::for_tests();
+    let (mut s, stand) = with_pngs(&main, &names);
+    let b = ModId::new("app/b");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &b, &mut host);
+    let one = MapApi::layer(&s, &mut cx, "one", &MapLayerOptions::default()).unwrap();
+    for n in &names[..MAX_PICTURES] {
+        MapLayerApi::set(&s, &mut cx, one, &j(json!([png(n)]))).unwrap();
+        frame(&mut s, &main);
+    }
+    let handed = stand.seen().pictures.clone();
+    assert_eq!(handed.len(), MAX_PICTURES, "each handed once, none let go: {handed:?}");
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png(&names[MAX_PICTURES])]))).unwrap();
+    frame(&mut s, &main);
+    let pictures = stand.seen().pictures.clone();
+    assert_eq!(pictures[MAX_PICTURES], (handed[0].0, false), "p0, named longest ago, let go: {pictures:?}");
+    assert!(matches!(pictures[MAX_PICTURES + 1..], [(_, true)]), "then p16 handed: {pictures:?}");
+}
+
+/// A held PNG named again is made the most recently named: past the room, the one named longest ago goes, not it.
+#[test]
+fn a_held_png_named_again_is_let_go_last() {
+    let names: Vec<String> = (0..=MAX_PICTURES).map(|i| format!("p{i}")).collect();
+    let main = MainThread::for_tests();
+    let (mut s, stand) = with_pngs(&main, &names);
+    let b = ModId::new("app/b");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &b, &mut host);
+    let one = MapApi::layer(&s, &mut cx, "one", &MapLayerOptions::default()).unwrap();
+    for n in &names[..MAX_PICTURES] {
+        MapLayerApi::set(&s, &mut cx, one, &j(json!([png(n)]))).unwrap();
+        frame(&mut s, &main);
+    }
+    let handed = stand.seen().pictures.clone();
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("p0")]))).unwrap();
+    frame(&mut s, &main);
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png(&names[MAX_PICTURES])]))).unwrap();
+    frame(&mut s, &main);
+    let pictures = stand.seen().pictures.clone();
+    assert_eq!(pictures[MAX_PICTURES], (handed[1].0, false), "p1 let go, p0 named since: {pictures:?}");
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("p0")]))).unwrap();
+    frame(&mut s, &main);
+    let named: Vec<Picture> = stand.seen().layers.values().flatten().map(|m| m.picture.clone()).collect();
+    assert_eq!(named, [Picture::Texture(handed[0].0)], "p0 keeps its key");
+}
+
+/// A PNG decoded just before its layer is cleared, within one frame, is held: named again, it is that picture.
+#[test]
+fn a_png_decoded_just_before_its_layer_is_cleared_is_held() {
+    let main = MainThread::for_tests();
+    let (mut s, stand) = with_pngs(&main, &["a".to_owned()]);
+    let b = ModId::new("app/b");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &b, &mut host);
+    let one = MapApi::layer(&s, &mut cx, "one", &MapLayerOptions::default()).unwrap();
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a")]))).unwrap();
+    s.map_frame_end(&main);
+    s.ui_frame_end(&main);
+    s.ui_images_settle();
+    s.ui_frame_end(&main);
+    // (decoded, not yet handed to the game side: the layer cleared before the frame's end)
+    MapLayerApi::clear(&s, &mut cx, one).unwrap();
+    s.map_frame_end(&main);
+    let handed = stand.seen().pictures.clone();
+    let [(key, true)] = handed[..] else { panic!("handed at that frame's end: {handed:?}") };
+    MapLayerApi::set(&s, &mut cx, one, &j(json!([png("a")]))).unwrap();
+    frame(&mut s, &main);
+    let named: Vec<Picture> = stand.seen().layers.values().flatten().map(|m| m.picture.clone()).collect();
+    assert_eq!(named, [Picture::Texture(key)], "named again: the picture held");
+    assert_eq!(stand.seen().pictures, [(key, true)], "handed once");
 }
 
 #[test]

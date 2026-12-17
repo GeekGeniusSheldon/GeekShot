@@ -304,6 +304,11 @@ pub fn set_picture(key: u64, pixels: Option<(u32, u32, &[u8])>) {
     pictures::host::set(key, pixels);
 }
 
+/// A mod's PNG no layer names now, held: its textures let go for other pictures, its pixels kept for its next naming.
+pub fn rest_picture(key: u64) {
+    pictures::host::rest(key);
+}
+
 /// Whether the markers' room (the grown pools) is placed: markers are drawn only with it.
 #[must_use]
 pub fn markers_available() -> bool {

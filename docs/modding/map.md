@@ -139,8 +139,9 @@ restart may be needed to show the change whole.
 
 `has("map.layer.minimap")` says whether the minimap shows the layers' markers in this build, and
 `has("map.layer.file")` whether a marker's picture can be a PNG of the mod's (else such a marker is a
-`NotAvailableError`). A PNG marker shows the game's place icon until its file is read, a frame or two after it is
-first named.
+`NotAvailableError`). A PNG marker shows the game's place icon while its picture is read and prepared, a few frames
+after it is first named. A prepared picture is kept while the mod runs, so a layer that names it again shows it at once:
+a mod keeps 16 at most, those its layers name among them, the one named longest ago let go first.
 
 ## The game's own icons
 
@@ -287,16 +288,19 @@ markers as the game would draw them, moves the cursor and chooses, and reads wha
   also sets `Drawn::map` so the features are there).
 - A layer is checked and kept on the host, and handed to the game side whole at the frame's end
   (`Services::map_frame_end`), only when it changed; the game side diffs it by id. A marker's PNG is one of the mod's
-  UI images (`api::services::ui`'s image set, kept while a layer names it), its texture key the mod's UI serial and
-  the image's id. Once decoded its pixels go to the game side (`MapGame::set_picture`, once a key; let go when no
-  layer names it), which makes them square, a shadow and a done copy (`game_core::map`'s `pictures/host.rs`), and
-  at the first icon update that binds one has the host make it a texture (`hos_ui_texture_make`, `host/nvn_native.c`:
-  guest memory the renderer reads as the game's textures, registered in the game's texture pool past the game's own
-  descriptors), bound on the icon's panes as a game picture is.
+  UI images (`api::services::ui`'s image set, kept while a layer names it, and let go at its layers' next change once
+  the game side holds it), its texture key the mod's UI serial and the image's id. Once decoded its pixels go to the
+  game side (`MapGame::set_picture`, once a key), which holds them while the mod runs (`MapService::held`: a layer
+  naming the PNG again names the same key; 16 a mod at most with those named, the least recently named let go first),
+  makes them square, a shadow and a done copy (`game_core::map`'s `pictures/host.rs`), and at the first icon update that
+  binds one has the host make it a texture (`hos_ui_texture_make`, `host/nvn_native.c`: guest memory the renderer reads
+  as the game's textures, registered in the game's texture pool past the game's own descriptors), bound on the icon's
+  panes as a game picture is. A held picture no layer names rests (`MapGame::rest_picture`): its textures' slots go to
+  other pictures, and its next binding makes them again from the pixels kept.
 - `map.changed`, `map.focused` and `map.chosen` are orders 37 to 39 ([the frame's order](api-schema.md#the-frames-order)),
   from what the game side gathered since the last frame (`take_changes`, `take_cursor_events`); the cursor's are fired
   to each listening mod with its own view of the target.
-- A mod's stop drops its layers, its overrides (and the claim), its cursor and its owner on the game side
+- A mod's stop drops its layers, its PNGs held, its overrides (and the claim), its cursor and its owner on the game side
   (`remove_owner`).
 - Each frame (`Services::map_step`) the game side is told, as each changes: whether the screens it makes from now on
   have room for the mods' markers (`set_marker_room`, while a running mod holds `map.draw`; turned on after a screen

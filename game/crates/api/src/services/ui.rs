@@ -51,6 +51,9 @@ pub fn screen_now() -> Option<([u32; 2], f32)> {
     game_ui::core::picture().map(|[w, h]| ([w, h], game_ui::core::screen_for(w, h).0))
 }
 
+/// A map layer's PNG decoded ([`Services::ui_map_pixels`]): its mod, file, texture key, width, height and RGBA8 pixels.
+pub(crate) type MapPixels = (ModId, Arc<str>, u64, u32, u32, Arc<[u8]>);
+
 /// Where UI goes (`longshot-game::ui`: the UI thread; `mod test`: a [`game_ui::core::Core`] of its own).
 pub trait UiSink: Send + Sync {
     /// A message for the UI thread.
@@ -79,7 +82,7 @@ pub struct UiMod {
     images: ImageSet,
     /// Its images' srcs and ids, and whether the UI thread has each one's pixels.
     srcs: HashMap<Arc<str>, (u32, bool)>,
-    /// The PNGs its map layers name (`api::services::map`), kept as its tree's are.
+    /// The PNGs its map layers name that the game side does not hold (`api::services::map`), kept as its tree's are.
     map_srcs: std::collections::BTreeSet<Arc<str>>,
     live_key: Option<LiveKey>,
     /// Its HUD roots' names and titles (their mounts' `id` and `title`), by root.
@@ -431,8 +434,9 @@ impl Services {
         }
     }
 
-    /// The PNGs a mod's map layers name (`api::services::map`), made the mod's UI images as its tree's are and kept
-    /// while named (none: those it named let go); each one's texture key, the mod's UI serial and the image's id.
+    /// The PNGs a mod's map layers name that the game side does not hold (`api::services::map`), made the mod's UI
+    /// images as its tree's are and kept while handed (none: those handed before let go); each one's texture key, the
+    /// mod's UI serial and the image's id.
     pub(crate) fn ui_map_images(
         &self,
         main: &MainThread,
@@ -458,20 +462,28 @@ impl Services {
             .collect()
     }
 
-    /// The PNGs the mods' map layers name that are decoded: each one's texture key (as [`Self::ui_map_images`] gives
-    /// it), width, height and RGBA8 pixels.
-    pub(crate) fn ui_map_pixels(&self) -> Vec<(u64, u32, u32, Arc<[u8]>)> {
+    /// The PNGs handed to the mods' UIs for their map layers ([`Self::ui_map_images`]) that are decoded, each one's
+    /// texture key as it gives it.
+    pub(crate) fn ui_map_pixels(&self) -> Vec<MapPixels> {
         let g = self.ui.borrow();
         let mut out = Vec::new();
-        for u in g.mods.values().filter(|u| !u.map_srcs.is_empty()) {
+        for (id, u) in g.mods.iter().filter(|(_, u)| !u.map_srcs.is_empty()) {
             for src in &u.map_srcs {
                 let Some((i, _)) = u.srcs.get(src) else { continue };
                 if let Some(Image { state: image_state::READY, w, h, rgba: Some(px), .. }) = u.images.view(*i) {
-                    out.push((u64::from(u.serial) << 32 | u64::from(*i), w, h, px));
+                    out.push((id.clone(), Arc::clone(src), u64::from(u.serial) << 32 | u64::from(*i), w, h, px));
                 }
             }
         }
         out
+    }
+
+    /// (tests) Waits until no mod's image is with the decoding thread ([`ImageSet::settle`]).
+    #[cfg(test)]
+    pub(crate) fn ui_images_settle(&self) {
+        for u in self.ui.borrow().mods.values() {
+            u.images.settle();
+        }
     }
 
     /// An image a mod's tree names, as the game has it now (`mod test`'s `game.ui.image`): `"ready"` (with its size and
