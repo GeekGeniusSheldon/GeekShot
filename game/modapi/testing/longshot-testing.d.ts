@@ -1496,6 +1496,8 @@ declare module "longshot/testing" {
     readonly scale: number;
     /** Its heart badges, as the game draws them. */
     readonly badges: readonly { readonly done: boolean }[];
+    /** Drawn with its picture's shadow. */
+    readonly shadow: boolean;
   }
 
   /** The fake game's map screens. A page's map space is the world's x and z (a world point is at `[x, z]` on any

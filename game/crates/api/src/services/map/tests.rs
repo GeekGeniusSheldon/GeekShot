@@ -568,6 +568,23 @@ fn a_markers_badges_are_handed_over_and_checked() {
 }
 
 #[test]
+fn a_markers_shadow_is_handed_over_and_checked() {
+    let main = MainThread::for_tests();
+    let (s, stand) = services(&main);
+    let b = ModId::new("app/b");
+    let mut host = Host::new();
+    let mut cx = CallCx::on_main(&main, &b, &mut host);
+    let l = MapApi::layer(&s, &mut cx, "plain", &MapLayerOptions::default()).unwrap();
+    let both = json!([marker("off", json!({ "shadow": false })), marker("on", json!({}))]);
+    MapLayerApi::set(&s, &mut cx, l, &j(both)).unwrap();
+    s.map_frame_end(&main);
+    let got: Vec<bool> = stand.seen().layers.values().next().unwrap().iter().map(|m| m.shadow).collect();
+    assert_eq!(got, [false, true], "left out, drawn");
+    let e = MapLayerApi::set(&s, &mut cx, l, &j(json!([marker("x", json!({ "shadow": 0 }))]))).unwrap_err();
+    assert_eq!(e.class, ErrorClass::Argument);
+}
+
+#[test]
 fn layers_changed_in_one_frame_are_handed_over_as_one_batch() {
     let main = MainThread::for_tests();
     let (s, stand) = services(&main);

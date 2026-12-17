@@ -3945,6 +3945,26 @@ export default {
     assert_eq!(status_of(&r, "the map root").status, Status::Passed, "{r:#?}");
 }
 
+/// A marker's shadow reaches the fake game as the mod gave it: `shadow: false` taken; left out, the shadow drawn.
+#[test]
+fn a_markers_shadow_is_listed_as_the_mod_gave_it() {
+    let s = a_mod(
+        "marker-shadow",
+        r#"import { layer } from "longshot/map";
+const at = { page: "Field", xz: [0, 0] }, icon = { game: "MapIconTreasure_00" };
+layer("notes").set([{ id: "off", at, icon, shadow: false }, { id: "on", at, icon }]);"#,
+        r#"export default {
+  "its shadow": async (game, assert) => {
+    await game.frames(1);
+    assert.deepEqual(game.map.markers.map((m) => [m.id, m.shadow]), [["off", false], ["on", true]]);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "map.draw")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "its shadow").status, Status::Passed, "{r:#?}");
+}
+
 /// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
 /// it, a notch's fling gliding about 100 virtual px; a fraction is a touchpad's move, followed at once; with no target it
 /// turns where the pointer was left, and it says why when the pointer is off the picture or the notches are none.

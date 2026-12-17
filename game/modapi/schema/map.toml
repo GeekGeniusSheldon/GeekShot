@@ -42,6 +42,8 @@ export interface MapMarkerSpec {
   /** The game's prize-heart badges on it (at most 2): one ticked heart drawn for each done badge, none for a badge not
    *  done (the game's own look), on the pause map only. Left out, none. */
   readonly badges?: readonly { readonly done: boolean }[];
+  /** Its picture's shadow drawn under it, a pale glow around the picture; `false`, none. Left out, true. */
+  readonly shadow?: boolean;
   /** Anything of the mod's (JSON's data, at most 1 KiB), handed back with the marker by `markerAt`, `focused` and
    *  `chosen`. */
   readonly data?: Value;

@@ -272,8 +272,9 @@ a screen is `map.changed` at the next frame.
   before the minimap's; the minimap shows no `skull` or `heart` but those an override shows `"always"`); `places({ map:
   { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
 - `markers`: every marker the mods' layers hand the game, as it draws them (`{ layer, order, id, page, xz, floor, icon,
-  done, state, pause, minimap, scale }`, a PNG's icon `{ texture }`), read after a frame; `overrides`: the overrides
-  of the game's icons (`{ kind | placement, show, done, screen }`, `screen` null for both) and the counters' totals.
+  done, state, pause, minimap, scale, badges, shadow }`, a PNG's icon `{ texture }`), read after a frame; `overrides`:
+  the overrides of the game's icons (`{ kind | placement, show, done, screen }`, `screen` null for both) and the
+  counters' totals.
 - `cursor` (`{ on, snap, at }`), `moveCursor({ x, y })` (it must be on and the pause map open; `focused` when what it
   is on, within 24 pixels, changed) and `choose()` (`chosen`; false when the cursor is on nothing).
 - `naviLines(lines)` and `naviSaid`: Navi's lines (`hey`, `listen`, `look`, `watchOut` until set) and what she was asked

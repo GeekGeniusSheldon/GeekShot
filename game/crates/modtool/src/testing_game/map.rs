@@ -286,6 +286,7 @@ impl FakeMap {
                     "minimap": m.on_minimap,
                     "scale": m.scale,
                     "badges": m.badges.iter().map(|b| json!({ "done": b.done })).collect::<Vec<_>>(),
+                    "shadow": m.shadow,
                 }));
             }
         }

@@ -242,6 +242,7 @@ pub fn tests_marker(id: &str) -> Marker {
         on_minimap: true,
         scale: 1.0,
         badges: Vec::new(),
+        shadow: true,
     }
 }
 
@@ -261,6 +262,7 @@ mod tests {
             on_minimap: true,
             scale: 1.0,
             badges: Vec::new(),
+            shadow: true,
         }
     }
 

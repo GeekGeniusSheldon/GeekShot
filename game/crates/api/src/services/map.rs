@@ -265,6 +265,8 @@ struct Mark {
     scale: f64,
     /// Its heart badges (at most [`gm::MAX_BADGES`]).
     badges: Vec<gm::Badge>,
+    /// Drawn with its picture's shadow.
+    shadow: bool,
     /// The mod's `data`, as given (`None`: none).
     data: Option<serde_json::Value>,
     /// The marker as the mod gave it last (its fields merged by a marker's `set`).
@@ -505,7 +507,8 @@ fn pic_of(v: &serde_json::Value, what: &str) -> ApiResult<Pic> {
 
 /// A marker checked from the fields the mod gave.
 fn mark_of(game: &dyn MapGame, spec: serde_json::Map<String, serde_json::Value>) -> ApiResult<Mark> {
-    const KEYS: [&str; 10] = ["id", "at", "floor", "icon", "done", "state", "show", "scale", "badges", "data"];
+    const KEYS: [&str; 11] =
+        ["id", "at", "floor", "icon", "done", "state", "show", "scale", "badges", "shadow", "data"];
     if let Some(k) = spec.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(arg(format!("a marker has no field {k:?} (it has {})", KEYS.join(", "))));
     }
@@ -544,13 +547,17 @@ fn mark_of(game: &dyn MapGame, spec: serde_json::Map<String, serde_json::Value>)
         None => Vec::new(),
         Some(v) => badges_of(v)?,
     };
+    let shadow = match spec.get("shadow") {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| arg("a marker's shadow is true or false"))?,
+    };
     let data = spec.get("data").filter(|d| !d.is_null()).cloned();
     if let Some(d) = &data
         && d.to_string().len() > DATA_MAX
     {
         return Err(arg(format!("a marker's data is at most {DATA_MAX} bytes as JSON")));
     }
-    Ok(Mark { id: id.to_owned(), spot, icon, done, state, pause, minimap, scale, badges, data, spec })
+    Ok(Mark { id: id.to_owned(), spot, icon, done, state, pause, minimap, scale, badges, shadow, data, spec })
 }
 
 /// A marker's `badges`: a list of at most [`gm::MAX_BADGES`] `{ done }`, the game's heart badges.
@@ -906,6 +913,7 @@ impl Services {
                             on_minimap: x.minimap,
                             scale: f32_of(x.scale),
                             badges: x.badges.clone(),
+                            shadow: x.shadow,
                         })
                     })
                     .collect();

@@ -117,6 +117,7 @@ A marker:
 | `show` | `{ pause, minimap }`: which screens show it; left out, both |
 | `scale` | Its size, 1 the game's own icons' (0.25 to 4) |
 | `badges` | The game's prize-heart badges on it, as it draws them on a place with prize hearts: at most 2 `{ done }` (more is an `ArgumentError`). One ticked heart is drawn for each done badge; a badge not done is not drawn, the game's own look, since it draws only collected prize hearts. On the pause map only (the game draws none on the minimap, its own places' neither). The cursor's targets do not tell a badge apart from its marker: to show something over one, use a `MapAnchor` on the marker ([the map surface](ui.md#the-map-surface)) and `cursor.position()`. Left out, none |
+| `shadow` | Its picture's shadow drawn under it, a pale glow around the picture: `false`, none. Left out, `true` |
 | `data` | Anything of the mod's (JSON's data, at most 1 KiB), handed back with the marker by `markerAt`, `focused` and `chosen` |
 
 A marker that is not one (a field it does not have, an id given twice, a page or icon name that is no name, a file
