@@ -863,7 +863,8 @@ impl PictureSite {
         Some([mem::read(self.out, 0)?, mem::read(self.out, 8)?, mem::read(self.out, 16)?])
     }
 
-    /// f_8154f1c0 on the record into `out`, on the game's thread (`split_pack`): the three words it wrote.
+    /// The pack (`wide.recordPack`) on the record into `out`, on the game's thread (`split_pack`): the three words it
+    /// wrote.
     pub fn pack(&self, caller: &mut impl Caller) -> Result<Option<[u64; 3]>, GameCallError> {
         let a = layout::INFO_PACK_A.read(self.info).unwrap_or(0);
         let b = layout::INFO_PACK_B.read(self.info).unwrap_or(0);
@@ -914,19 +915,19 @@ pub fn draw_piece(caller: &mut impl Caller, drawer: u64, with: u64, packed: [u64
 /// Whether a screen of `vtable` is one of the gameplay HUD's (hidden by the HUD toggle).
 #[must_use]
 pub fn is_gameplay_hud_screen(vtable: u64) -> bool {
-    layout::GAMEPLAY_HUD_VTABLES.contains(&vtable)
+    vtable != 0 && layout::gameplay_hud_classes().contains(&vtable)
 }
 
 /// Whether a screen's vtable is one a mod's `hideGameHud` hides besides the minimap (the text boxes, the ocarina).
 #[must_use]
 pub fn is_mod_hidden_screen(vtable: u64) -> bool {
-    layout::MOD_HIDDEN_VTABLES.contains(&vtable)
+    vtable != 0 && layout::mod_hidden_classes().contains(&vtable)
 }
 
 /// Whether a screen's vtable is one a mod's `hideGameHud` hides while a conversation has the 2D layer let go.
 #[must_use]
 pub fn is_conversation_hidden_screen(vtable: u64) -> bool {
-    layout::CONVERSATION_HIDDEN_VTABLES.contains(&vtable)
+    vtable != 0 && layout::conversation_hidden_classes().contains(&vtable)
 }
 
 /// Whether `screen` is UIMapMenuScreen, which runs both maps (`game_core::map`'s).
@@ -971,19 +972,19 @@ pub fn restore_projection(screen: u64, saved: [u32; 4]) {
 
 // ---- the pause menu background's calls into the game
 
-/// f_8154f1c0(record, a, b): packs the picture's record at `record` into the frame's constants, which it writes at
-/// `out` (its x8: three words). `a` and `b` are what the picture draws with's +0x18 and +0x20.
+/// The picture's record packed into the frame's constants (`wide.recordPack`): the record at `record` is packed, and the
+/// constants it writes go to `out` (its x8: three words). `a` and `b` are what the picture draws with's +0x18 and +0x20.
 ///
 /// On the game's thread that draws (a site's context): the record is on that thread's stack.
 pub fn pack_picture(caller: &mut impl Caller, record: u64, a: u64, b: u64, out: u64) -> Result<(), GameCallError> {
-    let f = call::fixed(layout::BG_PACK, "the picture record's pack (f_8154f1c0)")?;
+    let f = call::func(layout::BG_PACK)?;
     caller.call_with(f, CallOpts { x8: Some(out), ..CallOpts::default() }, &[record, a, b])?;
     Ok(())
 }
 
-/// f_81550720(drawer, with): draws the drawer with the constants it keeps (at its +0x48).
+/// The drawer drawn with the constants it keeps (`wide.recordDraw`; at its +0x48).
 pub fn draw_picture(caller: &mut impl Caller, drawer: u64, with: u64) -> Result<(), GameCallError> {
-    let f = call::fixed(layout::BG_DRAW, "the picture's draw (f_81550720)")?;
+    let f = call::func(layout::BG_DRAW)?;
     caller.call(f, &[drawer, with])?;
     Ok(())
 }
@@ -991,7 +992,7 @@ pub fn draw_picture(caller: &mut impl Caller, drawer: u64, with: u64) -> Result<
 /// Whether this build has the picture's draw (the pieces are drawn only then).
 #[must_use]
 pub fn has_draw_picture() -> bool {
-    layout::BG_DRAW.exists()
+    layout::BG_DRAW.func().is_some()
 }
 
 #[cfg(test)]

@@ -443,6 +443,58 @@ locations! {
     wide_keepLoadingFade = "wide.keepLoadingFade",
     /// Widescreen: the system overlay kept.
     wide_keepSystemOverlay = "wide.keepSystemOverlay",
+    /// Widescreen: a picture's record packed into a frame's constants, which it returns through x8.
+    wide_recordPack = "wide.recordPack",
+    /// Widescreen: a picture's drawer, drawn with the constants it keeps.
+    wide_recordDraw = "wide.recordDraw",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the hearts, magic and item shortcuts.
+    wide_hudPlayerStatus = "wide.hudPlayerStatus",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the dive gauge.
+    wide_hudDiveGauge = "wide.hudDiveGauge",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the action prompts.
+    wide_hudDoCommand = "wide.hudDoCommand",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the action guide.
+    wide_hudActionGuide = "wide.hudActionGuide",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the control guide.
+    wide_hudCtrlGuide = "wide.hudCtrlGuide",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the horse gauge.
+    wide_hudHorseGauge = "wide.hudHorseGauge",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the text box.
+    wide_hiddenDialog = "wide.hiddenDialog",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the speaker's name.
+    wide_hiddenNickname = "wide.hiddenNickname",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the ocarina.
+    wide_hiddenOcarina = "wide.hiddenOcarina",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a message, in play.
+    wide_hiddenMessageInGame = "wide.hiddenMessageInGame",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a message, in a demo.
+    wide_hiddenMessageDemo = "wide.hiddenMessageDemo",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a balloon message.
+    wide_hiddenBalloonMessage = "wide.hiddenBalloonMessage",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a talk message.
+    wide_hiddenTalk = "wide.hiddenTalk",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the lock-on cursor's screen.
+    wide_hiddenAttentionLockOn = "wide.hiddenAttentionLockOn",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a number display.
+    wide_chatHiddenNumDisplay = "wide.chatHiddenNumDisplay",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a mini-game's number display.
+    wide_chatHiddenNumDisplayMiniGame = "wide.chatHiddenNumDisplayMiniGame",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a mini-game's hearts.
+    wide_chatHiddenPlayerStatusMiniGame = "wide.chatHiddenPlayerStatusMiniGame",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a mini-game's timer.
+    wide_chatHiddenTimer = "wide.chatHiddenTimer",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: a pick-up prompt.
+    wide_chatHiddenPickUp = "wide.chatHiddenPickUp",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the action guide's tips.
+    wide_chatHiddenActionGuideTips = "wide.chatHiddenActionGuideTips",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the action guide's tutorial.
+    wide_chatHiddenActionGuideTutorial = "wide.chatHiddenActionGuideTutorial",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the skip-event prompt.
+    wide_chatHiddenEventSkip = "wide.chatHiddenEventSkip",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: the pointer.
+    wide_chatHiddenPointer = "wide.chatHiddenPointer",
+    /// Widescreen: one of the 2D screens kept or hidden by the wide layout: an enemy's info.
+    wide_chatHiddenEnemyInfo = "wide.chatHiddenEnemyInfo",
 
     // ---- the present and the output preview (host/nvn_native.c reads it, by its name) ----
     /// The slot of the game's framework object (its graphics at +0xd8), whose flag the preview's window swap sets.

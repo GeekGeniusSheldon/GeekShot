@@ -5051,6 +5051,110 @@ builds.b2881798 = { data = 0x84be8cb8 }
 name = "wide.keepSystemOverlay"
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
 builds.b2881798 = { data = 0x84bf0628 }
+[[location]]
+name = "wide.recordPack"          # (the picture record packed into a frame's constants, through x8)
+builds.e0f3ccfa = { fn = "f_8154f1c0" }
+builds.b2881798 = { fn = "f_81522c60" }
+[[location]]
+name = "wide.recordDraw"          # (a picture's drawer, drawn with the constants it keeps)
+builds.e0f3ccfa = { fn = "f_81550720" }
+builds.b2881798 = { fn = "f_815241c0" }
+[[location]]
+name = "wide.hudPlayerStatus"
+builds.e0f3ccfa = { data = 0x84c0b710 }
+builds.b2881798 = { data = 0x84bec898 }
+[[location]]
+name = "wide.hudDiveGauge"
+builds.e0f3ccfa = { data = 0x84c0afe0 }
+builds.b2881798 = { data = 0x84bec168 }
+[[location]]
+name = "wide.hudDoCommand"
+builds.e0f3ccfa = { data = 0x84c05a50 }
+builds.b2881798 = { data = 0x84be6bd8 }
+[[location]]
+name = "wide.hudActionGuide"
+builds.e0f3ccfa = { data = 0x84c02d48 }
+builds.b2881798 = { data = 0x84be3ed0 }
+[[location]]
+name = "wide.hudCtrlGuide"
+builds.e0f3ccfa = { data = 0x84c05318 }
+builds.b2881798 = { data = 0x84be64a0 }
+[[location]]
+name = "wide.hudHorseGauge"
+builds.e0f3ccfa = { data = 0x84c07400 }
+builds.b2881798 = { data = 0x84be8588 }
+[[location]]
+name = "wide.hiddenDialog"
+builds.e0f3ccfa = { data = 0x84c091f8 }
+builds.b2881798 = { data = 0x84bea380 }
+[[location]]
+name = "wide.hiddenNickname"
+builds.e0f3ccfa = { data = 0x84c056b8 }
+builds.b2881798 = { data = 0x84be6840 }
+[[location]]
+name = "wide.hiddenOcarina"
+builds.e0f3ccfa = { data = 0x84c0a4f8 }
+builds.b2881798 = { data = 0x84beb680 }
+[[location]]
+name = "wide.hiddenMessageInGame"
+builds.e0f3ccfa = { data = 0x84c09678 }
+builds.b2881798 = { data = 0x84bea800 }
+[[location]]
+name = "wide.hiddenMessageDemo"
+builds.e0f3ccfa = { data = 0x84c08e60 }
+builds.b2881798 = { data = 0x84be9fe8 }
+[[location]]
+name = "wide.hiddenBalloonMessage"
+builds.e0f3ccfa = { data = 0x84c042e8 }
+builds.b2881798 = { data = 0x84be5470 }
+[[location]]
+name = "wide.hiddenTalk"
+builds.e0f3ccfa = { data = 0x84c0ffb0 }
+builds.b2881798 = { data = 0x84bf1138 }
+[[location]]
+name = "wide.hiddenAttentionLockOn"
+builds.e0f3ccfa = { data = 0x84c03f50 }
+builds.b2881798 = { data = 0x84be50d8 }
+[[location]]
+name = "wide.chatHiddenNumDisplay"
+builds.e0f3ccfa = { data = 0x84c0a140 }
+builds.b2881798 = { data = 0x84beb2c8 }
+[[location]]
+name = "wide.chatHiddenNumDisplayMiniGame"
+builds.e0f3ccfa = { data = 0x84c09da8 }
+builds.b2881798 = { data = 0x84beaf30 }
+[[location]]
+name = "wide.chatHiddenPlayerStatusMiniGame"
+builds.e0f3ccfa = { data = 0x84c0b378 }
+builds.b2881798 = { data = 0x84bec500 }
+[[location]]
+name = "wide.chatHiddenTimer"
+builds.e0f3ccfa = { data = 0x84c10348 }
+builds.b2881798 = { data = 0x84bf14d0 }
+[[location]]
+name = "wide.chatHiddenPickUp"
+builds.e0f3ccfa = { data = 0x84c0ac28 }
+builds.b2881798 = { data = 0x84bebdb0 }
+[[location]]
+name = "wide.chatHiddenActionGuideTips"
+builds.e0f3ccfa = { data = 0x84c030e0 }
+builds.b2881798 = { data = 0x84be4268 }
+[[location]]
+name = "wide.chatHiddenActionGuideTutorial"
+builds.e0f3ccfa = { data = 0x84c03478 }
+builds.b2881798 = { data = 0x84be4600 }
+[[location]]
+name = "wide.chatHiddenEventSkip"
+builds.e0f3ccfa = { data = 0x84c068f8 }
+builds.b2881798 = { data = 0x84be7a80 }
+[[location]]
+name = "wide.chatHiddenPointer"
+builds.e0f3ccfa = { data = 0x84c0bea0 }
+builds.b2881798 = { data = 0x84bed028 }
+[[location]]
+name = "wide.chatHiddenEnemyInfo"
+builds.e0f3ccfa = { data = 0x84c05e30 }
+builds.b2881798 = { data = 0x84be6fb8 }
 # the present and the output preview (host/nvn_native.c, through hos_locations_resolved)
 [[location]]
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)

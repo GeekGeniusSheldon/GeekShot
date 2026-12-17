@@ -1,11 +1,13 @@
 //! Widescreen and ultrawide: the hook sites `wide.*` and `ui.*`, each after one of the game's instructions
 //! and the HUD's layouts (host/hos_wide_ui.c).
 //!
-//! The build e0f3ccfa (the game's 1.1.1) addresses and fields this mod reads and writes, its own (they were
-//! `game_core::layout`'s: the core names no mod).
+//! What a game build moves comes from the table: the hook sites in this mod's `sites.toml`, and the game's functions and
+//! screens by name in `game/sites/sites.toml`'s `[[location]]` rows, read through [`Location`]. What stays here is what a
+//! build has been checked not to move: the fields, registers and layout constants below, each named by the instruction or
+//! the object it comes from. (These names were `game_core::layout`'s: the core names no mod.)
 
+use game_core::locations::Location;
 use game_core::mem::Field;
-use guest::GameFn;
 
 /// 16:9, the game's ratio.
 pub const SIXTEEN_NINE: f32 = 16.0 / 9.0;
@@ -39,18 +41,17 @@ pub struct RatioSite {
     pub base: Option<usize>,
 }
 
-/// `wide.clearance`: the camera's near-plane clearance (`ldr s10, [x19, #0x51c]`), at main+0x71a844.
-pub const CLEARANCE: ClearanceSite = ClearanceSite { vreg: 10, main_offset: 0x71_a844 };
-/// `wide.clearanceFollow`: its follow-up branch's `ldr s14, [x19, #0x51c]`, at main+0x71b624.
-pub const CLEARANCE_FOLLOW: ClearanceSite = ClearanceSite { vreg: 14, main_offset: 0x71_b624 };
+/// `wide.clearance`: the camera's near-plane clearance (`ldr s10, [x19, #0x51c]`).
+pub const CLEARANCE: ClearanceSite = ClearanceSite { vreg: 10 };
+/// `wide.clearanceFollow`: its follow-up branch's `ldr s14, [x19, #0x51c]`.
+pub const CLEARANCE_FOLLOW: ClearanceSite = ClearanceSite { vreg: 14 };
 
-/// A clearance site: the register its ratio is in, and its place in main (for the diagnostics' log).
+/// A clearance site: the register its ratio is in. Where the site is stands in its row (`wide.clearance`,
+/// `wide.clearanceFollow`), which is what puts the hook there; nothing else needs the place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClearanceSite {
     /// The vector register.
     pub vreg: usize,
-    /// The site's offset in main.
-    pub main_offset: u32,
 }
 
 /// `wide.hud`: the 2D canvas, x0 (after the canvas setup's `ldp q1, q4, [x2]`).
@@ -197,7 +198,7 @@ pub const REC_HEIGHT: Field<f32> = Field::new(0xb4);
 /// The record's texture count (its low 3 bits).
 pub const REC_TEXTURES: Field<u32> = Field::new(0x630);
 /// Each texture's corner coordinates (top left, top right, bottom left, bottom right; u, v each: 8 floats), by
-/// f_8154f510's table at 0x83e80630.
+/// f_8154f510's table.
 pub const REC_UV: [u64; 6] = [0xc0, 0x110, 0x150, 0x1a0, 0x1e0, 0x230];
 /// What the drawer keeps of a pack (three words).
 pub const DRAWER_PACKED: u64 = 0x48;
@@ -205,10 +206,11 @@ pub const DRAWER_PACKED: u64 = 0x48;
 pub const INFO_PACK_A: Field<u64> = Field::new(0x18);
 /// ... the second.
 pub const INFO_PACK_B: Field<u64> = Field::new(0x20);
-/// f_8154f1c0(record, a, b): packs a picture's record into the frame's constants, returning them through x8.
-pub const BG_PACK: GameFn = GameFn(0x8154_f1c0);
-/// f_81550720(drawer, with): draws a drawer with the constants it keeps.
-pub const BG_DRAW: GameFn = GameFn(0x8155_0720);
+/// A picture's record packed into a frame's constants, returning them through x8 (`wide.recordPack`): its place in each
+/// supported build is the table's, and a build that does not name it has no background drawn.
+pub const BG_PACK: Location = Location::wide_recordPack;
+/// A picture's drawer, drawn with the constants it keeps (`wide.recordDraw`).
+pub const BG_DRAW: Location = Location::wide_recordDraw;
 
 /// The HUD screens' update (0x802f1380, which the builder wraps in `hos_gameplay_hud_screen`): the screen (x0).
 pub const HUD_SCREEN_REG: usize = 0;
@@ -216,44 +218,75 @@ pub const HUD_SCREEN_REG: usize = 0;
 pub const HUD_PROJECTION: u64 = game_core::layout::menus::SCREEN_PROJECTION;
 /// The four floats of the projections whose zero collapses a draw: across and up of each (by the float's index).
 pub const HUD_PROJECTION_SCALES: [u64; 4] = [0, 5, 16, 21];
-/// The gameplay HUD's screens, by vtable: UIPlayerStatusScreen (hearts, magic, items), PlayerStatus3D_00 (the dive
-/// gauge), UIDoCommandScreen (the action prompts), UIActionGuideScreen, UICtrlGuideScreen, UIHorseGaugeScreen.
-pub const GAMEPLAY_HUD_VTABLES: [u64; 6] =
-    [PLAYER_STATUS_VTABLE, 0x84c0_afe0, 0x84c0_5a50, 0x84c0_2d48, 0x84c0_5318, 0x84c0_7400];
+/// The gameplay HUD's screens, by class: the hearts, magic and item shortcuts (UIPlayerStatusScreen), the dive gauge
+/// (UIPlayerStatus3DScreen), the action prompts (UIDoCommandScreen), the action guide (UIActionGuideScreen), the control
+/// guide (UICtrlGuideScreen) and the horse gauge (UIHorseGaugeScreen). A class's place is the table's (`wide.hud*`), and
+/// a build that names none of them keeps its HUD as the game draws it.
+#[must_use]
+pub fn gameplay_hud_classes() -> [u64; 6] {
+    [
+        Location::wide_hudPlayerStatus.addr(),
+        Location::wide_hudDiveGauge.addr(),
+        Location::wide_hudDoCommand.addr(),
+        Location::wide_hudActionGuide.addr(),
+        Location::wide_hudCtrlGuide.addr(),
+        Location::wide_hudHorseGauge.addr(),
+    ]
+}
 
-/// UIPlayerStatusScreen, which owns the item and shortcut prompts.
-pub const PLAYER_STATUS_VTABLE: u64 = 0x84c0_b710;
+/// UIPlayerStatusScreen, which owns the item and shortcut prompts (`wide.hudPlayerStatus`).
+#[must_use]
+pub fn player_status_class() -> u64 {
+    Location::wide_hudPlayerStatus.addr()
+}
 
-/// The screens a mod's `hideGameHud` hides besides the minimap, by vtable (each the screen update's slot-88 table
-/// below its type name's table): the text box (MessageDialogScreen) and its speaker's name (UIDemoNicknameScreen), the
-/// message screens (UIMessageInGameScreen, UIMessageDemoScreen, UIBalloonMessageScreen, UITalkScreen) and
-/// UIOcarinaScreen. The 2D layer that call hides does not draw them. The conversation log (UIMessageLogScreen01, opened
-/// by the player as the pause menu) and UISystemWindowScreen are left alone.
-pub const MOD_HIDDEN_VTABLES: [u64; 7] =
-    [0x84c0_91f8, 0x84c0_56b8, 0x84c0_9678, 0x84c0_8e60, 0x84c0_42e8, 0x84c0_ffb0, 0x84c0_a4f8];
-/// UIAttentionLockOnScreen, the lock-on cursor's 2D screen, by vtable as [`MOD_HIDDEN_VTABLES`]: undrawn while a mod
-/// hides the lock-on cursor (`setHudVisibility("lockOn", false)`, `game_core::hud::lock_on`), the cursor's arrows by the
-/// core's site `hud.lockOnHidden`.
-pub const LOCK_ON_VTABLE: u64 = 0x84c0_3f50;
+/// The screens a mod's `hideGameHud` hides besides the minimap (`wide.hidden*`): the text box (MessageDialogScreen) and
+/// its speaker's name (UIDemoNicknameScreen), the message screens (UIMessageInGameScreen, UIMessageDemoScreen,
+/// UIBalloonMessageScreen, UITalkScreen) and UIOcarinaScreen. The 2D layer that call hides does not draw them. The
+/// conversation log (UIMessageLogScreen01, opened by the player as the pause menu) and UISystemWindowScreen are left
+/// alone.
+#[must_use]
+pub fn mod_hidden_classes() -> [u64; 7] {
+    [
+        Location::wide_hiddenDialog.addr(),
+        Location::wide_hiddenNickname.addr(),
+        Location::wide_hiddenMessageInGame.addr(),
+        Location::wide_hiddenMessageDemo.addr(),
+        Location::wide_hiddenBalloonMessage.addr(),
+        Location::wide_hiddenTalk.addr(),
+        Location::wide_hiddenOcarina.addr(),
+    ]
+}
 
-/// The HUD's other screens a mod's `hideGameHud` hides while a conversation has the 2D layer let go for its log (as
-/// the layer hides them otherwise, those drawn on it), by vtable as [`MOD_HIDDEN_VTABLES`]: UIAttentionLockOnScreen,
-/// UINumDisplayScreen, UINumDisplayMiniGameScreen, UIPlayerStatusMiniGameScreen, UITimerScreen, UIPickUpScreen,
-/// UIActionGuideTipsScreen, UIActionGuideTutorialScreen, UIEventSkipScreen, UIPointerScreen, UIEnemyInfoScreen. Menus,
-/// fades and the system's screens are left alone.
-pub const CONVERSATION_HIDDEN_VTABLES: [u64; 11] = [
-    LOCK_ON_VTABLE,
-    0x84c0_a140,
-    0x84c0_9da8,
-    0x84c0_b378,
-    0x84c1_0348,
-    0x84c0_ac28,
-    0x84c0_30e0,
-    0x84c0_3478,
-    0x84c0_68f8,
-    0x84c0_bea0,
-    0x84c0_5e30,
-];
+/// UIAttentionLockOnScreen, the lock-on cursor's 2D screen (`wide.hiddenAttentionLockOn`): undrawn while a mod hides the
+/// lock-on cursor (`setHudVisibility("lockOn", false)`, `game_core::hud::lock_on`), the cursor's arrows by the core's
+/// site `hud.lockOnHidden`.
+#[must_use]
+pub fn lock_on_class() -> u64 {
+    Location::wide_hiddenAttentionLockOn.addr()
+}
+
+/// The HUD's other screens a mod's `hideGameHud` hides while a conversation has the 2D layer let go for its log (as the
+/// layer hides them otherwise, those drawn on it), by class as [`mod_hidden_classes`] is, plus the lock-on screen:
+/// UIAttentionLockOnScreen, UINumDisplayScreen, UINumDisplayMiniGameScreen, UIPlayerStatusMiniGameScreen, UITimerScreen,
+/// UIPickUpScreen, UIActionGuideTipsScreen, UIActionGuideTutorialScreen, UIEventSkipScreen, UIPointerScreen and
+/// UIEnemyInfoScreen (`wide.chatHidden*`). Menus, fades and the system's screens are left alone.
+#[must_use]
+pub fn conversation_hidden_classes() -> [u64; 11] {
+    [
+        lock_on_class(),
+        Location::wide_chatHiddenNumDisplay.addr(),
+        Location::wide_chatHiddenNumDisplayMiniGame.addr(),
+        Location::wide_chatHiddenPlayerStatusMiniGame.addr(),
+        Location::wide_chatHiddenTimer.addr(),
+        Location::wide_chatHiddenPickUp.addr(),
+        Location::wide_chatHiddenActionGuideTips.addr(),
+        Location::wide_chatHiddenActionGuideTutorial.addr(),
+        Location::wide_chatHiddenEventSkip.addr(),
+        Location::wide_chatHiddenPointer.addr(),
+        Location::wide_chatHiddenEnemyInfo.addr(),
+    ]
+}
 
 #[cfg(test)]
 mod tests {

@@ -122,9 +122,14 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     } else {
         0
     };
-    let lock_on = lock_on_hidden && vtable == crate::layout::LOCK_ON_VTABLE;
+    let lock_on = lock_on_hidden && vtable != 0 && vtable == crate::layout::lock_on_class();
     let previous_player_status = PLAYER_STATUS.with(|scope| {
-        scope.replace(running && vtable == crate::layout::PLAYER_STATUS_VTABLE && game_core::prompts::live_font_ready())
+        scope.replace(
+            running
+                && vtable != 0
+                && vtable == crate::layout::player_status_class()
+                && game_core::prompts::live_font_ready(),
+        )
     });
     let mut u = HudUpdate { previous_player_status, ..HudUpdate::default() };
     if screen == 0 {
@@ -205,6 +210,11 @@ mod tests {
     const MAP: u64 = 0x9100_0000;
     /// UIMapMenuScreen's vtable, as the location `minimap.class` names it in these tests.
     const MAP_SCREEN_VTABLE: u64 = 0x84c0_8300;
+    /// UIPlayerStatusScreen's class (the hearts, magic and items), as the location `wide.hudPlayerStatus` names it in
+    /// these tests.
+    const HEARTS_CLASS: u64 = 0x84c0_b710;
+    /// UIAttentionLockOnScreen's class, as the location `wide.hiddenAttentionLockOn` names it in these tests.
+    const LOCK_ON_CLASS: u64 = 0x84c0_3f50;
 
     /// The map screen, as the minimap or the pause menu's map, its two projections as the game has them; and the 2D
     /// layer a mod's `hideGameHud` hides, with the game's action that hides it, on a guest thread.
@@ -303,6 +313,23 @@ mod tests {
         }
     }
 
+    /// The screens a mod's `hideGameHud` hides, named in the table for a test run: `make_map_screen` resets the table, so
+    /// a test that hides screens names their classes in it after that. The classes are the 1.1.1 numbers, which is what
+    /// the table holds for that build.
+    fn set_hidden_classes() {
+        for (loc, class) in [
+            (Location::wide_hiddenDialog, 0x84c0_91f8),
+            (Location::wide_hiddenNickname, 0x84c0_56b8),
+            (Location::wide_hiddenMessageInGame, 0x84c0_9678),
+            (Location::wide_hiddenMessageDemo, 0x84c0_8e60),
+            (Location::wide_hiddenBalloonMessage, 0x84c0_42e8),
+            (Location::wide_hiddenTalk, 0x84c0_ffb0),
+            (Location::wide_hiddenOcarina, 0x84c0_a4f8),
+        ] {
+            locations::set(loc, class);
+        }
+    }
+
     /// The other screen's scales during its update, and after it.
     fn update_other() -> ([f32; 4], [f32; 4]) {
         let read = || {
@@ -320,7 +347,8 @@ mod tests {
     #[test]
     fn the_hud_a_mod_hides_takes_the_text_boxes_and_the_ocarina_with_it() {
         const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
-        // (the game's screens by vtable: the screen update's slot-88 table below each type name's table)
+        // (the game's screens by class: each is named in the table by a `wide.hidden*` row, and `set_hidden_classes`
+        // puts these numbers there for the run)
         const HIDDEN: [(&str, u64); 7] = [
             ("MessageDialogScreen", 0x84c0_91f8),
             ("UIDemoNicknameScreen", 0x84c0_56b8),
@@ -339,6 +367,7 @@ mod tests {
             RUNNING.store(running, Ordering::Release);
             for (name, vtable) in HIDDEN.into_iter().chain(LEFT) {
                 make_map_screen(true);
+                set_hidden_classes();
                 make_other_screen(vtable);
                 assert_eq!(update_other(), (DRAWN, DRAWN), "{name}: nothing hides it (the mod on: {running})");
                 assert!(game_core::pause::hud_hide(&main, true));
@@ -386,10 +415,12 @@ mod tests {
             make_map_screen(true);
             // (the log's class comes from the build's table now, so the test names it there too)
             locations::set(Location::pause_messageLogVtable, MESSAGE_LOG_VTABLE);
+            locations::set(Location::wide_hudPlayerStatus, HEARTS_CLASS);
+            locations::set(Location::wide_hiddenAttentionLockOn, LOCK_ON_CLASS);
             make_other_screen(MESSAGE_LOG_VTABLE);
             // (the hearts' screen, UIPlayerStatusScreen, and the lock-on's, UIAttentionLockOnScreen, with the game's
             // projections)
-            for (at, vtable) in [(HEARTS, 0x84c0_b710), (LOCK_ON, 0x84c0_3f50)] {
+            for (at, vtable) in [(HEARTS, HEARTS_CLASS), (LOCK_ON, LOCK_ON_CLASS)] {
                 fake::map(at, 0x1000);
                 fake::write_u64(at, vtable);
                 for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
@@ -447,7 +478,9 @@ mod tests {
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
             make_map_screen(true);
-            for (at, vtable) in [(HEARTS, layout::PLAYER_STATUS_VTABLE), (LOCK_ON, layout::LOCK_ON_VTABLE)] {
+            locations::set(Location::wide_hudPlayerStatus, HEARTS_CLASS);
+            locations::set(Location::wide_hiddenAttentionLockOn, LOCK_ON_CLASS);
+            for (at, vtable) in [(HEARTS, HEARTS_CLASS), (LOCK_ON, LOCK_ON_CLASS)] {
                 fake::map(at, 0x1000);
                 fake::write_u64(at, vtable);
                 for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
