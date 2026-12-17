@@ -39,11 +39,26 @@ fn the_template_lines() {
     assert!(lines.contains("- Where you played (areas, dungeons, age, night/rain, ...):\n"));
     assert!(lines.ends_with("- Pipelines: v7\n"));
     assert_eq!(output_text(2048, 1152, false, true, false), "2048x1152 (the game's own)");
-    assert_eq!(output_text(1536, 864, true, true, true), "1536x864 (Handheld profile)");
+    assert_eq!(output_text(1536, 864, true, true, false), "1536x864 (Handheld profile)");
+    // (the Handheld profile takes the Aspect ratio, as v4.1.0 did: its own size at the monitor's shape)
+    assert_eq!(output_text(1536, 864, true, true, true), "1536x864 (Handheld profile, Ultrawide on)");
     assert_eq!(output_text(5120, 1440, false, false, true), "5120x1440 (Ultrawide on)");
     assert_eq!(output_text(3840, 2160, false, false, false), "3840x2160");
     assert_eq!(framegen_hdr_text(0, 0), "Off / Off");
     assert_eq!(framegen_hdr_text(3, 2), "Fixed / Native (the game's)");
+}
+
+/// Under the Handheld profile the report says Ultrawide on by the picture the run started with (the saved Aspect
+/// ratio's or `HOS_ASPECT`'s shape), the Output resolution (docked only) asked nothing.
+#[test]
+fn ultrawide_on_follows_the_started_picture_under_the_handheld_profile() {
+    let never = || -> bool { panic!("the Output resolution asked under the Handheld profile") };
+    assert!(ultrawide_on(true, true, || true, never), "the game's own size: handheld draws the monitor's shape");
+    assert!(ultrawide_on(true, false, || true, never));
+    assert!(!ultrawide_on(true, false, || false, never), "a 16:9 picture: the saved 16:9, or HOS_ASPECT=16:9");
+    assert!(ultrawide_on(false, false, || false, || true), "docked: the Output resolution's picture");
+    assert!(!ultrawide_on(false, false, || true, || false));
+    assert!(!ultrawide_on(false, true, || true, || true), "docked at the game's own size: its 16:9");
 }
 
 #[test]

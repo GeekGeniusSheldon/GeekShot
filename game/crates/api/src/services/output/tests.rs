@@ -110,7 +110,8 @@ fn the_sizes_pictures_and_shapes_are_the_renderers_before() {
             true,
             true,
             (3840, 2160),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 32:9* 21:9; boot: 2560x1440",
+            // (the Handheld profile: the game's 16:9 and the monitor's shape alone, its own size whatever the size)
+            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 32:9*; boot: 2560x1440",
         ),
         (
             "1920x1200,2560x1600,3840x2400",
@@ -743,11 +744,32 @@ fn a_16_9_size_with_the_monitors_shape_draws_the_widened_picture() {
     assert_eq!(tv.widened_picture((1920, 1080)), None, "a 16:9 monitor");
     let screens = || Screens { modes: Vec::new(), window: Some((3440, 1440)), main: Some((3440, 1440)) };
     for (start, why) in [
-        (Start { handheld: true, ultrawide: true, ..Start::default() }, "the Handheld profile: 16:9"),
+        (Start { handheld: true, ultrawide: true, ..Start::default() }, "the Handheld profile: docked only"),
         (Start { aspect_set: true, ultrawide: true, ..Start::default() }, "HOS_ASPECT's shape"),
     ] {
         assert_eq!(Output::new(start, screens()).widened_picture((1920, 1080)), None, "{why}");
     }
+}
+
+/// Under the Handheld profile the Aspect ratio is the game's 16:9 or the monitor's shape, at the handheld size whatever
+/// the Output resolution (docked only, as v4.1.0 drew it): no other shapes are offered, a size of a shape of its own
+/// shows the saved line (1 at most: a saved shape, `ultrawide=2` on, is the monitor's shape the host draws), and the
+/// Output resolution's sizes and pictures are the docked ones.
+#[test]
+fn the_handheld_profile_offers_the_games_16_9_and_the_monitors_shape_alone() {
+    let at = |handheld: bool| run("", (3440, 1440), (3440, 1440), handheld, true, (1920, 1080));
+    let (handheld, docked) = (at(true), at(false));
+    assert!(handheld.aspect_shapes().is_empty(), "{:?}", handheld.aspect_shapes());
+    assert!(!docked.aspect_shapes().is_empty(), "docked: the other shapes");
+    let mut c = LsCapabilities::default();
+    handheld.capabilities(&mut c);
+    assert_eq!(c.aspects(), [("21:9".to_owned(), true)], "the monitor's shape alone past the game's 16:9");
+    assert_eq!(handheld.aspect_value((5120, 1440)), None, "a 32:9 size: the saved line shows");
+    assert_eq!(docked.aspect_value((5120, 1440)), Some(2), "docked: its own shape, 32:9");
+    // (no value past the monitor's shape moves anything: none is offered)
+    assert_eq!(handheld.aspect_output((1920, 1080), 2), None);
+    assert_eq!(pictures(&handheld).len(), pictures(&docked).len(), "the Output resolution's list as docked");
+    assert_eq!(handheld.widened_picture((1920, 1080)), None, "the Output resolution: docked only");
 }
 
 /// A size offered and its picture.

@@ -479,7 +479,8 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864; the game's own
+/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864 (its frame: at another
+   shape only its cameras take it, and the presenter fits the frame to that shape, hos_main.c); the game's own
    2048 x 1152, which keeps its 16:9 for a screen (hos_main.c); else the widescreen picture hos_main.c made where an output
    is chosen or for a headset (hos_wide_reported), or the Output resolution's size widened here where it made none: not
    run yet (--prepare-shaders), or the picture is 16:9 and this leaves it so. The shape is the start's: HOS_ASPECT's

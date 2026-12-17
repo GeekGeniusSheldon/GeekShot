@@ -223,6 +223,15 @@ TEST_CASE("the renderer is told the picture made where an output is chosen, and 
     CHECK(!hos_wide_eye(1, 3440, 1440));
     CHECK(!hos_wide_eye(0, 1296, 1440));
     CHECK(!hos_wide_eye(1, 0, 0));
+    // (hos_wide_keeps_16_9: the game's own size on a 21:9 screen keeps its 16:9; the Handheld profile takes the shape,
+    // as v4.1.0 drew it, and so does a size chosen or a headset's eye; no shape asked for: nothing to keep)
+    CHECK(hos_wide_keeps_16_9(0, 0, 0, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 1, 0, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 1, 0, 1280, 800));
+    CHECK(!hos_wide_keeps_16_9(1, 0, 0, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 0, 1, 1296, 1440));
+    CHECK(hos_wide_keeps_16_9(0, 0, 1, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 0, 0, 0, 0));
     // (hos_wide_start_shape: the renderer's shape is the start's. HOS_ASPECT's whatever the Aspect ratio says, so a
     // headset at a 1296 x 1440 display with HOS_ASPECT=21:9 keeps the game's own 16:9, as the start does; else the
     // screen's where the Aspect ratio follows it)

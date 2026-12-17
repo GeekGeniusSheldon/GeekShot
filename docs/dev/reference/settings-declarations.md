@@ -85,8 +85,8 @@ recording page's buttons (`api::services::recordings`).
 A row's state (`rows`) is its value, `shown` (its own rule and what this PC can run), its value's text, its hint (a
 restart waiting, why an upscaler cannot run here) and `locked`, why it is locked: a locked row is drawn disabled. Its
 `set` rejects with `locked` when its mod locked the row (`settings.setLocked`, a native mod's `native_set_locked`); a
-lock of its declaration's `lockedWhen` only draws it so, and a `set` still takes (the Aspect ratio under the Handheld
-profile: its saved value stays the player's while the profile draws the game's 16:9).
+lock of its declaration's `lockedWhen` only draws it so, and a `set` still takes (the Aspect ratio while `HOS_ASPECT`
+is set: its saved value stays the player's while the switch chooses the run's picture).
 
 **A binding.** A control's inputs: two of the gamepad's (slots 0 and 1), two keys (2 and 3) and its toggle (4).
 `binding(key)` reads them from the host (`host_sys::bindings`). An input another control uses is never taken silently:

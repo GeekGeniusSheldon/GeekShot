@@ -77,7 +77,7 @@ preset.
 | | V-Sync | Auto, On, Off | Auto |
 | | HDR | Off, Expanded, Native (the game's) | Off |
 | | Customize HDR | Opens the Customize HDR page: HDR paper white, HDR peak brightness, HDR contrast and HDR tone mapper (shown while HDR is on) | — |
-| | Aspect ratio | Game's 16:9, your monitor's shape ("21:9 (monitor's)"), then the other shapes of the Output resolution's sizes (4:3, 16:10, 21:9, 32:9, ...). It moves the Output resolution with it, to that shape at the same height: your monitor's shape moves a 16:9 size to the picture drawn (1920x1080 to 2560x1080 on a 2560x1080 monitor; past 5120x2160's pixels, that shape at fewer, the picture the game draws for it: 3840x2160 to 6256x1760 on a 32:9 monitor), another shape to a size of it (4:3 from 1920x1080: 1440x1080), and the game's 16:9 moves it back. An Output resolution of another shape shows that shape here. Locked with the Handheld profile (Game's 16:9) (after a restart) | Your monitor's |
+| | Aspect ratio | Game's 16:9, your monitor's shape ("21:9 (monitor's)"), then the other shapes of the Output resolution's sizes (4:3, 16:10, 21:9, 32:9, ...). It moves the Output resolution with it, to that shape at the same height: your monitor's shape moves a 16:9 size to the picture drawn (1920x1080 to 2560x1080 on a 2560x1080 monitor; past 5120x2160's pixels, that shape at fewer, the picture the game draws for it: 3840x2160 to 6256x1760 on a 32:9 monitor), another shape to a size of it (4:3 from 1920x1080: 1440x1080), and the game's 16:9 moves it back. An Output resolution of another shape shows that shape here. With the Handheld profile, Game's 16:9 or your monitor's shape alone, at the handheld size, and the Output resolution stays as it is (after a restart) | Your monitor's |
 | | Output resolution | Custom first, then the sizes, largest first: your screen's resolutions and the common ones of their shapes (2560x1440, 3840x2160 at 16:9; 1920x1200, 2560x1600 at 16:10; ...), and the common ultrawide ones whatever your screen (2560x1080, 3440x1440, 3840x1600, 5120x2160 at 21:9; 3840x1080, 5120x1440 at 32:9: on a narrower screen with bars above and below), each named by its size, the picture it draws, and its shape: "1920x1080 (16:9, Native)" your screen's own size, "2560x1440 (Game's)" the game's own, "2048x1152 (16:9)" its reduced size (80% of 2560x1440). A size of your monitor's shape sets the Aspect ratio to your monitor's shape and a 16:9 size to the game's 16:9 (on a 16:9 monitor, after another shape, to your monitor's shape, the same picture); a size of another shape draws that shape, and the Aspect ratio shows it (most changes apply after a restart) | 2560x1440, or your screen's size where that is smaller, in your screen's shape |
 | | Custom output size | A size of your own, typed as `<width>x<height>`; shown while the Output resolution is Custom (most changes apply after a restart) | None |
 | | Window scaling filter | Off, Catmull-Rom, Lanczos (shows "Not needed (window = output)" while the window is the Output resolution's size) | Off; a quality preset sets it |
@@ -103,7 +103,7 @@ preset.
 | | HDR contrast | 50% to 200% around mid grey, in steps of 5 (while HDR is on) | 100% |
 | | HDR tone mapper | Vanilla (the game's curve), PsychoV35 (RenoDX's; with HDR set to Native). Compatible DLSS/DLAA, FSR 4/native AA, shared-chain FSR 3.1 and Snapdragon GSR 2 upscaling run automatically. Off, MAKO Scaler and the spatial/FXAA TAAU replacement support PsychoV35 directly. FSR 3.1 FG remains separately opt-in and 2x only; legacy own-input FSR upscaling remains unsupported | Vanilla |
 | Graphics | Quality preset | Custom, Minimum (4GB), Low (6GB), Balanced (8GB), High (12GB), Ultra (16GB+), Auto (this PC) | Auto (this PC) on a first start; Custom in an options file from before it |
-| | Profile | Docked, Handheld (after a restart) | Docked; a quality preset sets it (Minimum: Handheld) |
+| | Profile | Docked, Handheld: the console's handheld size (1536x864), at the Aspect ratio's Game's 16:9 or your monitor's shape; the Output resolution is docked only (after a restart) | Docked; a quality preset sets it (Minimum: Handheld) |
 | | Game frame rate cap | Uncapped, 30, 40, 45, 48, 50, 60 (the console's), 72, 80, 90, 100, 120, 144, 165, 180, 240, Custom (changes at once) | 60 |
 | | Custom frame rate cap | 30 to 240 FPS, in steps of 1 (shown while Game frame rate cap is Custom; changes at once) | 45 FPS |
 | | FPS counter | Off, FPS, Frame time, Graph, Breakdown, Dev | Off |
@@ -414,9 +414,11 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   2048x1152 moves to 2752x1152 and back. Another shape moves it to a size of that shape at the same height, the
   listed one where there is one (4:3 from 1920x1080: 1440x1080, with bars at the sides on a 16:9 monitor; 21:9:
   2560x1080), and the game's 16:9 brings it back. Choosing a size of your monitor's shape sets the Aspect ratio to it,
-  a 16:9 size to the game's 16:9, and a size of another shape shows that shape. It is locked with the Handheld profile,
-  which draws the game's 16:9. From a size too tall for a 16:9 size the game draws at its height (4400x3304), the
-  game's 16:9 moves it to the largest listed 16:9 size under it.
+  a 16:9 size to the game's 16:9, and a size of another shape shows that shape. With the Handheld profile it offers
+  the game's 16:9 and your monitor's shape alone, drawn at the handheld size (1536x864) whatever the Output resolution,
+  which it leaves as it is (a shape saved before shows as your monitor's shape, which it draws). From a size too tall
+  for a 16:9 size the game draws at its height (4400x3304), the game's 16:9 moves it to the largest listed 16:9 size
+  under it.
   A settings file from before (an older Longshot's, a launcher's) with a 16:9 size and your monitor's shape keeps
   them: the game widens that size to the monitor it starts on (1920x1080 draws 2584x1080 on a 21:9 monitor and
   1920x1080 on a 16:9 one), and the closed Output resolution shows the picture drawn. Only your own change in the menu

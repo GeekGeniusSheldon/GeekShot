@@ -2799,6 +2799,35 @@ mod tests {
         assert_eq!(texts(None), ["Game's 16:9", "Monitor's shape", "21:9", "32:9"], "the monitor's shape not known");
     }
 
+    /// Under the Handheld profile (as the run started) the Aspect ratio offers the game's 16:9 and the monitor's shape
+    /// alone, as v4.1.0 did: its other shapes are Output resolutions of them, and the Handheld profile draws its own
+    /// size whatever the Output resolution.
+    #[test]
+    fn under_the_handheld_profile_the_aspect_ratio_offers_the_games_16_9_and_the_monitors_shape() {
+        use crate::services::output::{Output, Screens, Start};
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man = crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), crate::manifest::Reader::System)
+            .expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        let crate::manifest::SettingType::Choice { options } = &spec.kind else { panic!("a choice") };
+        let own: Vec<&'static str> = options.iter().map(|o| &*Box::leak(o.clone().into_boxed_str())).collect();
+        let decl = |screen: Option<(u32, u32)>| {
+            let start = Start { handheld: true, ultrawide: true, size: (2560, 1440), ..Start::default() };
+            let o = Output::new(start, Screens { modes: Vec::new(), window: screen, main: screen });
+            let mut caps = LsCapabilities::default();
+            o.capabilities(&mut caps);
+            let r = choice("ultrawide", &own, spec.native.choices_from.as_deref(), 1);
+            service_decl_json(&r, Some(&caps))
+        };
+        let texts = |d: &J| d["choices"].as_array().expect("choices").iter().map(plain_text).collect::<Vec<_>>();
+        let wide = decl(Some((3440, 1440)));
+        assert_eq!(texts(&wide), ["Game's 16:9", "21:9 (monitor's)"]);
+        assert_eq!(wide["hi"], 1, "its two values");
+        assert_eq!(texts(&decl(Some((1920, 1080)))), ["Game's 16:9", "16:9 (monitor's)"]);
+        assert_eq!(texts(&decl(Some((1280, 800)))), ["Game's 16:9", "16:10 (monitor's)"]);
+        assert_eq!(texts(&decl(None)), ["Game's 16:9", "Monitor's shape"], "the monitor's shape not known");
+    }
+
     /// The Output resolution's list: Custom first, then the most pixels first, of the sizes that make one picture the
     /// one whose own size it is first; each size still settable (the menu lists a picture once by its text); an empty
     /// Custom no value to set (the menu asks for a size), never a size to save.

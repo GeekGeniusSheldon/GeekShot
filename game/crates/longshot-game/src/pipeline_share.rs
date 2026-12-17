@@ -151,7 +151,7 @@ fn report_text(lines: &str) -> String {
 }
 
 /// The Output resolution line: the size, then in brackets the Handheld profile or the game's own size, and Ultrawide
-/// (docked only).
+/// ([`ultrawide_on`]).
 fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) -> String {
     let mut extra = if handheld {
         "Handheld profile".to_owned()
@@ -160,13 +160,27 @@ fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) 
     } else {
         String::new()
     };
-    if ultrawide && !handheld {
+    if ultrawide {
         if !extra.is_empty() {
             extra.push_str(", ");
         }
         extra.push_str("Ultrawide on");
     }
     if extra.is_empty() { format!("{w}x{h}") } else { format!("{w}x{h} ({extra})") }
+}
+
+/// Whether the report says Ultrawide on: the Aspect ratio is the screen's shape, as the Insert menu shows it. Docked,
+/// by the Output resolution's picture (`follows`, `api::services::devices::follows_screen`), never at the game's own
+/// size, which keeps its 16:9 (host/hos_main.c); under the Handheld profile by the picture the run started with
+/// (`started`, `host_sys::info::wide_out`: the saved line's or `HOS_ASPECT`'s shape, whatever the Output resolution,
+/// which is docked only).
+fn ultrawide_on(
+    handheld: bool,
+    game_own: bool,
+    started: impl FnOnce() -> bool,
+    follows: impl FnOnce() -> bool,
+) -> bool {
+    if handheld { started() } else { !game_own && follows() }
 }
 
 /// The upscaler and the 3D's size, in the report's English.
@@ -335,11 +349,13 @@ fn values(facts: &LsPipelineList, list: &[u8], pipelines: u64) -> [String; 8] {
     let (chosen_w, chosen_h) = crate::settings_now::started_output_size();
     // (the size chosen, 0 the game's own)
     let game_own = chosen_w <= 0 || (chosen_w, chosen_h) == (2048, 1152);
-    // (Ultrawide on: the Aspect ratio is the screen's shape, as the Insert menu shows it; never at the game's own size,
-    // which keeps its 16:9, host/hos_main.c)
     let side = |v: i32| u32::try_from(v).unwrap_or(0);
-    let ultrawide =
-        !game_own && api::services::devices::follows_screen((side(chosen_w), side(chosen_h)), saved_ultrawide);
+    let ultrawide = ultrawide_on(
+        handheld,
+        game_own,
+        || host_sys::info::wide_out() != (0, 0),
+        || api::services::devices::follows_screen((side(chosen_w), side(chosen_h)), saved_ultrawide),
+    );
     let mut mods = Vec::new();
     if let Some(dir) = host_sys::paths::dir(host_sys::paths::Dir::Mods) {
         find_mods(&dir, "", 0, &mut mods);

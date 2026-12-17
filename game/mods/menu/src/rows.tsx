@@ -271,7 +271,7 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   const shown = shownOrder(d, values);   // (its declaration's order; a limit's "no limit" first)
   const index = Math.max(shown.indexOf(s.value), 0);
   // Auto and Custom describe the closed control. The dropdown always names the preset it selects. The Aspect ratio's
-  // names the picture drawn while it is locked (graphics mod.toml's textWhen: the Handheld profile's, HOS_ASPECT's).
+  // names the picture drawn while it is locked (graphics mod.toml's textWhen: HOS_ASPECT's).
   const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : undefined;
   const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));
   return (

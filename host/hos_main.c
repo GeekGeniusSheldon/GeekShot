@@ -986,7 +986,9 @@ static int game_main(int argc, char **argv) {
         /* (a headset's picture at an eye's shape, narrower than 5:4, takes it at the game's own size too: hos_wide_eye,
            rx_backend.c hos_wide_reported) */
         const int headset = HOS_SETTING_START(headset, 0) != 0;
-        if (!hos_output_chosen() && !hos_wide_eye(headset, want_w, want_h) && want_h > 0) {
+        /* (the Handheld profile takes the shape: its own frame, the cameras at the shape, as v4.1.0 drew it) */
+        const int handheld = HOS_SETTING_START(handheld_profile, 0) != 0;
+        if (hos_wide_keeps_16_9(hos_output_chosen(), handheld, headset, want_w, want_h)) {
             hos_log("boot: widescreen: the game's own size keeps its 16:9 (the %s's %.4f is for a chosen size)",
                     e ? "HOS_ASPECT" : "Aspect ratio", (double)want_w / (double)want_h);
             want_w = want_h = 0;

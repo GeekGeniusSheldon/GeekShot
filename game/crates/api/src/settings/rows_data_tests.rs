@@ -578,9 +578,10 @@ fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
     assert!(a.ctx(2, |c| Rule::first(&row.locked_when, c)).is_some());
 }
 
-/// The Aspect ratio is locked only where something else chooses the picture: the Handheld profile draws the game's
-/// 16:9. An Output resolution of any shape, on any monitor (a 16:9 one too), leaves the choice to the player: the two
-/// rows move each other (a third shape's size shows that shape, `settings::service`'s `options_value`).
+/// The Aspect ratio is locked only where something else chooses the picture (`HOS_ASPECT`). An Output resolution of any
+/// shape, on any monitor (a 16:9 one too), leaves the choice to the player: the two rows move each other (a third
+/// shape's size shows that shape, `settings::service`'s `options_value`). The Handheld profile takes it too, as v4.1.0
+/// did: the game's 16:9 or the monitor's shape at the handheld size.
 #[test]
 fn the_aspect_ratio_is_locked_only_where_something_else_chooses_the_picture() {
     use crate::services::output::{Output, Screens, Start};
@@ -619,8 +620,10 @@ fn the_aspect_ratio_is_locked_only_where_something_else_chooses_the_picture() {
     assert_eq!(locked(&a), None, "3840x2160 at 21:9 is drawn 5120x2144");
 
     a.settings.insert("handheld_profile", 1);
-    assert_eq!(locked(&a), Some(t("The Handheld profile uses the game's 16:9.")));
-    assert_eq!(shown(&a), Some(t("Game's 16:9")));
+    for value in [0, 1] {
+        let at = |c: &Ctx<'_>| (Rule::first(&row.locked_when, c), Rule::first(&row.text_when, c));
+        assert_eq!(a.ctx(value, at), (None, None), "the Handheld profile at {value}: the player's choice");
+    }
     a.settings.insert("handheld_profile", 0);
 
     // (a size of a third shape: the row shows it as its own value and moves the size back, never locked)

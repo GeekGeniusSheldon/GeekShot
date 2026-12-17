@@ -9,7 +9,7 @@
 // The rows were first written on 2026-11-16 from a reading of each switch's code: where a row and the code disagree, the
 // code is right and the row wants correcting.
 SW(HOS_AB, diag, string, "off: no A/B", "<switch>=<value>[,<seconds>[,<warm-up s>]]: after the warm-up (20 s) the switch alternates every period (3 s) between its normal value and <value>, an A/B within one run; the frame trace gets ab_side (scripts/perf.py ab).")
-SW(HOS_ASPECT, player, string, "the menu's Aspect ratio row (ultrawide=)", "Sets the picture's aspect ratio (e.g. 2.3889, or 21:9) over the options file's Aspect ratio; the game's own size (no Output resolution chosen) keeps its 16:9.")
+SW(HOS_ASPECT, player, string, "the menu's Aspect ratio row (ultrawide=)", "Sets the picture's aspect ratio (e.g. 2.3889, or 21:9) over the options file's Aspect ratio; the game's own size (no Output resolution chosen) keeps its 16:9, except under the Handheld profile.")
 SW(HOS_AUDIO, kill, bool, "sound device opened", "=0 opens no sound device; the mixer still runs.")
 SW(HOS_AUDIO_DEVICE, player, string, "the saved audio device choice, else the system default", "Names the audio output device for this run, over the menu's saved device choice.")
 SW(HOS_AUDIO_DUMP, diag, string, "no dump", "Writes the mixed output to the named WAV file.")
