@@ -585,6 +585,22 @@ parts = [{block = "static int no_pool(Ctx *c, const char *what)"}, {block = "NV(
 name = "flags read through no pool"
 replace = [["    if (no_pool(c, \"flags\")) { RET(0); return; }\n", ""]]
 
+[nvn_sync_log]
+source = "host/nvn_native.c"
+block = "static int sync_log(void)"
+
+[[nvn_sync_log.mutant]]
+name = "the setting's present ignored"
+replace = [["from = e ? (at > 1 ? at : 1) : 0;", "from = e ? 1 : 0;"]]
+
+[[nvn_sync_log.mutant]]
+name = "the setting read again on every call"
+replace = [["LONG64 from = __atomic_load_n(&setting, __ATOMIC_RELAXED);", "LONG64 from = -1;"]]
+
+[[nvn_sync_log.mutant]]
+name = "the setting in two words, as before: a call while the first parses it sees it set from the start"
+replace = [["    if (from < 0) {", "    static int v_two = -1;\n    static long long from_two;\n    if (v_two < 0) v_two = getenv(\"HOS_NVN_SYNC_LOG\") != NULL, from_two = v_two ? atoll(getenv(\"HOS_NVN_SYNC_LOG\")) : 0;\n    from = v_two ? (from_two > 1 ? from_two : 1) : 0;\n    if (0) {"]]
+
 # (batch 31-32: the device's modes, a null texture builder, texture handles)
 [nvn_device_modes]
 source = "host/nvn_native.c"

@@ -21,6 +21,7 @@ ls_test(bind_span SOURCES bind_span.cpp bind_span.c NO_DOCTEST CUTS bs_range bs_
         FLAGS ${nvn_flags} $<$<COMPILE_LANGUAGE:C>:-O2> NEEDS unix TIMEOUT 300)
 ls_test(buffer_map SOURCES buffer_map.c NO_DOCTEST CUTS nvn_buffer_map FLAGS -std=c11 -O2 -fno-strict-aliasing)
 ls_test(buffer_map_zero_size SOURCES buffer_map.c NO_DOCTEST CUTS nvn_buffer_map FLAGS -std=c11 -O2 -fno-strict-aliasing ARGS zero-size)
+ls_test(sync_log SOURCES sync_log.c NO_DOCTEST CUTS nvn_sync_log INCLUDES ${nvn_inc} FLAGS ${nvn_flags})
 ls_test(null_pool SOURCES null_pool.c NO_DOCTEST CUTS nvn_null_pool FLAGS -std=c11 -O2 -fno-strict-aliasing)
 ls_test(device_modes SOURCES device_modes.c NO_DOCTEST CUTS nvn_device_modes FLAGS -std=gnu11 -Wno-unused-function -Wno-unused-parameter WARN)
 ls_test(tex_builder_guard SOURCES tex_builder_guard.c NO_DOCTEST CUTS nvn_tex_builder FLAGS -std=c11 -O2 -fno-strict-aliasing)

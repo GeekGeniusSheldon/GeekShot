@@ -1403,13 +1403,20 @@ NV(nvnSyncSetDebugLabel) {}
 /* HOS_NVN_SYNC_LOG=1 or the live "!synclog" (debugging): fences, sync waits and event reads, with the caller */
 volatile int hos_nvn_sync_log_on;   /* (also the live input file's "!synclog": nn_hid.c) */
 static int sync_log(void) {   /* (the first 30000 calls; HOS_NVN_SYNC_LOG=<n>: from the n-th present on, 400 calls) */
-    static int v = -1;
-    static long long from;
+    /* (the setting in one word: -1 not read yet, 0 unset, else set, from the present it names when over 1. Two words, a
+       second first caller could see it set before its present and log from the start) */
+    static volatile LONG64 setting = -1;
     static volatile LONG n;
     extern volatile LONG64 hos_present_count;   /* display.c */
-    if (v < 0) v = getenv("HOS_NVN_SYNC_LOG") != NULL, from = v ? atoll(getenv("HOS_NVN_SYNC_LOG")) : 0;
-    if (v && from > 1) return hos_present_count >= from && InterlockedIncrement(&n) <= 400;
-    return (v || hos_nvn_sync_log_on) && InterlockedIncrement(&n) <= 30000;
+    LONG64 from = __atomic_load_n(&setting, __ATOMIC_RELAXED);
+    if (from < 0) {
+        const char *e = getenv("HOS_NVN_SYNC_LOG");
+        const long long at = e ? atoll(e) : 0;
+        from = e ? (at > 1 ? at : 1) : 0;
+        __atomic_store_n(&setting, from, __ATOMIC_RELAXED);
+    }
+    if (from > 1) return hos_present_count >= from && InterlockedIncrement(&n) <= 400;
+    return (from || hos_nvn_sync_log_on) && InterlockedIncrement(&n) <= 30000;
 }
 /* Submitted command buffers are held until the queue is flushed (nvnQueueFlush, a present, a finish or a wait on a
    fence): NVN starts a submission's work only then, and the game writes what it reads in between. Handed to the replay
