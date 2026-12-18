@@ -7,6 +7,7 @@
 # through perf.py's reader (read_samples), with made-up maps and samples: time by layer, category, thread and function; what
 # Export report saves of it (shareable: no game function in it); the verdict (limit_of); whose each block and instruction is
 # (cpu_work, read_runs, code_of); and which of main's sites are rewrites (engine_sites, MAIN_SITES).
+import collections
 import importlib.util
 import json
 import re
@@ -102,13 +103,13 @@ class FunctionMap(unittest.TestCase):
             um.write(o, Path(t), 0)
             m = json.loads((Path(t) / "map.json").read_text(encoding="utf-8"))
             n = m["meta"]["functions"]
-            for k in ("addr", "size", "cpu", "risk", "kind", "ksrc", "lib", "module", "unit", *("f_" + f for f in um.FEATS)):
+            for k in ("addr", "size", "csize", "cpu", "risk", "kind", "ksrc", "lib", "module", "unit", *("f_" + f for f in um.FEATS)):
                 assert len(m[k]) == n, (k, len(m[k]), n)
             assert all(0 <= int(i) < n for i in m["status"]), "a status names no function"
             assert (Path(t) / "map.data.js").read_text(encoding="utf-8").startswith("window.MAP={")
             assert (Path(t) / "map.html").read_bytes() == (ROOT / "scripts/function_map/map.html").read_bytes()
             rep = (Path(t) / "REPORT.md").read_text(encoding="utf-8")
-            assert "Synthetic demo data" in rep and "Local only" not in rep, rep[:300]
+            assert "Synthetic demo data" in rep and "Local only" not in rep and "## Code sizes" in rep, rep[:300]
             assert m["samples"]["threads"] and m["samples"]["frames"] and m["samples"]["specs"] and "## Measured time: game code" in rep
             targets = [s for s in m["status"].values() if s["status"] == "target"]
             listed = rep.split("## Next targets")[1].split("## What the map")[0].count("| yes |")
@@ -122,6 +123,100 @@ class FunctionMap(unittest.TestCase):
                 assert got_, (st, rep[:1500])
                 want = (len(idx), round(100 * sum(m["cpu"][i] for i in idx) / tot, 2))
                 assert (int(got_.group(1)), float(got_.group(2))) == want, (st, got_.groups(), want)
+
+    def test_code_sizes(self):
+        # (code_sizes: a lifted function's bodies and cold parts add up, its wrapped body f_1<entry> counts for it, a rewrite's
+        # whole lift_direct_<entry>.o counts as rewritten; host symbols and an object for no function count for nothing)
+        rows = [("f_80001000", "lifted_hot_1.o", 0x100), ("f_180001000", "lifted_hot_1.o", 0x40), ("a64_lookup", "a64_rt.o", 0x80),
+                ("f_80001000.cold.1", "lifted_80001000.o", 0x20), ("f_80002000", "lift_direct_80002000.o", 0x30),
+                ("helper", "lift_direct_80002000.o", 0x10), ("f_90000000", "lift_direct_90000000.o", 0x10), ("end", "x.o", 0)]
+        with tempfile.TemporaryDirectory() as t:
+            at, lines = 0x140001000, []
+            for k, (sym, obj, size) in enumerate(rows):
+                lines.append(f" 0001:{at - 0x140001000:08x}       {sym:26} {at:016x}     {obj}\n")
+                at += size
+            (Path(t) / "longshot-game.map").write_text(" longshot-game\n\n Preferred load address is 0000000140000000\n\n Start Length Name Class\n"
+                                                       + "".join(lines), encoding="utf-8")
+            comp, rew = um.code_sizes(t, {0x80001000: 7, 0x80002000: 9}.get)
+            assert comp == {7: 0x100 + 0x40 + 0x20} and rew == {9: 0x30 + 0x10}, (comp, rew)
+            # (an older build's map left beside it adds nothing; alone, it is read)
+            old = Path(t) / "longshot.map"
+            old.write_bytes((Path(t) / "longshot-game.map").read_bytes())
+            assert um.code_sizes(t, {0x80001000: 7, 0x80002000: 9}.get) == (comp, rew), "two maps: the first with lifted code"
+            (Path(t) / "longshot-game.map").unlink()
+            assert um.code_sizes(t, {0x80001000: 7, 0x80002000: 9}.get) == (comp, rew), "the older name alone"
+            # (the lifted code linked apart, the first map with rewrites alone: both count, the older build's still not)
+            full = old.read_text(encoding="utf-8")
+            without = lambda what: re.sub(rf"(?m)^.* {what}.*\n", "", full)
+            (Path(t) / "longshot-game.map").write_text(without("f_1?80001000"), encoding="utf-8")
+            (Path(t) / "game.so.map").write_text(without(r"\S+ .*lift_direct_").replace("f_80001000.cold.1", "host_cold"), encoding="utf-8")
+            apart = um.code_sizes(t, {0x80001000: 7, 0x80002000: 9}.get)
+            assert apart[0] == {7: 0x100 + 0x40} and apart[1][9] > 0, apart
+            (Path(t) / "game.so.map").unlink()
+            old.unlink()
+            assert um.code_sizes(Path(t) / "none", {}.get) == ({}, {}), "no maps: no sizes"
+            # (the last symbol of a COFF section has no size: the gap to the next section's first symbol is not its code)
+            (Path(t) / "longshot-game.map").write_text(" longshot-game\n\n Preferred load address is 0000000140000000\n\n Start Length Name Class\n"
+                                                       " 0001:00000000       f_80001000                 0000000140001000     a.o\n"
+                                                       " 0002:00000000       data                       0000000140002000     a.o\n", encoding="utf-8")
+            assert um.code_sizes(t, {0x80001000: 7}.get) == ({}, {}), "last of its section: left out"
+            (Path(t) / "longshot-game.map").write_text("             VMA              LMA     Size Align Out     In      Symbol\n"
+                                                       "             1000             1000       20    16 .text\n"
+                                                       "             1000             1000       20    16         /b/lifted/code_hot_1.o:(.text.f_80001000)\n"
+                                                       "             1000             1000       20     1                 f_80001000\n"
+                                                       "             2000             2000       40    16 .plt\n", encoding="utf-8")
+            assert um.code_sizes(t, {0x80001000: 7}.get) == ({7: 0x20}, {}), "an ELF map's last of .text: up to the section's end"
+
+    def test_hot_code_per_thread(self):
+        # (a thread's code that runs counts its own sampled lines, not every thread's: two threads in one host function)
+        k = ("helper", "os/other")
+        H = um.hot_code({"A": {k: {("m", 1)}}, "B": {k: {("m", n) for n in range(2, 101)}}}, {"A": collections.Counter(), "B": collections.Counter()},
+                        {k: {0: 10000}}, lambda v: v, lambda k: k[0], lambda name: -1)
+        ran = {t[0]: t[6] for t in H["threads"]}
+        assert ran == {None: 100 * um.LINE, "A": um.LINE, "B": 99 * um.LINE}, ran
+        # (two functions in one cache line: the line counts once in the thread's sum)
+        k2 = ("other", "os/other")
+        H2 = um.hot_code({"A": {k: {("m", 1)}, k2: {("m", 1)}}}, {"A": collections.Counter()}, {k: {0: 64}, k2: {0: 64}},
+                         lambda v: v, lambda k: k[0], lambda name: -1)
+        assert [t[6] for t in H2["threads"]] == [um.LINE, um.LINE], H2["threads"]
+        # (two game functions sharing a line, each run whole by the play profile: both whole, 256 bytes; the exported report's
+        # game row as the thread's sum)
+        g1, g2 = ("f_80001000", "game/lifted"), ("f_80002000", "game/lifted")
+        H3 = um.hot_code({"A": {g1: {("m", 1)}, g2: {("m", 1)}}}, {"A": collections.Counter()}, {g1: {0: 128}, g2: {0: 128}},
+                         lambda v: v, lambda k: k, {"f_80001000": 0, "f_80002000": 1}.get, part=[1.0, 1.0])
+        assert [t[6] for t in H3["threads"]] == [256, 256], H3["threads"]
+        # (more samples, each function's estimate now just its lines: still both whole)
+        H3 = um.hot_code({"A": {g1: {("m", 1), ("m", 0)}, g2: {("m", 1), ("m", 2)}}}, {"A": collections.Counter()},
+                         {g1: {0: 128}, g2: {0: 128}}, lambda v: v, lambda k: k, {"f_80001000": 0, "f_80002000": 1}.get, part=[1.0, 1.0])
+        assert [t[6] for t in H3["threads"]] == [256, 256], H3["threads"]
+        # (more samples never lower it: a 96- and a 32-byte function run whole, then a sample on the first's second line)
+        tot = lambda a: um.hot_code({"A": {g1: a, g2: {("m", 1)}}}, {"A": collections.Counter()}, {g1: {0: 96}, g2: {0: 32}},
+                                    lambda v: v, lambda k: k, {"f_80001000": 0, "f_80002000": 1}.get, part=[1.0, 1.0])["threads"][0][6]
+        assert tot({("m", 0)}) <= tot({("m", 0), ("m", 1)}), (tot({("m", 0)}), tot({("m", 0), ("m", 1)}))
+        # (two functions the game row takes by their names, not by their layer, sharing a line: one line in the export)
+        h1, h2 = ("f_80001000", "os/other"), ("f_80002000", "os/other")
+        H5 = um.hot_code({"A": {h1: {("m", 1)}, h2: {("m", 1)}}}, {"A": collections.Counter()}, {h1: {0: 128}, h2: {0: 128}},
+                         lambda v: v, lambda k: k, lambda k: -1)
+        out = um.shareable({"hot": H5, "runs": [], "cats": [], "threads": [], "frames": [], "fps": None, "gpu_ms": None,
+                            "gpu_share": None, "specs": {}})["hot"]
+        assert [r[1] for t in out["threads"] for r in t[5]] == [1, 1], out["threads"]
+        # (a map's load base where it names none: a DLL's by its image's name, an executable's otherwise)
+        from profiling import cpu as pcpu
+        assert [pcpu.image_base(p, None) for p in ("ntdll.dll.map", "KERNEL32.DLL.map", "longshot-game.exe.map", "longshot_vk.map")] == [
+            0x180000000, 0x180000000, 0x140000000, 0x140000000]
+        assert pcpu.image_base("longshot_vk.map", None, "longshot_vk.dll") == 0x180000000
+        assert pcpu.image_base("x.dll.map", 0x10000) == 0x10000
+        H4 = um.hot_code({"A": {g1: {("m", 1)}, g2: {("m", 1)}}}, {"A": collections.Counter()}, {g1: {0: 128}, g2: {0: 128}},
+                         lambda v: v, lambda k: k, {"f_80001000": 0, "f_80002000": 1}.get, part=[0.0, 0.0])
+        out = um.shareable({"hot": H4, "runs": [], "cats": [], "threads": [], "frames": [], "fps": None, "gpu_ms": None,
+                            "gpu_share": None, "specs": {}})["hot"]
+        assert [t[6] for t in H4["threads"]] == [64, 64] and [f[4] for f in out["fns"]] == [64, 64], (H4["threads"], out["fns"])
+        assert H["fns"][0][4:] == [100 * um.LINE, 0], H["fns"]   # (all threads' lines; no play-profile estimate for a host function)
+        # (a game function's size is its whole compiled code, a cold part no sample landed in with it; without it, the sampled bodies)
+        g = ("f_80001000", "game/lifted")
+        size = lambda whole: um.hot_code({"A": {g: {("m", 1)}}}, {"A": collections.Counter()}, {g: {0: 0x1000}}, lambda v: v, lambda k: k[0],
+                                        {"f_80001000": 7}.get, part=[0.5] * 8, whole=whole)["fns"][0][3:5]
+        assert size({7: 0x3000}) == [0x3000, 0x1800] and size({}) == size(None) == [0x1000, 0x800], (size({7: 0x3000}), size({}))
 
     def test_read_samples(self):
         # (read_samples: each sample in its frame (presents and samples on one clock), the frames sampled whole, by thread, layer and function; frames in a pause of the sampler left out; the run's PC specs without paths)
@@ -154,6 +249,61 @@ class FunctionMap(unittest.TestCase):
                 "2 Worker|longshot-game.exe+5010"]) + "\n", encoding="utf-8")   # f_80001000__s0: a mod's switched-off body
             gaps = []
             S = um.read_samples([str(run)], t, None, {0x80001000: 7, 0x80002000: 9}.get, gaps)
+            # (hot code: the cache lines the samples on the CPU landed in, once each however many samples, and the 4 KB pages they
+            # are in; a sample's callers and a waiting one add none; a function's bodies together)
+            hc = Path(t) / "hc"
+            hc.mkdir()
+            (hc / "all.txt").write_text("\n".join([
+                "0 A|longshot-game.exe+1000", "1 A|longshot-game.exe+103f", "2 A|longshot-game.exe+1040;longshot-game.exe+3000",
+                "3 A|longshot-game.exe+5010", "4 A|longshot_vk.dll+1010", "5 A|ntdll.dll+1010;longshot-game.exe+4010",
+                "6 B|longshot-game.exe+1000", "7 B|amdvlk64.dll+2fc0", "8 B|amdvlk64.dll+3000"]) + "\n", encoding="utf-8")
+            part = um.np.array([0.0] * 7 + [0.25, 0.0, 0.5])
+            H = um.read_samples([str(hc)], t, None, {0x80001000: 7, 0x80002000: 9}.get, [], part=part)["hot"]
+            label = ["draw" if "draw" in f[0] else f[0] for f in H["fns"]]   # (demangled only where llvm-cxxfilt is)
+            named = {r[0]: {label[j]: (n, v) for j, n, v in r[5]} for r in H["threads"]}
+            assert [r[:5] for r in H["threads"]] == [[None, 6, 5, 3, 2], ["A", 4, 3, 3, 2], ["B", 3, 3, 1, 1]], H["threads"]
+            assert named["A"] == {"f_80001000": (3, 44.4444), "draw": (1, 11.1111)}, named
+            assert named["B"] == {"f_80001000": (1, 11.1111), "amdvlk64.dll": (2, 22.2222)}, named
+            assert named[None]["f_80001000"] == (3, 55.5556), named   # (a line two threads ran counts once)
+            # (compiled: the bodies that ran, each up to the next symbol; none for a module without names)
+            # (what runs: a quarter of it in the profile; only the sampled lines of a function no profile counts, or that ran less in it)
+            assert {k: f[2:] for k, f in zip(label, H["fns"])} == {"f_80001000": [7, 0x2000, 0x800, 0x800], "draw": [-1, None, 64, 0], "amdvlk64.dll": [-1, None, 128, 0]}, H["fns"]
+            assert [r[6:8] for r in H["threads"]] == [[0x800 + 192, 0x2000], [0x800 + 64, 0x2000], [0x800 + 128, 0x2000]], H["threads"]
+            # (an ELF map's last function of .text: up to the section's end, not the gap to .plt; an older build's map beside
+            # it names nothing: its function at 1000 would be a row of its own)
+            el = Path(t) / "el"
+            (el / "run").mkdir(parents=True)
+            (el / "longshot-game.map").write_text("             VMA              LMA     Size Align Out     In      Symbol\n"
+                                                  "             1000             1000       40    16 .text\n"
+                                                  "             1000             1000       40    16         /b/lifted/lifted_hot_1.o:(.text.f_80001000)\n"
+                                                  "             1000             1000       20     1                 f_80001000\n"
+                                                  "             1020             1020       20     1                 f_80002000\n"
+                                                  "             2000             2000       40    16 .plt\n", encoding="utf-8")
+            (el / "longshot.map").write_text("             VMA              LMA     Size Align Out     In      Symbol\n"
+                                             "             1000             1000       40    16 .text\n"
+                                             "             1000             1000       40    16         /b/old.o:(.text.old)\n"
+                                             "             1000             1000       40     1                 old_function\n", encoding="utf-8")
+            (el / "run" / "all.txt").write_text("0 A|longshot+1008\n1 A|longshot+1028\n", encoding="utf-8")   # (a Steam Deck's: the game runs as longshot)
+            E = um.read_samples([str(el / "run")], el, None, {0x80001000: 7, 0x80002000: 9}.get, [])["hot"]["fns"]
+            assert {f[2]: f[3] for f in E} == {7: 0x20, 9: 0x20}, E
+            # (a COFF map's last function of section 0001: no size, the gap to section 0002 is not its code)
+            co = Path(t) / "co"
+            (co / "run").mkdir(parents=True)
+            (co / "longshot-game.map").write_text(" longshot-game\n\n Preferred load address is 0000000140000000\n\n Start Length Name Class\n"
+                                                  " 0001:00000000       f_80001000                 0000000140001000     a.o\n"
+                                                  " 0001:00000020       f_80002000                 0000000140001020     a.o\n"
+                                                  " 0002:00000000       data                       0000000140002000     a.o\n", encoding="utf-8")
+            (co / "run" / "all.txt").write_text("0 A|longshot-game.exe+1008\n1 A|longshot-game.exe+1028\n", encoding="utf-8")
+            C = um.read_samples([str(co / "run")], co, None, {0x80001000: 7, 0x80002000: 9}.get, [])["hot"]["fns"]
+            assert {f[2]: f[3] for f in C} == {7: 0x20, 9: None}, C
+            # (a map without a load address: Names' base for an .exe, and the bodies' sizes with it)
+            mp = co / "longshot-game.map"
+            mp.write_text(mp.read_text(encoding="utf-8").replace(" Preferred load address is 0000000140000000\n", ""), encoding="utf-8")
+            C = um.read_samples([str(co / "run")], co, None, {0x80001000: 7, 0x80002000: 9}.get, [])["hot"]["fns"]
+            assert {f[2]: f[3] for f in C} == {7: 0x20, 9: None}, C
+            part[7] = 0.001
+            low = um.read_samples([str(hc)], t, None, {0x80001000: 7, 0x80002000: 9}.get, [], part=part)["hot"]
+            assert max(f[4] for f in low["fns"]) == 192 and low["threads"][0][6] == 6 * 64, low
             # (two overloads shown: each keeps its parameters, so their rows stay apart; one name alone loses them, as above)
             ov = Path(t) / "ov"
             (ov / "run").mkdir(parents=True)
@@ -255,6 +405,17 @@ class FunctionMap(unittest.TestCase):
                 assert (a["name"], a["cpu"], a["lay"], a.get("w"), a["n"]) == (b["name"], b["cpu"], b["lay"], b.get("w"), b["n"])
                 game = [r for r in b["top"] if r[0] == "game code"]
                 assert [r[2] for r in game] == ([a["lay"]["game"]] if a["lay"].get("game") else []), (a["lay"], game)
+            for a, b in zip(samples["hot"]["threads"], R["hot"]["threads"], strict=True):
+                assert a[:5] == b[:5] and a[6:8] == b[6:8] and abs(sum(r[2] for r in a[5]) - sum(r[2] for r in b[5])) < 0.01, (a, b)
+                gr = [r for r in b[5] if R["hot"]["fns"][r[0]][0] == "game code"]   # (a thread's own game row: its game functions' sizes)
+                assert [r[1] for r in gr] == ([a[3]] if a[3] else []), (a[3], b[5])
+                mine = [(samples["hot"]["fns"][j], m) for j, m, _ in a[5] if samples["hot"]["fns"][j][1].startswith("game")]
+                r = sum(max(um.LINE * m, f[5]) for f, m in mine)   # (the thread's own lines, or the play profile's estimate)
+                assert not gr or R["hot"]["fns"][gr[0][0]][3:] == ([sum(f[3] or 0 for f, _ in mine), r, r] if a[0] is not None else R["hot"]["fns"][0][3:]), (gr, mine)
+            game = [f for f in samples["hot"]["fns"] if f[1].startswith("game")]
+            assert R["hot"]["fns"][0] == ["game code", "game/lifted", -1, sum(f[3] or 0 for f in game), sum(f[4] for f in game), sum(f[4] for f in game)], R["hot"]["fns"][0]
+            assert all(f[2] == -1 for f in R["hot"]["fns"])
+            assert all(f[0] == "game code" for f in R["hot"]["fns"] if f[1].startswith("game")), R["hot"]["fns"]   # (game code: only as rows of its own)
             for a, b in zip(samples["frames"], R["frames"]):
                 assert [sum(n for _, n in f) for f in a["fns"]] == [sum(n for _, n in f) for f in b["fns"]]
                 assert all(i == -1 for _, i in b["keys"]) and len({k for k, _ in b["keys"]}) == len(b["keys"])
@@ -282,6 +443,7 @@ class FunctionMap(unittest.TestCase):
         assert [um.pub(x) for x in ("profile-80001000", "profile-0000000080001000", "X=0x1000", "a f_00001000.cold b", "X=0X1000 m.80001000 f_80001000é", "run-20261212 4096 4.1.0")] == \
             ["profile-game code", "profile-game code", "X=game code", "a game code b", "X=game code m.game code game codeé", "run-20261212 4096 4.1.0"]
         rep = um.measured(S)
+        assert "## Hot code" in rep and "| f_80001000 | " in rep.split("## Hot code")[1], rep
         assert "## Measured time by thread" in rep and "| render | 40.00 |" in rep and "| layer |" in rep and "| Sleeper | 0.00 |" in rep, rep
 
     def test_limit_of(self):

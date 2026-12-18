@@ -34,7 +34,7 @@ WAIT_FRAMES = ("SleepConditionVariableSRW", "WaitForSingleObject", "hos_cv_sleep
 MAP_LINE = re.compile(r"^\s*([0-9a-f]{4}):[0-9a-f]+\s+(\S+)\s+([0-9a-f]{16})\s+(?:f\s+)?(?:i\s+)?(\S*)", re.I)
 # (ld.lld's ELF map, a Linux build's -Wl,-Map: VMA LMA Size Align, then an output section, an input "file:(section)" 8 spaces
 # in, or a symbol 16 spaces in)
-ELF_LINE = re.compile(r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+ ( *)(\S.*?)\s*$")
+ELF_LINE = re.compile(r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+ ( *)(\S.*?)\s*$")
 
 
 def read_map(path):
@@ -66,18 +66,20 @@ def read_elf_map(f, module):
         m = ELF_LINE.match(line)
         if not m:
             continue
-        a, depth, text = int(m.group(1), 16), len(m.group(2)), m.group(3)
+        a, size, depth, text = int(m.group(1), 16), int(m.group(2), 16), len(m.group(3)), m.group(4)
         if base is None:   # (the image's base: 0 for a PIE, whose first section can be a page past a segment of headers
             base = 0 if a < 0x10000 else a & ~0xfff   # alone; an executable's first row's page, its first segment's)
         if depth == 0:
             out = text
             if not text.startswith(".text"):   # (by module: two modules' .plt are two places)
                 rows.append((a, "[%s %s]" % (module, text), "", ".text"))
+            else:   # (and where the code ends: the last function's end, before the padding to the next section)
+                rows.append((a + size, "[%s %s end]" % (module, text), "", ".text"))
         elif depth == 8:
             obj = re.sub(r"^.*\.lto\.", "", re.sub(r"^.*[\\/]", "", text.rsplit(":(", 1)[0]))
         elif out.startswith(".text"):
             rows.append((a, text, obj, ".text"))
-    rows.sort()
+    rows.sort(key=lambda r: (r[0], not r[1].endswith(" end]"), r[1:]))   # (the code's end before a section starting there)
     return base, rows
 
 

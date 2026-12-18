@@ -44,11 +44,19 @@ SERIAL = ("sead::MainThread", "Presentation_Thread")
 
 # ---- naming frames: module+offset -> (key, object, module, category, symbol)
 
-def load_map(path):
+def image_base(path, base, image=None):
+    """A linker map's load base: the one it gives, else the usual one for the kind of image it is of: image's (the module's
+    name, longshot_vk.dll for longshot_vk.map), else the map's name without .map (ntdll.dll.map), else an executable's"""
+    if base is not None:
+        return base
+    name = image or re.sub(r"\.map$", "", os.path.basename(os.fspath(path)), flags=re.I)
+    return BASES.get(os.path.splitext(name)[1].lower(), 0x140000000)
+
+
+def load_map(path, image=None):
     """(addresses relative to the image, [(symbol, object)]) from an lld/MSVC linker map, every section"""
     base, rows = symbols.read_map(path)
-    if base is None:
-        base = BASES.get(os.path.splitext(path)[1].replace(".map", ""), 0x140000000)
+    base = image_base(path, base, image)
     # (host/hos.h's HLE: a body not inlined into its imp_<sym> entry is hle_<sym>; it is the same function)
     return [a - base for a, _, _, _ in rows], [("imp_" + s[4:] if s.startswith("hle_") else s, o) for _, s, o, _ in rows]
 
@@ -109,7 +117,7 @@ class Names:
 
     def __init__(self, maps_dir, readobj=None, game_detail=False):
         self.game_detail = game_detail   # (False: every lifted function is one row, LIFTED; no guest address is printed)
-        self.syms = {}
+        self.syms, self.paths = {}, {}   # (each module's names, and the map they are from)
         # (a Linux build's ELF maps, by their header, name its modules: without .exe, and longshot_vk.so. The game's module is
         # longshot in a Steam Deck's samples (the name it runs under), longshot-game.map its map)
         for win, lin, mp in (("longshot-game.exe", ("longshot-game", "longshot"), "longshot-game.map"), ("longshot.exe", ("longshot",), "longshot.map"),
@@ -119,10 +127,11 @@ class Names:
             if os.path.exists(p):
                 with open(p, encoding="utf-8", errors="replace") as f:
                     mods = lin if f.readline().split()[:2] == ["VMA", "LMA"] else (win,) if win else ()
+                mods = [m for m in mods if m not in self.syms]   # (longshot-game.map names longshot before an older build's longshot.map)
                 if mods:
-                    s = load_map(p)
+                    s = load_map(p, win)
                     for mod in mods:
-                        self.syms[mod] = s
+                        self.syms[mod], self.paths[mod] = s, p
         self.readobj = readobj
         self.maps_dir = maps_dir
         self.cache = {}
@@ -147,7 +156,7 @@ class Names:
                                  "maps (longshot-game.map, longshot_vk.so.map, and game.so.map when the game is linked apart)" % (mod, need))
             if mod not in self.syms and self.system.search(mod):
                 local, nm = (os.path.join(self.maps_dir, mod + x) for x in (".map", ".nm"))
-                self.syms[mod] = (load_map(local) if os.path.exists(local) else load_nm(nm) if os.path.exists(nm)
+                self.syms[mod] = (load_map(local, mod) if os.path.exists(local) else load_nm(nm) if os.path.exists(nm)
                                   else load_exports(self.readobj, mod))
                 self.system_named |= bool(self.syms[mod][0])
             sym, obj = (symbols.nearest(self.syms[mod], off) if mod in self.syms else None) or (mod or frame, mod)

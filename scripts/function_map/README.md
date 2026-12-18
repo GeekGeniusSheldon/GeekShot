@@ -34,6 +34,16 @@ folder, `--index FILE` another code index, `--ref` another commit as main. It re
 (offline, the sign-in run out), it goes on with the pull requests read last time and says so. Run it again whenever
 main, the pull requests or `claims.json` change: the same inputs give the same output.
 
+### Code sizes: original, compiled, rewritten
+
+With the build's linker maps (`--maps DIR`, by default the work folder's `build/`), the *Code sizes* view and
+`REPORT.md` compare each function's own code (AArch64, 4 bytes an instruction) with what the lift compiled it to (every
+body and cold part, to the next symbol) and, for a function rewritten natively in place of its lifted body
+(`lift_direct_<entry>.o`), with its native code. `--rewrite-maps DIR` takes the rewrites from another build's maps, so
+a lifted build and one with rewrites compare side by side. Filter by who has a function, what it does, module, CPU work
+or a name, and sort by any size or ratio; the table by what it does filters on a click. A rewrite wired through a hook
+site keeps its lifted body and has no rewritten size.
+
 ### Measured time: overhead, threads and frames
 
 Add sampled runs of the same build to see where the time really goes, game code and everything around it, and on
@@ -48,7 +58,7 @@ A run is a Windows profiling-mode folder (`HOS_PROFILE=1`) or any folder or file
 default the work folder's `build/`) and sorted with `perf.py cpu`'s categories. A Linux build's runs (a Steam Deck's) take
 that build's own ld.lld maps (`longshot-game.map`, `longshot_vk.so.map`) and, to tell glibc's waits from its work, its
 exports beside them: `nm -D --defined-only /usr/lib/libc.so.6 > libc.so.6.nm` on that machine. Several runs add up. Each
-sample is charged to the function it was in; a thread waiting in the system is off the CPU. The page gets two more views beside
+sample is charged to the function it was in; a thread waiting in the system is off the CPU. The page gets three more views beside
 *All functions*:
 
 - **Overhead:** what the samples say limits the frame, then each thread and the time by layer. The verdict: the GPU when
@@ -67,7 +77,15 @@ sample is charged to the function it was in; a thread waiting in the system is o
   the CPU ms a frame. Sampling every 5 ms leaves about two samples in a 10 ms frame: one frame alone is rough, which the
   page says; pool the slow frames for numbers. A region can be marked with a note.
 
-**Export report** saves one JSON file that can be sent: the measured time by thread, layer and category, the frames, the
+- **Hot code:** how much code runs, per thread, and a list of the functions to sort by the code that runs, compiled
+  size, the part that runs, sampled code or CPU time. Of a game function the code that runs is an estimate: its compiled code times the
+  share of its instructions that ran in the play profile (all of it, not this scene alone). Of any other function it
+  is only the 64-byte cache lines samples landed in, far too low; *sampled* is the same for every function. A function that ran but was never
+  sampled is missing. All this code shares the caches with the game's data (on the Steam Deck 512 KB of L2 a core and 4 MB
+  of L3), so it shows what competes for them. It doesn't count misses: that takes the CPU's own counters (`perf stat`
+  on Linux).
+
+**Export report** saves one JSON file that can be sent: the measured time by thread, layer and category, the frames, the hot code, the
 PC's specs (CPU, GPU, driver, RAM, OS, Longshot version, switches and settings as the run logged them, without those that
 name a file or folder or are free text) and the marked regions. All lifted game code is one row in it, *game code*, as in
 `perf.py cpu`'s publishable report ([CPU profile](../../docs/dev/reference/profiling.md#cpu-profile)): no game function's address, name, size or own time
@@ -116,7 +134,7 @@ To see what limits the frame now, make a few sampled runs of the build you are l
 ([profiling](../../docs/dev/reference/profiling.md)) and build the map with `--samples <run folder>...` (above; *Frames*
 needs each run folder's `presents.csv`, a bare `all.txt` gives the rest): `REPORT.md` gets what
 limits the frame, each thread's time and waits, and per run the slow frames and the thread that grew in them;
-`map.html` shows the same in *Overhead* and *Frames*. Both stay on your PC.
+`map.html` shows the same in *Overhead*, *Frames* and *Hot code*. Both stay on your PC.
 
 ## Reading the map
 
@@ -130,7 +148,7 @@ limits the frame, each thread's time and waits, and per run the slow frames and 
   Click a group to zoom; Esc or right-click goes up; a click on a function keeps its details in the side panel.
 - **Side panel:** the key, *Next targets* (the busiest open functions up to a chosen risk; click one to find it),
   *Pull requests* (click to show only that one's functions), *About* (where the data comes from). With `--samples`,
-  the *Overhead* and *Frames* views sit beside *All functions*; in *Overhead* every part of a row explains itself when
+  the *Overhead*, *Frames* and *Hot code* views sit beside *All functions*; in *Overhead* every part of a row explains itself when
   pointed at. **Tour** walks through the page in a few steps; **Dark** (or **Light**) switches the theme, which starts
   as the system's and is remembered where the browser allows it.
 
@@ -157,6 +175,7 @@ raster 60.
 | Data | Source |
 |---|---|
 | Functions, sizes, lift units | the work folder's `gen/functions.txt` |
+| Compiled and rewritten sizes | the linker maps (`--maps`, `--rewrite-maps`): each `f_<entry>` symbol's code, wrapped bodies and cold parts with it, and all code of `lift_direct_<entry>.o` |
 | Modules, SDK names, HLE'd imports | `image/image.json` |
 | Names | `__PRETTY_FUNCTION__` strings a function uses (when at most two functions use the string), SDK exports, site and location names in `game/sites/sites.toml` |
 | Kind | the strings each function references (ADRP+ADD pairs in `image/image.bin`, keywords per kind, source paths weigh more), SDK namespaces, site names, a library's kind; then guessed from neighbours of the same kind (one source file's functions sit together) |

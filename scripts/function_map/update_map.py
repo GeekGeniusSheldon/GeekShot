@@ -145,6 +145,8 @@ def main():
                     "folders, or their sample files): measured CPU time per function, per thread and per layer of overhead")
     ap.add_argument("--maps", help="the linker maps of the build that ran (longshot-game.map, longshot_vk.map); default: "
                     "the work folder's build/")
+    ap.add_argument("--rewrite-maps", metavar="DIR", help="the linker maps of another build whose native rewrites (lift_direct_<entry>.o) "
+                    "the Code sizes view compares with --maps' compiled code; default: --maps' own")
     ap.add_argument("--readobj", help="llvm-readobj, to name system DLLs' frames (as perf.py cpu --readobj)")
     ap.add_argument("--demo", action="store_true", help="write made-up data of the same shape (for pictures and tests)")
     a = ap.parse_args()
@@ -521,6 +523,9 @@ def main():
         elif line.startswith("f "):
             cur = int(line.split()[1], 16)
     cpu, lost = cpu_work(fa, blocks, np.unique(np.concatenate(term)), runs)
+    # (each block that ran counted once: the part of a function's code that runs)
+    ran = cpu_work(fa, {e: [(x, int(c > 0)) for x, c in bl] for e, bl in blocks.items()}, np.unique(np.concatenate(term)), runs)[0]
+    part = np.minimum(ran / np.maximum(ninsn, 1), 1)
     if lost:
         gaps.append(f"{lost} of the play profile's {sum(map(len, blocks.values()))} blocks are in no code of their function here "
                     "(an ExeFS mod's change, or another game build): their CPU work is left out")
@@ -546,8 +551,18 @@ def main():
         claims_file.write_text(json.dumps(claims, indent=2) + "\n", encoding="utf-8")
         nclaims = sum(1 for k in claims if not k.startswith("_"))
 
+    # ---- code sizes: the lift's compiled code of each function, and the native code of the ones rewritten in a build ----
+    comp, rew = code_sizes(a.maps or W / "build", fn_of)
+    whole = {i: comp.get(i, 0) + rew.get(i, 0) for i in {*comp, *rew}}   # (what the build that ran has of each function)
+    if a.rewrite_maps:
+        rew = code_sizes(a.rewrite_maps, fn_of)[1]
+        if not rew:
+            gaps.append(f"--rewrite-maps {a.rewrite_maps}: no native rewrite (lift_direct_<entry>.o) in its maps")
+    if not comp:
+        gaps.append("no linker map of the game (--maps): the Code sizes view has no compiled sizes")
+
     # ---- measured: sampled runs, by function, thread and layer ----
-    smp = read_samples(a.samples, a.maps or W / "build", a.readobj, fn_of, gaps) if a.samples else None
+    smp = read_samples(a.samples, a.maps or W / "build", a.readobj, fn_of, gaps, part=part, whole=whole) if a.samples else None
 
     # ---- write ----
     libs = sorted(set(lib))
@@ -566,7 +581,49 @@ def main():
         "prs": [{k: p[k] for k in ("n", "title", "author", "state", "funcs")} for p in sorted(prs.values(), key=lambda p: p["n"]) if p["open"]],
         "samples": smp,
     }
+    if comp:
+        out["csize"] = [comp.get(i, 0) for i in range(N)]
+        out["rsize"] = {str(i): b for i, b in rew.items()}
+        out["meta"]["sizes"] = {"compiled": str(a.maps or W / "build"), "rewritten": str(a.rewrite_maps or a.maps or W / "build")}
     write(out, OUT, time.time() - t0)
+
+
+LIFTED_SYM = re.compile(r"f_([0-9a-f]{8,16})(?:__s\d+)?(?:\.\w+)*")   # (a lifted function's body, wrapped body, mod's body or split piece)
+DIRECT_OBJ = re.compile(r"lift_direct_([0-9a-f]{8,16})\.o")   # (a function rewritten natively in place of its lifted body)
+
+
+def code_rows(p):
+    """(the map's load base, [(address, symbol, object, bytes)]) of a linker map's code (.text, a COFF map's section 0001):
+    each symbol up to the next of its section, alignment padding included; the last of an ELF map's .text up to the
+    section's end, a COFF map's last left out (the map has no end for it: the gap to the next section is not its code)"""
+    from profiling import symbols as psym
+    base, rows = psym.read_map(p)
+    return base, [(x, sym, obj, nxt[0] - x) for (x, sym, obj, sec), nxt in zip(rows, rows[1:])
+                  if sec in ("0001", ".text") and not sym.startswith("[") and nxt[3] == sec   # ([module .plt]: an ELF section)
+                  and (not nxt[1].startswith("[") or nxt[1].endswith(" end]"))]
+
+
+def code_sizes(maps, fn_of):
+    """From a build's linker map, the first that has lifted code ({}, {} without one; an older build's may lie beside it):
+    {function: bytes} of each lifted function's compiled code (all its bodies and cold parts), and of each function
+    rewritten natively in that build (all code of its lift_direct_<entry>.o), each symbol's size as code_rows has it"""
+    comp, rew = collections.Counter(), collections.Counter()
+    for mp in ("longshot-game.map", "game.so.map", "longshot.map"):   # (the last: an older build's name)
+        p = Path(maps) / mp
+        if not p.exists():
+            continue
+        for x, sym, obj, n in code_rows(p)[1]:
+            if (d := DIRECT_OBJ.fullmatch(obj)) and (i := fn_of(int(d.group(1), 16))) is not None:
+                rew[i] += n
+            elif m := LIFTED_SYM.fullmatch(sym):
+                h = m.group(1)
+                if fn_of(int(h, 16)) is None and len(h) == 9 and h[0] == "1":   # (f_1<entry>: the wrapped body)
+                    h = h[1:]
+                if (i := fn_of(int(h, 16))) is not None:
+                    comp[i] += n
+        if comp:   # (rewrites alone: the lifted code is linked apart, in game.so)
+            break
+    return dict(comp), dict(rew)
 
 
 def outside(f):
@@ -578,6 +635,7 @@ def outside(f):
 
 # A layer: the top level of a sampled frame's category (scripts/profiling/cpu_categories.py), with the host's NVN bridge
 # counted in the NVN-to-Vulkan layer it feeds
+LINE, PAGE = 64, 4096   # bytes: a cache line, a memory page
 LAYERS = {"game": "the game's own code (lifted)", "render": "NVN to Vulkan: the host's NVN bridge and the renderer that "
           "replays the game's NVN calls (gpu/vk)", "os": "the emulated Horizon OS (host/): sync, threads, memory, services",
           "runtime": "lifted code's runtime: indirect calls, atomics and marks, float helpers, polls",
@@ -593,9 +651,10 @@ def layer_of(cat):
 POOLS = ("ModuleSystemWorker", "BaseProcExecutor", "NavMeshCAStepDepWorker")
 
 
-def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
+def read_samples(runs, maps, readobj, fn_of, gaps, top=8, part=None, whole=None):
     """Sampled runs (perf.py's reader and categories): per function, thread, layer and category, % of one core
-    (samples / sampling instants, all runs together); a sample whose leaf waits in a system call is off the CPU"""
+    (samples / sampling instants, all runs together); a sample whose leaf waits in a system call is off the CPU. part: of
+    each function on the map, how much of its code ran in the play profile"""
     from profiling import cpu as pcpu, samples as psamples, symbols as psym
     if not (Path(maps) / "longshot-game.map").exists():
         sys.exit(f"update_map: no longshot-game.map in {maps}: give --maps the maps of the build that ran")
@@ -615,6 +674,33 @@ def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
         h = gaddr(key)
         return -1 if h is None else fn_of(int(h, 16))
 
+    places, ext = {}, {}
+
+    def extent(mod):   # {offset in the module: bytes} of its code's symbols (code_rows), from the map its names are from
+        if mod not in ext:
+            base, rows = code_rows(names.paths[mod]) if mod in names.paths else (None, [])
+            base, e = pcpu.image_base(names.paths.get(mod, ""), base, mod), {}   # (as Names' own offsets)
+            ext[mod] = e
+            for x, _, _, n in rows:
+                e[x - base] = max(e.get(x - base, 0), n)   # (of symbols at one address, the one up to the next)
+        return ext[mod]
+
+    def place(frame):   # a frame's module, code address, and the compiled body it is in (start, size; None outside our modules)
+        if (p := places.get(frame)) is None:
+            mod, _, off = frame.rpartition("+")
+            try:
+                a = int(off, 16)
+            except ValueError:
+                a = None
+            body = None
+            if a is not None and mod in pcpu.OUR_MODULES and mod in names.syms:
+                starts = names.syms[mod][0]
+                i = bisect.bisect_right(starts, a)
+                if i and (n := extent(mod).get(starts[i - 1])) and a < starts[i - 1] + n:   # (not past its section's code)
+                    body = (starts[i - 1], n)
+            p = places[frame] = (mod, a, body)
+        return p
+
     def canon(key):   # (every body of a function under its name, so the lists count them together)
         h = gaddr(key)
         return key if h is None else "f_" + h
@@ -623,6 +709,7 @@ def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
     t_all, t_cpu = collections.Counter(), collections.Counter()
     t_lay, t_fn, t_game, t_wait = (collections.defaultdict(collections.Counter) for _ in range(4))
     gpus, per_run, width, wsum = [], [], collections.Counter(), collections.Counter()
+    t_code, bodies = collections.defaultdict(lambda: collections.defaultdict(set)), collections.defaultdict(dict)
     for run in runs:
         path = pcpu.run_files(run) if Path(run).is_dir() else run
         if not path:
@@ -661,6 +748,11 @@ def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
             catfn[c][key] += 1
             t_lay[thread][layer_of(c)] += 1
             t_fn[thread][(key, c)] += 1
+            mod, a, body = place(next(f for f in frames.split(";") if f))
+            if a is not None:
+                t_code[thread][(key, c)].add((mod, a // LINE))
+                if body:
+                    bodies[(key, c)][(mod, body[0])] = body[1]
             if (i := gidx(key)) >= 0:
                 fn[i] += 1
                 t_game[thread][i] += 1
@@ -693,28 +785,35 @@ def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
                    | {k for f in t_fn.values() for (k, _), _ in f.most_common(top)}
                    | {w.split(" from ")[0] for f in t_wait.values() for w, _ in f.most_common(4) if w.startswith(("_Z", "_R"))}
                    | {k for f in per_run for k in f["keys"]})
-    mangled = [k for k in shown if k.startswith(("_Z", "_R"))]
     ro = shutil.which(readobj) if readobj else None   # (--readobj llvm-readobj: the one on PATH; none if it isn't found)
     side = next((str(p) for e in ("", ".exe") if ro and (p := Path(ro).absolute().parent / ("llvm-cxxfilt" + e)).is_file()
                  and os.access(p, os.X_OK)), None)
-    tool = (side or psym.demangler()) if mangled else None
-    nice = {}
-    if tool:
+
+    def demangled(shown, taken=()):   # {mangled name: its label, none of them one in taken}
+        mangled = [k for k in shown if k.startswith(("_Z", "_R"))]
+        tool = (side or psym.demangler()) if mangled else None
+        if not tool:
+            return {}
         try:   # (the names from a file, so a demangler that stops reading can't block the write past the timeout)
             with tempfile.TemporaryFile() as f:
                 f.write(("\n".join(mangled) + "\n").encode("utf-8"))
                 f.seek(0)
                 out = subprocess.run([tool], stdin=f, capture_output=True, timeout=120).stdout.decode("utf-8", "replace").splitlines()
-            if len(out) == len(mangled):
-                full = dict(zip(mangled, out))
-                short = collections.Counter([psym.bare(d) for d in out] + [k for k in shown if k not in full])
-                # (an overload keeps its parameters when another shown name has the same short form)
-                nice = {m: psym.bare(d) if short[psym.bare(d)] == 1 else d for m, d in full.items()}
-                # (still one label for two symbols, e.g. D0/D1 destructors, or one already shown under it: mangled)
-                same = collections.Counter(list(nice.values()) + [k for k in shown if k not in full])
-                nice = {m: n if same[n] == 1 else m for m, n in nice.items()}
         except (OSError, subprocess.SubprocessError):
-            pass
+            return {}
+        if len(out) != len(mangled):
+            return {}
+        full = dict(zip(mangled, out))
+        plain = [k for k in shown if k not in full] + list(taken)
+        short = collections.Counter([psym.bare(d) for d in out] + plain)
+        # (an overload keeps its parameters when another shown name has the same short form)
+        nice = {m: psym.bare(d) if short[psym.bare(d)] == 1 else d for m, d in full.items()}
+        # (still one label for two symbols, e.g. D0/D1 destructors, or one already shown under it: mangled)
+        same = collections.Counter(list(nice.values()) + plain)
+        return {m: n if same[n] == 1 else m for m, n in nice.items()}
+    nice = demangled(shown)
+    # (the hot code's many more functions after them: a function in another list keeps the label it has there)
+    nice.update(demangled(sorted({k for f in t_code.values() for k, _ in f} - set(shown)), [nice.get(k, k) for k in shown]))
     lab = lambda k: nice.get(k, k)
     wlab = lambda w: " from ".join([lab(w.split(" from ")[0])] + w.split(" from ")[1:])
     nof = {t: width[t] or 1 for t in t_all}
@@ -732,7 +831,59 @@ def read_samples(runs, maps, readobj, fn_of, gaps, top=8):
             "gpu_share": gpu_share, "limit": limit_of(fps, gpu_ms, threads, gpu_share),
             "cats": [[c, layer_of(c), pc(n), [[lab(k), pc(m), gidx(k)] for k, m in catfn[c].most_common(top)]] for c, n in cat.most_common()],
             "fn": {str(i): pc(n) for i, n in fn.items()}, "threads": threads, "frames": per_run,
+            "hot": hot_code(t_code, t_fn, bodies, pc, lab, gidx, part, whole),
             "specs": specs(runs[0]) if Path(runs[0]).is_dir() else {}}
+
+
+def hot_code(t_code, t_fn, bodies, pc, lab, gidx, part=None, whole=None):
+    """How much code runs, per thread (and all of them together, under None) and function. Of each function sampled: its
+    compiled code (all of a game function's, by whole; else the bodies the samples landed in), and the bytes of that
+    which run. For a game function that is an estimate, the share of its instructions that ran in the play
+    profile (part); for any other, whose blocks nothing counts, only the cache lines the samples landed in, a small part
+    of it. A thread has the sums, its sampled lines and the memory pages those are in (the game's alone too)"""
+    every, time_ = collections.defaultdict(set), collections.Counter()
+    for t, fns in t_code.items():
+        for k, at in fns.items():
+            every[k] |= at
+        time_.update(t_fn[t])
+    keys = sorted(every, key=lambda k: (-len(every[k]), k))
+    num = {k: j for j, k in enumerate(keys)}
+    size = {k: max(sum(bodies[k].values()), (whole or {}).get(gidx(k[0]), 0)) for k in keys}
+    profiled = lambda k: round(size[k] * float(part[gidx(k[0])])) if part is not None and gidx(k[0]) >= 0 else 0
+    est = lambda k, at: max(LINE * len(at), profiled(k))
+    ran = {k: est(k, every[k]) for k in keys}
+    prof = {k: est(k, ()) for k in keys}   # (the play profile's estimate alone: a thread's own lines raise it)
+
+    def runs(fns):   # (a function the play profile estimates: its own estimate; the others' lines together, a shared one once. More
+        # samples never lower it. A line estimated functions share counts once for each of them whose sampled lines are more
+        # than its estimate: three 16-byte functions sampled in one line give 192 bytes)
+        return (sum(est(k, v) for k, v in fns.items() if profiled(k))
+                + LINE * len(set().union(*(v for k, v in fns.items() if not profiled(k)))))
+    mine = lambda k: layer_of(k[1]) == "game" or gidx(k[0]) >= 0 or bool(GAME_FN.search(lab(k[0])))   # (shareable's game row)
+
+    def row(t, fns, time_):
+        at = set().union(*fns.values())
+        game = set().union(*(v for k, v in fns.items() if mine(k)))   # (the game's lines: those of shareable's game row)
+        pages = lambda x: len({(m, a * LINE // PAGE) for m, a in x})
+        return [t, len(at), pages(at), len(game), pages(game),
+                [[num[k], len(v), pc(time_[k])] for k, v in sorted(fns.items(), key=lambda kv: (-len(kv[1]), num[kv[0]]))],
+                runs(fns), sum(size[k] for k in fns), runs({k: v for k, v in fns.items() if mine(k)})]
+    return {"fns": [[lab(k), c, gidx(k), size[(k, c)] or None, ran[(k, c)], prof[(k, c)]] for k, c in keys],
+            "threads": [row(None, every, time_)] + [row(t, t_code[t], t_fn[t]) for t in sorted(t_code, key=lambda t: (-sum(t_fn[t].values()), t))]}
+
+
+def demo_hot(rng, th, addr):
+    """Made-up hot code for a demo run's threads"""
+    layers = {}
+    rows = {t["name"]: {**{(f"f_{addr[int(i)]:08x}", "game/lifted"): v for i, v in t["fns"].items()},
+                        **{(k, c): v for k, c, v, i in t["top"] if i < 0}} for t in th}
+    a2i = {f"f_{x:08x}": i for i, x in enumerate(addr.tolist())}
+    for k in sorted({k for r in rows.values() for k in r}):
+        at = int(rng.integers(0, 1 << 20))
+        layers[k] = [("demo", at + int(x)) for x in rng.choice(900, int(rng.integers(2, 160)), replace=False)]
+    code = {t: {k: set(layers[k]) for k in r} for t, r in rows.items()}
+    return hot_code(code, {t: collections.Counter(r) for t, r in rows.items()}, {k: {0: 900 * LINE} for k in layers},
+                    lambda v: round(float(v), 4), lambda k: k, lambda k: a2i.get(k, -1), rng.uniform(0.1, 0.9, len(addr)))
 
 
 def demo_frames(rng, run, th, game, a2i, n=1200):
@@ -983,6 +1134,7 @@ def demo(n=24000, seed=7):
             prs.append({"n": pr, "title": f"perf(native): demo rewrite {k}", "author": dev, "state": "open", "funcs": cnt})
     for i in [i for i in order if i not in status and risk[i] < 50][:10]:
         status[i] = {"status": "target", "note": "next target (demo)", "src": "demo"}
+    csize = (4 * ninsn * rng.lognormal(1.2, 0.5, n)).astype(np.int64)   # (made-up compiled code: about 3.7 times the original)
     # made-up sampled runs: threads, layers and their categories, overhead functions with made-up names
     threads = [("Main thread", {"game": 55, "runtime": 12, "os": 18, "render": 6, "system": 4}),
                ("Renderer thread", {"render": 58, "driver": 22, "os": 6, "system": 2}),
@@ -1030,16 +1182,19 @@ def demo(n=24000, seed=7):
                "cats": [[c, layer_of(c), round(v, 4), [[k, round(x, 4), a2i.get(k, -1)] for k, x in catfn[c].most_common(8)]] for c, v in cat.most_common()],
                "fn": {str(i): round(v, 4) for i, v in fnp.items()}, "threads": th,
                "frames": [demo_frames(rng, r, th, [f"f_{addr[i]:08x}" for i in hotfn[:30]], a2i) for r in ("demo-run-1", "demo-run-2")],
+               "hot": demo_hot(np.random.default_rng(seed), th, addr),
                "specs": {"cpu": "Demo CPU (made up)", "cores": "8 cores, 16 logical", "gpu": "Demo GPU (made up)", "ram_mb": "32768", "os": "Demo OS"}}
     return {"meta": {"made": time.strftime("%Y-%m-%d %H:%M"), "demo": True, "base": "demo", "main": "demo", "functions": n,
                      "profile": "made up (demo)", "forge": "not read (demo)", "claims": 0, "work": "none (demo)",
-                     "gaps": ["Synthetic demo data: every function, name and number here is made up."]},
+                     "gaps": ["Synthetic demo data: every function, name and number here is made up."],
+                     "sizes": {"compiled": "demo", "rewritten": "demo"}},
             "modules": ["main", "sdk"], "kinds": KINDS, "libs": libs, "units": units,
             "addr": [f"{x:08x}" for x in addr.tolist()], "size": (4 * ninsn).tolist(), "module": module.tolist(),
             "kind": kind.tolist(), "ksrc": ksrc.tolist(), "lib": lib.tolist(), "unit": unit.tolist(), "cpu": cpu.tolist(),
             "risk": risk.tolist(), **{f"f_{k}": v.tolist() for k, v in feat.items()},
             "name": {str(i): v for i, v in name.items()}, "status": {str(i): v for i, v in status.items()}, "prs": prs,
-            "samples": samples}
+            "samples": samples, "csize": csize.tolist(),
+            "rsize": {str(i): int(csize[i] * rng.uniform(0.1, 0.5)) for i, s in status.items() if s["status"] in ("done", "pr")}}
 
 
 GAME_FN = re.compile(r"(?:f_[0-9a-f]{8,16}|0x[0-9a-f]{4,16})\w*(?:\.\w+)*", re.I | re.A)   # (a lifted function's symbol, in any of its bodies, or an address)
@@ -1082,7 +1237,26 @@ def shareable(S):
     cats = [[c, l, v, [[GAME_ROW, v, -1]] if l == "game" else [[k, x, -1] for k, x in merged(r[:2] for r in top)]]
             for c, l, v, top in S["cats"]]
     threads = [thread(t) for t in S["threads"]]
-    return {**S, "runs": [pub(r) for r in S["runs"]], "cats": cats, "fn": {}, "threads": threads, "frames": [frames(F) for F in S["frames"]],
+
+    def hot(H):   # (the game's functions as one row, its lines counted once; a name only the local map can tell is in it too)
+        mine = [g >= 0 or bool(GAME_FN.search(k)) or layer_of(c) == "game" for k, c, g, *_ in H["fns"]]
+        game = [sum(f[3] or 0 for f, m in zip(H["fns"], mine) if m), H["threads"][0][8]]   # (its code that runs: a shared line once)
+        to, fns = {}, [[GAME_ROW, "game/lifted", -1, *game, game[1]]]   # (a game row's estimate: its code that runs)
+        for j, (k, c, _, size, ran, *prof) in enumerate(H["fns"]):
+            if not mine[j]:
+                to[j] = len(fns)
+                fns.append([pub(k), c, -1, size, ran, *prof[:1]])
+        rows = []
+        for t, n, p, gn, gp, fs, *sums, grun in H["threads"]:
+            cpu = round(sum(v for j, _, v in fs if mine[j]), 4)
+            lines = gn   # (the game row's lines: hot_code's own count, a shared line once)
+            g = 0
+            if lines and t is not None:   # (a thread's own game row: the sizes of its game functions alone)
+                g = len(fns)
+                fns.append([GAME_ROW, "game/lifted", -1, sum(H["fns"][j][3] or 0 for j, *_ in fs if mine[j]), grun, grun])
+            rows.append([t and pub(t), n, p, gn, gp, ([[g, lines, cpu]] if lines else []) + [[to[j], m, v] for j, m, v in fs if not mine[j]], *sums])
+        return {"fns": fns, "threads": rows}
+    return {**S, "hot": hot(S["hot"]), "runs": [pub(r) for r in S["runs"]], "cats": cats, "fn": {}, "threads": threads, "frames": [frames(F) for F in S["frames"]],
             "limit": limit_of(S["fps"], S["gpu_ms"], threads, S["gpu_share"]),   # (its text names waits: from the merged ones)
             "specs": {k: pub(str(v)) for k, v in S["specs"].items()}}
 
@@ -1178,6 +1352,7 @@ def report(o, top=30):
                     [(fn(i), pc(cpu[i]), kb(size[i]), o["risk"][i], why(i), o["kinds"][o["kind"][i]],
                       f"{o['modules'][o['module'][i]]}, {o['libs'][o['lib'][i]]}", (o["name"].get(str(i)) or "")[:70].replace("|", "/"),
                       "yes" if str(i) in st else "") for i in nxt])
+            + code_sizes_md(o)
             + measured(o.get("samples"))
             + "\n## What the map can't see\n\n" + "".join(f"- {g}\n" for g in m["gaps"])
             + "\n## Update it, claim work\n\n"
@@ -1185,6 +1360,43 @@ def report(o, top=30):
             "`--work DIR` takes another build). Open `map.html` beside this file.\n"
             "- Claim a function, mark one done or list targets: edit `claims.json` beside this file (its `_help` says how; "
             "`--add-targets N` lists the N busiest open ones of low or medium risk), then run the update again.\n")
+
+
+def code_sizes_md(o, top=20):
+    """REPORT.md's Code sizes: the game's code (original), what the lift compiled it to, and the native rewrites"""
+    if not o.get("csize"):
+        return "\n## Code sizes\n\nNo linker map of the game (`--maps`): no compiled sizes.\n"
+    size, comp, cpu = o["size"], o["csize"], o["cpu"]
+    rew = {int(k): v for k, v in o["rsize"].items()}
+    tot_c = sum(cpu) or 1
+    kb = lambda b: f"{b / 1024:,.1f} KB"
+    x = lambda a, b: f"{a / b:.2f}x" if b else "-"
+    row = lambda r: "| " + " | ".join(map(str, r)) + " |\n"
+    known = [i for i, c in enumerate(comp) if c]
+    busy = [i for i in known if cpu[i] > 0]
+    s = lambda v, ii: sum(v[i] for i in ii)
+    by = collections.defaultdict(list)
+    for i in known:
+        by[o["kinds"][o["kind"][i]]].append(i)
+    out = ["\n## Code sizes\n\nOriginal: the game's own code (AArch64, 4 bytes an instruction). Compiled: what the lift made of it in "
+           f"the build of `{o['meta'].get('sizes', {}).get('compiled', '?')}` (every body and cold part, to the next symbol). "
+           f"Of {len(known):,} functions with compiled code: {kb(s(size, known))} original, {kb(s(comp, known))} compiled "
+           f"({x(s(comp, known), s(size, known))}). The {len(busy):,} with CPU work: {kb(s(size, busy))} original, "
+           f"{kb(s(comp, busy))} compiled ({x(s(comp, busy), s(size, busy))}).\n\n"
+           "| what it does | functions | original | compiled | compiled / original | CPU work |\n|---|---:|---:|---:|---:|---:|\n"]
+    out += [row((k, len(ii), kb(s(size, ii)), kb(s(comp, ii)), x(s(comp, ii), s(size, ii)), f"{100 * s(cpu, ii) / tot_c:.2f} %"))
+            for k, ii in sorted(by.items(), key=lambda kv: -s(comp, kv[1]))]
+    out.append(f"\nThe {top} largest compiled functions with CPU work:\n\n| function | original | compiled | compiled / original | CPU work |\n|---|---:|---:|---:|---:|\n")
+    out += [row((f"f_{o['addr'][i]}", kb(size[i]), kb(comp[i]), x(comp[i], size[i]), f"{100 * cpu[i] / tot_c:.3f} %"))
+            for i in sorted(busy, key=lambda i: -comp[i])[:top]]
+    if rew:
+        both = [i for i in rew if comp[i]]   # (the ratio: only rewrites with a lifted body in --maps to compare with)
+        out.append(f"\nRewritten natively (lift_direct_<entry>.o) in the build of `{o['meta']['sizes']['rewritten']}`: {len(rew)} functions, "
+                   f"{kb(sum(rew.values()))} native; the {len(both)} with compiled lifted code: {kb(s(rew, both))} native for {kb(s(comp, both))} ({x(s(rew, both), s(comp, both))}).\n\n"
+                   "| function | original | compiled | rewritten | rewritten / compiled | CPU work |\n|---|---:|---:|---:|---:|---:|\n")
+        out += [row((f"f_{o['addr'][i]}", kb(size[i]), kb(comp[i]) if comp[i] else "-", kb(b), x(b, comp[i]), f"{100 * cpu[i] / tot_c:.3f} %"))
+                for i, b in sorted(rew.items(), key=lambda kv: -cpu[kv[0]])]
+    return "".join(out)
 
 
 def measured(S):
@@ -1217,6 +1429,21 @@ def measured(S):
             f"{', '.join(f'{l} {v:.1f}' for l, v in t['lay'].items())} | {md(', '.join(f'{k} {v:.2f}' for k, _, v, _ in t['top'][:4]))} | "
             f"{md(', '.join(f'{w} {v:.1f}' for w, v in t.get('waits', [])[:2]))} |\n"
             for t in S["threads"]]
+    H = S["hot"]
+    pools = {t["name"]: t["n"] for t in S["threads"] if t["pool"]}
+    kb = lambda n: f"{n / 1024:,.1f}"
+    out.append("\n## Hot code\n\nOf the functions the samples landed in: their whole compiled code, and what of it runs. For a game function that "
+               "is an estimate, the share of its instructions that ran in the play profile; for any other only the cache lines "
+               "(64 bytes) the samples landed in, a floor. A function that ran but was never sampled is missing. The Steam Deck has 512 KB of L2 "
+               "cache a core and 4 MB of L3 for all of them, for code and data together. This is not a count of cache misses: "
+               "only the CPU's own counters tell those.\n\n"
+               "| thread | runs KB | compiled KB | functions | sampled KB | in pages of 4 KB |\n|---|---:|---:|---:|---:|---:|\n")
+    out += [f"| {md(t or 'all threads')}{f' (a pool of {pools[t]}, together)' if t in pools else ''} | {kb(ran)} | {kb(size)} | {len(fs)} | {kb(n * LINE)} | {p} |\n"
+            for t, n, p, _, _, fs, ran, size, *_ in H["threads"][:16]]
+    out.append("\n| function | runs KB | compiled KB | sampled KB | category | % of a core |\n|---|---:|---:|---:|---|---:|\n")
+    for j, n, v in sorted(H["threads"][0][5], key=lambda r: -H["fns"][r[0]][4])[:40]:
+        k, c, _, size, ran, *_ = H["fns"][j]
+        out.append(f"| {md(k)} | {kb(ran)} | {kb(size) if size else '-'} | {kb(n * LINE)} | {c} | {v:.2f} |\n")
     if S.get("frames"):
         out.append("\n## Frames\n\nEach presented frame of a run, its samples on the CPU by thread. Slow: over 1.5 times the median. "
                    "Grew: the thread whose share of the time on the CPU grew most in the slow frames, pooled.\n\n"
