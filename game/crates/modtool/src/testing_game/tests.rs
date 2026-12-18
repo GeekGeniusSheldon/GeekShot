@@ -7037,6 +7037,67 @@ parent.message.on(async ({ mine }) => {
     assert_eq!(status_of(&r, "the worker's reads come back").status, Status::Passed, "{r:#?}");
 }
 
+/// `read.actorName` names an actor with no name of its own as the game's reader does: as the actor its ActorInfo row
+/// names (`ActorName`: an adult as the child it was).
+#[test]
+fn an_actor_with_no_name_of_its_own_is_named_as_its_row_says() {
+    let s = a_mod(
+        "actor-name-row",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  const names = [];
+  for (const actor of ["Npc_Test_Adult", "Npc_Test_Own", "Npc_Own", "Npc_NoRow", "Npc_Test_Staged", "Npc_Test_Big"]) {
+    names.push(await read.actorName(actor));
+  }
+  log.info(`names ${JSON.stringify(names)}`);
+});"#,
+        r#"export default {
+  "named as the game names them": async (game, assert) => {
+    game.contentData({
+      tables: { ActorInfo: [
+        { __RowId: "Npc_Test_Adult", ActorName: "Npc_Test_Child" },
+        { __RowId: "Npc_Test_Child", ActorName: "Npc_Test_Child" },
+        { __RowId: "Npc_Test_Own", ActorName: "Npc_Test_Child" },
+        { __RowId: "Npc_Own" },
+        { __RowId: "Npc_Test_Staged", ActorName: "Npc_Test_Child" },
+        { __RowId: "Npc_Test_Big", ActorName: "Npc_Test_Child", Notes: "x".repeat(256 * 1024 + 1) },
+      ] },
+      texts: { USen: { "ActorMsg/Npc.msbt": {
+        Npc_Test_Child_Name: "Tester", Npc_Test_Own_Name: "Own", Npc_Own_Name: "Owner", Npc_Test_Other_Name: "Other",
+      } } },
+      language: "en-US",
+    });
+    game.enterMap("test-field");
+    await game.waitFor(() => game.logs.some((l) => l.text.startsWith("names ")), 60);
+    const read = game.logs.find((l) => l.text.startsWith("names ")).text;
+    assert.equal(read, 'names ["Tester","Own","Owner",null,"Other","Tester"]',
+      "the adult as the child; its own name first; a row that names none: its own; the content stage's row over " +
+      `the test's; a row past the JSON limit (read: ${read})`);
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace("\"ui.hud\"", "\"content.add\", \"content.read\"")
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { changeActor } from "longshot/content";
+changeActor({ actor: "Npc_Test_Staged", rows: { ActorInfo: { ActorName: "Npc_Test_Other" } } });"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "named as the game names them");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// A worker reads under its mod's grant: a mod without `content.read` has a worker that is refused, as it would be.
 #[test]
 fn a_worker_of_a_mod_without_content_read_is_refused() {

@@ -1043,9 +1043,10 @@ declare module "longshot/testing" {
      *  Promise settles. */
     allowRay(cast: (from: Vec3, to: Vec3) => { position: Vec3; normal: Vec3; distance?: number } | null | undefined): this;
     /** The game's data longshot/content's read answers from (content.read): tables by name, each its rows (with
-     *  `__RowId`); texts by an archive's code (`USen`), then message file, then label, each written as content.text takes
-     *  a text (its tags `{tag:<group>.<type>:<hex>}`, `{{` and `}}` braces: read.text gives it plain, or so with
-     *  `{ tags: true }`); the game's language (`en-US`). */
+     *  `__RowId`; an `ActorInfo` row's `ActorName` is the actor read.actorName reads a name under when the actor has
+     *  none of its own); texts by an archive's code (`USen`), then message file, then label, each written as
+     *  content.text takes a text (its tags `{tag:<group>.<type>:<hex>}`, `{{` and `}}` braces: read.text gives it
+     *  plain, or so with `{ tags: true }`); the game's language (`en-US`). */
     contentData(data: {
       tables?: { readonly [table: string]: readonly { readonly __RowId: string; readonly [field: string]: unknown }[] };
       texts?: { readonly [code: string]: { readonly [file: string]: { readonly [label: string]: string } } };

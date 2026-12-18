@@ -172,9 +172,10 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 - **Rows**: `RSDB/<table>.Product.<n>.rstbl.byml.zs`, the highest `<n>` the RomFS has. The rows are indexed once by
   their `__RowId`, sorted in byte order, so a lookup is a binary search.
 - **Texts**: `Mals/<code>.Product.<n>.sarc.zs`, the archive of the language asked, else the game's own. An actor's name
-  is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file; a map's name is its label in
-  `LocationMsg/Location.msbt` with `_MQ`, `_Alternative`, `_Child`, `_Adult` taken off, else the label of its `Banc/`
-  folder.
+  is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file, else that of the actor its
+  ActorInfo row names for its name (`ActorName`, read alone in the row: `Table::row_string`, so a row too large to read
+  whole still names it); a map's name is its label in `LocationMsg/Location.msbt` with `_MQ`, `_Alternative`, `_Child`,
+  `_Adult` taken off, else the label of its `Banc/` folder.
 - **Components**: the actor's pack (`Pack/Actor/<actor>.pack.zs`), the component resolved and made a document.
 - **Placements**: the map's `Dynamic` and `Static` files. A map's answer is made in parts and settles in parts; the
   reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go. The

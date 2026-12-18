@@ -73,8 +73,11 @@ since = "0.1"
 permission = "content.read"
 contexts = ["mod", "worker"]
 doc = """An actor's display name, as the game names it to the player (`Enemy_Octorok`: "Octorok"): its `_Name` label in \
-`ActorMsg/PouchContent.msbt`, else `ActorMsg/Enemy.msbt`, else `ActorMsg/Npc.msbt`. Null when none of them names it \
-(most objects have no name). A mod's own actor or item by its id too (`:id`, `owner/name:id`)."""
+`ActorMsg/PouchContent.msbt`, else `ActorMsg/Enemy.msbt`, else `ActorMsg/Npc.msbt`; without one, that of the actor \
+its `ActorInfo` row names for its name (`ActorName`: `Npc_Kokiri_Fado_Adult` is named as `Npc_Kokiri_Fado_Child`). \
+Null when none of them names it (most objects have no name). A label of its own comes first even where its row \
+names another actor: a mod's copy of such an actor keeps the name its content module gave it, though the game may show \
+the other actor's there. A mod's own actor or item by its id too (`:id`, `owner/name:id`)."""
 params = [
   { name = "actor", type = "string", doc = "The actor's game name: `Enemy_Octorok`, `Obj_Rupee_Blue`." },
   { name = "options", type = "ReadTextOptions", optional = true, doc = "The language; left out, the game's own." },

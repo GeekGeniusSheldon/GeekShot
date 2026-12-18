@@ -950,7 +950,10 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   does not fit there is `LimitError` too, its values let go. A
   placement whose `Translate` is not three numbers, or whose id is 0, is left out.
 - **`actorName(actor, { language })`**: what the game calls an actor: its `_Name` label in `ActorMsg/PouchContent.msbt`,
-  `ActorMsg/Enemy.msbt` or `ActorMsg/Npc.msbt`, or `null` (most objects have none).
+  `ActorMsg/Enemy.msbt` or `ActorMsg/Npc.msbt`, else that of the actor its `ActorInfo` row names for its name
+  (`ActorName`: `Npc_Kokiri_Fado_Adult` has none of its own and is named as `Npc_Kokiri_Fado_Child`), or `null` (most
+  objects have none). A label of its own comes first even where its row names another actor: a mod's copy of such an
+  actor keeps the name its content module gave it, though the game may show the other actor's there.
 - **`item(actor, { language })`**: what the game shows of an item, from its pack: `{ name, icon, alias, bundle }`.
   `alias` is the actor the pack's ActorParam names for its name (`ActorNameRef`, along its parents), when it names
   another actor (a bundle of arrows is named as the arrow), else `null`; `name` its `_Name` label in

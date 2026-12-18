@@ -9,9 +9,10 @@
 //! - **Rows**: `RSDB/<table>.Product.<n>.rstbl.byml.zs`, the highest `<n>` served: the game's tables and those the
 //!   mods' layers add (a new table, or a newer version of one), found as the content stage's ordered reads find them.
 //! - **Texts**: `Mals/<code>.Product.<n>.sarc.zs`, the archive of the language asked (the game's own when none is).
-//!   An actor's name is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file; a map's
-//!   place name is its name's label (its tails `_MQ`, `_Alternative`, `_Child`, `_Adult` taken off) in
-//!   `LocationMsg/Location.msbt`, else the label of the `Banc/` folder its files are in.
+//!   An actor's name is the label `<actor>_Name` in the pouch's, the enemies' or the people's message file, else that
+//!   of the actor its ActorInfo row names for its name (`ActorName`); a map's place name is its name's label (its
+//!   tails `_MQ`, `_Alternative`, `_Child`, `_Adult` taken off) in `LocationMsg/Location.msbt`, else the label of the
+//!   `Banc/` folder its files are in.
 //! - **Components**: the actor's pack (`Pack/Actor/<actor>.pack.zs`), the component resolved and made a document.
 //! - **Items**: the item's pack's ActorParam (`ActorNameRef`, the actor its name is under) and PouchContent
 //!   (`BundleActor`), its `_Name` in `ActorMsg/PouchContent.msbt`, and whether `UI/Tex/Icon/<actor>.bntx.zs` is served.
@@ -312,12 +313,15 @@ impl RomfsReader {
         .flatten()
     }
 
+    /// The file of `table` the reader reads (the RomFS's, or a mod layer's over it).
+    fn table_file(&self, table: &str) -> Result<String, Failure> {
+        let mut c = self.lock();
+        let tables = c.tables.get_or_insert_with(|| served::table_files(&Layered));
+        served::table_file(tables, table)
+    }
+
     fn row(&self, table: &str, key: &str) -> Result<Option<String>, Failure> {
-        let rel = {
-            let mut c = self.lock();
-            let tables = c.tables.get_or_insert_with(|| served::table_files(&Layered));
-            served::table_file(tables, table)?
-        };
+        let rel = self.table_file(table)?;
         Ok(self
             .with(&rel, As::Table, |k| match k {
                 Kept::Table(t) => t.row(key.as_bytes()).unwrap_or_else(|e| {
@@ -361,6 +365,20 @@ impl RomfsReader {
             content::read::doc_json(&bytes).map_err(|e| warn(&format!("{actor}'s {name}: {e}"))).ok()
         })
         .flatten()
+    }
+
+    /// The actor an actor's ActorInfo row names for its name (`ActorName`), when another. `None` when it names none
+    /// or itself, or it has no row (no table, no row of it). The field alone is read, so a row too large to read whole
+    /// still names it.
+    fn named_as(&self, actor: &str) -> Option<String> {
+        let rel = self.table_file("ActorInfo").ok()?;
+        let named = self
+            .with(&rel, As::Table, |k| match k {
+                Kept::Table(t) => t.row_string(actor.as_bytes(), b"ActorName"),
+                _ => None,
+            })
+            .flatten()?;
+        (named != actor).then_some(named)
     }
 
     /// What the game shows of an item (`content.read.item`): its pack's name actor (`ActorNameRef`, when another)
@@ -541,8 +559,9 @@ impl ContentReader for RomfsReader {
             }
             ReadJob::ActorName { language, actor, tags } => {
                 let archive = self.archive(language.as_deref())?;
-                let label = format!("{actor}_Name");
-                Ok(json_text(NAME_FILES.iter().find_map(|f| self.text_in(&archive, f, &label, *tags))))
+                let named =
+                    |a: &str| NAME_FILES.iter().find_map(|f| self.text_in(&archive, f, &format!("{a}_Name"), *tags));
+                Ok(json_text(named(actor).or_else(|| self.named_as(actor).as_deref().and_then(named))))
             }
             ReadJob::Item { language, actor } => {
                 let archive = self.archive(language.as_deref())?;
@@ -642,6 +661,56 @@ mod tests {
         assert_eq!(row, Ok(None), "content.read: null for a table it cannot read");
         assert_eq!(r.has_row("BrokenInfo", "Item_Bomb"), None, "not known: never none");
         assert_eq!(r.has_row("NoSuchInfo", "Item_Bomb"), None, "no such table");
+    }
+
+    /// An actor with no name of its own is named as the game names it: as the actor its ActorInfo row names
+    /// (`ActorName`: an adult as the child it was).
+    #[test]
+    fn an_actor_with_no_name_of_its_own_is_named_as_its_row_says() {
+        use content::byml::{Dict, Document, Node};
+        let row = |id: &str, name: Option<&str>| {
+            let mut d = Dict::new();
+            d.insert("__RowId", Node::string(id));
+            if let Some(n) = name {
+                d.insert("ActorName", Node::string(n));
+            }
+            Node::Dict(d)
+        };
+        let mut rows = vec![
+            row("Npc_Test_Adult", Some("Npc_Test_Child")),
+            row("Npc_Test_Child", Some("Npc_Test_Child")),
+            row("Npc_Test_Own", Some("Npc_Test_Child")),
+            row("Npc_Own", None),
+        ];
+        // (a row too large to read whole, by a field of its own: its ActorName still read)
+        let mut big = Dict::new();
+        big.insert("__RowId", Node::string("Npc_Test_Big"));
+        big.insert("ActorName", Node::string("Npc_Test_Child"));
+        big.insert("Notes", Node::string(&"x".repeat(content::read::JSON + 1)));
+        rows.push(Node::Dict(big));
+        let table = Document { big_endian: false, version: 7, root: Some(Node::Array(rows)) }.write().unwrap();
+        let mut npc = content::text::Msbt::new(content::text::Encoding::Utf16);
+        npc.set("Npc_Test_Child_Name", "Tester", content::text::Tags::game()).unwrap();
+        npc.set("Npc_Test_Own_Name", "Own", content::text::Tags::game()).unwrap();
+        npc.set("Npc_Own_Name", "Owner", content::text::Tags::game()).unwrap();
+        let npc = npc.write().unwrap();
+        host_sys::fake::reset();
+        // (111: above the ActorInfo 110 that a_table_a_mods_layer_adds_is_read's layer may leave published)
+        host_sys::fake::put_romfs("RSDB/ActorInfo.Product.111.rstbl.byml.zs", &table);
+        host_sys::fake::put_romfs(
+            "Mals/USen.Product.100.sarc.zs",
+            &content::sarc::build(&[("ActorMsg/Npc.msbt", npc.as_slice())]).unwrap(),
+        );
+        let r = RomfsReader::default();
+        let name = |actor: &str| {
+            r.read(&ReadJob::ActorName { language: Some("USen".into()), actor: actor.into(), tags: false }).unwrap()
+        };
+        assert_eq!(name("Npc_Test_Adult").as_deref(), Some("\"Tester\""), "the child's name");
+        assert_eq!(name("Npc_Test_Child").as_deref(), Some("\"Tester\""));
+        assert_eq!(name("Npc_Test_Own").as_deref(), Some("\"Own\""), "its own name first");
+        assert_eq!(name("Npc_Own").as_deref(), Some("\"Owner\""), "a row that names none: its own");
+        assert_eq!(name("Npc_Test_Big").as_deref(), Some("\"Tester\""), "a row past the JSON limit");
+        assert_eq!(name("Npc_NoRow"), None);
     }
 
     #[test]

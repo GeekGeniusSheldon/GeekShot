@@ -3,11 +3,11 @@
 //! archive's code, the actors' components, the maps' place folders), with the mods' layers over it as the game serves
 //! them (the content stage's text archives: a mod's own texts read as the game's). What the game's reader decodes from
 //! files is given here as the test wrote it; the answers are made as the game's are (a text plain or with its tags,
-//! an actor's name the label `<actor>_Name` of the same message files, the same errors in the same words), and within
-//! the game's limits: a map's placements are sent in parts as the game's reader sends them (no whole answer passes a
-//! value's 256 KiB, so a map of any size is answered whole), a placement, a row, a component or a map page past
-//! 256 KiB as JSON is what the game makes of it. It is the fake game's own pictures too (`ItemIcons`): the map
-//! pictures and map icons the test's data names, made up.
+//! an actor's name the label `<actor>_Name` of the same message files, else that of the actor its ActorInfo row
+//! names, the same errors in the same words), and within the game's limits: a map's placements are sent in parts as
+//! the game's reader sends them (no whole answer passes a value's 256 KiB, so a map of any size is answered whole), a
+//! placement, a row, a component or a map page past 256 KiB as JSON is what the game makes of it. It is the fake
+//! game's own pictures too (`ItemIcons`): the map pictures and map icons the test's data names, made up.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -220,6 +220,26 @@ impl FakeReader {
             }
         }
     }
+
+    /// The row of `key` in `table`, as the game's reader finds it: the content stage's rows over the test's.
+    fn row(&self, table: &str, key: &str) -> Result<Option<J>, (ErrorClass, String)> {
+        let mut d = self.lock();
+        if !d.tables.contains_key(table) {
+            return Err((ErrorClass::UnknownName, format!("no table \"{table}\" in this game (RSDB/)")));
+        }
+        d.layered();
+        let d = &*d;
+        let changed = d.layered.as_ref().and_then(|l| l.tables.get(table));
+        let rows = changed.or_else(|| d.tables.get(table)).into_iter().flatten();
+        Ok(rows.into_iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key)).cloned())
+    }
+
+    /// The actor an actor's ActorInfo row names for its name (`ActorName`), when another, as the game's reader reads
+    /// it: the field alone, so a row too large to read whole still names it.
+    fn named_as(&self, actor: &str) -> Option<String> {
+        let row = self.row("ActorInfo", actor).ok().flatten()?;
+        row.get("ActorName").and_then(J::as_str).filter(|a| *a != actor).map(str::to_owned)
+    }
 }
 
 fn json_text(t: Option<String>) -> Option<String> {
@@ -251,16 +271,7 @@ impl ContentReader for FakeReader {
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (ErrorClass, String)> {
         match job {
             ReadJob::Row { table, key } => {
-                let mut d = self.lock();
-                if !d.tables.contains_key(table) {
-                    return Err((ErrorClass::UnknownName, format!("no table \"{table}\" in this game (RSDB/)")));
-                }
-                d.layered();
-                let d = &*d;
-                let changed = d.layered.as_ref().and_then(|l| l.tables.get(table));
-                let rows = changed.or_else(|| d.tables.get(table)).into_iter().flatten();
-                let row = rows.into_iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key));
-                Ok(row.and_then(|r| capped(r.to_string(), &format!("{table}'s row {key}"))))
+                Ok(self.row(table, key)?.and_then(|r| capped(r.to_string(), &format!("{table}'s row {key}"))))
             }
             ReadJob::Text { language, file, label, tags } => {
                 let code = self.code(language.as_deref())?;
@@ -268,8 +279,9 @@ impl ContentReader for FakeReader {
             }
             ReadJob::ActorName { language, actor, tags } => {
                 let code = self.code(language.as_deref())?;
-                let label = format!("{actor}_Name");
-                Ok(json_text(NAME_FILES.iter().find_map(|f| self.text_in(&code, f, &label, *tags))))
+                let named =
+                    |a: &str| NAME_FILES.iter().find_map(|f| self.text_in(&code, f, &format!("{a}_Name"), *tags));
+                Ok(json_text(named(actor).or_else(|| self.named_as(actor).as_deref().and_then(named))))
             }
             ReadJob::Item { language, actor } => {
                 // (as the game's: the name under the alias, else the actor; the icon the test says the game has)

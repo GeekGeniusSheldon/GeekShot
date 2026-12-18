@@ -532,6 +532,19 @@ impl Table {
         }
     }
 
+    /// The string `field` of the row of `key`, read in place: `None` when the table has no such row or the row no
+    /// such string. A row too large for [`Table::row`] still gives it; bytes that are no UTF-8 read as U+FFFD, as in
+    /// its JSON.
+    #[must_use]
+    pub fn row_string(&self, key: &[u8], field: &[u8]) -> Option<String> {
+        let i = self.rows.binary_search_by(|r| self.key_of(r).cmp(key)).ok()?;
+        let x = self.doc();
+        match x.dict_get(self.rows[i].off, field)? {
+            (0xA0, v) => x.string(v).map(|s| String::from_utf8_lossy(s).into_owned()),
+            _ => None,
+        }
+    }
+
     /// Whether the table has a row of `key` (its value not read).
     #[must_use]
     pub fn has(&self, key: &[u8]) -> bool {
@@ -2056,6 +2069,20 @@ mod tests {
         assert_eq!(t.row(b"Obj_A").unwrap().unwrap(), r#"{"Life":1,"__RowId":"Obj_A"}"#);
         assert_eq!(t.row(b"Obj_C").unwrap(), None);
         assert_eq!(Table::new(doc(Node::Dict(Dict::new()))).unwrap_err(), ReadError::NotRows);
+    }
+
+    #[test]
+    fn a_rows_string_is_read_in_place_whatever_the_rows_size() {
+        let mut big = Dict::new();
+        big.insert("__RowId", Node::string("Big"));
+        big.insert("ActorName", Node::string("Small"));
+        big.insert("Notes", Node::string(&"x".repeat(JSON + 1)));
+        let t = Table::new(doc(Node::Array(vec![Node::Dict(big), row("Obj_A", 1)]))).unwrap();
+        assert_eq!(t.row(b"Big"), Err(ReadError::RowTooLarge));
+        assert_eq!(t.row_string(b"Big", b"ActorName").as_deref(), Some("Small"));
+        assert_eq!(t.row_string(b"Obj_A", b"Life"), None, "no string");
+        assert_eq!(t.row_string(b"Obj_A", b"ActorName"), None, "no such field");
+        assert_eq!(t.row_string(b"Obj_C", b"ActorName"), None, "no such row");
     }
 
     #[test]

@@ -298,6 +298,9 @@ struct Reader<'r> {
     tables: BTreeMap<String, Vec<Row>>,
     /// Each message file's labels and their plain texts.
     texts: BTreeMap<String, BTreeMap<String, String>>,
+    /// The actor each actor's ActorInfo row names for its name (`ActorName`), when another: read for the lists that
+    /// name actors.
+    named_as: BTreeMap<String, String>,
 }
 
 impl<'r> Reader<'r> {
@@ -305,7 +308,15 @@ impl<'r> Reader<'r> {
         let files = romfs.files().map_err(|e| Error::Failed(format!("the game's files: {e}")))?;
         let decoder = decoder(romfs)?;
         let rsdb = newest(&files, "RSDB", "rstbl.byml.zs");
-        Ok(Self { romfs, files, decoder, rsdb, tables: BTreeMap::new(), texts: BTreeMap::new() })
+        Ok(Self {
+            romfs,
+            files,
+            decoder,
+            rsdb,
+            tables: BTreeMap::new(),
+            texts: BTreeMap::new(),
+            named_as: BTreeMap::new(),
+        })
     }
 
     fn read(&mut self, rel: &str) -> Result<Vec<u8>> {
@@ -373,9 +384,11 @@ impl<'r> Reader<'r> {
         self.texts.get(file).and_then(|m| m.get(label)).cloned()
     }
 
-    /// `row` with the actor's name as the player reads it, when the texts have one.
+    /// `row` with the actor's name as the player reads it, when the texts have one: its own, else that of the actor its
+    /// ActorInfo row names (`content.read.actorName`'s).
     fn with_name(&self, mut row: Row, actor: &str) -> Row {
-        if let Some(t) = NAME_FILES.iter().find_map(|f| self.text(f, &format!("{actor}_Name"))) {
+        let named = |a: &str| NAME_FILES.iter().find_map(|f| self.text(f, &format!("{a}_Name")));
+        if let Some(t) = named(actor).or_else(|| self.named_as.get(actor).map(String::as_str).and_then(named)) {
             row.insert("displayName".into(), Value::String(t));
         }
         row
@@ -400,6 +413,14 @@ impl<'r> Reader<'r> {
                 )));
             }
             _ => {}
+        }
+        // (for the names only: the items list needs no ActorInfo, and the actors and songs lists read it themselves
+        //  and say why it cannot be read)
+        if lists.iter().any(|l| matches!(*l, "actors" | "items" | "songs"))
+            && let Ok(info) = self.table("ActorInfo")
+        {
+            let name_of = |r: &Row| Some((row_id(r), r.get("ActorName")?.as_str()?.to_owned()));
+            self.named_as = info.iter().filter_map(name_of).filter(|(a, n)| a != n).collect();
         }
         let mut out = Vec::new();
         for &l in LISTS.iter().filter(|l| lists.contains(l)) {
@@ -764,6 +785,59 @@ mod tests {
             json!({"name": "ActorInfo", "rows": 2, "file": "RSDB/ActorInfo.Product.110.rstbl.byml.zs"})
         );
         assert_eq!(l["messages"].as_array().map(Vec::len), Some(3));
+    }
+
+    /// An actor's and an item's name are `content.read.actorName`'s: their own, else that of the actor their ActorInfo
+    /// row names (`ActorName`: an adult the child's, an item another actor's).
+    #[test]
+    fn an_actor_with_no_name_of_its_own_is_named_as_its_row_says() {
+        let v = Scratch::new("data-names");
+        v.write(
+            "romfs/RSDB/ActorInfo.Product.110.rstbl.byml.zs",
+            zs(&rows(&[
+                ("Npc_Test_Adult", vec![("ActorName", s("Npc_Test_Child"))]),
+                ("Npc_Test_Own", vec![("ActorName", s("Npc_Test_Child"))]),
+                ("Item_Boots", vec![("ActorName", s("Armor_Boots"))]),
+            ])),
+        );
+        v.write("romfs/RSDB/PouchActorInfo.Product.110.rstbl.byml.zs", zs(&rows(&[("Item_Boots", vec![])])));
+        let npc = msbt(&[("Npc_Test_Child_Name", "Tester"), ("Npc_Test_Own_Name", "Owner")]);
+        let pouch = msbt(&[("Armor_Boots_Name", "Boots")]);
+        let sarc = content::sarc::build(&[
+            ("ActorMsg/Npc.msbt", npc.as_slice()),
+            ("ActorMsg/PouchContent.msbt", pouch.as_slice()),
+        ])
+        .expect("an archive");
+        v.write("romfs/Mals/USen.Product.110.sarc.zs", zs(&sarc));
+        let mut b = FakeBuilder::new("data-names");
+        b.version_dir = Some(v.path().to_path_buf());
+        b.output = OutputMode::Json;
+        let (r, text) = b.run(&["data", "--json", "--lists", "actors,items", "--language", "en-US"]);
+        assert!(r.is_ok(), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(text.trim()).expect("one document");
+        let l = &doc["result"]["lists"];
+        assert_eq!(l["actors"][1], json!({"name": "Npc_Test_Adult", "category": "Npc", "displayName": "Tester"}));
+        assert_eq!(l["actors"][2]["displayName"], "Owner", "its own name first");
+        assert_eq!(l["items"][0], json!({"name": "Item_Boots", "displayName": "Boots"}));
+    }
+
+    /// The items list needs no ActorInfo table: one that cannot be read names no item after another actor, and the
+    /// items with a name of their own are named as before.
+    #[test]
+    fn an_unreadable_actor_info_leaves_the_items_list_whole() {
+        let v = Scratch::new("data-names-broken");
+        v.write("romfs/RSDB/ActorInfo.Product.110.rstbl.byml.zs", zs(b"not a table"));
+        v.write("romfs/RSDB/PouchActorInfo.Product.110.rstbl.byml.zs", zs(&rows(&[("Item_Own", vec![])])));
+        let pouch = msbt(&[("Item_Own_Name", "Own")]);
+        let sarc = content::sarc::build(&[("ActorMsg/PouchContent.msbt", pouch.as_slice())]).expect("an archive");
+        v.write("romfs/Mals/USen.Product.110.sarc.zs", zs(&sarc));
+        let mut b = FakeBuilder::new("data-names-broken");
+        b.version_dir = Some(v.path().to_path_buf());
+        b.output = OutputMode::Json;
+        let (r, text) = b.run(&["data", "--json", "--lists", "items", "--language", "en-US"]);
+        assert!(r.is_ok(), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(text.trim()).expect("one document");
+        assert_eq!(doc["result"]["lists"]["items"], json!([{"name": "Item_Own", "displayName": "Own"}]));
     }
 
     /// A version the launcher manages: its game's files are not at the version folder's top but in the game folder its
