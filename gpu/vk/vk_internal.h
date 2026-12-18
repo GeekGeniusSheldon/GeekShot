@@ -653,6 +653,16 @@ uint64_t memory_in_place_part();
 /// (longshot) The buffer pools have VRAM mirrors (vk_memory.cpp mirror_on): the GPU reads the copies the replay makes of guest
 /// memory, not guest memory itself (but for a pool bound in place: memory_in_place_part)
 bool memory_mirrors_on();
+/// (longshot, async DLSS) What the GPU would read of guest memory itself in a frame's tail (after the gameplay upscale) is copied into
+/// the recording's stream as the submission had it: the next frame's work goes before it. memory_tail_copies: whether it is on.
+/// memory_tail_begin / _end: around the tail, on the recording thread; _end true where every read of it was copied.
+/// memory_tail_in_place: a read that was not (why: TailMiss)
+enum TailMiss { TAIL_BIG, TAIL_GPU_WRITTEN, TAIL_NO_ROOM, TAIL_POOL, TAIL_POINTERS, TAIL_MISS_COUNT };
+bool memory_tail_copies();
+void memory_tail_begin();
+bool memory_tail_end();
+bool memory_tail_open();
+void memory_tail_in_place(TailMiss why, uint64_t at, uint64_t size);
 /// RX_VK_TEX_CAPTURE (on with the capture; =0 off): the storage of a texture uploaded from guest memory joins the
 /// capture (its pool up to 256 MB, else its 2 MB regions), and what the capture took of it is kept for the uploads
 void memory_note_texture_upload(uint64_t guest, uint64_t size);

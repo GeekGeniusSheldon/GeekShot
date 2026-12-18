@@ -148,6 +148,7 @@ static int lost_calls = 0;
 }
 struct Dev { VkDevice device = VK_NULL_HANDLE; } dev;
 static VkSemaphore timeline = (VkSemaphore)(uintptr_t)1, rec_timeline = (VkSemaphore)(uintptr_t)2;
+static const VkSemaphore& rec_done_semaphore(uint64_t) { return rec_timeline; }   // (async DLSS: no submit went past a held tail)
 static VkResult wait_gives = VK_TIMEOUT;
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(VkDevice, const VkSemaphoreWaitInfo*, uint64_t) { return wait_gives; }
 VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice, VkSemaphore, uint64_t* v) {

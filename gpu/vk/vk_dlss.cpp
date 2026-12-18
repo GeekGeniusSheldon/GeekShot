@@ -304,6 +304,35 @@ void drop_image(Image& im) {
     im = {};
 }
 
+/// Async DLSS's own (vk_dlss.h): a second feature, for the compute queue, its command buffers and its timeline
+struct AsyncDlss {
+    NVSDK_NGX_DLSS_Create_Params cp{};   // (the graphics queue's feature as it was made last, and how many times)
+    unsigned quality_preset = 0, other_preset = 0;
+    uint64_t made = 0, have = 0;   // (have: the one this feature copies)
+    NVSDK_NGX_Parameter* params = nullptr;
+    NVSDK_NGX_Handle* feature = nullptr;
+    bool reset = true, failed = false;
+    static constexpr uint64_t RING = 8;
+    VkCommandPool pool[RING]{};
+    VkCommandBuffer cmd[RING]{};
+    VkSemaphore tl = VK_NULL_HANDLE;
+    std::recursive_mutex mu;   // (due and sent: the render thread's and the recorder's)
+    uint64_t sent = 0, due = 0;   // (jobs sent; the kept job's value on the recordings' timeline, 0 none kept)
+    bool pending = false;
+    uint64_t live_since = 0;   // (the frame g_dlss_async_live was set at)
+};
+AsyncDlss& async_dlss() { static AsyncDlss x; return x; }
+void async_made(const NVSDK_NGX_DLSS_Create_Params& cp, unsigned quality_preset, unsigned other_preset) {
+    AsyncDlss& a = async_dlss();
+    a.cp = cp, a.quality_preset = quality_preset, a.other_preset = other_preset, a.made++;
+}
+void async_release() {   // (with the graphics queue's: another engine chosen, or the chain idle)
+    g_dlss_async_live.store(false, std::memory_order_relaxed);
+    AsyncDlss& a = async_dlss();
+    if (!a.feature) return;
+    temporal_later([old = a.feature] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
+    a.feature = nullptr, a.have = 0;
+}
 bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags extra = 0) {
     if (im.image && im.format == format && im.width == w && im.height == h) return true;
     drop_image(im);
@@ -311,6 +340,9 @@ bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uin
     ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
     ic.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | extra;
+    const uint32_t both_families[2] = {dev.queue_family, g_dlss_async_family};   // (async DLSS: DLSS 5's images, used on both queues)
+    if (dlss_async_on())
+        ic.sharingMode = VK_SHARING_MODE_CONCURRENT, ic.queueFamilyIndexCount = 2, ic.pQueueFamilyIndices = both_families;
     if (!create_image(ic, im.image, im.memory)) return im = {}, false;
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = im.image, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format;
@@ -1559,6 +1591,7 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     s.feature_aa = mode == NVSDK_NGX_PerfQuality_Value_DLAA;
     feature_quality.store(quality, std::memory_order_relaxed);
     s.features_made++;
+    async_made(cp, preset_for_mode(true), other_preset);
     logf("vk: NVIDIA DLSS: feature create size %ux%u (%s), input resources %ux%u", create_w, create_h,
          largest_w ? "the largest render size it is given" : "recommended", max_w, max_h);
     if (s.features_made > 1) perf_event(perf_report::kDlssRecreated);   // (made again in play: a stall)
@@ -1625,6 +1658,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
 
 void release() {
     State& s = st();
+    async_release();
     s.refusal = {};   // (another engine chosen, or the chain idle: DLSS asked again makes its feature again)
     if (!s.feature) return;
     NVSDK_NGX_Handle* old = s.feature;
@@ -1698,6 +1732,7 @@ void dlss_nr_idle() {
     if (!temporal_wanted() && texture_frame_no()-st().nr_last_eval>120) drop_nr();
 }
 // (no feature of DLSS's own is needed: the chain gives the upscaler's picture, depth and motion, whichever engine upscaled)
+bool dlss_nr_running() { return nr_metrics.requested.load(std::memory_order_relaxed) || nr_resources.load(std::memory_order_relaxed); }
 bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, TemporalImage& result) {
     // (Off with nothing of DLSS 5's made: no lock taken, so a frame never waits behind NGX's start on another thread)
     if (!nr_metrics.requested.load(std::memory_order_relaxed) && !nr_resources.load(std::memory_order_relaxed)) return false;
@@ -1830,6 +1865,178 @@ void dlss_nr_close() {
     if (done) logf("vk: DLSS 5 Neural Rendering: let go for the exit (%lld ms, its frames done on the GPU)", (long long)ms);
     else logf("vk: DLSS 5 Neural Rendering: not let go for the exit (%s): left to the process's end",
               stalled ? "no frame presented for 0.5 s" : "its frames not done on the GPU within 2 s");
+}
+
+// ---- Async DLSS (vk_dlss.h). Its command buffers are its own: the calls on them, its submits and its waits are the driver's (vkx), as
+// vk_work.h's would wait for the recorder, which has no part in them ----
+namespace {
+bool async_fail(const char* why, unsigned code = 0) {
+    async_dlss().failed = true;
+    logf("vk: async DLSS: off for this run: %s (%#x)", why, code);
+    return false;
+}
+void async_barrier(VkCommandBuffer c) {
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.memoryBarrierCount = 1, d.pMemoryBarriers = &b;
+    (::vkx::vkCmdPipelineBarrier2)(c, &d);
+}
+bool async_start() {
+    AsyncDlss& a = async_dlss();
+    if (a.tl) return true;
+    if (!g_dlss_async_queue) return async_fail("the device has no queue of a compute-only family");
+    if (!dlss_async_rec_timeline()) return async_fail("the recordings have no timeline (RX_VK_PER_QUEUE_FENCES=0)");
+    for (uint64_t i = 0; i < AsyncDlss::RING; i++) {
+        VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pc.queueFamilyIndex = g_dlss_async_family;
+        if (vkCreateCommandPool(dev.device, &pc, nullptr, &a.pool[i]) != VK_SUCCESS) return async_fail("no command pool");
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = a.pool[i], ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ai.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(dev.device, &ai, &a.cmd[i]) != VK_SUCCESS) return async_fail("no command buffer");
+    }
+    VkSemaphoreTypeCreateInfo ty{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    ty.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo sc{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ty};
+    if (vkCreateSemaphore(dev.device, &sc, nullptr, &a.tl) != VK_SUCCESS) return a.tl = VK_NULL_HANDLE, async_fail("no timeline");
+    return true;
+}
+/// The feature made as the graphics queue's is (every job done: the old one is let go at once)
+bool async_make(VkCommandBuffer c) {
+    AsyncDlss& a = async_dlss();
+    if (a.feature) NVSDK_NGX_VULKAN_ReleaseFeature(a.feature), a.feature = nullptr;
+    if (!a.params && (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&a.params)) || !a.params)) return async_fail("no NGX parameters");
+    NVSDK_NGX_Parameter_SetUI(a.params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, a.quality_preset);
+    for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
+                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
+        NVSDK_NGX_Parameter_SetUI(a.params, k, a.other_preset);
+    NVSDK_NGX_DLSS_Create_Params cp = a.cp;
+    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    const NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT(c, 1, 1, &a.feature, a.params, &cp);
+    note_other_work();
+    if (NVSDK_NGX_FAILED(r) || !a.feature) return a.feature = nullptr, async_fail("NGX refused its feature", (unsigned)r);
+    async_barrier(c);
+    a.have = a.made, a.reset = true;
+    return true;
+}
+bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {
+    AsyncDlss& a = async_dlss();
+    NVSDK_NGX_Resource_VK color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
+                          output = resource(f.output, true);
+    NVSDK_NGX_VK_DLSS_Eval_Params ep{};
+    ep.Feature.pInColor = &color, ep.Feature.pInOutput = &output, ep.pInDepth = &depth, ep.pInMotionVectors = &mv;
+    ep.InJitterOffsetX = f.jitter[0], ep.InJitterOffsetY = f.jitter[1];
+    ep.InRenderSubrectDimensions = {f.render_w, f.render_h};
+    ep.InReset = a.reset || f.reset ? 1 : 0;
+    ep.InMVScaleX = ep.InMVScaleY = 1.0f;
+    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+    const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, a.feature, a.params, &ep);
+    note_other_work();
+    async_barrier(c);
+    a.reset = false;
+    return !NVSDK_NGX_FAILED(r) || async_fail("its evaluation failed", (unsigned)r);
+}
+/// The kept job to the compute queue, behind the recording with its inputs (after, on the recordings' timeline)
+void async_send(uint64_t after) {
+    AsyncDlss& a = async_dlss();
+    a.due = 0;
+    VkSemaphoreSubmitInfo w{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, g{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    w.semaphore = dlss_async_rec_timeline(), w.value = after, w.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    g.semaphore = a.tl, g.value = a.sent + 1, g.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    cb.commandBuffer = a.cmd[a.sent % AsyncDlss::RING];
+    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.waitSemaphoreInfoCount = si.signalSemaphoreInfoCount = si.commandBufferInfoCount = 1;
+    si.pWaitSemaphoreInfos = &w, si.pSignalSemaphoreInfos = &g, si.pCommandBufferInfos = &cb;
+    const VkResult r = (::vkx::vkQueueSubmit2)(g_dlss_async_queue, 1, &si, VK_NULL_HANDLE);
+    if (r == VK_ERROR_DEVICE_LOST) device_lost();
+    if (r != VK_SUCCESS) {   // (the frame's tail waits for its value: given from the CPU after the jobs before it, the picture one frame old)
+        async_fail("its submit failed", (unsigned)r);
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1, wi.pSemaphores = &a.tl, wi.pValues = &a.sent;
+        VkSemaphoreSignalInfo gi{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+        gi.semaphore = a.tl, gi.value = a.sent + 1;
+        if ((::vkx::vkWaitSemaphores)(dev.device, &wi, 2000000000ull) != VK_SUCCESS || vkSignalSemaphore(dev.device, &gi) != VK_SUCCESS)
+            device_lost("the graphics driver refused DLSS's submit on the compute queue");
+    }
+    a.sent++;
+}
+bool async_move(const TemporalFrame& f, TemporalImage& show, const char*& why, bool hdr) {
+    AsyncDlss& a = async_dlss();
+    if (a.failed) why = "it failed earlier";
+    if (!a.tl && (why || !async_start())) return false;
+    // (the job of the frame before, if it is still kept: sent now, once the submit it waits for is made. The recorder may send it
+    // meanwhile: the lock only for each look)
+    for (const auto t0 = std::chrono::steady_clock::now(); !a.failed;) {
+        {
+            std::lock_guard lk(a.mu);
+            if (!a.due) break;
+        }
+        dlss_async_due(dlss_async_rec_sent());
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(2)) return async_fail("the recording its inputs are from was never submitted");
+        std::this_thread::yield();
+    }
+    // (this recording waits for every job so far: it writes the images the one before last read)
+    if (a.sent) dlss_async_wait_on(a.sent);
+    if (why) g_dlss_async_live.store(false, std::memory_order_relaxed);
+    if (why || !a.made) return false;
+    // (what the GPU writes is tracked from here on: on this queue once every frame that may still be on the GPU was)
+    const uint64_t now = texture_frame_no();
+    if (!g_dlss_async_live.exchange(true, std::memory_order_relaxed)) a.live_since = now;
+    if (now - a.live_since < 8) return false;
+    uint64_t done = 0;
+    (::vkx::vkGetSemaphoreCounterValue)(dev.device, a.tl, &done);
+    const bool make = !a.feature || a.have != a.made;
+    if (a.sent - done >= AsyncDlss::RING || (make && a.sent > done)) return false;   // (for the moment)
+    const uint64_t i = a.sent % AsyncDlss::RING;
+    const VkCommandBuffer c = a.cmd[i];
+    (::vkx::vkResetCommandPool)(dev.device, a.pool[i], 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    (::vkx::vkBeginCommandBuffer)(c, &bi);
+    async_barrier(c);
+    const bool ok = (!make || async_make(c)) && async_evaluate(c, f);
+    show = f.output;
+    if (ok && dlss_nr_running()) {   // (DLSS 5 right behind it)
+        TemporalFrame nf = f;
+        TemporalImage nr;
+        nf.nr_scale = dlss_nr_scale();
+        if (dlss_nr_chain(c, nf, hdr, nr)) show = nr;
+        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (what it recorded through vk_work.h is in c before its end)
+    }
+    const bool ended = (::vkx::vkEndCommandBuffer)(c) == VK_SUCCESS;
+    if (ok && !ended) async_fail("its commands were not recorded");
+    return a.pending = ok && ended;
+}
+} // namespace
+bool dlss_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not, bool hdr) {
+    const bool moved = async_move(f, show, why_not, hdr);
+    if (!moved) async_dlss().reset = true;
+    static const char* told = "";
+    static int lines = 0;
+    if ((moved || why_not) && told != why_not && lines < 40) {
+        told = why_not, lines++;
+        if (why_not) logf("vk: async DLSS: DLSS on the graphics queue now: %s", why_not);
+        else logf("vk: async DLSS: DLSS%s on the compute queue, beside the next frame", dlss_nr_running() ? " and DLSS 5" : "");
+    }
+    return moved;
+}
+bool dlss_async_pending() { return async_dlss().pending; }
+uint64_t dlss_async_next() { return async_dlss().sent + 1; }
+uint64_t dlss_async_sent() { std::lock_guard lk(async_dlss().mu); return async_dlss().sent; }
+VkSemaphore dlss_async_timeline() { return async_dlss().tl; }
+void dlss_async_hold(uint64_t due) {
+    AsyncDlss& a = async_dlss();
+    std::lock_guard lk(a.mu);
+    a.pending = false, a.due = due;
+    dlss_async_due(dlss_async_rec_sent());
+}
+void dlss_async_due(uint64_t sent) {
+    AsyncDlss& a = async_dlss();
+    std::lock_guard lk(a.mu);
+    if (a.due && sent >= a.due) async_send(a.due);
 }
 
 bool dlss_built() { return true; }
@@ -2677,7 +2884,15 @@ void dlss_nr_idle() {}
 bool dlss_nr_pending() { return false; }
 bool dlss_nr_closing() { return false; }
 void dlss_nr_close() {}
+bool dlss_nr_running() { return false; }
 bool dlss_nr_chain(VkCommandBuffer, TemporalFrame&, bool, TemporalImage&) { return false; }
+bool dlss_async_pending() { return false; }
+void dlss_async_hold(uint64_t) {}
+void dlss_async_due(uint64_t) {}
+bool dlss_async_move(const TemporalFrame&, TemporalImage&, const char*, bool) { return false; }
+VkSemaphore dlss_async_timeline() { return VK_NULL_HANDLE; }
+uint64_t dlss_async_next() { return 0; }
+uint64_t dlss_async_sent() { return 0; }
 bool dlss_nr_offered() { return false; }
 bool dlss_built() { return false; }
 dlss_nr::Issue dlss_nr_check(bool) { nr_issue_set(dlss_nr::Issue::not_built); return dlss_nr::Issue::not_built; }

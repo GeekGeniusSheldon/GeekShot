@@ -154,6 +154,10 @@ static bool g_fake_depth_write = false;
 static bool target_write_mask(const Program&, const NvnState&, int i) { return (g_fake_color_mask >> i) & 1; }
 static bool depth_writes_enabled(const NvnState&, const Targets& at) { return g_fake_depth_write && at.depth != nullptr; }
 static bool writes_sampled_target(uint16_t writes, uint16_t sampled_targets) { return (writes & sampled_targets) != 0; }
+// (async DLSS: no frame's tail is recorded here)
+enum TailMiss { TAIL_POINTERS };
+[[maybe_unused]] static bool memory_tail_open() { return false; }
+[[maybe_unused]] static void memory_tail_in_place(TailMiss, uint64_t, uint64_t) {}
 #include "cut/cmdfast_tpl.inc"
 #include "cut/cmdfast_push.inc"
 #include "cut/cmdfast_match.inc"

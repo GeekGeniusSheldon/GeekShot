@@ -3,6 +3,8 @@
 // game's network runs.
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <vector>
 #include "dlss_nr_support.h"
 #include "dlss_nr_settings.h"
@@ -16,6 +18,38 @@ struct TemporalEngine;
 struct TemporalFrame;
 struct TemporalImage;
 
+// ---- Async DLSS (on; RX_VK_ASYNC_DLSS=0: off): DLSS, and DLSS 5 behind it, on a compute queue beside the next frame's first work. What follows
+// them in the frame is recorded as a tail of its own, held back until they are done (vk_replay.cpp frame_tail_submit) ----
+inline bool dlss_async_wanted() {   // (the switch)
+    static const bool on = env_on_or("RX_VK_ASYNC_DLSS", 1);
+    return on;
+}
+inline VkQueue g_dlss_async_queue = VK_NULL_HANDLE;   // (vk_main.cpp: a queue of a compute-only family, none: null)
+inline uint32_t g_dlss_async_family = UINT32_MAX;
+inline bool dlss_async_on() { return g_dlss_async_queue != VK_NULL_HANDLE; }
+/// DLSS draws the upscale and may run on that queue: only then is anything tracked or copied for it
+inline std::atomic<bool> g_dlss_async_live{false};
+/// This frame's DLSS recorded for the compute queue, show: the picture it will have made. why_not: what keeps it on the graphics queue
+/// this frame (null: nothing), then only kept behind the jobs so far. False: the caller draws it as always
+bool dlss_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not, bool hdr);
+bool dlss_async_pending();            // (a job recorded, its recording not ended yet)
+void dlss_async_hold(uint64_t due);   // (the job kept until the recordings' timeline value due has been given out)
+/// The kept job sent once the submit it waits for is made (sent: the newest). Not before: a compute job waiting for a submit not made
+/// yet, the presenter in its present with the queue's lock and the recorder waiting for that lock stopped each other for good
+void dlss_async_due(uint64_t sent);
+uint64_t dlss_async_next();   // (the job just recorded, not sent yet: its value on the timeline below)
+uint64_t dlss_async_sent();
+VkSemaphore dlss_async_timeline();
+// (vk_replay.cpp)
+uint64_t dlss_async_rec_sent();
+VkSemaphore dlss_async_rec_timeline();
+void dlss_async_wait_on(uint64_t value);   // (the recording being made waits on the GPU for that job)
+bool dlss_async_can_split();
+void dlss_async_tail_add(std::function<void(VkCommandBuffer)> f);   // (what the tail begins with, recorded once its recording has begun)
+bool dlss_async_tail_any();
+void dlss_async_wrote(uint32_t id);   // (an image written: noted while the tail is recorded)
+void dlss_async_drawn(uint32_t id);   // (a pass with draws into it ended)
+
 /// Whether this build has DLSS in it (LONGSHOT_NGX)
 bool dlss_built();
 
@@ -23,6 +57,7 @@ bool dlss_built();
 /// The model's working size this frame, a percent of the picture (the DLSS 5 model resolution row's)
 int dlss_nr_scale();
 void dlss_nr_idle();
+bool dlss_nr_running();   // (asked for, or something of it still made)
 bool dlss_nr_pending();   // (a check asked for (dlss_nr_retry) waits for the recording thread)
 /// Before the process exits (mkwvk_close_asked): DLSS 5 made no more, and what it made let go by the recording thread once
 /// the frames that used it are done on the GPU, waited for (2 s at most)

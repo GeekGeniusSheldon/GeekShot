@@ -88,6 +88,9 @@ VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) {
   copies++;
   return VK_SUCCESS;
 }
+// (RX_VK_ASYNC_DLSS off: no frame's tail held, the copy submitted at once)
+bool frame_tail_open = false;
+VkResult frame_tail_submit(const VkSubmitInfo2& si, VkFence fence, bool, bool) { return submit_or_retry(si, fence); }
 // (frame generation's present ahead, NVIDIA Reflex, AMD Anti-Lag 2, DLSS-G: none here)
 struct PendingPresent { bool used = false; uint32_t index = 0; VkFence done = 0; VkSwapchainKHR swapchain = 0;
   uint64_t reflex_frame = 0, antilag_frame = 0, swapchain_generation = 0; };

@@ -15,7 +15,12 @@ static uint64_t mem_rec_value = 0, mem_completed = 0;   // (the recording being 
 
 static bool hidden;
 static bool memory_u8_hidden(uint64_t at, uint64_t) { return hidden && at == 0x1080; }
+// (RX_VK_ASYNC_DLSS notes the writes on every card, and the tail's copies are looked up again after each)
+static bool tail_copies = false;
+static int rebinds = 0;
+static bool memory_tail_copies() { return tail_copies; }
 #include "cut/u8_notes.inc"
+void tail_rebind() { rebinds++; }
 
 // (the notes kept apart and in order, as the lookups need them)
 static bool apart() {
@@ -28,7 +33,12 @@ int main() {
     // (a card with 8-bit index buffers widens nothing: nothing noted)
     dev.index_uint8 = true;
     memory_u8_writes_note(0x1000, 0x100);
-    CHECK(!(u8_writes_n.load() != 0) && !memory_u8_written(0x1000, 0x100));
+    CHECK(!(u8_writes_n.load() != 0) && !memory_u8_written(0x1000, 0x100) && rebinds == 0);
+    // (but with the tail's copies: noted on it too, and the copies looked up again)
+    tail_copies = true, mem_rec_value = 1;
+    memory_u8_writes_note(0x1000, 0x100);
+    CHECK(memory_u8_written(0x1000, 0x100) && rebinds == 1);
+    tail_copies = false, mem_completed = 1, u8_writes.clear(), u8_writes_n = 0;
     dev.index_uint8 = false;
 
     // (noted while one thread records, seen while another does: with Threaded rendering off each submitting thread records

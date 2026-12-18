@@ -1202,6 +1202,17 @@ bool create_device() {
     // priority, if one was asked, is this queue's too. None to spare: on the replay's queue, as before
     const int headset_queue = headset::own_queue(families[dev.queue_family].queueCount, gate_queue ? 2 : 1);
     if (headset_queue >= 0) queues(dev.queue_family, (uint32_t)headset_queue + 1);
+    // (async DLSS, vk_dlss.h: a queue of a compute-only family for DLSS, not the presents' one)
+    uint32_t async_index = 0;
+    if (dlss_built() && dlss_async_wanted() && dev.props.vendorID == 0x10DE) {   // (NVIDIA: DLSS runs on no other)
+        for (uint32_t i = 0; i < n && g_dlss_async_family == UINT32_MAX; i++) {
+            const uint32_t at = i == compute_family ? 1 : 0;
+            if ((families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == VK_QUEUE_COMPUTE_BIT && families[i].queueCount > at)
+                g_dlss_async_family = i, async_index = at;
+        }
+        if (g_dlss_async_family != UINT32_MAX) queues(g_dlss_async_family, async_index + 1);
+        logf("vk: async DLSS: %s", g_dlss_async_family != UINT32_MAX ? "on, a compute queue for it (RX_VK_ASYNC_DLSS=0: off)" : "off, the GPU has no compute queue to spare");
+    }
     // (longshot) The queues' global priority (VK_KHR_global_priority, else VK_EXT_global_priority): the replay's queue's is
     // the device policy's (device_policy.h replay_queue_priority: none by default; with the Debug tab's Game queue priority
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
@@ -1384,6 +1395,7 @@ bool create_device() {
     if (compute_family != UINT32_MAX) vkGetDeviceQueue(dev.device, compute_family, 0, &dev.present_queue), dev.present_family = compute_family;
     if (gate_queue) vkGetDeviceQueue(dev.device, dev.queue_family, 1, &dev.present_queue), dev.present_family = dev.queue_family;
     dev.headset_queue = VK_NULL_HANDLE;
+    if (g_dlss_async_family != UINT32_MAX) vkGetDeviceQueue(dev.device, g_dlss_async_family, async_index, &g_dlss_async_queue);
     if (headset_queue >= 0)
         vkGetDeviceQueue(dev.device, dev.queue_family, (uint32_t)headset_queue, &dev.headset_queue), dev.headset_queue_index = (uint32_t)headset_queue;
     {

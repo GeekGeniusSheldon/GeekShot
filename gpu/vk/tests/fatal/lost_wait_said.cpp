@@ -16,6 +16,8 @@ static int lost_calls = 0;
 [[maybe_unused]] static void device_lost(const char* = nullptr) { lost_calls++; }
 struct Dev { VkDevice device = VK_NULL_HANDLE; } dev;
 static VkSemaphore timeline = (VkSemaphore)(uintptr_t)1, rec_timeline = (VkSemaphore)(uintptr_t)2;
+// (RX_VK_ASYNC_DLSS off: no recording goes past a held tail)
+static const VkSemaphore& rec_done_semaphore(uint64_t) { return rec_timeline; }
 static VkResult wait_gives = VK_TIMEOUT;
 static uint64_t counter = 0;
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(VkDevice, const VkSemaphoreWaitInfo*, uint64_t) { return wait_gives; }

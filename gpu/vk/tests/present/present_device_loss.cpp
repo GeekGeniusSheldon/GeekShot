@@ -16,7 +16,7 @@ TEST_CASE("each presentation call site reports a lost device") {
     for (std::string l; std::getline(in, l);) lines.push_back(l);
     const std::regex routed(R"(^\s*if \(\w+ == VK_ERROR_DEVICE_LOST\) device_lost\(\);\s*$)");
     for (const std::string call : {"vkWaitForFences", "vkAcquireNextImageKHR", "vkResetFences", "vkResetCommandPool", "vkBeginCommandBuffer",
-                                   "vkEndCommandBuffer", "submit_or_retry", "vkQueuePresentKHR"}) {
+                                   "vkEndCommandBuffer", "frame_tail_submit", "vkQueuePresentKHR"}) {
         CAPTURE(call);
         const std::regex at("\\b" + call + "\\(");
         int found = 0;

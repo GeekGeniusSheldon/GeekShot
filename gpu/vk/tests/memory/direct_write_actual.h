@@ -3,6 +3,13 @@
 #include "gpu/vk/page_marks.h"
 using mkwvk::PageMarks;
 #include "cut/dw_pages.inc"
+// (async DLSS: a frame's tail, its own stamp and its copies, which a case gives; none: bound in place)
+inline std::atomic<uint64_t> tail_stamp{0};
+inline bool tail_open = false, tail_clean = true;
+inline uint64_t tail_bytes = 0;
+inline BufferRef (*tail_gives)(uint64_t guest, uint64_t size) = nullptr;
+inline BufferRef tail_copy(uint64_t, uint64_t guest, uint64_t size) { return tail_gives ? tail_gives(guest, size) : BufferRef{}; }
+inline void update_bind_stamp_fast() {}
 #include "cut/dw_page_fns.inc"
 #include "cut/dw_bind_memo.inc"
 ;
@@ -21,3 +28,4 @@ int64_t st_sparse_in_place = 0, st_sparse_mixed = 0, st_sparse_past = 0;
 ;
 std::vector<GuestPool> guest_pools;
 #include "cut/dw_bind.inc"
+#include "cut/dw_tail.inc"

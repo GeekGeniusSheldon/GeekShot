@@ -7,7 +7,7 @@ ls_test(safe_frees SOURCES safe_frees.cpp CUTS frees_reactive_dead frees_reactiv
         frees_fsr3_dead frees_fsr3 FLAGS -Wno-unused-function WARN)
 ls_test(commit_room SOURCES commit_room.cpp WARN)
 ls_test(direct_buffer_writes SOURCES direct_buffer_writes.cpp CUTS dw_dims dw_heat dw_buffer_ref dw_pool dw_tl_pool dw_write_back
-        dw_pages dw_page_fns dw_bind_memo dw_span_memo dw_span_memo_table dw_span_fns dw_sparse dw_guest_pool dw_bind
+        dw_pages dw_page_fns dw_bind_memo dw_span_memo dw_span_memo_table dw_span_fns dw_sparse dw_guest_pool dw_bind dw_tail
         NO_DOCTEST INCLUDES FLAGS -O0 WARN)
 # (batch 11: the imports of guest memory: their attempts and log, the table's reach, spans, windows, write watches)
 ls_test(import_log SOURCES import_log.cpp CUTS import_log_guest_pool import_log_holds import_log_attempt import_log_close
@@ -74,7 +74,7 @@ ls_test(range_walk SOURCES range_walk.cpp CUTS late_rangewalk FLAGS -O2 WARN)
 ls_test(ubo_ssbo_fast SOURCES ubo_ssbo_fast.cpp CUTS ubo_ssbo_header INCLUDES "${REPO}/gpu/vk/tests/memory/ubo_ssbo_stubs"
         FLAGS -O2 -Wno-unused-parameter -Wno-unused-but-set-variable WARN)
 ls_test(desc_span_fast SOURCES desc_span_fast.cpp CUTS dw_dims dw_heat dw_pool dw_tl_pool dw_write_back dw_pages dw_page_fns
-        dw_bind_memo dw_span_memo dw_span_memo_table dw_span_fns dw_sparse dw_guest_pool dw_bind ds_ub_update ds_ub_overlay
+        dw_bind_memo dw_span_memo dw_span_memo_table dw_span_fns dw_sparse dw_guest_pool dw_bind dw_tail ds_ub_update ds_ub_overlay
         ds_desc_writer ds_update_ubo ds_tex_desc_memo INCLUDES "${REPO}/gpu/vk/tests/memory/desc_span_stubs"
         FLAGS -O2 -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter WARN)
 # (left-2: buffers placed within their heap's budget, #1879)

@@ -1359,6 +1359,15 @@ struct Settled {
     Settled(const Settled&) = delete;
     Settled& operator=(const Settled&) = delete;
 };
+/// (THREAD) a scope whose calls wait for nothing of the recorder, as the recorder's own do not: submits of command buffers long
+/// ended, made with the queue's lock held on another thread, whose wait for the recorder would be for one waiting for that lock
+struct NoWait {
+    const bool was = t_recorder;
+    NoWait() { t_recorder = true; }
+    ~NoWait() { t_recorder = was; }
+    NoWait(const NoWait&) = delete;
+    NoWait& operator=(const NoWait&) = delete;
+};
 /// (THREAD) whether a part's end and submit go to the recorder (post_part): RX_VK_RECORDER_PARTS, with the recorder the mode
 inline bool parts_wanted() { return g_mode.load(std::memory_order_relaxed) == THREAD && g_parts.load(std::memory_order_relaxed); }
 /// (THREAD) a present made: the stats line's figures a frame

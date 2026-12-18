@@ -98,7 +98,7 @@ void null_storage_make() {}
 void make_stand_ins() {}
 #include "cut/dsv_flush.inc"
 #include "cut/dsv_begin.inc"
-struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; size_t upload_idx=0; part_adaptive_fast::UploadSlotState upload_state{true, true}; int adaptive_mode = 2; bool upload_eager = false; };
+struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; size_t upload_idx=0; part_adaptive_fast::UploadSlotState upload_state{true, true}; int adaptive_mode = 2; bool upload_eager = false; bool frame_tail = false, in_order = false; };
 thread_local Recording* up_rec=nullptr;
 struct {
     std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
@@ -142,6 +142,8 @@ void note_timeline_sent(uint64_t) {}
 bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (vk_memory.cpp: no sparse mirror binds here)
 void host_read_barrier(VkCommandBuffer) {}   // (vk_replay.cpp: the GPU's writes made visible to the host's reads, not the stream's)
 VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) { return vkQueueSubmit2(dev.queue, 1, &si, fence); }   // (vk_replay.cpp: no refusal here)
+void dlss_async_add_wait(const Recording&, VkSubmitInfo2&, VkSemaphoreSubmitInfo (&)[2]) {}   // (RX_VK_ASYNC_DLSS off: nothing waited for or held)
+VkResult frame_tail_submit(const VkSubmitInfo2& si, VkFence fence, bool, bool) { return submit_or_retry(si, fence); }
 #define PROF(x) ((void)0)
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue) { return VK_SUCCESS; }
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue,uint32_t count,const VkSubmitInfo2* submits,VkFence) {

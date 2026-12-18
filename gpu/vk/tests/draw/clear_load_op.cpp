@@ -33,6 +33,7 @@ struct Texture {
     bool gpu_written = false;   // (what texture_written sets, and build_descriptors reads for gfx_sampled)
     bool pack = false;          // (a texture pack's override, which texture_written detaches)
     int rendered = 0;
+    uint32_t id = 0;
 };
 
 struct Targets {
@@ -202,6 +203,8 @@ static thread_local bool mesh_batch_owed = false;
 static VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) { return cmd; }
 static VkCommandBuffer mesh_batch_emit() { return VK_NULL_HANDLE; }
 static void draw_binds_carry(VkCommandBuffer) {}
+[[maybe_unused]] static bool dlss_async_on() { return false; }   // (async DLSS off: no pass is checked against a held tail)
+[[maybe_unused]] static void dlss_async_drawn(uint32_t) {}
 static void perf_span_end(VkCommandBuffer) {}
 template <class... A> static void perf_cleared(A&&...) {}
 struct SpanRef { uint32_t count = 0; explicit operator bool() const { return count != 0; } };

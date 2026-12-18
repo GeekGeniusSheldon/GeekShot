@@ -80,6 +80,7 @@
 #endif
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "ubo_ssbo_fast.h"
+#include "vk_dlss.h"   // (async DLSS)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -1664,8 +1665,10 @@ std::mutex u8_writes_mu;
 std::vector<U8Write> u8_writes;   // (by lo, apart: merged where they meet, under the later value)
 std::atomic<size_t> u8_writes_n{0};
 uint64_t u8_writes_done = 0;   // (the GPU's progress the notes were last let go at: a note lets go again only past it)
+void tail_rebind();   // (below: memory_tail_begin)
 void memory_u8_writes_note(uint64_t guest, uint64_t size) {
-    if (dev.index_uint8 || !guest || !size || guest > UINT64_MAX - size) return;
+    if ((dev.index_uint8 && !memory_tail_copies()) || !guest || !size || guest > UINT64_MAX - size) return;
+    tail_rebind();   // (a copy the tail made of this range before the write is not bound again after it)
     uint64_t lo = guest, hi = guest + size, value = mem_rec_value;
     std::lock_guard lk(u8_writes_mu);
     if (const uint64_t done = mem_completed; done != u8_writes_done) {   // (the GPU's done ones let go first: in guest memory)
@@ -5908,8 +5911,9 @@ uint64_t mirror_small_cap() {
 }
 bool mirror_upload = false;   // (a submission is being recorded: its upload command buffer takes the syncs)
 bool mem_check_recording_open() { return mirror_upload; }   // (RX_VK_MEM_CHECK: read where a take or a collection begins)
+std::atomic<uint64_t> tail_stamp{0};   // (async DLSS: the frame's tail's own, 0 outside it: tail_rebind)
 inline uint64_t calc_bind_stamp() {
-    return pools_gen.load(std::memory_order_relaxed) ^ (mirror_epoch * 0x9E3779B97F4A7C15ull) ^
+    return tail_stamp.load(std::memory_order_relaxed) ^ pools_gen.load(std::memory_order_relaxed) ^ (mirror_epoch * 0x9E3779B97F4A7C15ull) ^
            (mirror_upload ? 0xD6E8FEB86659FD93ull : 0ull);
 }
 inline void update_bind_stamp_fast() {
@@ -7129,6 +7133,58 @@ bool memory_rb_refresh(VkCommandBuffer up) {
     return true;
 }
 
+// ---- (longshot) Async DLSS: the frame's tail after the gameplay upscale, read from copies (vk_internal.h) ----
+// The tail runs on the GPU after the next frame's first recordings, whose uploads would change what it reads of guest memory (the
+// Market: ~100 ranges and ~19 KB a frame). So its reads are copied as they are bound. A range the GPU itself writes and has not done yet
+// has no bytes to copy, and one past kTailRange is not worth it: bound in place, and that tail goes in the queue's order. What the tail
+// writes in guest memory is bound in place as ever
+namespace {
+constexpr uint64_t kTailRange = 1u << 20, kTailBytes = 4u << 20;   // (a range's most, a tail's)
+bool tail_open = false, tail_clean = true;
+uint64_t tail_bytes = 0;
+BufferRef tail_copy(uint64_t gpu, uint64_t guest, uint64_t size) {
+    if (size > kTailRange || tail_bytes + size > kTailBytes) return memory_tail_in_place(TAIL_BIG, gpu, size), BufferRef{};
+    if (memory_u8_written(guest, size)) return memory_tail_in_place(TAIL_GPU_WRITTEN, gpu, size), BufferRef{};
+    static thread_local std::vector<uint8_t> bytes;
+    if (bytes.size() < size) bytes.resize(size);
+    BufferRef r;
+    if (memory_read_as_submitted(gpu, bytes.data(), size)) r = stream_copy(bytes.data(), size);
+    if (!r) return memory_tail_in_place(TAIL_NO_ROOM, gpu, size), BufferRef{};
+    tail_bytes += size;
+    return r;
+}
+} // namespace
+bool memory_tail_copies() { return g_dlss_async_live.load(std::memory_order_relaxed); }
+bool memory_tail_open() { return tail_open; }
+/// The bindings remembered from here on are the tail's own, copies, and those from before are not bound in it. By a stamp of its own:
+/// the pools are where they were, so the threads' pool caches (pools_gen) stay, and after the tail so do the bindings from before it
+void tail_rebind() {
+    if (!tail_open) return;
+    static uint64_t n = 0;
+    tail_stamp.store(++n * 0xA0761D6478BD642Full, std::memory_order_relaxed);
+    update_bind_stamp_fast();
+}
+void memory_tail_begin() {
+    tail_open = true, tail_clean = true, tail_bytes = 0;
+    tail_rebind();
+}
+bool memory_tail_end() {
+    if (!tail_open) return false;
+    tail_open = false;
+    tail_stamp.store(0, std::memory_order_relaxed);
+    update_bind_stamp_fast();
+    return tail_clean;
+}
+void memory_tail_in_place(TailMiss why, uint64_t at, uint64_t size) {
+    if (!tail_open) return;
+    tail_clean = false;
+    static int said[TAIL_MISS_COUNT];
+    if (said[why]++ < 4)
+        logf("vk: async DLSS: a frame's end reads %#llx +%#llx in place (%s): sent in order",
+             (unsigned long long)at, (unsigned long long)size, why == TAIL_BIG ? "too big to copy" : why == TAIL_GPU_WRITTEN ? "written by the GPU"
+             : why == TAIL_NO_ROOM ? "not copied" : why == TAIL_POOL ? "the pool itself" : "a program that follows the game's pointers");
+}
+
 BufferRef gpu_buffer(uint64_t gpu, uint64_t size) {
     uint64_t avail = 0;
     if (!host->gpu_ptr(gpu, &avail) || avail < size) return {};
@@ -7138,6 +7194,7 @@ BufferRef gpu_buffer(uint64_t gpu, uint64_t size) {
     if (!p) return {};
     if (p->last_value < mem_rec_value) p->last_value = mem_rec_value;   // (in use: not given back under it, imports_give_back)
     note_in_place_read();   // (the pool itself, read by the GPU where the caller's work runs)
+    memory_tail_in_place(TAIL_POOL, gpu, size);
     return {p->buffer, guest - p->lo, size, p->address + (guest - p->lo)};
 }
 
@@ -7481,6 +7538,7 @@ BufferRef gpu_buffer_bind_imported(uint64_t gpu, uint64_t size, uint64_t* to_end
     Pool& p = (--it)->second;
     if (!p.buffer || gpu < p.lo || gpu >= p.hi || size > p.hi - gpu) return {};
     if (mirror_on() && mirror_upload && p.mstate != Pool::MIRROR_REFUSED) return {};
+    memory_tail_in_place(TAIL_POOL, gpu, size);
     alias_dirty = true;   // (as pool_of: recorded work reaches it from here on, memory_admit)
     if (p.last_value < mem_rec_value) p.last_value = mem_rec_value;
     note_in_place_read(!mirror_upload);
@@ -7519,6 +7577,11 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
                 }
             }
         }
+    }
+    if (tail_open && !written && size) {   // (async DLSS: the same range again in this tail, else its copy; else in place below)
+        const BindMemo& m = bind_memo[bind_slot(guest, size)];
+        if (bind_memo_hit(guest, size, gpu_bind_stamp(), m.guest, m.size, m.stamp, m.ref.buffer != VK_NULL_HANDLE)) return m.ref;
+        if (const BufferRef r = tail_copy(gpu, guest, size)) return remember(r);
     }
     // (a read binding of a pool this thread found before and whose mirror is in use this submission or that has none,
     // without the lock (each draw binds several uniform buffers: the pool's lookup under the lock was ~8% of the replay's

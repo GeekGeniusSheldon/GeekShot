@@ -259,6 +259,10 @@ bool temporal_scene_depth(const Texture* in, TemporalScene& out);
 /// DEPTH_STENCIL_READ_ONLY_OPTIMAL in cmd (outside a pass) and kept alive for the frame; VK_NULL_HANDLE when none can be
 /// made. The view is the upscalers' own cache's, let go when any texture is destroyed
 VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth);
+/// (async DLSS) The scene's depth this frame's DLSS took, in an image of ours the next frame leaves alone (R32F, GENERAL
+/// layout), when DLSS ran on the compute queue. The image may be larger than this size: the scene is its top left, texel for
+/// texel. Null otherwise: the scene's own depth is there
+VkImageView temporal_tail_depth(uint32_t width, uint32_t height);
 
 /// Once a frame (the game's present): after 120 frames without an upscale by an engine (off, or the upscale not taken) the
 /// engine's own state, the chain's images and deferred frees are let go, so their video memory comes back. Nothing to do

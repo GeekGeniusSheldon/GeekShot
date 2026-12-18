@@ -123,6 +123,7 @@
 #include "shaders/mako_scale_comp_spv.h"
 #include "shaders/mako_scale_rgba_comp_spv.h"
 #include "reshade/fx_runtime.h"
+#include "vk_reactive.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -263,6 +264,10 @@ struct State {
     bool dlaa_waiting = false;
     uint64_t dlaa_wait_frame = 0;
     Image color, depth, motion, output;
+    bool async_moved = false;        // (async DLSS: the frame before's DLSS ran on the compute queue)
+    TemporalImage tail_depth;       // (async DLSS: this frame's scene depth as the prep copied it, the next frame's not over it)
+    uint64_t tail_depth_frame = 0;
+    Image alt_color, alt_depth, alt_motion, alt_output;   // (async DLSS: the other frame's, in turn)
     VkDescriptorSetLayout prep_set = VK_NULL_HANDLE, out_set = VK_NULL_HANDLE;
     VkPipelineLayout prep_layout = VK_NULL_HANDLE, out_layout = VK_NULL_HANDLE;
     VkPipeline prep = VK_NULL_HANDLE, out = VK_NULL_HANDLE;
@@ -593,6 +598,9 @@ bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uin
     ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
     ic.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | extra;
+    const uint32_t both_families[2] = {dev.queue_family, g_dlss_async_family};   // (async DLSS: used on both queues)
+    if (dlss_async_on())
+        ic.sharingMode = VK_SHARING_MODE_CONCURRENT, ic.queueFamilyIndexCount = 2, ic.pQueueFamilyIndices = both_families;
     if (!create_image(ic, im.image, im.memory)) return im = {}, false;
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = im.image, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format;
@@ -2096,7 +2104,9 @@ uint32_t bones_used(const SkinnedDraw& k) {
 /// The chain's images and buffers let go (the engine's own: its release)
 void drop_all() {
     State& s = st();
-    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.flow_under, &s.flow_over}) drop_image(*im);
+    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.flow_under, &s.flow_over,
+                      &s.alt_color, &s.alt_depth, &s.alt_motion, &s.alt_output}) drop_image(*im);
+    s.tail_depth = {}, s.tail_depth_frame = 0;
     for (auto& pb : s.pose_buffers)   // (the actor motion's poses and cameras)
         if (pb.buffer) {
             const State::PoseBuffer gone = pb;
@@ -3461,7 +3471,26 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
              cam.far_z, cam.fov_y * 57.29578f);
     }
     checkpoint_mark(cmd, key, 'e');
-    if (!engine.e->evaluate(cmd, f)) {
+    // (async DLSS, vk_dlss.h: on the graphics queue as always where what follows DLSS is not held, or takes its picture or the scene's
+    // depth at once)
+    TemporalImage async_show;
+    bool async_moved = false;
+    const bool dlss = !strcmp(engine.e->short_name, "DLSS");
+    if (dlss_async_on() && (dlss || dlss_async_sent())) {   // (another engine: behind the jobs so far, DLSS 5's images are shared with them)
+        const char* why = !dlss ? "another upscaler draws" : pre ? "DLAA before the bloom" : framegen_on() || dlssg_loaded() ? "frame generation" : reactive::wanted() ? "the reactive mask"
+                        : world_layer_any() ? "a mod's world layer" : fx_any() ? "a mod's screen effects"
+                        : reshade::enabled.load(std::memory_order_relaxed) ? "ReShade" : !dlss_async_can_split() ? "the recording cannot be split here" : nullptr;
+        async_moved = dlss_async_move(f, async_show, why, hdr);
+    }
+    if (!async_moved && s.async_moved) f.reset = true;   // (this queue's DLSS did not see the frames before)
+    s.async_moved = async_moved;
+    if (async_moved) {
+        s.tail_depth = f.depth, s.tail_depth_frame = now;
+        std::swap(s.color, s.alt_color), std::swap(s.depth, s.alt_depth);
+        std::swap(s.motion, s.alt_motion), std::swap(s.output, s.alt_output);
+    }
+    const bool evaluated = async_moved || engine.e->evaluate(cmd, f);
+    if (!evaluated) {
         if (engine.e->retry || (engine.e->retry_evaluation && engine.e->retry_evaluation())) {
             s.last_frame = 0;
             return no("its evaluation failed this frame");
@@ -3473,13 +3502,13 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     // (longshot) DLSS 5 over the upscaler's picture, before the HUD (vk_dlss.cpp dlss_nr_chain, its own barriers): its picture
     // shown instead
     f.nr_scale = dlss_nr_scale();
-    TemporalImage final_picture = f.output, nr_picture;
+    TemporalImage final_picture = async_moved ? async_show : f.output, nr_picture;
     checkpoint_mark(cmd, key, 'n');
-    if (dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;
+    if (!async_moved && dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;   // (else on the compute queue, behind DLSS)
     checkpoint_mark(cmd, key, 'o');
-    {
+    const auto output_pass = [ow, oh, sampler = native ? s.linear : s.point, final_picture, out_view = out_view, out_pipe, out_layout](VkCommandBuffer cmd) {
         const int32_t opc[2] = {(int32_t)ow, (int32_t)oh};
-        const VkDescriptorImageInfo info[2] = {{native ? s.linear : s.point, final_picture.view, VK_IMAGE_LAYOUT_GENERAL},
+        const VkDescriptorImageInfo info[2] = {{sampler, final_picture.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, out_view, VK_IMAGE_LAYOUT_GENERAL}};
         VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
         w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -3490,7 +3519,9 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, out_layout, 0, 2, w);
         vkCmdPushConstants(cmd, out_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof opc, opc);
         vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);
-    }
+    };
+    if (async_moved) dlss_async_tail_add(output_pass);   // (in the frame's tail)
+    else output_pass(cmd);
     // (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: this frame's depth, motion and camera for the present's made
     // frames. Nothing unless the run asked for it)
     dlss_fg_inputs(cmd, f, cam.projection, cam.current, cam.jitter, motion);
@@ -3605,6 +3636,13 @@ VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {
     depth->last_frame = texture_frame_no();
     depth->last_value = std::max(depth->last_value, vk_retirement_value());
     return view;
+}
+
+VkImageView temporal_tail_depth(uint32_t width, uint32_t height) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const TemporalImage& d = s.tail_depth;
+    return d.view && s.tail_depth_frame == texture_frame_no() && d.width >= width && d.height >= height ? d.view : VK_NULL_HANDLE;
 }
 
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,

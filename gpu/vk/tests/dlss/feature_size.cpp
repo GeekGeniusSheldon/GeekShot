@@ -121,6 +121,9 @@ const char* test_getenv(const char* name) {
     return !std::strcmp(name, "RX_VK_DLSS_FAIL_CREATE") ? fail_create_env : nullptr;
 }
 #define getenv test_getenv
+// (async DLSS's own feature: not made here)
+static void async_made(const NVSDK_NGX_DLSS_Create_Params&, unsigned, unsigned) {}
+static void async_release() {}
 #include "cut/dlss_prepare.inc"
 #undef getenv
 #include "cut/dlss_release.inc"

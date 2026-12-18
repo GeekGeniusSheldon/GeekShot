@@ -7,6 +7,10 @@
 #include "source_text.h"
 #include "model_probe.h"
 #include "cut/present_probe.inc"
+// (RX_VK_ASYNC_DLSS: no compute queue of DLSS's here, and no frame's tail held)
+static VkQueue g_dlss_async_queue = VK_NULL_HANDLE;
+struct FrameTail { uint64_t by_idle = 0; };
+static VkResult frame_tail_flush(uint64_t FrameTail::*) { return VK_SUCCESS; }
 #include "cut/present_probe_retire.inc"
 void ordinary_close() {
 #include "cut/present_probe_retire_ordinary.inc"

@@ -95,6 +95,45 @@ static void reset_tls_caches() {
     for (auto& t : tl_pools) t = TlPool{};
 }
 
+static uint64_t g_tail_copies = 0;
+TEST_CASE("async DLSS: a held tail binds copies of its own, and what was remembered before it counts again after it") {
+    for (const bool span_fast : {false, true}) {
+        g_desc_span_fast = span_fast, g_mirrors = true, mirror_upload = true, mirror_epoch = 5, mem_rec_value = 42;
+        reset_tls_caches();
+        Pool p{};
+        p.lo = 0x10000000ull, p.hi = p.lo + 0x10000ull, p.buffer = 1000, p.mirror = 2000;
+        p.mstate = Pool::MIRROR_ON, p.synced_epoch = mirror_epoch;
+        g_pools = {&p};
+        g_tail_copies = 0;
+        tail_gives = [](uint64_t, uint64_t size) { return BufferRef{7000 + ++g_tail_copies, 0, size, 0}; };
+        const auto bound = [&](uint64_t at = 0x100) { return gpu_buffer_bind(p.lo + at, 0x100, false).buffer; };
+        CHECK(bound() == 2000);
+        const uint64_t lookups = g_pool_of_calls;
+        memory_tail_begin();
+        CHECK(bound() == 7001);   // (not the binding from before it)
+        CHECK(bound() == 7001);   // (the same range again: its copy)
+        tail_rebind();            // (a GPU write in the tail: memory_u8_writes_note)
+        CHECK(bound() == 7002);
+        CHECK(memory_tail_end());
+        CHECK(bound() == 2000);   // (no copy of the tail's outlives it)
+        CHECK(g_pool_of_calls == lookups);   // (the pool caches stay: no lookup under the lock)
+        memory_tail_begin();
+        CHECK(bound() == 7003);   // (nor does the next tail take the last one's)
+        CHECK(memory_tail_end());
+        pools_gen.fetch_add(1);   // (a pool left the table: looked up again)
+        CHECK(bound() == 2000);
+        CHECK(g_pool_of_calls == lookups + 1);
+        // (a write binding in the tail, then a read of the same pool: still its copy)
+        memory_tail_begin();
+        CHECK(gpu_buffer_bind(p.lo + 0x800, 0x100, true).buffer == 2000);
+        CHECK(bound(0x200) == 7004);
+        CHECK(memory_tail_end());
+        tail_gives = nullptr;
+        g_pools.clear();
+    }
+    reset_tls_caches();
+}
+
 TEST_CASE("gpu_buffer_bind's 8-entry span cache: parity, bounds, heat batching, eviction, pool lifetime, flushes") {
     g_desc_span_fast = true;
     g_mirrors = true;

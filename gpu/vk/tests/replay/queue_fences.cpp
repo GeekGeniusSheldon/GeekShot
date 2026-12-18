@@ -65,6 +65,8 @@ struct TestMutex {
 };
 struct { VkDevice device = 1; TestMutex present_mu; } dev;
 static VkSemaphore rec_timeline = 1;
+// (RX_VK_ASYNC_DLSS off: no recording goes past a held tail)
+static const VkSemaphore& rec_done_semaphore(uint64_t) { return rec_timeline; }
 static std::atomic<bool> pend_held{false};
 struct { std::vector<int> cbs; } pend;
 static int flush_reason = 0;

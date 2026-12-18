@@ -199,6 +199,8 @@ std::atomic<uint64_t> present_gate_handed{0};    // (the newest value handed to 
 std::mutex present_gate_mu;                      // (present_gate_upto: inside dev.present_queue_mu on the queue's path, alone on the CPU's)
 uint64_t present_gate_upto = 0;                  // (the newest value signalled or queued: present_gate_mu)
 bool present_gate_wanted();   // (below)
+bool frame_tail_holds();       // (below: a frame's tail, its window copy in it, is held)
+std::atomic<uint64_t> present_gate_deferred{0};   // (the value of a present whose copy is held: waited for only by what is submitted after that copy)
 /// (dev.present_queue_mu held) Signals the gate's value v unless a later one already was, on the presents' queue: every signal
 /// of the gate goes there, in increasing values, so they run in order (a CPU signal could overtake one still queued). Refused,
 /// the presents' queue is waited for (its signals before this one done) and v signalled from the CPU; refused again, the device
@@ -370,7 +372,8 @@ uint64_t present_gate_arm() {
              "queued signals first (RX_VK_PRESENT_GATE=0: off)", kPresentGateHoldMs);
     }
     const uint64_t v = present_gate_handed.fetch_add(1) + 1;
-    present_gate_pending.store(v);
+    // (its copy held with the frame's tail: a submit waiting for the present would stand before the copy the present waits for)
+    if (frame_tail_holds()) present_gate_deferred.store(v); else present_gate_pending.store(v);
     return v;
 }
 /// Whether this present goes through the gate: the policy's, and the presents on a queue of the replay's own family, which
@@ -619,6 +622,9 @@ struct Recording {
     VkFence fence = VK_NULL_HANDLE;
     bool submitted = false;
     uint64_t batch = 0;   // (batch_submits: the batch it went out in, waited for on batch_tl; 0: its own fence)
+    bool frame_tail = false;   // (async DLSS: of a frame's tail, its submit held back)
+    bool in_order = false;  // (async DLSS: not out of the queue's order: frame_tail_submit)
+    uint64_t dlss_job = 0;   // (async DLSS: the compute queue's job its submit waits for)
     uint64_t part = 0;    // (its number among the recordings begun: the pages it writes back are noted with it, part_rec)
     part_adaptive_fast::UploadSlotState upload_state{};
     int adaptive_mode = 1;
@@ -737,7 +743,171 @@ bool batch_on() {
     }();
     return on && batch_tl != VK_NULL_HANDLE;
 }
+
+// ---- (longshot) Async DLSS (RX_VK_ASYNC_DLSS, vk_dlss.h): a frame's tail held back. What follows DLSS (the output pass, Sharpness, the
+// HUD, the window's copy) is recorded as ever, its submits kept here and sent once its DLSS is done on the compute queue (the thread
+// below), so the next frame's first submits go past it; at the latest before the next frame's own DLSS. Everything under dev.present_mu.
+// The two timelines must not go backwards: while a tail is held the passing submits' signals of them are kept, and made by the tail's
+// last submit, the highest values
+/// The recordings that went past a held tail: rec_timeline tells of them only once the tail is out (its values must go up), so each
+/// signals its number here too, and a wait for one of them ends when it is done.
+VkSemaphore pass_timeline = VK_NULL_HANDLE;
+std::mutex passed_mu;
+std::array<uint64_t, 256> passed_recs{};   // (the newest, by number)
+void note_passed(uint64_t seq) { std::lock_guard lk(passed_mu); passed_recs[seq % passed_recs.size()] = seq; }
+const VkSemaphore& rec_done_semaphore(uint64_t seq) {   // (seq's submit made: what tells first that it is done)
+    if (!pass_timeline) return rec_timeline;
+    std::lock_guard lk(passed_mu);
+    return passed_recs[seq % passed_recs.size()] == seq ? pass_timeline : rec_timeline;
+}
+bool frame_tail_open = false;   // (the replay thread's: the recordings begun now belong to the tail)
+struct HeldSubmit {
+    std::vector<VkCommandBufferSubmitInfo> cb;
+    std::vector<VkSemaphoreSubmitInfo> wait, signal;
+    VkFence fence;
+    uint64_t reflex = 0;   // (NVIDIA Reflex: the frame it belongs to, 0 none)
+};
+struct FrameTail {
+    std::vector<HeldSubmit> held;
+    std::map<VkSemaphore, uint64_t> late;   // (the timelines' values to be signalled)
+    uint64_t job = 0, passed = 0;
+    std::chrono::steady_clock::time_point since{};
+    std::condition_variable_any cv;
+    uint64_t n = 0, by_upscale = 0, by_thread = 0, by_idle = 0, by_order = 0, passes = 0;
+    double ms = 0;
+} frame_tail;
+bool frame_tail_holds() { return !frame_tail.held.empty(); }   // (dev.present_mu held)
+std::mutex frame_tail_cv_mu;
+uint64_t frame_tail_armed = 0;
+void frame_tail_split_signals(const VkSubmitInfo2& si, std::vector<VkSemaphoreSubmitInfo>& keep) {
+    for (uint32_t i = 0; i < si.signalSemaphoreInfoCount; i++) {
+        const VkSemaphoreSubmitInfo& s = si.pSignalSemaphoreInfos[i];
+        if (s.semaphore == timeline || s.semaphore == rec_timeline) {
+            uint64_t& v = frame_tail.late[s.semaphore];
+            v = std::max(v, s.value);
+        } else keep.push_back(s);
+    }
+}
+VkResult frame_tail_flush(uint64_t FrameTail::* why) {
+    FrameTail& t = frame_tail;
+    if (t.held.empty()) return VK_SUCCESS;
+    const rec::NoWait no_wait;   // (its recordings are ended; the recorder's next submit may wait for the lock this thread holds)
+    if (dlss_async_sent() < t.job) dlss_async_due(dlss_async_rec_sent());
+    VkResult res = VK_SUCCESS;
+    for (size_t k = 0; k < t.held.size(); k++) {
+        HeldSubmit& h = t.held[k];
+        if (k + 1 == t.held.size())
+            for (const auto& [sem, v] : t.late) {
+                VkSemaphoreSubmitInfo s{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+                s.semaphore = sem, s.value = v, s.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                h.signal.push_back(s);
+            }
+        VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+        si.commandBufferInfoCount = (uint32_t)h.cb.size(), si.pCommandBufferInfos = h.cb.data();
+        si.waitSemaphoreInfoCount = (uint32_t)h.wait.size(), si.pWaitSemaphoreInfos = h.wait.data();
+        si.signalSemaphoreInfoCount = (uint32_t)h.signal.size(), si.pSignalSemaphoreInfos = h.signal.data();
+        VkLatencySubmissionPresentIdNV id{VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
+        if (h.reflex) id.presentID = h.reflex, si.pNext = &id;
+        const VkResult r = submit_or_retry(si, h.fence);
+        if (r == VK_ERROR_DEVICE_LOST) device_lost();
+        // (its fence and the timelines' values it was to signal would never come: every later wait would stand for good)
+        if (r != VK_SUCCESS) device_lost("the graphics driver refused the end of a frame held for DLSS");
+    }
+    if (const uint64_t v = present_gate_deferred.exchange(0)) present_gate_pending.store(v);   // (the copy is in the queue now)
+    t.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t.since).count();
+    t.held.clear(), t.late.clear();
+    t.*why += 1, t.passes += t.passed, t.passed = 0;
+    if (++t.n % 3600 == 0) {
+        logf("vk: async DLSS: 3600 frames: their ends held %.1f ms on average, %.1f submits of the next frame before them; sent early: %llu "
+             "before the next upscale, %llu to keep the order, %llu for an idle wait", t.ms / 3600, (double)t.passes / 3600,
+             (unsigned long long)t.by_upscale, (unsigned long long)t.by_order, (unsigned long long)t.by_idle);
+        t.by_upscale = t.by_thread = t.by_idle = t.by_order = t.passes = 0, t.ms = 0;
+    }
+    return res;
+}
+void frame_tail_thread() {
+    uint64_t seen = 0;
+    for (;;) {
+        uint64_t job;
+        {
+            std::unique_lock lk(frame_tail_cv_mu);
+            frame_tail.cv.wait(lk, [&] { return frame_tail_armed != seen; });
+            seen = frame_tail_armed;
+            job = seen >> 20;
+        }
+        VkSemaphore tl = dlss_async_timeline();
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1, wi.pSemaphores = &tl, wi.pValues = &job;
+        while ((::vkx::vkWaitSemaphores)(dev.device, &wi, 50000000ull) == VK_TIMEOUT) {
+            std::lock_guard lk(dev.present_mu.m);   // (a tail whose DLSS never went out: let go, or nothing would)
+            if (frame_tail.held.empty() || frame_tail.job != job) break;
+            dlss_async_due(dlss_async_rec_sent());
+        }
+        std::lock_guard lk(dev.present_mu.m);   // (the plain mutex: this thread hands over no parts)
+        if (!frame_tail.held.empty() && frame_tail.job == job) frame_tail_flush(&FrameTail::by_thread);
+    }
+}
+/// order: not held, nor sent before a tail that is: the queue's order as recorded (the GPU then waits for DLSS)
+VkResult frame_tail_submit(const VkSubmitInfo2& si, VkFence fence, bool tail, bool order) {
+    FrameTail& t = frame_tail;
+    if (tail) {
+        if (t.held.empty()) {
+            t.since = std::chrono::steady_clock::now(), t.passed = 0;
+            for (uint32_t i = 0; i < si.waitSemaphoreInfoCount; i++)
+                if (si.pWaitSemaphoreInfos[i].semaphore == dlss_async_timeline()) t.job = si.pWaitSemaphoreInfos[i].value;
+            static std::once_flag once;
+            std::call_once(once, [] { std::thread(frame_tail_thread).detach(); });
+            static uint64_t turn = 0;
+            { std::lock_guard lk(frame_tail_cv_mu); frame_tail_armed = t.job << 20 | (++turn & 0xfffff); }
+            t.cv.notify_one();
+        }
+        HeldSubmit h;
+        h.cb.assign(si.pCommandBufferInfos, si.pCommandBufferInfos + si.commandBufferInfoCount);
+        if (si.waitSemaphoreInfoCount) h.wait.assign(si.pWaitSemaphoreInfos, si.pWaitSemaphoreInfos + si.waitSemaphoreInfoCount);
+        frame_tail_split_signals(si, h.signal);
+        h.fence = fence;
+        if (const auto* id = (const VkLatencySubmissionPresentIdNV*)si.pNext; id && id->sType == VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV)
+            h.reflex = id->presentID;
+        t.held.push_back(std::move(h));
+        return order ? frame_tail_flush(&FrameTail::by_order) : VK_SUCCESS;
+    }
+    if (order) frame_tail_flush(&FrameTail::by_order);
+    if (t.held.empty()) return submit_or_retry(si, fence);
+    for (uint32_t i = 0; i < si.waitSemaphoreInfoCount; i++)
+        if (si.pWaitSemaphoreInfos[i].semaphore == dlss_async_timeline()) {   // (the next frame's upscale: in order from here)
+            frame_tail_flush(&FrameTail::by_upscale);
+            return submit_or_retry(si, fence);
+        }
+    std::vector<VkSemaphoreSubmitInfo> keep;
+    frame_tail_split_signals(si, keep);
+    uint64_t passing = 0;
+    if (pass_timeline)
+        for (uint32_t i = 0; i < si.signalSemaphoreInfoCount; i++)
+            if (si.pSignalSemaphoreInfos[i].semaphore == rec_timeline) {
+                keep.push_back(si.pSignalSemaphoreInfos[i]);
+                keep.back().semaphore = pass_timeline, passing = keep.back().value;
+            }
+    VkSubmitInfo2 pass = si;
+    pass.signalSemaphoreInfoCount = (uint32_t)keep.size(), pass.pSignalSemaphoreInfos = keep.empty() ? nullptr : keep.data();
+    const VkResult res = submit_or_retry(pass, fence);
+    if (passing && res == VK_SUCCESS) note_passed(passing);   // (before its number counts as sent: a waiter looks after that)
+    t.passed++;
+    return res;
+}
+std::vector<std::function<void(VkCommandBuffer)>> frame_tail_ops;
+// (the images the tail writes: dlss_async_drawn)
+std::mutex tail_image_mu;
+std::unordered_set<uint32_t> frame_tail_images;
 } // namespace
+void dlss_async_tail_add(std::function<void(VkCommandBuffer)> f) { frame_tail_ops.push_back(std::move(f)); }
+bool dlss_async_tail_any() { return !frame_tail_ops.empty(); }
+void dlss_async_wrote(uint32_t id) {
+    if (!frame_tail_open) return;
+    std::lock_guard lk(tail_image_mu);
+    frame_tail_images.insert(id);
+}
+uint64_t dlss_async_rec_sent() { return rec::parts_wanted() ? rec_seq_sent.load(std::memory_order_acquire) : rec_seq; }   // (submits really made)
+VkSemaphore dlss_async_rec_timeline() { return rec_timeline; }
 void queue_flush_locked() {   // (dev.present_mu held)
     if (pend.cbs.empty()) return;
     VkSemaphoreSubmitInfo sig[3]{{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO},
@@ -787,7 +957,7 @@ void queue_flush() {
 /// its own lock, so it is neither touched here nor waited for (a runtime stalled on it, or the headset's copy left behind by a
 /// close that gave up on it, holds neither the game nor its close). Without it, the whole device
 static VkResult renderer_queues_wait_idle() {
-    if (!dev.headset_queue) {
+    if (!dev.headset_queue && !g_dlss_async_queue) {   // (async DLSS: its queue may wait for a submit not made yet, so not waited for)
         const QueueCall named("vkDeviceWaitIdle");
         return vkDeviceWaitIdle(dev.device);
     }
@@ -798,6 +968,7 @@ static VkResult renderer_queues_wait_idle() {
 }
 void device_wait_idle_locked() {   // (dev.present_mu held)
     queue_flush_locked();
+    frame_tail_flush(&FrameTail::by_idle);
     std::lock_guard pq(dev.present_queue_mu);
     present_gate_release_locked();   // (the present gate's held submits let go: the presenter cannot signal while this lock is held)
     std::lock_guard pr(dev.presenter_queue_mu);   // (the presenter thread's queue too: every renderer queue is idle-waited)
@@ -805,6 +976,7 @@ void device_wait_idle_locked() {   // (dev.present_mu held)
 }
 bool device_idle_for_probe_locked() {   // (same locks, but retirement needs to know the wait succeeded)
     queue_flush_locked();
+    frame_tail_flush(&FrameTail::by_idle);
     std::lock_guard pq(dev.present_queue_mu);
     present_gate_release_locked();
     std::lock_guard pr(dev.presenter_queue_mu);
@@ -1422,6 +1594,7 @@ void occ_take(NvnState& s, DrawArgs& da, bool plan = false) {   // (plan: plan_r
 
 /// The next recording slot, begun, for the submission that will signal value
 Recording& begin_recording(uint64_t value) {
+    if (dlss_async_on()) dlss_async_due(dlss_async_rec_sent());
     occ_collect();
     Recording& r = recordings[recording_index];
     recording_index = (recording_index + 1) % kRecordings;
@@ -1457,6 +1630,9 @@ Recording& begin_recording(uint64_t value) {
     gprof_begin_recording(r.slot, r.cmd, r.upload);
     perf_part_begin(r.slot, r.cmd);   // (PerfInstr T1)
     r.value = value;
+    r.dlss_job = 0, r.in_order = false;
+    r.frame_tail = frame_tail_open;
+    if (frame_tail_open && !memory_tail_open()) memory_tail_begin();   // (the tail's next submission: its reads copied too)
     r.part = ++rec_part_next;
     memory_recording_part(r.part);
     const uint64_t done = completed();
@@ -1485,6 +1661,15 @@ void host_read_barrier(VkCommandBuffer cmd) {
     vkCmdPipelineBarrier2(cmd, &d);
 }
 /// (RX_VK_RECORDER_PARTS) A part's end and submit as submit_recording decides them, for the recorder thread to make
+// (async DLSS) the recording's wait for the DLSS before it on the compute queue, beside the sparse binds' one
+void dlss_async_add_wait(const Recording& r, VkSubmitInfo2& si, VkSemaphoreSubmitInfo (&w)[2]) {
+    if (!r.dlss_job) return;
+    uint32_t n = 0;
+    if (si.waitSemaphoreInfoCount) w[n++] = si.pWaitSemaphoreInfos[0];
+    w[n] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    w[n].semaphore = dlss_async_timeline(), w[n].value = r.dlss_job, w[n].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    si.waitSemaphoreInfoCount = n + 1, si.pWaitSemaphoreInfos = w;
+}
 struct PartSubmit {
     Recording* r;
     uint64_t value;    // (the timeline value it signals, when signal_value)
@@ -1614,7 +1799,9 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     si.pNext = reflex_submit_id(nullptr);   // (NVIDIA Reflex: the frame being made)
     VkSemaphoreSubmitInfo sparse_wait;   // (longshot: after the sparse mirrors' binds, RX_VK_MIRROR_SPARSE)
     if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;
-    const VkResult res = submit_or_retry(si, r.fence);
+    VkSemaphoreSubmitInfo dlss_waits[2];
+    dlss_async_add_wait(r, si, dlss_waits);
+    const VkResult res = frame_tail_submit(si, r.fence, r.frame_tail, r.in_order);
     r.submitted = res == VK_SUCCESS;
     static int failures;
     if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
@@ -1672,7 +1859,16 @@ void part_submit(const PartSubmit& s) {
             si.pNext = reflex_submit_id(nullptr, s.reflex);   // (NVIDIA Reflex: the frame it was recorded in)
             VkSemaphoreSubmitInfo sparse_wait;   // (longshot: after the sparse mirrors' binds, RX_VK_MIRROR_SPARSE)
             if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;
-            const VkResult res = submit_or_retry(si, r.fence);
+            VkSemaphoreSubmitInfo dlss_waits[2];
+            dlss_async_add_wait(r, si, dlss_waits);
+            if (r.frame_tail && n == 2) {   // (a tail's uploads at once, in the order they were made: its drawing alone is held)
+                VkSubmitInfo2 up{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+                up.commandBufferInfoCount = 1, up.pCommandBufferInfos = &cb[0];
+                if (memory_sparse_wait(&sparse_wait)) up.waitSemaphoreInfoCount = 1, up.pWaitSemaphoreInfos = &sparse_wait;
+                if (const VkResult u = submit_or_retry(up, VK_NULL_HANDLE); u != VK_SUCCESS) logf("vk: async DLSS: the uploads of a frame's end were refused (%d)", (int)u);
+                si.commandBufferInfoCount = 1, si.pCommandBufferInfos = &cb[1];
+            }
+            const VkResult res = frame_tail_submit(si, r.fence, r.frame_tail, r.in_order);
             r.submitted = res == VK_SUCCESS;
             static std::atomic<int> failures{0};
             if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
@@ -1682,6 +1878,8 @@ void part_submit(const PartSubmit& s) {
         }
     }
     if (s.seq) note_seq_sent(s.seq);
+    // (async DLSS: the kept job sent by the recorder, right after the submit it waits for, the queue's lock let go)
+    if (dlss_async_on()) dlss_async_due(dlss_async_rec_sent());
 }
 /// (RX_VK_RECORDER_PARTS) The part's end and submit to the recorder thread (rec::post_part), its number kept for the slot's reuse;
 /// not taken (no ring, the queue's lock held here): made here at once
@@ -2320,6 +2518,7 @@ void log_stage_bind(uint32_t op, int stage) {
 }
 
 void maybe_split(VkCommandBuffer& cmd);
+void dlss_async_split(VkCommandBuffer& cmd);   // (async DLSS, below)
 void skip_tail_before_dispatch(VkCommandBuffer& cmd, const NvnState& s);   // (below split_part: HOS_FRAME_SKIP_TAIL)
 std::atomic<uint64_t> skip_tail_serial{0}, skip_tail_code{0};   // (the gameplay upscale's program: skip_tail_note_upscale)
 std::atomic<uint64_t> skip_tail_presented{0};   // (the value of the newest present replayed: a frame's end, skip_tail_wait)
@@ -3092,6 +3291,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             if (s.render_enabled) {
                 skip_tail_before_dispatch(cmd, s);
                 dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor);
+                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
             }
             break;
         }
@@ -3100,6 +3300,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             if (s.render_enabled) {
                 skip_tail_before_dispatch(cmd, s);
                 dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor);
+                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);
             }
             break;
         }
@@ -3140,6 +3341,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
 // the GPU within a millisecond or two of the recording's start. Kokiri Forest 63.0 -> 67.9 fps against 120 a part, the
 // Market 68.6 -> 70.8, Hyrule Field the same (RTX 3090, 2560x1440, six interleaved sessions each); 480 was no better,
 // 30 and sending the submission whole were worse (whole: 46 fps, the replay's time and the GPU's added up). ----
+Recording* rec_ending = nullptr;   // (the one whose last pass is being ended, rec_cur cleared already: dlss_async_drawn)
 Recording* rec_cur = nullptr;
 uint64_t rec_cur_value = 0;
 int rec_parts = 0;
@@ -3554,6 +3756,38 @@ void split_part(VkCommandBuffer& cmd) {
     if (readback_early_on()) (void)memory_split_wanted();
 }
 
+}   // namespace
+/// Whether the recording can end at this dispatch, as dlss_async_split needs it to (split_part's own refusals; batched submits carry no waits)
+bool dlss_async_can_split() { return rec_cur && rec_parts + 1 < kMaxParts && !dump_on() && !batch_on(); }
+/// A pass with draws into image id ended. Into a picture the held tail writes, by a frame with no upscale of its own (a menu, a
+/// loading screen; a clear alone is the gameplay's own, drawn over by the tail and then by its upscale): the tail goes first
+void dlss_async_drawn(uint32_t id) {
+    Recording* const r = rec_cur ? rec_cur : rec_ending;
+    if (frame_tail_open || !r) return;
+    std::lock_guard lk(tail_image_mu);
+    const auto it = frame_tail_images.find(id);
+    if (it != frame_tail_images.end()) r->in_order = true;
+}
+void dlss_async_wait_on(uint64_t value) { if (rec_cur) rec_cur->dlss_job = value; }
+namespace {
+/// (async DLSS) The recording with DLSS's inputs ends here, the compute queue's job waits for it, and the frame's tail begins with what
+/// was left for it (dlss_async_tail_add)
+void dlss_async_split(VkCommandBuffer& cmd) {
+    const uint64_t part = rec_cur ? rec_cur->part : 0;
+    {
+        std::lock_guard lk(tail_image_mu);
+        frame_tail_images.clear();
+        frame_tail_open = true;
+    }
+    split_part(cmd);
+    const bool split = rec_cur && rec_cur->part != part;   // (dlss_async_can_split said so)
+    if (split) rec_cur->dlss_job = dlss_async_next(), memory_tail_begin();
+    else frame_tail_open = false, logf("vk: async DLSS: a frame's end got no recording of its own");
+    for (auto& f : frame_tail_ops) f(cmd);
+    frame_tail_ops.clear();
+    dlss_async_hold(split ? rec_seq : rec_seq + 1);   // (rec_seq: the recording just ended)
+}
+
 /// (RX_VK_READBACK_EARLY) The part ends after a writer of a range a read has waited for (replay(), at least
 /// RX_VK_READBACK_EARLY_GAP draws into the part), so that the read waits for the GPU's work up to its writer. Where a part
 /// ends only right before a plain draw (part_ends_before_draw: Intel by default, split_before_draw), this end waits
@@ -3723,9 +3957,13 @@ void bench_replay(const CapturedSubmit& submit, Texture* hash_tex = nullptr) {
         }
     Recording& r = *rec_cur;
     rec_cur = nullptr;
+    rec_ending = &r;
     perf_lines::why(perf_lines::PassEnd::RecordingEnd);
     end_pass(r.cmd);
+    rec_ending = nullptr;
     flush_ub_updates(r.cmd);
+    // (async DLSS: a tail with a read left in guest memory goes in order: the limiter waits for its whole frame, vk_memory.cpp)
+    if (memory_tail_open() && !memory_tail_end()) r.in_order = true;
     memory_end_submission(r.cmd, r.part);
     full_barrier(r.cmd);
     bench_hash_tex = hash_tex;   // (PerfInstr B1: the window texture after the frame, copied after the recording's end timestamp)
@@ -4305,9 +4543,13 @@ void finish_recording(uint64_t value) {
     (void)value;
     Recording& r = *rec_cur;
     rec_cur = nullptr;
+    rec_ending = &r;
     perf_lines::why(perf_lines::PassEnd::RecordingEnd);
     end_pass(r.cmd);
+    rec_ending = nullptr;
     flush_ub_updates(r.cmd);
+    // (async DLSS: a tail with a read left in guest memory goes in order: the limiter waits for its whole frame, vk_memory.cpp)
+    if (memory_tail_open() && !memory_tail_end()) r.in_order = true;
     memory_end_submission(r.cmd, r.part);
     full_barrier(r.cmd, "barrier (recording end)");
     occ_copy_part(r.cmd);
@@ -4809,7 +5051,7 @@ static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {
     // presenting thread's present, 4-5 ms (Hyrule Field: a job thread at 9 % of all instants; queue_flush_for now looks
     // at pend_held first)
     uint64_t reached = 0;
-    if (vkGetSemaphoreCounterValue(dev.device, rec_timeline, &reached) == VK_SUCCESS && reached >= seq) {
+    if (vkGetSemaphoreCounterValue(dev.device, rec_done_semaphore(seq), &reached) == VK_SUCCESS && reached >= seq) {
         *ok = 1;
         wait_rec_result = VK_SUCCESS;
         return;
@@ -4829,7 +5071,8 @@ static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {
     timeout_ns = time_left(timeout_ns, queue_flush_for(FR_WAIT, timeout_ns));
     VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     wi.semaphoreCount = 1;
-    wi.pSemaphores = &rec_timeline;
+    const VkSemaphore done_by = rec_done_semaphore(seq);
+    wi.pSemaphores = &done_by;
     wi.pValues = &seq;
     VkResult res;
     {
@@ -7509,6 +7752,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     // (longshot) NVIDIA Reflex (vk_reflex.cpp): this frame's simulation ended, its submission starts; on the way out (after the
     // present) the driver's sleep until the next frame should begin. AMD Anti-Lag 2 (vk_antilag.cpp) waits there as well: the
     // next frame's input stage
+    if (dlss_async_on()) dlss_async_due(dlss_async_rec_sent());
+    struct FrameTailEnd { ~FrameTailEnd() { frame_tail_open = false; } } frame_tail_end;   // (the frame is over however this present ends)
     temporal_idle();   // (DLSS, FSR: their video memory let go once not used for a while)
     if (reshade::needs_tick.load(std::memory_order_relaxed)) reshade::tick();
     fx_poll();   // (longshot: script mods' screen effects, the game side's list and their GPU times; nothing with none)
@@ -9285,8 +9530,9 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     reflex_submit_ends();
     // (NVIDIA Reflex: the frame this present shows; with frame generation the set's game frame, none for a made frame)
     si.pNext = reflex_submit_id(nullptr, reflex_present_frame);
-    res = submit_or_retry(si, f.done);
+    res = frame_tail_submit(si, f.done, frame_tail_open, !frame_tail_open);   // (async DLSS: with the frame's tail)
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    frame_tail_open = false;
     // (longshot) The copy is never dropped. A copy refused on submit_or_retry's every try (for want of memory, three tries
     // after the GPU's work was done, or one with RX_VK_SUBMIT_RETRY=0) was dropped before and the image presented anyway,
     // its present waiting for swap_rendered, which nothing signals; this slot's next present then waited for f.done without
@@ -11780,7 +12026,8 @@ bool replay_start_rollback() {
     if (timeline) vkDestroySemaphore(dev.device, timeline, nullptr);
     if (batch_tl) vkDestroySemaphore(dev.device, batch_tl, nullptr);
     if (rec_timeline) vkDestroySemaphore(dev.device, rec_timeline, nullptr);
-    timeline = batch_tl = rec_timeline = VK_NULL_HANDLE;
+    if (pass_timeline) vkDestroySemaphore(dev.device, pass_timeline, nullptr);
+    timeline = batch_tl = rec_timeline = pass_timeline = VK_NULL_HANDLE;
     vma_startup_rollback();
     return false;
 }
@@ -11808,6 +12055,7 @@ bool replay_start() {
     }
     if (vkCreateSemaphore(dev.device, &tsi, nullptr, &batch_tl) != VK_SUCCESS) batch_tl = VK_NULL_HANDLE;
     if (vkCreateSemaphore(dev.device, &tsi, nullptr, &rec_timeline) != VK_SUCCESS) rec_timeline = VK_NULL_HANDLE;
+    if (dlss_async_on() && vkCreateSemaphore(dev.device, &tsi, nullptr, &pass_timeline) != VK_SUCCESS) pass_timeline = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pi.queueFamilyIndex = dev.queue_family;
     pi.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;

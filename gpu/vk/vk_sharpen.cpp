@@ -203,7 +203,7 @@ const char* not_sharpened(const Texture* t) {
 
 /// The scene's depth for the shader: its view and what the shader needs of it. Null when the frame has none to take
 /// (in: the upscale's input. A network that takes another picture than the scene is not sharpened by the scene's depth)
-VkImageView scene_depth(VkCommandBuffer cmd, const Texture* in, Push& pc) {
+VkImageView scene_depth(VkCommandBuffer cmd, const Texture* in, Push& pc, VkImageLayout& layout) {
     TemporalScene sc{};
     if (!in || !sharpen_depth_wanted() || !temporal_world_scene(sc) || !sc.depth) return VK_NULL_HANDLE;
     if (in->width != sc.width || in->height != sc.height) return VK_NULL_HANDLE;
@@ -212,7 +212,10 @@ VkImageView scene_depth(VkCommandBuffer cmd, const Texture* in, Push& pc) {
         return VK_NULL_HANDLE;
     const world_depth::Model m = world_depth::model_of(sc.projection);
     if (!m.ok) return VK_NULL_HANDLE;
-    const VkImageView view = temporal_scene_depth_view(cmd, sc.depth);
+    // (after a DLSS on the compute queue the scene's own may hold the next frame's by now: the copy DLSS took)
+    VkImageView view = temporal_tail_depth(sc.depth->width, sc.depth->height);
+    layout = view ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    if (!view) view = temporal_scene_depth_view(cmd, sc.depth);
     if (!view) return VK_NULL_HANDLE;
     // (where nothing was drawn the depth holds its far end: one of its two ends is the farthest, or past every distance)
     const double ends[2] = {world_depth::view_distance(m, 0.0), world_depth::view_distance(m, 1.0)};
@@ -266,13 +269,14 @@ bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
     full_barrier(cmd, "sharpness: the picture as the upscaler wrote it");
     const VkImageCopy copy{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
     vkCmdCopyImage(cmd, picture->image, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-    const VkImageView depth = scene_depth(cmd, in, pc);
+    VkImageLayout depth_layout = VK_IMAGE_LAYOUT_GENERAL;
+    const VkImageView depth = scene_depth(cmd, in, pc, depth_layout);
     full_barrier(cmd, "sharpness: its copy");
     // (with no depth its binding is given the copy, which the shader does not read there)
     const VkDescriptorImageInfo info[3] = {
         {s.point, s.view, VK_IMAGE_LAYOUT_GENERAL},
         {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL},
-        {s.point, depth ? depth : s.view, depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL}};
+        {s.point, depth ? depth : s.view, depth ? depth_layout : VK_IMAGE_LAYOUT_GENERAL}};
     VkWriteDescriptorSet wr[3]{};
     for (uint32_t i = 0; i < 3; i++) {
         wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

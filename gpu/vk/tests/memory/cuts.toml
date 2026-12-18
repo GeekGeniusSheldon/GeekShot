@@ -113,6 +113,10 @@ parts = [{block = "uint64_t sparse_block("}, {block = "bool block_has("}, {block
 source = "gpu/vk/vk_memory.cpp"
 block = "struct GuestPool {"
 
+[dw_tail]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void tail_rebind() {"}, {block = "void memory_tail_begin() {"}, {block = "bool memory_tail_end() {"}]
+
 [dw_bind]
 source = "gpu/vk/vk_memory.cpp"
 parts = [{block = "bool sparse_none("}, {block = "bool sparse_gaps_outside_pools("}, {block = "void sparse_touch("}, {block = "void sparse_want("}, {block = "BufferRef gpu_buffer_bind("}]

@@ -77,6 +77,7 @@
 #include "vk_framegen.h"   // (framegen_hud_before: a gameplay upscale's picture, for FSR 3.1 frame interpolation's HUD mark)
 #include "vk_world_depth.h"   // (longshot: world_depth_wanted, the mods' World roots' depth test at the gameplay upscale)
 #include "reshade/fx_runtime.h"
+#include "vk_dlss.h"   // (async DLSS)
 #include "vk_sharpen.h"    // (longshot: the Sharpness row over the upscaled scene, sharpen_run)
 #include "vk_effects.h"    // (longshot: script mods' screen effects at the gameplay upscale, fx_run)
 #include "vk_paint.h"        // (hosted pause body, under the native overlay)
@@ -9555,6 +9556,9 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
             for (const Stage& st : p.stages) follows |= st.info.uses_global_memory;
         frame_overlap_op(follows);
     }
+    if (memory_tail_open() && p.uses_push)   // (async DLSS: reads no binding of ours stands for)
+        for (const Stage& st : p.stages)
+            if (st.info.uses_global_memory) memory_tail_in_place(TAIL_POINTERS, p.key, 0);
     if (!p.uses_push) return;   // (most programs read none: a push a draw was ~5% of the replay's commands)
     uint8_t data[kPushSize]{};
     const float one = 1.0f;
@@ -11084,6 +11088,9 @@ void end_pass(VkCommandBuffer cmd) {
     // (MeshBatch: a batch's pass emitted into its primary first; then the rendering ended there, and what the segments had bound carried)
     const bool batch = mesh_bp_open();
     if (batch) cmd = mesh_batch_emit();
+    if (dlss_async_on() && (batch || ps.draws))   // (async DLSS: drawn into, not only cleared)
+        for (int i = 0; i < ps.n; i++)
+            if (ps.color[i] && ps.tex[i]) dlss_async_drawn(ps.tex[i]->id);
     vkCmdEndRendering(cmd);
     if (batch) draw_binds_carry(cmd);
     ps.open = false;
@@ -21502,7 +21509,16 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
-    if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    if (temporal_stand_in(cmd, s, p)) {
+        const bool all = !sharpen_only;
+        st_dispatches++;
+        if (!dlss_async_tail_any()) return finish_upscale_picture(cmd, picture, picture_level, scene_in, all, all);
+        return dlss_async_tail_add([picture, picture_level, scene_in, all](VkCommandBuffer c) {   // (async DLSS: in the frame's tail, with the output pass)
+            full_barrier(c);
+            finish_upscale_picture(c, picture, picture_level, scene_in, all, all);
+            bound().reset();
+        });
+    }
     if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     const VkPipeline pipe = cpipe(p);   // (a segmented variant's compute pipeline was made above)
     if (!pipe) SKIP_DISPATCH(p.key, "no compute pipeline (a network whose stand-in did not take it)");

@@ -84,6 +84,7 @@
 #include "evict_retire.h"
 #include "sieve_evict.h"
 #include "gpu_write_history.h"
+#include "vk_dlss.h"   // (async DLSS)
 #include "tex_btree_get_fast.h"
 #include "wrote_regions.h"
 #include "keep_rendered.h"
@@ -7175,6 +7176,7 @@ static void note_drawn_storage(Texture* tex) {
 }
 void texture_written(Texture* tex, const char* why) {
     if (!tex) return;
+    if (dlss_async_on()) dlss_async_wrote(tex->id);
     vw_note(*tex);
     tex->only_cleared = false;
     if (tex->sparse && !tex->gpu_written) {
