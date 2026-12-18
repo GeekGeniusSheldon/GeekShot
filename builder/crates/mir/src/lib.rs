@@ -17,8 +17,7 @@
 //! **Fast paths.** A computation that is cheap in the common case and long in the rare one (a float operation: the
 //! host's IEEE op, unless a NaN or a flushed subnormal is involved) is an [`Op::Checked`]: its fast value, computed
 //! inline, and a condition under which the value is instead a [`Helper`]'s, a pure function of its arguments written
-//! once per module out of line. The writer branches around the helper's call, so the function's own IR stays short. A
-//! helper may have a middle path ([`Mid`]): a test and a shorter computation the slow path takes first.
+//! once per module out of line. The writer branches around the helper's call, so the function's own IR stays short.
 
 use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
@@ -491,6 +490,8 @@ pub enum UnOp {
     Ctpop,
     BitReverse,
     ByteSwap,
+    /// The value itself, of whose bits LLVM is to know nothing: it keeps the code that reads them in the shape given.
+    Opaque,
 }
 
 /// A comparison's predicate (signed or unsigned, as its name says).
@@ -591,23 +592,6 @@ pub struct Helper {
     pub body: Function,
     /// The value it returns, of its body's block.
     pub result: Value,
-    /// Its middle path, if it has one: a shorter computation that gives its value where a test says it may.
-    pub mid: Option<Box<Mid>>,
-}
-
-/// A [`Helper`]'s middle path: where `test` is false, `value` computes what the helper does, more briefly. The writer
-/// calls `test` on the slow path first, then `value` where it is false and the helper where it is true; both are
-/// written inline there.
-///
-/// `test` takes the helper's parameters but the last (FPCR, of a float operation's), then the fast value; it returns
-/// an `i1`. `value` takes the helper's parameters and returns its type. Both are helpers of their own (pure, one
-/// block) without a middle path; their names are of the middle path's own (`lifter.fp.mid.*`), never a helper's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mid {
-    /// Whether the helper's value is needed (true) or `value`'s equals it (false).
-    pub test: Helper,
-    /// The helper's value wherever `test` is false.
-    pub value: Helper,
 }
 
 impl Helper {
@@ -693,6 +677,9 @@ pub enum HostArg {
     Value(Value),
     /// The address of a function of this C name (a `void (*)(Ctx *)`, as `A64Fn`).
     Function(String),
+    /// A location the callee reads in the context (a register a hook site names for its callback): no argument of the
+    /// C call. Its value is in the context there whoever wrote it, a direct caller of the function too.
+    Reads(Loc),
 }
 
 /// A BLR's usual target ([`Op::CallIndirect`]): the address its register holds when it goes there, and the function
@@ -1051,7 +1038,7 @@ impl Op {
                 .iter_mut()
                 .filter_map(|a| match a {
                     HostArg::Value(v) => Some(v),
-                    HostArg::Ctx | HostArg::Function(_) => None,
+                    HostArg::Ctx | HostArg::Function(_) | HostArg::Reads(_) => None,
                 })
                 .collect(),
             Op::HostStore { value: v, .. } | Op::HostRmw { value: v, .. } => vec![v],
@@ -1205,6 +1192,9 @@ pub struct Function {
     pub pieces: Option<Pieces>,
     /// The blocks another piece may enter it at, by index ([`Dest::Piece`]'s `entry`); empty: its start alone.
     pub entries: Vec<BlockId>,
+    /// Whether the compiler must leave it as written (`optnone`): it may write FPCR, and the compiler, which does not know
+    /// that the host's MXCSR follows, would move its float operations and compares over the write.
+    pub as_written: bool,
 }
 
 impl Function {
@@ -1221,6 +1211,7 @@ impl Function {
             wrapper: false,
             pieces: None,
             entries: Vec::new(),
+            as_written: false,
         };
         f.start = f.add_block(entry);
         f
@@ -1382,11 +1373,6 @@ impl Function {
     /// The helper `id`.
     pub fn helper(&self, id: HelperId) -> &Helper {
         &self.helpers[id.0 as usize]
-    }
-
-    /// The helper `id`, to change (a pass giving it a middle path).
-    pub fn helper_mut(&mut self, id: HelperId) -> &mut Helper {
-        &mut self.helpers[id.0 as usize]
     }
 
     /// The helper of this name, if the function has it.
@@ -1606,6 +1592,7 @@ impl Display for Op {
                         HostArg::Ctx => "ctx".to_string(),
                         HostArg::Value(v) => v.to_string(),
                         HostArg::Function(n) => format!("@{n}"),
+                        HostArg::Reads(l) => format!("reads {l}"),
                     })
                     .collect();
                 write!(f, "host call {callee}({})", args.join(", "))
@@ -1659,12 +1646,6 @@ impl Display for Function {
             let params: Vec<String> = h.params.iter().map(Type::to_string).collect();
             writeln!(f, "h{} {} ({}) -> {}:", id.0, h.name, params.join(", "), h.result)?;
             h.body.fmt_blocks(f)?;
-            if let Some(mid) = &h.mid {
-                for m in [&mid.test, &mid.value] {
-                    writeln!(f, "h{} middle path {} -> {}:", id.0, m.name, m.result)?;
-                    m.body.fmt_blocks(f)?;
-                }
-            }
         }
         Ok(())
     }

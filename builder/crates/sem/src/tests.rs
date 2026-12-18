@@ -55,12 +55,12 @@ fn every_simd_word_lowers_to_valid_ir() {
         }
     }
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let parts: Vec<Result<(usize, NanMidStats), String>> = std::thread::scope(|scope| {
+    let parts: Vec<Result<usize, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = words
             .chunks(words.len().div_ceil(threads))
             .map(|part| {
                 scope.spawn(move || {
-                    let (mut lowered, mut mid) = (0, NanMidStats::default());
+                    let mut lowered = 0;
                     for &w in part {
                         let Some(insn) = a64::decode(w) else { continue };
                         let mut f = Function::new(0x8000_0000);
@@ -71,27 +71,16 @@ fn every_simd_word_lowers_to_valid_ir() {
                             if let Err(e) = f.verify() {
                                 return Err(format!("{w:#010x} ({insn}): {e}\n{f}"));
                             }
-                            // (and with the float slow paths' middle path: its helpers verify too)
-                            mid += nan_mid(&mut f);
-                            if let Err(e) = f.verify() {
-                                return Err(format!("{w:#010x} ({insn}) with the middle path: {e}\n{f}"));
-                            }
                         }
                     }
-                    Ok((lowered, mid))
+                    Ok(lowered)
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("a part's thread")).collect()
     });
-    let (mut lowered, mut mid) = (0, NanMidStats::default());
-    for part in parts {
-        let (l, m) = part.unwrap_or_else(|e| panic!("{e}"));
-        lowered += l;
-        mid += m;
-    }
+    let lowered: usize = parts.into_iter().map(|part| part.unwrap_or_else(|e| panic!("{e}"))).sum();
     assert!(lowered > 100_000, "{lowered} lowered");
-    assert!(mid.mid > 1000 && mid.mid < mid.checks, "{mid:?}");
 }
 
 #[test]

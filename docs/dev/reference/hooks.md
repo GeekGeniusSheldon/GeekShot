@@ -285,7 +285,17 @@ does not; put such a site where no tail call cycles through it.
 The callback is `int fn(Ctx *A64_NOESC c)` for every form; only `can_return`, `branch`, `allow` and `jump` read the
 answer. A callback is a host call with the context, so at the hook the guest state is synced with the context: the
 registers the callback reads are there, and what it writes is read back after it (`builder/crates/llvm/src/sync.rs`).
-Away from its hooks, a function's registers stay in machine registers.
+The registers a site names as its arguments are in the context at its callback whoever wrote them: they are the
+function's reads, so a caller that calls it directly stores the ones it wrote before its call (a caller that calls it
+through a pointer stores what the calling convention passes alone). Of the others, count on those the function itself
+uses alone. One of X19 to X28 or V8 to V15 that it does not touch is its caller's, and the context may hold anything
+for it. The same holds for the registers a call passes nothing in (X9 to X17, the flags, V16 to V31): the context has
+those the function's own code reads or has written, and may hold anything for another, since a function's callers keep
+theirs out of the context. Away from its hooks, a function's registers stay in machine registers. Its stack may lack
+what it saved of its caller's X19 to X28 and V8 to V15, which no code of the game reads: a site in it that names `x29`
+keeps those saves there. At a `return` site, count on the registers a result comes back in (X0 to X7, V0 to V7) alone:
+X19 to X28 and V8 to V15 are the caller's again, and for those and every other register the context may hold anything
+there, named or not.
 
 The usual shapes of a change map onto these: a call first in a function is `entry`, an early return first is `entry`
 with `can_return`, code at each return is `return`, a branch's condition widened (`if (host || cond) goto`) is `branch`,
@@ -297,7 +307,8 @@ its place) is `replace` on the call.
 A replaced call: the callback is the call's wrapper ([several handlers](#several-handlers-on-one-site) wrap it in turn). It finds the callee as the guest would: for a `bl`,
 `a64_lookup(hos_site_callee)`, the function the lift calls there (past any PLT stub), which the hook stores on the thread
 before the callback (`game_sites::SiteCx::callee`), so the callback names no address of this build's; for a `blr`,
-`a64_icall(c, c->x[<n>])`. It calls it with the context; x30 is already the return address. It may also not call it (the call
+`a64_icall(c, c->x[<n>])`. It calls it with the context, through `game_run` or `hos_game_icall` (the callee leaves
+anything in the context's X19 to X28 and V8 to V15: these two keep them); x30 is already the return address. It may also not call it (the call
 held), or call it and then change what it returned. A `bl` to a function the lift does not call plainly (no entry, or a
 setjmp owner, whose call takes a host setjmp) cannot be replaced: the lift stops.
 

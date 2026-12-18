@@ -1,5 +1,5 @@
 # The host's side of the game (tests/README.md): calls into it, its module, its start, its language and its arguments.
-ls_test(game_call SOURCES game_call.c game_call_unit.c NO_DOCTEST CUTS gc_call gc_vcore
+ls_test(game_call SOURCES game_call.c game_call_unit.c NO_DOCTEST CUTS gc_call gc_own gc_vcore
         INCLUDES "${CMAKE_CURRENT_LIST_DIR}/stub" "${REPO}/host" FLAGS -std=c11 -g WARN)
 ls_test(game_image_arg SOURCES image_arg.cpp CUTS game_image_arg INCLUDES "${REPO}/host")
 ls_test(game_module SOURCES module.cpp module_fixture.c "${REPO}/host/game_module.c" NO_DOCTEST LIBS dl

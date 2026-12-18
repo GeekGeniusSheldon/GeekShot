@@ -594,9 +594,8 @@ impl edits::Emit for Builder<'_, '_> {
 pub mod switch;
 pub mod whole;
 
-/// The float slow paths' middle path and the fast paths without their check (sem's), for the dev commands that lift
-/// without [`whole`].
-pub use sem::{NanMidStats, NativeStats, nan_mid, nan_mid_broken, native};
+/// The float fast paths without their check (sem's), for the dev commands that lift without [`whole`].
+pub use sem::{NativeStats, native};
 
 #[cfg(test)]
 mod tests;

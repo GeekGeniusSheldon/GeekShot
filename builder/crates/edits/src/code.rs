@@ -59,6 +59,8 @@ pub enum Arg {
     Value(Expr),
     /// The address of the function of this symbol.
     Function(String),
+    /// A register the callee reads in the context: no argument of the call ([`HostArg::Reads`]).
+    Reads(Loc),
 }
 
 /// A condition, short-circuiting.
@@ -249,6 +251,7 @@ impl<E: Emit> Writer<'_, E> {
                 Arg::Ctx => HostArg::Ctx,
                 Arg::Value(x) => HostArg::Value(self.expr(b, x)),
                 Arg::Function(name) => HostArg::Function(name.clone()),
+                Arg::Reads(l) => HostArg::Reads(*l),
             })
             .collect()
     }

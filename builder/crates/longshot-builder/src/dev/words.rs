@@ -5,10 +5,7 @@
 //! (hex), each as one function more (`f_<pc>`: the words at `pc`, `pc + 4`, ..., then a return), so that the check also
 //! runs them one after another, each the next one's input; every word of a sequence must lift (the check takes them
 //! from the listing). `--count-checks`: the fast paths count their runs and their slow ones
-//! ([`llvm::Options::count_checks`]). `--fp-nan-mid`: the float slow paths with their middle path, as a lift makes them
-//! in its hot units with `LONGSHOT_FP_NAN_MID=1` (off by default) ([`lift::nan_mid`]; the count is printed);
-//! without it, as the lift makes every other unit's; `--fp-nan-mid-broken`: the same with a wrong test, the check's
-//! negative control ([`lift::nan_mid_broken`]), which must fail it. `--fp-native`: the float fast paths of an add,
+//! ([`llvm::Options::count_checks`]). `--fp-native`: the float fast paths of an add,
 //! subtract, multiply, divide, fused multiply-add and square root without their check, as a build makes every unit's
 //! unless `LONGSHOT_FP_NATIVE` is an off word ([`lift::native`], before the passes, as the lift runs it; the count is
 //! printed); without it, the exact model the check holds the lifter to. `--hot-split`: the module made as the build makes a
@@ -95,7 +92,6 @@ pub fn run(args: &[String]) -> ExitCode {
 fn words(args: &[String]) -> Result<usize, String> {
     let (mut input, mut out, mut list, mut pc, mut seq) = (None, None, None, None, None);
     let (mut count_checks, mut hot_split) = (false, false);
-    let mut mid: Option<fn(&mut mir::Function) -> lift::NanMidStats> = None;
     let mut native: Option<lift::NativeStats> = None;
     let mut slim = llvm::Slim::default();
     let mut it = args.iter();
@@ -107,8 +103,6 @@ fn words(args: &[String]) -> Result<usize, String> {
             "--list" => list = Some(PathBuf::from(value()?)),
             "--seq" => seq = Some(PathBuf::from(value()?)),
             "--count-checks" => count_checks = true,
-            "--fp-nan-mid" => mid = Some(lift::nan_mid),
-            "--fp-nan-mid-broken" => mid = Some(lift::nan_mid_broken),
             "--fp-native" => native = Some(lift::NativeStats::default()),
             "--hot-split" => hot_split = true,
             "--slim" => slim = build_driver::stages::slim(Some(&value()?)).map_err(|e| e.to_string())?,
@@ -122,9 +116,10 @@ fn words(args: &[String]) -> Result<usize, String> {
     let text = std::fs::read_to_string(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let mut module = llvm::Module::new(llvm::Options {
         polls: false,
-        mark_bitmap: slim.marks || slim.mark_calls,
+        mark_bitmap: slim.marks,
         count_checks,
         slim,
+        dynamic_denormals: native.is_some(),
         ..llvm::Options::default()
     });
     // (before the functions are added: the writer reads it as it writes each one)
@@ -132,16 +127,12 @@ fn words(args: &[String]) -> Result<usize, String> {
         module.split_cold(std::collections::BTreeSet::new());
     }
     let mut listing = String::new();
-    let mut given = lift::NanMidStats::default();
     let mut passes_of = |f: &mut mir::Function| {
         if let Some(n) = native.as_mut() {
-            *n += lift::native(f);
+            *n += lift::native(f, false);
         }
         passes::share_marks(f);
         passes::simplify(f);
-        if let Some(mid) = mid {
-            given += mid(f);
-        }
     };
     for (i, line) in text.lines().enumerate() {
         let word = u32::from_str_radix(line.trim(), 16)
@@ -183,12 +174,6 @@ fn words(args: &[String]) -> Result<usize, String> {
         println!(
             "longshot-builder dev words: fp native: {} float fast paths without their check, {} FPCR writes hooked",
             n.plain, n.fpcr_writes
-        );
-    }
-    if mid.is_some() {
-        println!(
-            "longshot-builder dev words: fp nan mid: {} of {} float fast paths with a middle path",
-            given.mid, given.checks
         );
     }
     let n = module.len();

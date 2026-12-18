@@ -10,8 +10,8 @@
 //!    function or goes to the host: a call, an SVC, a return, a tail call, a trap, an indirect jump.
 //! 4. [`dead_values`]: an instruction that only makes a value nobody reads goes.
 //!
-//! Between 2 and 3, [`signed_compares`]: a signed condition (GE: N equal to V) of a subtraction's flags read in its own
-//! block is the subtraction's operands compared, which LLVM does not see through the flags' formulas.
+//! Between 2 and 3, [`signed_compares`]: a signed condition (GE: N equal to V) of a subtraction's flags, or an addition
+//! of a constant's, read in its own block is the operands compared, which LLVM does not see through the flags' formulas.
 
 use mir::{BinOp, BlockId, Function, Loc, Op, Pred, UnOp, Value};
 use std::collections::HashMap;
@@ -63,6 +63,24 @@ pub fn share_pure(f: &mut Function) -> usize {
                 }
             }
             let op = &f.inst(v).op;
+            // (an FPCR write, and the host's hook after it (sem's NATIVE_FPCR_HOOK), changes what a float op
+            // computes under sem::native: nothing before it is shared after it)
+            let fpcr = match op {
+                Op::Set(Loc::Fpcr, _) => true,
+                Op::HostCall { callee: mir::Callee::Named(n), .. } => n == "a64_fpn_mxcsr",
+                _ => false,
+            };
+            if fpcr {
+                seen.clear();
+            } else if op.exposes_state() {
+                // (a call may write FPCR, and the hook with it: a float op after it is not the one before it)
+                seen.retain(|op, _| {
+                    !matches!(
+                        op,
+                        Op::FCmp(..) | Op::FBin(..) | Op::FUn(..) | Op::Fma(..) | Op::FCast(..) | Op::FClass(..)
+                    )
+                });
+            }
             if !op.is_pure() {
                 continue;
             }
@@ -87,6 +105,9 @@ pub fn share_pure(f: &mut Function) -> usize {
 
 /// Each `N == V` of a subtraction `r = a - b` (N: `r < 0`, V: `((a ^ r) & (!b ^ r)) < 0`, as SUBS and CMP make
 /// them) made `a >= b`, signed: the same value (N equals V exactly when `a - b` without wrapping is not negative).
+/// So too of an addition of a constant `r = a + k` (V: `((a ^ r) & (k ^ r)) < 0`, as ADDS and CMN make them, CMP of
+/// a negative immediate among them), made `a >= -k`: `a + k` without wrapping is not negative, and `-k` is a value of
+/// the type unless `k` is its smallest, which is left as it is.
 /// LT, GT and LE are this one's negation and its and with Z, which LLVM folds once GE is a compare. How many.
 pub fn signed_compares(f: &mut Function) -> usize {
     let zero = |f: &Function, v: Value| matches!(f.inst(v).op, Op::Const { value: 0, .. });
@@ -94,28 +115,50 @@ pub fn signed_compares(f: &mut Function) -> usize {
         Op::Cmp(Pred::Slt, x, k) if zero(f, k) => Some(x),
         _ => None,
     };
-    // (the operands of the subtraction whose N and V these are)
-    let sub_of = |f: &Function, n: Value, v: Value| -> Option<(Value, Value)> {
+    // (the left operand of the subtraction or addition whose N and V these are, and what it is compared with: the
+    // subtraction's right operand, or the addition's constant negated)
+    let flags_of = |f: &Function, n: Value, v: Value| -> Option<(Value, Result<Value, Op>)> {
         let r = negative(f, n)?;
-        let Op::Bin(BinOp::Sub, a, b) = f.inst(r).op else { return None };
+        let (a, b, sub) = match f.inst(r).op {
+            Op::Bin(BinOp::Sub, a, b) => (a, b, true),
+            Op::Bin(BinOp::Add, a, b) => (a, b, false),
+            _ => return None,
+        };
         let Op::Bin(BinOp::And, ar, br) = f.inst(negative(f, v)?).op else { return None };
         let xor_r = |x: Value| match f.inst(x).op {
             Op::Bin(BinOp::Xor, p, q) if q == r => Some(p),
             _ => None,
         };
         let (Some(pa), Some(pb)) = (xor_r(ar), xor_r(br)) else { return None };
-        let not_b = matches!(f.inst(pb).op, Op::Un(UnOp::Not, x) if x == b);
-        (pa == a && not_b).then_some((a, b))
+        if pa != a {
+            return None;
+        }
+        if sub {
+            return matches!(f.inst(pb).op, Op::Un(UnOp::Not, x) if x == b).then_some((a, Ok(b)));
+        }
+        let Op::Const { ty, value } = f.inst(b).op else { return None };
+        let min = 1u128 << (ty.bits() - 1);
+        (pb == b && value != min).then(|| (a, Err(Op::Const { ty, value: value.wrapping_neg() & ty.mask() })))
     };
     let mut n = 0;
     for b in 0..f.block_count() {
-        for v in f.block(BlockId(b as u32)).insts.clone() {
-            let Op::Cmp(Pred::Eq, x, y) = f.inst(v).op else { continue };
-            if let Some((a, b)) = sub_of(f, x, y).or_else(|| sub_of(f, y, x)) {
-                *f.op_mut(v) = Op::Cmp(Pred::Sge, a, b);
+        let b = BlockId(b as u32);
+        let mut insts = Vec::with_capacity(f.block(b).insts.len());
+        for v in f.block(b).insts.clone() {
+            if let Op::Cmp(Pred::Eq, x, y) = f.inst(v).op
+                && let Some((a, rhs)) = flags_of(f, x, y).or_else(|| flags_of(f, y, x))
+            {
+                let rhs = rhs.unwrap_or_else(|k| {
+                    let k = f.detached(k);
+                    insts.push(k);
+                    k
+                });
+                *f.op_mut(v) = Op::Cmp(Pred::Sge, a, rhs);
                 n += 1;
             }
+            insts.push(v);
         }
+        f.set_insts(b, insts);
     }
     n
 }

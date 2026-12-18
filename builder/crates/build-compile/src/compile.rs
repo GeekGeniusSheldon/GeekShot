@@ -287,6 +287,68 @@ fn over_limit(unit: &str, limit: Duration, said: &str) -> String {
 /// Compiles a unit (its base given, or `None`: a lifted unit whose text is made now), inside the gate's `ticket`:
 /// the object stored and placed, or why not. `peak` gets the most memory the compiler was seen to hold (MB).
 ///
+/// The lifted code's denormal mode (llvm's `Options::dynamic_denormals`), as clang 22 and newer read it.
+const FPENV: &str = " denormal_fpenv(dynamic)";
+
+/// Lifted IR as `cc` reads it: one that rejects [`FPENV`] (LLVM 21 and older; CI's is 18) is given
+/// `"denormal-fp-math"="dynamic,dynamic"`, the attribute it reads instead (and LLVM 23 parses and ignores, which is why
+/// the writer gives the other; llvm's `for_clang` does the same for the tests).
+fn for_compiler(text: String, cc: &Path) -> String {
+    if text.contains(FPENV) && old_fpenv(cc) {
+        text.replace(FPENV, r#" "denormal-fp-math"="dynamic,dynamic""#)
+    } else {
+        text
+    }
+}
+
+/// Whether `cc` rejects [`FPENV`]: asked once of each compiler, the lock not held while it runs (10 s at most). Only a
+/// compiler that ran and said its syntax was wrong is old: one that could not be started, was killed or timed out is
+/// taken as new (its compile says why) and asked again next time.
+fn old_fpenv(cc: &Path) -> bool {
+    static ASKED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    let asked = || ASKED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(&(_, old)) = asked().iter().find(|(c, _)| c == cc) {
+        return old;
+    }
+    let Some(old) = probe_fpenv(cc) else { return false };
+    let mut asked = asked();
+    if !asked.iter().any(|(c, _)| c == cc) {
+        asked.push((cc.to_path_buf(), old));
+    }
+    old
+}
+
+/// `cc` given a function with [`FPENV`]: `Some(false)` read, `Some(true)` rejected as bad syntax, `None` no answer.
+fn probe_fpenv(cc: &Path) -> Option<bool> {
+    use std::io::Write;
+    let ir = format!("define void @f() #0 {{\n  ret void\n}}\nattributes #0 = {{{FPENV} }}\n");
+    let mut cmd = crate::toolchain::clang(cc);
+    cmd.args(["-x", "ir", "-S", "-o", "-", "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    // (as the compiles: in the builder's job, so that a build stopped leaves no compiler behind)
+    let mut child = build_core::child::spawn(&mut cmd).ok()?;
+    let _ = child.stdin.take().map(|mut i| i.write_all(ir.as_bytes()));
+    let end = Instant::now() + Duration::from_secs(10);
+    // (stderr is read after the exit: a few lines of error fit the pipe's buffer)
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if status.success() {
+        return Some(false);
+    }
+    let mut said = String::new();
+    child.stderr.take()?.read_to_string(&mut said).ok()?;
+    (status.code().is_some() && ["denormal_fpenv", "attribute group", "expected"].iter().any(|w| said.contains(w)))
+        .then_some(true)
+}
+
 /// A lifted unit whose file gen/ does not hold has its text made ([`Keys::ir`]) and given to the compiler on its
 /// standard input; its key is its text's, as a file's would be (the text names its file inside, so the object is the
 /// same byte for byte), and an object the store has for that text is taken instead.
@@ -329,6 +391,15 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
     let _ = std::fs::remove_file(&dep);
     // (what the compile read must not have changed while it ran, or the object is not stored under their keys)
     let started = std::time::SystemTime::now();
+    // (the text a clang older than the writer's denormal attribute reads, in that attribute's place: fed it whole)
+    let made_text = match made_text {
+        Some(t) => Some(for_compiler(t, &u.compiler)),
+        None if u.source.extension().is_some_and(|e| e == "ll") && old_fpenv(&u.compiler) => {
+            let t = std::fs::read_to_string(&u.source).at(&u.source)?;
+            t.contains(FPENV).then(|| for_compiler(t, &u.compiler))
+        }
+        None => None,
+    };
     let mut cmd = crate::toolchain::clang(&u.compiler);
     cmd.args(&u.flags);
     if u.depfile {
@@ -476,7 +547,8 @@ fn depfile_headers(
 
 /// The memory a unit's compile takes at its peak, in MB, a little over: what it was seen to take last time, else an
 /// estimate measured on a cold build (clang 23, x86-64): a lifted unit 0.4 GB + 16 MB per MB of IR (a hot one 0.4 GB
-/// more: -O2 inlines; a cold one at -O0 0.3 GB + 8 MB per MB); C++ 1 GB; other C 0.4 GB.
+/// more: -O2 inlines; a cold one 0.3 GB + 8 MB per MB, at -O0 and at -O1: its largest functions are small); C++ 1 GB;
+/// other C 0.4 GB.
 pub fn mem_need(u: &Unit, size: u64, measured: Option<u64>) -> u64 {
     if let Some(m) = measured {
         return m + m / 8 + 64;
@@ -499,7 +571,8 @@ pub const CXX_MB: u64 = 1000;
 /// A unit's expected compile time, in seconds: what it took last time, else the rates a first build on the
 /// development PC showed at 23 jobs (what orders a first build, longest first, so no long unit starts last): a lifted
 /// unit 0.45 s per MB of its compile cost (`units.txt`'s, which grows with its largest functions), a hot one 0.65 s,
-/// a cold one 0.1 s; C++ 12 s per MB of source, other C 2.5 s, the lift's tables 0.35 s.
+/// a cold one the regular unit's, or 0.1 s at `-O0` (`RX_COLD_OPT=O0`); C++ 12 s per MB of source, other C 2.5 s, the
+/// lift's tables 0.35 s.
 pub fn seconds(u: &Unit, size: u64, measured: Option<f64>) -> f64 {
     if let Some(s) = measured {
         return s.max(0.05);
@@ -507,9 +580,9 @@ pub fn seconds(u: &Unit, size: u64, measured: Option<f64>) -> f64 {
     let mb = |b: u64| b as f64 / (1u64 << 20) as f64;
     let cost = mb(u.listed.as_ref().map_or(size, |l| l.cost.max(size)));
     match u.kind {
-        Kind::LiftedIr => 0.45 * cost + 0.5,
+        Kind::LiftedColdIr if u.flags.iter().any(|f| f == "-O0") => 0.1 * cost + 0.3,
+        Kind::LiftedIr | Kind::LiftedColdIr => 0.45 * cost + 0.5,
         Kind::LiftedHotIr => 0.65 * cost + 0.5,
-        Kind::LiftedColdIr => 0.1 * cost + 0.3,
         // (the function table and the import stubs: big arrays, quick)
         Kind::LiftC => 0.35 * mb(size) + 0.2,
         _ if u.source.extension().is_some_and(|e| e == "cpp") => 12.0 * mb(size) + 0.5,
@@ -606,6 +679,29 @@ mod tests {
         assert!(!d.join("obj/a.o").exists());
     }
 
+    /// A first build starts its longest units first: a never-run unit takes a regular one's time unless it is built
+    /// at `-O0`.
+    #[test]
+    fn a_never_run_unit_is_expected_to_take_what_its_level_takes() {
+        let unit = |kind, level: &str| Unit {
+            name: "u.ll".into(),
+            module: crate::plan::Module::Game,
+            kind,
+            compiler: "clang".into(),
+            source: "u.ll".into(),
+            object: "u.o".into(),
+            flags: vec![level.into()],
+            extra: vec![],
+            depfile: false,
+            third_party: false,
+            listed: None,
+        };
+        let s = |kind, level| seconds(&unit(kind, level), 20 << 20, None);
+        assert_eq!(s(Kind::LiftedColdIr, "-O1"), s(Kind::LiftedIr, "-O1"));
+        assert!(s(Kind::LiftedColdIr, "-O0") < s(Kind::LiftedIr, "-O1") / 4.0);
+        assert_eq!(seconds(&unit(Kind::LiftedColdIr, "-O1"), 20 << 20, Some(3.0)), 3.0, "measured: that");
+    }
+
     #[test]
     fn a_zero_byte_is_named_where_it_is() {
         let d = crate::testdir("zero");
@@ -614,5 +710,32 @@ mod tests {
         assert!(zero_byte(&f).unwrap().contains("a.c:2:5: error: this file has a zero byte"));
         std::fs::write(&f, b"int a;\n").unwrap();
         assert!(zero_byte(&f).is_none());
+    }
+
+    /// The lifted code's denormal mode reaches whatever clang compiles it: 23 reads the writer's attribute, CI's 18
+    /// the older one in its place.
+    #[test]
+    fn a_lifted_unit_s_denormal_mode_is_one_the_compiler_reads() {
+        let ir = format!("define void @f() #0 {{\n  ret void\n}}\nattributes #0 = {{ nounwind{FPENV} }}\n");
+        assert_eq!(
+            for_compiler(ir.clone(), Path::new("no-such-clang")),
+            ir,
+            "a compiler that does not run: as written"
+        );
+        let Some(clang) = crate::toolchain::which("clang") else {
+            assert_eq!(std::env::var("LONGSHOT_NO_CLANG").as_deref(), Ok("1"), "no clang");
+            return;
+        };
+        let mut child = crate::toolchain::clang(&clang)
+            .args(["-x", "ir", "-S", "-o", "-", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(for_compiler(ir, &clang).as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 }

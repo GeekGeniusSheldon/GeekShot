@@ -67,7 +67,9 @@ int game_run(Ctx *c, uint64_t fn) {
     if (!f || !c || !own || c != own) return 0;
     const int take = !hos_vcore_held();
     if (take) hos_vcore_back();
+    const HosOwn kept = hos_own(c);
     f(c);
+    hos_own_back(c, &kept);
     if (take) hos_vcore_away();
     return 1;
 }

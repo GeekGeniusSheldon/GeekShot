@@ -26,7 +26,7 @@ use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::{Reporter, Stage};
 use edits::Edits;
 use host::Host;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -93,14 +93,6 @@ pub struct LiftOptions {
     pub mark_each: bool,
     /// The guest state's reads and writes left as the semantics made them.
     pub no_simplify: bool,
-    /// The float operations' slow paths with a middle path where a NaN lane and no subnormal lane is why they were
-    /// taken ([`sem::nan_mid`]; off by default since 2026-11-29, `LONGSHOT_FP_NAN_MID=1` turns it on), in the hot
-    /// units' functions (where the profile says the time goes; inline, it is code of every slow path that has it),
-    /// except those of these entries (`LONGSHOT_FP_NAN_MID_SKIP`, to find a function it changes by halves). The
-    /// default: None, off. None: off, the IR and every key as before the option. On, it is in the hot units' keys
-    /// (with the entries left out among each one's functions) and in the lift's whole key, not in the other units'
-    /// keys: their IR is the same.
-    pub fp_nan_mid: Option<BTreeSet<u64>>,
     /// The float fast paths of FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt without their check, and MXCSR following
     /// FPCR.FZ ([`sem::native`]). A build has it unless `LONGSHOT_FP_NATIVE` is an off word (build-driver's
     /// `fp_native_on`), as `dev lift` does unless `--no-fp-native`; [`LiftOptions::new`] starts without it, the exact
@@ -144,7 +136,6 @@ impl LiftOptions {
             codegen: llvm::Options::default(),
             mark_each: false,
             no_simplify: false,
-            fp_nan_mid: None,
             fp_native: false,
             split: passes::SplitOptions::default(),
             sizing: Sizing::default(),
@@ -218,20 +209,18 @@ fn tables_key(k: &mut Key, tables: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The options that change every function's IR.
+/// The writer's options a unit is made with: [`LiftOptions::codegen`], its denormal mode dynamic with `fp_native` too.
+fn codegen(o: &LiftOptions) -> llvm::Options {
+    llvm::Options { dynamic_denormals: o.codegen.dynamic_denormals || o.fp_native, ..o.codegen }
+}
+
+/// The options that change every function's IR (the writer's as [`codegen`] makes them: `dynamic_denormals` set
+/// beside `fp_native` keys as without it).
 fn codegen_text(o: &LiftOptions) -> String {
-    let text = format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split);
+    let text = format!("{:?} mark_each={} no_simplify={} split={:?}", codegen(o), o.mark_each, o.no_simplify, o.split);
     // (the inline assembly's register constraint: a native arm64 builder's IR and a Rosetta x86-64 builder's, from the
     // same sources and options, never share a lift store's units)
     if llvm::ASM_ARCH == "x86_64" { text } else { format!("{text} asm={}", llvm::ASM_ARCH) }
-}
-
-/// What of [`LiftOptions::fp_nan_mid`] a hot unit of `functions` is made with: on, and which of its functions are
-/// left out (None: off, or every one of them left out: the unit's text and key as without the option).
-fn fp_nan_mid_text(o: &LiftOptions, functions: &[u64]) -> Option<String> {
-    let skip = o.fp_nan_mid.as_ref()?;
-    let left_out: Vec<u64> = functions.iter().copied().filter(|e| skip.contains(e)).collect();
-    (left_out.len() < functions.len()).then(|| format!("fp_nan_mid=1 left_out={left_out:x?}"))
 }
 
 /// The key of everything a lift's output is made of, read before anything is lifted.
@@ -254,11 +243,6 @@ fn whole_key(o: &LiftOptions, host: &Host, base: &str) -> Result<String> {
         None => k.text("npdm", "none"),
     };
     k.text("edits", EDITS);
-    // (the middle path is in the hot units' keys alone; here too, whole, so that a lift of another setting is never
-    // taken for this one: off adds nothing)
-    if let Some(skip) = &o.fp_nan_mid {
-        k.text("fp_nan_mid", &format!("{skip:x?}"));
-    }
     if o.fp_native {
         k.text("fp_native", "1");
     }
@@ -615,113 +599,127 @@ pub struct Session {
     planned: Vec<Unit>,
     /// The whole lift's key.
     key: String,
-    /// What [`sem::nan_mid`] did in the units made so far, in the functions given it (the hot units', but those left
-    /// out; the others have no middle path), and the units made (cached ones are not; one made again, for a retry of
-    /// its compile, counts once).
-    fp_nan_mid: Mutex<(sem::NanMidStats, BTreeSet<String>)>,
-    /// What [`sem::native`] did in the units made so far, and those units (as `fp_nan_mid`).
+    /// What [`sem::native`] did in the units made so far, and those units (cached ones are not; one
+    /// made again, for a retry of its compile, counts once).
     fp_native: Mutex<(sem::NativeStats, BTreeSet<String>)>,
-    /// The program's summaries ([`llvm::summarize`]) when the lift makes them (LONGSHOT_SLIM's `summaries`), and for each
+    /// The functions in which FPCR may change ([`fpcr_writers`]).
+    fpcr_writers: BTreeSet<u64>,
+    /// The program's summaries ([`program_summaries`]) when the lift makes them (LONGSHOT_SLIM's `summaries`), and for each
     /// function the summaries of the functions it calls, as its key holds them.
     summaries: Option<(Arc<llvm::Summaries>, BTreeMap<u64, String>)>,
 }
 
-/// The summaries of the program's functions ([`llvm::summarize`]), worked out together: each function lifted as a unit
-/// lifts it (its passes, before it is split), its shape kept, then each summary made again from its callees' until none
-/// changes (from nothing read: a call cycle reads what some way through it does). A function the mods' switches change,
-/// one with a wrapper, or one the lift refuses has none: a call of it reads everything. With them, for each function
-/// the text its key holds: the summary of each function its code calls (its body's, its wrapper's and its versions':
-/// a function without a summary of its own still syncs its calls by its callees').
+/// The functions in which FPCR may change: those with an MSR FPCR, those that call one, as a setter or a setter's
+/// wrapper, and those that call one of these, each through any thunks and tail calls (a conditional branch's too). One
+/// further out is trusted to find FPCR's control bits as they were, which AAPCS64 asks of any function but one whose
+/// purpose is to change them.
+pub(crate) fn fpcr_writers(plan: &cfg::plan::Plan, image: &image::Image) -> BTreeSet<u64> {
+    let mut callers: BTreeMap<u64, Vec<(u64, u32)>> = BTreeMap::new();
+    let mut work = VecDeque::new();
+    for (&e, f) in &plan.functions {
+        for pc in f.pcs() {
+            let Some(w) = image.insn(pc) else { continue };
+            if w & 0xffff_ffe0 == 0xd51b_4400 {
+                work.push_back((e, 0));
+            } else if w & 0x7c00_0000 == 0x1400_0000 {
+                // (B or BL, its top bit: 26 bits of words)
+                let to = pc.wrapping_add_signed(i64::from((w << 6) as i32 >> 4));
+                callers.entry(plan.callee(to)).or_default().push((e, w >> 31));
+            } else if let Some(to) = conditional_target(pc, w) {
+                // (a conditional branch to another function's entry is a tail call of it; one inside `f` names no
+                // function)
+                callers.entry(plan.callee(to)).or_default().push((e, 0));
+            }
+        }
+    }
+    // (by how many calls each is away from the write: the fewest first)
+    let mut writers: BTreeMap<u64, u32> = BTreeMap::new();
+    while let Some((e, calls)) = work.pop_front() {
+        if writers.get(&e).is_some_and(|&n| n <= calls) {
+            continue;
+        }
+        writers.insert(e, calls);
+        let more = callers.get(&e).into_iter().flatten().map(|&(c, call)| (c, calls + call));
+        work.extend(more.filter(|&(_, n)| n <= 2));
+    }
+    writers.into_keys().collect()
+}
+
+/// Where the conditional branch `w` at `pc` goes when taken: B.cond, CBZ and CBNZ (19 bits of words), TBZ and TBNZ
+/// (14).
+fn conditional_target(pc: u64, w: u32) -> Option<u64> {
+    let words = if w & 0xff00_0010 == 0x5400_0000 || w & 0x7e00_0000 == 0x3400_0000 {
+        (w << 8) as i32 >> 13
+    } else if w & 0x7e00_0000 == 0x3600_0000 {
+        (w << 13) as i32 >> 18
+    } else {
+        return None;
+    };
+    Some(pc.wrapping_add_signed(i64::from(words) * 4))
+}
+
+/// What the host's functions do that the calling convention does not say ([`llvm::summarize_all`]'s `host`): the one
+/// that looks at a register its caller keeps for itself, GetSystemTick (host/hos_thread.c), which the game's frame
+/// clock calls with its module in X19; and those that never return (host/nn_diag.c), after which a compiler puts
+/// anything.
+const HOST: [(&str, Option<mir::Loc>); 3] = [
+    ("imp__ZN2nn2os13GetSystemTickEv", Some(mir::Loc::X(19))),
+    ("imp__ZN2nn4diag6detail9AbortImplEv", None),
+    ("imp__ZN2nn6detail21UnexpectedDefaultImplEv", None),
+];
+
+/// The summaries of the program's functions ([`llvm::summarize_all`]): each function lifted as a unit lifts it
+/// ([`Session::prepare`], before it is split) and its shape kept, of one with a wrapper, or one the mods' switches
+/// change, that of all the code a call of it may run. With them, for each function the text its key holds: its own
+/// summary, and what each function its code calls reads and does not give back.
 fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries, BTreeMap<u64, String>) {
     let program = s.program();
     let entries: Vec<u64> = s.plan.functions.keys().copied().collect();
     let per = entries.len().div_ceil(jobs.max(1)).max(1);
-    // (each function's shape, None for one without a summary, and the functions its code calls)
+    // (where the compiler's unwind tables have a function start)
+    let modules = cfg::entries::modules(&s.image).unwrap_or_default();
+    let starts: BTreeSet<u64> =
+        modules.iter().flat_map(|m| cfg::module::fde_spans(&s.image, m)).map(|span| span.start).collect();
     let prepared = |f: &mut mir::Function| {
-        if s.o.fp_native {
-            sem::native(f);
-        }
-        if !s.o.mark_each {
-            passes::share_marks(f);
-        }
-        if !s.o.no_simplify {
-            passes::simplify(f);
-        }
-        llvm::Shape::of(f)
+        s.prepare(f);
+        llvm::Shape::of(f, starts.contains(&f.entry))
     };
-    let shape = |e: u64| -> (Option<llvm::Shape>, BTreeSet<u64>) {
-        let Ok(mut l) = program.lift(e) else { return (None, BTreeSet::new()) };
-        let body = prepared(&mut l.body);
-        let mut callees: BTreeSet<u64> = body.callees().collect();
+    let shape = |e: u64| -> Option<llvm::Shape> {
+        let mut l = program.lift(e).ok()?;
+        let mut sh = prepared(&mut l.body);
         if let Some(w) = &mut l.wrapper {
-            callees.extend(prepared(w).callees());
+            sh = sh.or(prepared(w));
         }
-        let switched = s.switched.get(&e);
-        for v in switched.into_iter().flat_map(|sw| &sw.versions) {
-            if let Ok(mut lv) = program.version(v).lift(e) {
-                callees.extend(prepared(&mut lv.body).callees());
-            }
+        for v in s.switched.get(&e).into_iter().flat_map(|sw| &sw.versions) {
+            sh = sh.or(prepared(&mut program.version(v).lift(e).ok()?.body));
         }
-        ((switched.is_none() && l.wrapper.is_none()).then_some(body), callees)
+        Some(sh)
     };
-    let all_shapes: Vec<(u64, Option<llvm::Shape>, BTreeSet<u64>)> = std::thread::scope(|sc| {
+    let shapes: BTreeMap<u64, llvm::Shape> = std::thread::scope(|sc| {
         let parts: Vec<_> = entries
             .chunks(per)
-            .map(|c| {
-                sc.spawn(move || {
-                    c.iter()
-                        .map(|&e| {
-                            let (sh, callees) = shape(e);
-                            (e, sh, callees)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
+            .map(|c| sc.spawn(move || c.iter().filter_map(|&e| Some((e, shape(e)?))).collect::<Vec<_>>()))
             .collect();
         parts.into_iter().flat_map(|h| h.join().expect("a summary worker panicked")).collect()
     });
-    let mut shapes: BTreeMap<u64, llvm::Shape> = BTreeMap::new();
-    let mut called: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-    for (e, sh, callees) in all_shapes {
-        if let Some(sh) = sh {
-            shapes.insert(e, sh);
-        }
-        called.insert(e, callees);
-    }
-    let mut callers: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-    for (&e, sh) in &shapes {
-        for t in sh.callees() {
-            callers.entry(t).or_default().insert(e);
-        }
-    }
-    let mut sums: llvm::Summaries = shapes.keys().map(|&e| (e, llvm::Summary::default())).collect();
-    let mut work: std::collections::VecDeque<u64> = shapes.keys().copied().collect();
-    let mut queued: BTreeSet<u64> = shapes.keys().copied().collect();
-    while let Some(e) = work.pop_front() {
-        queued.remove(&e);
-        let n = shapes[&e].summary(&sums);
-        if n != sums[&e] {
-            sums.insert(e, n);
-            for &c in callers.get(&e).into_iter().flatten() {
-                if queued.insert(c) {
-                    work.push_back(c);
-                }
-            }
-        }
-    }
-    let all = llvm::sync_every();
-    let partial = sums.values().filter(|x| x.reads != all).count();
+    let named = |(&a, n): (&u64, &String)| HOST.iter().find(|h| h.0 == n).map(|h| (a, h.1.map(|l| l.bit())));
+    let sums = llvm::summarize_all(&shapes, &s.plan.hooks.iter().filter_map(named).collect());
+    let count = |f: fn(&llvm::Summary) -> bool| shapes.keys().filter(|e| f(&sums[e])).count();
     r.log(format!(
-        "lift: summaries: {} of {} functions, {partial} of them reading less than every location",
-        sums.len(),
-        entries.len()
+        "lift: summaries: {} of {} functions, {} of them reading less than every location, {} not giving back all of \
+         X19 to X28 and V8 to V15",
+        shapes.len(),
+        entries.len(),
+        count(|x| x.reads != llvm::sync_every()),
+        count(|x| x.changes != 0)
     ));
-    let texts = called
+    let texts = shapes
         .iter()
-        .map(|(&e, callees)| {
-            let t: Vec<String> =
-                callees.iter().map(|t| format!("{t:x}:{:x}", sums.get(t).map_or(all, |x| x.reads))).collect();
-            (e, t.join(" "))
+        .map(|(&e, sh)| {
+            let callees: BTreeSet<u64> = sh.callees().collect();
+            let callees = callees.iter().map(|t| format!("{t:x}:{:x}:{:x}", sums[t].reads, sums[t].changes));
+            let own = format!("{:x?}", sums[&e]);
+            (e, callees.chain([own]).collect::<Vec<_>>().join(" "))
         })
         .collect();
     (sums, texts)
@@ -761,6 +759,7 @@ impl Session {
             .iter()
             .map(|(&e, f)| (e, profile::code_hash(f.pcs().map(|pc| image.insn(pc).unwrap_or(0)))))
             .collect();
+        let fpcr_writers = fpcr_writers(&plan, &image);
         let (profile, hot) = match &o.profiling {
             Profiling::Use { path, share, max } => {
                 let p = profile::Profile::load(path).map_err(|e| Error::format("the guest profile", e.to_string()))?;
@@ -787,11 +786,11 @@ impl Session {
             hashes,
             planned: Vec::new(),
             key,
-            fp_nan_mid: Mutex::new(Default::default()),
             fp_native: Mutex::new(Default::default()),
+            fpcr_writers,
             summaries: None,
         };
-        if o.codegen.slim.summaries {
+        if o.codegen.slim.summaries && o.codegen.callee_saved {
             let (sums, texts) = program_summaries(&s, o.jobs, r);
             s.summaries = Some((Arc::new(sums), texts));
         }
@@ -812,7 +811,7 @@ impl Session {
             // (LONGSHOT_FP_NATIVE changes every function with a float operation: in every key, so that no unit of a lift
             // without it is taken for one with it)
             if s.o.fp_native {
-                text.push_str("\nfp_native");
+                text.push_str(&format!("\nfp_native fpcr {}", s.fpcr_writers.contains(&entry)));
             }
             if let Some(skip) = s.o.hot_split.as_ref().filter(|_| hot.contains(&entry)) {
                 text.push_str(if skip.contains(&entry) { "\nhot_split left out" } else { "\nhot_split" });
@@ -837,10 +836,7 @@ impl Session {
                 .collect();
             parts.into_iter().flat_map(|h| h.join().expect("a key worker panicked")).collect()
         });
-        let planned = units::plan_with(&list, &hot, &cold, o.sizing, &base, &|e| keys[&e].clone(), &|functions| {
-            fp_nan_mid_text(o, functions)
-        });
-        s.planned = planned;
+        s.planned = units::plan(&list, &hot, &cold, o.sizing, &base, &|e| keys[&e].clone());
         Ok(s)
     }
 
@@ -868,26 +864,6 @@ impl Session {
         matches!(self.o.profiling, Profiling::Generate)
     }
 
-    /// What [`sem::nan_mid`] did in the units made so far, as the log says it (None: it is off; with every function
-    /// left out, 0 of 0).
-    fn fp_nan_mid_note(&self) -> Option<String> {
-        let skip = self.o.fp_nan_mid.as_ref()?;
-        let (s, units) = {
-            let sums = self.fp_nan_mid.lock().unwrap_or_else(|p| p.into_inner());
-            (sums.0, sums.1.len())
-        };
-        Some(format!(
-            "lift: LONGSHOT_FP_NAN_MID, in the {} units made now (not those kept from before): {} of the {} float fast \
-             paths of the functions given it (the hot units', but those of the {} entries on the skip list) with a middle \
-             path ({:.1} %)",
-            units,
-            s.mid,
-            s.checks,
-            skip.len(),
-            100.0 * s.mid as f64 / s.checks.max(1) as f64
-        ))
-    }
-
     /// What [`sem::native`] did in the units made so far, as the log says it (None: it is off).
     fn fp_native_note(&self) -> Option<String> {
         if !self.o.fp_native {
@@ -896,21 +872,41 @@ impl Session {
         let sums = self.fp_native.lock().unwrap_or_else(|p| p.into_inner());
         Some(format!(
             "lift: LONGSHOT_FP_NATIVE, in the {} units made now (not those kept from before): {} float fast paths left without \
-             their check, {} FPCR writes followed by {}",
+             their check, {} compares' operands unflushed, {} FPCR writes followed by {}",
             sums.1.len(),
             sums.0.plain,
+            sums.0.compares,
             sums.0.fpcr_writes,
             sem::NATIVE_FPCR_HOOK
         ))
     }
 
+    /// The passes before the writer, and what they did.
+    fn prepare(&self, f: &mut mir::Function) -> (sem::NativeStats, passes::MarkStats, passes::SimplifyStats) {
+        let (mut native, mut marks, mut simplified) = Default::default();
+        if self.o.fp_native {
+            native = sem::native(f, self.fpcr_writers.contains(&f.entry));
+        }
+        if self.o.codegen.slim.loop_polls {
+            passes::polls_on_cycles(f);
+        }
+        if !self.o.mark_each {
+            marks = passes::share_marks(f);
+        }
+        if !self.o.no_simplify {
+            simplified = passes::simplify(f);
+        }
+        (native, marks, simplified)
+    }
+
     /// One unit's text.
     fn make(&self, unit: &Unit) -> Result<Made> {
         let program = self.program();
+        let codegen = codegen(&self.o);
         let mut m = if self.instrument() {
-            llvm::Module::instrumented(self.o.codegen, &unit.name)
+            llvm::Module::instrumented(codegen, &unit.name)
         } else {
-            llvm::Module::new(self.o.codegen)
+            llvm::Module::new(codegen)
         };
         // (its file's name inside: an object's file symbol is the same whether clang read the file or the text)
         m.set_source_filename(&format!("{}.ll", unit.name));
@@ -938,11 +934,8 @@ impl Session {
                 }
             })
         };
-        let mut nan_mid = sem::NanMidStats::default();
         let mut native = sem::NativeStats::default();
-        let hot = unit.name.starts_with("lifted_hot_");
         for &entry in &unit.functions {
-            let mid = hot && self.o.fp_nan_mid.as_ref().is_some_and(|skip| !skip.contains(&entry));
             let mut lifted = lift(&program, entry)?;
             // (a function the mods' switches change: its test of them first, and its other versions beside it)
             let mut versions = Vec::new();
@@ -960,18 +953,10 @@ impl Session {
                 *unsupported.entry(form).or_default() += 1;
             }
             for f in lifted.functions_mut().chain(&mut versions) {
-                if self.o.fp_native {
-                    native += sem::native(f);
-                }
-                if !self.o.mark_each {
-                    marks += passes::share_marks(f);
-                }
-                if !self.o.no_simplify {
-                    simplified += passes::simplify(f);
-                }
-                if mid {
-                    nan_mid += sem::nan_mid(f);
-                }
+                let did = self.prepare(f);
+                native += did.0;
+                marks += did.1;
+                simplified += did.2;
                 f.verify().map_err(|e| Error::format(format!("the IR of {}", f.name()), e.to_string()))?;
             }
             let before = m.size();
@@ -1001,12 +986,6 @@ impl Session {
                 m.add(w, llvm::Runs { hash: runs.hash, ..llvm::Runs::default() });
             }
             sizes.push((m.size() - before) as u64);
-        }
-        if self.o.fp_nan_mid.is_some() {
-            let mut sums = self.fp_nan_mid.lock().unwrap_or_else(|p| p.into_inner());
-            if sums.1.insert(unit.name.clone()) {
-                sums.0 += nan_mid;
-            }
         }
         if self.o.fp_native {
             let mut sums = self.fp_native.lock().unwrap_or_else(|p| p.into_inner());
@@ -1084,12 +1063,6 @@ impl Texts {
         let (text, listed) = s.unit_text(name)?;
         self.made.lock().unwrap_or_else(|p| p.into_inner()).insert(listed.name.clone(), listed);
         Ok(text)
-    }
-
-    /// What [`sem::nan_mid`] did in the units whose texts were made, for the build's log (None: it is off, or no unit
-    /// was made).
-    pub fn fp_nan_mid_note(&self) -> Option<String> {
-        self.session.get()?.as_ref().ok()?.fp_nan_mid_note()
     }
 
     /// What [`sem::native`] did in the units whose texts were made, for the build's log (None: it is off).
@@ -1452,21 +1425,17 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
     }
     if units_lifted > 0 {
         r.log(format!(
-            "lift: page marks shared by {} groups for {} of {} stores; simplified: {} reads forwarded, {} pure ops \
+            "lift: page marks shared by {} groups for {} of {} stores, {} left to another block's; simplified: {} reads forwarded, {} pure ops \
              shared, {} dead writes, {} dead values",
             marks.groups,
             marks.grouped,
             marks.stores,
+            marks.sunk,
             simplified.forwarded,
             simplified.shared,
             simplified.dead_writes,
             simplified.dead_values
         ));
-    }
-    if units_lifted > 0
-        && let Some(note) = s.fp_nan_mid_note()
-    {
-        r.log(note);
     }
     let edited = s.edits.functions.len();
     let functions = s.plan.functions.len();

@@ -294,34 +294,28 @@ impl Sem<'_> {
         self.shl_k(v, amount)
     }
 
-    /// SBFM, BFM, UBFM (the Arm ARM's: rotate, then mask, with the sign or the destination's bits above).
+    /// SBFM, BFM, UBFM (BFM the Arm ARM's: rotate, then mask, with the destination's bits above).
     fn bitfield(&mut self, sf: bool, op: BitfieldOp, rd: Reg, rn: Reg, immr: u32, imms: u32) -> Value {
-        let ty = width(sf);
-        let bits = ty.bits();
-        let (wmask, tmask) = bitfield_masks(sf, imms, immr, bits);
+        let bits = width(sf).bits();
         let src = self.read(rn, sf, false);
-        let rotated = self.ror_k(src, immr);
-        let bot = match op {
-            BitfieldOp::Bfm => {
-                let dst = self.read(rd, sf, false);
-                let kept = self.and_k(dst, !wmask);
-                let moved = self.and_k(rotated, wmask);
-                let bot = self.bin(BinOp::Or, kept, moved);
-                let above = self.and_k(dst, !tmask);
-                let bot = self.and_k(bot, tmask);
-                return self.bin(BinOp::Or, above, bot);
-            }
-            _ => self.and_k(rotated, wmask),
-        };
-        let bot = self.and_k(bot, tmask);
-        if op == BitfieldOp::Ubfm {
-            return bot;
+        if op != BitfieldOp::Bfm {
+            // (SBFM and UBFM, two shifts: the field's top bit, src<imms>, up to the top, then down to its place, the sign
+            // or zeros above it and zeros below. imms >= immr: src<imms:immr> at bit 0 (ASR, SBFX, SXTW, LSR, UBFX);
+            // imms < immr: src<imms:0> at bit bits - immr (SBFIZ, LSL, UBFIZ), which the shift right modulo the width
+            // gives)
+            let up = self.shl_k(src, bits - 1 - imms);
+            let down = (bits - 1 - imms + immr) % bits;
+            return if op == BitfieldOp::Sbfm { self.ashr_k(up, down) } else { self.lshr_k(up, down) };
         }
-        // (SBFM: every bit above the field is the field's top bit, src<imms>)
-        let up = self.shl_k(src, bits - 1 - imms);
-        let top = self.ashr_k(up, bits - 1);
-        let top = self.and_k(top, !tmask);
-        self.bin(BinOp::Or, top, bot)
+        let (wmask, tmask) = bitfield_masks(sf, imms, immr, bits);
+        let rotated = self.ror_k(src, immr);
+        let dst = self.read(rd, sf, false);
+        let kept = self.and_k(dst, !wmask);
+        let moved = self.and_k(rotated, wmask);
+        let bot = self.bin(BinOp::Or, kept, moved);
+        let above = self.and_k(dst, !tmask);
+        let bot = self.and_k(bot, tmask);
+        self.bin(BinOp::Or, above, bot)
     }
 
     fn data1(&mut self, op: DataProc1Op, x: Value) -> Value {
@@ -468,6 +462,95 @@ impl Sem<'_> {
 #[cfg(test)]
 mod tests {
     use super::bitfield_masks;
+    use mir::{BinOp, Cast, Function, Loc, Op, Term};
+
+    /// x0 after `word` (which reads x1 alone) runs with x1 = `x1`: its ops evaluated, the integer ones a bitfield
+    /// lowers to.
+    fn run(word: u32, x1: u64) -> u64 {
+        let insn = a64::decode(word).expect("a word that decodes");
+        let mut f = Function::new(0x8000_0000);
+        let b = f.start;
+        crate::lower(&mut f, b, 0x8000_0000, &insn).unwrap();
+        f.terminate(b, Term::Return);
+        f.verify().unwrap();
+        let mut vals = vec![0u128; 4096];
+        let mut x0 = None;
+        for &v in &f.block(b).insts {
+            let ty = f.ty(v);
+            let mask = ty.map_or(0, |t| t.mask());
+            let bits = ty.map_or(0, |t| t.bits());
+            let at = |x: mir::Value| vals[x.0 as usize];
+            let signed = |x: mir::Value| {
+                let w = f.ty(x).unwrap().bits();
+                ((at(x) << (128 - w)) as i128 >> (128 - w)) as u128
+            };
+            let r = match f.inst(v).op {
+                Op::Get(Loc::X(1)) => u128::from(x1),
+                Op::Const { value, .. } => value,
+                Op::Bin(BinOp::Shl, a, k) => at(a) << at(k),
+                Op::Bin(BinOp::LShr, a, k) => at(a) >> at(k),
+                Op::Bin(BinOp::AShr, a, k) => signed(a) >> at(k),
+                Op::Bin(BinOp::And, a, c) => at(a) & at(c),
+                Op::Bin(BinOp::Or, a, c) => at(a) | at(c),
+                Op::Cast(Cast::Zext | Cast::Trunc, _, a) => at(a),
+                Op::Cast(Cast::Sext, _, a) => signed(a),
+                Op::Set(Loc::X(0), x) => {
+                    x0 = Some(at(x) as u64);
+                    0
+                }
+                ref op => panic!("{op:?} in {f}"),
+            };
+            assert!(bits <= 64 || ty.is_none());
+            vals[v.0 as usize] = r & mask;
+        }
+        x0.expect("x0 written")
+    }
+
+    #[test]
+    fn sbfm_and_ubfm_are_the_arm_arm_s_for_every_field() {
+        // (every immr and imms of either width, against the Arm ARM's rotate and masks, over edge and random sources)
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for sf in [false, true] {
+            let bits = if sf { 64 } else { 32 };
+            let all = if sf { u128::from(u64::MAX) } else { 0xffff_ffff };
+            for signed in [true, false] {
+                for immr in 0..bits {
+                    for imms in 0..bits {
+                        // (SBFM or UBFM x0, x1, #immr, #imms, or its W form)
+                        let base: u32 = match (sf, signed) {
+                            (false, true) => 0x1300_0000,
+                            (true, true) => 0x9340_0000,
+                            (false, false) => 0x5300_0000,
+                            (true, false) => 0xd340_0000,
+                        };
+                        let word = base | immr << 16 | imms << 10 | 1 << 5;
+                        let (wmask, tmask) = bitfield_masks(sf, imms, immr, bits);
+                        let mut srcs =
+                            vec![0, u64::MAX, 1, 1 << (bits - 1), 0x5555_5555_5555_5555, 0xaaaa_aaaa_aaaa_aaaa];
+                        srcs.extend((imms.saturating_sub(1)..=imms + 1).map(|k| 1u64.wrapping_shl(k)));
+                        srcs.extend((0..16).map(|_| {
+                            state ^= state << 13;
+                            state ^= state >> 7;
+                            state ^= state << 17;
+                            state
+                        }));
+                        for src in srcs {
+                            let s = u128::from(src) & all;
+                            let rotated = if immr == 0 { s } else { ((s >> immr) | (s << (bits - immr))) & all };
+                            let top = if signed && (s >> imms) & 1 == 1 { all } else { 0 };
+                            let want = ((top & !tmask) | (rotated & wmask & tmask)) & all;
+                            assert_eq!(
+                                u128::from(run(word, src)),
+                                want,
+                                "{} immr {immr} imms {imms} of {src:#x}",
+                                a64::decode(word).unwrap()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn bitfield_masks_match_the_arm_arm() {

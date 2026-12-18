@@ -178,7 +178,7 @@ pub struct Settings {
     pub a64_rt_o2: bool,
     /// The lifted units' level (`LONGSHOT_IR_LEVEL`, O1).
     pub ir_level: Level,
-    /// `RX_COLD_OPT`: the level of the units of the functions the guest profile saw never run (`lifted_cold_*`, O0).
+    /// `RX_COLD_OPT`: the level of the units of the functions the guest profile saw never run (`lifted_cold_*`, O1).
     pub cold_level: Level,
     /// `RX_GAME_MODULE`: the game's link ([`GameLink`]).
     pub game_link: GameLink,
@@ -277,7 +277,7 @@ impl Settings {
             // (on unless set off)
             a64_rt_o2: get("RX_A64_RT_O2").is_none_or(|v| build_core::switch(&v) != Some(false)),
             ir_level: level("LONGSHOT_IR_LEVEL", Level::O1),
-            cold_level: level("RX_COLD_OPT", Level::O0),
+            cold_level: level("RX_COLD_OPT", Level::O1),
             game_link: GameLink::parse(get("RX_GAME_MODULE").as_deref()),
             hot_split: crate::hotsplit::on(get("LONGSHOT_HOT_SPLIT").as_deref()),
             mem_gate: get("LONGSHOT_MEM_GATE").as_deref() != Some("0"),
@@ -402,16 +402,16 @@ mod tests {
     fn the_switches_read_from_the_environment() {
         let s = settings(&[]);
         assert!(s.a64_rt_o2 && s.mem_gate);
-        assert_eq!((s.hot_level, s.ir_level, s.cold_level), (Level::O2, Level::O1, Level::O0));
+        assert_eq!((s.hot_level, s.ir_level, s.cold_level), (Level::O2, Level::O1, Level::O1));
         let s = settings(&[
-            ("RX_COLD_OPT", "O1"),
+            ("RX_COLD_OPT", "O0"),
             ("RX_HOT_OPT", "O1"),
             ("RX_VK_PGO", "/p.profdata"),
             ("RX_A64_RT_O2", ""),
             ("LONGSHOT_IR_LEVEL", "-O2"),
             ("LONGSHOT_THIRD_PARTY_OBJECTS", "0"),
         ]);
-        assert_eq!((s.hot_level, s.ir_level, s.cold_level), (Level::O1, Level::O2, Level::O1));
+        assert_eq!((s.hot_level, s.ir_level, s.cold_level), (Level::O1, Level::O2, Level::O0));
         assert_eq!(s.vk_pgo, Pgo::Use("/p.profdata".into()));
         assert!(!s.a64_rt_o2, "RX_A64_RT_O2 set but empty is off");
         assert_eq!(s.third_party_objects, Some(None));

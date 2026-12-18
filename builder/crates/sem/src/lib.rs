@@ -22,7 +22,7 @@ mod simdmem;
 mod sys;
 mod vreg;
 
-pub use fpfast::{NATIVE_FPCR_HOOK, NanMidStats, NativeStats, nan_mid, nan_mid_broken, native};
+pub use fpfast::{NATIVE_FPCR_HOOK, NativeStats, native};
 
 /// Why an instruction has no semantics here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

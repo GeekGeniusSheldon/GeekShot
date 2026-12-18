@@ -118,22 +118,41 @@ impl Sem<'_> {
                 Ok(())
             }
             Insn::SimdTable { q, tbx, regs, rd, rn, rm } => {
-                let l = if q { 16 } else { 8 };
-                let ty = Type::Vec(l, Elem::I8);
-                let tables: Vec<Value> = (0..regs).map(|r| self.vread(rn.plus(r), Type::Vec(16, Elem::I8))).collect();
-                let table = self.concat(&tables);
-                let idx = self.vread(rm, ty);
-                let mut out = if tbx { self.vread(rd, ty) } else { self.splat_k(ty, 0) };
-                let size = self.konst(Type::I8, u128::from(regs) * 16);
-                let zero = self.konst(Type::I8, 0);
-                for i in 0..l {
-                    let ix = self.op(Op::Extract(idx, i));
-                    let inside = self.cmp(Pred::Ult, ix, size);
-                    let safe = self.select(inside, ix, zero);
-                    let byte = self.op(Op::ExtractAt(table, safe));
-                    let old = self.op(Op::Extract(out, i));
-                    let b = self.select(inside, byte, old);
-                    out = self.op(Op::Insert(out, i, b));
+                let ty = Type::Vec(16, Elem::I8);
+                // (the 8-byte form: the 16-byte one whose upper indexes are outside every table and whose upper bytes are
+                // 0, which makes the upper half of the result 0)
+                let wide = |s: &mut Self, v, upper: u64| {
+                    let x = s.vread(v, Type::Vec(2, Elem::I64));
+                    let upper = s.konst(Type::I64, upper.into());
+                    let x = s.op(Op::Insert(x, 1, upper));
+                    s.cast_to(x, ty)
+                };
+                let idx = if q { self.vread(rm, ty) } else { wide(self, rm, u64::MAX) };
+                let tables: Vec<Value> = (0..regs).map(|r| self.vread(rn.plus(r), ty)).collect();
+                let mut out = match (tbx, q) {
+                    (false, _) => self.splat_k(ty, 0),
+                    (true, true) => self.vread(rd, ty),
+                    (true, false) => wide(self, rd, 0),
+                };
+                // (LLVM makes one byte shuffle of sixteen bytes of one vector at the bytes of another, and nothing but
+                // that. What it learns of an index or a result makes it take them apart, into as many loads from a copy
+                // on the stack: it learns nothing of either)
+                let low = self.splat_k(ty, 15);
+                let low = self.bin(BinOp::And, idx, low);
+                let low = self.un(UnOp::Opaque, low);
+                let at: Vec<Value> = (0..16).map(|i| self.op(Op::Extract(low, i))).collect();
+                let size = self.splat_k(ty, 16);
+                for (r, table) in (0..).zip(tables) {
+                    let mut bytes = self.splat_k(ty, 0);
+                    for (i, &at) in (0..).zip(&at) {
+                        let byte = self.op(Op::ExtractAt(table, at));
+                        bytes = self.op(Op::Insert(bytes, i, byte));
+                    }
+                    let bytes = self.un(UnOp::Opaque, bytes);
+                    let first = self.splat_k(ty, 16 * r);
+                    let within = self.bin(BinOp::Sub, idx, first);
+                    let inside = self.cmp(Pred::Ult, within, size);
+                    out = self.select(inside, bytes, out);
                 }
                 self.vwrite(rd, out);
                 Ok(())

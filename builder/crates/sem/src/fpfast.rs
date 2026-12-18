@@ -14,22 +14,10 @@
 //! The check does not read FZ: a subnormal takes the slow path with FZ clear too, where the fast value would have
 //! been right. That is rare (and slow on the host's own float unit anyway), and it keeps the check short: one
 //! `is.fpclass` per operand, one for the result (NaN or subnormal), ORed, and for a vector one reduction.
-//!
-//! **The middle path** ([`nan_mid`], in a lift's hot units with `LONGSHOT_FP_NAN_MID=1`; off by default). A vector with
-//! a NaN in one lane takes the slow path at every operation, the helper's whole computation for every lane. For FPAdd,
-//! FPSub, FPMul, FPDiv, FPMulX and FPMulAdd the helper is: flush(operands), the host's operation, Arm's NaN,
-//! flush(result) (fp.rs). Where no operand lane and no lane of the fast value is subnormal, every flush is the identity
-//! whatever FZ says: an operand is not changed, the operation sees the fast path's own operands and makes the fast
-//! value, and the result the NaN choice makes is a NaN or the fast value, neither of them subnormal. So there the
-//! helper's value is the same computation with FZ read as clear: the NaN choice (and FPMulX's infinity times zero,
-//! FPMulAdd's quiet NaN addend with infinity times zero) applied to the host's operation. The pass gives those helpers
-//! a middle path ([`mir::Mid`]): on the slow path, a test of the operands and the fast value for a subnormal lane (the
-//! fast path's own tests, of the values themselves, so it holds whatever another pass made of the fast path's
-//! condition); none: the exact semantics with FZ clear ([`Sem::exact`]), inline; one: the helper, as without it.
 
 use crate::Sem;
 use crate::fp::Env;
-use mir::{BinOp, FBinOp, FClass, FPred, FUnOp, Function, Helper, HelperId, Loc, Op, Reduce, Term, Type, Value};
+use mir::{BinOp, Elem, FBinOp, FClass, FPred, FUnOp, Function, Helper, HelperId, Loc, Op, Reduce, Term, Type, Value};
 
 /// A float operation with a fast path: what [`Sem::fp`] computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -239,30 +227,26 @@ impl Sem<'_> {
         let env = s.env_of(fpcr[0]);
         let result = s.exact(env, kind, args);
         body.terminate(b, Term::Return);
-        self.f.add_helper(Helper { name, params, body, result, mid: None })
+        self.f.add_helper(Helper { name, params, body, result })
     }
 }
 
-/// The kinds a middle path is made for (see the module's comment): the operations whose exact semantics are flush,
-/// the host's operation, the NaN choice, flush.
-const MID_KINDS: [Fast; 6] = [
-    Fast::Arith(FBinOp::Add),
-    Fast::Arith(FBinOp::Sub),
-    Fast::Arith(FBinOp::Mul),
-    Fast::Arith(FBinOp::Div),
-    Fast::MulX,
-    Fast::MulAdd,
-];
-
-/// The kinds [`native`] leaves without their check: FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt, whose fast value
-/// is Arm's but for a NaN's encoding once the host's MXCSR flushes as FPCR.FZ does.
-const NATIVE_KINDS: [Fast; 6] = [
+/// The kinds [`native`] leaves without their check: FPAdd, FPSub, FPMul, FPDiv, FPMulAdd, FPSqrt, FPMax, FPMin (not
+/// their Num forms, which drop a quiet NaN) and FPConvert between single and double (from half, the check sees FPCR.AHP's
+/// numbers), whose fast value is Arm's but for a NaN's encoding once the host's MXCSR flushes as FPCR.FZ does.
+const NATIVE_KINDS: [Fast; 12] = [
     Fast::Arith(FBinOp::Add),
     Fast::Arith(FBinOp::Sub),
     Fast::Arith(FBinOp::Mul),
     Fast::Arith(FBinOp::Div),
     Fast::MulAdd,
     Fast::Sqrt,
+    Fast::MinMax { max: true, nm: false },
+    Fast::MinMax { max: false, nm: false },
+    Fast::Convert(Type::F32),
+    Fast::Convert(Type::F64),
+    Fast::Convert(Type::Vec(2, Elem::F32)),
+    Fast::Convert(Type::Vec(2, Elem::F64)),
 ];
 
 /// The host function the lifted code calls after each MSR FPCR under [`native`] (host/hos_thread.c): the thread's
@@ -276,55 +260,112 @@ pub struct NativeStats {
     pub plain: usize,
     /// FPCR writes followed by a call of [`NATIVE_FPCR_HOOK`].
     pub fpcr_writes: usize,
+    /// Float compares' operands given to them unflushed.
+    pub compares: usize,
 }
 
 impl std::ops::AddAssign for NativeStats {
     fn add_assign(&mut self, o: NativeStats) {
         self.plain += o.plain;
         self.fpcr_writes += o.fpcr_writes;
+        self.compares += o.compares;
     }
 }
 
 /// The float fast paths a build leaves without their check (`LONGSHOT_FP_NATIVE`, on unless an off word): FPAdd, FPSub,
-/// FPMul, FPDiv, FPMulAdd and FPSqrt as the host's operation alone, without the test of their operands and result for a
-/// NaN or a subnormal and the exact helper behind it; every MSR FPCR followed by [`NATIVE_FPCR_HOOK`], so that the host
-/// thread's MXCSR has FTZ and DAZ as FPCR has FZ (the host sets it too where a fiber starts with the FPCR it inherits).
-/// x86's flush under FTZ and DAZ is the model's (fp.rs: a result tiny after rounding); what differs from the model is a
-/// NaN result's encoding (x86's default NaN is negative, it does not follow FPCR.DN, and which operand's NaN an
-/// operation passes on can differ). The other float operations (min and max, conversions, roundings, FMULX, the
-/// reciprocal steps) keep their check: their values, not only their NaNs, differ on x86; it still sends a subnormal
-/// operand to the exact semantics, and a result FTZ flushes is one FZ flushes too. tests/py/test_lifter_semantics.py runs
-/// both under the MXCSR this gives (`--fp-native`, and its fixed NaN cases always). Nothing else of `f` changes; the helpers no fast path calls any more are left for the
-/// compiler to drop.
-pub fn native(f: &mut Function) -> NativeStats {
+/// FPMul, FPDiv, FPMulAdd, FPSqrt, FPMax, FPMin and FPConvert (single and double) as the host's operation alone,
+/// without the test of their operands and result for a NaN or a subnormal and the exact helper behind it; every MSR
+/// FPCR followed by [`NATIVE_FPCR_HOOK`], so that the host thread's MXCSR has FTZ and DAZ as FPCR has FZ (the host sets
+/// it too where a fiber starts with the FPCR it inherits). x86's flush under FTZ and DAZ is the model's (fp.rs: a
+/// result tiny after rounding); and a compare's (FCMP, FCCMP and the vector compares, [`Sem::fcompare`]) operands are
+/// given to it unflushed on x86-64, as DAZ reads a subnormal operand as the zero of its sign, which is FZ's flush (the
+/// writer's `dynamic_denormals` keeps LLVM from turning such a compare into a test of its bits, which DAZ would not
+/// see). What differs from the model is a NaN result's encoding (x86's default NaN is negative, it does not follow
+/// FPCR.DN, and which operand's NaN an operation passes on can differ); and LLVM takes a sum with a zero and a product
+/// or quotient by one for the other operand, unflushed (the writer fences the others it would drop:
+/// `FnWriter::fenced`). The other float operations (FPMaxNum and FPMinNum, conversions from and to half and to
+/// integers, roundings, FMULX, the reciprocal steps) keep their check: their values, not only their NaNs, differ on
+/// x86; it still sends a subnormal operand to the exact semantics, and a result FTZ flushes is one FZ flushes too.
+/// FPMax's and FPMin's result is given its NaN's quiet bit ([`quieted_nan`]): the host's maximum hands a signalling NaN
+/// on as it is, which a later FPMaxNum or FPMinNum would answer with a NaN where the model's gives its other operand.
+/// tests/py/test_lifter_semantics.py runs both under the MXCSR this gives (`--fp-native`, and its fixed NaN cases
+/// always). Nothing else of `f` changes; the helpers no fast path calls any more are left for the compiler to drop.
+///
+/// `fpcr_written`: a function it calls may write FPCR; it then keeps the check of FPMax, FPMin and FPConvert and its
+/// compares' flushes, as one that writes FPCR does, and as every function on a host other than x86-64. (Of an indirect
+/// call's callee nothing is known here: FPCR's control bits are part of the state a callee leaves as it was, AAPCS64.)
+pub fn native(f: &mut Function, fpcr_written: bool) -> NativeStats {
+    // (a function that writes FPCR keeps the checks of its maxima, minima and conversions and its compares' flushes:
+    // their FZ, read before or after the write, is what tells two of the same operands on either side of it apart, here
+    // and in LLVM (its EarlyCSE would take the one after it for the one before). So does one with a call that may write
+    // it. A terminator leaving the function has none after it. So does every function of a build for a host other than
+    // x86-64: a64_fpn_mxcsr (host/hos_thread.c) sets no flush there, and the IR's target is the builder's own, as
+    // llvm::ASM_ARCH)
+    let written = |v: &Value| matches!(f.inst(*v).op, Op::Set(Loc::Fpcr, _));
+    let written = fpcr_written || f.blocks().any(|(_, b)| b.insts.iter().any(written));
+    f.as_written = written;
+    let checked = written || cfg!(not(target_arch = "x86_64"));
+    let kept = |k: &&Fast| checked && matches!(k, Fast::MinMax { .. } | Fast::Convert(_));
     let plain: std::collections::HashSet<HelperId> = f
         .helpers()
-        .filter(|(_, h)| NATIVE_KINDS.iter().any(|k| k.helper_name(&h.params) == h.name))
+        .filter(|(_, h)| NATIVE_KINDS.iter().filter(|k| !kept(k)).any(|k| k.helper_name(&h.params) == h.name))
+        .filter(|(_, h)| !(h.params[0].elem() == Type::F16 && h.name.starts_with("lifter.fp.cvt.")))
         .map(|(id, _)| id)
         .collect();
+    // (FPMax's and FPMin's: the host's hands a signalling NaN on as it is, and FPMaxNum and FPMinNum, which keep their
+    // check, tell it from a quiet one)
+    let minmax =
+        |h: &Helper| [true, false].iter().any(|&max| Fast::MinMax { max, nm: false }.helper_name(&h.params) == h.name);
+    let quieted: std::collections::HashSet<HelperId> =
+        f.helpers().filter(|(id, h)| plain.contains(id) && minmax(h)).map(|(id, _)| id).collect();
     let mut subst: std::collections::HashMap<Value, Value> = std::collections::HashMap::new();
+    let mut quiet = Vec::new();
     for (_, b) in f.blocks() {
         for &v in &b.insts {
             if let Op::Checked { fast, helper, .. } = f.inst(v).op
                 && plain.contains(&helper)
             {
                 subst.insert(v, fast);
+                if quieted.contains(&helper) {
+                    quiet.push(v);
+                }
             }
         }
     }
-    let mut stats = NativeStats { plain: subst.len(), fpcr_writes: 0 };
+    let quiet: std::collections::HashSet<Value> = quiet.into_iter().collect();
+    let mut stats = NativeStats { plain: subst.len(), ..NativeStats::default() };
     for b in 0..f.block_count() {
         let b = mir::BlockId(b as u32);
         let insts = f.block(b).insts.clone();
         let mut kept = Vec::with_capacity(insts.len());
         for v in insts {
-            if subst.contains_key(&v) {
+            if let Some(&fast) = subst.get(&v) {
+                if quiet.contains(&v) {
+                    let quieted = quieted_nan(f, fast, &mut kept);
+                    subst.insert(v, quieted);
+                }
                 continue;
             }
             for x in f.op_mut(v).operands_mut() {
                 if let Some(&y) = subst.get(x) {
                     *x = y;
                 }
+            }
+            if let Op::FCmp(pred, a, b) = f.inst(v).op
+                && !checked
+            {
+                let mut unflushed = |x: Value| match flushed_bits(f, x) {
+                    Some((ty, bits)) => {
+                        let raw = f.detached(Op::Bitcast(ty, bits));
+                        kept.push(raw);
+                        stats.compares += 1;
+                        raw
+                    }
+                    None => x,
+                };
+                let a2 = unflushed(a);
+                let b2 = if b == a { a2 } else { unflushed(b) };
+                *f.op_mut(v) = Op::FCmp(pred, a2, b2);
             }
             kept.push(v);
             if let Op::Set(Loc::Fpcr, x) = f.inst(v).op {
@@ -347,107 +388,36 @@ pub fn native(f: &mut Function) -> NativeStats {
     stats
 }
 
-/// What [`nan_mid`] did to a function: its fast paths, and those whose helper has a middle path now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NanMidStats {
-    /// The function's fast paths ([`Op::Checked`]).
-    pub checks: usize,
-    /// Those of them whose slow path has a middle path.
-    pub mid: usize,
-}
-
-impl std::ops::AddAssign for NanMidStats {
-    fn add_assign(&mut self, o: NanMidStats) {
-        self.checks += o.checks;
-        self.mid += o.mid;
-    }
-}
-
-/// The middle path given to `f`'s helpers of FPAdd, FPSub, FPMul, FPDiv, FPMulX and FPMulAdd (the module's comment):
-/// on the slow path, where no operand lane and no lane of the fast value is subnormal, the exact semantics with FZ
-/// read as clear, inline; else the helper. Nothing else of `f` changes.
-pub fn nan_mid(f: &mut Function) -> NanMidStats {
-    give_mid(f, false)
-}
-
-/// [`nan_mid`] with a wrong test, for tests/py/test_lifter_semantics.py's negative control only: the operands' lanes are
-/// not tested, the fast value's alone, so a subnormal operand beside a NaN lane takes the middle path and is not
-/// flushed under FZ.
-#[doc(hidden)]
-pub fn nan_mid_broken(f: &mut Function) -> NanMidStats {
-    give_mid(f, true)
-}
-
-fn give_mid(f: &mut Function, broken: bool) -> NanMidStats {
-    let found: Vec<(HelperId, Fast)> = f
-        .helpers()
-        .filter(|(_, h)| h.mid.is_none())
-        .filter_map(|(id, h)| MID_KINDS.iter().find(|k| k.helper_name(&h.params) == h.name).map(|&k| (id, k)))
-        .collect();
-    for (id, kind) in found {
-        let h = f.helper(id);
-        let (params, ret) = (h.params.clone(), h.ret());
-        let what = h.name.strip_prefix("lifter.fp.").expect("a float helper's name");
-        let mid = mir::Mid { test: subnormal_test(&params, ret, broken), value: mid_value(kind, what, &params) };
-        f.helper_mut(id).mid = Some(Box::new(mid));
-    }
-    let mut stats = NanMidStats::default();
-    for (_, b) in f.blocks() {
-        for &v in &b.insts {
-            if let Op::Checked { helper, .. } = f.inst(v).op {
-                stats.checks += 1;
-                stats.mid += usize::from(f.helper(helper).mid.is_some());
-            }
-        }
-    }
-    stats
-}
-
-/// The middle path's test: whether a lane of an operand (`params` but the last, FPCR) or of the fast value (of `ret`)
-/// is subnormal, of the single and double ones (FZ flushes no half). `broken`: the fast value's lanes alone.
-fn subnormal_test(params: &[Type], ret: Type, broken: bool) -> Helper {
-    let tested: Vec<Type> = params[..params.len() - 1].iter().copied().chain([ret]).collect();
-    let spelled: Vec<String> = tested.iter().map(|&t| spell(t)).collect();
-    let name = format!("lifter.fp.mid.{}.{}", if broken { "subnormal-broken" } else { "subnormal" }, spelled.join("."));
-    let mut body = Function::new(0);
-    let b = body.start;
-    let values: Vec<Value> =
-        tested.iter().enumerate().map(|(i, &ty)| body.push(b, Op::Param { index: i as u8, ty })).collect();
-    let mut s = Sem::new(&mut body, b, 0);
-    let mut any = None;
-    for (i, &x) in values.iter().enumerate() {
-        let flushable = matches!(tested[i].elem(), Type::F32 | Type::F64);
-        if !flushable || (broken && i + 1 < values.len()) {
-            continue;
-        }
-        let t = s.op(Op::FClass(FClass::Subnormal, x));
-        let t = s.any_lane(t);
-        any = Some(match any {
-            None => t,
-            Some(a) => s.bin(BinOp::Or, a, t),
-        });
-    }
-    let result = match any {
-        Some(a) => a,
-        None => s.konst(Type::I1, 0),
+/// The floats `x` with each NaN's quiet bit set, the instructions that make it added to `out`: a compare, an OR and a
+/// select of its bits.
+fn quieted_nan(f: &mut Function, x: Value, out: &mut Vec<Value>) -> Value {
+    let ty = f.ty(x).expect("a float operation's value");
+    let int = ty.as_int();
+    let mut op = |f: &mut Function, op: Op| {
+        let v = f.detached(op);
+        out.push(v);
+        v
     };
-    body.terminate(b, Term::Return);
-    Helper { name, params: tested, body, result, mid: None }
+    let bit = op(f, Op::Const { ty: int.elem(), value: crate::fp::Fmt::of(ty).quiet() });
+    let bit = if int.is_vector() { op(f, Op::Splat(int, bit)) } else { bit };
+    let nan = op(f, Op::FCmp(FPred::Uno, x, x));
+    let bits = op(f, Op::Bitcast(int, x));
+    let quiet = op(f, Op::Bin(BinOp::Or, bits, bit));
+    let bits = op(f, Op::Select(nan, quiet, bits));
+    op(f, Op::Bitcast(ty, bits))
 }
 
-/// The middle path's value: `kind`'s exact semantics of `params` (the operands, then FPCR) with FZ read as clear, DN
-/// as FPCR has it. `what`: the helper's name past `lifter.fp.`.
-fn mid_value(kind: Fast, what: &str, params: &[Type]) -> Helper {
-    let mut body = Function::new(0);
-    let b = body.start;
-    let values: Vec<Value> =
-        params.iter().enumerate().map(|(i, &ty)| body.push(b, Op::Param { index: i as u8, ty })).collect();
-    let (args, fpcr) = values.split_at(params.len() - 1);
-    let mut s = Sem::new(&mut body, b, 0);
-    let (fz, dn) = (s.konst(Type::I1, 0), s.bit(fpcr[0], 25));
-    let result = s.exact(Env { fz, dn }, kind, args);
-    body.terminate(b, Term::Return);
-    Helper { name: format!("lifter.fp.mid.{what}"), params: params.to_vec(), body, result, mid: None }
+/// `v`'s float type and bits when it is [`Sem::flush`]'s value (fp.rs) of those bits: `select(FZ, select(tiny, bits &
+/// sign, bits), bits)` as floats, FZ bit 24 of an FPCR value.
+fn flushed_bits(f: &Function, v: Value) -> Option<(Type, Value)> {
+    let Op::Bitcast(ty, r) = f.inst(v).op else { return None };
+    let Op::Select(fz, flushed, bits) = f.inst(r).op else { return None };
+    let Op::Select(_, zero, same) = f.inst(flushed).op else { return None };
+    let Op::Bin(BinOp::And, of, _) = f.inst(zero).op else { return None };
+    let Op::Cast(mir::Cast::Trunc, Type::I1, at) = f.inst(fz).op else { return None };
+    let Op::Bin(BinOp::LShr, _, k) = f.inst(at).op else { return None };
+    let fz24 = matches!(f.inst(k).op, Op::Const { value: 24, .. });
+    (same == bits && of == bits && fz24).then_some((ty, bits))
 }
 
 #[cfg(test)]
@@ -501,17 +471,50 @@ mod tests {
         f
     }
 
-    /// The names of `f`'s helpers with a middle path, and those without.
-    fn with_and_without(f: &Function) -> (Vec<String>, Vec<String>) {
-        let (mut with, mut without) = (Vec::new(), Vec::new());
-        for (_, h) in f.helpers() {
-            if h.mid.is_some() { &mut with } else { &mut without }.push(h.name.clone());
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn native_compares_the_operands_unflushed() {
+        // (MXCSR's DAZ is FPCR.FZ under native: the compare reads a subnormal as the zero of its sign, as FZ's flush)
+        let words = [
+            0x1e22_2020, // fcmp s1, s2
+            0x1e60_2028, // fcmp d1, #0.0
+            0x1e22_0420, // fccmp s1, s2, #0, eq
+            0x4e22_e420, // fcmeq v0.4s, v1.4s, v2.4s
+            0x4ee0_c820, // fcmgt v0.2d, v1.2d, #0.0
+            0x1ee2_2020, // fcmp h1, h2 (FZ flushes no half: nothing to leave out)
+        ];
+        let compared = |f: &Function| -> Vec<(Value, Option<(Type, Value)>)> {
+            f.block(f.start)
+                .insts
+                .iter()
+                .filter_map(|&v| match f.inst(v).op {
+                    Op::FCmp(_, a, b) => Some([a, b]),
+                    _ => None,
+                })
+                .flatten()
+                .map(|x| (x, flushed_bits(f, x)))
+                .collect()
+        };
+        let mut f = lowered(&words);
+        let before = compared(&f);
+        let flushed = before.iter().filter(|(_, b)| b.is_some()).count();
+        assert!(flushed >= 10, "every single and double compare's operands flushed: {before:?}\n{f}");
+        let stats = native(&mut f, false);
+        f.verify().unwrap();
+        let after = compared(&f);
+        assert_eq!(after.len(), before.len());
+        for ((_, was), (x, now)) in before.iter().zip(&after) {
+            assert!(now.is_none(), "{x:?} still flushed:\n{f}");
+            // (each flushed operand now the bits the flush was given, as floats)
+            if let Some((ty, bits)) = *was {
+                assert_eq!(f.inst(*x).op, Op::Bitcast(ty, bits), "{f}");
+            }
         }
-        (with, without)
+        assert!(stats.compares > 0 && stats.compares <= flushed, "{stats:?}");
     }
 
     #[test]
-    fn native_drops_the_checks_of_add_sub_mul_div_muladd_and_sqrt_alone_and_hooks_fpcr_writes() {
+    fn native_drops_the_checks_of_its_kinds_alone_and_hooks_fpcr_writes() {
         let words = [
             0x4e22_d420, // fadd v0.4s, v1.4s, v2.4s
             0x4ea2_d420, // fsub v0.4s, v1.4s, v2.4s
@@ -523,30 +526,36 @@ mod tests {
             0x1e21_c020, // fsqrt s0, s1
             0x1e22_4820, // fmax s0, s1, s2
             0x4e22_fc20, // frecps v0.4s, v1.4s, v2.4s
+            0x1e22_6820, // fmaxnm s0, s1, s2
             0x1e22_c020, // fcvt d0, s1
+            0x1ee2_4020, // fcvt s0, h1
             0xd51b_4400, // msr fpcr, x0
         ];
-        let mut f = lowered(&words);
-        let stats = native(&mut f);
-        f.verify().unwrap();
-        assert_eq!(stats, NativeStats { plain: 7, fpcr_writes: 1 });
-        let insts = f.block(f.start).insts.clone();
-        let kept: Vec<String> = insts
-            .iter()
-            .filter_map(|&v| match f.inst(v).op {
+        let checks = |f: &Function| -> Vec<String> {
+            let helper = |v: Value| match f.inst(v).op {
                 Op::Checked { helper, .. } => Some(f.helper(helper).name.clone()),
                 _ => None,
-            })
-            .collect();
-        assert_eq!(
-            kept,
-            [
-                "lifter.fp.mulx.v4f32.v4f32.i64",
-                "lifter.fp.max.f32.f32.i64",
-                "lifter.fp.recps.v4f32.v4f32.i64",
-                "lifter.fp.cvt.f64.f32.i64"
-            ]
-        );
+            };
+            f.block(f.start).insts.iter().filter_map(|&v| helper(v)).collect()
+        };
+        let always = ["mulx.v4f32.v4f32", "recps.v4f32.v4f32", "maxnm.f32.f32", "cvt.f32.f16"];
+        let beside_a_write =
+            ["mulx.v4f32.v4f32", "max.f32.f32", "recps.v4f32.v4f32", "maxnm.f32.f32", "cvt.f64.f32", "cvt.f32.f16"];
+        let named = |names: &[&str]| -> Vec<String> { names.iter().map(|n| format!("lifter.fp.{n}.i64")).collect() };
+        let alone =
+            if cfg!(target_arch = "x86_64") { (false, 9, &always[..]) } else { (false, 7, &beside_a_write[..]) };
+        for (written, plain, kept) in [alone, (true, 7, &beside_a_write[..])] {
+            let mut f = lowered(&words[..words.len() - 1]);
+            assert_eq!(native(&mut f, written), NativeStats { plain, fpcr_writes: 0, compares: 0 });
+            f.verify().unwrap();
+            assert_eq!(checks(&f), named(kept));
+        }
+        let mut f = lowered(&words);
+        let stats = native(&mut f, false);
+        f.verify().unwrap();
+        assert_eq!(stats, NativeStats { plain: 7, fpcr_writes: 1, compares: 0 });
+        assert_eq!(checks(&f), named(&beside_a_write));
+        let insts = f.block(f.start).insts.clone();
         // (the hook right after the write, given the value written)
         let at = insts.iter().position(|&v| matches!(f.inst(v).op, Op::Set(Loc::Fpcr, _))).expect("the write");
         let Op::Set(Loc::Fpcr, written) = f.inst(insts[at]).op else { unreachable!() };
@@ -569,111 +578,5 @@ mod tests {
                 assert!(!gone.contains(&x), "{v:?} still reads {x:?}, a fast path taken out:\n{f}");
             }
         }
-    }
-
-    #[test]
-    fn the_middle_path_is_given_to_add_sub_mul_div_mulx_and_muladd_alone() {
-        let words = [
-            0x4e22_d420, // fadd v0.4s, v1.4s, v2.4s
-            0x4ea2_d420, // fsub v0.4s, v1.4s, v2.4s
-            0x1e22_0820, // fmul s0, s1, s2
-            0x1e62_1820, // fdiv d0, d1, d2
-            0x4e22_dc20, // fmulx v0.4s, v1.4s, v2.4s
-            0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
-            0x1ee2_2820, // fadd h0, h1, h2
-            0x1e21_c020, // fsqrt s0, s1
-            0x1e22_4820, // fmax s0, s1, s2
-            0x4e22_fc20, // frecps v0.4s, v1.4s, v2.4s
-            0x1e22_c020, // fcvt d0, s1
-        ];
-        let mut f = lowered(&words);
-        let before = f.to_string();
-        let stats = nan_mid(&mut f);
-        f.verify().unwrap();
-        assert_eq!(stats, NanMidStats { checks: 11, mid: 7 });
-        let (with, without) = with_and_without(&f);
-        assert_eq!(
-            with,
-            [
-                "lifter.fp.add.v4f32.v4f32.i64",
-                "lifter.fp.sub.v4f32.v4f32.i64",
-                "lifter.fp.mul.f32.f32.i64",
-                "lifter.fp.div.f64.f64.i64",
-                "lifter.fp.mulx.v4f32.v4f32.i64",
-                "lifter.fp.muladd.v2f64.v2f64.v2f64.i64",
-                "lifter.fp.add.f16.f16.i64",
-            ]
-        );
-        assert_eq!(
-            without,
-            [
-                "lifter.fp.sqrt.f32.i64",
-                "lifter.fp.max.f32.f32.i64",
-                "lifter.fp.recps.v4f32.v4f32.i64",
-                "lifter.fp.cvt.f64.f32.i64"
-            ]
-        );
-        // (nothing but the helpers changes: the function's blocks are the same text)
-        let blocks = |t: &str| t.split("\nh0 ").next().unwrap().to_string();
-        assert_eq!(blocks(&f.to_string()), blocks(&before));
-        let mid = |name: &str| f.helper(f.helper_named(name).unwrap()).mid.clone().unwrap();
-        let m = mid("lifter.fp.muladd.v2f64.v2f64.v2f64.i64");
-        assert_eq!(m.test.name, "lifter.fp.mid.subnormal.v2f64.v2f64.v2f64.v2f64");
-        assert_eq!(m.value.name, "lifter.fp.mid.muladd.v2f64.v2f64.v2f64.i64");
-        // (the test classifies each single or double it is given, the operands and the fast value; FZ flushes no
-        // half, so a half's test is false)
-        let classes = |h: &Helper| {
-            h.body
-                .blocks()
-                .flat_map(|(_, b)| b.insts.clone())
-                .filter(|&v| matches!(h.body.inst(v).op, Op::FClass(..)))
-                .count()
-        };
-        assert_eq!(classes(&m.test), 4);
-        assert_eq!(classes(&mid("lifter.fp.mul.f32.f32.i64").test), 3);
-        let half = mid("lifter.fp.add.f16.f16.i64").test;
-        assert_eq!(classes(&half), 0);
-        assert!(matches!(half.body.inst(half.result).op, Op::Const { ty: Type::I1, value: 0 }));
-        // (the value reads FPCR's DN and not its FZ: the same computation of the same operands with FZ clear; FPCR is
-        // its last parameter, a bit of it read as a shift right by the bit's number)
-        let value = &m.value;
-        let body = &value.body;
-        let fpcr: Vec<Value> = body
-            .blocks()
-            .flat_map(|(_, b)| b.insts.clone())
-            .filter(|&v| matches!(body.inst(v).op, Op::Param { index: 3, .. }))
-            .collect();
-        assert!(!fpcr.is_empty(), "FPCR, the fourth parameter");
-        // (every use of FPCR, of any node of it, is that shift, by 25: no other read of it, a mask or a compare, can
-        // carry FZ)
-        let uses: Vec<Option<u128>> = body
-            .blocks()
-            .flat_map(|(_, b)| b.insts.clone())
-            .filter(|&v| body.inst(v).op.operands().iter().any(|x| fpcr.contains(x)))
-            .map(|v| match body.inst(v).op {
-                Op::Bin(BinOp::LShr, x, k) if fpcr.contains(&x) => match body.inst(k).op {
-                    Op::Const { value, .. } => Some(value),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        assert_eq!(uses, [Some(25)], "FPCR read for DN (bit 25) alone, not FZ (bit 24)");
-        // (again: nothing more)
-        let again = f.clone();
-        assert_eq!(nan_mid(&mut f), NanMidStats { checks: 11, mid: 7 });
-        assert_eq!(f, again);
-    }
-
-    #[test]
-    fn the_broken_middle_path_tests_the_fast_value_alone() {
-        let mut f = lowered(&[0x4e22_cc20]); // fmla v0.4s, v1.4s, v2.4s
-        assert_eq!(nan_mid_broken(&mut f), NanMidStats { checks: 1, mid: 1 });
-        f.verify().unwrap();
-        let (_, h) = f.helpers().next().unwrap();
-        let test = &h.mid.as_ref().unwrap().test;
-        assert_eq!(test.name, "lifter.fp.mid.subnormal-broken.v4f32.v4f32.v4f32.v4f32");
-        let classes = test.body.blocks().flat_map(|(_, b)| b.insts.clone());
-        assert_eq!(classes.filter(|&v| matches!(test.body.inst(v).op, Op::FClass(..))).count(), 1);
     }
 }

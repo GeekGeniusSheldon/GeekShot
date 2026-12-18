@@ -164,6 +164,7 @@ fn trampoline(f: &Function, base: &str, piece: u32, entry: u32) -> Function {
         t.set_symbol(s);
     }
     t.wrapper = true;
+    t.as_written = f.as_written;
     t.pieces = Some(Pieces { base: base.to_string(), index: 0 });
     let b = t.start;
     t.terminate(b, Term::Jump(Edge::new(Dest::Piece { piece, entry }, false)));
@@ -180,6 +181,7 @@ fn piece(
     piece_of: &HashMap<BlockId, u32>,
 ) -> Function {
     let mut g = Function::new(f.entry);
+    g.as_written = f.as_written;
     g.set_symbol(Pieces::symbol(base, p));
     g.pieces = Some(Pieces { base: base.to_string(), index: p });
     for (_, h) in f.helpers() {

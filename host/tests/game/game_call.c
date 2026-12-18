@@ -27,13 +27,15 @@ static void callee(Ctx *c) {
 static void poll_callee(Ctx *c) { c->x[0] = 1, c->poll = 0; }   /* (its loop's poll took the request) */
 static void kicking_callee(Ctx *c) { c->x[0] = 2, __atomic_store_n(&c->poll, 1, __ATOMIC_RELAXED), kicked = 1; }
 static void float_callee(Ctx *c);
+static void own_callee(Ctx *c);
 static void vector_callee(Ctx *c) {   /* (four results in v0..v3, as a quaternion comes back) */
     memcpy(&seen, c, sizeof seen);
     for (int i = 0; i < 4; i++) c->vreg[i][0] = 0x100 + (uint64_t)i, c->vreg[i][1] = 1;
 }
 A64Fn hos_game_lookup(uint64_t fn) {
     return fn == 0x80001000 ? callee : fn == 0x80002000 ? poll_callee : fn == 0x80003000 ? kicking_callee :
-           fn == 0x80004000 ? float_callee : fn == 0x80005000 ? vector_callee : NULL;
+           fn == 0x80004000 ? float_callee : fn == 0x80005000 ? vector_callee :
+           fn == 0x80006000 ? own_callee : NULL;
 }
 void *hos_self(void) { return guest ? (void *)&ctx : NULL; }
 Ctx *hos_ctx(void) { return guest ? &ctx : NULL; }
@@ -141,6 +143,22 @@ static void vector_case(void) {
          "refuses 9 float arguments or none given");
 }
 
+static void own_callee(Ctx *c) {   /* (x18 to x29 and v7 to v16 written, as lifted code leaves its own in the context) */
+    for (int i = 18; i < 30; i++) c->x[i] = 7;
+    for (int i = 7; i < 17; i++) c->vreg[i][0] = c->vreg[i][1] = 7;
+}
+
+static void run_case(void) {
+    fill(&ctx);
+    Ctx want;
+    memcpy(&want, &ctx, sizeof want);
+    want.x[18] = want.x[29] = 7;
+    for (int i = 0; i < 2; i++) want.vreg[7][i] = want.vreg[16][i] = 7;
+    CHECK(game_run(&ctx, 0x80006000) == 1);
+    CHECK(!memcmp(&ctx, &want, sizeof ctx));
+    puts("PASS: game_run gives its caller x19 to x28 and v8 to v15 back, and the callee's other registers");
+}
+
 static void refusal_case(void) {
     const uint64_t args[9] = {0};
     uint64_t ret = 77;
@@ -202,6 +220,7 @@ static void vcore_case(void) {
 int main(void) {
     call_case();
     poll_case();
+    run_case();
     refusal_case();
     more_case();   /* (after refusal_case: game.c logs its first refusal only) */
     vector_case();

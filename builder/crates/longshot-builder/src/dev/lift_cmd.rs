@@ -10,10 +10,7 @@
 //! - the IR: `--sync-all-at-calls`, `--mark-each`, `--no-simplify`, `--watch-stores` (the write-watch's stores, as
 //!   `LONGSHOT_WATCH_STORES=1` makes a build's: docs/dev/reference/reverse-engineering.md); `--split-over
 //!   N` (a function of more mid IR instructions is split into pieces for the compiler; 0: none) and `--split-piece N`
-//!   (about how many a piece holds); the hot units' float slow paths have no middle path by default, as a build
-//!   has none: `--fp-nan-mid` lifts with it, as a build with `LONGSHOT_FP_NAN_MID=1` (the log counts them),
-//!   `--fp-nan-mid-skip <entries>` (with it) leaves those functions out (`LONGSHOT_FP_NAN_MID_SKIP`'s list), and
-//!   `--no-fp-nan-mid` (the default) is kept for scripts that name it; the hot units made for LLVM's hot-cold splitting
+//!   (about how many a piece holds); the hot units made for LLVM's hot-cold splitting
 //!   as the build makes them, by `LONGSHOT_HOT_SPLIT` (on unless `0`) and `LONGSHOT_HOT_SPLIT_SKIP`, or `--hot-split`
 //!   (on), `--no-hot-split` (off) and `--hot-split-skip <list>` over them; the float fast paths of an add, subtract,
 //!   multiply, divide, fused multiply-add and square root without their check as the build makes them, by
@@ -41,7 +38,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let (mut work, mut repo, mut exefs) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let (mut share, mut max, mut profile, mut generate) = (0.95, 4000, None::<PathBuf>, false);
     let mut json = false;
-    let (mut mid_on, mut mid_off) = (false, false);
     // (unset: the environment's, as the build reads it)
     let (mut hot_split, mut hot_split_skip) = (None::<&str>, None::<String>);
     let mut native = None::<bool>;
@@ -76,14 +72,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--slim" => slim = Some(value("a list of parts")?),
             "--mark-each" => o.mark_each = true,
             "--no-simplify" => o.no_simplify = true,
-            "--fp-nan-mid" => mid_on = true,
-            "--no-fp-nan-mid" => mid_off = true,
-            "--fp-nan-mid-skip" => {
-                let list = value("a list of entries")?;
-                let skip = build_driver::stages::fp_nan_mid(Some("1"), Some(&list)).map_err(|e| e.to_string())?;
-                mid_on = true;
-                o.fp_nan_mid.get_or_insert_with(Default::default).extend(skip.unwrap_or_default());
-            }
             "--split-over" => o.split.over = number(value("a number")?)? as usize,
             "--split-piece" => o.split.piece = number(value("a number")?)?.max(1) as usize,
             "--unit-cost" => o.sizing.budget = number(value("a number")?)?.max(1),
@@ -107,14 +95,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             other => return Err(format!("unknown argument {other:?}")),
         }
-    }
-    if mid_off {
-        if mid_on {
-            return Err("--no-fp-nan-mid and --fp-nan-mid or --fp-nan-mid-skip: one or the other".into());
-        }
-        o.fp_nan_mid = None;
-    } else if mid_on {
-        o.fp_nan_mid.get_or_insert_with(Default::default);
     }
     if let Some(w) = work {
         if o.image.as_os_str().is_empty() {
@@ -234,7 +214,6 @@ fn work_of(gen_dir: &std::path::Path) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::collections::BTreeSet;
 
     #[test]
     fn a_lift_alone_holds_its_work_folder_as_a_build_does() {
@@ -365,22 +344,6 @@ mod tests {
         if let Some(linked) = linked {
             assert!(ends(&linked, "linked"), "a linked gen/: the folder the link is in, {linked:?}");
         }
-    }
-
-    fn mid(args: &[&str]) -> Result<Option<BTreeSet<u64>>, String> {
-        let mut all: Vec<String> = ["--work", "w"].iter().map(|s| s.to_string()).collect();
-        all.extend(args.iter().map(|s| s.to_string()));
-        parse(&all).map(|a| a.o.fp_nan_mid)
-    }
-
-    #[test]
-    fn the_float_middle_path_is_off_by_default_as_in_a_build_and_on_with_fp_nan_mid() {
-        assert_eq!(mid(&[]).unwrap(), None, "off by default");
-        assert_eq!(mid(&["--fp-nan-mid"]).unwrap(), Some(BTreeSet::new()), "on");
-        assert_eq!(mid(&["--fp-nan-mid-skip", "f_81c7f880"]).unwrap(), Some(BTreeSet::from([0x81c7_f880])));
-        assert_eq!(mid(&["--no-fp-nan-mid"]).unwrap(), None, "off");
-        assert!(mid(&["--no-fp-nan-mid", "--fp-nan-mid-skip", "f_1"]).is_err());
-        assert!(mid(&["--fp-nan-mid", "--no-fp-nan-mid"]).is_err());
     }
 
     #[test]

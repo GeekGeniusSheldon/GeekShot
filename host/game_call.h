@@ -55,9 +55,11 @@ typedef struct {
 int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret, const GameCallMore *more);
 
 /* (the game's Rust, guest::GuestCtx::run) Runs the game's function at fn on c as the lifted call would: the registers as
-   they are (the arguments, x8 and LR as the caller set them) and left as the function leaves them, nothing put back; a
-   site's callback that stands in for a call the lift makes (a replaced bl, a blr). The same refusals as game_call (no
-   context, another thread's, or no guest thread) and the same virtual-core rule. 1 when it ran; 0 when it did not. */
+   they are (the arguments, x8 and LR as the caller set them) and left as the function leaves them, but x19 to x28 and
+   v8 to v15, which are put back as they were (a lifted function gives those back in variables of its own, not in the
+   context: hos.h hos_own); a site's callback that stands in for a call the lift makes (a replaced bl, a blr). The same
+   refusals as game_call (no context, another thread's, or no guest thread) and the same virtual-core rule. 1 when it
+   ran; 0 when it did not. */
 int game_run(Ctx *c, uint64_t fn);
 
 #endif

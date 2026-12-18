@@ -23,7 +23,7 @@ and writes the game folder and its assets.
 | `crates/mir` | The mid IR: a function's blocks of typed SSA values over the guest state's locations, a verifier, a text dump |
 | `crates/sem` | Each instruction's semantics, from the Arm ARM, as mid IR: every integer, memory, atomic, system, floating-point and Advanced SIMD form the game uses |
 | `crates/lift` | The function builder: one discovered function as mid IR (blocks, transfers, tail calls, jump tables, setjmp calls, traps), its edits written in as it is built; and `whole`, the whole lift ([below](#the-whole-lift)) |
-| `crates/passes` | Mid IR passes: page marks shared (`marks.rs`), the guest state's dead reads and writes removed and repeated pure ops shared (`simplify.rs`) |
+| `crates/passes` | Mid IR passes: page marks shared, in a block and past its branches (`marks.rs`), the guest state's dead reads and writes removed and repeated pure ops shared (`simplify.rs`) |
 | `crates/llvm` | The LLVM IR writer: the lifted code's ABI, the state synced with the context only where it must be (`sync.rs`) |
 | `crates/profile` | The [guest profile](#the-guest-profile) |
 | `crates/launcher-profile` | A player's profile folder: `profile.json` read and written, every key it does not know kept, and the folder's paths ([profiles](profiles.md)); play reads and writes the file through it alone, and the game may link it (serde and serde_json only) |
@@ -389,44 +389,80 @@ writer: every unit lifted, only the units whose text changed written.
 
 ### Smaller lifted code
 
-`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write four things
+`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write five things
 smaller. What the game sees is the same; the host's diagnostics may see a register stored earlier (below, `sync`):
 
 - `marks`: a page mark tests the bit of its first page alone. A mark spans 4 KB at most, so it ends on that page or the
   next, and the host sets the bits of each GPU mapping's guest pages, at whatever GPU address, and of the page before
   (`host/nvdrv.c` `map_add`, `host/mark_bitmap.c`): a mark that ends on a GPU page starts on a page whose bit is set
   (`host/tests/marks/map_pages.c`). The marks are made in `@lifter.mark`, one internal function of each unit that keeps
-  every register; with `mark_calls` the test is there too.
-- `slow`: an interrupt poll's call goes through `@lifter.poll`, its branch unlikely, and the float slow paths' helpers are
-  called the same way (`preserve_mostcc`): the general registers live there stay in registers. The vectors are the
-  caller's to keep: a helper that kept them too (`preserve_allcc`) would give back the 256-bit registers and then clear
-  their upper halves, as LLVM puts a `vzeroupper` before its return.
+  every register. A function the profile saw never run calls it at every mark and leaves the test to it.
+- `slow`: an interrupt poll's call goes through `@lifter.poll`, its branch unlikely. On x86-64 that helper keeps every
+  general register but RAX and the 128 bits of the vector ones (`coldcc`; on arm64 `preserve_allcc`), so what lives
+  across a poll stays in registers. The float slow paths' helpers, which give a vector register back, keep the general
+  registers (`preserve_mostcc`); the vectors are the caller's to keep. A helper that kept the 256-bit registers too
+  (`preserve_allcc` on x86-64) would give them back and then clear their upper halves, as LLVM puts a `vzeroupper`
+  before its return.
 - `sync`: where a location is written on some ways into a block and not on others, and every way on gives it to the
   context before it is written again, it is stored on the ways that wrote it. Without it the store is made at that later
   point, and the ways that did not write it load it only to store it back. A host fault between the two points (a crash
   record's registers, or `HOS_CHAIN`'s link register at a poll) shows the stored value where the plain code shows the one
   before: the guest never sees it. `sync::check` follows each function's slots and
   context on their own and finds a stale one; a builder with debug assertions runs it on every function it lifts.
+  A function the profile saw never run has no copies to keep in step (unless it calls setjmp): but for X19 to X28, V8
+  to V15 and the flags it reads and writes the context itself. That is less to compile and smaller, and a little slower
+  where it does run.
 - `summaries`: before the units are written, the lift works out for every function what it may read from the context
-  before it writes it, on any way through it and the functions it calls directly or by a tail call (`llvm::summarize`,
-  together for the whole program until none changes). An indirect call or jump, an SVC, a host call with the context,
-  a setjmp, a trap or a function without a summary (one the mods' switches change, one with a wrapper) reads
-  everything. A direct call then stores a register the caller wrote only if the callee may read it, if the caller may
-  read it after the call (from its slot or the context), or if it is SP, the link register or a system register; a
-  value no one reads is not stored. The callee's writes are reloaded as before, and no calling-convention rule is
-  assumed beyond the one above (X19 to X29 and SP kept). A crash record may show a register's older value where the
-  guest wrote one it never read again. `sync::check` checks each call against its callee's summary;
-  `LONGSHOT_SYNC_CHECK=1` runs it in a release builder too, on every function the lift writes in that run. The switch
-  is in no key: a lift that is unchanged, taken from the store or keeps units of the last lift checks none of theirs.
-  To check every function, remove `<dir>/gen/units.txt` and run `longshot-builder dev lift ... --force` without
-  `--store`. A function's key holds its callees' summaries. The pass adds about 20 s to a whole lift on this PC; with
-  `summaries` off neither it nor the liveness it gives the writer runs.
+  before it writes it, on any way through it and the functions it calls directly or by a tail call, and what may be read
+  after it returns (`llvm::summarize_all`; of a function the mods' switches change, or one with a wrapper, over all the
+  code a call of it may run). A direct call then stores a register the caller wrote only if the callee may read it, if
+  the caller may read it after the call, or if it is SP, the link register or a system register; a return stores one
+  only if a caller may read it. Where the other side of a call is not known (an indirect call or jump, an SVC, a host
+  call with the context, an SDK function the host has in the game's place) the calling convention says what passes: not
+  X9 to X17, the flags or V16 to V31. A hook's callback reads the registers its site names besides.
+  X19 to X28 and V8 to V15, which a callee gives back, stay in their function's variables over a guest call: the context
+  holds none of them for the callee, whose save of one to its stack and load of it back are left out. The top of
+  `sync.rs` has the rules, and what code that does not keep to the convention gets (setjmp and longjmp, a TLS
+  descriptor's resolver, code the compiler cut out of its caller). A host call, an SVC and a setjmp find those the
+  function has a value of stored again; a host function that looks at its caller's, or never returns, is named in `HOST`
+  (builder/crates/lift/src/whole/mod.rs); and the host keeps them over its own calls of guest code (host/hos.h
+  `hos_own`). A host function in a guest function's place returns with them in the context as it found them: a function
+  may jump on to it, and that function's callers then read from the context the ones a function before the jump changed.
+  A function's saves are left out also where it hands the address of another place of its frame to other code, which is
+  trusted to stay in what it was given: one that looked past it would load what the stack held before in place of the
+  caller's register (a store there changes nothing: the caller keeps its register whatever the function loads back).
+  Keeping every save of a function that gives any address of its frame away was measured on the game: 48,736 of its
+  294,510 functions save registers and give one away, and with their saves kept the executable was 9 % larger (436 to
+  478 MB) and a frame took 2.5 to 5.3 % more CPU time in the Market. The trust was tested instead, with a local build
+  that keeps a marker in every left-out save place and reports where lifted code loads one (in a load of four bytes or
+  more) or a function does not find its own at its load back. On a scripted walk through 63 of the game's places no
+  function missed its marker; at least 47,200 of the about 140,500 functions with left-out saves ran their checks,
+  16,999 or more of them among the 48,736. The one load of a marker it reported was the game's random-number generator
+  reading its own state, where the marker's 32 bits stood once in each of the four words over four calls in a row, as a
+  number it has just made does. That is the likely reading; the check cannot tell it from a read of a left-out save.
+  Eight more starts of that part of the walk reported none. A planted function that reads or writes past its array is
+  reported. Loads of one or two bytes, exclusive and atomic operations and the host's own reads of guest memory are not
+  checked. A crash record may show an older value of a register than the guest wrote, or another function's in X19 to
+  X28 and V8 to V15. Whether a callee writes FPCR is asked of the functions up to two direct calls above one that sets
+  it; past those, and over an indirect call, the calling convention is trusted to keep it.
+  `sync::check` checks each call and return against the summaries; `LONGSHOT_SYNC_CHECK=1` runs it in a release builder
+  too, on every function the lift writes in that run. The switch is in no key: a lift that is unchanged, taken from the
+  store or keeps units of the last lift checks none of theirs. To check every function, remove `<dir>/gen/units.txt` and
+  run `longshot-builder dev lift ... --force` without `--store`. A function's key holds its own summary, and what its
+  callees read and do not give back. The pass takes about 40 s of a whole lift's 80 on a 5700X3D; with `summaries` off
+  neither it nor the liveness it gives the writer runs.
+- `loop_polls`: a branch back to a lower address polls for an interrupt, the virtual core's checkpoint. That covers
+  every loop, but also code that runs once, as a cold block placed after the code it returns to. With this part a poll
+  stays only on the edges that close a loop: those back to a block that a walk through the function, depth first, is
+  still on its way from (`passes::polls_on_cycles`). Every loop has one. Control may also come round through functions
+  that jump to each other, so with this part a tail call of an entry at or below the function's own polls too, and every
+  indirect jump. Guest values are the same, but a thread asked for its core gives it at another place of its code.
 
 ## Units
 
 Functions go into units in address order, the profile's hot ones into `lifted_hot_*` units of their own, and the
-ones it saw never run into `lifted_cold_*` units of their own (`--cold-unit-cost`, 240,000: built at `-O0`, a fifth of
-the time, they can be three times larger; `0` keeps them in the regular units). A unit holds
+ones it saw never run into `lifted_cold_*` units of their own (`--cold-unit-cost`, 240,000, so that they can be built at
+another level, `RX_COLD_OPT`; `0` keeps them in the regular units). A unit holds
 about `--unit-cost` (80,000) of estimated compile cost, a hot one `--hot-unit-cost` (20,000): a function costs its
 instructions plus their square over 4,096, as LLVM's passes over one big function grow faster than its size. Where a
 unit ends depends on the functions around it only: past half its budget, before a function whose entry's hash ends in
@@ -500,7 +536,7 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
 --work <dir>` prints every unit it would compile and its flags.
 
 - **Levels**: lifted units at `-O1` (`LONGSHOT_IR_LEVEL`), hot units at `-O2` (`RX_HOT_OPT`), cold units (functions
-  the guest profile saw never run) at `-O0` (`RX_COLD_OPT`), the runtime at `-O2`
+  the guest profile saw never run) at `-O1` (`RX_COLD_OPT`), the runtime at `-O2`
   (`RX_A64_RT_O2=0`: at the lifted units' level). The renderer is built with its play profile,
   `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it), and on Linux with ThinLTO: its own files
   optimised together at its link (`RX_VK_LTO=0`: each on its own).
@@ -722,7 +758,7 @@ another clang made them stale, and they said only hot or not of a function.
 - **Used**: branch weights and entry counts in the IR, so any clang reads them; the functions that never ran marked
   `cold` (laid out apart from the code that runs); the hottest, those that hold 95 % of the counted runs (at most
   4,000), in `lifted_hot_*.ll` units built at `RX_HOT_OPT`; the functions it saw never run in `lifted_cold_*.ll` units
-  built at `RX_COLD_OPT` (`-O0`). The profile is in the lift's key: a new profile lifts again.
+  built at `RX_COLD_OPT` (`-O1`). The profile is in the lift's key: a new profile lifts again.
 - **Hot-cold splitting** (on by default, `LONGSHOT_HOT_SPLIT=0` off; `longshot-builder dev lift` reads the switch, `--no-hot-split` over it): in the
   hot units a branch whose block ran but that the profile never saw taken is weighted 0 (else it has no weights), or 1
   when it goes to a block that ran through another edge (a join, which must not look cold), and the hot units are
@@ -765,39 +801,32 @@ check is a NaN result or any subnormal (FZ or not: rare, and it keeps the check 
 branch weighted unlikely) the exact semantics run instead, in a helper written once per unit (`internal`, `noinline`,
 `cold`), taking the operands and FPCR. The semantics check counts both paths and fails unless both ran.
 
-A build leaves the add, subtract, multiply, divide, fused multiply-add and square root without that check (`native` in
-`crates/sem/src/fpfast.rs`, before the other passes; `LONGSHOT_FP_NATIVE=0` keeps it: [build
-switches](build.md#build-switches)). Their flush then comes from the host: every MSR FPCR is followed by a call of
-`a64_fpn_mxcsr` with the value written (`host/hos_thread.c`), which gives the thread's MXCSR FTZ and DAZ as FPCR has
-FZ, and a guest thread's start and a fiber's do the same with the FPCR they start with. On Linux a thread made by
-`pthread_create` would inherit its maker's MXCSR: the `CreateThread` shim starts each at the default (`0x1F80`), as
-Windows does, so a thread whose FPCR.FZ is 0 never flushes. Host threads made with `std::thread` or Rust's threads
-still inherit their maker's; they run host code only. x86 flushes under FTZ and DAZ as the model does (a
-result tiny after rounding); what differs is a NaN result's bits: x86's default NaN is negative, FPCR.DN is not
-followed, and which operand's NaN an operation passes on can differ. No other operation's value changes: the others
-keep their check, which still sends a subnormal operand to the exact semantics, and a result FTZ flushes is one FZ
-flushes too (tiny after rounding, as the model has it). The game's host calls on its threads run under that MXCSR too. The semantics check runs the fixed NaN cases so in every run, and every
-form with `--fp-native`, each under the MXCSR its FPCR gives; the lanes of those six may hold another NaN than
-Unicorn's, and nothing else may differ. Its first form (#2235, on the old lift) measured the Steam Deck at 12 to 20 %
-less CPU time a frame; on the Rust lift, the game's loop is 8 to 9 % shorter in the Market, Hyrule Field and Lake
-Hylia on a Ryzen 9 3900X and an RTX 3080 (fps +7 %, +8 % and +1 %), and the Steam Deck spends 7 to 9 % less CPU time a
-frame.
-
-With `LONGSHOT_FP_NAN_MID=1` (off by default since 2026-11-29: [build switches](build.md#build-switches)), the slow
-path of an add, subtract, multiply, divide, FMULX or fused multiply-add in a hot unit has a middle path (`nan_mid` in
-`crates/sem/src/fpfast.rs`, after `simplify`): where no operand lane and no lane of the fast value is subnormal, every
-flush of the exact semantics is the identity, so their value is the NaN choice applied to the host's operation, inline;
-only a subnormal lane takes the helper. A vector with a NaN in one lane (the cloth keeps one in its fourth) so takes a
-few instructions instead of the call. The test reads its values through an empty `asm` so that LLVM keeps it apart
-from the fast path's own classifications, which stay merged (the slow path's code can still make a function save more
-callee-saved registers on Windows: 14 of the 1,470 hot functions at `-march=native` on a Zen 3); the middle path's code
-is the hot units' only (about the size of the fast path again in a float-heavy unit; their compile takes about a third
-longer). The log counts the fast paths given one, of the functions given it. The switch is in the hot units' keys
-alone (with the skip list's entries among each one's functions; a hot unit with all of them on the list keeps its key
-without the option) and in the lift's whole key; the other units' keys do not move. The semantics check runs
-fixed NaN cases without it, with it and with a wrong test (the operands' lanes untested), which must fail under FZ, and
-counts the middle path's runs (`--fp-nan-mid` runs all of it so; `--march x86-64-v2` or `v3` compiles for the
-targets the harness checks).
+A build leaves the add, subtract, multiply, divide, fused multiply-add, square root, FMAX, FMIN (not their NM forms) and
+FCVT between single and double without that check (`native` in `crates/sem/src/fpfast.rs`, before the other passes;
+`LONGSHOT_FP_NATIVE=0` keeps it: [build switches](build.md#build-switches)). (A function that writes FPCR, or calls one
+that may, keeps it for FMAX, FMIN and FCVT: LLVM would take one after the write for the same one before it. So does
+every function on an arm64 host, whose FPCR does not follow the guest's. Such a function is also compiled as it is
+written, `optnone`: LLVM does not know what the call below changes, and would move float operations and compares over
+it. Operations on opposite sides of an FPCR write are computed separately.) Their flush then comes from the host: every
+MSR FPCR is followed by a call of `a64_fpn_mxcsr` with the value written (`host/hos_thread.c`), which gives the thread's
+MXCSR FTZ and DAZ as FPCR has FZ, and a guest thread's start and a fiber's do the same with the FPCR they start with. On
+Linux a thread made by `pthread_create` would inherit its maker's MXCSR: the `CreateThread` shim starts each at the
+default (`0x1F80`), as Windows does, so a thread whose FPCR.FZ is 0 never flushes. Host threads made with `std::thread`
+or Rust's threads still inherit their maker's; they run host code only. x86 flushes under FTZ and DAZ as the model does
+(a result tiny after rounding); what differs is a NaN result's bits: x86's default NaN is negative, FPCR.DN is not
+followed, and which operand's NaN an operation passes on can differ (FMAX and FMIN give their NaN its quiet bit, as a
+later FMAXNM or FMINNM tells the two kinds apart); and LLVM takes a sum with a zero and a product or
+quotient by one for the other operand, without the flush FZ asks of it. (It would do the same to the maximum or minimum
+of a value and itself or an infinity and to a conversion to double and back, and make a compare and a select of the same
+two values one `minss`, which flushes what the select keeps: the writer puts those operands behind
+`llvm.arithmetic.fence` or an empty asm, a register copy at most.) No other operation's value changes: the others keep
+their check, which still sends a subnormal operand to the exact semantics, and a result FTZ flushes is one FZ flushes
+too (tiny after rounding, as the model has it). The game's host calls on its threads run under that MXCSR too. The
+semantics check runs the fixed NaN cases so in every run, and every form with `--fp-native`, each under the MXCSR its
+FPCR gives; the lanes of those may hold another NaN than Unicorn's, and nothing else may differ. Its first form (#2235,
+on the old lift) measured the Steam Deck at 12 to 20 % less CPU time a frame; on the Rust lift, the game's loop is 8 to
+9 % shorter in the Market, Hyrule Field and Lake Hylia on a Ryzen 9 3900X and an RTX 3080 (fps +7 %, +8 % and +1 %), and
+the Steam Deck spends 7 to 9 % less CPU time a frame.
 
 ## Building and checking the builder
 

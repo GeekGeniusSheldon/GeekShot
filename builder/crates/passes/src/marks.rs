@@ -10,6 +10,9 @@
 //! signals it (an SVC, a call into the host), never in the middle of a run, so a mark moved to the run's end (still
 //! before any call, SVC, branch or the register's next value) is seen when every one of the stores' marks would have
 //! been. Stores through SP mark nothing to begin with; atomic and exclusive stores keep their own marks.
+//!
+//! The same holds past a branch: a mark that every way on from it follows with another through the same value is left
+//! out, and the others cover its bytes too ([`sink_marks`]).
 
 use mir::{BinOp, BlockId, BlockOrigin, Dest, Edge, Function, Loc, Op, Space, Term, Type, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -29,6 +32,8 @@ pub struct MarkStats {
     pub groups: usize,
     /// The stores of those groups.
     pub grouped: usize,
+    /// Marks left out for one that every way on from them makes.
+    pub sunk: usize,
 }
 
 impl std::ops::AddAssign for MarkStats {
@@ -36,6 +41,7 @@ impl std::ops::AddAssign for MarkStats {
         self.stores += o.stores;
         self.groups += o.groups;
         self.grouped += o.grouped;
+        self.sunk += o.sunk;
     }
 }
 
@@ -48,7 +54,163 @@ pub fn share_marks(f: &mut Function) -> MarkStats {
         stats += share_in(f, BlockId(b as u32));
     }
     hoist_self_loop_marks(f, nb);
+    stats.sunk = sink_marks(f);
     stats
+}
+
+/// A mark through the value a register has at its block's start or at its end: its place in the block, the register's
+/// value, and the bytes from there.
+#[derive(Clone, Copy)]
+struct Own {
+    at: usize,
+    base: Value,
+    span: (i64, i64),
+    /// Where its own store's bytes start, from the register's value: an address written on every way to it.
+    stored: i64,
+}
+
+/// What [`sink_marks`] reads of a block, by register: the first mark through the value it has at the block's start and
+/// the last one through the value it has at its end, with nothing between the mark and that end that a mark may not
+/// move over; and whether the block has neither a new value for it nor such a thing.
+#[derive(Default)]
+struct Ends {
+    first: HashMap<u8, Own>,
+    last: HashMap<u8, Own>,
+    through: Vec<bool>,
+}
+
+/// What may lie between a store and its mark: no call, SVC, fence or atomic.
+fn moves_over(op: &Op) -> bool {
+    op.is_pure()
+        || matches!(
+            op,
+            Op::Get(_) | Op::Set(..) | Op::Load { order: None, .. } | Op::Store { order: None, .. } | Op::Mark { .. }
+        )
+}
+
+fn ends(f: &Function, b: BlockId) -> Ends {
+    let insts = &f.block(b).insts;
+    let mut e = Ends { through: vec![true; 31], ..Ends::default() };
+    let mut origin: HashMap<Value, (u8, Value, i64)> = HashMap::new();
+    for (at, &v) in insts.iter().enumerate() {
+        match f.inst(v).op {
+            Op::Get(Loc::X(reg)) => _ = origin.insert(v, (reg, v, 0)),
+            Op::Bin(BinOp::Add, a, k) => {
+                if let (Some(&(reg, base, offset)), &Op::Const { value, .. }) = (origin.get(&a), &f.inst(k).op) {
+                    origin.insert(v, (reg, base, offset.wrapping_add(value as u64 as i64)));
+                }
+            }
+            Op::Set(Loc::X(reg), _) => {
+                origin.retain(|_, o| o.0 != reg);
+                e.last.remove(&reg);
+                e.through[usize::from(reg)] = false;
+            }
+            // (an atomic's mark follows it: that one stays)
+            Op::Mark { addr, bytes } if at > 0 && moves_over(&f.inst(insts[at - 1]).op) => {
+                if let Some(&(reg, base, offset)) = origin.get(&addr) {
+                    let span = (offset, offset.saturating_add(i64::from(bytes)));
+                    let own = Own { at, base, span, stored: offset };
+                    e.last.insert(reg, own);
+                    if e.through[usize::from(reg)] {
+                        e.first.entry(reg).or_insert(own);
+                    }
+                }
+            }
+            ref op if moves_over(op) => {}
+            _ => {
+                e.last.clear();
+                e.through.fill(false);
+            }
+        }
+    }
+    e
+}
+
+/// Marks left out where every way on from them makes another through the same value: that one's span grows to cover
+/// theirs. A mark moves over what a shared one may within its block, and over no edge that polls or closes a loop. How
+/// many it left out. (A way to the wider mark that did not come by the one left out stored nothing at the bytes added:
+/// of those below its own store, the mark's start is that store's address less their number and no less than 0, so that
+/// it stays an address of guest memory, as the writer's index of the page bitmap takes it to be.)
+fn sink_marks(f: &mut Function) -> usize {
+    let nb = f.block_count();
+    let mut ends: Vec<Ends> = (0..nb).map(|b| ends(f, BlockId(b as u32))).collect();
+    // (the blocks after each, if a mark may move over every way out of it)
+    let closing = crate::polls::closing(&f.succs(), f.start.0 as usize);
+    let next: Vec<Vec<usize>> = (0..nb)
+        .map(|b| {
+            let term = f.block(BlockId(b as u32)).term.as_ref().expect("a verified function");
+            let to = |e: Edge| match e.to {
+                Dest::Block(t) if !e.poll && !closing.contains(&(b, t.0 as usize)) => Some(t.0 as usize),
+                _ => None,
+            };
+            // (a jump table's is out too, for an address it does not hold)
+            let on = || term.edges().into_iter().map(to).collect::<Option<_>>();
+            (!term.exposes_state()).then(on).flatten().unwrap_or_default()
+        })
+        .collect();
+    let mut gone: Vec<HashSet<usize>> = vec![HashSet::new(); nb];
+    for b in 0..nb {
+        let mut regs: Vec<u8> = ends[b].last.keys().copied().collect();
+        regs.sort_unstable();
+        for reg in regs {
+            let mark = ends[b].last[&reg];
+            let (mut way, mut met, mut to) = (next[b].clone(), HashSet::new(), Vec::new());
+            let mut all = !way.is_empty();
+            while let Some(s) = way.pop().filter(|_| all) {
+                if !met.insert(s) {
+                } else if let Some(m) = ends[s].first.get(&reg) {
+                    let span = (m.span.0.min(mark.span.0), m.span.1.max(mark.span.1));
+                    all = span.1.saturating_sub(span.0) <= SPAN;
+                    to.push((s, Own { span, ..*m }));
+                } else {
+                    all = ends[s].through[usize::from(reg)] && !next[s].is_empty();
+                    way.extend(&next[s]);
+                }
+            }
+            if !all {
+                continue;
+            }
+            for (s, m) in to {
+                ends[s].first.insert(reg, m);
+                ends[s].last.entry(reg).and_modify(|l| {
+                    if l.at == m.at {
+                        *l = m
+                    }
+                });
+            }
+            gone[b].insert(mark.at);
+            ends[b].first.retain(|_, m| m.at != mark.at);
+        }
+    }
+    let sunk = gone.iter().map(HashSet::len).sum();
+    for (b, gone) in gone.iter().enumerate() {
+        let b = BlockId(b as u32);
+        let first: HashMap<usize, Own> = ends[b.0 as usize].first.values().map(|m| (m.at, *m)).collect();
+        let mut insts = Vec::new();
+        for (at, v) in f.block(b).insts.clone().into_iter().enumerate() {
+            match (first.get(&at), f.inst(v).op.clone()) {
+                _ if gone.contains(&at) => {}
+                (Some(m), Op::Mark { bytes, .. }) if i64::from(bytes) != m.span.1 - m.span.0 => {
+                    let constant =
+                        |f: &mut Function, k: i64| f.detached(Op::Const { ty: Type::I64, value: u128::from(k as u64) });
+                    let bytes = u32::try_from(m.span.1 - m.span.0).expect("a span of 4 KB at most");
+                    if m.span.0 < m.stored {
+                        let (k, less) = (constant(f, m.stored), constant(f, m.stored - m.span.0));
+                        let stored = f.detached(Op::Bin(BinOp::Add, m.base, k));
+                        let addr = f.detached(Op::Bin(BinOp::USubSat, stored, less));
+                        insts.extend([k, less, stored, addr, f.detached(Op::Mark { addr, bytes })]);
+                    } else {
+                        let k = constant(f, m.span.0);
+                        let addr = f.detached(Op::Bin(BinOp::Add, m.base, k));
+                        insts.extend([k, addr, f.detached(Op::Mark { addr, bytes })]);
+                    }
+                }
+                _ => insts.push(v),
+            }
+        }
+        f.set_insts(b, insts);
+    }
+    sunk
 }
 
 /// Hoist loop-invariant `Op::Mark`s out of single-block self-loops (no calls, SVCs, fences or atomics inside the loop).

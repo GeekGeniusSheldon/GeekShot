@@ -54,6 +54,18 @@ fn lowered(p: &Placed) -> Function {
     e.0
 }
 
+#[test]
+fn a_callback_reads_the_registers_its_site_names() {
+    // (a callback's site that names registers: the call has the context for its one argument, and reads them)
+    let p = Placed { hook: Hook::Callback, ..placed(Rule::NoteU64, "t", &["x9:ptr", "w20:u32", "s16:f32:scale"]) };
+    let f = lowered(&p);
+    let ops = blocks(&f);
+    let args = |&(_, op): &(Value, &Op)| if let Op::HostCall { args, .. } = op { Some(args.clone()) } else { None };
+    let calls: Vec<Vec<HostArg>> = ops.iter().flatten().filter_map(args).collect();
+    let reads = [mir::Loc::X(9), mir::Loc::X(20), mir::Loc::V(16)].map(HostArg::Reads);
+    assert_eq!(calls, [[&[HostArg::Ctx][..], &reads[..]].concat()]);
+}
+
 /// Each block's values and their ops, in the blocks' order.
 fn blocks(f: &Function) -> Vec<Vec<(Value, &Op)>> {
     f.blocks().map(|(_, b)| b.insts.iter().map(|&v| (v, &f.inst(v).op)).collect()).collect()

@@ -39,7 +39,11 @@ extern const A64Module *ls_game_module(uint32_t abi) __attribute__((weak));
 
 const A64Image *hos_game_image(void) { return game.image; }
 A64Fn hos_game_lookup(uint64_t addr) { return game.lookup(addr); }
-void hos_game_icall(Ctx *c, uint64_t target) { game.icall(c, target); }
+void hos_game_icall(Ctx *c, uint64_t target) {
+    const HosOwn kept = hos_own(c);
+    game.icall(c, target);
+    hos_own_back(c, &kept);
+}
 uint64_t hos_site_callee_get(void) { return game.site_callee_get(); }
 void hos_site_callee_set(uint64_t callee) { game.site_callee_set(callee); }
 const char *const *hos_locations_resolved(const uint64_t **at) { return game.locations(at); }

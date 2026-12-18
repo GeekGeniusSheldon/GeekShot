@@ -49,6 +49,52 @@ fn terms(f: &Function) -> Vec<String> {
 }
 
 #[test]
+fn a_call_of_an_fpcr_setter_is_found_through_thunks_and_a_wrapper() {
+    const MSR_FPCR_X0: u32 = 0xd51b_4400;
+    const B_BACK_8: u32 = 0x17ff_fffe; // b #-8
+    const BL_BACK_4: u32 = 0x97ff_ffff; // bl #-4
+    const BL_BACK_8: u32 = 0x97ff_fffe; // bl #-8
+    // (a setter; a thunk to it; a wrapper, which calls the thunk; its caller; that one's caller; a leaf; its caller)
+    let img = image(&[MSR_FPCR_X0, RET, B_BACK_8, BL_BACK_4, RET, BL_BACK_8, RET, BL_BACK_8, RET, RET, BL_BACK_4, RET]);
+    let at = |i: u64| BASE + 4 * i;
+    let p = plan(&[(at(0), 2), (at(2), 1), (at(3), 2), (at(5), 2), (at(7), 2), (at(9), 1), (at(10), 2)]);
+    assert_eq!(whole::fpcr_writers(&p, &img), [at(0), at(2), at(3), at(5)].into());
+}
+
+#[test]
+fn a_conditional_tail_call_of_an_fpcr_setter_is_followed() {
+    const MSR_FPCR_X0: u32 = 0xd51b_4400;
+    const B_EQ_BACK_8: u32 = 0x54ff_ffc0; // b.eq #-8
+    const CBZ_X0_BACK_16: u32 = 0xb4ff_ff80; // cbz x0, #-16
+    const TBNZ_X0_0_BACK_24: u32 = 0x3707_ff40; // tbnz w0, #0, #-24
+    const TBZ_X0_0_FWD_4: u32 = 0x3600_0020; // tbz w0, #0, #4 (inside its function)
+    const BL_BACK_8: u32 = 0x97ff_fffe; // bl #-8
+    // (a setter; three functions that end in it on a condition, each by another kind of branch; a caller of the last
+    // and that one's caller, two calls away; one whose conditional branch stays inside it, and its caller)
+    let img = image(&[
+        MSR_FPCR_X0,
+        RET,
+        B_EQ_BACK_8,
+        RET,
+        CBZ_X0_BACK_16,
+        RET,
+        TBNZ_X0_0_BACK_24,
+        RET,
+        BL_BACK_8,
+        RET,
+        BL_BACK_8,
+        RET,
+        TBZ_X0_0_FWD_4,
+        RET,
+        BL_BACK_8,
+        RET,
+    ]);
+    let at = |i: u64| BASE + 4 * i;
+    let p = plan(&[(at(0), 2), (at(2), 2), (at(4), 2), (at(6), 2), (at(8), 2), (at(10), 2), (at(12), 2), (at(14), 2)]);
+    assert_eq!(whole::fpcr_writers(&p, &img), [at(0), at(2), at(4), at(6), at(8), at(10)].into());
+}
+
+#[test]
 fn a_conditional_branch_and_its_fall_through() {
     let img = image(&[CBZ_X0_8, ADD_X0_1, RET]);
     let p = plan(&[(BASE, 3)]);
@@ -92,7 +138,8 @@ fn an_uncovered_instruction_stops_the_guest_there() {
     assert_eq!(l.unsupported.len(), 1, "{:?}", l.unsupported);
 }
 
-// ---- the edits: each form on synthetic functions, verified, through the passes, and compiled by clang where found ----
+// ---- the edits: each form on synthetic functions, verified, through the passes, and compiled by clang where found
+// ----
 
 use sites::{Arg, ArgType, Hook, Placed, Placement, Point, RegClass, Rule};
 
@@ -150,6 +197,71 @@ fn clang() -> Option<&'static str> {
     found
 }
 
+/// Functions of these words, a RET after each, taken through `passes` after the lift: their module's text and their names.
+fn module_of<const N: usize>(
+    funcs: &[[u32; N]],
+    dynamic_denormals: bool,
+    mut passes: impl FnMut(&mut Function),
+) -> (String, Vec<String>) {
+    let words: Vec<u32> = funcs.iter().flat_map(|f| f.iter().copied().chain([RET])).collect();
+    let (img, n) = (image(&words), N as u64 + 1);
+    let entries: Vec<u64> = (0..funcs.len() as u64).map(|i| BASE + 4 * n * i).collect();
+    let p = plan(&entries.iter().map(|&e| (e, n)).collect::<Vec<_>>());
+    let mut m = llvm::Module::new(llvm::Options {
+        polls: false,
+        mark_bitmap: false,
+        dirty_pages: 4096,
+        dynamic_denormals,
+        ..llvm::Options::default()
+    });
+    for &e in &entries {
+        let mut f = Program::new(&img, &p, &NONE).lift(e).unwrap().body;
+        passes(&mut f);
+        f.verify().unwrap();
+        m.add(&f, llvm::Runs::default());
+    }
+    (m.finish(), entries.iter().map(|e| format!("f_{e:x}")).collect())
+}
+
+/// A folder of [`module_of`]'s text (f.ll) and of a C program (h.c) that calls its functions: FUNCTIONS in it stands for
+/// their declarations and `fns`, their table.
+struct Harness {
+    dir: std::path::PathBuf,
+    clang: &'static str,
+}
+
+impl Harness {
+    fn new(name: &str, c: &str, (text, names): &(String, Vec<String>)) -> Option<Harness> {
+        let clang = clang()?;
+        let dir = std::env::temp_dir().join(format!("longshot-builder-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let decls: String = names.iter().map(|n| format!("void {n}(Ctx *);\n")).collect();
+        let table = format!("{decls}static void (*const fns[])(Ctx *) = {{{}}};", names.join(", "));
+        std::fs::write(dir.join("f.ll"), llvm::for_clang(text.clone(), clang)).unwrap();
+        std::fs::write(dir.join("h.c"), c.replace("FUNCTIONS", &table)).unwrap();
+        Some(Harness { dir, clang })
+    }
+
+    fn clang(&self, args: &[&str]) {
+        let mut c = std::process::Command::new(self.clang);
+        let built = c.current_dir(&self.dir).arg("-Wno-override-module").args(args).output().unwrap();
+        assert!(built.status.success(), "{args:?}: {}", String::from_utf8_lossy(&built.stderr));
+    }
+
+    /// The program, compiled with these flags, finds nothing.
+    fn run(&self, flags: &[&str]) {
+        self.clang(&[flags, &["h.c", "f.ll", "-o", "t.exe"]].concat());
+        let ran = std::process::Command::new(self.dir.join("t.exe")).output().unwrap();
+        assert!(ran.status.success(), "{flags:?}:\n{}", String::from_utf8_lossy(&ran.stdout));
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// That clang compiles `text` at -O2.
 fn compiles(text: &str) {
     let Some(clang) = clang() else { return };
@@ -159,7 +271,7 @@ fn compiles(text: &str) {
     let dir = std::env::temp_dir().join(format!("longshot-builder-edits-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let ll = dir.join("t.ll");
-    std::fs::write(&ll, text).unwrap();
+    std::fs::write(&ll, llvm::for_clang(text.into(), clang)).unwrap();
     let out = std::process::Command::new(clang)
         .args(["-c", "-O2", "-Wno-override-module", "-mcx16"])
         .arg(&ll)
@@ -918,30 +1030,68 @@ static const uint64_t edge64[] = {0, 0x8000000000000000ull, 1, 0x800000000000000
     0x36a0000000000000ull, 0xb6a0000000000000ull, 0x7ff0000000000000ull, 0x7ff8000000000000ull, 0x7ff0000000000001ull};
 int main(void) {
     int bad = 0;
-    for (int k = 0; k < KINDS; k++)
+    for (int f = 0; f < KINDS + 4; f++)
         for (int m = 0; m < 8; m++)
             for (int n = 0; n < 30000; n++) {
+                static const int vector[4] = {MAX, MIN, CVTDS, CVTSD};
+                int k = f < KINDS ? f : vector[f - KINDS];
                 int fz = m & 1, dn = (m >> 1) & 1, native = m >> 2;
-                if (native && !fz) break;
+                if (NATIVE_LIFT ? native != fz : native && !fz) break;
                 /* the same random operands with the host's MXCSR as it is and with FTZ and DAZ */
                 if (n == 0) state = 0x2545f4914f6cdd1dull ^ (uint64_t)(k * 4 + (m & 3)) << 32;
                 int ne = dbl[k] ? 16 : 22;
                 const uint64_t *e = dbl[k] ? edge64 : edge32;
                 uint64_t p = n < ne * ne ? e[n % ne] : next(), q = n < ne * ne ? e[n / ne] : next();
                 if (!dbl[k]) p = (uint32_t)p, q = (uint32_t)q;
+                /* a vector form's other lanes: other operands, each lane's result its own (4 singles, or 2 of a conversion) */
+                int lanes = f < KINDS ? 1 : k == MAX || k == MIN ? 4 : 2;
+                uint64_t ps[4] = {p}, qs[4] = {q};
+                for (int i = 1; i < lanes; i++) {
+                    ps[i] = n < ne * ne ? e[(n + 7 * i) % ne] : next(), qs[i] = n < ne * ne ? e[(n / ne + 5 * i) % ne] : next();
+                    if (!dbl[k]) ps[i] = (uint32_t)ps[i], qs[i] = (uint32_t)qs[i];
+                }
                 Ctx c; memset(&c, 0, sizeof c);
-                c.v[1][0] = p; c.v[2][0] = q; c.x[0] = 0x5555; c.fpcr = (fz ? 1u << 24 : 0) | (dn ? 1u << 25 : 0);
-                int nan; uint64_t w = want(k, p, q, fz, &nan);
-                if (nan) w = nan_result(k, p, q, k >= MAX && k <= MAXD, dn);
+                c.x[0] = 0x5555; c.fpcr = (fz ? 1u << 24 : 0) | (dn ? 1u << 25 : 0);
+                /* (a register never written is all ones: a lane or an upper half left as it was shows) */
+                c.v[0][0] = c.v[0][1] = ~0ull;
+                if (dbl[k]) { c.v[1][0] = ps[0]; c.v[1][1] = ps[1]; c.v[2][0] = qs[0]; c.v[2][1] = qs[1]; }
+                else {
+                    c.v[1][0] = ps[0] | ps[1] << 32; c.v[1][1] = ps[2] | ps[3] << 32;
+                    c.v[2][0] = qs[0] | qs[1] << 32; c.v[2][1] = qs[2] | qs[3] << 32;
+                }
                 unsigned csr = _mm_getcsr();
                 if (native) _mm_setcsr(csr | 0x8040); /* FTZ and DAZ */
-                fns[k](&c);
+                fns[f < KINDS ? f : f + 2](&c);
                 _mm_setcsr(csr);
-                int wide = k == MAXD || k == CVTDS || k == RZD;
-                uint64_t got = k <= NSD ? c.x[0] : wide ? c.v[0][0] : c.v[0][0] & 0xffffffff;
-                if (got != w) {
-                    printf("FAIL kind %d fz %d dn %d native %d p=%llx q=%llx: %llx, not %llx%s\n", k, fz, dn, native, (unsigned long long)p,
-                           (unsigned long long)q, (unsigned long long)got, (unsigned long long)w, nan ? " (a NaN)" : "");
+                int wide = k == MAXD || k == CVTDS || k == RZD, failed = 0;
+                /* (the bits past the result are zero: a scalar's rest of the register, a narrowing's upper half) */
+                uint64_t used = wide ? 64ull * lanes : 32ull * lanes;
+                if (k > NSD && (used < 64 ? c.v[0][0] >> used || c.v[0][1] : used < 128 && c.v[0][1])) {
+                    printf("FAIL function %d fz %d dn %d native %d p=%llx q=%llx: bits left past the result (%llx %llx)\n", f, fz, dn,
+                           native, (unsigned long long)p, (unsigned long long)q, (unsigned long long)c.v[0][1], (unsigned long long)c.v[0][0]);
+                    failed = 1;
+                }
+                for (int i = 0; i < lanes && !failed; i++) {
+                    int nan; uint64_t w = want(k, ps[i], qs[i], fz, &nan);
+                    if (nan) w = nan_result(k, ps[i], qs[i], k >= MAX && k <= MAXD, dn);
+                    uint64_t got = k <= NSD ? c.x[0] : wide ? c.v[0][i] : (c.v[0][i / 2] >> 32 * (i & 1)) & 0xffffffff;
+                    if (NATIVE_LIFT && nan && (wide ? got << 1 > 0xffe0000000000000ull : (got & 0x7fffffff) > 0x7f800000)) {
+                        /* (any NaN for a NaN, but a quiet one of a maximum or minimum: FMAXNM and FMINNM tell them apart) */
+                        if ((k == MAX || k == MIN || k == MAXD) && !(got & (wide ? 1ull << 51 : 1ull << 22))) {
+                            printf("FAIL function %d lane %d fz %d dn %d p=%llx q=%llx: %llx, a signalling NaN\n", f, i, fz, dn,
+                                   (unsigned long long)ps[i], (unsigned long long)qs[i], (unsigned long long)got);
+                            failed = 1;
+                        }
+                        continue;
+                    }
+                    if (got != w) {
+                        printf("FAIL function %d lane %d fz %d dn %d native %d p=%llx q=%llx: %llx, not %llx%s\n", f, i, fz, dn, native,
+                               (unsigned long long)ps[i], (unsigned long long)qs[i], (unsigned long long)got, (unsigned long long)w,
+                               nan ? " (a NaN)" : "");
+                        failed = 1;
+                    }
+                }
+                if (failed) {
                     bad = 1;
                     break;
                 }
@@ -950,42 +1100,40 @@ int main(void) {
 }
 "#;
 
+/// [`FP_HARNESS`]'s instructions, in its kinds' order, then two it does not run, then its vector forms; the operands in
+/// v1 and v2, the result in w0 or v0.
+const FP_INSNS: [u32; 24] = [
+    0x1e38_0020, // fcvtzs w0, s1
+    0x1e20_0020, // fcvtns w0, s1
+    0x1e24_0020, // fcvtas w0, s1
+    0x1e30_0020, // fcvtms w0, s1 (floor: its operand still tested)
+    0x1e78_0020, // fcvtzs w0, d1
+    0x1e60_0020, // fcvtns w0, d1
+    0x1e22_4820, // fmax s0, s1, s2
+    0x1e22_5820, // fmin s0, s1, s2
+    0x1e22_6820, // fmaxnm s0, s1, s2
+    0x1e22_7820, // fminnm s0, s1, s2
+    0x1e62_4820, // fmax d0, d1, d2
+    0x1e62_4020, // fcvt s0, d1
+    0x1e22_c020, // fcvt d0, s1
+    0x1e25_c020, // frintz s0, s1
+    0x1e24_4020, // frintn s0, s1
+    0x1e26_4020, // frinta s0, s1
+    0x1e25_4020, // frintm s0, s1 (floor: its operand still tested)
+    0x1e65_c020, // frintz d0, d1
+    0x1ee2_4820, // fmax h0, h1, h2 (half precision, which FZ leaves alone: its NaN alone; not in FP_HARNESS)
+    0x1e23_c020, // fcvt h0, s1 (narrowing to half: its NaN alone; not in FP_HARNESS)
+    0x4e22_f420, // fmax v0.4s, v1.4s, v2.4s
+    0x4ea2_f420, // fmin v0.4s, v1.4s, v2.4s
+    0x0e61_7820, // fcvtl v0.2d, v1.2s
+    0x0e61_6820, // fcvtn v0.2s, v1.2d
+];
+
 #[test]
 fn float_checks_left_out_change_no_result() {
-    // (in FP_HARNESS's kinds' order; the operands in v1 and v2, the result in w0 or v0)
-    let insns: [u32; 20] = [
-        0x1e38_0020, // fcvtzs w0, s1
-        0x1e20_0020, // fcvtns w0, s1
-        0x1e24_0020, // fcvtas w0, s1
-        0x1e30_0020, // fcvtms w0, s1 (floor: its operand still tested)
-        0x1e78_0020, // fcvtzs w0, d1
-        0x1e60_0020, // fcvtns w0, d1
-        0x1e22_4820, // fmax s0, s1, s2
-        0x1e22_5820, // fmin s0, s1, s2
-        0x1e22_6820, // fmaxnm s0, s1, s2
-        0x1e22_7820, // fminnm s0, s1, s2
-        0x1e62_4820, // fmax d0, d1, d2
-        0x1e62_4020, // fcvt s0, d1
-        0x1e22_c020, // fcvt d0, s1
-        0x1e25_c020, // frintz s0, s1
-        0x1e24_4020, // frintn s0, s1
-        0x1e26_4020, // frinta s0, s1
-        0x1e25_4020, // frintm s0, s1 (floor: its operand still tested)
-        0x1e65_c020, // frintz d0, d1
-        0x1ee2_4820, // fmax h0, h1, h2 (half precision, which FZ leaves alone: its NaN alone; not in FP_HARNESS)
-        0x1e23_c020, // fcvt h0, s1 (narrowing to half: its NaN alone; not in FP_HARNESS)
-    ];
-    let words: Vec<u32> = insns.iter().flat_map(|&w| [w, RET]).collect();
-    let img = image(&words);
-    let entries: Vec<u64> = (0..insns.len() as u64).map(|i| BASE + 8 * i).collect();
-    let p = plan(&entries.iter().map(|&e| (e, 2)).collect::<Vec<_>>());
-    let opts = llvm::Options { polls: false, mark_bitmap: false, dirty_pages: 4096, ..llvm::Options::default() };
-    let mut m = llvm::Module::new(opts);
     let mut tests = Vec::new();
-    for &e in &entries {
-        let mut f = Program::new(&img, &p, &NONE).lift(e).unwrap().body;
-        passes::simplify(&mut f);
-        f.verify().unwrap();
+    let module = module_of(&FP_INSNS.map(|w| [w]), false, |f| {
+        passes::simplify(f);
         // (each test of the fast path: what it tests for, and whether of an operand or of the value computed)
         let of = |x: mir::Value| match f.inst(x).op {
             mir::Op::FBin(..) | mir::Op::FUn(..) | mir::Op::FCast(..) | mir::Op::Fma(..) => "result",
@@ -1006,9 +1154,8 @@ fn float_checks_left_out_change_no_result() {
             }
         }
         tests.push(these.join(", "));
-        m.add(&f, llvm::Runs::default());
-    }
-    let text = m.finish();
+    });
+    let text = &module.0;
     // (the tests of each fast path, in `insns`' order: towards zero or to nearest none, floor its operand; a max or
     // min its result alone; a narrowing conversion its result, a widening one its operand; an integral value towards
     // zero or to nearest its result's NaN alone, floor its operand too)
@@ -1034,6 +1181,10 @@ fn float_checks_left_out_change_no_result() {
         nan,
         nan,
         nan,
+        max,
+        max,
+        "nan or subnormal operand",
+        "nan or subnormal result",
     ];
     assert_eq!(tests, want);
     // (to an integer towards zero and to nearest: no check at all; floor keeps its own)
@@ -1043,32 +1194,326 @@ fn float_checks_left_out_change_no_result() {
     for kept in ["toint.i32.s.0.floor", "rint.floor", "lifter.fp.max", "lifter.fp.cvt"] {
         assert!(text.contains(kept), "{kept}'s check is gone");
     }
-    let names: Vec<String> = entries.iter().map(|e| format!("f_{e:x}")).collect();
-    let decls: String = names.iter().map(|n| format!("void {n}(Ctx *);\n")).collect();
-    let harness = FP_HARNESS
-        .replace("FUNCTIONS", &format!("{decls}static void (*const fns[])(Ctx *) = {{{}}};", names.join(", ")));
-    let Some(clang) = clang() else { return };
-    if !(cfg!(target_arch = "x86_64") && cfg!(target_os = "linux")) {
-        return;
+    run_fp_harness(&module, "-DNATIVE_LIFT=0");
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn native_float_operations_are_the_arm_arm_s_under_ftz_and_daz() {
+    // (sem::native's: FTZ and DAZ exactly when FPCR.FZ, and any NaN for a NaN)
+    let mut plain = Vec::new();
+    let module = module_of(&FP_INSNS.map(|w| [w]), true, |f| {
+        plain.push(sem::native(f, false).plain);
+        passes::simplify(f);
+    });
+    // (fmax and fmin, fcvt between single and double, their vector forms; fmax of halves)
+    assert_eq!(plain, [0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1]);
+    // (a group no line defines is no error to LLVM: the call has none of its attributes)
+    let text = &module.0;
+    for g in text.split_whitespace().filter(|w| w.strip_prefix('#').is_some_and(|n| n.parse::<u32>().is_ok())) {
+        assert!(text.contains(&format!("\nattributes {g} = ")), "{g} is not defined");
     }
-    let dir = std::env::temp_dir().join(format!("longshot-builder-fpchecks-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("f.ll"), text).unwrap();
-    std::fs::write(dir.join("h.c"), harness).unwrap();
-    let exe = dir.join("t");
-    let built = std::process::Command::new(clang)
+    run_fp_harness(&module, "-DNATIVE_LIFT=1");
+}
+
+/// [`FP_HARNESS`] run over these functions, if this host can.
+fn run_fp_harness(module: &(String, Vec<String>), define: &str) {
+    let Some(h) = Harness::new(&format!("fp{define}"), FP_HARNESS, module) else { return };
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         // (x86-64-v2, the oldest level a build is made for: SSE4.1's rounding, not a libm call)
-        .args(["-O1", "-march=x86-64-v2", "-Wno-override-module"])
-        .arg(dir.join("h.c"))
-        .arg(dir.join("f.ll"))
-        .args(["-lm", "-o"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let ran = std::process::Command::new(&exe).output().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        h.run(&["-O1", "-march=x86-64-v2", define, "-lm"]);
+    }
+}
+
+/// The C harness of [`native_float_compares_are_the_arm_arm_s_under_daz`]: each function one compare and a RET (in
+/// `insns`' order), run with FPCR.FZ off and on, the host's MXCSR with FTZ and DAZ exactly when FZ is on (as
+/// `LONGSHOT_FP_NATIVE` keeps it), over the edge values (zeros, subnormals, the smallest normals, NaNs, infinities) and
+/// random bits, subnormals among them, against the Arm ARM's compare of the operands FZ flushes.
+#[cfg(target_arch = "x86_64")]
+const CMP_HARNESS: &str = r#"
+#include <xmmintrin.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint64_t tpidr[2], fpcr, fpsr; uint8_t rest[864 - 816]; } Ctx;
+uint8_t a64_dirty[4096 + 4096 / 256];
+void a64_poll_cur(void) {}
+FUNCTIONS
+static uint64_t state = 0x2545f4914f6cdd1dull;
+static uint64_t next(void) { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state; }
+static double f32(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
+static double f64(uint64_t b) { double d; memcpy(&d, &b, 8); return d; }
+static double fl32(uint32_t b, int fz) { return f32(fz && !(b & 0x7f800000) ? b & 0x80000000 : b); }
+static double fl64(uint64_t b, int fz) { return f64(fz && !(b & 0x7ff0000000000000ull) ? b & 0x8000000000000000ull : b); }
+/* FPCompare's NZCV: unordered 0011, equal 0110, less 1000, greater 0010 */
+static int nzcv(double a, double b) { return a != a || b != b ? 3 : a == b ? 6 : a < b ? 8 : 2; }
+static int flags(const Ctx *c) { return c->nzcv[0] << 3 | c->nzcv[1] << 2 | c->nzcv[2] << 1 | c->nzcv[3]; }
+static const uint32_t e32[] = {0, 0x80000000, 1, 0x80000001, 0x7fffff, 0x807fffff, 0x800000, 0x80800000, 0x3f800000,
+    0xbf800000, 0x7f800000, 0xff800000, 0x7fc00000, 0x7f800001, 0xffc00001};
+static const uint64_t e64[] = {0, 0x8000000000000000ull, 1, 0x8000000000000001ull, 0xfffffffffffffull,
+    0x800fffffffffffffull, 0x10000000000000ull, 0x8010000000000000ull, 0x3ff0000000000000ull, 0xbff0000000000000ull,
+    0x7ff0000000000000ull, 0xfff0000000000000ull, 0x7ff8000000000000ull, 0x7ff0000000000001ull, 0xfff8000000000001ull};
+enum { N32 = sizeof e32 / sizeof *e32, N64 = sizeof e64 / sizeof *e64 };
+static void run(void (*fn)(Ctx *), Ctx *c, int fz) {
+    unsigned csr = _mm_getcsr();
+    _mm_setcsr(fz ? csr | 0x8040 : csr & ~0x8040u); /* FTZ and DAZ as FZ */
+    fn(c);
+    _mm_setcsr(csr);
+}
+int main(void) {
+    for (int fz = 0; fz < 2; fz++)
+        for (int n = 0; n < 40000; n++) {
+            uint32_t p = n < N32 * N32 ? e32[n % N32] : (uint32_t)next(), q = n < N32 * N32 ? e32[n / N32] : (uint32_t)next();
+            uint64_t pd = n < N64 * N64 ? e64[n % N64] : next(), qd = n < N64 * N64 ? e64[n / N64] : next();
+            if (n >= N32 * N32 && n & 1) p &= 0x807fffff, pd &= 0x800fffffffffffffull; /* (a subnormal against anything) */
+            if (n >= N32 * N32 && n & 2) q &= 0x807fffff, qd &= 0x800fffffffffffffull;
+            double a = fl32(p, fz), b = fl32(q, fz), ad = fl64(pd, fz), bd = fl64(qd, fz);
+            int bad = 0;
+            Ctx c;
+            memset(&c, 0, sizeof c); c.fpcr = (uint64_t)fz << 24;
+            c.v[1][0] = p | (uint64_t)q << 32; c.v[1][1] = p | (uint64_t)q << 32;
+            c.v[2][0] = q | (uint64_t)p << 32; c.v[2][1] = p | (uint64_t)q << 32;
+            run(fns[0], &c, fz); bad |= (flags(&c) != nzcv(a, b)) << 0;
+            run(fns[2], &c, fz); bad |= (flags(&c) != nzcv(a, 0)) << 2;
+            run(fns[3], &c, fz);
+            uint64_t eq = (a == b ? 0xffffffffull : 0) | (a == b ? 0xffffffffull : 0) << 32, same = (a == a ? 0xffffffffull : 0) | (b == b ? 0xffffffffull : 0) << 32;
+            bad |= (c.v[0][0] != eq || c.v[0][1] != same) << 3;
+            memset(&c, 0, sizeof c); c.fpcr = (uint64_t)fz << 24;
+            c.v[1][0] = pd; c.v[1][1] = qd; c.v[2][0] = qd;
+            run(fns[1], &c, fz); bad |= (flags(&c) != nzcv(ad, bd)) << 1;
+            run(fns[4], &c, fz);
+            bad |= (c.v[0][0] != (ad >= 0 ? ~0ull : 0) || c.v[0][1] != (bd >= 0 ? ~0ull : 0)) << 4;
+            if (bad) {
+                printf("FAIL fz %d (functions %x): s %08x %08x, d %016llx %016llx\n", fz, bad, p, q, (unsigned long long)pd, (unsigned long long)qd);
+                return 1;
+            }
+        }
+    return 0;
+}
+"#;
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn native_float_compares_are_the_arm_arm_s_under_daz() {
+    // (sem::native gives each compare its operands unflushed: lifted as a build does, its passes after it, the
+    // writer's denormal mode dynamic; in CMP_HARNESS's order)
+    let insns = [
+        [0x1e22_2020], // fcmp s1, s2
+        [0x1e62_2020], // fcmp d1, d2
+        [0x1e20_2028], // fcmp s1, #0.0
+        [0x4e22_e420], // fcmeq v0.4s, v1.4s, v2.4s
+        [0x6ee0_c820], // fcmge v0.2d, v1.2d, #0.0
+    ];
+    let module = module_of(&insns, true, |f| {
+        assert!(sem::native(f, false).compares > 0, "{f}");
+        passes::simplify(f);
+        // (the flush was FPCR's only reader: a compare reads it no more)
+        let fpcr =
+            f.blocks().flat_map(|(_, b)| b.insts.clone()).filter(|&v| f.inst(v).op == mir::Op::Get(mir::Loc::Fpcr));
+        assert_eq!(fpcr.count(), 0, "{f}");
+    });
+    let Some(h) = Harness::new("fpcompares", CMP_HARNESS, &module) else { return };
+    if cfg!(target_os = "linux") {
+        h.run(&["-O2", "-march=x86-64-v2"]);
+    }
+}
+
+/// Whether this CPU runs what `-march=x86-64-v3` makes of a float test.
+fn avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// The C harness of [`what_llvm_would_drop_is_flushed_as_the_arm_arm_s`]: each function's value of every pair of the
+/// floats, with FPCR.FZ and without, under the MXCSR that gives.
+const FOLD_HARNESS: &str = r#"
+#include <immintrin.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2], tpidr[2], fpcr; uint8_t rest[864 - 808]; } Ctx;
+uint8_t a64_dirty[4096 + 4096 / 256];
+void a64_poll_cur(void) {}
+FUNCTIONS
+static const uint32_t S[] = {0, 1, 0x123, 0x7fffff, 0x800000, 0x3f000000, 0x3f800000, 0x40000000, 0x7f800000};
+static const uint64_t D[] = {0, 1, 0x123456, 0xfffffffffffffull, 0x10000000000000ull, 0x3ff0000000000000ull, 0x7ff0000000000000ull};
+static uint32_t fs(int fz, uint32_t x) { return fz && !(x & 0x7f800000) ? x & 0x80000000 : x; }
+static uint64_t fd(int fz, uint64_t x) { return fz && !(x & 0x7ffull << 52) ? x & 1ull << 63 : x; }
+static float f(uint32_t x) { float r; memcpy(&r, &x, 4); return r; }
+static int check(int k, int fz, const uint32_t *p, const uint32_t *q, const uint32_t *want, int bytes) {
+    Ctx c; memset(&c, 0, sizeof c);
+    c.fpcr = (uint64_t)fz << 24; memcpy(c.v[1], p, 16); memcpy(c.v[2], q, 16);
+    unsigned saved = _mm_getcsr();
+    if (fz) _mm_setcsr(saved | 0x8040);
+    fns[k](&c);
+    _mm_setcsr(saved);
+    uint8_t all[16] = {0}; memcpy(all, want, bytes);
+    if (!memcmp(c.v[0], all, 16)) return 0;
+    printf("FAIL function %d, fz %d: of %08x and %08x: %016llx %016llx\n", k, fz, p[0], q[0], (unsigned long long)c.v[0][1], (unsigned long long)c.v[0][0]);
+    return 1;
+}
+int main(void) {
+    int bad = 0;
+    enum { NS = sizeof S / sizeof *S, ND = sizeof D / sizeof *D };
+    for (int fz = 0; fz < 2; fz++) {
+        for (int i = 0; i < 2 * NS; i++)
+            for (int j = 0; j < 2 * NS; j++) {
+                uint32_t x = S[i / 2] | (uint32_t)(i & 1) << 31, y = S[j / 2] | (uint32_t)(j & 1) << 31;
+                uint32_t p[4] = {x, y, x, y}, q[4] = {y, x, x, y}, own[4], sel[4];
+                for (int l = 0; l < 4; l++) {
+                    own[l] = fs(fz, p[l]);
+                    sel[l] = f(fs(fz, p[l])) < f(fs(fz, q[l])) ? p[l] : q[l];
+                }
+                uint64_t tiny = fz ? 0 : 0x36a0000000000000ull;
+                bad |= check(0, fz, p, q, own, 4) | check(1, fz, p, q, own, 16) | check(3, fz, p, q, own, 8);
+                bad |= check(4, fz, p, q, own, 4) | check(5, fz, p, q, sel, 16) | check(6, fz, p, q, own, 4);
+                bad |= check(7, fz, p, q, (uint32_t *)&tiny, 8) | check(8, fz, p, q, own, 4);
+                /* (halves, none a NaN: never flushed) */
+                uint32_t h[4];
+                for (int l = 0; l < 4; l++) h[l] = p[l] & 0xfbfffbff;
+                bad |= check(9, fz, h, h, h, 16) | check(10, fz, h, h, h, 16) | check(11, fz, h, h, h, 8);
+            }
+        for (int i = 0; i < 2 * ND; i++) {
+            uint64_t p[2] = {D[i / 2] | (uint64_t)(i & 1) << 63, D[i / 2]}, own[2] = {fd(fz, p[0]), fd(fz, p[1])};
+            bad |= check(2, fz, (uint32_t *)p, (uint32_t *)p, (uint32_t *)own, 16);
+        }
+    }
+    return bad;
+}
+"#;
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn what_llvm_would_drop_is_flushed_as_the_arm_arm_s() {
+    // (operations whose value is an operand's but for FZ's flush, and a select of what a compare read, which is not
+    // flushed. Lifted as a build does; in FOLD_HARNESS's order)
+    const NOP: u32 = 0xd503_201f;
+    let funcs: [[u32; 3]; 12] = [
+        [0x1e21_4820, NOP, NOP],                 // fmax s0, s1, s1
+        [0x4ea1_f420, NOP, NOP],                 // fmin v0.4s, v1.4s, v1.4s
+        [0x4e61_f420, NOP, NOP],                 // fmax v0.2d, v1.2d, v1.2d
+        [0x0ea1_f420, NOP, NOP],                 // fmin v0.2s, v1.2s, v1.2s
+        [0x1e22_c020, 0x1e62_4000, NOP],         // fcvt d0, s1; fcvt s0, d0
+        [0x6ea1_e440, 0x6e62_1c20, NOP],         // fcmgt v0.4s, v2.4s, v1.4s; bsl v0.16b, v1.16b, v2.16b
+        [0x52bf_f008, 0x1e27_0103, 0x1e23_4820], // mov w8, #0xff800000; fmov s3, w8; fmax s0, s1, s3
+        [0x5280_0028, 0x1e27_0103, 0x1e22_c060], // mov w8, #1; fmov s3, w8; fcvt d0, s3
+        [0x52bf_f008, 0x1e27_0103, 0x1e21_4860], // mov w8, #0xff800000; fmov s3, w8; fmax s0, s3, s1
+        [0x4e41_3420, NOP, NOP],                 // fmax v0.8h, v1.8h, v1.8h
+        [0x4ec1_3420, NOP, NOP],                 // fmin v0.8h, v1.8h, v1.8h
+        [0x0e41_3420, NOP, NOP],                 // fmax v0.4h, v1.4h, v1.4h
+    ];
+    let module = module_of(&funcs, true, |f| {
+        sem::native(f, false);
+        passes::simplify(f);
+    });
+    let Some(h) = Harness::new("folds", FOLD_HARNESS, &module) else { return };
+    h.run(&["-O2", "-march=x86-64-v2"]);
+    if avx2() {
+        h.run(&["-O2", "-march=x86-64-v3"]);
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_max_after_a_write_of_fpcr_is_not_the_one_before_it() {
+    // (each the same operation twice, the one after the write flushing as it says)
+    let msr = 0xd51b_4405; // msr fpcr, x5
+    let funcs = [
+        [0x1e22_4823, msr, 0x1e22_4820], // fmax s3, s1, s2; ...; fmax s0, s1, s2
+        [0x1e62_5823, msr, 0x1e62_5820], // fmin d3, d1, d2; ...; fmin d0, d1, d2
+        [0x4e22_f423, msr, 0x4e22_f420], // fmax v3.4s, v1.4s, v2.4s; ...; fmax v0.4s, v1.4s, v2.4s
+    ];
+    // (optimised, as a function whose write is further calls away is)
+    let module = module_of(&funcs, true, |f| {
+        sem::native(f, true);
+        f.as_written = false;
+        passes::simplify(f);
+    });
+    let Some(h) = Harness::new("fpcr", "FUNCTIONS", &module) else { return };
+    h.clang(&["-O2", "-march=x86-64-v3", "f.ll", "-S", "-o", "f.s"]);
+    let text = std::fs::read_to_string(h.dir.join("f.s")).unwrap();
+    for (name, op) in module.1.iter().zip(["vmaxss", "vminsd", "vmaxps"]) {
+        let body = text.split_once(&format!("{name}:")).expect("the function").1;
+        let body = &body[..body.find("ret").expect("its return")];
+        assert_eq!(body.matches(op).count(), 2, "{op}:\n{body}");
+    }
+}
+
+/// A compare before a write of FPCR is made before the host's flush changes: LLVM, free to, makes it where its flags are
+/// stored, after the write.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_compare_before_a_write_of_fpcr_stays_before_it() {
+    let funcs = [[0x1e22_2020, 0x1a9f_57e0, 0xd51b_4405]]; // fcmp s1, s2; cset w0, mi; msr fpcr, x5
+    let module = module_of(&funcs, true, |f| {
+        sem::native(f, false);
+        passes::simplify(f);
+    });
+    let Some(h) = Harness::new("fpcr-compare", "FUNCTIONS", &module) else { return };
+    for level in ["-O1", "-O2"] {
+        h.clang(&[level, "-march=x86-64-v3", "f.ll", "-S", "-o", "f.s"]);
+        let text = std::fs::read_to_string(h.dir.join("f.s")).unwrap();
+        let body = text.split_once(&format!("{}:", module.1[0])).expect("the function").1;
+        let before = body.split_once("a64_fpn_mxcsr").expect("the host told of the write").0;
+        assert!(before.contains("ucomiss"), "{level}:\n{before}");
+    }
+}
+
+/// The C harness of [`a_table_lookup_is_a_byte_shuffle_and_the_arm_arm_s`]: TBL and TBX of 1 to 4 registers (wrapping
+/// from V31 to V0), 8 and 16 bytes, with indexes on both sides of the table's end.
+const TBL_HARNESS: &str = r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
+uint8_t a64_dirty[4096 + 4096 / 256];
+void a64_poll_cur(void) {}
+FUNCTIONS
+static uint64_t state = 0x2545f4914f6cdd1dull;
+static uint64_t next(void) { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state; }
+int main(void) {
+    for (int k = 0; k < 16; k++)
+        for (int n = 0; n < 20000; n++) {
+            int regs = (k & 3) + 1, tbx = k >> 2 & 1, l = k >> 3 ? 16 : 8;
+            Ctx c; memset(&c, 0, sizeof c);
+            for (int i = 0; i < 64; i++) c.v[i / 2][i % 2] = next();
+            uint8_t idx[16], old[16], want[16] = {0}, table[64];
+            for (int i = 0; i < 16; i++) idx[i] = n & 1 ? next() : next() % (16 * regs + 4);
+            memcpy(c.v[5], idx, 16); memcpy(old, c.v[7], 16);
+            for (int r = 0; r < regs; r++) memcpy(table + 16 * r, c.v[(30 + r) & 31], 16);
+            for (int i = 0; i < l; i++) want[i] = idx[i] < 16 * regs ? table[idx[i]] : tbx ? old[i] : 0;
+            fns[k](&c);
+            if (memcmp(c.v[7], want, 16)) { printf("FAIL %d registers, tbx %d, %d bytes\n", regs, tbx, l); return 1; }
+        }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_table_lookup_is_a_byte_shuffle_and_the_arm_arm_s() {
+    // (tbl and tbx v7, { v30 and on }, v5; after an 8-byte one fmov d7, d7, which reads the low half alone, as most
+    // readers of one do, and changes nothing)
+    let insns: [[u32; 2]; 16] = std::array::from_fn(|k| {
+        let (k, upper) = (k as u32, k >= 8);
+        let table = 0x0e05_03c7 | (k & 3) << 13 | (k >> 2 & 1) << 12 | u32::from(upper) << 30;
+        [table, if upper { 0xd503_201f } else { 0x1e60_40e7 }]
+    });
+    let module = module_of(&insns, false, |f| _ = passes::simplify(f));
+    let Some(h) = Harness::new("tbl", TBL_HARNESS, &module).filter(|_| cfg!(target_arch = "x86_64")) else { return };
+    let flags = ["-O2", "-march=x86-64-v3"];
+    h.clang(&[&flags[..], &["f.ll", "-S", "-o", "f.s"]].concat());
+    let text = std::fs::read_to_string(h.dir.join("f.s")).unwrap();
+    for (k, name) in module.1.iter().enumerate() {
+        let body = text.split_once(&format!("{name}:")).expect("the function").1;
+        let body = &body[..body.find("ret").expect("its return")];
+        assert_eq!(body.matches("vpshufb").count(), (k & 3) + 1, "{:#x}:\n{body}", insns[k][0]);
+        assert!(!body.contains("vpinsrb"), "{:#x} byte by byte:\n{body}", insns[k][0]);
+    }
+    if cfg!(target_os = "linux") && avx2() {
+        h.run(&flags);
+    }
 }
 
 // ---- more sites' contracts, run: the rules' gates and values, a replaced call while on, the entry hook's size

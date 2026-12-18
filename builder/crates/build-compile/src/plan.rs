@@ -258,7 +258,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     let base = [tc.target.clone(), tc.cpu.clone()].concat();
     let ir_base = if p.split { [base.clone(), s(&["-fPIC"])].concat() } else { base.clone() };
     let ir_fl = ir_unit_flags(&ir_base, st.ir_level);
-    let ir_hot_fl = relevel(&ir_fl, st.ir_level, st.hot_level);
+    let ir_hot_fl = hot_budget(relevel(&ir_fl, st.ir_level, st.hot_level));
     let ir_cold_fl = relevel(&ir_fl, st.ir_level, st.cold_level);
     // (the lift's C: against gen/rt alone, the lift's choices in its a64_config.h, none on the command line)
     let mut lift_fl = base.clone();
@@ -276,7 +276,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
         for (name, listed) in lifted_units(gen_dir)? {
             let stem = name.trim_end_matches(".ll").to_string();
             // (the guest profile's hottest: their branch weights and entry counts are in the IR itself; the ones it
-            // saw never run built cheaply, -O0: a fifth of -O1's compile, half again the code)
+            // saw never run at a level of their own, RX_COLD_OPT)
             let (kind, flags) = if name.starts_with("lifted_hot_") {
                 (Kind::LiftedHotIr, &ir_hot_fl)
             } else if name.starts_with("lifted_cold_") {
@@ -1032,7 +1032,8 @@ pub(crate) fn sl_flags(sdk: Option<&Path>) -> Vec<String> {
 ///   jump table of 1,953 cases) that was 145 s of a 150 s unit; with the walk going on, 1 s, and the same object.
 /// - `-grow-region-complexity-budget=1000`: greedy register allocation's region growth. On a player's CPU without
 ///   AVX-512 (16 vector registers: most Intel desktops, AMD before Zen 4; `-march=x86-64-v3` too) one float-heavy
-///   function took 23 minutes in the register allocator, the whole build waiting on it; 14 s capped.
+///   function took 23 minutes in the register allocator, the whole build waiting on it; 14 s capped. The profile's hot
+///   units get 4,000 ([`hot_budget`]).
 pub(crate) fn ir_unit_flags(base: &[String], level: Level) -> Vec<String> {
     let mut f = base.to_vec();
     f.push("-Wno-everything".into());
@@ -1041,6 +1042,12 @@ pub(crate) fn ir_unit_flags(base: &[String], level: Level) -> Vec<String> {
     f.extend(s(&["-mllvm", "-rotation-max-header-size=0", "-mllvm", "-capture-tracking-max-uses-to-explore=5000"]));
     f.extend(s(&["-mllvm", "-cgpp-huge-func=1000", "-mllvm", "-grow-region-complexity-budget=1000"]));
     f
+}
+
+/// A hot unit's flags from a unit's (`f`): with a region budget of 4,000 the register allocator splits live ranges around
+/// the hot blocks where 1,000 gave up and spilled in them (LLVM's own default is 10,000, which measured the same here).
+fn hot_budget(f: Vec<String>) -> Vec<String> {
+    f.iter().map(|x| x.replace("-region-complexity-budget=1000", "-region-complexity-budget=4000")).collect()
 }
 
 #[cfg(test)]
@@ -1171,12 +1178,13 @@ mod tests {
     }
 
     /// The plan of a game-only compile of the real tree with `RX_GAME_MODULE` set to `link` (or unset), a lift of one
-    /// unit and a stand-in FFmpeg; for Windows with `windows`.
+    /// unit, a hot one and a stand-in FFmpeg; for Windows with `windows`.
     fn module_plan(link: Option<&str>, windows: bool) -> Result<Plan> {
         let d = crate::testdir(&format!("module-plan-{}-{windows}", link.unwrap_or("static")));
         let (gen_dir, ffmpeg) = (d.join("gen"), d.join("ffmpeg"));
         std::fs::create_dir_all(&gen_dir).unwrap();
-        std::fs::write(gen_dir.join("units.txt"), "lifted_80000000.ll 5 10 k s 3\n").unwrap();
+        std::fs::write(gen_dir.join("units.txt"), "lifted_80000000.ll 5 10 k s 3\nlifted_hot_80000010.ll 5 10 k s 3\n")
+            .unwrap();
         for l in packages::FFMPEG_LIBS {
             for f in [ffmpeg.join("lib").join(format!("lib{l}.a")), ffmpeg.join(format!("include/lib{l}/{l}.h"))] {
                 std::fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -1228,6 +1236,11 @@ mod tests {
         // (one executable: nothing in a module, nothing position-independent of the game's)
         let p = module_plan(None, false).unwrap();
         assert!(!p.split && p.units.iter().all(|u| u.module == Module::Game));
+        // (the larger region budget for the hot unit alone, the other cap for both)
+        for (unit, budget) in [("lifted_80000000.ll", 1000), ("lifted_hot_80000010.ll", 4000)] {
+            let caps = ["-cgpp-huge-func=1000".into(), format!("-grow-region-complexity-budget={budget}")];
+            assert!(caps.iter().all(|c| has(&named(&p, unit), c)), "{unit}");
+        }
         assert!(!has(&named(&p, "lifted_80000000.ll"), "-fPIC") && has(&named(&p, "nn_libc.c"), "-DA64_RUNTIME"));
         for link in ["1", "runtime-libc"] {
             let p = module_plan(Some(link), false).unwrap();
@@ -1253,8 +1266,8 @@ mod tests {
             assert!(host.module == Module::Game && has(&host, "-DA64_RUNTIME") && !has(&host, "-DA64_GAME_MODULE"));
             assert_eq!(
                 p.units.iter().filter(|u| u.module == Module::GameModule).count(),
-                if link == "1" { 8 } else { 7 },
-                "{link}: the lifted unit, six of the lift's C files, and the libc hooks with them"
+                if link == "1" { 9 } else { 8 },
+                "{link}: the two lifted units, six of the lift's C files, and the libc hooks with them"
             );
         }
         let refused = module_plan(Some("1"), true).err().map(|e| e.to_string()).unwrap_or_default();

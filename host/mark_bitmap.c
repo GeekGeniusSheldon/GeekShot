@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* (the lifted code's marks index the table with no wrap: builder/crates/llvm/src/lib.rs `mark`) */
+_Static_assert(A64_DIRTY_PAGES << 12 == HOS_GUEST_SPACE, "a bit for every page of guest memory");
 
 void hos_gpu_pages_set(uint64_t guest, uint64_t size) {
     if (!size) return;

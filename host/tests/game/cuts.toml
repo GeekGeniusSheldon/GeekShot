@@ -5,6 +5,18 @@
 source = "host/game_call.c"
 parts = [{whole = true}]
 
+[[gc_call.mutant]]
+name = "game_run leaves the callee's x19 to x28 and v8 to v15"
+replace = [["    hos_own_back(c, &kept);\n", "    (void)kept;\n"]]
+
+[gc_own]
+source = "host/hos.h"
+between = ["typedef struct { uint64_t x[10], v[8][2]; } HosOwn;", "const char *hos_game_module_check"]
+
+[[gc_own.mutant]]
+name = "x28 and v15 are not kept"
+replace = [["x[10], v[8][2]", "x[9], v[7][2]"]]
+
 [gc_vcore]
 source = "host/hos_thread.c"
 parts = [{block = "int hos_vcore_away(void) {", unique = false}, {block = "void hos_vcore_back(void) {", unique = false},

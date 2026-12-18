@@ -186,7 +186,8 @@ typedef struct A64Image {
    runtime reads it once at load (host/game_module.c); nothing in it is hot. A64_MODULE_ABI changes with the table's
    layout and with anything else the runtime and the module must agree on that a64_config.h does not hold (A64Image's
    layout among it: the region table above). */
-#define A64_MODULE_ABI 3   /* (3: the marks' table holds their summary after them, A64_DIRTY_BYTES) */
+#define A64_MODULE_ABI 4   /* (3: the marks' table holds their summary after them, A64_DIRTY_BYTES; 4: a guest call from
+                              the host gives X19 to X28 and V8 to V15 back, hos_own, which the lifted code counts on) */
 typedef struct A64Module {
     uint32_t abi, size;                  /* A64_MODULE_ABI, sizeof(A64Module) */
     A64Fn (*lookup)(uint64_t addr);

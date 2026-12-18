@@ -10,7 +10,7 @@ addresses, a 64-bit hash of each function's instruction words, and counts.
 The guest profile (docs/dev/reference/builder.md, "The guest profile"): how often each of the game's functions, blocks
 and conditional branches ran, keyed by the function's entry and its code's hash, so a function whose code changed
 since (a game update, an ExeFS patch) takes none of its counts. Every build lifts with it: branch weights, the hottest
-functions in `lifted_hot_*` units at `-O2`, the ones it never saw run in `lifted_cold_*` units at `-O0`. Its text is
+functions in `lifted_hot_*` units at `-O2`, the ones it never saw run in `lifted_cold_*` units at `-O1`. Its text is
 `longshot-guest-profile 1 build <the game's main module's build id>`, then `f <entry> <code hash> <entries>`,
 `b <block> <count>` and `t <block> <taken count>` lines: addresses, hashes and counts only (each line checked against
 that form when committed). xz -9e: 2.8 MB, 13.8 MB of text; the lift and `longshot-builder dev profile --into` read it as it
@@ -25,11 +25,13 @@ Recorded: 71,741 of the game's 294,518 functions ran in at least one of:
 2. 2026-11-22, the same PC, an earlier build of the new lifter: the same six scenes, boot and loading included. 71,601
    functions ran; every one still matches this build's code.
 
-- Measured with it: a first build 124 s against 183 s with the never-run functions at `-O1` (all 24 threads); in ten
-  areas, seven of them not in the recording, fps, 1 % lows and the game's CPU time a frame the same within 1 %.
+- Measured with it, the never-run functions at `-O0` then: a first build 124 s against 183 s with them at `-O1` (all
+  24 threads); in ten areas, seven of them not in the recording, fps, 1 % lows and the game's CPU time a frame the same
+  within 1 %. They are built at `-O1` since, in a form that is cheaper to compile
+  (docs/dev/reference/build.md, "Build times").
 - Not yet: a Windows recording, the areas past the six scenes. A new area can spend a few % of its work in functions
-  the six scenes never ran (4 % for the Deku Tree, against the other five); they run at `-O0` until a recording
-  covers them.
+  the six scenes never ran (4 % for the Deku Tree, against the other five); they are compiled without its
+  branch weights until a recording covers them.
 
 ## longshot_vk.profdata.xz: the renderer's
 

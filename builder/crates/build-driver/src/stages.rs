@@ -220,9 +220,6 @@ impl LiftTexts {
     /// After the compile, whatever came of it (the build's and a compile alone's): what the lift's options did in the
     /// texts made (the log's line), and those units noted in gen/'s `units.txt`.
     pub fn note(&self, r: &Reporter) {
-        if let Some(note) = self.0.fp_nan_mid_note() {
-            r.log(note);
-        }
         if let Some(note) = self.0.fp_native_note() {
             r.log(note);
         }
@@ -275,21 +272,7 @@ pub fn profiling(root: &Path, g: &crate::GuestProfile) -> lift::whole::Profiling
 /// The lift's options for `ask`, from the environment's switches: the one place both the lift ([`lift`]) and a
 /// compile alone ([`lift_texts`], `longshot-builder compile`) take them from, so that both refuse what one refuses.
 pub fn lift_options(ask: &LiftAsk) -> Result<lift::whole::LiftOptions> {
-    unicode_switches(&crate::env_os)?;
     lift_options_from(ask, &crate::env)
-}
-
-/// The middle path's skip list read as text ([`crate::env`] reads one that is not Unicode as unset): with the switch
-/// on (`LONGSHOT_FP_NAN_MID=1`), a list that is set but not Unicode is refused, not taken for none (which would give
-/// every function the option). With the switch off (unset included: the default) the list is not used (nor refused),
-/// as [`fp_nan_mid`] does not use it. The switch itself is read as [`crate::env`] reads it (a value that is not
-/// Unicode as unset).
-fn unicode_switches(env_os: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<()> {
-    let on = fp_nan_mid_on(env_os("LONGSHOT_FP_NAN_MID").and_then(|v| v.into_string().ok()).as_deref());
-    if on && env_os("LONGSHOT_FP_NAN_MID_SKIP").is_some_and(|v| v.to_str().is_none()) {
-        return Err(Error::format("LONGSHOT_FP_NAN_MID_SKIP", "its value is not Unicode text"));
-    }
-    Ok(())
 }
 
 /// [`lift_options`] with the switches read from `env`.
@@ -313,10 +296,6 @@ fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Res
     o.fp_native = fp_native_on(env("LONGSHOT_FP_NATIVE").as_deref());
     // (the marks, the slow calls and the sync written smaller, LONGSHOT_SLIM: on unless an off word)
     o.codegen.slim = slim(env("LONGSHOT_SLIM").as_deref())?;
-    // (the skip list is not even read with the switch off, the default)
-    let on = env("LONGSHOT_FP_NAN_MID");
-    let skip = if fp_nan_mid_on(on.as_deref()) { env("LONGSHOT_FP_NAN_MID_SKIP") } else { None };
-    o.fp_nan_mid = fp_nan_mid(on.as_deref(), skip.as_deref())?;
     // (a bad skip list stops the lift first: lift())
     o.hot_split =
         hot_split(env("LONGSHOT_HOT_SPLIT").as_deref(), env("LONGSHOT_HOT_SPLIT_SKIP").as_deref()).ok().flatten();
@@ -341,32 +320,6 @@ pub fn slim(v: Option<&str>) -> Result<lift::whole::Slim> {
         Some(false) => Ok(lift::whole::Slim::default()),
         None => lift::whole::Slim::parse(v).map_err(|e| Error::format("LONGSHOT_SLIM", e)),
     }
-}
-
-/// Whether `LONGSHOT_FP_NAN_MID`'s value `v` turns the middle path on: only an on word ([`build_core::switch`]: `1`,
-/// `on`, `yes`, `true`). Unset, an off word or any other value is off, the default since 2026-11-29: measured then, the
-/// middle path no longer paid where the game's cloth runs natively (#2036), and it was 28 % of the hot units' code.
-fn fp_nan_mid_on(v: Option<&str>) -> bool {
-    v.is_some_and(|v| build_core::switch(v) == Some(true))
-}
-
-/// The float slow paths' middle path (`lift::whole::LiftOptions::fp_nan_mid`), from `LONGSHOT_FP_NAN_MID` (off by
-/// default: unset, an off word or any other value give the IR and every key as without it; `1`, `on`, `yes` or `true`
-/// turn it on) and `LONGSHOT_FP_NAN_MID_SKIP`, the functions left out (their entries in hex, `0x` or `f_` before
-/// each or not, split by commas or spaces).
-pub fn fp_nan_mid(on: Option<&str>, skip: Option<&str>) -> Result<Option<BTreeSet<u64>>> {
-    if !fp_nan_mid_on(on) {
-        return Ok(None);
-    }
-    let mut entries = BTreeSet::new();
-    for word in skip.unwrap_or("").split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
-        let hex = word.trim_start_matches("f_").trim_start_matches("0x");
-        let entry = u64::from_str_radix(hex, 16).map_err(|_| {
-            Error::format("LONGSHOT_FP_NAN_MID_SKIP", format!("{word:?} is no function's entry (hex, as f_8000a000)"))
-        })?;
-        entries.insert(entry);
-    }
-    Ok(Some(entries))
 }
 
 /// The hot units made for LLVM's hot-cold splitting (lift::whole::LiftOptions::hot_split) as `LONGSHOT_HOT_SPLIT` (`on`)
@@ -525,17 +478,7 @@ pub fn check_module_abi_as(gen_dir: &Path, here: u32) -> Result<()> {
 
 /// The texts of the lift `ask` asks for, made when the compile needs one (`session`: the lift's, when it ran now).
 pub fn lift_texts(ask: &LiftAsk, session: Option<Arc<lift::whole::Session>>) -> Result<Option<Arc<LiftTexts>>> {
-    unicode_switches(&crate::env_os)?;
-    lift_texts_from(ask, session, &crate::env)
-}
-
-/// [`lift_texts`] with the switches read from `env`.
-fn lift_texts_from(
-    ask: &LiftAsk,
-    session: Option<Arc<lift::whole::Session>>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Option<Arc<LiftTexts>>> {
-    let o = lift_options_from(ask, env)?;
+    let o = lift_options(ask)?;
     Ok((!o.keeps_text()).then(|| Arc::new(LiftTexts(lift::whole::Texts::new(o, session)))))
 }
 
@@ -612,8 +555,7 @@ impl Stages<'static> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiftAsk, fp_nan_mid, fp_native_on, lift_options_from, lift_texts_from, slim, unicode_switches};
-    use std::collections::BTreeSet;
+    use super::{LiftAsk, fp_native_on, lift_options_from, slim};
 
     /// Rust code without its `//` and `/* */` comments (block comments nest, as Rust's do), each string left as `""` (a
     /// `"..."` with its escapes, a raw `r#"..."#` with any number of `#`, either with a `b` before it) and each character
@@ -1002,36 +944,6 @@ mod tests {
     }
 
     #[test]
-    fn the_float_middle_path_is_read_by_value_with_its_list_of_functions_left_out() {
-        // (off by default: unset, an off word or any other word; on for an on word, any case, spaces around; the list is
-        // read only when on)
-        let offs = [
-            None,
-            Some("0"),
-            Some(""),
-            Some("off"),
-            Some("no"),
-            Some("false"),
-            Some(" OFF "),
-            Some("False"),
-            Some("2"),
-        ];
-        for off in offs {
-            assert_eq!(fp_nan_mid(off, Some("not hex")).unwrap(), None, "{off:?}");
-        }
-        for on in [Some("1"), Some("on"), Some("yes"), Some("true"), Some(" ON "), Some("True")] {
-            assert_eq!(fp_nan_mid(on, None).unwrap(), Some(BTreeSet::new()), "{on:?}");
-            assert!(fp_nan_mid(on, Some("not hex")).is_err(), "{on:?}: the list read");
-        }
-        assert_eq!(
-            fp_nan_mid(Some("1"), Some("f_81c7f880, 0x820e2520 8173b340,,")).unwrap(),
-            Some(BTreeSet::from([0x81c7_f880, 0x820e_2520, 0x8173_b340]))
-        );
-        let e = fp_nan_mid(Some("1"), Some("f_81c7f880,f_zz")).unwrap_err().to_string();
-        assert!(e.contains("\"f_zz\""), "{e}");
-    }
-
-    #[test]
     fn the_float_fast_paths_go_without_their_check_unless_the_switch_is_an_off_word() {
         assert!(fp_native_on(None), "on by default");
         for on in ["1", "on", "yes", "true", " ON ", "2"] {
@@ -1051,7 +963,11 @@ mod tests {
             mod_sites: Vec::new(),
             switches: lift::whole::switches::Switches::default(),
         };
-        assert!(lift_options_from(&ask, &|_: &str| None).unwrap().fp_native, "a build with no switch set");
+        let unset = lift_options_from(&ask, &|_: &str| None).unwrap();
+        assert!(unset.fp_native, "a build with no switch set");
+        assert!(!unset.codegen.watch_stores, "the write-watch is off unless asked for");
+        let watch = |name: &str| (name == "LONGSHOT_WATCH_STORES").then(|| "1".to_string());
+        assert!(lift_options_from(&ask, &watch).unwrap().codegen.watch_stores, "LONGSHOT_WATCH_STORES=1: on");
         let off = |name: &str| (name == "LONGSHOT_FP_NATIVE").then(|| "0".to_string());
         assert!(!lift_options_from(&ask, &off).unwrap().fp_native);
     }
@@ -1066,116 +982,12 @@ mod tests {
         }
         let marks = lift::whole::Slim { marks: true, ..lift::whole::Slim::default() };
         assert_eq!(slim(Some("marks")).unwrap(), marks);
-        assert_eq!(slim(Some("marks, slow,sync,summaries")).unwrap(), lift::whole::Slim::ON);
+        assert_eq!(slim(Some("marks, slow,sync,summaries,loop_polls")).unwrap(), lift::whole::Slim::ON);
         assert_eq!(
-            slim(Some("mark_calls")).unwrap(),
-            slim(Some("marks,mark_calls")).unwrap(),
-            "the same code, one key"
+            slim(Some("marks,slow,sync,summaries")).unwrap(),
+            lift::whole::Slim { loop_polls: false, ..lift::whole::Slim::ON }
         );
         let e = slim(Some("marks,snyc")).unwrap_err().to_string();
         assert!(e.contains("\"snyc\""), "{e}");
-    }
-
-    #[test]
-    fn the_lift_and_a_compile_alone_take_the_float_middle_path_from_one_place_which_refuses_a_bad_list() {
-        // (lift_options is what both the lift and lift_texts (a compile alone: `longshot-builder compile`) read; a bad
-        // list stops it, as the lift's own check did, instead of a compile with the option silently off)
-        let ask = LiftAsk {
-            image: "image".into(),
-            gen_dir: "gen".into(),
-            root: "root".into(),
-            npdm: "main.npdm".into(),
-            profiling: lift::whole::Profiling::Off,
-            jobs: 1,
-            store: None,
-            mod_sites: Vec::new(),
-            switches: lift::whole::switches::Switches::default(),
-        };
-        let with = |on: &'static str, skip: &'static str| {
-            move |name: &str| match name {
-                "LONGSHOT_FP_NAN_MID" => Some(on.to_string()),
-                "LONGSHOT_FP_NAN_MID_SKIP" => Some(skip.to_string()),
-                _ => None,
-            }
-        };
-        let e = lift_options_from(&ask, &with("1", "f_81c7f880,f_zz")).unwrap_err().to_string();
-        assert!(e.contains("LONGSHOT_FP_NAN_MID_SKIP") && e.contains("\"f_zz\""), "{e}");
-        // (the texts a compile alone makes: refused the same, not made with the option off)
-        let e = lift_texts_from(&ask, None, &with("1", "f_zz")).expect_err("a bad list refused").to_string();
-        assert!(e.contains("LONGSHOT_FP_NAN_MID_SKIP"), "{e}");
-        assert!(lift_texts_from(&ask, None, &with("1", "f_81c7f880")).unwrap().is_some());
-        let o = lift_options_from(&ask, &with("1", "f_81c7f880")).unwrap();
-        assert_eq!(o.fp_nan_mid, Some(BTreeSet::from([0x81c7_f880])));
-        // (a list that is not Unicode: refused, not read as none)
-        #[cfg(windows)]
-        let bad: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0x66, 0xd800]);
-        #[cfg(unix)]
-        let bad: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![b'f', 0xff]);
-        let os = |on: &'static str| {
-            let bad = bad.clone();
-            move |name: &str| match name {
-                "LONGSHOT_FP_NAN_MID" => Some(on.into()),
-                "LONGSHOT_FP_NAN_MID_SKIP" => Some(bad.clone()),
-                _ => None,
-            }
-        };
-        let e = unicode_switches(&os("1")).unwrap_err().to_string();
-        assert!(e.contains("LONGSHOT_FP_NAN_MID_SKIP") && e.contains("not Unicode"), "{e}");
-        // (off: the list is not used, whatever it holds, and nothing of it is refused)
-        for off in ["0", "", "off", "no", "false", "2"] {
-            assert!(unicode_switches(&os(off)).is_ok(), "{off:?}");
-        }
-        // (unset is off: the list is not read, so one that is not Unicode is not refused)
-        let unset = |name: &str| (name == "LONGSHOT_FP_NAN_MID_SKIP").then(|| bad.clone());
-        assert!(unicode_switches(&unset).is_ok());
-        assert!(unicode_switches(&|_: &str| None).is_ok());
-        // (off: the list is not used)
-        assert_eq!(lift_options_from(&ask, &with("0", "f_zz")).unwrap().fp_nan_mid, None);
-    }
-
-    #[test]
-    fn the_float_middle_path_is_off_when_its_switch_is_unset_or_0_and_on_when_it_is_1() {
-        // (the lift's options a build takes from the environment: nothing set gives none, the lift as before the switch
-        // existed, as LONGSHOT_FP_NAN_MID=0 does; 1 gives the middle path with nothing left out)
-        let ask = LiftAsk {
-            image: "image".into(),
-            gen_dir: "gen".into(),
-            root: "root".into(),
-            npdm: "main.npdm".into(),
-            profiling: lift::whole::Profiling::Off,
-            jobs: 1,
-            store: None,
-            mod_sites: Vec::new(),
-            switches: lift::whole::switches::Switches::default(),
-        };
-        let only = |on: Option<&'static str>, skip: Option<&'static str>| {
-            move |name: &str| match name {
-                "LONGSHOT_FP_NAN_MID" => on.map(str::to_string),
-                "LONGSHOT_FP_NAN_MID_SKIP" => skip.map(str::to_string),
-                _ => None,
-            }
-        };
-        let unset = lift_options_from(&ask, &only(None, None)).unwrap();
-        assert_eq!(unset.fp_nan_mid, None, "unset: off");
-        assert_eq!(unset.fp_nan_mid, lift_options_from(&ask, &only(Some("0"), None)).unwrap().fp_nan_mid);
-        assert_eq!(lift_options_from(&ask, &only(Some("1"), None)).unwrap().fp_nan_mid, Some(BTreeSet::new()), "1: on");
-        assert!(!unset.codegen.watch_stores, "the write-watch is off unless asked for");
-        let watch = |name: &str| (name == "LONGSHOT_WATCH_STORES").then(|| "1".to_string());
-        assert!(lift_options_from(&ask, &watch).unwrap().codegen.watch_stores, "LONGSHOT_WATCH_STORES=1: on");
-        assert_eq!(
-            lift_options_from(&ask, &only(Some("1"), Some("f_81c7f880"))).unwrap().fp_nan_mid,
-            Some(BTreeSet::from([0x81c7_f880])),
-            "1: the skip list taken"
-        );
-        assert_eq!(lift_options_from(&ask, &only(None, Some("f_81c7f880"))).unwrap().fp_nan_mid, None, "unset: off");
-        // (a compile alone reads it the same way)
-        assert!(lift_texts_from(&ask, None, &only(Some("1"), Some("f_zz"))).is_err(), "1: the list read");
-        assert!(lift_texts_from(&ask, None, &only(None, Some("f_zz"))).is_ok(), "unset: the list not read");
-        // (and not looked up at all with it off: a reader that fails on the list's name is never asked for it)
-        let no_list = |name: &str| -> Option<String> {
-            assert_ne!(name, "LONGSHOT_FP_NAN_MID_SKIP", "the list looked up with the switch off");
-            None
-        };
-        assert_eq!(lift_options_from(&ask, &no_list).unwrap().fp_nan_mid, None);
     }
 }

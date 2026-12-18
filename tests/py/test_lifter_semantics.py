@@ -21,27 +21,22 @@ The float operations have a fast path (the host's IEEE operation) and a slow one
 builder/crates/sem/src/fpfast.rs). The functions count how often each ran (`words --count-checks`), and the check fails
 unless both did: the NaN-rich and subnormal-rich lanes, with FZ at random, send many runs down the slow path.
 
-A slow path of FPAdd, FPSub, FPMul, FPDiv, FPMulX or FPMulAdd may have a middle path (a lift's hot units have it with
-LONGSHOT_FP_NAN_MID=1, off by default since 2026-11-29; the other units never; `dev words --fp-nan-mid`): where no
-operand lane and no lane of the fast value is subnormal, the NaN choice inline instead of the helper. `--fp-nan-mid`
-lifts every word and sequence so, and the check then fails unless the middle path and the helper both ran
-(`lifter_mid_checks`, the third counter). Whatever it says, fixed NaN cases (nan_cases: one quiet NaN lane beside finite
-ones, NaNs in both operands, a signalling NaN behind a quiet one, invalid operations of no NaN, a subnormal beside a NaN
-lane, a subnormal result; scalars of each precision, vectors of two and four lanes, by element, fused) are lifted in
-modules of their own and run under every FPCR of FZ and DN: without the middle path, with it (both must match Unicorn,
-and each other state for state, and the second must have run the fast path, the middle path and the helper) and with its
-wrong test (`--fp-nan-mid-broken`: the operands' lanes untested), which must differ: the negative control.
+Fixed NaN cases (nan_cases: one quiet NaN lane beside finite ones, NaNs in both operands, a signalling NaN behind a
+quiet one, invalid operations of no NaN, a subnormal beside a NaN lane, a subnormal result; scalars of each precision,
+vectors of two and four lanes, by element, fused) are lifted in a module of their own and run under every FPCR of FZ and
+DN, in every run.
 
-A build leaves the fast paths of FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt without their check
-(LONGSHOT_FP_NATIVE, on unless an off word; `dev words --fp-native`: builder/crates/sem/src/fpfast.rs `native`), and a
+A build leaves the fast paths of FPAdd, FPSub, FPMul, FPDiv, FPMulAdd, FPSqrt, FPMax, FPMin and FPConvert (between
+single and double) without their check (LONGSHOT_FP_NATIVE, on unless an off word; `dev words --fp-native`: builder/crates/sem/src/fpfast.rs `native`), and a
 game thread's MXCSR has FTZ and DAZ as its FPCR has FZ. There the host's NaN stands where the architecture's would
 (x86's default NaN is negative, FPCR.DN is not followed, and which operand's NaN passes on can differ). `--fp-native`
 lifts every word and sequence so and makes each run under that MXCSR (the runtime's lifter_call); then a lane of those
 forms (NATIVE_FORMS, at the precision the word's text names) may hold another NaN than Unicorn's, and nothing else may
 differ (min_normal_kept aside): every other form, the ones that keep their check, is held to the exact model under that
 MXCSR too. The sequences leave those forms out there (a NaN's bits can reach a general register through a later word).
-Whatever it says, the fixed NaN cases also run so (a fourth module, under every FPCR of FZ and DN): those forms must
-have no check left (no fast path counted) and FMULX its own, and their results must match Unicorn but for NaN bits.
+Whatever it says, the fixed NaN cases also run so (a second module, under every FPCR of FZ and DN): those forms must
+have no check left (no fast path counted) and FMULX its own, and their results must match Unicorn but for NaN bits, which
+must differ somewhere: the negative control.
 
 `--hot-flags` compiles the words as a hot unit is compiled with the hot split on (the default; LONGSHOT_HOT_SPLIT=0
 turns it off): at the hot units' -O2 with the build's -ffp-contract=off and the hot units' flags
@@ -51,14 +46,13 @@ LLVM takes for cold moves out, however small: a float's slow path
 outlined functions. `--hot-split` (with `--hot-flags`) also lifts them as the switch makes a hot unit (`words
 --hot-split`), so that `--hot-flags` alone and `--hot-split` compare the writer's two modes at the same compile. (A
 word's function has no branch with profile counts, so the writer's weights are not reached here: the lifted code with
-them is run in builder/crates/longshot-builder/tests/hot_split.rs.) Both apply to the NaN cases' modules too, so that
-`--fp-nan-mid --hot-flags --hot-split` runs the middle path as a build's hot unit has it. `--march` compiles the lifted
-code for that CPU level (x86-64-v2, x86-64-v3: the shipped builds' targets; none: clang's default), as a player's build
+them is run in builder/crates/longshot-builder/tests/hot_split.rs.) Both apply to the NaN cases' modules too. `--march`
+compiles the lifted code for that CPU level (x86-64-v2, x86-64-v3: the shipped builds' targets; none: clang's default), as a player's build
 is. `--slim` lifts every module with those parts written smaller (a build's LONGSHOT_SLIM; `marks,slow,sync` is its on):
 with `marks` the marks ask the GPU's page bitmap, where the window's pages and the page before them are set.
 
     python -I tests/py/test_lifter_semantics.py --cargo <cargo> --cxx <clang++> [--words N] [--trials N]
-                                                [--sequences N] [--seed N] [--fp-nan-mid] [--hot-flags [--hot-split]]
+                                                [--sequences N] [--seed N] [--hot-flags [--hot-split]]
                                                 [--march LEVEL] [--fp-native] [--slim PARTS]
 
 As a unittest (tests/test.py py) it runs the defaults with cargo and clang++ from PATH ($CXX if it is a clang), in
@@ -181,9 +175,10 @@ LEFT_OUT = ("pac", "aut", "xpac", "ldraa", "ldrab", "hint", "ldxr", "ldaxr", "st
 # (the system registers compared: the rest are the host model's)
 SYSREGS_COMPARED = ("NZCV", "TPIDR_EL0")
 # (the forms whose fast path a build leaves without its check, `dev words --fp-native`: FPAdd, FPSub, FPMul, FPDiv,
-# FPMulAdd and FPSqrt, alone or under a negation or an absolute value)
+# FPMulAdd and FPSqrt, alone or under a negation or an absolute value, FPMax, FPMin and FPConvert)
 NATIVE_FORMS = ("fadd", "faddp", "fsub", "fabd", "fmul", "fnmul", "fdiv", "fmla", "fmls", "fmadd", "fmsub", "fnmadd",
-                "fnmsub", "fsqrt")
+                "fnmsub", "fsqrt", "fmax", "fmin", "fmaxp", "fminp", "fmaxv", "fminv", "fcvt", "fcvtl", "fcvtl2", "fcvtn",
+                "fcvtn2")
 
 
 def left_out(mnemonic, text):
@@ -230,6 +225,9 @@ def native_bits(text):
     """The lane size of a NATIVE_FORMS word (16, 32 or 64), from its text: its first arrangement's (".4s", ".s[1]") or
     else its first register's (s0); None for any other form"""
     if text.split(" ")[0] not in NATIVE_FORMS:
+        return None
+    # (a conversion to or from half precision keeps its check: held to the exact model)
+    if text.startswith("fcvt") and re.search(r"\.\d*h\b|\bh\d+\b", text):
         return None
     m = re.search(r"\.\d*([hsd])\b", text) or re.search(r"\b([hsd])\d+\b", text)
     return {"h": 16, "s": 32, "d": 64}[m.group(1)] if m else None
@@ -452,7 +450,7 @@ NAN_CASES = [
      ["one", "0", "0", "one"]),
 ]
 # (the words: Rd 0, Rn 1, Rm 2, Ra 3 (the accumulating forms' addend is V0), with their mnemonic and precision; every
-# kind with a middle path: add, subtract, multiply, divide, FMULX, the fused forms; by element too)
+# kind whose NaN the architecture chooses: add, subtract, multiply, divide, FMULX, the fused forms; by element too)
 NAN_WORDS = [
     (0x4E22D420, "fadd v0.4s", 32), (0x4EA2D420, "fsub v0.4s", 32), (0x6E22DC20, "fmul v0.4s", 32),
     (0x6E22FC20, "fdiv v0.4s", 32), (0x4E22DC20, "fmulx v0.4s", 32), (0x4E22CC20, "fmla v0.4s", 32),
@@ -603,6 +601,34 @@ def file_hash(path):
     return h.hexdigest()
 
 
+FPENV = b" denormal_fpenv(dynamic)"
+OLD_FPENV = {}
+
+
+def for_compiler(cxx, ll):
+    """The lifted .ll `ll` as `cxx` reads it: the denormal mode --fp-native gives it (llvm's dynamic_denormals) as
+    "denormal-fp-math" when the compiler rejects FPENV (LLVM 21 and older; CI's is 18), as build-compile does. Each
+    compiler asked once"""
+    if cxx not in OLD_FPENV:
+        ir = b"define void @f() #0 {\n  ret void\n}\nattributes #0 = {" + FPENV + b" }\n"
+        try:
+            read = subprocess.run([cxx, "-x", "ir", "-S", "-o", "-", "-"], input=ir, capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return  # no answer: taken as new (the compile says why), asked again next time
+        said = read.stderr.decode(errors="replace")
+        rejected = read.returncode > 0 and any(w in said for w in ("denormal_fpenv", "attribute group", "expected"))
+        if read.returncode != 0 and not rejected:
+            return
+        OLD_FPENV[cxx] = rejected
+    if not OLD_FPENV[cxx]:
+        return
+    with open(ll, "rb") as f:
+        text = f.read()
+    if FPENV in text:
+        with open(ll, "wb") as f:
+            f.write(text.replace(FPENV, b' "denormal-fp-math"="dynamic,dynamic"'))
+
+
 def cached_compile(a, cache, out_suffix, cmd_of):
     """The output of a compile or a link (cmd_of(out) makes the command), kept in `cache` under the hash of the whole
     command and the compiler, each input file by its bytes: compiled only when that output is not there yet"""
@@ -707,9 +733,8 @@ def lift_chunk(a, tmp, name, word_list, pc, seq_lines, flags):
                       [words_in, seq_in], [ll, listing])
     counts = {}
     for line in out.splitlines():
-        for key in ("fp nan mid: ", "fp native: "):
-            if key in line:
-                counts[key] = int(line.split(key)[1].split()[0])
+        if "fp native: " in line:
+            counts["native"] = int(line.split("fp native: ")[1].split()[0])
         m = re.search(r"dev words: (\d+) functions", line)
         if m:
             counts["functions"] = int(m.group(1))
@@ -718,8 +743,8 @@ def lift_chunk(a, tmp, name, word_list, pc, seq_lines, flags):
 
 def build(a, tmp, pool, word_list, seq_words, flags=(), name="words", pc=CODE):
     """The module of `word_list` (from `pc`) and `seq_words` (from SEQ_CODE), lifted with `dev words`'s `flags`
-    (and --hot-split's), compiled (compile_flags) and loaded; the count of fast paths given a middle path, and of those
-    left without their check (each None: not asked). Lifted and compiled in chunks at once on `pool` (each word's and
+    (and --hot-split's), compiled (compile_flags) and loaded; the count of fast paths left
+    without their check (0: not asked). Lifted and compiled in chunks at once on `pool` (each word's and
     sequence's function stands alone, and the lifter's helpers are internal to each module), each object kept in the
     cache by its .ll's hash, then linked into one library."""
     seq_lines = ["%x %s\n" % (SEQ_CODE + SEQ_STRIDE * k, " ".join("%08x" % w for w in ws))
@@ -734,6 +759,7 @@ def build(a, tmp, pool, word_list, seq_words, flags=(), name="words", pc=CODE):
     def one(c):
         ws, at, sl = chunks[c]
         ll, counts = lift_chunk(a, tmp, "%s.%d" % (name, c), ws, at, sl, flags)
+        for_compiler(a.cxx, ll)
         obj = cached_compile(a, cache, ".o",
                              lambda out: [a.cxx, "-c", "-fPIC", "-mcx16", "-Wno-override-module"] + cflags
                              + ["-x", "ir", ll, "-o", out])
@@ -748,11 +774,8 @@ def build(a, tmp, pool, word_list, seq_words, flags=(), name="words", pc=CODE):
     total = collections.Counter()
     for p in parts:
         total.update(p[1])
-    asked = {k: (total[k] if any(k in p[1] for p in parts) else None) for k in ("fp nan mid: ", "fp native: ")}
-    for k, v in asked.items():
-        if v is not None:
-            print("longshot-builder dev words: %s%d" % (k, v))
-    print("longshot-builder dev words: %d functions (%s, %d chunks)" % (total["functions"], name, n))
+    print("longshot-builder dev words: %d functions (%s, %d chunks), %d fast paths without their check" % (
+        total["functions"], name, n, total["native"]))
     print("test_lifter_semantics: compiled %s %s: %d outlined cold functions" % (name, " ".join(cflags), outlined))
     if a.hot_flags and outlined == 0:
         raise SystemExit("test_lifter_semantics: --hot-flags, but no region moved out: the check would prove nothing")
@@ -761,7 +784,7 @@ def build(a, tmp, pool, word_list, seq_words, flags=(), name="words", pc=CODE):
     rt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifter_semantics_rt.c")
     so = cached_compile(a, cache, ".so",
                         lambda out: [a.cxx, "-shared", "-fPIC", "-O1", "-mcx16"] + objs + ["-x", "c", rt, "-o", out])
-    return ctypes.CDLL(so), asked["fp nan mid: "], asked["fp native: "]
+    return ctypes.CDLL(so), total["native"]
 
 
 def lift_listing(a, tmp, pool, word_list):
@@ -821,7 +844,6 @@ class Checker:
         self.qregs = [getattr(A, "UC_ARM64_REG_Q%d" % n) for n in range(32)]
         self.checks = ctypes.c_uint64.in_dll(lib, "lifter_fast_checks")
         self.slow_checks = ctypes.c_uint64.in_dll(lib, "lifter_slow_checks")
-        self.mid_checks = ctypes.c_uint64.in_dll(lib, "lifter_mid_checks")
         self.dirty = (ctypes.c_uint8 * ((1 << 27) + (1 << 19))).in_dll(lib, "a64_dirty")
         self.outside = False   # (set by the watch: an access left the page)
         self.watch = None
@@ -892,7 +914,7 @@ class Checker:
         ctypes.c_int.in_dll(lib, "trapped").value = 0
         ctypes.memset(ctypes.addressof(self.dirty) + DIRTY_FIRST, 0, DIRTY_PAGES)
         self.dirty[DIRTY_SUM_AT] = 0
-        self.checks.value = self.slow_checks.value = self.mid_checks.value = 0
+        self.checks.value = self.slow_checks.value = 0
         self.call(fn, ctypes.addressof(ctx), st["fpcr"], int(self.native))
         f = struct.unpack_from("<4B", ctx, NZCV_AT)
         page = ctypes.create_string_buffer(PAGE_SIZE)
@@ -903,7 +925,7 @@ class Checker:
                 "qc": struct.unpack_from("<Q", ctx, FPSR_AT)[0] & FPSR_QC,
                 "tpidr": struct.unpack_from("<Q", ctx, TPIDR_AT)[0], "page": page.raw,
                 "marked": bytes(self.dirty[DIRTY_FIRST:DIRTY_FIRST + DIRTY_PAGES]), "summary": self.dirty[DIRTY_SUM_AT],
-                "runs": self.checks.value, "slow": self.slow_checks.value, "mid": self.mid_checks.value}
+                "runs": self.checks.value, "slow": self.slow_checks.value}
 
 
 # (what the batches of runs share: set before the workers fork, so each has the loaded modules and the window page)
@@ -913,8 +935,7 @@ W = {}
 def new_result():
     return {"failures": collections.defaultdict(list), "n": collections.Counter(),
             "paths": {fz: collections.Counter() for fz in (False, True)},
-            "by_mnemonic": collections.defaultdict(collections.Counter), "faulted": collections.Counter(),
-            "nan_paths": {name: collections.Counter() for name in ("plain", "mid")}}
+            "by_mnemonic": collections.defaultdict(collections.Counter), "faulted": collections.Counter()}
 
 
 def merge(into, r):
@@ -926,8 +947,6 @@ def merge(into, r):
         into["paths"][fz].update(r["paths"][fz])
     for m, c in r["by_mnemonic"].items():
         into["by_mnemonic"][m].update(c)
-    for name in ("plain", "mid"):
-        into["nan_paths"][name].update(r["nan_paths"][name])
 
 
 def new_unicorn():
@@ -961,7 +980,6 @@ def tally(r, st, mnemonic, ours):
     t = r["paths"][bool(st["fpcr"] & FPCR_FZ)]
     t["runs"] += ours["runs"]
     t["slow"] += ours["slow"]
-    t["mid"] += ours["mid"]
     r["by_mnemonic"][mnemonic]["runs"] += ours["runs"]
     r["by_mnemonic"][mnemonic]["slow"] += ours["slow"]
 
@@ -1059,19 +1077,14 @@ def run_sequences(rng, lo, hi):
 
 
 def run_nan_cases(rng, lo, hi):
-    """The fixed NaN cases cases[lo:hi], each under every FPCR of FZ and DN: without the middle path and with it, each
-    against Unicorn and the two against each other state for state; the broken test's module must differ somewhere;
-    and as a build lifts them (--fp-native)"""
+    """The fixed NaN cases cases[lo:hi], each under every FPCR of FZ and DN: the exact model, and as a build lifts them
+    (--fp-native)"""
     r = new_result()
     check, _ = checkers()
     uc, A = check.uc, check.A
     if "nan_checks" not in W:
-        W["nan_checks"] = tuple(Checker(W[n], uc, A) for n in ("plain", "mid", "broken")) + (
-            Checker(W["native_lib"], uc, A, True),)
-    plain_check, mid_check, broken_check, native_check = W["nan_checks"]
-
-    def same_state(x, y):
-        return all(x[k] == y[k] for k in ("x", "sp", "nzcv", "v", "qc", "tpidr", "page"))
+        W["nan_checks"] = Checker(W["plain"], uc, A), Checker(W["native_lib"], uc, A, True)
+    plain_check, native_check = W["nan_checks"]
     word_bits = {w: bits for w, _, bits in NAN_WORDS}
     failures, n = r["failures"], r["n"]
     for w, text, case, given_v in W["cases"][lo:hi]:
@@ -1086,22 +1099,10 @@ def run_nan_cases(rng, lo, hi):
             if theirs is None:
                 failures["NaN case"].append("%s: Unicorn faulted" % what)
                 continue
-            off, on = plain_check.ours(st, start), mid_check.ours(st, start)
             n["nan_compared"] += 1
-            for name, ours in (("plain", off), ("mid", on)):
-                t = r["nan_paths"][name]
-                t["runs"] += ours["runs"]
-                t["slow"] += ours["slow"]
-                t["mid"] += ours["mid"]
-                diffs = differences(st, ours, theirs, False)
-                if diffs:
-                    failures["NaN case, " + ("with" if name == "mid" else "without") + " the middle path"].append(
-                        "%s: %s" % (what, "; ".join(diffs[:4])))
-            if not same_state(off, on):
-                failures["NaN case, the middle path"].append("%s: not the state the lift without it leaves" % what)
-            if not same_state(off, broken_check.ours(st, start)):
-                n["broken_differ"] += 1
-                n["broken_differ_fz_clear"] += not fpcr & FPCR_FZ
+            diffs = differences(st, plain_check.ours(st, start), theirs, False)
+            if diffs:
+                failures["NaN case"].append("%s: %s" % (what, "; ".join(diffs[:4])))
             # (as a build lifts it, under the MXCSR a game thread has with this FPCR: a NATIVE_FORMS word with no check
             # left and its NaN lanes free to hold the host's NaN, FMULX with its check and held to Unicorn's bits)
             nat = native_check.ours(st, start)
@@ -1113,7 +1114,7 @@ def run_nan_cases(rng, lo, hi):
             diffs = differences(st, nat, theirs, False, word_bits[w] if native_form else None)
             if diffs:
                 failures["NaN case, --fp-native"].append("%s: %s" % (what, "; ".join(diffs[:4])))
-            elif nat["v"] != theirs["v"]:
+            elif differences(st, nat, theirs, False):   # (a NaN lane alone)
                 n["native_nan_bits"] += 1
     return r
 
@@ -1172,14 +1173,12 @@ def main(argv=None):
     ap.add_argument("--trials", type=int, default=3, help="random states per word (3)")
     ap.add_argument("--sequences", type=int, default=4000, help="random sequences of words (4000)")
     ap.add_argument("--seed", type=int, default=20261122)
-    ap.add_argument("--fp-nan-mid", action="store_true",
-                    help="lift with the float slow paths' middle path (as a build's hot units)")
     ap.add_argument("--hot-flags", action="store_true",
                     help="compile as the build compiles a hot unit (the hot split on), every cold region outlined")
     ap.add_argument("--hot-split", action="store_true",
                     help="with --hot-flags: lift as the build makes a hot unit (the hot split on) too")
     ap.add_argument("--march", default="", help="compile the lifted code for this CPU level (x86-64-v2, x86-64-v3)")
-    ap.add_argument("--slim", default="", help="lift with these parts written smaller (marks,mark_calls,slow,sync)")
+    ap.add_argument("--slim", default="", help="lift with these parts written smaller (marks,slow,sync)")
     ap.add_argument("--cache", default="", help="keep the compiled modules here (default: $LS_BUILD/lifter-semantics)")
     ap.add_argument("--fp-native", action="store_true",
                     help="lift as a build does (NATIVE_FORMS without their check), each run under a game thread's MXCSR")
@@ -1218,37 +1217,29 @@ def check_all(a, rng, tmp):
             len(not_lifted), " ".join("%08x" % w for w in not_lifted[:10])))
         return 1
     seqs = sequences(rng, [r for r in rows if r[0] < len(word_list) - len(edge_words)], a.sequences, a.fp_native)
-    # (the fixed NaN cases (from NAN_CODE) in modules of their own: without the middle path, with it, with its wrong
-    # test (the negative control), and as a build lifts them (--fp-native)); all five modules at once
+    # (the fixed NaN cases (from NAN_CODE) in modules of their own: the exact model, and as a build lifts them
+    # (--fp-native)); all three modules at once
     nan_words = [w for w, *_ in NAN_WORDS]
     specs = [(word_list, [[r[1] for r in s] for s in seqs],
-              (["--fp-nan-mid"] if a.fp_nan_mid else []) + (["--fp-native"] if a.fp_native else []), "words", CODE),
-             (nan_words, [], [], "nan-plain", NAN_CODE), (nan_words, [], ["--fp-nan-mid"], "nan-mid", NAN_CODE),
-             (nan_words, [], ["--fp-nan-mid-broken"], "nan-broken", NAN_CODE),
-             (nan_words, [], ["--fp-native"], "nan-native", NAN_CODE)]
+              ["--fp-native"] if a.fp_native else [], "words", CODE),
+             (nan_words, [], [], "nan-plain", NAN_CODE), (nan_words, [], ["--fp-native"], "nan-native", NAN_CODE)]
     with concurrent.futures.ThreadPoolExecutor(len(specs)) as outer:
         built = list(outer.map(lambda s: build(a, tmp, pool, *s), specs))
     pool.shutdown()
     if cache_dir(a, tmp) != tmp:
         prune_cache(cache_dir(a, tmp))
     phase("lift and compile")
-    (lib, given, native), (plain, _, _), (mid, mid_given, _), (broken, _, _), (native_lib, _, native_given) = built
-    if a.fp_nan_mid and not given:
-        print("test_lifter_semantics: --fp-nan-mid, and no fast path has a middle path")
-        return 1
+    (lib, native), (plain, _), (native_lib, native_given) = built
     if a.fp_native and not native:
         print("test_lifter_semantics: --fp-native, and no fast path was left without its check")
         return 1
     cases = nan_cases()
-    if mid_given != len(nan_words):
-        print("test_lifter_semantics: %s of the %d NaN case words have a middle path" % (mid_given, len(nan_words)))
-        return 1
     native_words = sum(1 for _, text, _ in NAN_WORDS if text.split(" ")[0] in NATIVE_FORMS)
     if native_given != native_words:
         print("test_lifter_semantics: --fp-native left %s fast paths of the NaN cases without their check, not the %d "
               "of NATIVE_FORMS" % (native_given, native_words))
         return 1
-    with open(os.path.join(tmp, "nan-mid.list.txt")) as f:
+    with open(os.path.join(tmp, "nan-plain.list.txt")) as f:
         nan_texts = {int(i): text for i, _, _, _, _, _, text in (line.rstrip("\n").split(" ", 6) for line in f)}
     for i, (w, want, _) in enumerate(NAN_WORDS):
         if not nan_texts.get(i, "").startswith(want):
@@ -1260,7 +1251,7 @@ def check_all(a, rng, tmp):
     code = bytearray(4 * (max(r[0] for r in rows) + 1))
     for i, w, *_ in rows:
         struct.pack_into("<I", code, 4 * i, w)
-    W.update(a=a, lib=lib, plain=plain, mid=mid, broken=broken, native_lib=native_lib, rows=rows, seqs=seqs,
+    W.update(a=a, lib=lib, plain=plain, native_lib=native_lib, rows=rows, seqs=seqs,
              edges=edges, edge_at=edge_at, edge_rows=set(edge_at.values()), texts={r[1]: r[6] for r in rows},
              cases=cases, nan_words=nan_words, code=bytes(code),
              seq_code=b"".join(b"".join(struct.pack("<I", r[1]) for r in s).ljust(SEQ_STRIDE, b"\0") for s in seqs))
@@ -1284,22 +1275,11 @@ def check_all(a, rng, tmp):
     print("test_lifter_semantics: %d runs compared over %d words, %d words left out, %d emulator faults" % (
         n["compared"], len(rows) - n["skipped"] - len(edge_at), n["skipped"], n["emulator_faults"]))
     print("test_lifter_semantics: %d fixed edge states compared over %d words" % (n["edge_compared"], len(edge_at)))
-    t = res["nan_paths"]["mid"]
-    if not (t["runs"] > t["slow"] and t["mid"] and t["slow"] > t["mid"]):
-        failures["NaN case, the middle path"].append(
-            "%d fast paths, %d slow, %d of them the middle path: the fast path, the middle path and the helper must "
-            "all run" % (t["runs"], t["slow"], t["mid"]))
-    if res["nan_paths"]["plain"]["mid"]:
-        failures["NaN case, without the middle path"].append("%d middle paths ran" % res["nan_paths"]["plain"]["mid"])
-    if not n["broken_differ"] or n["broken_differ_fz_clear"]:
-        failures["the broken middle path"].append(
-            "%d runs differ, %d of them with FZ clear: it must differ, and only under FZ" % (
-                n["broken_differ"], n["broken_differ_fz_clear"]))
-    print("test_lifter_semantics: %d runs of %d fixed NaN cases compared; with the middle path their fast paths ran %d "
-          "times, %d slow, %d of them the middle path; its broken test differed in %d runs" % (
-              n["nan_compared"], len(cases), t["runs"], t["slow"], t["mid"], n["broken_differ"]))
-    print("test_lifter_semantics: as a build lifts them (--fp-native), %d of those runs hold another NaN than Unicorn's, "
-          "and no other difference" % n["native_nan_bits"])
+    if not n["native_nan_bits"]:
+        failures["NaN case, --fp-native"].append("no run holds another NaN than Unicorn's: the NaN cases prove nothing")
+    print("test_lifter_semantics: %d runs of %d fixed NaN cases compared; as a build lifts them (--fp-native), %d of them "
+          "hold another NaN than Unicorn's, and no other difference" % (
+              n["nan_compared"], len(cases), n["native_nan_bits"]))
     print("test_lifter_semantics: %d runs of %d sequences compared (%d left the page or faulted in Unicorn)" % (
         n["seq_compared"], len(seqs), n["seq_outside"]))
     faulted, by_mnemonic, seq_compared = res["faulted"], res["by_mnemonic"], n["seq_compared"]
@@ -1307,9 +1287,8 @@ def check_all(a, rng, tmp):
         print("test_lifter_semantics: Unicorn faulted on %s" % ", ".join("%s %d" % kv for kv in faulted.most_common(12)))
     for fz in (False, True):
         t = paths[fz]
-        print("test_lifter_semantics: FZ %s: %d float fast paths ran, %d took the slow path (%.1f%%), %d of them the "
-              "middle path" % ("set" if fz else "clear", t["runs"], t["slow"], 100.0 * t["slow"] / max(1, t["runs"]),
-                               t["mid"]))
+        print("test_lifter_semantics: FZ %s: %d float fast paths ran, %d took the slow path (%.1f%%)" % (
+            "set" if fz else "clear", t["runs"], t["slow"], 100.0 * t["slow"] / max(1, t["runs"])))
     one_path = sorted(m for m, t in by_mnemonic.items() if t["runs"] and t["slow"] in (0, t["runs"]))
     print("test_lifter_semantics: %d mnemonics ran fast paths, %d of them only one of the two%s" % (
         sum(1 for t in by_mnemonic.values() if t["runs"]), len(one_path),
@@ -1331,10 +1310,6 @@ def check_all(a, rng, tmp):
         if t["slow"] == 0 or t["slow"] == t["runs"]:
             print("test_lifter_semantics: with FZ %s, %d of %d fast paths took the slow path: both must run" % (
                 "set" if fz else "clear", t["slow"], t["runs"]))
-            return 1
-        if a.fp_nan_mid and not (t["mid"] and t["slow"] > t["mid"]):
-            print("test_lifter_semantics: with FZ %s, %d of %d slow paths took the middle path: it and the helper must "
-                  "both run" % ("set" if fz else "clear", t["mid"], t["slow"]))
             return 1
     print("test_lifter_semantics: ok")
     return 0
