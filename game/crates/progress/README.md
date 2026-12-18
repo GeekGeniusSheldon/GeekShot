@@ -59,10 +59,11 @@ alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind
 its area (a list shows it under its area's name, a label in the world by its spot: "Bridge Clearing", not "Lost Woods,
 bridge"), and a detail, shown under its name, never starts by saying the name or the area again ("Opened at night: ...",
 not "Shield grave, opened at night: ..."); a line listed under Story or Side quests keeps its area in its detail. Where a name
-shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`, `bean`, `skulltula`,
-`trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress window's). English (`en.json`) has every key, French
-(`fr.json`) too; a language without a key falls back to English (`text`). The other languages of the menu are to be
-translated into new files beside these, and listed in `LANGUAGES`.
+shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`,
+`bean`, `skulltula`, `trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress
+window's). English (`en.json`) has every key, French (`fr.json`) and Spanish (`es.json`) too; a language without a
+key falls back to English (`text`). The other languages of the menu are to be translated into new files beside these,
+and listed in `LANGUAGES`.
 
 ## The save
 

@@ -6160,7 +6160,7 @@ The catalogue's lists, each in the order a list or a filter shows them, the same
 text(key: string, options?: ProgressTextOptions) -> string?
 ```
 
-A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English and French for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
+A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English, French and Spanish for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
 
 | | |
 |---|---|

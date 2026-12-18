@@ -50,7 +50,7 @@ fn the_built_in_catalogue_reads() {
     assert!(c.hashes.len() > 300 && c.keys.len() > 200, "{} flags, {} keys", c.hashes.len(), c.keys.len());
 }
 
-/// Every line, chapter, area, kind and reward has its name in English and in French; English has every key French has.
+/// Every line, chapter, area, kind and reward has its name in each language; every language has every English key, non-empty.
 #[test]
 fn every_text_of_the_built_in_catalogue_is_written() {
     let c = shipped();
@@ -69,9 +69,13 @@ fn every_text_of_the_built_in_catalogue_is_written() {
             assert!(STRINGS[n].get(&k).is_some_and(|t| !t.is_empty()), "{k} in {l}");
         }
     }
-    assert!(STRINGS[1].keys().all(|k| STRINGS[0].contains_key(k)), "a French key English lacks");
+    for (n, l) in LANGUAGES.iter().enumerate().skip(1) {
+        assert!(STRINGS[n].keys().all(|k| STRINGS[0].contains_key(k)), "a {l} key English lacks");
+        assert!(STRINGS[0].keys().all(|k| STRINGS[n].get(k).is_some_and(|t| !t.is_empty())), "a {l} text is missing");
+    }
     let id = &c.items[0].id;
     assert_eq!(text("fr-CA", id), text("fr", id), "a language's part before -");
+    assert_eq!(text("es-419", id), text("es", id), "a language's part before -");
     assert_eq!(text("ja", id), text("en", id), "a language without its texts: English");
     assert_eq!(text("en", "no.such.key"), None);
 }
@@ -98,7 +102,7 @@ fn a_heart_line_has_a_reward_text_when_it_is_a_heart_container() {
 #[test]
 fn the_short_names_never_repeat_their_kinds_word() {
     let c = shipped();
-    let (en, fr) = (&STRINGS[0], &STRINGS[1]);
+    let en = &STRINGS[0];
     for i in &c.items {
         let house = i.kind == "quest" && i.id.split('.').nth(2).is_some_and(|n| n.starts_with("skulltula_house"));
         let named = if house {
@@ -108,8 +112,13 @@ fn the_short_names_never_repeat_their_kinds_word() {
         } else {
             &i.kind
         };
-        let Some(word_en) = en.get(&format!("named.{named}")) else { continue };
-        for (strings, word, l) in [(en, word_en, "en"), (fr, &fr[&format!("named.{named}")], "fr")] {
+        let key = format!("named.{named}");
+        if !en.contains_key(&key) {
+            continue;
+        }
+        for (n, l) in LANGUAGES.iter().enumerate() {
+            let strings = &STRINGS[n];
+            let word = &strings[&key];
             let name = strings[&i.id].to_lowercase();
             assert!(!name.starts_with(&word.to_lowercase()), "{} in {l}: {name:?} says its kind ({word})", i.id);
             assert!(
@@ -120,7 +129,8 @@ fn the_short_names_never_repeat_their_kinds_word() {
         }
     }
     for k in ["chest", "boss", "heart", "fairy", "bean", "skulltula", "skulltula_house", "trade"] {
-        assert!(en.contains_key(&format!("named.{k}")) && fr.contains_key(&format!("named.{k}")), "named.{k}");
+        let key = format!("named.{k}");
+        assert!(STRINGS.iter().all(|s| s.contains_key(&key)), "{key}");
     }
 }
 
@@ -132,11 +142,11 @@ fn the_short_names_never_repeat_their_kinds_word() {
 /// say where, never its name again.
 #[test]
 fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
-    // (an area's short forms, English then French, as names said them)
-    const SHORT: [(&str, [&str; 2]); 3] = [
-        ("KakarikoVillage", ["kakariko", "cocorico"]),
-        ("Market", ["castle town", "citadelle"]),
-        ("HountedWasteland", ["haunted wasteland", "désert hanté"]),
+    // (an area's short forms, in each language, as names said them)
+    const SHORT: [(&str, [&str; 3]); 3] = [
+        ("KakarikoVillage", ["kakariko", "cocorico", "kakariko"]),
+        ("Market", ["castle town", "citadelle", "ciudadela"]),
+        ("HountedWasteland", ["haunted wasteland", "désert hanté", "desierto encantado"]),
     ];
     let c = shipped();
     for i in &c.items {
@@ -217,6 +227,8 @@ fn the_kinds_rewards_and_areas_keep_their_order_and_names() {
     );
     assert_eq!(names("reward", &rewards, "fr")[7], "Tout le reste");
     assert_eq!(text("fr", "needs.or"), Some("ou"));
+    assert_eq!(names("reward", &rewards, "es")[7], "Todo lo demás");
+    assert_eq!(text("es", "needs.or"), Some("o"));
     assert!(text("en", "needs.adult_only").is_some_and(|w| w.split('|').any(|i| i == "hookshot")));
 }
 
@@ -858,7 +870,7 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
         let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
         assert!(!l.feasible(&with(&[])), "step {}: without the step before's item", n + 2);
         assert!(l.feasible(&with(&[(got(item), 1)])), "step {}: with it", n + 2);
-        for lang in ["en", "fr"] {
+        for lang in ["en", "fr", "es"] {
             let (name, needs) =
                 (text(lang, &format!("trade.{before}")).unwrap(), text(lang, &format!("trade.{id}.needs")));
             assert!(
@@ -873,7 +885,7 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
     let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
     assert!(!quest.feasible(&with(&[(got("Item_PocketCucco"), 1)])), "the quest: with the Pocket Cucco");
     assert!(quest.feasible(&with(&[(got("Item_ClaimCheck"), 1)])), "the quest: with the receipt");
-    for lang in ["en", "fr"] {
+    for lang in ["en", "fr", "es"] {
         let receipt = text(lang, "trade.death_mountain_trail.trade_11_of_12_biggoron_receipt").unwrap().to_lowercase();
         let needs = text(lang, "quest.kakariko_village.from_a_pocket_egg_comes.needs").unwrap().to_lowercase();
         assert!(needs.contains(&receipt), "{lang}: the quest names {receipt}");
@@ -1366,7 +1378,7 @@ fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_b
         .filter(|l| l.contains("@") && l.contains(":Obj_TBox_A_04"))
         .map(|l| l.split('\t').next().unwrap())
     {
-        for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé")] {
+        for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé"), ("es", "cuenta una vez roto")] {
             let detail = text(lang, &format!("{id}.detail")).unwrap();
             assert!(detail.contains(word), "{lang}: {id} says it counts {word}: {detail}");
         }

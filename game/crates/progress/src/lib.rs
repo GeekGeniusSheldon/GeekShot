@@ -623,17 +623,19 @@ pub fn test_placements(text: &str) -> Placements {
 
 /// The languages the catalogue's texts are written in (`strings/<language>.json`), English first: the one every key
 /// has, which the others fall back to.
-pub const LANGUAGES: [&str; 2] = ["en", "fr"];
+pub const LANGUAGES: [&str; 3] = ["en", "fr", "es"];
 
 /// The texts of each of [`LANGUAGES`], by key, read at their first use.
-static STRINGS: [LazyLock<HashMap<String, String>>; 2] = [
+static STRINGS: [LazyLock<HashMap<String, String>>; 3] = [
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/en.json")).unwrap_or_default()),
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/fr.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/es.json")).unwrap_or_default()),
 ];
 
 /// A text of the catalogue by its key (a line's id for its name, `<id>.reward`, `<id>.needs`, `<id>.detail`,
-/// `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`, `needs.<word>`), in `language` (`fr`, `pt-BR`: the
-/// language, else its part before `-`), in English when that language does not have it; `None` for a key no language has.
+/// `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`, `needs.<word>`), in `language` (`fr`, `es`, `pt-BR`:
+/// the language, else its part before `-`), in English when that language does not have it; `None` for a key no
+/// language has.
 pub fn text(language: &str, key: &str) -> Option<&'static str> {
     let base = language.split('-').next().unwrap_or(language);
     let at = LANGUAGES.iter().position(|l| *l == language).or_else(|| LANGUAGES.iter().position(|l| *l == base));
