@@ -1013,7 +1013,7 @@ export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
   }
 }
 
-/** One value of a few, each a button of its own across the page: `options`, under `headings` (each a title before the
+/** One value of a few, each a row of its own that is pressed whole: `options`, under `headings` (each a title before the
  *  option whose value is its `first`), the one whose value is `value` checked and focused as the list opens; A or a click
  *  calls onPick. `focusKey`: each button's is `<focusKey>:<value>`; `help`: shown for each. A picker page is a SubPage
  *  holding one */
@@ -1041,13 +1041,11 @@ export function PickList(p: {
     }
     const chosen = o.value === p.value;
     rows.push(
-      <Field key={o.value}>
-        <Button variant="secondary" label={o.label} help={p.help} disabled={p.disabled} autoFocus={chosen || undefined}
-          focusKey={p.focusKey === undefined ? undefined : `${p.focusKey}:${o.value}`} onPress={() => p.onPick?.(o.value)}>
-          <Text style={s.pickName}>{o.label}</Text>
-          {chosen ? <Icon name="check" style={s.pickMark} /> : null}
-        </Button>
-      </Field>,
+      <Button key={o.value} variant="row" label={o.label} help={p.help} disabled={p.disabled} autoFocus={chosen || undefined}
+        focusKey={p.focusKey === undefined ? undefined : `${p.focusKey}:${o.value}`} onPress={() => p.onPick?.(o.value)}>
+        <Text style={s.pickName}>{o.label}</Text>
+        {chosen ? <Icon name="check" style={s.pickMark} /> : null}
+      </Button>,
     );
   }
   flush();

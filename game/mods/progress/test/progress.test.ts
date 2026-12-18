@@ -10,7 +10,7 @@ import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
 import { DOORS, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
   bestMap, drawnWith, firstView, fitted, floorAt, floorOf, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
+  marks, nearestArea, nearestFirst, onFrame, KeptReads, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
   from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
 import s_de from "../strings/de.json" with { type: "json" };
@@ -50,7 +50,7 @@ async function drawn(game: FakeGame): Promise<void> {
   }
 }
 
-/** The player presses a shoulder of the controller (or Q, E) in the focused window: its Tabs' tab before or after, as
+/** The player presses a shoulder of the controller (or Q, R) in the focused window: its Tabs' tab before or after, as
  *  the engine's navigation gives them (a focused window gets no other button of the controller than the D-pad, A, B) */
 async function tab(game: FakeGame, to: "tabPrev" | "tabNext"): Promise<void> {
   game.ui.nav(to);
@@ -613,6 +613,94 @@ export default {
     }
   },
 
+  "the controller starts on the lines, Left goes to the area shown, Right and A back to the lines": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(90);
+    await pressKey(game);
+    const focusOn = (key: string): boolean => game.ui.focused().control === game.ui.query({ focusKey: key })?.id;
+    const zones = (): UiTreeNode => game.ui.find({ focusKey: "zones" });
+    assert.ok(focusOn("lines"), "it opens on the lines");
+    const at = zones().props?.selected as number;
+    for (const back of ["right", "confirm"] as const) {
+      game.ui.nav("left");
+      await drawn(game);
+      assert.ok(focusOn("zones"), "Left: the areas");
+      assert.equal(zones().props?.selected, at, "on the area shown");
+      game.ui.nav("down");
+      await drawn(game);
+      assert.ok(focusOn("zones"), "Down: the next area, the focus still on them");
+      assert.equal(zones().props?.selected, at + 1);
+      game.ui.nav("up");
+      await drawn(game);
+      game.ui.nav(back);
+      await drawn(game);
+      assert.ok(focusOn("lines"), `${back}: the lines`);
+    }
+    // (the name and the tabs on one line, the tabs at its right)
+    const tabs = game.ui.layout(game.ui.find({ kind: "Tabs" })), name = game.ui.layout(game.ui.findAll("Gerudo Valley").at(-1)!);
+    assert.ok(name.y >= tabs.y && name.y + name.height <= tabs.y + 52, `on the tabs' strip: ${JSON.stringify({ tabs, name })}`);
+  },
+
+  "with no line to focus, the areas take the focus, on opening, on either tab and as the last line goes": async (game, assert) => {
+    valley(game);
+    game.setFlag(CLIFF_CHEST, 1, { kind: "bool" });
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(90);
+    await pressKey(game);
+    const focusOn = (key: string): boolean => game.ui.focused().control === game.ui.query({ focusKey: key })?.id;
+    const choose = async (name: string, has: boolean): Promise<void> => {
+      for (let k = 0; k < 60; k++) {
+        if (game.ui.text().includes(`${name} `) && (game.ui.query({ focusKey: "lines" }) !== null) === has)
+          return;
+        game.ui.change(game.ui.find({ focusKey: "zones" }), k);
+        await drawn(game);
+      }
+      assert.fail(`no area with${has ? "" : "out"} lines`);
+    };
+    // (an area with none feasible: A stays on the areas; opened again there, the same)
+    await choose("", false);
+    game.ui.nav("left");
+    await drawn(game);
+    assert.ok(focusOn("zones"), "on the areas");
+    game.ui.nav("confirm");
+    await drawn(game);
+    assert.ok(focusOn("zones"), "A with nothing to go to: still the areas");
+    for (const to of ["tabNext", "tabPrev"] as const) {
+      await tab(game, to);
+      assert.ok(focusOn("zones"), `${to}: the areas, not the header`);
+    }
+    // (every line shown: A goes to them; then only the feasible ones, none: from the lines to the areas)
+    game.ui.activate("All");
+    await drawn(game);
+    assert.ok(game.ui.query({ focusKey: "lines" }), "its lines, with All");
+    await tab(game, "tabNext");
+    await tab(game, "tabPrev");
+    assert.ok(focusOn("lines"), "the lines have the focus");
+    game.ui.activate("Feasible");
+    await drawn(game);
+    assert.equal(game.ui.query({ focusKey: "lines" }), null);
+    assert.ok(focusOn("zones"), "the lines gone: the areas, not the header");
+    // (every reward left out, kept between openings: nothing in any area, and the window opens on the areas)
+    game.ui.activate("Rewards filter");
+    await drawn(game);
+    const row = game.ui.findAll({ kind: "Pressable" }).filter((n) => n.props?.label !== undefined);
+    const from = row.findIndex((n) => n.props?.label === "Rewards filter");
+    for (const n of row.slice(from + 1)) {
+      const at = game.ui.query({ kind: "Pressable", label: n.props!.label as string });
+      if (at && n.props!.label !== "Remove the marks" && !game.ui.query({ focusKey: "lines" })?.children?.some((k) => k.id === n.id))
+        game.ui.activate(at);
+      await game.frames(3);
+    }
+    await drawn(game);
+    await pressKey(game);
+    await pressKey(game);
+    assert.equal(game.ui.query({ focusKey: "lines" }), null, "nothing to show");
+    assert.ok(focusOn("zones"), "opened with nothing to focus: the areas");
+  },
+
   // (the arrow's Canvas, drawn after the points, took the pointer over its whole box: a Canvas is hit with no onPointer)
   "a point under Link's arrow is chosen by a click": async (game, assert) => {
     valley(game);
@@ -806,11 +894,7 @@ export default {
     assert.deepEqual(game.markers.map((m) => [m.x, m.z]), [[10, 10]], "the mark stays the chest's");
     game.ui.change(lines(), 1);
     await drawn(game);
-    // (the first heading, the way out above the list: A does nothing there, and the hint bar says nothing of a mark)
     assert.equal(saying(game, "Pin"), 2, "on a line, its card's button and A's hint");
-    game.ui.change(lines(), 0);
-    await drawn(game);
-    assert.equal(saying(game, "Pin"), 1, "on the heading, its card's button alone: no hint for A");
     // (a click on another row only chooses it, as on the map: the mark stays the chest's)
     const other = game.ui.findAll({ kind: "Text" }, { within: lines() }).find((n) => n.text && n.text !== NAME
       && n.text.length > 20 && !n.text.startsWith("Later"));
@@ -1005,10 +1089,15 @@ export default {
     await markIt(game);
     assert.equal(markers().length, 2, "a line marked in each area");
     assert.ok(game.ui.text().includes("Remove the marks (2)"), "the header counts both");
+    const marksAt = game.ui.layout(game.ui.find({ kind: "Pressable", label: "Remove the marks (2)" }));
+    const tabsAt = game.ui.layout(game.ui.find({ kind: "Tabs" })), showAt = game.ui.layout(game.ui.find({ kind: "Pressable", label: "Feasible" }));
+    assert.ok(marksAt.y > showAt.y + showAt.height && marksAt.y < tabsAt.y + 60, "on the List and Map tabs' row, not the header's");
     game.ui.activate("Remove the marks (2)");
     await drawn(game);
     assert.deepEqual(markers(), [], "both areas' marks taken away");
     assert.ok(!game.ui.text().includes("Remove the marks"), "the button goes with them");
+    assert.ok(game.ui.focused().control !== game.ui.query({ kind: "Pressable", label: "Feasible" })?.id,
+      "the focus in the map or the lines, not on the header's first button");
     assert.equal(cardMark(game), "Mark on the spot", "the line chosen can be marked again");
   },
 
@@ -1053,23 +1142,23 @@ export default {
     assert.ok(!game.ui.window(TITLE)?.open, "its key again closes it");
   },
 
-  "at the Large Menu size the window fills the screen, its text a third larger; Small and Medium keep its size": async (game,
+  "at the Large Menu size the window fills the screen, its text a fifth larger; Small and Medium keep its size": async (game,
     assert) => {
     const menu = game.systemMod("interface");
     game.toTitle();
     const look = () => {
       const w = game.ui.window(TITLE)!;
-      return { width: w.width, height: w.height, text: game.ui.layout("No save loaded").height };
+      return { width: Math.round(w.width), height: Math.round(w.height), text: game.ui.layout("No save loaded").height };
     };
     await pressKey(game);
     await untilText(game, "No save loaded");
     const medium = look();
-    assert.equal(medium.width, 1520, `Medium: ${JSON.stringify(medium)}`);
+    assert.deepEqual([medium.width, medium.height], [1920, 1080], `Medium, the whole screen: ${JSON.stringify(medium)}`);
     menu.setSetting("menu_size", 2);
     await game.frames(4);
     const large = look();
     assert.deepEqual([large.width, large.height], [1920, 1080], `Large, the window open: ${JSON.stringify(large)}`);
-    assert.ok(Math.abs(large.text / medium.text - 4 / 3) < 0.01, `a third larger: ${JSON.stringify([medium, large])}`);
+    assert.ok(Math.abs(large.text / medium.text - 1.2) < 0.04, `a fifth larger: ${JSON.stringify([medium, large])}`);
     menu.setSetting("menu_size", 0);
     await game.frames(4);
     assert.deepEqual(look(), medium, "Small: as at Medium");
@@ -1452,11 +1541,13 @@ export default {
     game.enterMap(FIELD, { age: "adult" }).setPlayer({ position: { x: -215, y: 98, z: 640 } });
     savedAt(game, "LonLonRanch");
     await game.frames(2);
+    game.setSetting("progress_page", 1);
+    await game.frames(1);
     game.menu.openPause({ id: "progress" });
     await game.frames(1);
     // (the game paused: his update stops)
     game.setPlayer(null);
-    await untilText(game, "feasible");
+    await untilText(game, "within reach");
     await game.frames(2 * 60);
     assert.ok(game.ui.text().includes("Lake Hylia") && !game.ui.text().includes("Lon Lon Ranch"),
       "the lake, his last place's area: " + game.ui.text().slice(0, 300));
@@ -1473,6 +1564,8 @@ export default {
     for (let f = 0; f < 8 * 60 && !hudText(game).includes("feasible"); f += 10)
       await game.frames(10);
     assert.ok(hudText(game).startsWith("Hyrule Field"), "the panel names the field: " + hudText(game).slice(0, 200));
+    game.setSetting("progress_page", 1);
+    await game.frames(1);
     game.menu.openPause({ id: "progress" });
     await game.frames(3 * 60);
     assert.ok(!game.ui.text().includes("Reading the save") && game.ui.text().includes("Hyrule Field"),
@@ -1488,6 +1581,8 @@ export default {
     game.enterMap(FIELD, { age: "adult" }).setPlayer(null);
     savedAt(game, "LakeHylia");
     await game.frames(60);
+    game.setSetting("progress_page", 1);
+    await game.frames(1);
     game.menu.openPause({ id: "progress" });
     await game.frames(3 * 60);
     assert.ok(game.ui.text().includes("Hyrule Field") && !game.ui.text().includes("Lake Hylia"),
@@ -1517,19 +1612,41 @@ export default {
     assert.ok(hudText(game).startsWith("Hyrule Field"), "the field, once read: " + hudText(game).slice(0, 200));
   },
 
-  // (the controller's way in with no chord: Start, then the shoulders to the page)
-  "the pause menu's Progress page, after Collection, lists Link's area and opens the window with X": async (game, assert) => {
+  // (the page a row of the menu's, off at first: no tab, the Minus menu the game's own; each layout the same tab)
+  "the Progress page is no tab until its row picks a layout, then the Minus menu's after the Map": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    const menu = game.menu;
+    assert.throws(() => menu.openPause({ id: "progress" }), /no visible pause page/, "off: no tab");
+    for (const layout of [1, 2, 3, 4]) {
+      game.setSetting("progress_page", layout);
+      await game.frames(1);
+      menu.openPause({ id: "progress" });
+      await game.frames(1);
+      assert.equal(typeof menu.activePage === "object" && menu.activePage?.id, "progress", `layout ${layout}: the Minus menu's tab`);
+      menu.closePause();
+    }
+    game.setSetting("progress_page", 0);
+    await game.frames(1);
+    assert.throws(() => menu.openPause({ id: "progress" }), /no visible pause page/, "off again: gone");
+  },
+
+  // (the controller's way in with no chord: Minus, then R from the Map to the page)
+  "the Minus menu's Progress page, after the Map, lists Link's area and opens the window with X": async (game, assert) => {
     valley(game);
     game.setSetting("progress_corner", 0);
     game.setSetting("progress_marks", false);
     await game.frames(1);
     const menu = game.menu;
-    assert.deepEqual(menu.pausePages.map((p) => typeof p === "string" ? p : p.id),
-      ["collection", "progress", "equipment", "items", "system"], "after Collection");
+    assert.deepEqual(menu.pausePages, ["collection", "equipment", "items", "system"], "not a tab of the pause menu");
+    game.setSetting("progress_page", 1);
+    await game.frames(1);
     menu.openPause({ id: "progress" });
     await untilText(game, "Cliff Chest");
-    assert.ok(/Gerudo Valley[\s\S]*2 feasible[\s\S]*Waterfall[\s\S]*Link Wakes Up/.test(game.ui.text()),
-      "the area, its feasible lines and the story's step: " + game.ui.text().slice(0, 400));
+    await drawn(game);
+    assert.ok(/Gerudo Valley[\s\S]*2 within reach now[\s\S]*Waterfall[\s\S]*Link Wakes Up/.test(game.ui.text()),
+      "the area, its lines within reach and the story's step: " + game.ui.text().slice(0, 2000));
     assert.deepEqual(menu.pauseFooter, [{ label: "Open the Progress window", button: "x", enabled: true }]);
     menu.pressFooterButton("x");
     await game.frames(1);
@@ -1540,6 +1657,168 @@ export default {
     game.setFlag(CLIFF_CHEST, 1, { kind: "bool" });
     await game.frames(READ);
     assert.ok(!game.ui.text().includes("Cliff Chest"), "opened, it leaves the page: " + game.ui.text().slice(0, 300));
+  },
+
+  // (Full: the window's own contents in the tab; Y its list and map, L and R being the menu's)
+  "the Full layout shows the window's contents in the Minus menu, Y turning between its list and map": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 4);
+    await game.frames(90);
+    assert.equal(game.ui.query({ focusKey: "zones" }), null, "nothing of it drawn while playing");
+    const menu = game.menu;
+    menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    assert.ok(game.ui.query({ focusKey: "lines" }) && game.ui.query({ focusKey: "zones" }), "the areas and the lines");
+    assert.ok(game.ui.text().includes("Rewards filter") && !game.ui.window(TITLE)?.open, "with the header, no window");
+    const footer = (): unknown => menu.pauseFooter.map((b) => `${b.button}: ${b.label}`);
+    assert.deepEqual(footer(), ["a: Mark", "y: List / Map"], "a line has the focus: A marks it");
+    menu.pressFooterButton("a");
+    await game.frames(2);
+    await drawn(game);
+    assert.deepEqual(footer(), ["a: Remove the mark", "y: List / Map"], "marked");
+    menu.pressFooterButton("a");
+    await game.frames(2);
+    await drawn(game);
+    game.ui.nav("left");
+    await drawn(game);
+    assert.deepEqual(footer(), ["y: List / Map"], "on the areas: A is the list's own");
+    game.ui.nav("right");
+    await drawn(game);
+    menu.pressFooterButton("y");
+    await game.frames(2);
+    await drawn(game);
+    assert.equal(game.ui.query({ focusKey: "lines" }), null, "Y: the map");
+    menu.pressFooterButton("y");
+    await game.frames(2);
+    await drawn(game);
+    assert.ok(game.ui.query({ focusKey: "lines" }), "Y again: the list");
+    // (left from the header, and back at once or later: the lines have the focus, never the header's first button)
+    for (const away of [5, 90]) {
+      game.ui.nav("up");
+      await drawn(game);
+      game.ui.nav("up");
+      await drawn(game);
+      menu.closePause();
+      await game.frames(away);
+      menu.openPause({ id: "progress" });
+      await game.frames(5);
+      await drawn(game);
+      assert.equal(game.ui.focused().control, game.ui.query({ focusKey: "lines" })?.id, `back after ${away} frames: the lines`);
+    }
+    menu.closePause();
+    await game.frames(60);
+    assert.equal(game.ui.query({ focusKey: "zones" }), null, "closed: gone, nothing read");
+    // (the row switched Off over the page: its contents go too)
+    menu.openPause({ id: "progress" });
+    await untilText(game, "Story");
+    await drawn(game);
+    assert.ok(game.ui.query({ focusKey: "zones" }), "open again");
+    game.setSetting("progress_page", 0);
+    await game.frames(60);
+    assert.equal(game.ui.query({ focusKey: "zones" }), null, "off: gone, nothing read");
+  },
+
+  // (List: the areas round Link's and his area's kinds; the sheet his area's, the story's next step kept below)
+  "the List layout lists the areas and Link's area's kinds, its sheet his area's with the story's next step": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 1);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "within reach now");
+    await drawn(game);
+    const text = game.ui.text();
+    assert.ok(/Gerudo Valley 2 Side quests[\s\S]*Gold Skulltulas[\s\S]*G ERUDO V ALLEY 2 within reach now\. 14 of the 14 here still to find\./
+      .test(text), "the rows, then the sheet: " + text.slice(0, 600));
+    assert.ok(/NEXT IN THE STORY Link Wakes Up/.test(text), "the story's step below the lines: " + text.slice(-300));
+  },
+
+  // (Counters: a slot per kind, found / total; the selected kind's nearest within reach beside)
+  "the Counters layout counts each kind, the kind with the most within reach shown first with its nearest": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 2);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "found.");
+    await drawn(game);
+    const text = game.ui.text();
+    // (none of its Gold Skulltulas placed in the valley's map: Link's area's first)
+    assert.ok(/^Gold Skulltulas 0 of 100 found\.\s+\d+ within reach now, this area's first:/.test(text),
+      "the selected kind: " + text.slice(0, 2000));
+    assert.ok((text.match(/\b\d+\/\d+\b/g) ?? []).length >= 8, "a slot per kind, found / total: " + text.slice(0, 2000));
+  },
+
+  // (Map: the area's map with its lines' icons at their places, their legend beside)
+  "the Map layout names the area and lists its lines beside its map": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    const text = game.ui.text();
+    assert.ok(/Gerudo Valley[\s\S]*(Cliff Chest[\s\S]*Waterfall|Waterfall[\s\S]*Cliff Chest)/.test(text), "title, then the legend: " + text.slice(0, 400));
+  },
+
+  // (the Map layout's reads: one that came kept, a failed fallback's included, which shared.ts's caches leave out;
+  //  asked once a visit, a failure too, not at each drawing)
+  "the Map layout keeps each read that comes, and asks once a visit": async (_game, assert) => {
+    let asked = 0, came = 0;
+    const reads = new KeptReads<string>(() => came++);
+    const ask = (v: string | null) => (): Promise<string> => {
+      asked++;
+      return v === null ? Promise.reject(new Error("a made-up failure")) : Promise.resolve(v);
+    };
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 5; i++)
+        await Promise.resolve();
+    };
+    assert.equal(reads.of("A", ask("the maps")), undefined, "not yet");
+    assert.equal(reads.of("B", ask(null)), undefined);
+    await settle();
+    assert.equal(reads.of("A", ask("again")), "the maps", "kept");
+    assert.equal(reads.of("B", ask("again")), undefined, "failed: not asked again in this visit");
+    assert.deepEqual([asked, came], [2, 2], "each asked once, each drawn again once");
+    reads.clear();
+    reads.of("B", ask("next visit"));
+    await settle();
+    assert.equal(reads.of("B", ask("again")), "next visit", "the next visit asks again");
+    // (a read asked before a clear, come after it: let go, the next visit's own read kept)
+    let late: (v: string) => void = () => {};
+    reads.of("C", () => new Promise<string>((ok) => {
+      late = ok;
+    }));
+    reads.clear();
+    const drawn = came;
+    late("the old visit's");
+    await settle();
+    assert.equal(came, drawn, "not drawn again for it");
+    assert.equal(reads.of("C", ask("this visit's")), undefined, "not kept: this visit asks its own");
+    await settle();
+    assert.equal(reads.of("C", ask("again")), "this visit's");
+  },
+
+  // (Counters' three: the nearest Link's last place seen, of those placed in his map; then, and with no place known,
+  //  his area's first)
+  "Counters lists what is within reach by its distance from Link, else his area's first": async (_game, assert) => {
+    const c = cat([{ area: "B", placements: ["0000000000000001"] }, { placements: ["0000000000000002"] },
+      { placements: ["0000000000000003"] }, { area: "B" }, {}]);
+    const at = new Map<string, [number, number, number]>([["0000000000000001", [0, 0, 0]], ["0000000000000002", [50, 0, 0]],
+      ["0000000000000003", [10, 0, 0]]]);
+    assert.deepEqual(nearestFirst(c, [0, 1, 2, 3, 4], at, [12, 0, 0], "A"), { lines: [2, 0, 1, 4, 3], near: true },
+      "by distance, another area's nearer one too; the unplaced after, his area's first");
+    assert.deepEqual(nearestFirst(c, [0, 1, 2, 3, 4], at, null, "A"), { lines: [1, 2, 4, 0, 3], near: false },
+      "no place of his seen: his area's first");
+    assert.deepEqual(nearestFirst(c, [3, 4], at, [12, 0, 0], "A"), { lines: [4, 3], near: false }, "none placed in his map");
   },
 
   "the panel set to Off while it shows goes at once, the labels off too": async (game, assert) => {
@@ -1658,7 +1937,7 @@ export default {
   },
 
   // (on a kind's heading, the line under it stayed lit and shown: a press seemed lost, the next one moved on)
-  "the D-pad walks the List's lines, past the kinds' headings, the first heading left the way out above": async (game, assert) => {
+  "the D-pad walks the List's lines, past the kinds' headings, and Up from the first line leaves the list": async (game, assert) => {
     valley(game);
     await catalogueRead(game);
     game.setSetting("progress_corner", 0);
@@ -1670,36 +1949,32 @@ export default {
     const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
     const sel = (): number => lines().props?.selected as number;
     assert.equal(sel(), 1, "the first line chosen, not the heading over it");
-    // (Down, as the List steps it: one row on; over a heading, two)
-    const steps: number[] = [];
-    for (let k = 0; k < 40; k++) {
+    const step = async (dir: "up" | "down"): Promise<number> => {
       const was = sel();
-      try {
-        game.ui.change(lines(), was + 1);
-      } catch {
-        break;
-      }
-      await game.frames(3);
-      steps.push(sel() - was);
-      if (sel() - was === 2)
-        break;
-    }
+      game.ui.nav(dir);
+      await drawn(game);
+      return sel() - was;
+    };
+    // (Down: one row on; over a heading, two)
+    const steps: number[] = [];
+    for (let k = 0; k < 40 && steps[steps.length - 1] !== 2; k++)
+      steps.push(await step("down"));
     assert.equal(steps[steps.length - 1], 2, `a heading passed in one press: ${steps}`);
     assert.ok(steps.every((d) => d === 1 || d === 2), `${steps}`);
-    // (Up: back over it in one press too)
-    const past = sel();
-    game.ui.change(lines(), past - 1);
-    await game.frames(3);
-    assert.equal(sel(), past - 2, "Up over the heading in one press");
-    // (from the first line, Up reaches the first heading: the next Up leaves the list for the controls above)
-    for (let k = 0; k < 40 && sel() > 1; k++) {
-      game.ui.change(lines(), sel() - 1);
-      await game.frames(3);
-    }
+    assert.equal(await step("up"), -2, "Up over the heading in one press");
+    for (let k = 0; k < 40 && sel() > 1; k++)
+      await step("up");
     assert.equal(sel(), 1);
-    game.ui.change(lines(), 0);
-    await game.frames(3);
-    assert.equal(sel(), 0, "the first heading, on the way out");
+    // (from the first line, one Up leaves for the tabs above, never to the areas beside; Down comes back to it)
+    const on = (): string | undefined => {
+      const id = game.ui.focused().control;
+      return game.ui.nodes().find((n) => n.id === id)?.kind;
+    };
+    assert.equal(await step("up"), 0, "the first line stays the one chosen");
+    assert.equal(on(), "Tabs", "the tabs above the lines");
+    await step("down");
+    assert.equal(game.ui.focused().control, lines().id, "Down: the lines again");
+    assert.equal(sel(), 1);
   },
 
   "the line shown in full is the List's, when a filter leaves fewer lines than the place chosen": async (game, assert) => {

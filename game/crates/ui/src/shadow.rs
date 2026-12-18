@@ -453,7 +453,10 @@ impl Shadow {
                     Surface::Window { .. } => (caps::WINDOWS, count(&|s| matches!(s, Surface::Window { .. }))),
                     Surface::Hud { .. } => (caps::HUD_ROOTS, count(&|s| matches!(s, Surface::Hud { .. }))),
                     Surface::Settings => (1, count(&|s| s == Surface::Settings)),
-                    Surface::Debug | Surface::Pause { .. } => (1, count(&|s| s == surface)),
+                    Surface::Debug => (1, count(&|s| s == surface)),
+                    Surface::Pause { id: page, .. } => {
+                        (1, count(&|s| matches!(s, Surface::Pause { id, .. } if id == page)))
+                    }
                     Surface::World => (caps::WORLD_ROOTS, count(&|s| s == Surface::World)),
                     Surface::Map { .. } => (caps::MAP_ROOTS, count(&|s| matches!(s, Surface::Map { .. }))),
                     Surface::Slot { .. } => (caps::SLOT_FILLS, count(&|s| matches!(s, Surface::Slot { .. }))),

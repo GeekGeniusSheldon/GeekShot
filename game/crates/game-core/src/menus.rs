@@ -26,7 +26,7 @@
 //! take, right after its own call into the game returns or at its next update.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, TryLockError};
+use std::sync::{LazyLock, Mutex, OnceLock, TryLockError};
 
 use game_sites::{SiteCx, SiteFn};
 use host_sys::paths::switch_on;
@@ -699,6 +699,9 @@ static MAP_PAGE: AtomicBool = AtomicBool::new(false);
 /// The game's HUD screen, kept as the screens are seen.
 static HUD_SCREEN: AtomicU64 = AtomicU64::new(0);
 
+/// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3) or the pause menu's.
+const PANEL_PAGE_FIELD: u64 = 0x354;
+
 /// The panel's frame (`MenuOverlay_00`: the pause menu's tab bar and button hints), and when its update last ran.
 static PANEL_FRAME: AtomicU64 = AtomicU64::new(0);
 static PANEL_FRAME_NS: AtomicI64 = AtomicI64::new(0);
@@ -1147,7 +1150,9 @@ impl Mouse {
         // the picture follows the mouse) and turns Key Items' stone (the right stick, with the drag); pressed and let
         // go without a drag it is a click, at its release. The middle button is Y on the map (the world map and back).
         let page = panel_page(screen);
-        let (map, keys) = (page == 2, page == 0);
+        // (a mod page over the Map: the hidden map takes no drag, middle button or wheel; the page has the mouse)
+        let over_map = pause_pages::panel_page_shown();
+        let (map, keys) = (page == 2 && !over_map, page == 0);
         // The pause menu's Items page: the chosen item's model at the right, turned left and right by the right stick:
         // a drag there turns it, off the buttons; the page's slots at the left (to x about 100), the tabs above (y
         // 900), the prompts below (-960).
@@ -1157,7 +1162,7 @@ impl Mouse {
             self.ldown = false;
             self.ldrag = false;
         }
-        if page >= 0 || item_model {
+        if (page >= 0 && !over_map) || item_model {
             let held = host_sys::mouse::left_held();
             let was_down = self.ldown;
             let mut grab = !item_model;
@@ -1373,7 +1378,10 @@ impl Mouse {
             self.key_items(c, screen, &mut pressed, moved, now);
         }
         if page >= 0 && pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
-            self.panel_click(page, map, now);
+            // (with mod tabs after the Map, the row is the header's, drawn in the pause canvas: its point there)
+            let row = pause_header::panel_row()
+                .then(|| pause_pages::Canvas::current(w as f32, h as f32).point(px as f32, py as f32));
+            self.panel_click(page, map, row, now);
         }
         // A prompt at the bottom right, off the buttons: a guide the overlays' fills noted taps its key (Back's B,
         // a mod's X ...); else the "Back" prompt's fixed box (B), on every screen with one (the title's load list, the
@@ -1585,16 +1593,45 @@ impl Mouse {
         }
     }
 
+    /// A click on one of the panel's tabs (0 to 2, [`TAB_L`], [`TAB_R`], -1 none) from `page`: another tab is a turn
+    /// toward it, which replaces one waiting; the tab shown already leaves none waiting.
+    fn panel_tab(&mut self, tab: i32, page: i32, now: i64, tap: &mut String) {
+        match tab {
+            TAB_L => tap.push_str("0:L/75"),
+            TAB_R => tap.push_str("0:R/75"),
+            to if to >= 0 && to != page => {
+                self.panel_turn = Some(PanelTurn { target: to, from: None, started_ns: now });
+            }
+            to if to >= 0 => self.panel_turn = None,
+            _ => {}
+        }
+    }
+
     /// A click on the panel's pages off the buttons (in the layout's units, from its screens as shown): the prompts at
     /// the bottom right ("World Map" / "Current Location" with Y, "Back" with B) and the panel's tab bar (Key Items,
     /// Threads of Time, Map; L and R): the map's screen has the mouse while the Map page is shown, so a tab is that many
     /// pages from it.
-    fn panel_click(&mut self, page: i32, map: bool, now: i64) {
+    fn panel_click(&mut self, page: i32, map: bool, row: Option<[f32; 2]>, now: i64) {
         let (x, y) = (self.hit.x, self.hit.y);
         let mut tap = String::new();
-        if y > -1080.0 && y < -960.0 {
+        // (the header's row with mod tabs after the Map: its tabs where it drew them, tested in its own canvas)
+        let header_tab = row.and_then(|[x, y]| pause_header::hit(x, y)).map(|hit| match hit {
+            PauseTab::Left => TAB_L,
+            PauseTab::Right => TAB_R,
+            PauseTab::Page(id) => {
+                pause_registered::panel_click(None);
+                pause_pages::STOCK_PAGES.iter().position(|p| p.id == id).map_or(-1, |i| i as i32)
+            }
+            PauseTab::Custom(key) => {
+                pause_registered::panel_click(Some(key));
+                2
+            }
+        });
+        if let Some(tab) = header_tab {
+            self.panel_tab(tab, page, now, &mut tap);
+        } else if y > -1080.0 && y < -960.0 {
             // (the Y prompt: World Map / Current Location, See Tapestry)
-            if page >= 1 && x > 1040.0 && x < 1570.0 {
+            if page >= 1 && (page == 1 || map) && x > 1040.0 && x < 1570.0 {
                 tap.push_str("0:Y/75");
             }
         } else if map && x > 1400.0 && x < 1880.0 && y > -960.0 && y < -560.0 {
@@ -1625,17 +1662,10 @@ impl Mouse {
                     ));
                 }
             }
-        } else if y > layout::TAB_BAR_FROM_Y && y < 1080.0 {
+        } else if row.is_none() && y > layout::TAB_BAR_FROM_Y && y < 1080.0 {
             // (the tabs: Key Items, Threads of Time, Map; L and R. Another tab: L to the left, R to the right, stepped
             // toward it in the tick)
-            match panel_tab_at(x) {
-                TAB_L => tap.push_str("0:L/75"),
-                TAB_R => tap.push_str("0:R/75"),
-                to if to >= 0 && to != page => {
-                    self.panel_turn = Some(PanelTurn { target: to, from: None, started_ns: now });
-                }
-                _ => {}
-            }
+            self.panel_tab(panel_tab_at(x), page, now, &mut tap);
         }
         if !tap.is_empty() {
             host_sys::input::tap(&tap);
@@ -1868,6 +1898,15 @@ impl Screens {
     }
 }
 
+/// The Minus menu's Map hidden under a mod page from the update that shows the page, and back from the one that leaves
+/// it: the HUD, whose screen it is, can have had its own before the overlay's. After the header, which can refuse a page.
+fn map_under_page() {
+    let hud = HUD_SCREEN.load(Ordering::Relaxed);
+    if hud != 0 && peek64(hud) == layout::HUD_SCREEN_VTABLE {
+        pause_pages::panel_map(hud);
+    }
+}
+
 /// Track each menu screen and give the pointer to the one in front. A recording
 /// supplies its own choices, validated against the current screen and registry.
 pub fn tick(c: &mut impl Caller, screen: u64) {
@@ -1887,7 +1926,33 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     if pause {
         carousel::update(screen, tab_now);
     }
+    // (before the header, which draws the row of the menu this says is open: else it is the last menu's a frame longer)
+    if vt == layout::PAUSE_OVERLAY_VTABLE {
+        // (the Minus menu's panel and the pause menu share the overlay: the pause menu's body tells them apart)
+        // (and its page field: the panel's values are none of the pause menu's, even while its body stalls or closes)
+        static OWNER: LazyLock<Mutex<pause_registered::OverlayOwner>> = LazyLock::new(Mutex::default);
+        let page = mem::read::<u32>(screen, PANEL_PAGE_FIELD);
+        let (up, coming) = (pause_header::pause_body_up(), pause_header::pause_body_coming());
+        let panel = lock(&OWNER).panel(page, up, coming, now);
+        if trace() {
+            static LAST: std::sync::Mutex<(Option<u32>, Option<u32>)> = std::sync::Mutex::new((None, None));
+            let state = (mem::read::<u32>(screen, PANEL_PAGE_FIELD), panel);
+            let mut last = lock(&LAST);
+            if *last != state {
+                *last = state;
+                host_sys::log::info(&format!("menu: overlay page {:?}, the Minus menu's {:?}", state.0, state.1));
+            }
+        }
+        pause_registered::panel_update(panel, now);
+    }
     pause_header::update(c, screen, vt, now);
+    if vt == layout::PAUSE_OVERLAY_VTABLE {
+        map_under_page();
+    }
+    if vt == layout::HUD_SCREEN_VTABLE {
+        pause_pages::panel_map(screen);
+        pause_header::rest(now);
+    }
     if vt == layout::PAUSE_OVERLAY_VTABLE {
         pause_pages::footer::update(c, screen);
     }
@@ -2001,6 +2066,65 @@ mod tests {
         let keys = GUIDE_KEYS.lock().unwrap().clone();
         assert_eq!(keys.iter().filter(|e| (e.0, e.1) == (0x1000, 0)).count(), 1);
         assert!(keys.contains(&(0x1000, 0, 3, 0)));
+    }
+
+    #[test]
+    fn the_map_under_a_mod_page_is_hidden_by_the_overlays_own_update() {
+        use host_sys::fake::{self, write, write_u64};
+        let _alone = (lock(&MENU_STATE), lock(&PAUSE_TESTS));
+        const HUD: u64 = 0x5210_0000;
+        const TABLE: u64 = HUD + 0x400;
+        const RESOURCE: u64 = HUD + 0x800;
+        const NAMES: u64 = HUD + 0xa00;
+        const ROOT: u64 = HUD + 0xc00;
+        fake::reset();
+        fake::map(HUD, 0x2000);
+        write_u64(HUD, layout::HUD_SCREEN_VTABLE);
+        write_u64(HUD + layout::SCREEN_LAYOUT.offset(), HUD + 0x200);
+        write_u64(HUD + 0x200 + layout::OVERLAY_TABLE.offset(), TABLE);
+        write_u64(TABLE + layout::OVERLAY_RESOURCE.offset(), RESOURCE);
+        write_u64(TABLE + layout::OVERLAY_PANES.offset(), ROOT);
+        write(TABLE + layout::OVERLAY_PANE_COUNT.offset(), &1u16.to_le_bytes());
+        write_u64(RESOURCE + layout::OVERLAY_NAME.offset(), NAMES + 0x40);
+        write_u64(RESOURCE + layout::OVERLAY_PANE_NAMES.offset(), NAMES);
+        write_u64(NAMES, NAMES + 0x80);
+        write(NAMES + 0x40, b"MapMenu_00\0");
+        write(NAMES + 0x80, b"RootPane\0");
+        let visibility = ROOT + layout::OVERLAY_VISIBILITY.offset();
+        let shown = || mem::read::<u8>(visibility, 0).unwrap() & 1 != 0;
+        write(visibility, &[1]);
+        HUD_SCREEN.store(HUD, Ordering::Relaxed);
+        let placement = pause_registered::PagePlacement::AfterMap;
+        assert!(pause_registered::add_page(150, "test", "over", "Over", 100.0, placement));
+        pause_registered::panel_update(Some(3), host_sys::time::now_ns());
+        map_under_page();
+        assert!(shown(), "the Map's own page");
+        // (the HUD updated already: the page comes with the overlay's update)
+        pause_registered::panel_click(Some(150));
+        map_under_page();
+        assert!(!shown(), "hidden with no update of the HUD's");
+        write(visibility, &[1]);
+        map_under_page();
+        assert!(!shown(), "the game showed it once more, opening on it");
+        pause_registered::panel_click(None);
+        map_under_page();
+        assert!(shown(), "the Map again");
+        // (a page the header refuses, its layout with no tab row: the Map is there in that same update)
+        const OVERLAY: u64 = HUD + 0x1000;
+        write_u64(OVERLAY, layout::PAUSE_OVERLAY_VTABLE);
+        write_u64(OVERLAY + layout::SCREEN_LAYOUT.offset(), OVERLAY + 0x400);
+        write_u64(OVERLAY + 0x400 + layout::OVERLAY_TABLE.offset(), OVERLAY + 0x600);
+        write(OVERLAY + PANEL_PAGE_FIELD, &3u32.to_le_bytes());
+        pause_registered::panel_update(Some(0), host_sys::time::now_ns());
+        pause_registered::panel_row_ready(true);
+        pause_registered::panel_click(Some(150));
+        tick(&mut crate::call::OwnThread, OVERLAY);
+        assert!(!pause_pages::panel_page_shown(), "refused");
+        assert!(shown(), "not left hidden for the HUD's next update");
+        HUD_SCREEN.store(0, Ordering::Relaxed);
+        pause_registered::remove_page(150);
+        pause_registered::panel_update(None, 0);
+        fake::reset();
     }
 
     #[test]
@@ -2729,6 +2853,21 @@ mod tests {
         m.panel_turns(0x8000_0600);
         run(&mut m, threads, (300, 1000), 0, 300_000_000);
         assert_eq!(taps().len(), 10);
+    }
+
+    #[test]
+    fn a_click_on_the_minus_menus_tab_shown_drops_a_turn_waiting_for_another() {
+        let mut m = Mouse::new();
+        let mut tap = String::new();
+        // (from Key Items, Progress clicked: a turn to the Map waits; then Key Items itself: none)
+        m.panel_tab(2, 0, 1, &mut tap);
+        assert_eq!(m.panel_turn.as_ref().map(|turn| turn.target), Some(2));
+        m.panel_tab(0, 0, 2, &mut tap);
+        assert!(m.panel_turn.is_none(), "the player chose the page shown");
+        m.panel_tab(1, 0, 3, &mut tap);
+        m.panel_tab(2, 0, 4, &mut tap);
+        assert_eq!(m.panel_turn.as_ref().map(|turn| turn.target), Some(2), "the latest click's");
+        assert!(tap.is_empty());
     }
 
     #[test]

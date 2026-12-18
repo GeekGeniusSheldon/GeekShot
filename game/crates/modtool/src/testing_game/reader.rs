@@ -504,6 +504,11 @@ impl ItemIcons for FakeReader {
             Err("the game has no map icon of that name".into())
         }
     }
+
+    fn ui_texture(&self, _name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        // (every name the caller passes is one of the game's: a grey square, as a map icon's)
+        Ok(grey(16, 16))
+    }
 }
 
 #[cfg(test)]

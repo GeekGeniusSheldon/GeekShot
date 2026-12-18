@@ -1552,13 +1552,15 @@ declare module "longshot/testing" {
     setGameLang(code: string): this;
     /** The mod buttons added to the stock System page with pauseMenu.addButton(), in display order. */
     readonly pauseButtons: readonly string[];
-    /** Visible pause tabs in navigation order. */
+    /** Visible pause tabs in navigation order. Pages placed after the Minus menu's Map are not among them. */
     readonly pausePages: readonly FakePausePage[];
-    /** The selected tab, or null when the pause menu is closed. */
+    /** The selected tab, or null when the pause menu is closed. In the Minus menu: "map", or a page placed after it. */
     readonly activePage: FakePausePage | null;
-    /** Open a fresh pause menu on a tab (default Items). Use await game.frames(1) to deliver events. */
+    /** Open a fresh pause menu on a tab (default Items). "map", or a page placed `{ after: "map" }`, opens the Minus
+     *  menu on it instead. Use await game.frames(1) to deliver events. */
     openPause(page?: FakePauseTarget): this;
-    /** Select a visible tab on the open menu. The fake game completes the turn immediately. */
+    /** Select a visible tab on the open menu (the Minus menu's own, there). The fake game completes the turn
+     *  immediately. */
     selectPage(page: FakePauseTarget): this;
     /** Close the current pause menu and discard pending presses. Advance a frame to deliver onExit. */
     closePause(): this;

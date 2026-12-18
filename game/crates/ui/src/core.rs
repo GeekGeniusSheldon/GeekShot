@@ -189,6 +189,9 @@ pub struct Host {
     pub pause_alpha: Option<f32>,
     /// The fixed body viewport in target pixels, through which the moving pause page is visible.
     pub pause_viewport: Option<[f32; 4]>,
+    /// Where a page mounted `underFrame` paints, in target pixels: the menu's frame from its header's top to its foot,
+    /// which the game's frame and footer row draw over (absent: its viewport).
+    pub pause_paint: Option<[f32; 4]>,
     /// Footer owned by the shared pause template.
     pub pause_footer: Option<PauseFooter>,
     /// The host's banner, pixels (left, top, right, bottom): the page's top Tabs' titles go there.
@@ -429,6 +432,8 @@ pub struct Core {
     pause_return_focus: Option<Key>,
     ring: bool,
     hover: Option<Key>,
+    /// The List's row under the pointer (the List, its row).
+    hover_row: Option<(Key, u32)>,
     /// The tab title under the pointer, when `hover` is a Tabs.
     hover_tab: Option<usize>,
     hover_part: Option<paint::FieldPart>,
@@ -476,6 +481,10 @@ pub struct Core {
     /// A page was hosted in this tick (the host opened it by a key or a button): the pointer's place this tick is no
     /// move of the player's (the host may show it elsewhere as the menu opens), so the keys' look stays.
     hosted_now: bool,
+    /// A window mounted with the focus since the last input, by no click: its focus shows at once.
+    opened_now: bool,
+    /// The presents since the mouse's last press or release.
+    clicked_at: f64,
     /// The controller's glyphs this tick's prompts show and are laid out for (`Input::glyphs`).
     glyphs: u32,
     last: Input,
@@ -629,6 +638,9 @@ pub struct Work {
     pub restyles: u64,
 }
 
+/// How long after a click a window opens by it, seconds: the press's event, the mod's render and its commit.
+const CLICK_OPENS: f64 = 0.25;
+
 /// The state bits a mod's nodes are laid out and painted in now (hover, focus, press, a Keybind listening, the keys'
 /// mode): `of(id)`, without the node's own (disabled, selected) and those inherited from a control it is in.
 #[derive(Debug, Clone, Copy)]
@@ -638,6 +650,9 @@ struct NodeStates {
     focus: Option<Key>,
     press: Option<Key>,
     listening: Option<Key>,
+    /// The List's item the focus is on (its selected one, the List having the focus) and the one under the pointer.
+    focus_item: Option<Key>,
+    hover_item: Option<Key>,
     keys: u8,
 }
 
@@ -645,10 +660,10 @@ impl NodeStates {
     fn of(&self, id: u32) -> u8 {
         let key = (self.serial, id);
         let mut s = self.keys;
-        if self.hover == Some(key) {
+        if self.hover == Some(key) || self.hover_item == Some(key) {
             s |= state::HOVER;
         }
-        if self.focus == Some(key) {
+        if self.focus == Some(key) || self.focus_item == Some(key) {
             s |= state::FOCUS;
         }
         if self.press == Some(key) {
@@ -809,6 +824,7 @@ impl Core {
             // (the keys' mode until the pointer moves: the menu opens by a key or a button, its hints showing)
             ring: true,
             hover: None,
+            hover_row: None,
             hover_tab: None,
             hover_part: None,
             pointer_at: [0.0; 2],
@@ -836,6 +852,8 @@ impl Core {
             serial: 0,
             hud_hidden: false,
             hosted_now: false,
+            opened_now: false,
+            clicked_at: f64::NEG_INFINITY,
             glyphs: 0,
             last: Input::default(),
             caret_t: 0.0,
@@ -999,6 +1017,9 @@ impl Core {
         if let Some(f) = self.focus {
             self.restyle_root_of(f); // (its style's focus block)
         }
+        if let Some((k, _)) = self.hover_row {
+            self.restyle_root_of(k); // (its row's hover block)
+        }
         let keyed: Vec<Key> = self
             .roots
             .keys()
@@ -1036,14 +1057,46 @@ impl Core {
         }
     }
 
+    /// List `k`'s item `row`'s node, when it is rendered.
+    fn list_item(&self, k: Key, row: u32) -> Option<Key> {
+        let n = self.mods.get(&k.0)?.nodes.get(&k.1).filter(|n| n.kind == Kind::List)?;
+        let at = usize::try_from(row.checked_sub(n.props.first)?).ok()?;
+        n.children.get(at).map(|c| (k.0, *c))
+    }
+
+    /// List hit `h`'s row at `p`, target px.
+    fn list_row_at(&self, h: &Hit, p: [f32; 2]) -> Option<u32> {
+        self.list_item_at(h, p).filter(|r| !h.props.headings.contains(r))
+    }
+
+    /// Whether List `h` has one of its `headings` at `p`.
+    fn list_heading_at(&self, h: &Hit, p: [f32; 2]) -> bool {
+        self.list_item_at(h, p).is_some_and(|r| h.props.headings.contains(&r))
+    }
+
+    /// The item of List `h` at `p`, a heading too.
+    fn list_item_at(&self, h: &Hit, p: [f32; 2]) -> Option<u32> {
+        let y = (p[1] - h.rect[1]) / h.scale + self.scroll_now((h.serial, h.id));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        (h.props.item_size > 0.0 && y >= 0.0)
+            .then(|| (y / h.props.item_size).floor() as u32)
+            .filter(|r| *r < h.props.count)
+    }
+
     /// The states mod `serial`'s nodes are in now.
     fn node_states(&self, serial: u32) -> NodeStates {
         // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
         let editing = self.editor.as_ref().map(|e| e.0);
+        let focus = self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f)));
         NodeStates {
             serial,
             hover: self.hover,
-            focus: self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f))),
+            focus,
+            focus_item: focus.and_then(|k| {
+                let p = &self.mods.get(&k.0)?.nodes.get(&k.1).filter(|n| n.kind == Kind::List)?.props;
+                self.list_item(k, self.widgets.selected_of(k, p)?)
+            }),
+            hover_item: self.hover_row.filter(|_| !self.ring).and_then(|(k, row)| self.list_item(k, row)),
             press: self.press.or_else(|| self.pause_confirm.map(|(key, _)| key)),
             listening: self.widgets.listening,
             keys: if self.ring { state::KEYS } else { 0 },
@@ -1542,6 +1595,8 @@ impl Core {
                 self.z.retain(|x| *x != k);
                 self.z.push(k);
                 if *focus {
+                    // (opened by a key or a button, not by a click a moment ago: the keys' look, as a page the host opens)
+                    self.opened_now |= self.clock - self.clicked_at > CLICK_OPENS;
                     self.want_focus.retain(|w| w.0 != k);
                     self.want_focus.push((k, false));
                 }
@@ -2167,9 +2222,11 @@ impl Core {
     }
 
     /// The keys of a page: Home and End the tab keys; on a hosted page (the Insert menu) W, A, S and D the arrows, Q and
-    /// E the tab keys and Space Enter, by the key's place as the game's keys are (AZERTY's Z, Q, S, D and A, E). The
+    /// R the tab keys (the game's own keys for L and R) and Space Enter, by the key's place as the game's keys are
+    /// (AZERTY's Z, Q, S, D and A, R). The
     /// input with their moves, or None when there are none or the keys are another's now (a text field typed into, a
-    /// Keybind listening; an open dropdown, Home's and End's).
+    /// Keybind listening; an open dropdown, Home's and End's). A window with the focus has a hosted page's keys too, Q and R
+    /// when its Tabs shows their caps (`prompts`).
     fn menu_keys(&self, input: &Input, hosted: Option<Key>) -> Option<Input> {
         if self.editor.is_some() || self.widgets.listening.is_some() || input.keys.is_empty() {
             return None;
@@ -2184,23 +2241,30 @@ impl Core {
             hosted
         };
         let mut nav = input.nav;
+        // (a window that leaves the game its keys takes none of them)
+        let window = self.window_focus.filter(|&w| hosted.is_none() && !self.passes_input(w));
+        let tab_caps = self.widgets.popup.is_none()
+            && window.is_some_and(|w| self.hits_of(w).iter().any(|h| h.kind == Kind::Tabs && h.props.prompts));
         for k in &input.keys {
-            nav |= self.menu_key_nav(*k, hosted);
+            nav |= match *k {
+                0x51 | 0x52 if window.is_some() && !tab_caps => 0,
+                k => self.menu_key_nav(k, hosted.is_some() || window.is_some()),
+            };
         }
         (nav != input.nav).then(|| Input { nav, ..input.clone() })
     }
 
-    fn menu_key_nav(&self, key: u16, hosted: Option<Key>) -> u32 {
+    fn menu_key_nav(&self, key: u16, page: bool) -> u32 {
         match key {
             vk::HOME if self.widgets.popup.is_none() => navb::TAB_PREV,
             vk::END if self.widgets.popup.is_none() => navb::TAB_NEXT,
-            _ if hosted.is_none() => 0,
+            _ if !page => 0,
             0x57 => navb::UP,
             0x41 => navb::LEFT,
             0x53 => navb::DOWN,
             0x44 => navb::RIGHT,
             0x51 => navb::TAB_PREV,
-            0x45 => navb::TAB_NEXT,
+            0x52 => navb::TAB_NEXT,
             0x20 => navb::CONFIRM,
             _ => 0,
         }
@@ -2302,6 +2366,7 @@ impl Core {
         let next_body = input.host.as_ref().filter(|h| h.pause_page.is_some()).map(|h| PauseBody {
             rect: h.rect,
             viewport: h.pause_viewport.unwrap_or(h.rect),
+            paint: h.pause_paint.or(h.pause_viewport).unwrap_or(h.rect),
             density: h.layout_density(),
             display: h.pause_display,
             input_page: h.pause_input_page.filter(|_| self.hosted_alpha > 0.0),
@@ -2315,7 +2380,7 @@ impl Core {
         let was_dialog = std::mem::take(&mut self.banner_dialog);
         self.hosted = input.host.as_ref().and_then(|h| {
             let want = match h.pause_page {
-                Some(id) => Surface::Pause { id },
+                Some(id) => Surface::Pause { id, under: false },
                 None if h.surface == 2 => Surface::Debug,
                 None => Surface::Settings,
             };
@@ -2323,7 +2388,12 @@ impl Core {
                 let (s, d) = self.mods.iter().find(|(_, d)| &*d.id == id)?;
                 d.roots.iter().find_map(|r| {
                     let n = d.nodes.get(r)?;
-                    (n.mount == Some(want)).then_some(((*s, *r), n.kind == Kind::Box && n.props.banner))
+                    // (a pause page's root by its id, whether or not it paints under the frame)
+                    let mounted = match (n.mount, want) {
+                        (Some(Surface::Pause { id, .. }), Surface::Pause { id: page, .. }) => id == page,
+                        (mount, want) => mount == Some(want),
+                    };
+                    mounted.then_some(((*s, *r), n.kind == Kind::Box && n.props.banner))
                 })
             };
             let (root, banner) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
@@ -2803,17 +2873,20 @@ impl Core {
         self.popped.contains_key(&w)
     }
 
-    /// Window `w`'s pop-out (or pop-in) box, target px, while the host can pop windows out; a fullscreen window has none.
+    /// Window `w` fills the screen now: `fullscreen`, and not popped out (its system window has its own size then).
+    fn fills_screen(&self, w: Key) -> bool {
+        self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.fullscreen)
+            && !self.pop_want.contains_key(&w)
+    }
+
+    /// Window `w`'s pop-out (or pop-in) box, target px, while the host can pop windows out.
     fn pop_box(&self, w: Key) -> Option<[f32; 4]> {
         if !self.can_pop || self.hosted.is_some_and(|h| h.0 == w) {
             return None;
         }
         let n = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1))?;
         // (as it was laid out and painted: a click is tested against what the player sees)
-        if !matches!(n.mount, Some(Surface::Window { .. }))
-            || n.props.fullscreen
-            || !self.roots.get(&w).is_some_and(|r| r.poppable)
-        {
+        if !matches!(n.mount, Some(Surface::Window { .. })) || !self.roots.get(&w).is_some_and(|r| r.poppable) {
             return None;
         }
         let s = self.scale_of(w);
@@ -3275,10 +3348,7 @@ impl Core {
                 r.layout.size = self.screen;
                 r.dirty = true;
             }
-        } else if was_dirty
-            && matches!(surface, Some(Surface::Window { .. }))
-            && self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.fullscreen)
-        {
+        } else if was_dirty && matches!(surface, Some(Surface::Window { .. })) && self.fills_screen(k) {
             // (a fullscreen window: the whole screen, where nothing moves it)
             let d = self.roots.get(&k).map_or(1.0, |r| r.density);
             let size = self.screen.map(|v| v / d);
@@ -3497,7 +3567,7 @@ impl Core {
         let Some(r) = self.roots.get(k) else { return };
         let mark = f.list.marks();
         let first = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX);
-        let pause_clip = self.pause_clip(*k);
+        let pause_clip = self.pause_paint_clip(*k);
         // (the hosted page's density easing: its picture, laid out at the new density, scaled and moved from where it
         //  was, cut to the card's rect on its way)
         let easing = self.dense_now().filter(|_| Some(*k) == hosted);
@@ -4037,6 +4107,7 @@ impl Core {
         let density = self.roots.get(&k).map_or(1.0, |r| r.density);
         // (a popped-out window the player resized: at its system window's size)
         let root_size = self.pop_size_of(k);
+        let fills_screen = self.fills_screen(k);
         self.fonts.set_density(density);
         // (a window resized by its grip: that size while its mod's width and height are the ones it was resized
         //  against; its mod taking that size as its own (onResize's, written back) is the same size, now against
@@ -4086,6 +4157,7 @@ impl Core {
             pending: &pending,
             resized,
             root_size,
+            fills_screen,
         };
         let rt = &mut self.roots.entry(k).or_default().tree;
         let lay = layout::layout_root(doc, k.1, avail, &mut cx, rt);
@@ -4567,6 +4639,17 @@ impl Core {
         }
         let frame = r.frame(self.scale);
         Some(self.pause_body.map_or(frame, |body| crate::draw::intersect(frame, body.viewport)))
+    }
+
+    /// Where root `k` draws: its [`Self::pause_clip`], run up to the header's top and down to the menu's foot for a
+    /// page mounted `underFrame` (its input stays in its clip).
+    fn pause_paint_clip(&self, k: Key) -> Option<[f32; 4]> {
+        let clip = self.pause_clip(k)?;
+        let under = matches!(self.roots.get(&k).and_then(|r| r.surface), Some(Surface::Pause { under: true, .. }));
+        Some(match self.pause_body.filter(|_| under) {
+            Some(body) => [clip[0], body.paint[1].min(clip[1]), clip[2], body.paint[3].max(clip[3])],
+            None => clip,
+        })
     }
 
     fn window_at(&self, p: [f32; 2]) -> Option<Key> {
@@ -5188,12 +5271,19 @@ impl Core {
         //  The tick a page is hosted, the pointer's place is no move (the host may move or show it as the menu opens).
         //  Nor is a place changed under a still mouse: the window moved or resized (the Fullscreen row, by the keys).
         // A controller can open the page before the host reports the cursor's initial position.
-        let first_cursor = inp.has(flag::PAD) && self.hosted.is_some() && !self.last.has(flag::POINTER_IN);
+        let first_cursor = inp.has(flag::PAD)
+            && (self.hosted.is_some() || self.window_focus.is_some())
+            && !self.last.has(flag::POINTER_IN);
+        if inp.pressed | inp.released != 0 {
+            self.clicked_at = self.clock;
+        }
+        let opened = std::mem::take(&mut self.opened_now) && inp.pressed == 0;
         let moved = !std::mem::take(&mut self.hosted_now)
+            && !opened
             && !first_cursor
             && !inp.has(flag::POINTER_STILL)
             && (inp.pointer[0] - self.last.pointer[0]).abs() + (inp.pointer[1] - self.last.pointer[1]).abs() > 3.0;
-        let ring = if inp.nav != 0 || !inp.keys.is_empty() {
+        let ring = if inp.nav != 0 || !inp.keys.is_empty() || opened {
             true
         } else if moved || inp.pressed != 0 || inp.wheel != [0.0; 2] {
             false
@@ -5329,6 +5419,18 @@ impl Core {
             self.set_focus(Some((h.serial, h.id)));
         }
         self.hover = hover;
+        // (the List's row under the pointer: its `hover` styles, as a Pressable's)
+        let hover_row = over_window
+            .filter(|_| !over_popup)
+            .and_then(|w| self.top_hit(w, p, &Hit::pointer_target))
+            .filter(|h| h.kind == Kind::List)
+            .and_then(|h| self.list_row_at(&h, p).map(|row| ((h.serial, h.id), row)));
+        if hover_row != self.hover_row {
+            for (k, _) in [self.hover_row, hover_row].into_iter().flatten() {
+                self.restyle_root_of(k);
+            }
+            self.hover_row = hover_row;
+        }
         self.help_over = self.help_at(inp, over_window);
         self.canvas_pointer(inp, over_window.filter(|_| !over_popup));
         // (the wheel scrolls what it turned over: a move or a press since, in this present or one the thread took with it,
@@ -5423,7 +5525,7 @@ impl Core {
                     vk::DOWN => navb::DOWN,
                     vk::LEFT => navb::LEFT,
                     vk::RIGHT => navb::RIGHT,
-                    _ => self.menu_key_nav(vk, hosted),
+                    _ => self.menu_key_nav(vk, true),
                 };
                 let opposite = match dir {
                     navb::UP => navb::DOWN,
@@ -5741,7 +5843,7 @@ impl Core {
             .filter(|(k, _)| k.0 == h.serial)
             .find_map(|(_, r)| r.layout.index.get(&h.id).and_then(|i| r.layout.nodes.get(*i)))
             .is_some_and(|l| l.inh.direction == Direction::Rtl);
-        let span = [h.rect[0], h.rect[2]];
+        let span = paint::tab_span(&h.props, [h.rect[0], h.rect[2]], s, self.glyphs);
         let sel = usize::try_from(self.widgets.tab_of((h.serial, h.id), &h.props)).unwrap_or(0);
         let prev = self.widgets.tab_off.get(&(h.serial, h.id)).copied().unwrap_or(0.0);
         let (cells, _) = paint::tab_cells(
@@ -5750,7 +5852,7 @@ impl Core {
             sel,
             span,
             s,
-            false,
+            if h.props.titles_end { 1.0 } else { 0.0 },
             rtl,
             prev,
             self.theme.text_scale(),
@@ -5915,7 +6017,7 @@ impl Core {
                 } else if titled
                     && inside(bar, p)
                     && !self.popped_out(w) // (its system window is moved by its host: `PopoutAsk::drag`)
-                    && !self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.fullscreen)
+                    && !self.fills_screen(w)
                 {
                     self.widgets.drag = Some(Drag::Move(w, [p[0] - frame[0], p[1] - frame[1]]));
                 } else if chrome && resizable && inside(grip, p) {
@@ -6022,13 +6124,10 @@ impl Core {
             Kind::List => {
                 // (the row under the pointer selected; the selected row pressed when let go over the list, unless with
                 //  `clickSelectsFirst` the button went down anywhere but on it: another row, or no row)
-                let y = (p[1] - h.rect[1]) / h.scale + self.scroll_now(k);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let row = (h.props.item_size > 0.0 && y >= 0.0)
-                    .then(|| (y / h.props.item_size).floor() as u32)
-                    .filter(|&r| r < h.props.count);
+                let row = self.list_row_at(h, p);
                 let selected = self.widgets.selected_of(k, &h.props);
-                if h.props.click_selects_first {
+                // (a click on a heading presses nothing)
+                if h.props.click_selects_first || (row.is_none() && self.list_heading_at(h, p)) {
                     self.list_chose = Some((k, row.filter(|_| row == selected)));
                 }
                 if let Some(row) = row.filter(|&r| Some(r) != selected) {
@@ -6117,6 +6216,7 @@ impl Core {
                 && kind == Some(Kind::List)
                 && let Some(props) = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| Arc::clone(&n.props))
                 && let Some(n) = self.widgets.selected_of(k, &props)
+                && !props.headings.contains(&n)
                 && chose.is_none_or(|(c, row)| c != k || row == Some(n))
             {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::Number(f64::from(n)));
@@ -6336,20 +6436,25 @@ impl Core {
             return;
         }
         if inp.nav & (navb::TAB_PREV | navb::TAB_NEXT) != 0
-            && let Some(t) = hits.iter().find(|h| h.kind == Kind::Tabs)
+            // (in a window, the Tabs that shows the keys' caps before another; a page's are the menu's own)
+            && let Some(t) = hits
+                .iter()
+                .filter(|_| self.hosted.map(|h| h.0) != Some(w))
+                .find(|h| h.kind == Kind::Tabs && h.props.prompts)
+                .or_else(|| hits.iter().find(|h| h.kind == Kind::Tabs))
         {
             let k = (t.serial, t.id);
             let tab_now = self.widgets.tab_of(k, &t.props);
             let n = u32::try_from(t.props.options.len()).unwrap_or(1).max(1);
-            // (the banner's menu is the tab bar's last stop: E past the last tab lands on it, Q from it goes back to
-            //  the tab bar, E from it to the first tab)
+            // (the banner's menu is the tab bar's last stop: R past the last tab lands on it, Q from it goes back to
+            //  the tab bar, R from it to the first tab)
             let banner = hits.iter().find(|h| h.kind == Kind::Choice && h.props.banner).map(|h| (h.serial, h.id));
             let on_banner = banner.is_some() && cur.as_ref().is_some_and(|c| Some((c.serial, c.id)) == banner);
             if on_banner && inp.nav & navb::TAB_PREV != 0 {
                 self.set_focus(Some(k));
                 return;
             }
-            // (the bar is a ring: E past the last tab, or Q before the first, lands on the banner's menu)
+            // (the bar is a ring: R past the last tab, or Q before the first, lands on the banner's menu)
             if !on_banner
                 && banner.is_some()
                 && (inp.nav & navb::TAB_NEXT != 0 && tab_now + 1 >= n || inp.nav & navb::TAB_PREV != 0 && tab_now == 0)
@@ -6623,15 +6728,23 @@ impl Core {
             Kind::List if h.scale > 0.0 && inp.nav & (navb::UP | navb::DOWN) != 0 => {
                 let step = if inp.nav & navb::UP != 0 { -1 } else { 1 };
                 let sel = self.widgets.selected_of(k, &p);
-                if let Some(n) = nav::list_step(sel, p.count, step) {
+                if let Some(n) = nav::list_step_past(sel, p.count, step, &p.headings) {
                     self.select_list_row(k, n, p.selected_index);
                     self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(n)));
                     // (the item reached scrolled into view, whether it is rendered yet or not)
                     let view = (h.rect[3] - h.rect[1]) / h.scale;
                     #[allow(clippy::cast_precision_loss)]
-                    let top = n as f32 * p.item_size;
+                    let mut top = n as f32 * p.item_size;
+                    let mut high = p.item_size;
+                    // (the headings right over it with it, while the view has room)
+                    let mut over = n;
+                    while over > 0 && p.headings.contains(&(over - 1)) && high + p.item_size <= view {
+                        over -= 1;
+                        top -= p.item_size;
+                        high += p.item_size;
+                    }
                     let off = self.scroll_target(k);
-                    let d = nav::reveal_delta(top, p.item_size, off, view);
+                    let d = nav::reveal_delta(top, high, off, view);
                     if d != 0.0 {
                         self.ease_scroll(k, off + d);
                     }
@@ -6661,6 +6774,7 @@ impl Core {
                 }
                 Kind::List => {
                     if let Some(n) = self.widgets.selected_of(k, &p)
+                        && !p.headings.contains(&n)
                         && self.list_row_exposed(hits, h, n)
                     {
                         self.post_if(k, want::PRESS, Ev::Press, Payload::Number(f64::from(n)));
@@ -6748,7 +6862,28 @@ impl Core {
             }
         }
         let items: Vec<Item> = stops.iter().map(|s| s.0).collect();
-        if let Some((_, k, row)) = nav::nav_focus(&items, at, dir).and_then(|i| stops.get(i)) {
+        // (a control that takes Left and Right itself, or a row not entered, which lets neither out: Up and Down reach what
+        //  is beside it, when nothing else is that way)
+        let keeps_sides = cur.is_some_and(|c| {
+            matches!(c.kind, Kind::Slider | Kind::Choice | Kind::Compare | Kind::Tabs)
+                || self.enter_row((c.serial, c.id)).is_some()
+        });
+        // (Left and Right in a tab's panel go to its own controls first: not to one over or under it that is nearer)
+        let panel =
+            cur.filter(|_| matches!(dir, Dir::Left | Dir::Right)).and_then(|c| self.tab_panel((c.serial, c.id)));
+        let in_panel = panel.and_then(|panel| {
+            let own: Vec<Item> = items
+                .iter()
+                .zip(&stops)
+                .map(|(item, s)| Item { shown: item.shown && self.tab_panel(s.1) == Some(panel), ..*item })
+                .collect();
+            nav::nav_focus(&own, at, dir)
+        });
+        if let Some((_, k, row)) = in_panel
+            .or_else(|| nav::nav_focus(&items, at, dir))
+            .or_else(|| keeps_sides.then(|| nav::nav_focus_beside(&items, at, dir)).flatten())
+            .and_then(|i| stops.get(i))
+        {
             let first = row.and_then(|r| self.entered_controls(hits, r).first().map(|h| (h.serial, h.id)));
             self.set_focus(first.or(Some(*k)));
         } else if dir == Dir::Down && on_page && self.pause_footer.enter() {
@@ -6810,6 +6945,20 @@ impl Core {
         true
     }
 
+    /// The panel of its nearest Tabs that control `k` is in.
+    fn tab_panel(&self, k: Key) -> Option<Key> {
+        let nodes = &self.mods.get(&k.0)?.nodes;
+        let mut id = k.1;
+        for _ in 0..crate::caps::DEPTH {
+            let parent = nodes.get(&id)?.parent;
+            if nodes.get(&parent)?.kind == Kind::Tabs {
+                return Some((k.0, id));
+            }
+            id = parent;
+        }
+        None
+    }
+
     /// The first control of Tabs `tk`'s panel shown: the first after it among the window's controls `hits`.
     fn first_in_panel(hits: &[Hit], tk: Key) -> Option<Key> {
         let ti = hits.iter().position(|h| (h.serial, h.id) == tk)?;
@@ -6817,7 +6966,13 @@ impl Core {
         hits[ti + 1..]
             .iter()
             .filter(|h| h.rect[2] > h.rect[0] && h.rect[3] > h.rect[1])
-            .find(|h| h.kind.focusable() && !h.props.disabled && h.kind != Kind::Tabs && !h.props.banner)
+            // (a List with rows too: one control, though its kind is none of the focusable ones)
+            .find(|h| {
+                h.takes_focus()
+                    && h.kind != Kind::Tabs
+                    && !h.props.banner
+                    && (h.kind != Kind::List || h.props.count > 0)
+            })
             .map(|h| (h.serial, h.id))
     }
 

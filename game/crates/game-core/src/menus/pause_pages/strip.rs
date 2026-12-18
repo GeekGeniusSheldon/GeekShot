@@ -12,7 +12,7 @@ const SHOULDER_ROOM: f32 = PROMPT_OFFSET[0] + PROMPT_OUTSET;
 // The stock pause HUD's ten hearts per row, from its canvas edge through the outline and a small gap.
 const HEALTH_ROOM: f32 = 735.0;
 const MIN_PREVIEW_WIDTH: f32 = 18.0;
-const LABEL_PADDING: f32 = 40.0;
+const LABEL_PADDING: f32 = 50.0;
 const TAB_GAP: f32 = 16.0;
 /// The inset from a caption to the midpoint between neighbouring highlights.
 const HIGHLIGHT_PADDING: f32 = LABEL_PADDING + TAB_GAP * 0.5;
@@ -277,10 +277,10 @@ mod tests {
         assert!(!view.overflow());
         assert_eq!(view.tabs.len(), 5);
         assert_eq!(view.tabs[1].label_room(), 313.0);
-        assert_eq!(view.tabs[1].highlight_width(0.0, None), 409.0);
-        assert_eq!(view.tabs[1].highlight_width(2.0, None), 405.0);
-        assert_eq!(view.tabs[1].highlight_width(2.0, Some(281.0)), 377.0);
-        assert_eq!(view.tabs[4].highlight_width(0.0, None), 207.0);
+        assert_eq!(view.tabs[1].highlight_width(0.0, None), 429.0);
+        assert_eq!(view.tabs[1].highlight_width(2.0, None), 425.0);
+        assert_eq!(view.tabs[1].highlight_width(2.0, Some(281.0)), 397.0);
+        assert_eq!(view.tabs[4].highlight_width(0.0, None), 227.0);
         for (i, pair) in view.tabs.windows(2).enumerate() {
             let edge = pair[0].highlight.end;
             assert_eq!(edge, pair[1].highlight.start);

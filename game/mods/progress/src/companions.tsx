@@ -42,7 +42,7 @@ const CORNER_OFF = 0, CORNER_ALWAYS = 2;
 const s = styles({
   // (no exit: an exit is drawn for its time from the panel's last picture, under the Progress window opening over it)
   corner: { flexDirection: "column", gap: 8, padding: { left: 14, right: 14, top: 10, bottom: 12 }, size: { width: 340 },
-    background: "#120f0bec", borderRadius: "$radius", enter: { opacity: 0, translate: { x: 24 }, duration: 0.25 } },
+    background: "$card", borderRadius: "$radius", enter: { opacity: 0, translate: { x: 24 }, duration: 0.25 } },
   head: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   area: { fontSize: 20, fontWeight: "bold", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   count: { fontSize: 15, fontWeight: "bold", color: "$warn", flexShrink: 0 },
@@ -54,7 +54,7 @@ const s = styles({
   storyIcon: { fontSize: 16, color: "$muted" },
   // (a line pinned in the window: the dot the window's rows and map points have, in the icon's corner)
   pinned: { position: "absolute", inset: { right: 0, bottom: 0 }, size: { width: 10, height: 10 }, borderRadius: 5,
-    background: "#e9b949", border: 2, borderColor: "#1b140b" },
+    background: "$accent", border: 2, borderColor: "$accentInk" },
   texts: { flexDirection: "column", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   name: { fontSize: 17 },
   need: { fontSize: 14, color: "$muted" },
@@ -66,42 +66,41 @@ const s = styles({
   // (a label in the world: a chip, its icon then its name, a stem and a dot down to its place; marked, gold)
   pin: { flexDirection: "column", alignItems: "center" },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, padding: { left: 5, right: 10, top: 4, bottom: 4 },
-    borderRadius: 16, background: "#120f0bd8", border: 2, borderColor: "#f3ead760", maxSize: { width: 300 } },
+    borderRadius: 16, background: "$card", border: 2, borderColor: "$border", maxSize: { width: 300 } },
   chipOn: { border: 3, borderColor: "$warn" },
-  chipIcon: { size: { width: 26, height: 26 }, borderRadius: 13, background: "#ffffff18", flexShrink: 0,
+  chipIcon: { size: { width: 26, height: 26 }, borderRadius: 13, background: "$surfaceRaised", flexShrink: 0,
     justifyContent: "center", alignItems: "center" },
   chipTexts: { flexDirection: "column", flexShrink: 1, minSize: { width: 0 } },
-  chipName: { fontSize: 15, color: "#ffffff" },
-  chipNeed: { fontSize: 12, color: "#d8cfb8" },
-  stem: { size: { width: 2, height: 14 }, background: "#f3ead760" },
-  tip: { size: { width: 8, height: 8 }, borderRadius: 4, background: "#f3ead7" },
+  chipName: { fontSize: 15, color: "$inkBright" },
+  chipNeed: { fontSize: 12, color: "$muted" },
+  stem: { size: { width: 2, height: 14 }, background: "$border" },
+  tip: { size: { width: 8, height: 8 }, borderRadius: 4, background: "$ink" },
   gold: { background: "$warn" },
 });
 
 
 // ---- the corner panel ----
 
-/** A line of the corner panel (and of the pause menu's page, `big`): its icon, the game's map icon when it has one (a
+/** A line of the corner panel: its icon, the game's map icon when it has one (a
  *  dot in its corner when pinned), then on two lines its short name (withoutPlace) and, in small, what it needs (pinned
  *  in another area: that area first); with nothing it needs, its name on up to two */
-export function PanelLine({ c, states, line, area, big = false }: { c: Catalogue; states: State[]; line: number;
-  area: string; big?: boolean }): UiNode {
+export function PanelLine({ c, states, line, area }: { c: Catalogue; states: State[]; line: number;
+  area: string }): UiNode {
   const tx = textsNow(), l = c.lines[line], icon = mapIconOf(c, l), need = tx.parts(l)[1];
   // (its icon says its kind and the area's name heads the panel, or is the first word under a line pinned elsewhere:
   //  neither is said again in its name)
   const name = withoutPlace(tx.name(l), [placeName(l.area), tx.place(l.area)]);
   const under = l.area === area ? need : [placeName(l.area), need].filter(Boolean).join(" · ");
-  const k = big ? 1.5 : 1;
   return (
     <Box style={s.line}>
-      <Box style={[s.mark, { size: { width: 26 * k, height: 24 * k } }]}>
-        {icon ? <Icon mapIcon={icon.icon} grey={states[line] === "locked"} style={{ fontSize: 24 * k }} />
-          : <Icon name={KIND_ICONS[kindOf(c, l)] ?? "dot"} style={[s.markIcon, { fontSize: 16 * k }]} />}
-        {isMarked(l.id) ? <Box style={[s.pinned, { size: { width: 10 * k, height: 10 * k }, borderRadius: 5 * k }]} /> : null}
+      <Box style={[s.mark, { size: { width: 26, height: 24 } }]}>
+        {icon ? <Icon mapIcon={icon.icon} grey={states[line] === "locked"} style={{ fontSize: 24 }} />
+          : <Icon name={KIND_ICONS[kindOf(c, l)] ?? "dot"} style={[s.markIcon, { fontSize: 16 }]} />}
+        {isMarked(l.id) ? <Box style={[s.pinned, { size: { width: 10, height: 10 }, borderRadius: 5 }]} /> : null}
       </Box>
       <Box style={s.texts}>
-        <Text style={[s.name, { fontSize: 17 * k }]} maxLines={under ? 1 : 2}>{name}</Text>
-        {under ? <Text style={[s.need, { fontSize: 14 * k }]} maxLines={1}>{under}</Text> : null}
+        <Text style={[s.name, { fontSize: 17 }]} maxLines={under ? 1 : 2}>{name}</Text>
+        {under ? <Text style={[s.need, { fontSize: 14 }]} maxLines={1}>{under}</Text> : null}
       </Box>
     </Box>
   );

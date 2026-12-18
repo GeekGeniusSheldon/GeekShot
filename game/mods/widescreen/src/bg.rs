@@ -30,9 +30,9 @@ pub const SPLITS: usize = 8;
 /// The cut, in widths from the picture's left: its centre, the Equipment page's.
 const SPLIT_AT: f32 = 0.5;
 // Keep each band below 2.4 layout units along the curve.
-const CORNER_STEPS: usize = 18;
+const CORNER_STEPS: usize = 23;
 const HIGHLIGHT_PIECES: usize = 2 * CORNER_STEPS + 1;
-const HIGHLIGHT_RADIUS: f32 = 27.0;
+const HIGHLIGHT_RADIUS: f32 = 34.0;
 const HIGHLIGHT_ART_WIDTH: f32 = 540.0;
 // This area retains the parchment grain and leaves out its transparent edges.
 const HIGHLIGHT_ART_TOP: f32 = 0.22;
@@ -145,9 +145,28 @@ static CORNER: LazyLock<[[f32; 3]; CORNER_STEPS]> = LazyLock::new(|| {
     })
 });
 
+/// The Minus menu's highlight as the game tints it (its record's second colour, linear): an olive that reads as a stain on
+/// the header's brown.
+const OLIVE: [f32; 3] = [0.094_117_65, 0.031_372_55, 0.0];
+/// The two ends of the tint that takes its place, linear: the header's brown, lighter and warmer.
+const TINT: [[f32; 3]; 2] = [[0.202, 0.084, 0.024], [0.138, 0.052, 0.014]];
+
+/// The record's two colours (red, green, blue, opacity each, from its start), the Minus menu's highlight's alone.
+fn tint_highlight(record: u64) {
+    let dark: [Option<f32>; 3] = std::array::from_fn(|i| game_core::mem::read::<f32>(record, 16 + 4 * i as u64));
+    if !dark.iter().zip(OLIVE).all(|(c, olive)| c.is_some_and(|c| (c - olive).abs() < 0.002)) {
+        return;
+    }
+    for (row, colour) in TINT.iter().enumerate() {
+        for (i, c) in colour.iter().enumerate() {
+            let _ = game_core::mem::write::<f32>(record, (16 * row + 4 * i) as u64, *c);
+        }
+    }
+}
+
 /// The button's silhouette is independent of the original texture's shape.
 fn highlight_slices(o: &PictureRecord) -> [[f32; 4]; HIGHLIGHT_PIECES] {
-    let radius = HIGHLIGHT_RADIUS.min(o.w * 0.5).min(o.h * 0.25);
+    let radius = HIGHLIGHT_RADIUS.min(o.w * 0.5).min(o.h * 0.3);
     let inner_top = radius / o.h;
     let mut parts = [[0.0, inner_top, 1.0, 1.0 - inner_top]; HIGHLIGHT_PIECES];
     // Equal angles keep the steps fine near the nearly horizontal ends of the curves.
@@ -295,6 +314,7 @@ pub(crate) fn constants(g: &mut GuestCtx<'_>) {
         _ => false,
     };
     if let Some(scale) = pixels {
+        tint_highlight(site.record);
         let mut parts = highlight_slices(&o);
         let n = compact_slices(&o, scale, &mut parts);
         for &bounds in &parts[..n] {
@@ -444,7 +464,7 @@ mod tests {
                     assert_eq!(spans(after), before);
                     assert!(after.windows(2).all(|s| s[0][3] == s[1][1]));
                     if scale <= 0.5 {
-                        assert!(count <= 21, "{count} draws");
+                        assert!(count <= 26, "{count} draws");
                     }
                 }
             }
@@ -470,7 +490,7 @@ mod tests {
         assert!((sample(slices[0])[1] - HIGHLIGHT_ART_TOP).abs() < 1e-6);
         assert!((sample(slices[HIGHLIGHT_PIECES - 1])[3] - HIGHLIGHT_ART_BOTTOM).abs() < 1e-6);
         assert_eq!(slices[CORNER_STEPS][0], 0.0);
-        assert!((slices[CORNER_STEPS][1] * art.h - 27.0).abs() < 1e-6);
+        assert!((slices[CORNER_STEPS][1] * art.h - HIGHLIGHT_RADIUS).abs() < 1e-6);
         assert_eq!(slices[CORNER_STEPS][2], 1.0);
         for i in 0..CORNER_STEPS {
             let top = slices[i];

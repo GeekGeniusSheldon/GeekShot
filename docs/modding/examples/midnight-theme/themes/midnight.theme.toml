@@ -19,6 +19,8 @@ cardCompact = "#080a18b3"
 sand = "#aab6e6"
 tab = "#1c2142"
 tabHover = "#121530"
+active = "#1c2142"
+rowAlt = "#0a0d1ee6"
 
 [corners]
 radius = 6

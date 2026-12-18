@@ -3023,6 +3023,18 @@ values = [
   { name = "system", doc = "System." },
 ]
 
+[[enum]]
+name = "PauseMenuAfterTab"
+since = "0.1"
+doc = "A stock tab a mod page goes after: the pause menu's, or the Minus menu's Map."
+values = [
+  { name = "collection", doc = "Collection." },
+  { name = "equipment", doc = "Equipment." },
+  { name = "items", doc = "Items." },
+  { name = "system", doc = "System." },
+  { name = "map", doc = "The Minus menu's Map, its last page. A page placed after it is a tab of the Minus menu, not of the pause menu, that R on the Map opens." },
+]
+
 [[record]]
 name = "PauseMenuPagePlacement"
 since = "0.1"
@@ -3031,7 +3043,7 @@ exclusive = true
 doc = "Choose one stock anchor. The default is after System. Tabs in the same gap keep registration order. Passing both `before` and `after` throws ArgumentError."
 fields = [
   { name = "before", type = "PauseMenuStockTab", doc = "The new tab goes in the gap before this stock tab." },
-  { name = "after", type = "PauseMenuStockTab", doc = "The new tab goes in the gap after this stock tab." },
+  { name = "after", type = "PauseMenuAfterTab", doc = "The new tab goes in the gap after this stock tab, or after the Minus menu's Map." },
 ]
 
 [[record]]

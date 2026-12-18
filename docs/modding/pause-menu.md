@@ -8,10 +8,10 @@ Both use the `ui.pausemenu` permission. The System button limit applies only to 
 
 | What you want to do | API or control |
 |---|---|
-| [Create a page](#adding-a-page) | Import `createPausePage` from `longshot/ui`. Pass `{ id, label }` and optionally `{ before: "items" }` or `{ after: "equipment" }`. The result is a `PausePage`. |
+| [Create a page](#adding-a-page) | Import `createPausePage` from `longshot/ui`. Pass `{ id, label }` and optionally `{ before: "items" }` or `{ after: "equipment" }`, or `{ after: "map" }` for [the Minus menu](#a-page-in-the-minus-menu). The result is a `PausePage`. |
 | [Update a tab](#when-a-page-becomes-active) | `page.setLabel(text)`, `page.setVisible(visible)` |
 | [Follow the active page](#when-a-page-becomes-active) | `page.isActive()`, `page.onEnter.on(listener)`, `page.onExit.on(listener)` |
-| [Fill or clear the centre pane](#filling-the-body) | `page.mount(element)` returns a `Mounted` body. Use `body.update(element)`, `body.isMounted` and `body.unmount()`. |
+| [Fill or clear the centre pane](#filling-the-body) | `page.mount(element)` returns a `Mounted` body. Use `body.update(element)`, `body.isMounted` and `body.unmount()`. `page.mount(element, { underFrame: true })` lets it [paint under the frame](#painting-under-the-frame). |
 | [Declare actions in JSX](#declaring-actions-in-jsx) | Import `PauseMenu` from `longshot/ui/kit` and mount `<PauseMenu actions={actions}>…</PauseMenu>` with `page.mount()`. |
 | [Add an action independently](#adding-footer-buttons) | `page.addFooterButton({ label, button })` returns a `PauseMenuFooterButton`. The shortcut is optional. Subscribe with `action.pressed.on(listener)`. |
 | [Change or remove an action](#adding-footer-buttons) | `action.setLabel(text)`, `action.setVisible(visible)`, `action.setEnabled(enabled)`, `action.release()` |
@@ -113,6 +113,19 @@ Pass an optional placement to `createPausePage()` with either `before` or `after
 `{ after: "equipment" }` refer to the same gap. Tabs in the same gap appear in registration
 order. A page with no placement goes after System. TypeScript rejects both keys together.
 The game also checks this for JavaScript callers and throws `ArgumentError`.
+
+#### A page in the Minus menu
+
+`{ after: "map" }` puts the tab in the Minus menu instead, after its Map, the menu's last page:
+Key Items, Threads of Time, Map, then the mod pages in registration order. Only `after` takes `map` (its type,
+`PauseMenuAfterTab`, is not `before`'s); a JavaScript caller passing `before: "map"` gets `ArgumentError`.
+R on the Map opens the first mod page; L and R step through them, L from the first returns to the Map, and R on the
+last stays. Back goes to the page first, as in the pause menu, then closes the menu; Minus and Plus close it at once.
+On Windows, clicking a tab opens it, from any page of the menu. Over a mod page the hidden Map takes no mouse input.
+The page is the same `PausePage` as in the pause menu: its body, footer actions, events and tests work the same way.
+In tests, `game.menu.openPause("map")` opens the Minus menu on its Map and `openPause({ id })` on the page. The F8
+inspector's **Pause** tab lists the pause menu's tabs only: check a Minus menu page in the Minus menu itself (Minus,
+then R from the Map) and in tests.
 
 Each registered page and footer action counts against the mod's heap until release.
 Registration throws `LimitError` if there is too little space. Hiding keeps the registration.
@@ -240,6 +253,15 @@ footer button or a floating window cancels the underlying click. Keyboard and
 controller navigation can scroll a control into view, but Confirm only activates
 it once it is visible. Fully covered controls are skipped, including those beneath a floating
 window's dropdown. A focused window keeps control when the page updates its contents.
+
+#### Painting under the frame
+
+A page that covers the whole menu as the stock Map's parchment does mounts with `page.mount(element, { underFrame:
+true })` (`underFrame` in `mount()`'s pause options). Its drawing then runs up to the header's top and down to the
+menu's foot, where the game's frame, its curls and the footer row draw over it; an element reaches there by a negative
+margin or inset (`inset: { top: -400, bottom: -400 }` is cut to the menu's edges). Its layout, its controls and their
+pointer targets stay in the pane: only the painting runs further. The game's UI textures a page draws to look like the
+game's menus are `d.image("uiTexture:" + name)` ([the list](ui.md#pictures-and-icons)).
 
 ### Using the lower-level API
 
@@ -435,6 +457,8 @@ The inspector key can be rebound.
    If a turn is still in progress or the mod reloaded, let the list refresh and select the target again.
    If a replacement layout lacks the required panes, **Jump** is disabled for all tabs. The inspector
    marks affected mod tabs **Unavailable** and still shows their registered footer actions.
+4. A page placed `{ after: "map" }` is not listed: it is the Minus menu's (see
+   [A page in the Minus menu](#a-page-in-the-minus-menu)).
 
 Using F8 requires no additional permissions for the mod being tested. Check the actual animations,
 sounds, pointer targets and display settings in the game.
@@ -462,6 +486,16 @@ incoming page during the turn. The UI routes input to the active registration, s
 new page can reuse a released id without receiving the old page's pending clicks.
 If a replacement layout lacks the required carousel panes, the menu uses the stock
 tabs and controls until the panes are available again. Registrations stay intact.
+
+The Minus menu shares the pause menu's overlay, its field `+0x354` naming the page shown (Key Items 10, Threads of
+Time 0, Map 3). Its mod pages follow the Map: the game stays on the Map underneath, its picture hidden (the map
+screen's `MapMenu_00` root pane), while the registry routes the controller to the mod page and the header adds the tabs
+after the game's three, in the Minus menu's own caption look. Turning back to the Map shows it again. Closed on a
+mod page, the menu opens on that page the next time. The pause
+menu's own values of `+0x354` are others (Collection 7, Equipment 4, Items 5, System 8), so the overlay is the Minus
+menu's only while it holds one of these three. The menu is closed once its overlay has stopped for 100 ms after Back,
+Minus or Plus went to the game; with a mod page shown and nothing sent to close it, a longer gap is a hitch, and the
+page keeps the controller for up to a second.
 
 The shared tab highlight, page motion and backdrop clipping work with Widescreen switched off.
 The Widescreen system mod fits the native pause graphics to narrower pictures.

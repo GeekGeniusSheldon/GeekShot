@@ -677,7 +677,7 @@ static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {
     case VK_RETURN: in.nav |= MKW_UI_NAV_CONFIRM; break;
     case VK_ESCAPE: in.nav |= MKW_UI_NAV_BACK; break;
     case VK_DELETE: in.nav |= MKW_UI_NAV_RESET; break;
-    // (Q and E, Home and End, the menu's tab keys, W, A, S and D (Core::menu_keys), Page Up and Page Down
+    // (Q and R, Home and End, the menu's tab keys, W, A, S and D (Core::menu_keys), Page Up and Page Down
     //  (Core::page_keys): UI's own, not while a text field is typed into or a Keybind listens)
     default: break;
     }

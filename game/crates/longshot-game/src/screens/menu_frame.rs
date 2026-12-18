@@ -29,24 +29,21 @@ pub const LINE_SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff02;
 /// An image's width, height and RGBA bytes.
 type Pixels = (u32, u32, Arc<[u8]>);
 
-/// Logo `i`'s pixels, decoded once a run (the menu sends them again each time it opens, and the present that opens it
+/// The logo's pixels, decoded once a run (the menu sends them again each time it opens, and the present that opens it
 /// is where they are sent: a PNG decoded there each time held that present up).
-fn logo_pixels(i: usize) -> Option<Pixels> {
-    static DECODED: [std::sync::OnceLock<Option<Pixels>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+fn logo_pixels() -> Option<Pixels> {
+    static DECODED: std::sync::OnceLock<Option<Pixels>> = std::sync::OnceLock::new();
     DECODED
-        .get(i)?
         .get_or_init(|| {
-            let img = content::assets::png::decode_rgba(LOGOS.get(i)?.2, 1024).ok()?;
+            let img = content::assets::png::decode_rgba(LOGO.2, 1024).ok()?;
             Some((img.width, img.height, Arc::from(img.rgba)))
         })
         .clone()
 }
 
-/// The legacy mark and the Modern dark mark. Separate ids keep both valid across theme changes.
-const LOGOS: [(u32, &str, &[u8]); 2] = [
-    (0x7fff_ff01, "longshot.png", include_bytes!("../../../../../assets/longshot.png")),
-    (0x7fff_ff02, "longshot-standalone.png", include_bytes!(concat!(env!("OUT_DIR"), "/longshot-standalone.png"))),
-];
+/// The logo, every theme's: its image's id, name and PNG.
+const LOGO: (u32, &str, &[u8]) =
+    (0x7fff_ff02, "longshot-standalone.png", include_bytes!(concat!(env!("OUT_DIR"), "/longshot-standalone.png")));
 const MODERN_DARK: i32 = 0;
 const RIBBON: [[u8; 3]; 5] =
     [[0xa2, 0x46, 0x28], [0xf6, 0xc4, 0x53], [0xe6, 0xc9, 0xa0], [0x7c, 0xc2, 0x43], [0x50, 0x65, 0x2d]];
@@ -98,6 +95,7 @@ pub struct FrameIn {
 }
 
 impl FrameIn {
+    /// Modern dark has the ribbon over its banner.
     fn branded(&self) -> bool {
         self.theme == MODERN_DARK
     }
@@ -350,8 +348,8 @@ fn build(f: &FrameIn) -> Built {
         t.node(ribbon, "Canvas", &format!(r#""size":{{"width":{w:.1},"height":{h:.1}}}"#), "")
     });
     let side = v(pane.brand_width);
-    let gap =
-        if f.branded() { banner_dp * if f.compact { 17.0 } else { 19.0 } } else { 10.0 * pane.unit * m.density() };
+    // (every theme's: the logo and its name are one mark)
+    let gap = banner_dp * if f.compact { 17.0 } else { 19.0 };
     let left = t.node(
         banner,
         "Box",
@@ -366,17 +364,13 @@ fn build(f: &FrameIn) -> Built {
         left,
         "Image",
         &format!("\"size\":{{\"width\":{lh:.1},\"height\":{lh:.1}}},\"flexShrink\":0"),
-        &format!(",\"src\":{},\"fit\":\"contain\"", js(LOGOS[usize::from(f.branded())].1)),
+        &format!(",\"src\":{},\"fit\":\"contain\"", js(LOGO.1)),
     );
     let word_size = banner_size(24.0);
-    let word_style = if f.branded() {
-        format!(
-            r#""fontSize":{word_size:.1},"font":"display","fontWeight":900,"letterSpacing":{:.3},"color":"$ink""#,
-            -0.015 * word_size
-        )
-    } else {
-        format!(r#""fontSize":{word_size:.1},"fontWeight":"bold","color":"$ink""#)
-    };
+    let word_style = format!(
+        r#""fontSize":{word_size:.1},"font":"display","fontWeight":900,"letterSpacing":{:.3},"color":"$ink""#,
+        -0.015 * word_size
+    );
     t.text(left, &word_style, "Longshot");
     // (left of the banner's action, the page's power menu, and right of the tabs' room while a page is hosted: the
     //  action's word makes it wider than its icon alone)
@@ -597,7 +591,7 @@ pub struct MenuFrame {
     shadow: Shadow,
     line: Shadow,
     shown: Option<FrameIn>,
-    logo_sent: [bool; LOGOS.len()],
+    logo_sent: bool,
     /// The nodes shown, each one's style id, and the first style id never used.
     tree: Tree,
     styles: Vec<u32>,
@@ -636,12 +630,9 @@ impl MenuFrame {
             self.shadow = Shadow::default();
             self.line = Shadow::default();
             self.tree = Tree::default();
-            for (sent, (_, src, _)) in self.logo_sent.into_iter().zip(LOGOS) {
-                if sent {
-                    send(Msg::ImageGone { mod_serial: SERIAL, src: Arc::from(src) });
-                }
+            if std::mem::take(&mut self.logo_sent) {
+                send(Msg::ImageGone { mod_serial: SERIAL, src: Arc::from(LOGO.1) });
             }
-            self.logo_sent = [false; LOGOS.len()];
             send(Msg::Gone(SERIAL));
             send(Msg::Gone(LINE_SERIAL));
             return;
@@ -684,11 +675,10 @@ impl MenuFrame {
         if !changes.is_empty() {
             send(Msg::Batch { mod_serial: SERIAL, id: Arc::from(ID), name: Arc::from("Longshot"), changes });
         }
-        let logo = usize::from(f.branded());
-        if !self.logo_sent[logo] {
-            self.logo_sent[logo] = true;
-            let (id, src, _) = LOGOS[logo];
-            if let Some((width, height, rgba)) = logo_pixels(logo) {
+        if !self.logo_sent {
+            self.logo_sent = true;
+            let (id, src, _) = LOGO;
+            if let Some((width, height, rgba)) = logo_pixels() {
                 send(Msg::Image { mod_serial: SERIAL, src: Arc::from(src), id, width, height, rgba });
             }
         }
@@ -793,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ribbon_and_display_wordmark_are_confined_to_the_modern_dark_header() {
+    fn every_theme_has_the_same_logo_and_wordmark_and_modern_dark_alone_the_ribbon() {
         use game_ui::{core::Core, draw::batch, input::Input, style::rgba8};
 
         for compact in [false, true] {
@@ -825,8 +815,8 @@ mod tests {
             let other = build(&FrameIn { theme: 1, ..f });
             assert!(other.ribbon.is_none());
             let other = other.tree.ops();
-            assert!(!other.contains(r#""font":"display""#));
-            assert!(other.contains(LOGOS[0].1));
+            assert!(other.contains(r#""font":"display""#));
+            assert!(other.contains(LOGO.1));
         }
     }
 
@@ -1069,16 +1059,15 @@ mod tests {
         m.tick(Some(input(true, false, 1920.0)), &mut |x| sent.push(x));
         assert!(sent.is_empty());
         m.tick(Some(FrameIn { theme: 1, ..input(true, false, 1920.0) }), &mut |x| sent.push(x));
-        assert!(sent.iter().any(|msg| matches!(msg, Msg::Image { src, .. } if src.as_ref() == LOGOS[0].1)));
+        assert!(!sent.iter().any(|msg| matches!(msg, Msg::Image { .. })), "another theme: the same logo");
         sent.clear();
         m.tick(Some(input(true, false, 1920.0)), &mut |x| sent.push(x));
         assert!(!sent.iter().any(|msg| matches!(msg, Msg::Image { .. })));
         sent.clear();
         m.tick(None, &mut |x| sent.push(x));
         assert!(matches!(&sent[..], [
-            Msg::ImageGone { mod_serial: SERIAL, src: legacy },
-            Msg::ImageGone { mod_serial: SERIAL, src: modern },
+            Msg::ImageGone { mod_serial: SERIAL, src },
             Msg::Gone(SERIAL), Msg::Gone(LINE_SERIAL),
-        ] if legacy.as_ref() == LOGOS[0].1 && modern.as_ref() == LOGOS[1].1));
+        ] if src.as_ref() == LOGO.1));
     }
 }

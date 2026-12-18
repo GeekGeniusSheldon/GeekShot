@@ -248,7 +248,7 @@ fn read_map_icons() -> Result<MapIconSet, String> {
     let mut raw = HashMap::new();
     for t in content::textures::brtis(&b, b.len() as u64).unwrap_or_default() {
         if t.kind == content::textures::Kind::Plain2d
-            && t.name.starts_with(MAP_ICON_STEM)
+            && (t.name.starts_with(MAP_ICON_STEM) || api::services::images::UI_TEXTURES.contains(&t.name.as_str()))
             && let Some(data) = t.bytes(&b)
         {
             let data = data.to_vec();
@@ -299,6 +299,39 @@ impl api::services::host::ItemIcons for ItemIcons {
             Err(why) => return Err(why.clone()),
         };
         set.icon(name, |t, data| decode_waiting(t, data, "its icon"))
+    }
+
+    fn ui_texture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        let mut icons = MAP_ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+        let set = match icons.get_or_insert_with(read_map_icons) {
+            Ok(set) => set,
+            Err(why) => return Err(why.clone()),
+        };
+        if !set.raw.contains_key(name) {
+            return Err("the game has no UI texture of that name".into());
+        }
+        set.icon(name, |t, data| {
+            let (w, h, mut px) = decode_waiting(t, data, "its texture")?;
+            if one_channel(t.format) {
+                masked(&mut px);
+            }
+            Ok((w, h, px))
+        })
+    }
+}
+
+/// Whether a texture of `format` (a BNTX format: its type in the high byte) has one channel, R8 or BC4: the layouts'
+/// masks, which they tint.
+fn one_channel(format: u32) -> bool {
+    matches!(format >> 8, 0x02 | 0x1d)
+}
+
+/// A one-channel mask as the decoder gives it (its value in red, green and blue, opaque) made white with the value its
+/// alpha, so a tint colours it as the game's layouts do.
+fn masked(px: &mut [u8]) {
+    for p in px.as_chunks_mut::<4>().0 {
+        p[3] = p[0];
+        p[..3].fill(255);
     }
 }
 
@@ -581,6 +614,15 @@ mod tests {
         assert_eq!(set.icon("MapIconOk", decode).unwrap().0, 8);
         assert_eq!(set.decoded_bytes, 8 * 8 * 4);
         assert!(set.icon("MapIconOk", never).is_ok(), "the second ask is the kept one");
+    }
+
+    #[test]
+    fn a_one_channel_ui_texture_is_a_white_mask_its_grey_the_alpha() {
+        assert!(one_channel(0x0201) && one_channel(0x1d01), "R8 and BC4");
+        assert!(!one_channel(0x0b01) && !one_channel(0x1a01) && !one_channel(0x1e01), "RGBA8, BC1, BC5: their colours");
+        let mut px = vec![0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255];
+        masked(&mut px);
+        assert_eq!(px, [255, 255, 255, 0, 255, 255, 255, 128, 255, 255, 255, 255]);
     }
 
     #[test]

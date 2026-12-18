@@ -83,7 +83,10 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 Every input is controlled (`value`, `onChange`) and takes `disabled`, `label`, `help`, `focusKey`, `autoFocus`,
 `onFocus`, `onBlur` and `onReset`. Disabled, every kit input is dimmed as a disabled Button is. The `*Base` primitives are what the kit's controls are made of: a mod takes its
 controls from the kit ([below](#the-kit)), and a `*Base` only to build a control of its own look. A `Slider` shows its value at its end: its own text of the step (`options`: `"Native"`, `"Auto"`) or the number and its
-`unit`. A `Window` with `fullscreen` fills the screen and is never dragged. A `Scroll` keeps its `selected` child (an
+`unit`. A `Window` with `fullscreen` fills the screen and is never dragged (popped out, with `popOut`, it has its `width`
+and `height`). A `List`'s row takes its root's `hover` style under the pointer and its `focus` style while it is the
+selected row of a List with the focus (the keys' and the pad's mode), as a `Pressable` does. `headings` names the
+rows that are titles of the others: the selection passes them over. A `Scroll` keeps its `selected` child (an
 index) in view, and a `Scroll` or a `List` with `follow: "end"` stays at its end until the player scrolls back from it.
 
 The game does the behaviour of each in Rust, with as little look of its own as it can: hovering and pressing, the
@@ -138,7 +141,7 @@ const s = styles({
   style each frame, which costs a definition sent and resolved each time.
 - **Tokens.** A colour is `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a theme token: `$ink`, `$inkBright`, `$muted`, `$accent`,
   `$accentInk`, `$danger`, `$warn`, `$good`, `$surface`, `$surfaceRaised`, `$surfaceSunken`, `$border`, `$focus`, `$shade`, `$selected`,
-  `$hover`, `$card` and `$cardCompact` (a card over the live game, 90% and 70% opaque: the Insert menu's), `$sand` (soft ink: a tab's title, a Choice's chevrons, a key cap) and `$sandInk` (text on it), `$shadow` (a raised box's soft shadow), `$tab` and `$tabHover` (the selected tab's fill and one under the pointer), `$backdrop`,
+  `$hover`, `$card` and `$cardCompact` (a card over the live game, 90% and 70% opaque: the Insert menu's), `$sand` (soft ink: a tab's title, a Choice's chevrons, a key cap) and `$sandInk` (text on it), `$shadow` (a raised box's soft shadow), `$tab` and `$tabHover` (the selected tab's fill and one under the pointer), `$active` (what is chosen on a page: a row, a button) and `$rowAlt` (every other row of a striped list), `$backdrop`,
   `$backdropGlow`, `$wordmark` (the last three the start-up screen's). A length is virtual px of
   the 1920 x 1080 screen, `"n%"`, `"auto"` or a size token: `$text.small`, `$text.body`, `$text.large`, `$text.title`,
   `$space.0` to `$space.8`, `$radius`, `$radius.small` (a checkbox's corners), `$radius.pill` (round ends; small corners in Classic), `$radius.card` and `$radius.tab` (a card's over the game and a tab's; every radius is the same in Modern dark and Modern blue, and smaller in Classic), `$row`, `$tab` (a header tab's height), `$icon` (a control's icon: a chevron, a check). Tokens are
@@ -312,7 +315,7 @@ Field's control one width, 55% of the row and at least 280, its label the rest o
 across the row, from the labels' start to the controls' end; `behind`: what is drawn behind the row's label and control, [below](#a-fill-behind-a-row)), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
 the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scrolling in the room left; `page`: its name, its place kept by it), `Pages` (pages shown one at a time, each whole from its first frame), `SubPage` (a page a link opened: a small Back button before its title, then its rows), `Note` (a line of plain text: `tone` muted or danger, `small`) and `Fact` (a label and its value), both from where the rows' labels start, and
-`PickList` (one value of a few, each a button of its own under headings, the current one checked and focused:
+`PickList` (one value of a few, each a row of its own under headings, the current one checked and focused:
 a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
 `Choice`; [below](#picker-pages-and-checklists)),
 `ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
@@ -530,7 +533,9 @@ What each part gives, and where it lives:
   Without that part a click anywhere opens the list.
 - **Tabs** (engine): each title as wide as its label, the bar scrolling when they do not fit; Left and Right on the bar
   change the tab and keep the focus there; a click changes it and leaves the focus on the bar (with no ring, as a
-  browser's); Down, or the tab keys and shoulder buttons, go to the tab's first control.
+  browser's); Down, or the tab keys and shoulder buttons, go to the tab's first control. `titlesAt="end"` puts the titles
+  at the end of their strip, beside a title of yours at its start; `prompts` shows the tab keys' caps either side of
+  them, as the Insert menu's header does (the controller's shoulders, or Q and R, which then turn a window's tabs too).
 - **The highlight** (engine): one look for every control, a 2 px edge in `$focus`. With the keys and the pad the
   focus lights its whole row (a Box with `focusRow`, as every labelled `Field` is: label and control together), or
   the control when it has no row. The pointer adds a fill without an outline to the target under it.
@@ -551,9 +556,9 @@ What each part gives, and where it lives:
 - **Page Up and Page Down** (engine): the previous and the next `Section`: its title comes to the top of the view (as far
   as the page scrolls) and has the focus, so the arrows go on from it. A shut section counts, and stays shut; the rows
   before the first title are one too. A page with no sections scrolls by a view. **Home and End** are the previous and
-  the next tab, as Q and E. Not while a text field is typed into, a `Keybind` listens or a dropdown is open.
-- **Keys on a hosted page** (engine): W, A, S and D are the arrows, Q and E the tab keys, Space is Enter, by the
-  keys' places (AZERTY's Z, Q, S, D and A, E), except while a text field is typed into or a Keybind listens.
+  the next tab, as Q and R. Not while a text field is typed into, a `Keybind` listens or a dropdown is open.
+- **Keys on a hosted page** (engine): W, A, S and D are the arrows, Q and R the tab keys, Space is Enter, by the
+  keys' places (AZERTY's Z, Q, S, D and A, R), except while a text field is typed into or a Keybind listens.
 - **The frame** (host): a page hosted in the Insert menu (`surface: "settings"`; a mod's page in the Mods tab is a
   `ModPage` of it) sits in the menu's card (`$card` over the live game, two fifths of the screen wide), with a help card
   beside it showing the focused control's `label` and `help` (while the pointer is the last input, those of the row under it, a disabled one's too; hovering moves no focus), and a controller bar of hints in the keys'
@@ -648,9 +653,9 @@ again when you draw.
 
 ## The focus: the controller's navigation
 
-There is one focus model, the Insert menu's: the arrows and the D-pad move the focus to the nearest control that way on
-the screen (a `List` row by row), Enter and A press, Left and Right change a `Slider` or a `Choice`, the shoulders and
-Home and End switch a window's `Tabs`, Page Up and Page Down go by its page's sections, Back closes what is open inside before the window. A tab the player
+There is one focus model, the Insert menu's: the arrows (W, A, S and D too) and the D-pad move the focus to the nearest control that way on
+the screen (a `List` row by row; Left and Right in a tab to its own controls first, Up and Down not to one beside), Enter and A press, Left and Right change a `Slider` or a `Choice`, the shoulders and
+Home and End (Q and R too, for a `Tabs` with `prompts`) switch a window's `Tabs`, Page Up and Page Down go by its page's sections, Back closes what is open inside before the window. A tab the player
 switches to gives the focus to its panel's first control (not the `Tabs`) once the mod shows that panel. The mouse
 hovers and clicks; typing goes to the text field with the focus. A mod hints with `focusKey` and `autoFocus`; it cannot
 break the order, which is the layout's.
@@ -747,6 +752,21 @@ game's files as an item's icon is. The game's pictures are larger than an image 
 x 2 pixels averaged) until it fits the caps above, so its pixels' size is not the file's; its proportions stay, and
 `fit` places it in its box as a PNG's. A Canvas's `d.image` takes `"map:" + name` and `"mapIcon:" + name` too
 (`"mapIcon:" + name + "/" + frame` for a `mapIconFrame`, then `"?grey"` for a `grey` one).
+
+A Canvas's `d.image` also draws the game's own UI textures, so a page can be dressed as the game's menus:
+`"uiTexture:" + name`, the texture whole (never cut to its drawn part, so a frame's pieces stay in place), read from the
+player's game as the map icons are. A one-channel texture is a mask: it comes white, its grey the alpha, for `tint` to
+colour as the game's layouts do. The names a mod draws are these (`UI_TEXTURES` in
+`game/crates/api/src/services/images.rs`); any other is refused:
+
+| Name | What it is |
+|---|---|
+| `NextActionWinBg_00`, `NextActionWinBg_01`, `NextActionWinBg_02`, `NextActionWinDeco_00` | the objective box: its worn edge, fill, grain and the braid down its side |
+| `NextActionDot_00` | the diamond before a line |
+| `LocationDecoLine_01`, `OptionSeparateMark_00` | a title's rule end (diamond and curl), the separator's knot |
+| `ChallengeIndexBg_01`, `ChallengeSelect_00` | a list row's grain, the selected row's white bar |
+| `ValidItemBase_00`, `ValidItemBase_01`, `SelectItemBaseGlow_00` | a slot's fill, its frame, the selected slot's glow |
+| `CmnBtnCursorGlow_00`, `CmnBtnCursorLine_00` | the cursor's glow and line round a selected button |
 
 ### A live before and after
 

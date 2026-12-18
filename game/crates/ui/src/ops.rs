@@ -202,6 +202,9 @@ pub enum Surface {
     Pause {
         /// Hash of the page's id, compared only within this mod.
         id: u64,
+        /// It paints under the menu's frame (`underFrame`): up to the header's top and the menu's foot, where the
+        /// game's frame and footer row draw over it, as the stock Map's parchment runs; its input stays in its body.
+        under: bool,
     },
     /// The whole screen, over everything else: the engine's own screens alone (the start-up screen,
     /// `longshot-game` `screens`). No batch mounts it ("screen" is no surface a mod names): the engine sends its mount.
@@ -473,6 +476,13 @@ pub struct NodeProps {
     pub no_title_bar: bool,
     /// A Window's `popOut={true}`: its title bar has a pop-out box (left out, it stays in the game's picture).
     pub pop_out: bool,
+    /// A List's `headings`: the rows that are titles of the others, which the selection passes over.
+    pub headings: Arc<[u32]>,
+    /// A Tabs' `titlesAt` "end": its titles at the strip's end, not its start (a title of the mod's beside them).
+    pub titles_end: bool,
+    /// A Tabs' `prompts`: the tab keys' caps either side of its titles (Q and R, or the controller's shoulders), as the
+    /// Insert menu's header has them; Q and R then turn it in a window with the focus, as on the Insert menu's page.
+    pub prompts: bool,
     /// A Window's `popOutOnTop`: popped out, its system window is asked to stay above ordinary windows, as its mod's
     /// author chose; else it is a window like any (the game's covers it when the game is in front).
     pub pop_out_on_top: bool,
@@ -601,6 +611,10 @@ pub const MAP_PREFIX: &str = "map:";
 /// An Icon's `src` for one of the game's map icons (`<Icon mapIcon>`): this, then the icon's name, then `/` and its
 /// `mapIconFrame`'s when it has one, then [`MAP_ICON_GREY`] when it is `grey`.
 pub const MAP_ICON_PREFIX: &str = "mapIcon:";
+
+/// A Canvas image's `src` for one of the game's UI textures (its menus' frames, rules and cursors): this, then the
+/// texture's name, one of `api`'s `UI_TEXTURES`.
+pub const UI_TEXTURE_PREFIX: &str = "uiTexture:";
 
 /// The end of a map icon's `src` shown in grey (`<Icon mapIcon grey>`).
 pub const MAP_ICON_GREY: &str = "?grey";
@@ -1045,6 +1059,24 @@ impl NodeProps {
                 // (on unless given false: a window has its title bar by default)
                 "titleBar" => self.no_title_bar = on(&[K::Window])? && !boolean(v, k)?,
                 // (off unless given true: a window pops out only when its mod opts in)
+                "headings" => {
+                    self.headings = given(on(&[K::List])?, || {
+                        v.as_array()
+                            .filter(|a| a.len() <= caps::HEADINGS)
+                            .and_then(|a| {
+                                a.iter()
+                                    .map(|x| x.as_u64().and_then(|n| u32::try_from(n).ok()))
+                                    .collect::<Option<Arc<[u32]>>>()
+                            })
+                            .ok_or_else(|| format!("a list of at most {} rows' indices", caps::HEADINGS))
+                    })?
+                    .unwrap_or_default();
+                }
+                "titlesAt" => {
+                    self.titles_end =
+                        given(on(&[K::Tabs])?, || pick(v, k, &[("start", false), ("end", true)]))?.unwrap_or(false);
+                }
+                "prompts" => self.prompts = flag(&[K::Tabs])?,
                 "popOut" => self.pop_out = flag(&[K::Window])?,
                 "closeOn" => self.close_on = text_of(&[K::Window], 64)?,
                 "dock" => self.dock = given(on(&[K::Window])?, || pick(v, k, &DOCKS))?,
@@ -1075,6 +1107,7 @@ impl NodeProps {
             + s(&self.title)
             + s(&self.close_on)
             + if kind == Kind::Tabs { self.options.iter().map(|o| o.len() + 16).sum::<usize>() } else { 0 }
+            + 4 * self.headings.len()
             + self.style.as_ref().map_or(0, |l| 16 + 4 * l.len())
             + 16 * 8
     }
@@ -1166,7 +1199,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         Some("settings" | "debug" | "world") => &[],
         Some("slot") => &["hash"],
         Some("map") => &["map"],
-        Some("pause") => &["id"],
+        Some("pause") => &["id", "underFrame"],
         _ => {
             return Err(
                 "its surface is \"hud\", \"window\", \"settings\", \"debug\", \"pause\", \"world\", \"slot\" or \"map\"".into(),
@@ -1230,7 +1263,8 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
                         && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
                 })
                 .ok_or("a pause mount needs a registered page id")?;
-            Surface::Pause { id: slot_hash("", id) }
+            let under = get("underFrame").map(|v| boolean(v, "underFrame")).transpose()?.unwrap_or(false);
+            Surface::Pause { id: slot_hash("", id), under }
         }
         Some("settings") => Surface::Settings,
         _ => Surface::Debug,

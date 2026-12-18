@@ -93,6 +93,10 @@ pub enum ColorToken {
     Tab,
     /// A tab's under the pointer.
     TabHover,
+    /// What is chosen on a page (a row, a button, one of its tabs): a quiet fill, its mark in `Selected`.
+    Active,
+    /// Every other row of a striped list.
+    RowAlt,
     /// A raised box's soft shadow (a card's, a list's).
     Shadow,
     /// Text on sand (a key cap's).
@@ -100,7 +104,7 @@ pub enum ColorToken {
 }
 
 impl ColorToken {
-    const ALL: [(&'static str, ColorToken); 26] = [
+    const ALL: [(&'static str, ColorToken); 28] = [
         ("ink", ColorToken::Ink),
         ("inkBright", ColorToken::InkBright),
         ("muted", ColorToken::Muted),
@@ -125,6 +129,8 @@ impl ColorToken {
         ("sand", ColorToken::Sand),
         ("tab", ColorToken::Tab),
         ("tabHover", ColorToken::TabHover),
+        ("active", ColorToken::Active),
+        ("rowAlt", ColorToken::RowAlt),
         ("shadow", ColorToken::Shadow),
         ("sandInk", ColorToken::SandInk),
     ];

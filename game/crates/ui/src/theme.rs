@@ -33,7 +33,7 @@ const BUILTIN_FILES: [&str; 3] = [
 pub struct Theme {
     /// One more each time it changes.
     pub generation: u64,
-    colors: [[f32; 4]; 26],
+    colors: [[f32; 4]; 28],
     corners: Corners,
     sizes: Sizes,
 }
@@ -109,7 +109,8 @@ fn apply(text: &str, theme: &mut Theme) -> Result<String, String> {
                 }
             }
             "colors" => {
-                for (token, v) in table(v, "[colors]")? {
+                let colors = table(v, "[colors]")?;
+                for (token, v) in colors {
                     let t = ColorToken::by_name(token)
                         .ok_or_else(|| format!("[colors] has no \"{token}\" (\"ink\", \"accent\", \"surface\" ...)"))?;
                     let c = v.as_str().filter(|s| !s.starts_with('$')).and_then(|s| parse_color(s).ok());
@@ -117,6 +118,16 @@ fn apply(text: &str, theme: &mut Theme) -> Result<String, String> {
                         return Err(format!("colors.{token} is \"#rrggbb\", \"#rrggbbaa\" or \"transparent\""));
                     };
                     theme.colors[t.index()] = c;
+                }
+                // (a theme older than these two: near its own colours, not Modern dark's)
+                for (new, like, from) in
+                    [("active", "surfaceRaised", ColorToken::SurfaceRaised), ("rowAlt", "surface", ColorToken::Surface)]
+                {
+                    if let (false, true, Some(t)) =
+                        (colors.contains_key(new), colors.contains_key(like), ColorToken::by_name(new))
+                    {
+                        theme.colors[t.index()] = theme.colors[from.index()];
+                    }
                 }
             }
             "corners" => {
@@ -174,7 +185,7 @@ fn builtins() -> &'static [Parsed; 3] {
     static B: OnceLock<[Parsed; 3]> = OnceLock::new();
     B.get_or_init(|| {
         let nothing =
-            Theme { generation: 1, colors: [[0.0; 4]; 26], corners: Corners::default(), sizes: Sizes::default() };
+            Theme { generation: 1, colors: [[0.0; 4]; 28], corners: Corners::default(), sizes: Sizes::default() };
         let read = |i: usize, over: &Theme| {
             let mut theme = over.clone();
             // (the files are compiled in and read by the tests: never refused)
@@ -309,7 +320,7 @@ mod tests {
     #[test]
     fn modern_darks_file_sets_every_token() {
         let nothing =
-            Theme { generation: 1, colors: [[-1.0; 4]; 26], corners: Corners::default(), sizes: Sizes::default() };
+            Theme { generation: 1, colors: [[-1.0; 4]; 28], corners: Corners::default(), sizes: Sizes::default() };
         let mut t = nothing.clone();
         assert_eq!(apply(BUILTIN_FILES[0], &mut t).unwrap(), "Modern dark");
         assert!(t.colors.iter().all(|c| c[0] >= 0.0), "every colour set");
@@ -382,5 +393,16 @@ mod tests {
         assert!(
             plain.clone().for_language("en") == plain && plain.for_language("ja").size(SizeToken::TextBody) == body
         );
+    }
+
+    #[test]
+    fn a_theme_without_the_chosen_colour_takes_its_own_raised_one() {
+        let of = |text: &str, t| parse(text).unwrap().theme.color(Color::Token(t));
+        let own = "name = \"A\"\n[colors]\nsurfaceRaised = \"#102030\"\nsurface = \"#203040\"";
+        assert_eq!(of(own, ColorToken::Active), rgba8(16, 32, 48, 255));
+        assert_eq!(of(own, ColorToken::RowAlt), rgba8(32, 48, 64, 255));
+        let given = format!("{own}\nactive = \"#405060\"");
+        assert_eq!(of(&given, ColorToken::Active), rgba8(64, 80, 96, 255));
+        assert_eq!(of("name = \"A\"", ColorToken::Active), rgba8(0x3b, 0x2c, 0x20, 255), "none of them: Modern dark's");
     }
 }

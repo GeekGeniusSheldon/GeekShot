@@ -28,6 +28,11 @@ pub struct Item {
 /// (the old UI's `nav`): its index, or `None` when there is none that way. With no `cur`, the first.
 #[must_use]
 pub fn nav(rects: &[[f32; 4]], cur: Option<usize>, dir: Dir) -> Option<usize> {
+    nav_by(rects, cur, dir, false)
+}
+
+/// [`nav`], the controls beside `cur` reached by Up and Down too when `sides`.
+fn nav_by(rects: &[[f32; 4]], cur: Option<usize>, dir: Dir, sides: bool) -> Option<usize> {
     if rects.is_empty() {
         return None;
     }
@@ -41,6 +46,10 @@ pub fn nav(rects: &[[f32; 4]], cur: Option<usize>, dir: Dir) -> Option<usize> {
             continue;
         }
         let (bcx, bcy) = ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5);
+        // (a control beside it, a column of its own whose middle is a little higher or lower: not above nor below)
+        if !sides && matches!(dir, Dir::Up | Dir::Down) && beside(a, *b) {
+            continue;
+        }
         let (along, across, off) = match dir {
             Dir::Up | Dir::Down => {
                 let behind = if dir == Dir::Up { bcy >= acy - 0.5 } else { bcy <= acy + 0.5 };
@@ -68,11 +77,29 @@ pub fn nav(rects: &[[f32; 4]], cur: Option<usize>, dir: Dir) -> Option<usize> {
     best
 }
 
+/// Whether `b` is beside `a`: none of it above or below `a`'s width, and more than half of the lower of the two level
+/// with the other.
+fn beside(a: [f32; 4], b: [f32; 4]) -> bool {
+    let apart = a[0].max(b[0]) >= a[2].min(b[2]);
+    let level = a[3].min(b[3]) - a[1].max(b[1]);
+    apart && level > 0.5 * (a[3] - a[1]).min(b[3] - b[1])
+}
+
 /// Where `dir` moves the focus from `cur` among `items` (the old UI's `nav_focus`): among the controls that show, and
 /// `cur`. The caller says which show: a control scrolled out of its view counts as shown (the focus scrolls it in),
 /// one hidden otherwise does not.
 #[must_use]
 pub fn nav_focus(items: &[Item], cur: Option<usize>, dir: Dir) -> Option<usize> {
+    focus_by(items, cur, dir, false)
+}
+
+/// [`nav_focus`] for a control Left and Right cannot leave: Up and Down reach the controls beside it too.
+#[must_use]
+pub fn nav_focus_beside(items: &[Item], cur: Option<usize>, dir: Dir) -> Option<usize> {
+    focus_by(items, cur, dir, true)
+}
+
+fn focus_by(items: &[Item], cur: Option<usize>, dir: Dir, sides: bool) -> Option<usize> {
     let mut rects = Vec::with_capacity(items.len());
     let mut index = Vec::with_capacity(items.len());
     let mut at = None;
@@ -85,7 +112,7 @@ pub fn nav_focus(items: &[Item], cur: Option<usize>, dir: Dir) -> Option<usize> 
             index.push(i);
         }
     }
-    nav(&rects, at, dir).and_then(|i| index.get(i).copied())
+    nav_by(&rects, at, dir, sides).and_then(|i| index.get(i).copied())
 }
 
 /// How far a view must scroll (its offset's change; 0 when it shows already) so the span `[top, top + h)` shows in
@@ -105,7 +132,17 @@ pub fn reveal_delta(top: f32, h: f32, view_top: f32, view_h: f32) -> f32 {
 }
 
 /// A List's selection moved by Up (`-1`) or Down (`1`): the item reached, or `None` past its ends (the focus leaves
-/// the List then).
+/// the List then); the `headings` passed over, and left by when no row is past them.
+#[must_use]
+pub fn list_step_past(selected: Option<u32>, count: u32, step: i32, headings: &[u32]) -> Option<u32> {
+    let mut at = list_step(selected, count, step)?;
+    while headings.contains(&at) {
+        at = list_step(Some(at), count, step)?;
+    }
+    Some(at)
+}
+
+/// [`list_step_past`] with no headings.
 #[must_use]
 pub fn list_step(selected: Option<u32>, count: u32, step: i32) -> Option<u32> {
     if count == 0 {
@@ -132,6 +169,42 @@ mod tests {
         assert_eq!(nav(&rects, Some(3), Dir::Up), Some(1));
         assert_eq!(nav(&rects, Some(0), Dir::Up), None);
         assert_eq!(nav(&rects, None, Dir::Up), Some(0));
+    }
+
+    #[test]
+    fn up_and_down_never_go_to_the_column_beside() {
+        // (the Progress window: the areas' list, the lines' beside it, its tabs and the header over both)
+        let rects = [
+            [20.0, 400.0, 480.0, 1000.0],
+            [520.0, 350.0, 1900.0, 900.0],
+            [520.0, 290.0, 1900.0, 342.0],
+            [520.0, 920.0, 1900.0, 1000.0],
+            [1400.0, 100.0, 1500.0, 140.0],
+        ];
+        assert_eq!(nav(&rects, Some(0), Dir::Up), Some(2), "from the areas: the tabs over them, not the lines");
+        assert_eq!(nav(&rects, Some(0), Dir::Down), None, "nothing under them");
+        assert_eq!(nav(&rects, Some(1), Dir::Up), Some(2));
+        assert_eq!(nav(&rects, Some(2), Dir::Up), Some(4));
+        assert_eq!(nav(&rects, Some(1), Dir::Down), Some(3));
+        assert_eq!(nav(&rects, Some(3), Dir::Up), Some(1));
+        assert_eq!(nav(&rects, Some(0), Dir::Right), Some(1));
+        assert_eq!(nav(&rects, Some(1), Dir::Left), Some(0));
+    }
+
+    #[test]
+    fn a_control_that_keeps_left_and_right_is_left_to_the_one_beside_it() {
+        let items = [[0.0, 0.0, 60.0, 40.0], [100.0, 0.0, 400.0, 70.0]].map(|rect| Item { rect, shown: true });
+        assert_eq!(nav_focus(&items, Some(0), Dir::Down), None, "beside, not below");
+        assert_eq!(nav_focus_beside(&items, Some(0), Dir::Down), Some(1));
+        assert_eq!(nav_focus_beside(&items, Some(0), Dir::Up), None);
+    }
+
+    #[test]
+    fn a_lists_headings_are_passed_over() {
+        assert_eq!(list_step_past(Some(2), 6, 1, &[0, 3]), Some(4));
+        assert_eq!(list_step_past(Some(4), 6, -1, &[0, 3]), Some(2));
+        assert_eq!(list_step_past(Some(1), 6, -1, &[0, 3]), None, "the first row's Up leaves the list");
+        assert_eq!(list_step_past(None, 6, 1, &[0, 3]), Some(1));
     }
 
     #[test]

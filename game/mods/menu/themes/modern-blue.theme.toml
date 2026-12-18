@@ -26,6 +26,8 @@ cardCompact = "#0e1015b3"
 sand = "#bec5d2"
 tab = "#262a36"
 tabHover = "#181b23"
+active = "#262a36"
+rowAlt = "#11141be6"
 shadow = "#00000060"
 sandInk = "#000000"
 

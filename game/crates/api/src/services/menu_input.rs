@@ -89,10 +89,10 @@ pub mod vk {
     pub const F1: u16 = 0x70;
 }
 
-/// The keys besides F1, Insert and Esc that are the menu's: the arrows, Enter, Delete, Backspace, Q, E, Tab, Page Up,
+/// The keys besides F1, Insert and Esc that are the menu's: the arrows, Enter, Delete, Backspace, Q, R, Tab, Page Up,
 /// Page Down, Home, End and F10.
 pub const LIST_KEYS: [u16; 15] =
-    [0x26, 0x28, 0x25, 0x27, 0x0D, 0x2E, 0x08, 0x51, 0x45, 0x09, 0x21, 0x22, 0x24, 0x23, 0x79];
+    [0x26, 0x28, 0x25, 0x27, 0x0D, 0x2E, 0x08, 0x51, 0x52, 0x09, 0x21, 0x22, 0x24, 0x23, 0x79];
 /// The controller's inputs the open menu moves by: the face buttons, the shoulders and triggers, and the D-pad
 /// (`HOS_PAD_LSHOULDER` to `HOS_PAD_RTRIGGER`). An Open menu chord of one of them alone does not close the menu, so the
 /// menu still has it (Confirm bound to Open menu would close the menu before its row could be chosen).

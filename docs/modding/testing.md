@@ -148,7 +148,7 @@ export default {
 | Member of `game.menu` | What it does |
 |---|---|
 | `pausePages` | Lists visible tabs in navigation order. Each `FakePausePage` is a lowercase stock name or `{ owner, id, label }`. |
-| `openPause(page?)` | Opens a fresh menu on Items by default. A `FakePauseTarget` can be a stock name or `{ id, owner? }`. The default owner is the mod under test. |
+| `openPause(page?)` | Opens a fresh menu on Items by default. A `FakePauseTarget` can be a stock name or `{ id, owner? }`. The default owner is the mod under test. `"map"`, or a page placed `{ after: "map" }`, opens the [Minus menu](pause-menu.md#a-page-in-the-minus-menu) on it; its pages are not in `pausePages`. |
 | `selectPage(page)` | Jumps to a visible tab in the open menu. Pass a row from `pausePages` to target its exact owner. |
 | `activePage` | Returns the current tab, or `null` when closed. |
 | `pauseFooter` | Lists visible mod actions as `{ label, button, enabled }` starting next to Back. A missing shortcut gives `button: null`. Disabled actions stay in the list. Back itself is excluded. |

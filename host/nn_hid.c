@@ -992,6 +992,16 @@ static uint64_t pad_left_stick_way(int32_t x, int32_t y, uint64_t held) {
     return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_LS_RIGHT : HOS_PAD_LS_LEFT) : (y > 0 ? HOS_PAD_LS_UP : HOS_PAD_LS_DOWN));
 }
 
+/* (longshot) On a mod's page of the pause or Select menu the arrow keys are the left stick, as W, A, S and D are by their
+   bindings: in play they are the camera's, which a page has none of. The stick itself, if pushed, stays. */
+static void page_arrows(int32_t s[4], int up, int down, int left, int right) {
+    if (!(up | down | left | right)) return;
+    s[2] = s[3] = 0;
+    if (s[0] || s[1]) return;
+    s[0] = 32767 * (right - left);
+    s[1] = 32767 * (up - down);
+}
+
 static void ff_pad_poll(uint64_t raw);   /* (Fast-forward toggle's pad presses, below hos_fast_forward_held's latch) */
 /* (longshot) the pads open (SDL's or XInput's, the VR controllers apart) at pads_read's reading, as it gave their buttons:
    what could hold ZR, for the Hookshot's assist (a pad gone, or the builder's stalled, drops its ZR with it) */
@@ -1966,6 +1976,8 @@ static void npad_states(Ctx *c) {
     if (connected && !played) buttons = hos_title_input(buttons);
     uint64_t hos_frame_step_buttons(uint64_t buttons);   /* nn_vi.c: the frame step of the wheel and quick menus */
     if (connected && !played) buttons = hos_frame_step_buttons(buttons);
+    if (connected && !played && game_pause_page_interactive())
+        page_arrows(stick, key(VK_UP), key(VK_DOWN), key(VK_LEFT), key(VK_RIGHT));
     /* (the mods' controller, host/pad_mods.c: the player's read recorded, then the mods' filters, consumed buttons and
        presses; with no mod using input, one relaxed load) */
     hos_pad_hook(connected, played, &buttons, stick);

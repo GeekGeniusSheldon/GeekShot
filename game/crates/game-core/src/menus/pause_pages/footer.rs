@@ -274,6 +274,8 @@ struct Row {
     screen: u64,
     stock: [(u32, u32); 2],
     layout: Option<Layout>,
+    /// The Minus menu's panel's row: the game's guides left as they were, nothing of them to give back.
+    panel: bool,
 }
 
 static ROW: Mutex<Option<Row>> = Mutex::new(None);
@@ -359,6 +361,33 @@ fn restore(c: &mut impl Caller, screen: u64, stock: [(u32, u32); 2]) -> Result<(
 }
 
 pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
+    // (the Minus menu's panel's mod page, over its Map: the game shows Back alone there, the page's actions go beside it)
+    if registered::panel_page_shown() && STATE.read(screen) == Some(registered::PANEL_MAP) && matches_back_guide(screen)
+    {
+        let display = registered::displayed_page();
+        let mut row = lock(&ROW);
+        // (the pause menu's row, left as that menu closed: its layout put back before this one takes the stock from it)
+        if let Some(old) = row.take_if(|old| old.screen != screen || !old.panel)
+            && old.screen == screen
+            && let Some(layout) = old.layout
+        {
+            layout.restore(screen);
+        }
+        let current = row.get_or_insert(Row { screen, stock: [BACK, BACK], layout: None, panel: true });
+        if current.layout.as_ref().is_none_or(|layout| !layout.matches(screen)) {
+            current.layout = Layout::bind(screen);
+        }
+        if let Some(layout) = &mut current.layout {
+            layout.update(screen, display);
+        }
+        return;
+    }
+    // (the panel's row once its page has gone: its layout put back, the game's guides untouched)
+    if let Some(old) = lock(&ROW).take_if(|row| row.panel)
+        && let Some(layout) = old.layout
+    {
+        layout.restore(old.screen);
+    }
     if STATE.read(screen) != Some(SYSTEM) {
         if let Some(old) = lock(&ROW).take_if(|row| row.screen == screen)
             && let Some(layout) = old.layout
@@ -389,7 +418,7 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
     if row.is_none() {
         let Some(first) = guide_binding(screen, 0) else { return };
         let Some(back) = guide_binding(screen, 1) else { return };
-        *row = Some(Row { screen, stock: [first, back], layout: None });
+        *row = Some(Row { screen, stock: [first, back], layout: None, panel: false });
         refresh = true;
     }
     let current = row.as_mut().expect("the native footer is owned");

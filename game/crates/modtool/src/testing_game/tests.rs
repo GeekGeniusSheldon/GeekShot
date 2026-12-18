@@ -2617,6 +2617,56 @@ export default {
 }
 
 #[test]
+fn a_page_after_the_map_is_the_minus_menus_with_its_body_and_footer() {
+    let s = a_mod(
+        "minus-page",
+        r#"import { createPausePage, Pressable, h } from "longshot/ui";
+import log from "longshot/log";
+const page = createPausePage({ id: "notes", label: "Notes" }, { after: "map" });
+page.mount(h(Pressable, { style: { size: { width: 180, height: 44 } }, label: "Read", onPress: () => log.info("body") }));
+page.addFooterButton({ label: "Open", button: "x" }).pressed.on(() => log.info("footer"));
+page.onEnter.on(() => log.info("enter"));
+page.onExit.on(() => log.info("exit"));"#,
+        r#"export default {
+  "minus page": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const events = () => game.logs.map(l => l.text);
+    assert.ok(!game.menu.pausePages.some(p => p.id === "notes"), "not a tab of the pause menu");
+    game.menu.openPause("map");
+    await game.frames(2);
+    assert.equal(game.menu.activePage, "map");
+    assert.deepEqual(events(), [], "the Map shows, not the page");
+    game.menu.selectPage({ id: "notes" });
+    await game.frames(2);
+    assert.equal(game.menu.activePage.id, "notes");
+    game.ui.click(game.ui.find({ kind: "Pressable", label: "Read" }));
+    await game.frames(1);
+    assert.deepEqual(game.menu.pauseFooter, [{ label: "Open", button: "x", enabled: true }]);
+    game.menu.pressFooterButton("x");
+    await game.frames(1);
+    assert.deepEqual(events(), ["enter", "body", "footer"]);
+    game.menu.closePause();
+    await game.frames(1);
+    assert.equal(game.menu.activePage, null);
+    game.menu.openPause({ id: "notes" });
+    await game.frames(1);
+    assert.equal(game.menu.activePage.id, "notes", "opened on it");
+    assert.deepEqual(events(), ["enter", "body", "footer", "exit", "enter"]);
+    game.menu.openPause("items");
+    await game.frames(1);
+    assert.equal(game.menu.activePage, "items", "the pause menu opened from the Minus menu's page is the pause menu");
+    assert.deepEqual(events(), ["enter", "body", "footer", "exit", "enter", "exit"]);
+    game.menu.closePause();
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "ui.pausemenu")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "minus page").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn pause_permission_withdraws_controls_and_cancels_pending_events() {
     let s = a_mod(
         "pause-revoke",

@@ -105,7 +105,7 @@ replace = [["return env ? !env_value_off(env) : menu != 0 || hos_headset_live();
 
 [input_hid_npad]
 source = "host/nn_hid.c"
-parts = [{block = "static uint64_t pad_left_stick_way("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
+parts = [{block = "static uint64_t pad_left_stick_way("}, {block = "static void page_arrows("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
 
 [[input_hid_npad.mutant]]
 name = "the free camera takes L, R and the sticks from the game's pause menu"
@@ -149,7 +149,7 @@ parts = [{block = "uint64_t hos_title_input("}, {block = "uint64_t hos_frame_ste
 
 [input_left_stick]
 source = "host/nn_hid.c"
-block = "static uint64_t pad_left_stick_way("
+parts = [{block = "static uint64_t pad_left_stick_way("}, {block = "static void page_arrows("}]
 
 # (batch 12: typed text to the Insert menu's fields)
 [text_enums]

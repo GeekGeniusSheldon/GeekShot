@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "gpu/vk/vk_api.h"
 _Static_assert(HOS_PAD_LS_UP >= HOS_PAD_N && HOS_PAD_LS_RIGHT < HOS_PAD_RS_UP, "the left stick's ways past the binds, before the right stick's");
 _Static_assert(HOS_PAD_LS_DOWN == HOS_PAD_LS_UP + 1 && HOS_PAD_LS_LEFT == HOS_PAD_LS_UP + 2 && HOS_PAD_LS_RIGHT == HOS_PAD_LS_UP + 3, "up, down, left, right");
@@ -49,5 +50,18 @@ int main(void) {
         held = now;
     }
     if (presses != 1 || held) fprintf(stderr, "a sweep up and back pressed %d times, ended %s\n", presses, name(held)), failed = 1;
+    /* a mod page's arrow keys: the left stick's way, the camera's stick at rest; the stick itself first, and no key no change */
+    const struct { int32_t stick[4]; int up, down, left, right; int32_t want[4]; } pages[] = {
+        {{0, 0, 0, 32767}, 1, 0, 0, 0, {0, 32767, 0, 0}}, {{0, 0, 0, -32767}, 0, 1, 0, 0, {0, -32767, 0, 0}},
+        {{0, 0, -32767, 0}, 0, 0, 1, 0, {-32767, 0, 0, 0}}, {{0, 0, 32767, 0}, 0, 0, 0, 1, {32767, 0, 0, 0}},
+        {{0, 0, 0, 0}, 1, 1, 0, 0, {0, 0, 0, 0}}, {{0, 20000, 32767, 0}, 0, 0, 0, 1, {0, 20000, 0, 0}},
+        {{0, 0, 900, 12000}, 0, 0, 0, 0, {0, 0, 900, 12000}},
+    };
+    for (size_t i = 0; i < sizeof pages / sizeof *pages; i++) {
+        int32_t s[4];
+        memcpy(s, pages[i].stick, sizeof s);
+        page_arrows(s, pages[i].up, pages[i].down, pages[i].left, pages[i].right);
+        if (memcmp(s, pages[i].want, sizeof s)) fprintf(stderr, "a page's arrows, case %d\n", (int)i), failed = 1;
+    }
     return failed;
 }

@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use guest::GuestCtx;
@@ -37,13 +37,28 @@ struct HighlightPanes {
     pixels: [f32; 2],
 }
 static HIGHLIGHT_PANES: Mutex<HighlightPanes> = Mutex::new(HighlightPanes { ids: Vec::new(), pixels: [0.0; 2] });
+/// Each stock caption's pane and where the strip has it (its own x): the game's opening animation writes its x after the
+/// strip does, so [`caption_offset`] puts it right as the pane is placed. Pane 0: not held.
+static CAPTION_AT: [(AtomicU64, AtomicU32); STOCK_PAGES.len()] =
+    [const { (AtomicU64::new(0), AtomicU32::new(0)) }; STOCK_PAGES.len()];
 static PARCHMENT_DRAWER: AtomicU64 = AtomicU64::new(0);
+/// The Minus menu's panel's overlay and its parchment (`P_MenuHeader_00`) while it shows a mod page.
+static PANEL_PARCHMENT: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// The pause menu no longer draws the body before its parchment; the panel's mod page still can.
+fn clear_drawer() {
+    if !registered::panel_page_shown() {
+        PARCHMENT_DRAWER.store(0, Ordering::Relaxed);
+    }
+}
 thread_local! {
     static HEADER_MARKED: Cell<bool> = const { Cell::new(false) };
 }
 const PICTURE_DRAWER: Field<u64> = Field::new(8);
 const HIGHLIGHT_FADE_NS: i64 = 100_000_000;
-const HIGHLIGHT_HEIGHT: f32 = 140.0;
+/// A pause body made this long ago that never ran is none that opens (one the game keeps ready).
+const BODY_COMES_NS: i64 = 1_000_000_000;
+const HIGHLIGHT_HEIGHT: f32 = 130.0;
 const NATIVE_SCALE_X: Field<f32> = Field::new(0x60);
 // The TextBox's laid-out text width, distinct from its box's width at +0x58.
 const TEXT_ADVANCE: Field<f32> = Field::new(0x8c);
@@ -75,6 +90,8 @@ fn stock_view() -> &'static strip::View {
 struct Header {
     body: u64,
     body_seen: Option<i64>,
+    /// When the body was made, until it first runs.
+    body_made: Option<i64>,
     selected: Option<usize>,
     follow_selection: bool,
     anchor: usize,
@@ -89,6 +106,9 @@ struct Header {
     custom: Option<u64>,
     outgoing: Option<u64>,
     highlight_started: i64,
+    /// The mod captions' measures as each menu's row (the pause menu's, the Minus menu's) had them when it went: the next
+    /// opening starts from them, so its highlight and places don't change once its own come.
+    kept: [Measures; 2],
 }
 
 impl Header {
@@ -96,6 +116,7 @@ impl Header {
         Self {
             body: 0,
             body_seen: None,
+            body_made: None,
             selected: None,
             follow_selection: true,
             anchor: 0,
@@ -110,6 +131,7 @@ impl Header {
             custom: None,
             outgoing: None,
             highlight_started: 0,
+            kept: [None, None],
         }
     }
 
@@ -121,9 +143,21 @@ impl Header {
         self.last_body(gameplay).is_some_and(|seen| now - seen < MENU_UP_NS)
     }
 
+    /// The pause menu is opening: its body made a moment ago, its first update to come. The overlay it shares with the
+    /// Minus menu's panel still names the panel's last page then.
+    fn body_is_coming(&self, now: i64) -> bool {
+        self.body != 0 && self.body_seen.is_none() && self.body_made.is_some_and(|made| now - made < BODY_COMES_NS)
+    }
+
     fn restore(&mut self, screen: u64, table: Option<u64>) {
         // The layout can be replaced while its screen survives. Only the original table owns these panes.
+        for (held, _) in &CAPTION_AT {
+            held.store(0, Ordering::Release);
+        }
         let mask = self.masked_highlight.take();
+        if let Some(live) = &mut self.live {
+            self.kept[usize::from(live.minus)] = Some(std::mem::take(&mut live.measured));
+        }
         if let Some(mut live) = self.live.take().filter(|live| table.is_some_and(|table| live.matches(screen, table))) {
             live.restore();
             if let Some(mask) = mask {
@@ -131,7 +165,7 @@ impl Header {
             }
         }
         HIGHLIGHTS.store(false, Ordering::Relaxed);
-        PARCHMENT_DRAWER.store(0, Ordering::Relaxed);
+        clear_drawer();
         self.view = None;
         self.space = None;
     }
@@ -142,7 +176,23 @@ impl Header {
     }
 
     fn update_overlay(&mut self, screen: u64, now: i64) -> Vec<CaptionWrite> {
-        let state = body_state(self.last_body(crate::player::seen_ns()), now);
+        // (the Minus menu's panel with mod pages after its Map: its row, on the same panes, while it is open)
+        let panel = registered::panel_tabs();
+        // (the panel closed: its row goes with it, though the pause menu that takes its place has yet to run again)
+        if panel.is_none() && self.live.as_ref().is_some_and(|live| live.minus) {
+            let table = at::SCREEN_LAYOUT.read_ptr(screen).and_then(|layout| at::OVERLAY_TABLE.read_ptr(layout));
+            self.restore(screen, table);
+            self.order = None;
+            self.tabs.clear();
+            self.custom = None;
+            self.outgoing = None;
+            self.follow_selection = true;
+        }
+        let state = if panel.is_some() {
+            OverlayState::Visible
+        } else {
+            body_state(self.last_body(crate::player::seen_ns()), now)
+        };
         if state == OverlayState::Stalled {
             // Keep the logical strip and queued input, but never restore old
             // masks or use the previous drawer after a layout replacement.
@@ -151,14 +201,17 @@ impl Header {
                 self.masked_highlight = None;
                 self.space = None;
                 HIGHLIGHTS.store(false, Ordering::Relaxed);
-                PARCHMENT_DRAWER.store(0, Ordering::Relaxed);
+                clear_drawer();
             }
             return Vec::new();
         }
         let table = at::SCREEN_LAYOUT.read_ptr(screen).and_then(|layout| at::OVERLAY_TABLE.read_ptr(layout));
-        let tabs = registered::tabs();
-        let Some(table) = table.filter(|_| state == OverlayState::Visible && tabs.order.len() > STOCK_PAGES.len())
-        else {
+        let native = panel.as_ref().map(|&(_, native)| native);
+        let (tabs, stock) = match panel {
+            Some((tabs, _)) => (tabs, registered::PANEL_STOCK),
+            None => (registered::tabs(), STOCK_PAGES.len()),
+        };
+        let Some(table) = table.filter(|_| state == OverlayState::Visible && tabs.order.len() > stock) else {
             self.restore(screen, table);
             self.order = None;
             self.tabs.clear();
@@ -169,20 +222,44 @@ impl Header {
             self.anchor = 0;
             return Vec::new();
         };
-        if self.live.as_ref().is_none_or(|live| !live.matches(screen, table)) {
-            self.restore(screen, None);
+        if let Some(native) = native
+            && self.selected != Some(native)
+        {
+            self.selected = Some(native);
+            self.follow_selection = true;
+        }
+        // (the overlay is the same for both menus: its captions are bound again in the other menu's look)
+        let minus = native.is_some();
+        if self.live.as_ref().is_none_or(|live| !live.matches(screen, table) || live.minus != minus) {
+            self.restore(screen, Some(table));
             registered::header_ready(false);
-            let Some(live) = Native::bind(screen, table) else { return Vec::new() };
+            let Some(mut live) = Native::bind(screen, table, minus) else {
+                if minus {
+                    registered::panel_unhosted();
+                }
+                return Vec::new();
+            };
+            live.measured = self.kept[usize::from(minus)].take().unwrap_or_default();
             self.live = Some(live);
             self.follow_selection = true;
         }
+        let opened = minus && registered::take_panel_opened();
         let Some(live) = &mut self.live else { return Vec::new() };
+        // (kept since the panel closed, as nothing updates its overlay then)
+        live.fresh |= opened;
         let drawer = live.parchment.and_then(|pane| PICTURE_DRAWER.read_ptr(pane)).unwrap_or_default();
         PARCHMENT_DRAWER.store(drawer, Ordering::Relaxed);
         // A resize can temporarily invalidate the projection. Keep the last applied view
         // until the row is measured again so stock input never takes over a modded strip.
-        let Some(space) = live.layout_space() else { return Vec::new() };
-        registered::header_ready(true);
+        let Some(space) = live.layout_space() else {
+            if minus && live.rowless() {
+                registered::panel_unhosted();
+            }
+            return Vec::new();
+        };
+        if native.is_none() {
+            registered::header_ready(true);
+        }
         self.fit_tabs(&tabs, space, now);
         let (Some(live), Some(view)) = (&mut self.live, &self.view) else { return Vec::new() };
         HIGHLIGHTS.store(true, Ordering::Relaxed);
@@ -241,7 +318,7 @@ impl Header {
                     Entry::Stock(page) => live.stock_widths[super::index(page)],
                     Entry::Custom(i) => {
                         let page = &pages[i];
-                        live.measured.get(&page.caption_key()).copied().unwrap_or(page.label_width)
+                        live.measured.get(&page.caption_key()).map_or(page.label_width, |m| m.width)
                     }
                 })
                 .map(|text| strip::Cell::caption(text, space.tab_width()))
@@ -265,6 +342,7 @@ pub(in crate::menus) fn scene_started(screen: u64) {
     HIGHLIGHTS.store(false, Ordering::Relaxed);
     header.body = screen;
     header.body_seen = None;
+    header.body_made = Some(host_sys::time::now_ns());
     header.selected = None;
     header.follow_selection = true;
     header.anchor = 0;
@@ -299,6 +377,26 @@ pub(in crate::menus) fn scene_gone(screen: u64) {
 
 pub(super) fn highlights_active() -> bool {
     HIGHLIGHTS.load(Ordering::Relaxed)
+}
+
+/// The Minus menu's strip is drawn no more, its overlay at rest: its highlights and captions are not looked for in play.
+pub(in crate::menus) fn rest(now: i64) {
+    if highlights_active()
+        && registered::panel_at_rest(now)
+        && lock(&HEADER).live.as_ref().is_some_and(|live| live.minus)
+    {
+        HIGHLIGHTS.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Where `pane`, just placed, goes from its own x, in its parent's units: a stock caption the game moved off the strip.
+pub(super) fn caption_offset(pane: u64) -> Option<f32> {
+    if pane == 0 || !highlights_active() {
+        return None;
+    }
+    let (_, x) = CAPTION_AT.iter().find(|(held, _)| held.load(Ordering::Acquire) == pane)?;
+    let offset = f32::from_bits(x.load(Ordering::Relaxed)) - at::OVERLAY_LOCAL_X.read(pane)?;
+    (offset.is_finite() && offset.abs() > 0.01).then_some(offset)
 }
 
 /// Native render-target pixels per world unit for a picture owned by the active tab row.
@@ -340,10 +438,25 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64, vtable: u64, no
             let mut header = lock(&HEADER);
             if header.body == screen {
                 header.body_seen = Some(now);
+                header.body_made = None;
             }
         }
         at::PAUSE_OVERLAY_VTABLE => {
             let labels = lock(&HEADER).update_overlay(screen, now);
+            registered::panel_row_ready(panel_row());
+            // (the panel's mod page draws before the panel's parchment, as the pause menu's before its own)
+            let parchment = registered::panel_page_shown()
+                .then(|| at::SCREEN_LAYOUT.read_ptr(screen).and_then(|layout| at::OVERLAY_TABLE.read_ptr(layout)))
+                .flatten()
+                .and_then(|table| PaneTable::read(table, "MenuOverlay_00"))
+                .and_then(|layout| layout.pane("P_MenuHeader_00"));
+            let had = std::mem::replace(&mut *lock(&PANEL_PARCHMENT), parchment.map(|pane| (screen, pane))).is_some();
+            // (the pause menu's drawer is the header's own, set above: only one the panel set is taken back)
+            match parchment.and_then(|pane| PICTURE_DRAWER.read_ptr(pane)) {
+                Some(drawer) => PARCHMENT_DRAWER.store(drawer, Ordering::Relaxed),
+                None if had => clear_drawer(),
+                None => {}
+            }
             // Guest calls may re-enter the menu. Publish only successful writes to the same live slot.
             for job in labels {
                 if lock(&HEADER)
@@ -375,6 +488,12 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64, vtable: u64, no
 
         _ => {}
     }
+}
+
+/// The Minus menu's panel's row is the header's, with its mod tabs: its clicks are the header's (`hit`).
+pub(in crate::menus) fn panel_row() -> bool {
+    let header = lock(&HEADER);
+    header.view.is_some() && header.live.as_ref().is_some_and(|live| live.minus)
 }
 
 pub(in crate::menus) fn hit(x: f32, y: f32) -> Option<Tab> {
@@ -431,6 +550,12 @@ pub fn mark_header_draw(guest: &GuestCtx<'_>) {
 
 /// Canvas position of the parchment's top edge, including the menu root's scale and animation.
 pub fn header_y() -> Option<f32> {
+    if registered::panel_page_shown()
+        && let Some((screen, parchment)) = *lock(&PANEL_PARCHMENT)
+    {
+        let y = at::OVERLAY_WORLD_Y.read(parchment)? * OverlayProjection::current(screen)?.y;
+        return y.is_finite().then_some(y);
+    }
     let header = lock(&HEADER);
     let live = header.current_native()?;
     let y = at::OVERLAY_WORLD_Y.read(live.parchment?)? * OverlayProjection::current(live.screen)?.y;
@@ -465,8 +590,23 @@ pub fn template_visible() -> bool {
 /// Keep the registered template's input and lifecycle checks independent.
 #[must_use]
 pub fn overlay_visible(include_stock: bool) -> bool {
+    if registered::panel_page_shown() {
+        return true;
+    }
     let header = lock(&HEADER);
     (include_stock || header.view.is_some()) && header.body_is_up(host_sys::time::now_ns(), crate::player::seen_ns())
+}
+
+/// The pause menu's body ran lately, or is about to: the overlay is the pause menu's, not the Minus menu's panel's.
+pub(in crate::menus) fn pause_body_up() -> bool {
+    let now = host_sys::time::now_ns();
+    let header = lock(&HEADER);
+    header.body_is_up(now, crate::player::seen_ns()) || header.body_is_coming(now)
+}
+
+/// The pause menu's body was made a moment ago and has not run: that menu is opening.
+pub(in crate::menus) fn pause_body_coming() -> bool {
+    lock(&HEADER).body_is_coming(host_sys::time::now_ns())
 }
 
 pub(super) fn body_visible(screen: u64) -> bool {
@@ -488,6 +628,9 @@ pub enum OverlayState {
 /// Decide whether to host the page without extending the life of its graphics.
 #[must_use]
 pub fn overlay_state(include_stock: bool) -> OverlayState {
+    if registered::panel_page_shown() {
+        return OverlayState::Visible;
+    }
     let header = lock(&HEADER);
     if !include_stock && header.view.is_none() {
         return OverlayState::Hidden;
@@ -550,7 +693,17 @@ pub fn tab_previews() -> [Option<TabPreview>; 2] {
     })
 }
 
+/// A mod caption as the game laid it out: its advance, and its ink once read.
+struct Measure {
+    width: f32,
+    ink: Option<HighlightInk>,
+}
+/// A row's captions' measures by their keys (None: that row has not shown).
+type Measures = Option<HashMap<(u64, u64), Measure>>;
+
 struct Native {
+    /// Bound in the Minus menu's panel's look (its captions' Minus-menu text and highlight), else the pause menu's.
+    minus: bool,
     screen: u64,
     table: u64,
     parchment: Option<u64>,
@@ -558,7 +711,9 @@ struct Native {
     captions: Vec<Pane>,
     stock_labels: Vec<Option<Label>>,
     stock_widths: Vec<f32>,
-    measured: HashMap<(u64, u64), f32>,
+    measured: HashMap<(u64, u64), Measure>,
+    /// Just bound, or the panel just opened again on it: the stock row's place and fade read from its panes are still the last opening's.
+    fresh: bool,
     row: Option<Row>,
     extra: Vec<Caption>,
     prompts: [Pane; 2],
@@ -647,15 +802,16 @@ impl Row {
 
     /// The copied group sits under the last shared ancestor so native indices stay stable.
     /// Map the animated stock row into that ancestor once. All of the copies inherit it.
-    fn sync(&self, space: &RowSpace) -> Option<()> {
+    /// `fade`: the captions' own, their parents' included; none, the row's.
+    fn sync(&self, space: &RowSpace, fade: Option<f32>) -> Option<()> {
         let sx = at::OVERLAY_WORLD_SCALE_X.read(self.parent)?;
         let sy = at::OVERLAY_WORLD_SCALE_Y.read(self.parent)?;
         let x = (space.origin_x - at::OVERLAY_WORLD_X.read(self.parent)?) / sx;
         let y = (at::OVERLAY_WORLD_Y.read(self.stock)? - at::OVERLAY_WORLD_Y.read(self.parent)?) / sy;
         let scale_x = space.scale[0] / sx;
         let scale_y = space.scale[1] / sy;
-        let alpha =
-            mem::read::<f32>(self.stock, at::GUIDE_PANE_ALPHA)? / mem::read::<f32>(self.parent, at::GUIDE_PANE_ALPHA)?;
+        let fade = fade.or_else(|| mem::read::<f32>(self.stock, at::GUIDE_PANE_ALPHA))?;
+        let alpha = fade / mem::read::<f32>(self.parent, at::GUIDE_PANE_ALPHA)?;
         if ![x, y, scale_x, scale_y, alpha].into_iter().all(f32::is_finite) {
             return None;
         }
@@ -684,16 +840,17 @@ impl Native {
         self.screen == screen && self.table == table && at::OVERLAY_PANES.read_ptr(table) == Some(self.panes)
     }
 
-    fn bind(screen: u64, table: u64) -> Option<Self> {
+    fn bind(screen: u64, table: u64, minus: bool) -> Option<Self> {
         let layout = PaneTable::read(table, "MenuOverlay_00")?;
         let pane = |wanted| Pane::new(layout.pane(wanted)?);
         let captions: Vec<_> = STOCK_PAGES.iter().map(|page| pane(page.tab_pane)).collect::<Option<_>>()?;
-        let stock_labels =
-            captions.iter().map(|pane| category(pane.address).and_then(|table| Label::bind(&table))).collect();
+        let stock_labels: Vec<_> =
+            captions.iter().map(|pane| category(pane.address).and_then(|table| Label::bind(&table, minus))).collect();
         let stock_widths = vec![405.0; captions.len()];
         let row = Row::bind(&layout);
         let prompts = [pane("T_BtnL_00")?, pane("T_BtnR_00")?];
         Some(Self {
+            minus,
             screen,
             table,
             parchment: layout.pane("P_MenuHeader_00"),
@@ -702,6 +859,7 @@ impl Native {
             stock_labels,
             stock_widths,
             measured: HashMap::new(),
+            fresh: true,
             row,
             extra: Vec::new(),
             prompts,
@@ -716,7 +874,7 @@ impl Native {
             self.extra = TAB_NAMES
                 .iter()
                 .enumerate()
-                .map(|(slot, name)| Caption::new(slot, Pane::new(layout.pane(name)?)?))
+                .map(|(slot, name)| Caption::new(slot, Pane::new(layout.pane(name)?)?, self.minus))
                 .collect::<Option<_>>()?;
             let ids = &mut lock(&HIGHLIGHT_PANES).ids;
             ids.clear();
@@ -725,8 +883,28 @@ impl Native {
             ids.sort_unstable();
         }
         lock(&HIGHLIGHT_PANES).pixels = space.projection.pixels();
-        set_visible(row.group, row.sync(&space).is_some());
+        let fade = self.minus.then(|| if self.fresh { 0.0 } else { self.stock_fade() });
+        set_visible(row.group, row.sync(&space, fade).is_some());
+        self.fresh = false;
         Some(strip::Space::from_pane(space.width))
+    }
+
+    /// The layout has the game's captions but no row, parchment or spare captions for a mod's tab: not a projection a
+    /// resize has not set yet, which the next updates have.
+    fn rowless(&self) -> bool {
+        self.row.is_none() || self.parchment.is_none() || self.extra.is_empty() && self.row_space().is_some()
+    }
+
+    /// How far the stock captions on the row have faded in, their parents' fade included: the Minus menu fades each
+    /// caption's own text, not the row (1 with none of them on it).
+    fn stock_fade(&self) -> f32 {
+        let shown = |pane: &Pane| at::OVERLAY_VISIBILITY.read(pane.address).is_some_and(|flags| flags & 1 != 0);
+        let fades = self.captions.iter().zip(&self.stock_labels).filter(|(pane, _)| shown(pane));
+        fades
+            .filter_map(|(_, label)| mem::read::<f32>(label.as_ref()?.text, at::GUIDE_PANE_ALPHA))
+            .filter(|alpha| alpha.is_finite())
+            .reduce(f32::max)
+            .unwrap_or(1.0)
     }
 
     fn refresh_widths(&mut self, now: i64) -> bool {
@@ -745,7 +923,8 @@ impl Native {
                 && let Some(width) = caption.label.width()
             {
                 caption.measure_after = None;
-                changed |= self.measured.insert(key, width) != Some(width);
+                let was = self.measured.insert(key, Measure { width, ink: None });
+                changed |= was.is_none_or(|was| was.width != width);
             }
         }
         changed
@@ -761,9 +940,14 @@ impl Native {
                 .and_then(|i| view.tabs.get(i));
             if let Some(tab) = tab {
                 caption.move_to(tab.x);
+                CAPTION_AT[i].1.store(tab.x.to_bits(), Ordering::Relaxed);
+                CAPTION_AT[i].0.store(caption.address, Ordering::Release);
                 if let Some(label) = &self.stock_labels[i] {
-                    label.fit(tab, self.stock_widths[i], true);
+                    label.fit(tab, self.stock_widths[i]);
                 }
+            }
+            if tab.is_none() {
+                CAPTION_AT[i].0.store(0, Ordering::Release);
             }
             caption.cull(tab.is_none());
         }
@@ -790,7 +974,8 @@ impl Native {
             if let Some((tab, page)) = visible.next() {
                 caption.pane.move_to(tab.x);
                 let key = page.caption_key();
-                let width = self.measured.get(&key).copied().unwrap_or(page.label_width);
+                let mut measure = self.measured.get_mut(&key);
+                let width = measure.as_ref().map_or(page.label_width, |m| m.width);
                 set_visible(caption.pane.address, caption.key == Some(key));
                 if caption.key != Some(key) {
                     caption.key = None;
@@ -803,7 +988,16 @@ impl Native {
                         label: page.label.clone(),
                     });
                 }
-                caption.label.fit(tab, width, caption.key.is_some() && caption.measure_after.is_none());
+                // A pooled pane can keep its previous caption's ink until the replacement has been laid out: until then,
+                // this caption's own from the last opening.
+                let laid_out = caption.key.is_some() && caption.measure_after.is_none();
+                let ink = laid_out.then(|| caption.label.highlight_ink()).flatten();
+                if let Some(measure) = measure.as_mut()
+                    && ink.is_some()
+                {
+                    measure.ink = ink;
+                }
+                caption.label.fit_to(tab, width, ink.or_else(|| measure.and_then(|m| m.ink)));
                 let alpha = fade.alpha(page.key);
                 caption.show_highlight(alpha);
             } else if caption.key.is_some() {
@@ -845,7 +1039,16 @@ impl Native {
     }
 }
 
+/// The part of a caption's ink under its baseline when a letter reaches under it.
+const DESCENT: f32 = 0.24;
+
+/// Whether a letter of the caption reaches under the baseline.
+fn descends(caption: &str) -> bool {
+    caption.chars().any(|c| "gjpqyQçşţąęýÿруфдцщ,;()".contains(c))
+}
+
 /// Native ink bounds expressed relative to the picture's parent pane.
+#[derive(Clone, Copy)]
 struct HighlightInk {
     x: f32,
     y: f32,
@@ -865,11 +1068,14 @@ struct Label {
 }
 
 impl Label {
-    fn bind(table: &PaneTable) -> Option<Self> {
-        let text = table.pane("T_Text_01")?;
+    /// The caption's text and highlight in the pause menu's look, or the Minus menu's (`minus`).
+    fn bind(table: &PaneTable, minus: bool) -> Option<Self> {
+        let [text, highlight] =
+            if minus { ["T_Text_00", "P_MinusMenuBg_00"] } else { ["T_Text_01", "P_PlusMenuBg_00"] };
+        let text = table.pane(text)?;
         let background = table.pane("N_Bg_00")?;
-        let highlight = table.pane("P_PlusMenuBg_00")?;
-        let highlight_parent = table.parent("P_PlusMenuBg_00");
+        let highlight_parent = table.parent(highlight);
+        let highlight = table.pane(highlight)?;
         let stock_width = NATIVE_WIDTH.read(highlight)?;
         let stock_height = NATIVE_HEIGHT.read(highlight)?;
         let stock_x = at::OVERLAY_LOCAL_X.read(highlight)?;
@@ -917,11 +1123,13 @@ impl Label {
         TEXT_ADVANCE.read(self.text).filter(|w| w.is_finite() && *w > 0.0).map(f32::ceil)
     }
 
-    fn fit(&self, tab: &strip::Placed, advance: f32, use_ink: bool) {
+    fn fit(&self, tab: &strip::Placed, advance: f32) {
+        self.fit_to(tab, advance, self.highlight_ink());
+    }
+
+    fn fit_to(&self, tab: &strip::Placed, advance: f32, ink: Option<HighlightInk>) {
         let scale = self.stock_scale * (tab.label_room() / advance.max(1.0)).min(1.0);
         resize(self.text, NATIVE_SCALE_X, scale, at::OVERLAY_DIRTY_TRANSFORM);
-        // A pooled pane can keep its previous caption's ink until the replacement has been laid out.
-        let ink = use_ink.then(|| self.highlight_ink()).flatten();
         let x = ink.as_ref().map_or(self.stock_x, |ink| ink.x);
         let y = ink.as_ref().map(|ink| ink.y).or_else(|| self.highlight_line()).unwrap_or(self.stock_y);
         let width = tab.highlight_width(x - self.stock_x, ink.map(|ink| ink.width));
@@ -947,7 +1155,9 @@ impl Label {
         let text_scale_x = at::OVERLAY_WORLD_SCALE_X.read(self.text)?;
         let text_scale_y = at::OVERLAY_WORLD_SCALE_Y.read(self.text)?;
         let x = (text_x - origin_x + (left + width * 0.5) * text_scale_x) / scale_x;
-        let y = (text_y - origin_y + (bottom + height * 0.5) * text_scale_y) / scale_y;
+        // (centred on the letters over the baseline: a "g" or a "p" in one caption doesn't push its letters up)
+        let under = if self.caption().is_some_and(|text| descends(&text)) { DESCENT } else { 0.0 };
+        let y = (text_y - origin_y + (bottom + height * (1.0 + under) * 0.5) * text_scale_y) / scale_y;
         let ink_width = width * (text_scale_x / scale_x).abs();
         // A newly recycled caption can still have a transform from its earlier row.
         (width > 0.0
@@ -1027,19 +1237,19 @@ struct Caption {
 }
 
 impl Caption {
-    fn new(slot: usize, pane: Pane) -> Option<Self> {
+    fn new(slot: usize, pane: Pane, minus: bool) -> Option<Self> {
         let table = category(pane.address)?;
-        let label = Label::bind(&table)?;
+        let label = Label::bind(&table, minus)?;
         let highlight = label.background;
         // A surviving overlay may still have the previous session's caption in this slot.
         set_visible(pane.address, false);
         resize(label.text, NATIVE_WIDTH, TEXT_BOX_WIDTH, DIRTY_RECT);
         // The layout starts with its Minus-menu graphics. A stock category controller normally
-        // switches these panes to their Plus-menu state and fades the text in.
-        set_visible(table.pane("P_MinusMenuBg_00")?, false);
-        set_visible(table.pane("P_PlusMenuBg_00")?, true);
-        set_visible(table.pane("T_Text_00")?, false);
-        set_visible(table.pane("T_Text_01")?, true);
+        // switches these panes to their Plus-menu state and fades the text in; in the Minus menu, they stay.
+        set_visible(table.pane("P_MinusMenuBg_00")?, minus);
+        set_visible(table.pane("P_PlusMenuBg_00")?, !minus);
+        set_visible(table.pane("T_Text_00")?, minus);
+        set_visible(table.pane("T_Text_01")?, !minus);
         set_alpha(table.pane("N_MenuChangeTextIn_00")?, 1.0);
         // The text fades with its own row. A culled stock tab can keep its last alpha after closing.
         set_alpha(table.pane("N_Text_00")?, 1.0);
@@ -1170,6 +1380,7 @@ mod tests {
 
     fn test_row(base: u64) -> Native {
         Native {
+            minus: false,
             screen: 1,
             table: base,
             parchment: None,
@@ -1178,10 +1389,172 @@ mod tests {
             stock_labels: vec![],
             stock_widths: vec![200.0; STOCK_PAGES.len()],
             measured: HashMap::new(),
+            fresh: false,
             row: None,
             extra: vec![],
             prompts: [Pane::new(base + 0x400).unwrap(), Pane::new(base + 0x500).unwrap()],
         }
+    }
+
+    #[test]
+    fn a_caption_the_games_animation_moves_is_placed_on_the_strip() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const PANE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(PANE, 0x1000);
+        HIGHLIGHTS.store(true, Ordering::Relaxed);
+        let local = |x: f32| fake::write_u32(PANE + at::OVERLAY_LOCAL_X.offset(), x.to_bits());
+        local(-520.0);
+        assert_eq!(caption_offset(PANE), None, "not the strip's");
+        CAPTION_AT[2].1.store((-460.0_f32).to_bits(), Ordering::Relaxed);
+        CAPTION_AT[2].0.store(PANE, Ordering::Release);
+        assert_eq!(caption_offset(PANE), Some(60.0), "the animation's x");
+        local(-460.0);
+        assert_eq!(caption_offset(PANE), None, "where the strip put it");
+        local(-520.0);
+        let mut header = Header::new();
+        header.restore(1, None);
+        assert_eq!(caption_offset(PANE), None, "the strip gone: the game's own");
+        fake::reset();
+    }
+
+    #[test]
+    fn the_minus_menus_row_goes_as_soon_as_its_panel_closes() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const BASE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(BASE, 0x1000);
+        assert!(registered::panel_tabs().is_none());
+        let live = Native { minus: true, ..test_row(BASE) };
+        let mut header = Header { live: Some(live), custom: Some(21), outgoing: Some(20), ..Header::new() };
+        header.update_overlay(1, 0);
+        assert!(header.live.is_none(), "its panes are the pause menu's again");
+        assert_eq!((header.custom, header.outgoing), (None, None));
+        assert!(header.tabs.is_empty() && header.follow_selection);
+        fake::reset();
+    }
+
+    #[test]
+    fn a_minus_menu_opened_again_starts_its_row_anew() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const BASE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(BASE, 0x1000);
+        fake::write_u64(BASE + at::SCREEN_LAYOUT.offset(), BASE + 0x200);
+        fake::write_u64(BASE + 0x200 + at::OVERLAY_TABLE.offset(), BASE + 0x400);
+        fake::write_u64(BASE + 0x400 + at::OVERLAY_PANES.offset(), BASE + 0x800);
+        assert!(registered::add_page(151, "test", "kept", "Kept", 100.0, registered::PagePlacement::AfterMap));
+        let live = Native { minus: true, screen: BASE, table: BASE + 0x400, panes: BASE + 0x800, ..test_row(BASE) };
+        let mut header = Header { live: Some(live), ..Header::new() };
+        let now = host_sys::time::now_ns();
+        registered::panel_update(None, 0);
+        registered::panel_update(Some(3), now);
+        header.update_overlay(BASE, now);
+        let live = header.live.as_mut().expect("the last opening's row");
+        assert!(std::mem::take(&mut live.fresh), "its tab waits for its neighbours' fade");
+        registered::panel_update(Some(3), now + 1);
+        header.update_overlay(BASE, now + 1);
+        assert!(!header.live.as_ref().unwrap().fresh, "once an opening");
+        registered::remove_page(151);
+        registered::panel_update(None, 0);
+        fake::reset();
+    }
+
+    #[test]
+    fn a_minus_menu_with_the_games_tabs_but_no_room_for_a_mods_gets_its_map_back() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const BASE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(BASE, 0x1000);
+        fake::write_u64(BASE + at::SCREEN_LAYOUT.offset(), BASE + 0x200);
+        fake::write_u64(BASE + 0x200 + at::OVERLAY_TABLE.offset(), BASE + 0x400);
+        fake::write_u64(BASE + 0x400 + at::OVERLAY_PANES.offset(), BASE + 0x800);
+        assert!(registered::add_page(152, "test", "kept", "Kept", 100.0, registered::PagePlacement::AfterMap));
+        let now = host_sys::time::now_ns();
+        registered::panel_update(Some(3), now);
+        // (row and parchment there, the projection not set yet after a resize: the page stays)
+        for (parts, stays) in [((true, true), true), ((false, true), false), ((true, false), false)] {
+            registered::panel_click(Some(152));
+            let row = parts.0.then_some(Row { stock: BASE + 0x900, group: BASE + 0xa00, parent: BASE + 0x900 });
+            let parchment = parts.1.then_some(BASE + 0xb00);
+            let place = test_row(BASE);
+            let live =
+                Native { minus: true, screen: BASE, table: BASE + 0x400, panes: BASE + 0x800, row, parchment, ..place };
+            let mut header = Header { live: Some(live), ..Header::new() };
+            header.update_overlay(BASE, now);
+            assert_eq!(registered::panel_page_shown(), stays, "row, parchment: {parts:?}");
+        }
+        // (row, parchment and a projection, but none of the layout's spare captions)
+        fake::map(BASE + 0x1000, 0x2000);
+        let (overlay, stock, paper) = (BASE + 0x1000, BASE + 0x2400, BASE + 0x2600);
+        fake::write_u64(overlay + at::SCREEN_LAYOUT.offset(), BASE + 0x200);
+        for (at, value) in [
+            (overlay + at::SCREEN_PROJECTION, 1.0_f32 / 1920.0),
+            (overlay + at::SCREEN_PROJECTION + 20, 1.0 / 1080.0),
+            (stock + at::OVERLAY_WORLD_SCALE_X.offset(), 1.0),
+            (stock + at::OVERLAY_WORLD_SCALE_Y.offset(), 1.0),
+            (paper + at::OVERLAY_WORLD_Y.offset(), 1080.0),
+            (paper + at::OVERLAY_WORLD_SCALE_X.offset(), 1.0),
+            (paper + NATIVE_WIDTH.offset(), 3840.0),
+        ] {
+            fake::write_u32(at, value.to_bits());
+        }
+        registered::panel_click(Some(152));
+        assert!(registered::panel_page_shown());
+        let live = Native {
+            minus: true,
+            screen: overlay,
+            table: BASE + 0x400,
+            panes: BASE + 0x800,
+            row: Some(Row { stock, group: BASE + 0x2800, parent: stock }),
+            parchment: Some(paper),
+            ..test_row(BASE)
+        };
+        assert!(live.row_space().is_some(), "measured: only the captions are missing");
+        let mut header = Header { live: Some(live), ..Header::new() };
+        header.update_overlay(overlay, now);
+        assert!(!registered::panel_page_shown(), "no caption for its tab");
+        registered::remove_page(152);
+        registered::panel_update(None, 0);
+        fake::reset();
+    }
+
+    #[test]
+    fn a_minus_menu_layout_with_no_row_for_a_mod_page_gets_its_map_back() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const BASE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(BASE, 0x1000);
+        assert!(registered::add_page(149, "test", "kept", "Kept", 100.0, registered::PagePlacement::AfterMap));
+        let now = host_sys::time::now_ns();
+        registered::panel_update(Some(3), now);
+        registered::panel_click(Some(149));
+        assert!(registered::panel_tabs().is_some() && registered::panel_page_shown());
+        // (an overlay whose layout has none of the row's panes)
+        fake::write_u64(BASE + at::SCREEN_LAYOUT.offset(), BASE + 0x400);
+        fake::write_u64(BASE + 0x400 + at::OVERLAY_TABLE.offset(), BASE + 0x800);
+        let mut header = Header::new();
+        header.update_overlay(BASE, now);
+        assert!(header.live.is_none());
+        assert!(!registered::panel_page_shown(), "the Map, not a page with no tab");
+        registered::remove_page(149);
+        registered::panel_update(None, 0);
+        fake::reset();
+    }
+
+    #[test]
+    fn a_row_keeps_its_captions_measures_for_the_menus_next_opening() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const BASE: u64 = 0x8460_0000;
+        fake::reset();
+        fake::map(BASE, 0x1000);
+        let mut live = Native { minus: true, ..test_row(BASE) };
+        live.measured.insert((21, 0), Measure { width: 240.0, ink: None });
+        let mut header = Header { live: Some(live), ..Header::new() };
+        header.restore(1, None);
+        assert!(header.kept[0].is_none(), "the pause menu's are its own");
+        assert_eq!(header.kept[1].as_ref().and_then(|kept| kept.get(&(21, 0))).map(|m| m.width), Some(240.0));
+        fake::reset();
     }
 
     #[test]
@@ -1376,10 +1749,10 @@ mod tests {
         fake::write_u32(ROW_PARENT + at::OVERLAY_WORLD_Y.offset(), 1000.0_f32.to_bits());
         fake::write_u32(ROW_PARENT + at::GUIDE_PANE_ALPHA, 0.75_f32.to_bits());
 
-        let caption = Caption::new(0, Pane::new(BASE).unwrap()).unwrap();
+        let caption = Caption::new(0, Pane::new(BASE).unwrap(), false).unwrap();
         let projection = OverlayProjection { x: 1.0, y: 1.0, half_width: 1920.0 };
         let space = RowSpace { width: 3840.0, origin_x: 35.0, scale: [0.75, 1.0], top: 1080.0, projection };
-        Row { stock: ROW_PARENT, group: GROUP, parent: PARENT }.sync(&space).unwrap();
+        Row { stock: ROW_PARENT, group: GROUP, parent: PARENT }.sync(&space, None).unwrap();
         let shown = |i| mem::read::<u32>(pane(i), at::GUIDE_PANE_FLAGS).unwrap() & 1 != 0;
         assert_eq!([shown(1), shown(2), shown(3), shown(4)], [false, true, false, true]);
         assert_eq!(at::OVERLAY_LOCAL_ALPHA.read(pane(5)), Some(1.0));
@@ -1392,9 +1765,9 @@ mod tests {
         assert_eq!(at::OVERLAY_LOCAL_Y.read(BASE), Some(0.0));
         let advance = caption.label.width().unwrap();
         let view = strip::View::new(&[strip::Cell::caption(advance, 700.0)], strip::Space::centered(700.0), 0);
-        caption.label.fit(&view.tabs[0], advance, false);
-        assert_eq!(NATIVE_WIDTH.read(pane(2)), Some(199.0), "the caption has 40 units of padding on each side");
-        assert_eq!(NATIVE_HEIGHT.read(pane(2)), Some(140.0), "the line has 40 units of padding above and below");
+        caption.label.fit_to(&view.tabs[0], advance, None);
+        assert_eq!(NATIVE_WIDTH.read(pane(2)), Some(219.0), "the caption has 50 units of padding on each side");
+        assert_eq!(NATIVE_HEIGHT.read(pane(2)), Some(130.0), "the line has 35 units of padding above and below");
         assert!((at::OVERLAY_LOCAL_Y.read(pane(2)).unwrap() - 25.42).abs() < 1e-4);
         assert_eq!(NATIVE_SCALE_X.read(pane(4)), Some(1.0));
 
@@ -1407,21 +1780,31 @@ mod tests {
         fake::write_u32(TEXT_BOX + BOX_INK_Y.offset(), (-27.044_f32).to_bits());
         fake::write_u32(TEXT_BOX + BOX_INK_WIDTH.offset(), 121.392_f32.to_bits());
         fake::write_u32(TEXT_BOX + BOX_INK_HEIGHT.offset(), 48.0_f32.to_bits());
-        caption.label.fit(&view.tabs[0], advance, true);
+        caption.label.fit(&view.tabs[0], advance);
         assert!((at::OVERLAY_LOCAL_X.read(pane(2)).unwrap() + 0.195).abs() < 1e-4);
         assert!((at::OVERLAY_LOCAL_Y.read(pane(2)).unwrap() - 30.956).abs() < 1e-4);
-        assert_eq!(NATIVE_HEIGHT.read(pane(2)), Some(140.0), "the shorter lettering uses the same highlight height");
+        assert_eq!(NATIVE_HEIGHT.read(pane(2)), Some(130.0), "the shorter lettering uses the same highlight height");
+        // ("Map": its p reaches under the baseline, so the box is centred higher in its ink)
+        const CAPTION_TEXT: u64 = TEXT_BOX + 0x200;
+        fake::write_u64(TEXT_BOX + BOX_TEXT.offset(), CAPTION_TEXT);
+        fake::write_u32(TEXT_BOX + BOX_TEXT_LEN.offset(), 4);
+        for (text, y) in [("Bow\0", 30.956), ("Map\0", 30.956 + 48.0 * DESCENT * 0.5)] {
+            fake::write_u32(CAPTION_TEXT, u32::from_le_bytes(text.as_bytes().try_into().unwrap()));
+            caption.label.fit(&view.tabs[0], advance);
+            let at = at::OVERLAY_LOCAL_Y.read(pane(2)).unwrap();
+            assert!((at - y).abs() < 1e-3, "{text}: {at}, {y} wanted");
+        }
 
         // A projection change scales the text and its parent equally. A fitted text pane adds its own scale.
         fake::write_u32(pane(0) + at::OVERLAY_WORLD_SCALE_X.offset(), 0.75_f32.to_bits());
         fake::write_u32(pane(4) + at::OVERLAY_WORLD_SCALE_X.offset(), 0.5625_f32.to_bits());
-        caption.label.fit(&view.tabs[0], advance, true);
+        caption.label.fit(&view.tabs[0], advance);
         let width = NATIVE_WIDTH.read(pane(2)).unwrap();
-        assert!((width - (121.392 * 0.75 + 80.0)).abs() < 1e-4);
+        assert!((width - (121.392 * 0.75 + 100.0)).abs() < 1e-4);
         assert!((at::OVERLAY_LOCAL_X.read(pane(2)).unwrap() + 0.14625).abs() < 1e-4);
 
         caption.restore();
-        let rebound = Caption::new(0, Pane::new(BASE).unwrap()).unwrap();
+        let rebound = Caption::new(0, Pane::new(BASE).unwrap(), false).unwrap();
         assert_eq!(rebound.label.stock_width, 540.0);
         assert_eq!(rebound.label.stock_height, 260.0);
         assert_eq!((rebound.label.stock_x, rebound.label.stock_y), (0.0, 0.0));
@@ -1461,7 +1844,7 @@ mod tests {
         const LAYOUT: u64 = BASE + 0x1a00;
         fake::write_u64(SCREEN + at::SCREEN_LAYOUT.offset(), LAYOUT);
         fake::write_u64(LAYOUT + at::OVERLAY_TABLE.offset(), BASE);
-        let mut native = Native::bind(SCREEN, BASE).unwrap();
+        let mut native = Native::bind(SCREEN, BASE, false).unwrap();
         let narrow = strip::View::new(cells(), strip::Space::centered(1250.0), 2);
         native.apply(&narrow, &STOCK_PAGES.iter().map(|page| Tab::Page(page.id)).collect::<Vec<_>>());
         let x = |i| at::OVERLAY_LOCAL_X.read(panes(i)).unwrap();
@@ -1488,5 +1871,17 @@ mod tests {
         assert!(!shown(3), "the previous mask no longer belongs to this layout");
         assert!(header.live.is_none());
         fake::reset();
+    }
+
+    #[test]
+    fn a_pause_body_just_made_takes_the_overlay_from_the_minus_menu_before_it_runs() {
+        let mut header = Header::new();
+        assert!(!header.body_is_coming(5), "no body: the Minus menu's");
+        header.body = 7;
+        header.body_made = Some(10);
+        assert!(header.body_is_coming(11) && !header.body_is_up(11, None), "made, not run yet");
+        assert!(!header.body_is_coming(10 + BODY_COMES_NS), "kept ready, not opening");
+        header.body_seen = Some(20);
+        assert!(!header.body_is_coming(21) && header.body_is_up(21, None), "run: up by its updates");
     }
 }

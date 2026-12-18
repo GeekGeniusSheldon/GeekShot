@@ -16,6 +16,7 @@ pub use header::{
     tab_previews, template_visible,
 };
 pub use registered::inspector;
+pub use registered::panel_page_shown;
 #[cfg(feature = "fake")]
 pub use registered::testing;
 pub use registered::{
@@ -60,11 +61,12 @@ pub fn backdrop_page(pane: u64) -> Option<(f32, BackdropPage)> {
     carousel::backdrop_page(pane)
 }
 
-/// The additional displacement for a native paper or body moving with a mod page turn.
+/// The additional displacement for a native paper or body moving with a mod page turn, or for a tab of the strip that the
+/// game's opening animation moved.
 /// Apply it after the widescreen planner has placed the pane. `extra` is the menu's added half-width.
 #[must_use]
 pub fn page_slide_offset(pane: u64, extra: f32) -> Option<f32> {
-    carousel::page_slide_offset(pane, extra)
+    carousel::page_slide_offset(pane, extra).or_else(|| header::caption_offset(pane))
 }
 
 /// Whether the registered strip places its own captions and draws the shared highlight.
@@ -344,5 +346,42 @@ impl From<strip::Hit> for Tab {
             strip::Hit::Tab(i) => Self::Page(STOCK_PAGES[i].id),
             strip::Hit::Right => Self::Right,
         }
+    }
+}
+
+/// The Minus menu's panel's Map is the map screen's (`MapMenu_00`, the HUD's minimap otherwise): hidden whole while a
+/// mod page shows over it, shown again after (the game hides it itself where it should not show). The root it hid is
+/// remembered: a layout replaced meanwhile has its own root hidden, and the old one's visibility is not put on it.
+pub(in crate::menus) fn panel_map(screen: u64) {
+    // (0: the game's; else hidden by the panel, 1 when it was shown before, 2 when the game had it hidden; and the root.
+    //  The HUD's update and the overlay's both come here, each on a thread of the game's)
+    static HIDDEN: std::sync::Mutex<(u8, u64)> = std::sync::Mutex::new((0, 0));
+    let mut held = HIDDEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let hide = panel_page_shown();
+    let (hidden, hidden_root) = *held;
+    if !hide && hidden == 0 {
+        return;
+    }
+    let root = crate::layout::menus::SCREEN_LAYOUT
+        .read_ptr(screen)
+        .and_then(|layout| crate::layout::menus::OVERLAY_TABLE.read_ptr(layout))
+        .and_then(|table| panes::PaneTable::read(table, "MapMenu_00"))
+        .and_then(|layout| layout.pane("RootPane"));
+    if hide {
+        let Some(root) = root else { return };
+        let shown = crate::layout::menus::OVERLAY_VISIBILITY.read(root).is_some_and(|flags| flags & 1 != 0);
+        // (hidden already; the game can show it once more, opening on its Map after the page has come)
+        if hidden != 0 && hidden_root == root && !shown {
+            return;
+        }
+        panes::set_visible(root, false);
+        *held = (if shown { 1 } else { 2 }, root);
+    } else {
+        if hidden == 1
+            && let Some(root) = root.filter(|&root| hidden_root == root)
+        {
+            panes::set_visible(root, true);
+        }
+        *held = (0, 0);
     }
 }

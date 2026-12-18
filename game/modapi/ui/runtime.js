@@ -1612,7 +1612,7 @@
   const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "stack", "mod",
     "name", "for", "map"];
   const MAPS = ["pause", "minimap", "both"];
-  const PAUSE_MOUNT_OPTS = ["surface", "id"];
+  const PAUSE_MOUNT_OPTS = ["surface", "id", "underFrame"];
   const REGIONS = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
 
   function mountOpts(r, f) {
@@ -1625,8 +1625,11 @@
       if (r.opts.hideWithGame === false)
         o.hideWithGame = false;
     }
-    if (r.surface === "pause")
+    if (r.surface === "pause") {
       o.id = r.opts.id;
+      if (r.opts.underFrame)
+        o.underFrame = true;
+    }
     if (r.surface === "window" && r.opts.focus !== undefined)
       o.focus = !!r.opts.focus;
     if (r.surface === "slot") {   // (the main thread makes the two one hash)
@@ -1889,9 +1892,13 @@
       isActive() { return live().isActive(); },
       setLabel(label) { live().setLabel(label); },
       setVisible(visible) { live().setVisible(visible); },
-      mount(element) {
+      mount(element, options) {
         live();
-        return mountRoot(element, { surface: "pause", id }, handle);
+        const under = options === undefined || options === null ? undefined : options.underFrame;
+        if (options !== undefined && options !== null && (typeof options !== "object"
+          || keysOf(options).some((k) => k !== "underFrame")))
+          throw new TypeErrorC("a pause page's mount() options are { underFrame }");
+        return mountRoot(element, under === undefined ? { surface: "pause", id } : { surface: "pause", id, underFrame: under }, handle);
       },
       addFooterButton(options) {
         return game.pauseMenu.addFooterButton(live(), options);
@@ -1956,6 +1963,8 @@
         + MAPS.map((x) => "\"" + x + "\"").join(", ") + ", with surface \"map\"");
     if (o.surface === "pause" && (typeof o.id !== "string" || !/^[a-z0-9_-]{1,48}$/.test(o.id)))
       throw new TypeErrorC("a pause mount needs the id of a registered page");
+    if (o.underFrame !== undefined && typeof o.underFrame !== "boolean")
+      throw new TypeErrorC("mount()'s underFrame is a boolean for a pause page");
     if (o.surface === "slot" && (typeof o.mod !== "string" || typeof o.name !== "string"))
       throw new TypeErrorC("a slot's mount() names its owner and the slot: { surface: \"slot\", mod: \"owner/mod\", "
         + "name: \"its-slot\" }");
@@ -1969,7 +1978,8 @@
     }
     wire();
     const r = { element: o.surface === "pause" ? pauseContent(el) : el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
-      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, stack: o.stack, for: o.for, map: o.map },
+      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, stack: o.stack, for: o.for, map: o.map,
+      underFrame: o.underFrame },
       open: !!o.open, id: 0, shown: false, surface: null, dead: false, debugOpen: false };
     r.fiber = newFiber(ROOT_F, null, "", null, null);
     r.fiber.root = r;

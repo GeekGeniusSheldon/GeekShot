@@ -4,6 +4,8 @@
 use super::{Entry, PageId, REGISTRY, Registry, Scene, inspector::stock_id as name, lock};
 
 const SCREEN: u64 = 1;
+/// The Minus menu's panel as the game would show it every frame: seen this far ahead, it stays open until closed.
+const PANEL_HELD: i64 = i64::MAX / 4;
 
 /// One visible tab. Mod page ids are local to their owner.
 pub enum Page {
@@ -33,6 +35,9 @@ fn describe(r: &Registry, entry: Entry) -> Page {
 /// Begin an independent test, even if the previous one ended while the menu was open.
 pub fn reset() {
     *lock(&REGISTRY) = Registry::default();
+    super::PANEL_PAGE.store(0, std::sync::atomic::Ordering::Relaxed);
+    super::PANEL_SEEN.store(0, std::sync::atomic::Ordering::Relaxed);
+    super::panel_row_ready(false);
 }
 
 /// Visible tabs in the same order used for navigation.
@@ -54,8 +59,17 @@ pub(super) fn settle(scene: &mut Scene) {
     scene.cue = None;
 }
 
-/// The current tab, or none while the menu is closed.
+/// The current tab, or none while the menu is closed. The Minus menu's are its Map (`map`) and the pages after it.
 pub fn active() -> Option<Page> {
+    {
+        let r = lock(&REGISTRY);
+        if r.panel.native.is_some() {
+            return Some(match r.panel.selected.and_then(|key| r.pages.iter().position(|p| p.key == key)) {
+                Some(i) => describe(&r, Entry::Custom(i)),
+                None => Page::Stock(MAP),
+            });
+        }
+    }
     if !super::menu_open() {
         return None;
     }
@@ -66,8 +80,39 @@ pub fn active() -> Option<Page> {
     r.current().map(|i| describe(&r, r.order[i]))
 }
 
+const MAP: &str = "map";
+
+/// Open the Minus menu on its Map or one of the pages after it (`open`), or turn to one there: `Ok(false)` when the
+/// page is none of these.
+fn select_panel(open: bool, owner: Option<&str>, id: &str) -> Result<bool, &'static str> {
+    let mut r = lock(&REGISTRY);
+    let key = if owner.is_none() && id == MAP {
+        None
+    } else {
+        let Some(page) = r.pages.iter().find(|p| r.panel_has(p.key) && owner == Some(&*p.owner) && p.id == id) else {
+            return Ok(false);
+        };
+        Some(page.key)
+    };
+    if open {
+        drop(r);
+        close();
+        // (the fake menu's header draws the row at once)
+        super::panel_row_ready(true);
+        super::panel_update(Some(super::PANEL_MAP), PANEL_HELD);
+        r = lock(&REGISTRY);
+    } else if r.panel.native.is_none() {
+        return Err("open the pause menu before selecting a page");
+    }
+    r.panel_select(key);
+    Ok(true)
+}
+
 /// Open the menu or select a visible page on an existing screen.
 pub fn select(open: bool, owner: Option<&str>, id: &str) -> Result<(), &'static str> {
+    if select_panel(open, owner, id)? {
+        return Ok(());
+    }
     if !open && !super::menu_open() {
         return Err("open the pause menu before selecting a page");
     }
@@ -81,6 +126,8 @@ pub fn select(open: bool, owner: Option<&str>, id: &str) -> Result<(), &'static 
     .ok_or("no visible pause page with that identity")?;
     let now = host_sys::time::now_ns();
     if open {
+        // (a fresh pause menu: the Minus menu, if it was open, closes first)
+        super::panel_update(None, 0);
         super::started(SCREEN);
         super::header_ready(true);
         super::native(SCREEN, Some(PageId::Items), Some(PageId::Items), None, now);
@@ -100,11 +147,12 @@ pub fn select(open: bool, owner: Option<&str>, id: &str) -> Result<(), &'static 
 /// End the menu instance, dropping any undelivered footer presses.
 pub fn close() {
     super::gone(SCREEN);
+    super::panel_update(None, 0);
 }
 
 /// Resolve the visible action counted from Back for a click through the fake UI.
 pub fn footer_target(index: usize) -> Option<(u64, u64)> {
-    if !super::menu_open() || crate::menus::pause_page_covered() {
+    if !(super::menu_open() || super::panel_page_shown()) || crate::menus::pause_page_covered() {
         return None;
     }
     let page = super::hosted_page().filter(|page| page.interactive)?;

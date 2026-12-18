@@ -173,13 +173,18 @@ export function seeLink(): void {
     seen = { map, at: [me.x, me.y, me.z] };
 }
 
+/** Link's last place seen in the map he is in now (null: none seen there) */
+export function linkSeenNow(): [number, number, number] | null {
+  seeLink();
+  return seen && seen.map === (state().map ?? null) ? seen.at : null;
+}
+
 /** The area Link is in now (inside Hyrule Field, the area of the line nearest him, or of his last place seen in this
  *  map while the pause menu stops his update; the field when the map's placements are read and name no area by him:
  *  none of the catalogue's, or no place of his known) */
 export function hereNow(c: Catalogue): string {
   const g = state(), map = g.map ?? null;
-  seeLink();
-  const at = seen && seen.map === map ? seen.at : null;
+  const at = linkSeenNow();
   const near = at ? nearestArea(c, positionsNow(c), at) : null;
   return areaOf(map, g.savedPlace ?? null, near ?? (areaKnown(c) ? "HyruleField" : null));
 }

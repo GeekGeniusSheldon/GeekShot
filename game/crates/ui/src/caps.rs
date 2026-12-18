@@ -42,6 +42,8 @@ pub const OPTION_BYTES: usize = 128;
 pub const STYLE_LIST: usize = 16;
 /// A List's items.
 pub const LIST_ITEMS: u32 = 1_000_000;
+/// A List's `headings`.
+pub const HEADINGS: usize = 256;
 /// A length's magnitude at most, virtual px.
 pub const LENGTH: u16 = 16384;
 /// A grid's tracks.

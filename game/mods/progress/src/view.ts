@@ -292,6 +292,61 @@ export function nearestArea(c: Catalogue, positions: ReadonlyMap<string, [number
   return area ?? (seen ? "HyruleField" : null);
 }
 
+/** `lines` the nearest first: those placed in the map Link is in (`positions`, the map's) by their distance from `at`
+ *  (his last place seen); the others after, `area`'s first, then in the catalogue's order. `near`: the first one's
+ *  distance is known (the order then the nearest first; else, `area`'s first) */
+export function nearestFirst(c: Catalogue, lines: readonly number[], positions: ReadonlyMap<string, [number, number, number]>,
+  at: [number, number, number] | null, area: string): { lines: number[]; near: boolean } {
+  const far = (i: number): number => {
+    let d = Infinity;
+    for (const id of at ? c.lines[i].placements : []) {
+      const p = positions.get(id);
+      if (p && at)
+        d = Math.min(d, (p[0] - at[0]) ** 2 + (p[1] - at[1]) ** 2 + (p[2] - at[2]) ** 2);
+    }
+    return d;
+  };
+  const ranked = lines.map((i) => ({ i, d: far(i), here: c.lines[i].area === area }))
+    .sort((a, b) => (a.d === b.d ? 0 : a.d - b.d) || Number(b.here) - Number(a.here) || a.i - b.i);
+  return { lines: ranked.map((r) => r.i), near: ranked.length > 0 && ranked[0].d < Infinity };
+}
+
+/** Reads kept by key as they come, each asked once until `clear`: the pause menu's Map layout keeps its area's maps
+ *  so, one where a fallback map's read failed too (shared.ts's caches leave it out; the window's map tab keeps it in
+ *  its state alike). A read that failed keeps nothing and is asked again after the next `clear` (the page's next
+ *  visit), not at each drawing; `came`, after each read, kept or failed */
+export class KeptReads<T> {
+  /** Each key's entry, its read's value once come; a read keeps only into its own entry, while it is the key's */
+  private readonly got = new Map<string, { v?: { v: T } }>();
+  constructor(private readonly came: () => void) {}
+
+  /** The key's read if it came (undefined: not yet, or it failed), `read` asked the first time; a read asked before a
+   *  `clear` and come after it is let go (the next visit asks its own) */
+  of(key: string, read: () => Promise<T>): T | undefined {
+    let entry = this.got.get(key);
+    if (!entry) {
+      const mine: { v?: { v: T } } = {};
+      entry = mine;
+      this.got.set(key, mine);
+      const mineStill = (): boolean => this.got.get(key) === mine;
+      read().then((v) => {
+        if (mineStill()) {
+          mine.v = { v };
+          this.came();
+        }
+      }, () => {
+        if (mineStill())
+          this.came();
+      });
+    }
+    return entry.v?.v;
+  }
+
+  clear(): void {
+    this.got.clear();
+  }
+}
+
 // ---- the map tab ----
 
 /** The area whose maps hold an area's places: Hyrule Field's for the lake and the ranch, which lie in it */
@@ -653,7 +708,7 @@ export function headingOn(f: Frame, w: number, h: number, dx: number, dz: number
 /** The least the window is (virtual px, its title bar in it) when the player resizes its system window, popped out:
  *  the header's figures and buttons on one line, the left column whole with the List and Map tabs beside it, and a few
  *  rows over the line shown in full and the controller bar */
-export const WINDOW_LEAST = { width: 960, height: 620 };
+export const WINDOW_LEAST = { width: 1240, height: 690 };
 
 /** The room left round a map in its box (pixels): its points' icons fit at its edges */
 export const MAP_MARGIN = 12;

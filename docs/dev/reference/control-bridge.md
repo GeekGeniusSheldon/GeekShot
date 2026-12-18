@@ -438,7 +438,7 @@ ticks the menu only with `RX_VK_SHOT_MENU=1` (which also draws it into `RX_VK_SH
 It goes straight to the renderer's key presses as a bridge press (`host/rx_backend.c` `hos_vk_note_bridge_key_press`,
 read by `MkwVkHost.take_key_press`), as `RX_VK_MENU_SCRIPT` drives the menu, but when the test asks rather than at a
 time from the first present. Keys (`host/control_menu_key.h`): `insert`, `f1`, `up`, `down`, `left`, `right`,
-`confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Q and E), `tab`, `page_up`, `page_down`, `home`, `end`,
+`confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Q and R), `tab`, `page_up`, `page_down`, `home`, `end`,
 `delete`, `backspace`, `f10`, and the menu script's `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR`. The menu takes each key
 once a frame: wait a frame or two between two presses of one key. Only the menu's keys: the game and the mods never see
 them (use `key` or `press` for those).

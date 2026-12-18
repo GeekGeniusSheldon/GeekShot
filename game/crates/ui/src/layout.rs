@@ -114,6 +114,8 @@ pub struct LayoutCx<'a> {
     /// The root's own size, virtual px, whatever its props and style say (a popped-out window whose system window the
     /// player resized); none: its own. Its style's least and most sizes still hold.
     pub root_size: Option<[f32; 2]>,
+    /// A `fullscreen` root window fills the screen; false while it is popped out: its own width and height then.
+    pub fills_screen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -376,7 +378,7 @@ impl Build<'_, '_, '_, '_> {
                 let [_, h] = (self.cx.slot)(id).unwrap_or([0.0; 2]);
                 measure = Some(Measure::Fixed(0.0, h));
             }
-            Kind::Window if p.fullscreen => {
+            Kind::Window if p.fullscreen && (parent != usize::MAX || self.cx.fills_screen) => {
                 // (no bar: the style's own top padding as it is, a percentage too)
                 if !p.no_title_bar {
                     s.padding.top = top_plus(&s, TITLE_BAR);
@@ -653,6 +655,16 @@ pub fn layout_root(
     let mut out = RootLayout { nodes: Vec::with_capacity(order.len()), index: HashMap::new(), size: [0.0; 2] };
     for it in order {
         let l = tree.layout(it.nid).cloned().unwrap_or_default();
+        // (a Text's lines are as its last measure broke them, which is not always at the width it got: taffy can ask
+        //  its min-content width last and answer the final size from its cache. Broken at its own width, the one before
+        //  rounding, which can be a hair under the text's)
+        if it.kind == Kind::Text
+            && let Some(e) = texts.get_mut(&(serial, it.id))
+        {
+            let u = tree.unrounded_layout(it.nid);
+            let across = u.size.width - u.padding.left - u.padding.right - u.border.left - u.border.right;
+            e.layout.break_lines(Some(across.max(0.0)));
+        }
         let (px, py) = if it.parent == usize::MAX {
             (0.0, 0.0)
         } else {

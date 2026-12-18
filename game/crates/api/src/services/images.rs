@@ -87,9 +87,39 @@ pub fn path_ok(p: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The game's UI textures a mod's Canvas may draw (`"uiTexture:" + name`): the pieces of its menus' frames, rules,
+/// diamonds and cursors, so a mod's page can be dressed as the game's own. Only these are kept from the layouts'
+/// common textures (all of them would be tens of MiB).
+pub const UI_TEXTURES: &[&str] = &[
+    "ChallengeIndexBg_01",
+    "ChallengeSelect_00",
+    "CmnBtnCursorGlow_00",
+    "CmnBtnCursorLine_00",
+    "LocationDecoLine_01",
+    "NextActionDot_00",
+    "NextActionWinBg_00",
+    "NextActionWinBg_01",
+    "NextActionWinBg_02",
+    "NextActionWinDeco_00",
+    "OptionSeparateMark_00",
+    "SelectItemBaseGlow_00",
+    "ValidItemBase_00",
+    "ValidItemBase_01",
+];
+
+/// Whether `name` is one of [`UI_TEXTURES`]; `Err` says why not.
+pub fn ui_texture_ok(name: &str) -> Result<(), String> {
+    if UI_TEXTURES.contains(&name) {
+        return Ok(());
+    }
+    let shown: String = name.chars().take(40).collect();
+    Err(format!("\"{shown}\" is not one of the game's UI textures a mod draws ({})", UI_TEXTURES.join(", ")))
+}
+
 /// Whether `src` is one UI takes: a PNG of the mod's folder ([`path_ok`]), an item's icon (`item:` and its name,
-/// [`item_ok`]: an Icon's `item`), a map picture (`map:` and its name, [`map_ok`]: an Image's `map`) or a map icon
-/// (`mapIcon:` and its name, [`map_icon_ok`]: an Icon's `mapIcon`).
+/// [`item_ok`]: an Icon's `item`), a map picture (`map:` and its name, [`map_ok`]: an Image's `map`), a map icon
+/// (`mapIcon:` and its name, [`map_icon_ok`]: an Icon's `mapIcon`) or a UI texture (`uiTexture:` and its name,
+/// [`ui_texture_ok`]).
 pub fn ui_src_ok(src: &str) -> Result<(), String> {
     if let Some(n) = src.strip_prefix(game_ui::ops::ITEM_PREFIX) {
         return item_ok(n);
@@ -99,6 +129,9 @@ pub fn ui_src_ok(src: &str) -> Result<(), String> {
     }
     if let Some(n) = src.strip_prefix(game_ui::ops::MAP_ICON_PREFIX) {
         return map_icon_ok(n);
+    }
+    if let Some(n) = src.strip_prefix(game_ui::ops::UI_TEXTURE_PREFIX) {
+        return ui_texture_ok(n);
     }
     path_ok(src)
 }
@@ -160,6 +193,8 @@ enum Source {
     Map(String),
     /// One of the game's map icons, by its name.
     MapIcon(String),
+    /// One of the game's UI textures, by its name.
+    UiTexture(String),
 }
 
 /// As the mod's UI names it (its `src`), so a failure's log line names it as the mod does.
@@ -170,6 +205,7 @@ impl std::fmt::Display for Source {
             Source::Item(n) => (game_ui::ops::ITEM_PREFIX, n),
             Source::Map(n) => (game_ui::ops::MAP_PREFIX, n),
             Source::MapIcon(n) => (game_ui::ops::MAP_ICON_PREFIX, n),
+            Source::UiTexture(n) => (game_ui::ops::UI_TEXTURE_PREFIX, n),
         };
         write!(f, "{prefix}{n}")
     }
@@ -198,6 +234,8 @@ enum Work {
     Map { name: String, icons: Option<Arc<dyn ItemIcons>> },
     /// One of the game's map icons.
     MapIcon { name: String, icons: Option<Arc<dyn ItemIcons>> },
+    /// One of the game's UI textures.
+    UiTexture { name: String, icons: Option<Arc<dyn ItemIcons>> },
 }
 
 /// A picture `w` x `h` (RGBA8, rows top first) halved: each 2 x 2 pixels averaged into one (a last odd row or column
@@ -320,6 +358,10 @@ impl Job {
                 }
                 return Ok((w, h, px));
             }
+            Work::UiTexture { name, icons } => {
+                let Some(icons) = icons else { return Err("this game has no reader of its UI textures".into()) };
+                return icon(icons.ui_texture(name)?);
+            }
             Work::Map { name, icons } => {
                 let Some(icons) = icons else { return Err("this game has no reader of its map pictures".into()) };
                 let (w, h, px) = icons.map_picture(name)?;
@@ -426,6 +468,10 @@ impl ImageSet {
             map_icon_ok(n)?;
             return self.of(Source::MapIcon(n.to_owned()));
         }
+        if let Some(n) = src.strip_prefix(game_ui::ops::UI_TEXTURE_PREFIX) {
+            ui_texture_ok(n)?;
+            return self.of(Source::UiTexture(n.to_owned()));
+        }
         path_ok(src)?;
         self.of(Source::File(src.to_owned()))
     }
@@ -515,6 +561,9 @@ impl ImageSet {
                             Source::Item(name) => Work::Item { name: name.clone(), icons: from.icons.cloned() },
                             Source::Map(name) => Work::Map { name: name.clone(), icons: from.icons.cloned() },
                             Source::MapIcon(name) => Work::MapIcon { name: name.clone(), icons: from.icons.cloned() },
+                            Source::UiTexture(name) => {
+                                Work::UiTexture { name: name.clone(), icons: from.icons.cloned() }
+                            }
                             Source::File(_) => Work::File {
                                 root: from.root.cloned(),
                                 path: e.source.to_string(),
@@ -688,6 +737,14 @@ mod more_tests {
                 _ => Err("the game has no map icon of that name".into()),
             }
         }
+        fn ui_texture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+            // (drawn in a margin, as margined(): a UI texture is given whole, never cut to its drawn pixels)
+            if name == "NextActionDot_00" {
+                Ok(margined())
+            } else {
+                Err("the game has no UI texture of that name".into())
+            }
+        }
     }
 
     /// A made-up 5 x 4 icon drawn in a margin of transparent pixels: (1, 1) opaque, (3, 2) just drawn (alpha 33), (4, 3)
@@ -717,6 +774,30 @@ mod more_tests {
         assert_eq!(reds(&px), [1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14]);
         assert_eq!(trimmed(5, 4, frame.clone(), Some(&margined().2)).0, 4, "and the frame cut to the same box");
         assert_eq!(trimmed(5, 4, vec![0; 80], Some(&frame)).0, 1, "an icon drawing nothing: its frame's box");
+    }
+
+    #[test]
+    fn a_ui_texture_of_the_list_is_read_whole_and_no_other_is() {
+        host_sys::fake::reset();
+        let disk: Arc<dyn Disk> = Arc::new(MemDisk::new());
+        let icons: Arc<dyn ItemIcons> = Arc::new(Icons);
+        let mut s = ImageSet::default();
+        for bad in
+            ["uiTexture:MapIconChest_00", "uiTexture:", "uiTexture:NextActionDot_01", "uiTexture:nextactiondot_00"]
+        {
+            assert!(s.get(bad).is_err() && ui_src_ok(bad).is_err(), "{bad}");
+        }
+        assert!(ui_src_ok("uiTexture:CmnBtnCursorLine_00").is_ok());
+        let dot = s.get("uiTexture:NextActionDot_00").unwrap();
+        assert_ne!(s.get("mapIcon:MapIconMargin_00").unwrap(), dot, "a map icon is another image");
+        let gone = s.get("uiTexture:ValidItemBase_00").unwrap();
+        let from = Sources { root: None, disk: &disk, icons: Some(&icons) };
+        s.frame("me/a", &from);
+        s.settle();
+        assert!(s.frame("me/a", &from));
+        let v = s.view(dot).unwrap();
+        assert_eq!((v.state, v.w, v.h), (image_state::READY, 5, 4), "whole: a frame's pieces keep their places");
+        assert_eq!(s.view(gone).unwrap().state, image_state::FAILED, "the game's reader has none of that name");
     }
 
     #[test]

@@ -66,7 +66,8 @@ also brings something a start makes (game files, textures, code) waits for the n
 
 The colours: `ink`, `inkBright`, `muted`, `accent`, `accentInk`, `danger`, `warn`, `good`, `surface`, `surfaceRaised`,
 `surfaceSunken`, `border`, `focus`, `shade`, `selected`, `hover`, `backdrop`, `backdropGlow`, `wordmark`, `card`,
-`cardCompact`, `sand`, `sandInk`, `tab`, `tabHover`, `shadow`. The Insert menu's panel is `card` (`cardCompact` when the
+`cardCompact`, `sand`, `sandInk`, `tab`, `tabHover`, `active`,
+`rowAlt`, `shadow`. A theme that leaves out `active` or `rowAlt` gets its own `surfaceRaised` or `surface` there. The Insert menu's panel is `card` (`cardCompact` when the
 menu is compact): a theme that changes `surface` usually changes those too.
 
 A file with a key or a value that is not a theme's is refused whole, with why, in the log and by

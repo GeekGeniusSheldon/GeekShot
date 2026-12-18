@@ -518,7 +518,7 @@ fn pause_placement_excludes_conflicting_anchors_in_both_bindings() {
     let s = Schema::load(&repository()).unwrap();
     let dts = emit::dts(&s).unwrap();
     assert!(dts.contains("readonly before?: PauseMenuStockTab; readonly after?: never"));
-    assert!(dts.contains("readonly before?: never; readonly after?: PauseMenuStockTab"));
+    assert!(dts.contains("readonly before?: never; readonly after?: PauseMenuAfterTab"));
     assert!(emit::rust(&s).contains("accepts at most one field (before, after)"));
     let repo = Repo::new("exclusive-options");
     repo.edit("types.toml", "name = \"Vec3\"", "name = \"Vec3\"\nexclusive = true");

@@ -8476,6 +8476,18 @@ An enum: one of these strings. A stock tab that anchors a mod page's placement. 
 | `items` | Items. |
 | `system` | System. |
 
+### PauseMenuAfterTab (enum)
+
+An enum: one of these strings. A stock tab a mod page goes after: the pause menu's, or the Minus menu's Map. Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `collection` | Collection. |
+| `equipment` | Equipment. |
+| `items` | Items. |
+| `system` | System. |
+| `map` | The Minus menu's Map, its last page. A page placed after it is a tab of the Minus menu, not of the pause menu, that R on the Map opens. |
+
 ### PauseMenuFooterShortcut (enum)
 
 An enum: one of these strings. A game control for a pause footer action. Each can be assigned once per page. The game reserves Back and the page navigation controls. Since 0.1.
@@ -10107,7 +10119,7 @@ Supply at most one field. Choose one stock anchor. The default is after System. 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `before` | [PauseMenuStockTab](#pausemenustocktab-enum) | The new tab goes in the gap before this stock tab. |  |
-| `after` | [PauseMenuStockTab](#pausemenustocktab-enum) | The new tab goes in the gap after this stock tab. |  |
+| `after` | [PauseMenuAfterTab](#pausemenuaftertab-enum) | The new tab goes in the gap after this stock tab, or after the Minus menu's Map. |  |
 
 ### PauseMenuPageEvent (record)
 

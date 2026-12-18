@@ -57,6 +57,15 @@ place = { tab = "gameplay", section = "progress", order = 13 }
 help = "Hides the side panel until you press it again or change the Side panel row; pressed while the panel is off or gone, shows it for the area you are in. No key until you choose one."
 
 [[settings]]
+id = "progress_page"
+type = "choice"
+label = "In Select menu"
+options = ["Off", "List", "Counters", "Map", "Full"]
+place = { tab = "gameplay", section = "progress", order = 15 }
+default = 0
+help = "A Progress tab in the Select (Minus) menu, after the Map: R on the Map opens it. List: your area and its kinds of secrets, what is within reach and the story's next step. Counters: found / total for each kind, and the nearest within reach. Map: your area's map with its secrets. Full: everything the Progress window has."
+
+[[settings]]
 id = "progress_marks"
 type = "toggle"
 label = "Labels over chests and Skulltulas"

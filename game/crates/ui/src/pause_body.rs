@@ -7,6 +7,8 @@ use crate::style::rgba8;
 pub(crate) struct PauseBody {
     pub(crate) rect: [f32; 4],
     pub(crate) viewport: [f32; 4],
+    /// Where a page mounted `underFrame` paints ([`crate::core::Host::pause_paint`]).
+    pub(crate) paint: [f32; 4],
     pub(crate) density: f32,
     pub(crate) display: u64,
     pub(crate) input_page: Option<u64>,

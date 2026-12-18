@@ -29,6 +29,8 @@ cardCompact = "#0d0a08b3"   # the same, compact
 sand = "#d8bc8c"            # soft ink: tab titles, chevrons, key caps
 tab = "#211710"             # the selected tab
 tabHover = "#16100b"        # a tab under the pointer
+active = "#3b2c20"          # what is chosen on a page: a row, a button, a tab
+rowAlt = "#1c1611e6"        # every other row of a striped list
 shadow = "#00000060"
 sandInk = "#000000"         # text on sand
 

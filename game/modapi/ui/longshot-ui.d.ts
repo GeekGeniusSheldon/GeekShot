@@ -68,7 +68,9 @@ declare module "longshot/ui" {
       /** Its digits all one width, as a style's `fontVariantNumeric: "tabular"`. */
       tabular?: boolean }): void;
     /** A PNG of the mod's folder, or the game's own map picture (`"map:" + name`) or map icon (`"mapIcon:" + name`, then
-     *  `"/" + frame` for a mapIconFrame, then `"?grey"` for a grey one), as `<Image map>` and `<Icon mapIcon>` show them: in the box x, y, w, h, or of
+     *  `"/" + frame` for a mapIconFrame, then `"?grey"` for a grey one), as `<Image map>` and `<Icon mapIcon>` show them, or one of
+     *  the game's UI textures (`"uiTexture:" + name`: its menus' frames, rules and cursors, whole; a one-channel mask
+     *  comes white, for `tint` to colour; the names are listed in docs/modding/ui.md): in the box x, y, w, h, or of
      *  `size` with (x, y) its middle (a marker's). */
     image(src: string, o: { x: number; y: number; w?: number; h?: number; size?: number; fit?: Fit; tint?: DrawColor }): void;
     /** What fn draws cut to the rectangle (16 deep at most). */
@@ -116,7 +118,7 @@ declare module "longshot/ui" {
   export type Token = `$${string}`;
   /** "#rrggbb", "#rrggbbaa", "transparent" or a colour token: $ink, $inkBright, $muted, $accent, $accentInk, $danger, $warn, $good, $surface,
    *  $surfaceRaised, $surfaceSunken, $border, $focus, $shade, $selected, $hover, $backdrop, $backdropGlow,
-   *  $wordmark, $card, $cardCompact, $sand, $sandInk, $tab, $tabHover, $shadow. */
+   *  $wordmark, $card, $cardCompact, $sand, $sandInk, $tab, $tabHover, $active, $rowAlt, $shadow. */
   export type Color = `#${string}` | "transparent" | Token;
   /** Virtual px of the 1920 x 1080 screen, "n%", "auto", or a size token: $text.small ... $text.title, $space.0 ...
    *  $space.8, $radius, $radius.small, $radius.pill, $radius.card, $radius.tab, $row, $tab, $icon (a control's icon). */
@@ -389,6 +391,8 @@ declare module "longshot/ui" {
      *  row. Without it a click selects its row and, let go over the list, presses the selected row, a click on the
      *  blank too. */
     clickSelectsFirst?: boolean;
+    /** The rows that are titles of the others (256 at most): Up and Down pass them over, and a click does nothing on one. */
+    headings?: readonly number[];
     /** The rows that show (with some to spare) changed. */
     onRange?: (range: { first: number; last: number }) => void;
     /** "end": kept at its end while it is there (a log's newest row in view). */
@@ -446,7 +450,8 @@ declare module "longshot/ui" {
     action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact";
     keyName?: string }): UiNode;
   /** A window: a window's and a debug page's root. The player drags it by its title bar; dock puts it at an edge;
-   *  passInput leaves the game its keys and controller while it has the focus. */
+   *  W, A, S and D are the arrows there and Space is Enter, as in the Insert menu; passInput leaves the game its keys and
+   *  controller while it has the focus. */
   export function Window(props: NodeProps & ChildrenProps & {
     title?: string; x?: number; y?: number; width?: number; height?: number; resizable?: boolean;
     /** The whole screen, between its title bar and the edges: neither dragged nor resized. */
@@ -515,9 +520,13 @@ declare module "longshot/ui" {
   /** Another mod's settings page (its "settings" root), drawn here with its own events (ui.settings): the Mods tab's. */
   export function ModPage(props: { of: string; style?: StyleRef }): UiNode;
   /** The kit's Tabs (import it from longshot/ui/kit); its look is still the engine's. Their titles, their panels as
-   *  children (the selected one shown); without selected it keeps its own. */
+   *  children (the selected one shown); without selected it keeps its own.
+   *  titlesAt "end": the titles at the end of their strip, not its start (a title of the mod's beside them). prompts: the
+   *  tab keys' caps either side of the titles, the player's controller's or Q and R, as the Insert menu's header has them;
+   *  Q and R then turn the tabs while the window has the focus (Home and End always do). For a window of the mod's own,
+   *  one Tabs in it: on a page in the Insert or the pause menu, and in a window with passInput, those keys are not its. */
   export function TabsBase(props: NodeProps & ChildrenProps & CursorProps & { titles: readonly string[]; selected?: number;
-    onChange?: (index: number) => void }): UiNode;
+    titlesAt?: "start" | "end"; prompts?: boolean; onChange?: (index: number) => void }): UiNode;
 
   // ---- making elements, mounting them ----
 
@@ -560,6 +569,10 @@ declare module "longshot/ui" {
     surface: "pause";
     /** The same id passed to pauseMenu.addPage before mounting. */
     id: string;
+    /** It paints under the menu's frame: up to the header's top and the menu's foot, where the game's frame and
+     *  footer row draw over it, as the stock Map's parchment runs. Its layout and input stay in the body: an
+     *  element reaches there by a negative margin or inset. False by default. */
+    underFrame?: boolean;
   }
   /** One footer action. Supply a stable key for actions that can move or be replaced. */
   export interface PauseMenuAction extends PauseMenuFooterOptions {
@@ -579,7 +592,7 @@ declare module "longshot/ui" {
   export interface PausePage extends Handle, Pick<PauseMenuPage, "onEnter" | "onExit" | "isActive" | "setLabel" | "setVisible"> {
     /** Mount once, then use the returned handle's update() to change the contents. unmount() leaves a blank
      *  body and allows another mount. isMounted and isOpen do not indicate which tab is active. */
-    mount(element: UiElement): Mounted;
+    mount(element: UiElement, options?: Pick<PauseMountOptions, "underFrame">): Mounted;
     /** Adds an action beside Back. Subscribe with pressed.on(listener). The handle exposes setLabel(),
      *  setVisible(), setEnabled() and release(). Hidden and disabled actions keep their shortcut until release. */
     addFooterButton(options: PauseMenuFooterOptions): PauseMenuFooterButton;
@@ -837,7 +850,7 @@ declare module "longshot/ui/kit" {
    *  hyphens aside, every word of the query. An empty query finds nothing. */
   export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
     query: string, items: readonly T[]): T[];
-  /** One value of a few, each a button of its own across the page, under headings (each before the option whose value is
+  /** One value of a few, each a row of its own that is pressed whole, under headings (each before the option whose value is
    *  its `first`): the one whose value is `value` checked and focused as the list opens; A or a click calls onPick.
    *  focusKey: each button's is `<focusKey>:<value>`. */
   export function PickList(props: { options: readonly { readonly value: number; readonly label: string }[];

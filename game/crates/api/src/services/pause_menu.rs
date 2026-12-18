@@ -8,9 +8,10 @@ use game_core::pause_buttons;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EventId, GameMode, GamePauseMenuApi, HandleType, PadButton, PauseMenuButtonApi, PauseMenuButtonOptions,
-    PauseMenuFooterButtonApi, PauseMenuFooterOptions, PauseMenuFooterShortcut, PauseMenuPageApi, PauseMenuPageEvent,
-    PauseMenuPageOptions, PauseMenuPagePlacement, PauseMenuPress, PauseMenuStockTab, Permission,
+    EventId, GameMode, GamePauseMenuApi, HandleType, PadButton, PauseMenuAfterTab, PauseMenuButtonApi,
+    PauseMenuButtonOptions, PauseMenuFooterButtonApi, PauseMenuFooterOptions, PauseMenuFooterShortcut,
+    PauseMenuPageApi, PauseMenuPageEvent, PauseMenuPageOptions, PauseMenuPagePlacement, PauseMenuPress,
+    PauseMenuStockTab, Permission,
 };
 use crate::call::{CallCx, HeapCharge, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -244,12 +245,19 @@ impl GamePauseMenuApi for Services {
             PauseMenuStockTab::Items => PageId::Items,
             PauseMenuStockTab::System => PageId::System,
         };
+        let after_page = |tab| match tab {
+            PauseMenuAfterTab::Collection => Some(PageId::Collection),
+            PauseMenuAfterTab::Equipment => Some(PageId::Equipment),
+            PauseMenuAfterTab::Items => Some(PageId::Items),
+            PauseMenuAfterTab::System => Some(PageId::System),
+            PauseMenuAfterTab::Map => None,
+        };
         let placement = match (placement.before, placement.after) {
             (Some(_), Some(_)) => {
                 return Err(ApiError::argument("a pause page placement takes either before or after"));
             }
             (Some(tab), None) => PagePlacement::Before(stock_page(tab)),
-            (None, Some(tab)) => PagePlacement::After(stock_page(tab)),
+            (None, Some(tab)) => after_page(tab).map_or(PagePlacement::AfterMap, PagePlacement::After),
             (None, None) => PagePlacement::After(PageId::System),
         };
         let owner = cx.mod_id.clone();
@@ -576,7 +584,7 @@ mod tests {
         let after = ("after".into(), Value::String("equipment".into()));
         assert_eq!(read(vec![]).unwrap(), PauseMenuPagePlacement::default());
         assert_eq!(read(vec![before.clone()]).unwrap().before, Some(PauseMenuStockTab::Items));
-        assert_eq!(read(vec![after.clone()]).unwrap().after, Some(PauseMenuStockTab::Equipment));
+        assert_eq!(read(vec![after.clone()]).unwrap().after, Some(PauseMenuAfterTab::Equipment));
         assert!(read(vec![before, after]).is_err());
     }
 

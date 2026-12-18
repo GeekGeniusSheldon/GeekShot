@@ -196,7 +196,7 @@ fn apply_pause(inp: &mut Input, width: u32, height: u32, overlay: OverlayState, 
     }
     if let Some(page) = page {
         let row_split = footer.as_ref().map(|footer| footer.band[1]);
-        let (rect, viewport) = pause_body_rects(canvas, page.slide, page.y, pause_pages::header_y(), row_split);
+        let (rect, viewport, paint) = pause_body_rects(canvas, page.slide, page.y, pause_pages::header_y(), row_split);
         inp.flags |= flag::HOSTED;
         // A fading page has no input visit yet, but live pointer filtering still applies.
         let playback = if page.interactive { page_presses.playback } else { host_sys::movie::playing() };
@@ -227,6 +227,7 @@ fn apply_pause(inp: &mut Input, width: u32, height: u32, overlay: OverlayState, 
             pause_stalled: stalled,
             pause_alpha: Some(page.opacity),
             pause_viewport: Some(viewport),
+            pause_paint: Some(paint),
             density: canvas.widget_scale() / game_ui::core::screen_for(width, height).0,
             pause_footer: footer,
             ..Host::pause(page.owner, &page.id, page.interactive.then_some(page.visit))
@@ -349,14 +350,15 @@ fn pause_footer(page: &HostedPage, canvas: Canvas) -> Option<Spec> {
     })
 }
 
-/// Keep the center pane inside the fitted menu canvas and bring it to the bottom footer row's top edge.
+/// Keep the center pane inside the fitted menu canvas and bring it to the bottom footer row's top edge; and where a page
+/// mounted `underFrame` paints: the menu canvas from the header's top (as it drops in) to its foot.
 fn pause_body_rects(
     canvas: Canvas,
     slide: f32,
     rise: f32,
     header_y: Option<f32>,
     row_split: Option<f32>,
-) -> ([f32; 4], [f32; 4]) {
+) -> ([f32; 4], [f32; 4], [f32; 4]) {
     let [left, canvas_top, right, canvas_bottom] = canvas.bounds();
     let height = canvas_bottom - canvas_top;
     let top = canvas_top + height * BODY_TOP;
@@ -368,7 +370,8 @@ fn pause_body_rects(
     // Measure the parchment's travel from the fitted menu top so the letterbox inset isn't counted twice.
     let drop = header_y.map_or(0.0, |y| (canvas.y(y) - canvas_top).max(0.0));
     let header_bottom = (top + drop).min(bottom);
-    ([left + x, top - y, right + x, bottom - y], [left, header_bottom, right, bottom])
+    let paint = [left, (canvas_top + drop).min(bottom), right, canvas_bottom];
+    ([left + x, top - y, right + x, bottom - y], [left, header_bottom, right, bottom], paint)
 }
 
 #[allow(clippy::cast_precision_loss, reason = "a window's size")]
@@ -678,21 +681,23 @@ mod tests {
 
     #[test]
     fn the_pause_template_leaves_room_for_native_chrome_when_the_picture_is_letterboxed() {
-        let (full, _) = pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, None, None);
-        let (tall, viewport) = pause_body_rects(Canvas::current(1200.0, 900.0), 0.0, 0.0, Some(1080.0), None);
+        let (full, _, _) = pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, None, None);
+        let (tall, viewport, paint) = pause_body_rects(Canvas::current(1200.0, 900.0), 0.0, 0.0, Some(1080.0), None);
         assert_eq!([full[0], full[2]], [0.0, 1200.0]);
         assert_eq!([tall[0], tall[2]], [0.0, 1200.0]);
         for i in [1, 3] {
             assert!((tall[i] - full[i] - 112.0).abs() < 0.001);
         }
         assert_eq!(viewport, [0.0, tall[1], 1200.0, tall[3]]);
-        let (_, wide) = pause_body_rects(Canvas::current(1600.0, 675.0), 0.5, 0.0, None, None);
+        // (an underFrame page paints from the header's top, which drops with it, to the letterboxed canvas's foot)
+        assert_eq!(paint, [0.0, viewport[1] - 675.0 * 0.10, 1200.0, Canvas::current(1200.0, 900.0).bounds()[3]]);
+        let (_, wide, _) = pause_body_rects(Canvas::current(1600.0, 675.0), 0.5, 0.0, None, None);
         assert_eq!(wide, [200.0, full[1], 1400.0, full[3]]);
         let tabs_bottom = 112.5 + 675.0 * 180.0 / 2160.0;
         let footer_top = 112.5 + 675.0 * 0.94;
         assert!(tall[1] > tabs_bottom);
         assert!(tall[3] < footer_top);
-        let (moving, protected) =
+        let (moving, protected, _) =
             pause_body_rects(Canvas::current(1200.0, 675.0), 0.0, 0.0, Some(1080.0 - 128.0), None);
         assert_eq!(moving, full);
         assert_eq!(protected[1], full[1] + 40.0);
@@ -702,13 +707,14 @@ mod tests {
     fn the_center_pane_reaches_the_footer_row_split_and_moves_with_it() {
         let canvas = Canvas::current(1280.0, 720.0);
         let split = 679.0;
-        let (rest, viewport) = pause_body_rects(canvas, 0.0, 0.0, None, Some(split));
+        let (rest, viewport, paint) = pause_body_rects(canvas, 0.0, 0.0, None, Some(split));
+        assert_eq!([paint[1], paint[3]], [0.0, 720.0], "under the frame: past the footer row's split");
         assert_eq!(rest[3], split);
         assert_eq!(viewport[3], split);
 
         let rise = 30.0;
         let shift = canvas.vertical(rise);
-        let (moving, _) = pause_body_rects(canvas, 0.0, rise, None, Some(split - shift));
+        let (moving, _, _) = pause_body_rects(canvas, 0.0, rise, None, Some(split - shift));
         assert_eq!(moving[3], split - shift);
         assert_eq!(moving[3] - moving[1], rest[3] - rest[1]);
     }
