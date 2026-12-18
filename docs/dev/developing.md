@@ -689,6 +689,29 @@ other than to 0 against unset: the renderer takes `HOS_AB`'s bare number, which 
 only there (`RX_VK_PIPE_FAST=3` is mode 1 from the environment, mode 2 from `HOS_AB`). An in-run comparison with no
 frames of a side (`HOS_AB` refused) is refused, not reported.
 
+### Measure temporal shimmer
+
+`dev.py shimmer analyze | compare | capture` scores temporal edge flicker on `RX_VK_SHOTS` PNG sequences (Rec.709 luma,
+optional `--roi x,y,w,h`):
+
+- `luma_mad`: mean absolute frame-to-frame luma difference.
+- `oscillation_index`: mean 3-frame sign-flip magnitude `min(|d1|, |d2|)` where `d1 * d2 < 0`. It rejects monotonic
+  changes at each pixel and can respond to moving edges.
+- `edge_variance`: mean per-pixel temporal variance of the 4-neighbour Laplacian response.
+
+`capture` launches one timing-mode queue job per run with `HOS_PRESENT_TRACE`, sets `RX_VK_SHOT_EVERY=999999` to
+suppress warmup shots, and triggers consecutive frame capture via the `RX_VK_SHOT_GO` file gate after warmup (waiting
+for detached PNG writers to finish publishing before stopping the game and trimming gate-pad frames):
+
+- Pass `--moving` for moving-camera captures; it only validates that host pacing stays enabled (`HOS_NO_PACING` off)
+  and `--fps-cap <= 30` (it sends no camera input). Drive repeatable camera motion separately (for example via a
+  recorded input movie / route or scripted bridge input), and note that matching FPS caps can still produce different
+  frame intervals if one side runs slower than the cap under readback (`presents.csv` step parity flags this).
+- Keep shader/pipeline caches warm and leave `--warmup` (default 60 frames) enabled so initial compilation or scene
+  settling does not enter the capture window.
+- Without NumPy and Pillow, the pure-Python Laplacian on 1280×720 × 60 frames takes minutes; install NumPy+Pillow or
+  pass `--roi` to crop.
+
 ### Benchmark the replay without the game
 
 A change to the replay's per-draw path (`gpu/vk/vk_replay.cpp`, `vk_draw.cpp`, the program pick, descriptors, the
@@ -916,6 +939,7 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | `scripts/dev.py fake-headset build`, `env` | The fake OpenXR runtime: the headset's code run with no headset, Linux ([the fake headset](reference/fake-headset.md)) |
 | `scripts/dev.py disk` | What the development data uses on the disk; `--prune` what is safe to remove ([disk](#disk-what-uses-it-and-what-goes)) |
 | `scripts/dev.py ab` | A switch or this checkout's change against main in the game, written up ([measure a change](#measure-a-change)) |
+| `scripts/dev.py shimmer` | Temporal-shimmer metrics (`luma_mad`, `oscillation_index`, `edge_variance`), `presents.csv` parity, and A/A repeatability on `RX_VK_SHOTS` sequences ([measure temporal shimmer](#measure-temporal-shimmer)) |
 | `scripts/dev.py game-tests` | A mod's own tests in the game's test mode, through the queue ([run the game for a test](#run-the-game-for-a-test)) |
 | `scripts/dev.py queue` | The PC's job queue: `run`, `status`, `history`, `cancel` |
 | `scripts/dev.py update` | A game folder you play kept on main's newest commit, `--gui` in a window ([keep a game on main](#keep-a-game-on-main)) |
