@@ -565,7 +565,7 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
         let face = link_facing(actor);
         if let Some(put) = host_sys::movie::link(pos, face, crate::player::vel(actor))
             && !match put.vel {
-                Some(vel) => pin_link(g, actor, put.to, vel),
+                Some(vel) => pin_link(g, actor, put.to, vel, put.face),
                 None => put_link(g, actor, components, put.to, put.face),
             }
             && !SYNC_SAID.swap(true, Ordering::Relaxed)
@@ -907,10 +907,25 @@ fn link_facing(actor: u64) -> Option<f32> {
     (yaw.is_finite() && (x != 0.0 || z != 0.0)).then_some(yaw)
 }
 
+/// Writes a yaw rotation (about y, radians, 0 toward +z) as a contiguous 3x3 by rows below `sp` for
+/// `cct_change_rotation`: its 16-byte-aligned address, or `None` when the stack cannot hold it.
+fn write_yaw_3x3(sp: u64, yaw: f32) -> Option<u64> {
+    let arg = sp.checked_sub(crate::layout::actors::BELOW_STACK)? & !0xf;
+    let (s, c) = yaw.sin_cos();
+    let m = [c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c];
+    let mut b = [0u8; crate::layout::actors::BELOW_STACK_SIZE];
+    for (i, v) in m.iter().enumerate() {
+        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    mem::write_bytes(arg, 0, &b).then_some(arg)
+}
+
 /// A replay's Follow pin: Link set at `pos` by the actor's own direct set (`SeqOneShotSetPlayerPos`'s: no sweep, shown two
-/// updates on), and his velocity set to `vel` on his controller and its body: left to the controller, a fall's speed
-/// grew at every update while he was set back.
-fn pin_link(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3], vel: [f32; 3]) -> bool {
+/// updates on), his velocity set to `vel` on his controller and its body (left to the controller, a fall's speed
+/// grew at every update while he was set back), and when `face` is present both his controller
+/// (`OneShotCctChangeRotation`) and his pose ([`flight_pose`]) turned to it so his facing follows the route smoothly
+/// instead of fighting un-synchronized stick input at variable frame rates.
+fn pin_link(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3], vel: [f32; 3], face: Option<f32>) -> bool {
     let arg = g.sp().wrapping_sub(layout::PUT_GAP);
     if !write_position(arg, pos) || crate::call::actors::set_position_direct(g, actor, arg).is_err() {
         return false;
@@ -929,6 +944,22 @@ fn pin_link(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3], vel: [f32; 3]) -> b
         && write_position(arg, vel)
     {
         let _ = crate::call::actors::body_set_velocity(g, body, arg);
+    }
+    if let Some(yaw) = face.filter(|f| f.is_finite() && actor != 0) {
+        let turner = crate::actors::controller_with(
+            actor,
+            crate::layout::actors::CCT_CHANGE_ROTATION_SLOT,
+            Location::actors_cctChangeRotation,
+        );
+        if let Some(c) = turner
+            && let Some(rot_arg) = write_yaw_3x3(g.sp(), yaw)
+        {
+            let _ = crate::call::actors::cct_change_rotation(g, c, rot_arg);
+        }
+        set_hold(|h| {
+            h.pose_actor = actor;
+            h.yaw = yaw;
+        });
     }
     true
 }
@@ -1844,6 +1875,66 @@ mod tests {
         assert_eq!(hold().pose_actor, 0, "once");
         flight_rotation(0, MEM + 0x80);
         assert_eq!(fake::read(MEM + 0x80, 4), [0; 4], "no controller held: nothing written");
+    }
+
+    #[test]
+    fn follow_pin_turns_controller_and_pose_when_facing_is_given() {
+        const STACK: u64 = 0x8400_0000;
+        const SET_POS: u64 = 0x8500_0000;
+        const SET_ROT: u64 = 0x8500_1000;
+        fake::reset();
+        crate::locations::fake::reset();
+        set_hold(|h| *h = FlightHold { controller: 0, pose_actor: 0, yaw: 0.0 });
+        fake::map(MEM, 0x2000);
+        fake::map(STACK, 0x10000);
+
+        let actor = MEM;
+        let vtable = MEM + 0x1000;
+        let mut p = MEM + 0x400;
+        fake::write_u64(actor + crate::layout::actors::COMPONENTS.offset(), p);
+        for (i, off) in crate::layout::actors::CONTROLLER_CHAIN.iter().enumerate() {
+            let next = MEM + 0x500 + 0x100 * i as u64;
+            fake::write_u64(p + off, next);
+            p = next;
+        }
+        let controller = p;
+        fake::write_u64(controller, vtable);
+        fake::write_u64(vtable + crate::layout::actors::CCT_CHANGE_ROTATION_SLOT, SET_ROT);
+        crate::locations::fake::set(Location::actors_setPositionDirect, SET_POS);
+        crate::locations::fake::set(Location::actors_cctChangeRotation, SET_ROT);
+        fake::add_function(SET_POS, |_| host_sys::call::CallResult::default());
+        let got_rot = std::rc::Rc::new(std::cell::RefCell::new(Vec::<[f32; 9]>::new()));
+        let rot_log = std::rc::Rc::clone(&got_rot);
+        fake::add_function(SET_ROT, move |a| {
+            assert_eq!(a[0], controller);
+            let bytes = fake::read(a[1], 36);
+            let mut m = [0.0f32; 9];
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            }
+            rot_log.borrow_mut().push(m);
+            host_sys::call::CallResult::default()
+        });
+
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = STACK + 0x8000;
+        // Without a facing (or with NaN): position pinned, neither controller nor pose turned.
+        assert!(pin_link(&mut GuestCtx::new(&mut raw), actor, [1.0, 2.0, 3.0], [0.0; 3], None));
+        assert!(pin_link(&mut GuestCtx::new(&mut raw), actor, [1.0, 2.0, 3.0], [0.0; 3], Some(f32::NAN)));
+        assert!(got_rot.borrow().is_empty());
+        assert_eq!(hold().pose_actor, 0);
+
+        // With a finite facing (+pi/2): controller turned by its 3x3 and pose armed for flight_pose.
+        let yaw = std::f32::consts::FRAC_PI_2;
+        assert!(pin_link(&mut GuestCtx::new(&mut raw), actor, [1.0, 2.0, 3.0], [0.0; 3], Some(yaw)));
+        assert_eq!(got_rot.borrow().len(), 1);
+        let m = got_rot.borrow()[0];
+        let want = [0.0f32, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
+        for (a, b) in m.iter().zip(want) {
+            assert!((a - b).abs() < 1e-6, "got {m:?}, want {want:?}");
+        }
+        assert_eq!(hold().pose_actor, actor);
+        assert_eq!(hold().yaw, yaw);
     }
 
     #[test]

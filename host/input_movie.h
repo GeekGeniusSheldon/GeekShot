@@ -989,6 +989,38 @@ static inline int movie_tape_pos_at(const MovieTape *t, double ft, float out[3])
     return 1;
 }
 
+/* Link's facing (radians, atan2 of x and z) the recording has at time t, interpolated the short way round across +-pi
+   as movie_tape_view_at does for the camera's yaw. Before the first mark, use its facing if present; 0 when no mark
+   or no facing. */
+static inline int movie_tape_face_at(const MovieTape *t, double ft, float *face) {
+    if (!t->nm) return 0;
+    const uint32_t f = ft > 0 ? (uint32_t)ft : 0;
+    const MovieMark *a = movie_tape_mark(t, f, UINT32_MAX);
+    if (!a) {
+        size_t i = 0;
+        while (i + 1 < t->nm && t->m[i + 1].f == t->m[0].f) i++;
+        if (!t->m[i].has_face) return 0;
+        *face = t->m[i].face;
+        return 1;
+    }
+    if (!a->has_face) return 0;
+    *face = a->face;
+    size_t n = (size_t)(a - t->m) + 1;
+    if (n < t->nm) {
+        /* (recordings above 60 fps can carry several marks on one frame; interpolate to that frame's last mark so
+           time approaching b->f meets the exact sample movie_tape_mark(t, b->f, UINT32_MAX) returns at b->f) */
+        while (n + 1 < t->nm && t->m[n + 1].f == t->m[n].f) n++;
+        const MovieMark *b = &t->m[n];
+        const double from = b->f ? (double)b->f - 1.0 : 0.0;
+        if (ft > from && b->has_face) {
+            const float u = (float)(ft - from > 1.0 ? 1.0 : ft - from);
+            *face = (float)remainder((double)(a->face + movie_face_apart(b->face, a->face) * u),
+                                     2.0 * 3.14159265358979323846);
+        }
+    }
+    return 1;
+}
+
 /* (two angles in degrees apart, in [-180, 180]) */
 static inline float movie_deg_apart(float a, float b) {
     return (float)remainder((double)a - (double)b, 360.0);

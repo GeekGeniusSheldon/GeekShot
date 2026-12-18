@@ -1044,7 +1044,8 @@ static int movie_follow(const float pos[3], double now, double prev_update, uint
         for (int c = 0; c < 3; c++) to_vel[c] = (at2[c] - before[c]) * (float)(60.0 / step);
     else memset(to_vel, 0, sizeof(float) * 3);
     for (int c = 0; c < 3; c++) to[c] = at2[c] - to_vel[c] * (float)(step / 60.0);
-    if (m && m->has_face) *to_face = m->face;
+    float f_want;
+    if (movie_tape_face_at(&S.tape, t, &f_want)) *to_face = f_want;
     return 1;
 }
 
