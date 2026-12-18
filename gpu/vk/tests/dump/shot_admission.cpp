@@ -42,15 +42,32 @@ void vkCmdCopyImageToBuffer(VkCommandBuffer, VkImage, int, VkBuffer buffer, int,
     std::fill_n(pixels, 16, image_pixel);
 }
 void capture_host_read_barrier(VkCommandBuffer, VkBuffer, VkDeviceSize) {}
-void invalidate_mapped(VmaAllocation, VkDeviceSize) {}
+// (the mapping is invalidated by whoever copies it: the check records that thread, and holds a writer there
+// until the present thread has had its chance to overwrite the bytes)
+static std::mutex invalidate_mu;
+static std::condition_variable invalidate_changed;
+static std::thread::id invalidate_thread, caller_thread;
+static bool invalidated = false, block_invalidate = false, release_invalidate = false;
+void invalidate_mapped(VmaAllocation, VkDeviceSize) {
+    std::unique_lock lock(invalidate_mu);
+    invalidate_thread = std::this_thread::get_id();
+    invalidated = true;
+    invalidate_changed.notify_all();
+    if (block_invalidate && invalidate_thread != caller_thread)
+        invalidate_changed.wait(lock, [] { return release_invalidate; });
+}
 void logf(const char*, ...) {}
+void SetThreadDescription(int, const wchar_t*) {}   // (a writer names itself: on Linux that also sheds an inherited pin)
+int GetCurrentThread() { return 0; }
 static std::mutex probe_mu;
 static std::condition_variable probe_changed;
 static bool writing = false, release_writer = false, should_write = false;
 static int callbacks = 0, last_ok = -1;
-bool write_png(const char* path, const uint8_t*, uint32_t, uint32_t) {
+static uint8_t written_clean, written_marked;
+bool write_png(const char* path, const uint8_t* px, uint32_t, uint32_t) {
     std::unique_lock lock(probe_mu);
     writing = true;
+    written_clean = px[0];
     probe_changed.notify_all();
     REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [] { return release_writer; }));
     if (!should_write) return false;
@@ -65,7 +82,6 @@ void done(void*, int64_t, int ok) {
 }
 using VkImageView = int;
 static bool overlay_available = true;
-static uint8_t written_clean, written_marked;
 static int64_t pair_present = -1;
 static std::string pair_scene;
 uint64_t pause_scene_display();
@@ -107,7 +123,9 @@ const char* test_getenv(std::string_view name) {
 #define getenv test_getenv
 #include "cut/shot_admission.inc"
 #undef getenv
+static int ask_inits = 0;
 bool shot_ask_init(uint32_t w, uint32_t h, bool pair) {
+    ++ask_inits;
     ask_w = w;
     ask_h = h;
     ask_buf = 1;
@@ -228,6 +246,27 @@ void check_pair() {
     shot_ask_take();
     CHECK((!shot_asked.on && pair_present == refused_present && last_ok == 0 && pair_scene.empty()));
     CHECK(shot_outstanding == 0);
+    // A single shot as well: the later signal passes its refused copy too, and what the readback holds then is
+    // another picture's (or nothing). Its ask fails; a writer, were one started, would write at once.
+    {
+        std::lock_guard lock(probe_mu);
+        should_write = release_writer = true;
+    }
+    const int before = callbacks;
+    CHECK(shot_full("refused.png", done, nullptr));
+    next_present(ui);
+    REQUIRE(shot_asked.on);
+    failed_submit_epoch.fetch_add(1, std::memory_order_release);
+    next_present(ui);
+    completed_value = static_cast<uint64_t>(presents);
+    shot_ask_take();
+    {
+        std::unique_lock lock(probe_mu);
+        REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [&] { return callbacks > before; }));
+        CHECK_MESSAGE(last_ok == 0, "a single shot whose copy was refused was written");
+        writing = release_writer = should_write = false;
+    }
+    CHECK((!shot_asked.on && shot_outstanding == 0));
 }
 void begin_writer() {
     completed_value = static_cast<uint64_t>(presents);
@@ -249,7 +288,152 @@ void finish_writer(int expected) {
 static TempDir scratch;
 static const bool in_scratch = (std::filesystem::current_path(scratch.path), true);
 
+// Each case starts from a fresh fixture, so none depends on the order the cases run in (--order-by=rand): no shot
+// queued, being read back or with a writer, nothing paused, no signal held back.
+void fresh_shots() {
+    {
+        std::lock_guard lk(shot_ask_mu);
+        REQUIRE(shot_writers == 0);   // (a writer still running would read what this resets)
+        shot_asks.clear();
+        shot_outstanding = 0;
+    }
+    shot_asked.on = shot_asked.annotated = false;
+    shot_asked.ask = ShotAsk{};
+    pause_layer = PauseLayer::None;
+    pause_marker = 0;
+    present_pause_display = 0;
+    presents = 0;
+    completed_value = retirement_value = 0;
+    dimensions_ready = overlay_available = true;
+    {
+        std::lock_guard lock(probe_mu);
+        writing = release_writer = should_write = false;
+    }
+    {
+        std::lock_guard lock(invalidate_mu);
+        invalidated = block_invalidate = false;
+        release_invalidate = true;
+    }
+}
+
+// The mapped readback is the writer thread's to copy: the present's take hands it over and returns, the mapping
+// stays owned until the copy is done, and the bytes are read after the handover, not before it.
+void check_readback_handoff() {
+    fresh_shots();
+    // A failure below must not leave a writer blocked in invalidate_mapped for the next case.
+    struct ReleaseInvalidate {
+        ~ReleaseInvalidate() {
+            std::lock_guard lock(invalidate_mu);
+            block_invalidate = false;
+            release_invalidate = true;
+            invalidate_changed.notify_all();
+        }
+    } release_at_end;
+    caller_thread = std::this_thread::get_id();
+    {
+        std::lock_guard lock(invalidate_mu);
+        invalidated = false, block_invalidate = true, release_invalidate = false;
+        invalidate_thread = std::thread::id();
+    }
+    ask_inits = 0;
+    should_write = true;
+    CHECK(shot_full("handoff.png", done, nullptr));
+    next_present();
+    REQUIRE(shot_asked.on);
+    completed_value = static_cast<uint64_t>(presents);
+    shot_ask_take();
+    {
+        std::unique_lock lock(invalidate_mu);
+        REQUIRE(invalidate_changed.wait_for(lock, std::chrono::seconds(5), [] { return invalidated; }));
+        CHECK_MESSAGE(invalidate_thread != caller_thread, "the present thread copied the readback");
+    }
+    // A second ask waits for the readback: re-making it would overwrite the bytes the writer still reads.
+    CHECK(shot_full("next.png", done, nullptr));
+    next_present();
+    CHECK_MESSAGE(ask_inits == 1, "a new ask re-made the readback while a writer still read it");
+    clean_pixels[0] = 0xAB;
+    {
+        std::lock_guard lock(invalidate_mu);
+        release_invalidate = true;
+        invalidate_changed.notify_all();
+    }
+    {
+        std::unique_lock lock(probe_mu);
+        const int previous = callbacks;
+        release_writer = true;
+        probe_changed.notify_all();
+        REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [&] { return callbacks > previous; }));
+        CHECK_MESSAGE(written_clean == 0xAB, "the pixels were copied before the writer thread read them");
+    }
+    {
+        std::lock_guard lock(probe_mu);
+        writing = release_writer = false;
+    }
+    // Drain the second ask (and, after a failure above, whatever the first left behind).
+    {
+        std::lock_guard lock(invalidate_mu);
+        block_invalidate = false, release_invalidate = true;
+    }
+    should_write = false;
+    {
+        std::lock_guard lock(probe_mu);
+        release_writer = false;
+    }
+    next_present();
+    completed_value = static_cast<uint64_t>(presents);
+    shot_ask_take();
+    {
+        std::unique_lock lock(probe_mu);
+        REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [] { return writing; }));
+        const int previous = callbacks;
+        release_writer = true;
+        probe_changed.notify_all();
+        REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [&] { return callbacks > previous; }));
+    }
+    {
+        std::lock_guard lock(probe_mu);
+        writing = release_writer = false;
+    }
+    CHECK(shot_outstanding == 0);
+}
+
+TEST_CASE("a readback is copied on the writer's thread, and stays owned until it is") { check_readback_handoff(); }
+
+// A held present runs after later values are done, its own among them: its logical value is already complete when its
+// copy is recorded. A single shot's readback is handed to the writer only once a signal after that copy is done, as a pair's.
+void check_held_present_single() {
+    fresh_shots();
+    should_write = true;
+    CHECK(shot_full("held.png", done, nullptr));
+    const int64_t captured = presents + 1;
+    completed_value = static_cast<uint64_t>(captured);   // (the held present's own value, done before its copy ran)
+    retirement_value = static_cast<uint64_t>(captured + 2);   // (the next signal: after every recording so far)
+    next_present();
+    retirement_value = 0;
+    REQUIRE(shot_asked.on);
+    shot_ask_take();
+    CHECK_MESSAGE(shot_asked.on, "a held present's readback was handed over before a signal covered its copy");
+    completed_value = static_cast<uint64_t>(captured + 2);
+    shot_ask_take();
+    CHECK(!shot_asked.on);
+    {
+        std::unique_lock lock(probe_mu);
+        const int previous = callbacks;
+        release_writer = true;
+        probe_changed.notify_all();
+        REQUIRE(probe_changed.wait_for(lock, std::chrono::seconds(5), [&] { return callbacks > previous; }));
+        CHECK(last_ok == 1);
+        writing = release_writer = false;
+    }
+    should_write = false;
+    CHECK(shot_outstanding == 0);
+}
+
+TEST_CASE("a single shot taken at a held present waits for the signal that covers its copy") { check_held_present_single(); }
+
 TEST_CASE("screenshot asks are bounded through queue, readback and write, and capacity comes back after success or failure") {
+    fresh_shots();
+    const int callbacks_before = callbacks;
     check_timer();
     check_pair();
     CHECK(!shot_full("", done, nullptr));
@@ -280,7 +464,7 @@ TEST_CASE("screenshot asks are bounded through queue, readback and write, and ca
     CHECK(!pause_body_in_scene(11));
     dimensions_ready = false;
     next_present();
-    CHECK((last_ok == 0 && callbacks == 3));
+    CHECK((last_ok == 0 && callbacks == callbacks_before + 4));   // (and the refused single shot in check_pair)
     CHECK(shot_ask("next.png", -1, done, nullptr));
     CHECK(!shot_full("busy.png", done, nullptr));
 }

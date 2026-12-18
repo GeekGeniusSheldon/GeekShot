@@ -6950,6 +6950,11 @@ std::mutex shot_ask_mu;
 std::deque<ShotAsk> shot_asks;   // (shot_ask_mu)
 size_t shot_outstanding = 0;   // (shot_ask_mu: queued, in readback, or with a PNG writer)
 size_t shot_writers = 0;       // (shot_ask_mu: at most two copied pixel sets outside GPU readback)
+bool shot_readback_owned = false;   // (shot_ask_mu: a writer still reads the mapped readback)
+// A writer is detached, so it outlives the present that started it, and one may still read the mapping when the
+// window closes. That is safe because nothing frees the readback or its allocator before process exit: the only
+// destroyer is shot_ask_init, and shot_ask_record calls it only while shot_readback_owned is false. Anyone adding
+// a teardown of the shot state must join those writers first.
 struct { bool on, annotated; uint64_t value, submit_epoch; int64_t present; ShotAsk ask; } shot_asked{};   // (replay_mu: the one being read back)
 // One choice for all the native draws that feed this present (replay_mu). A late ask waits for a clean scene.
 enum class PauseLayer { None, Pending, Scene, Overlay, TimedOverlay };
@@ -7095,6 +7100,8 @@ void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh,
     ShotAsk a;
     {
         std::lock_guard lk(shot_ask_mu);
+        // The readback still belongs to a writer: making it again would overwrite the bytes it reads.
+        if (shot_readback_owned) return;
         if (shot_asks.empty() || shot_asks.front().after >= presents) return;
         // The presenter may be waiting for more GPU work from this thread.
         if (shot_asks.front().pair_done && !ui_lock.try_lock()) return;
@@ -7114,11 +7121,12 @@ void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh,
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
     vkCmdCopyImageToBuffer(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ask_buf, 1, &c);
     capture_host_read_barrier(cmd, ask_buf, (VkDeviceSize)w * h * 4);
+    // A held present can reuse a completed logical value: completed() would pass before this copy ran, and the writer
+    // reads the mapping. Every shot (and a pair's capture vertices) waits for a signal that covers this recording.
+    value = std::max(value, vk_retirement_value());
+    // A later signal can pass a refused submission: take() checks no submit was refused since this one (every shot).
+    shot_asked.submit_epoch = failed_submit_epoch.load(std::memory_order_acquire);
     if (a.pair_done) {
-        // A held present can reuse a completed logical value. Keep the capture
-        // vertices and both readbacks until a signal covers this recording.
-        value = std::max(value, vk_retirement_value());
-        shot_asked.submit_epoch = failed_submit_epoch.load(std::memory_order_acquire);
         image_barrier(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         // A windowed pair uses the preceding UI tick. Lend it this picture's marker only
         // while it annotates the clean copy, then leave the window free to restore the body.
@@ -7146,14 +7154,19 @@ void shot_ask_take() {
     const uint32_t w = ask_w, h = ask_h;
     const size_t bytes = (size_t)w * h * 4;
     const bool annotated = shot_asked.annotated;
-    // A later timeline signal can pass a refused submission. A pair is only valid when no submit was refused
-    // between recording and readback, including recorder-thread and batched submissions.
-    const bool ready = !shot_asked.ask.pair_done ||
-                       (annotated && shot_asked.submit_epoch == failed_submit_epoch.load(std::memory_order_acquire));
+    // A later timeline signal can pass a refused submission, and the readback then holds another picture's pixels. A
+    // shot is only valid when no submit was refused between recording and readback, including recorder-thread and
+    // batched submissions; a pair also needs its annotated copy.
+    const bool ready = shot_asked.submit_epoch == failed_submit_epoch.load(std::memory_order_acquire) &&
+                       (!shot_asked.ask.pair_done || annotated);
     if (ready) {
         std::lock_guard lk(shot_ask_mu);
-        if (shot_writers >= 2) return;   // leave the one readback owned until a writer releases its pixels
+        // Leave the one readback owned until its writer has copied it, and at most two pixel sets outside it.
+        // shot_readback_owned is a defensive check: shot_ask_record records nothing while it is set, so
+        // shot_asked.on is already false here and this can't be the readback a writer still owns.
+        if (shot_writers >= 2 || shot_readback_owned) return;
         ++shot_writers;
+        shot_readback_owned = true;
     }
     ShotAsk a = std::move(shot_asked.ask);
     const int64_t at = shot_asked.present;
@@ -7162,15 +7175,43 @@ void shot_ask_take() {
         shot_ask_finish(a, at, 0);
         return;
     }
+    void* map = ask_map;
+    VmaAllocation alloc = ask_buf_alloc;
+    void* annotated_map = ask_annotated_map;
+    VmaAllocation annotated_alloc = ask_annotated_alloc;
     try {
-        invalidate_mapped(ask_buf_alloc, bytes);
-        std::vector<uint8_t> clean((const uint8_t*)ask_map, (const uint8_t*)ask_map + bytes);
-        std::vector<uint8_t> marked;
-        if (annotated) {
-            invalidate_mapped(ask_annotated_alloc, bytes);
-            marked.assign((const uint8_t*)ask_annotated_map, (const uint8_t*)ask_annotated_map + bytes);
-        }
-        thread_stack::thread([clean = std::move(clean), marked = std::move(marked), a, at, w, h]() mutable {
+        // The copy is the writer's: the present thread only hands over the mapping, and the mapping stays
+        // owned (shot_readback_owned) until that copy is done, so a new shot cannot overwrite it. The writer takes a
+        // copy of the ask, made in here: one that throws, or a thread that fails to start, leaves `a` whole for the
+        // failure below.
+        thread_stack::thread([a, at, w, h, bytes, annotated, map, alloc, annotated_map, annotated_alloc]() mutable {
+            // (On Linux this also puts the writer back on the process's processors: it inherits the present thread's,
+            // which a replay may have pinned to the core kept for it, and the copy is the size of a picture)
+            SetThreadDescription(GetCurrentThread(), L"mkw_vk screenshot writer");
+            std::vector<uint8_t> clean, marked;
+            bool copied = false;
+            try {
+                invalidate_mapped(alloc, bytes);
+                clean.assign((const uint8_t*)map, (const uint8_t*)map + bytes);
+                if (annotated) {
+                    invalidate_mapped(annotated_alloc, bytes);
+                    marked.assign((const uint8_t*)annotated_map, (const uint8_t*)annotated_map + bytes);
+                }
+                copied = true;
+            } catch (const std::exception& e) {
+                logf("vk: copying a screenshot's readback failed: %s", e.what());
+            }
+            {
+                std::lock_guard lk(shot_ask_mu);
+                shot_readback_owned = false;
+            }
+            if (!copied) {
+                // (the pixels a part copy took are freed before the writer's slot is given back, as on success)
+                std::vector<uint8_t>().swap(clean);
+                std::vector<uint8_t>().swap(marked);
+                shot_ask_finish(a, at, 0, nullptr, true);
+                return;
+            }
             std::string scene;
             int status = 0;
             try {
@@ -7187,6 +7228,10 @@ void shot_ask_take() {
         }).detach();
     } catch (const std::exception& e) {
         logf("vk: screenshot readback could not start a writer: %s", e.what());
+        {
+            std::lock_guard lk(shot_ask_mu);
+            shot_readback_owned = false;
+        }
         shot_ask_finish(a, at, 0, nullptr, true);
     }
 }

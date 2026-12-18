@@ -109,8 +109,18 @@ replace = [
 ]
 
 [[shot_admission.mutant]]
-name = "a held present frees the paired capture before submission"
+name = "a held present frees a capture before a signal covers its copy"
 replace = [["value = std::max(value, vk_retirement_value());", ""]]
+
+[[shot_admission.mutant]]
+name = "a new ask reuses the readback a writer still reads"
+replace = [["if (shot_readback_owned) return;", ""]]
+output = "a new ask re-made the readback while a writer still read it"
+
+[[shot_admission.mutant]]
+name = "a single shot whose submission was refused is written"
+replace = [["const bool ready = shot_asked.submit_epoch", "const bool ready = !shot_asked.ask.pair_done || shot_asked.submit_epoch"]]
+output = "a single shot whose copy was refused was written"
 
 [shot_host_finished]
 source = "host/control.c"
