@@ -62,6 +62,9 @@ struct Above {
     /// Its RomFS folders, the one whose copy of a path wins last: its content stage's `romfs/`, its `romfslite/`, its
     /// `romfs/` (as `build_layers` adds them).
     roots: Vec<PathBuf>,
+    /// Its content stage's `romfs/` (the first of `roots`), when it has one: what its asset patches apply onto at a
+    /// path the game has no file of.
+    stage: Option<PathBuf>,
     /// Its patch folders and their names in the mod's folder: its content stage's, then its own.
     patches: Vec<(PathBuf, &'static str)>,
 }
@@ -149,14 +152,14 @@ impl PatchRead {
 enum Top {
     /// Its whole copy.
     Copy(usize, PathBuf),
-    /// Its asset patch of the game's own file.
-    Asset(usize, PathBuf),
+    /// Its asset patch of the game's own file, or of the file its content stage made at the path (an alias's copy).
+    Asset(usize, PathBuf, Option<PathBuf>),
 }
 
 impl Top {
     fn layer(&self) -> usize {
         match self {
-            Top::Copy(l, _) | Top::Asset(l, _) => *l,
+            Top::Copy(l, _) | Top::Asset(l, _, _) => *l,
         }
     }
 }
@@ -213,7 +216,8 @@ impl StageView {
                     roots.push(base.join("romfs"));
                     patches.push((base.join("patches"), "patches"));
                 }
-                Above { id: s.id.clone(), roots, patches }
+                let stage = s.content.as_ref().map(|out| out.join("romfs"));
+                Above { id: s.id.clone(), roots, stage, patches }
             })
             .collect();
         StageView {
@@ -273,18 +277,23 @@ impl StageView {
     }
 
     /// What each layer above serves at `rel`, the nearest the module first: a layer's whole copy, else its asset
-    /// patch.
+    /// patch (applied onto what its content stage made at the path, as the merge does, else onto the game's file), else
+    /// what its content stage made.
     fn tops(&self, rel: &str) -> Vec<Top> {
         let asset = format!("{rel}{}", content::binpatch::EXTENSION);
         let mut out = Vec::new();
         for (i, a) in self.above.iter().enumerate().rev() {
-            let file = |rel: &str| {
-                a.roots.iter().rev().find_map(|r| self.find(r, rel).filter(|(_, k)| *k == EntryKind::File)).map(|f| f.0)
-            };
-            if let Some(p) = file(rel) {
+            let in_root =
+                |r: &PathBuf, rel: &str| self.find(r, rel).filter(|(_, k)| *k == EntryKind::File).map(|f| f.0);
+            let own =
+                |rel: &str| a.roots.iter().rev().filter(|r| a.stage.as_ref() != Some(*r)).find_map(|r| in_root(r, rel));
+            let staged = a.stage.as_ref().and_then(|r| in_root(r, rel));
+            if let Some(p) = own(rel) {
                 out.push(Top::Copy(i + 1, p));
-            } else if let Some(p) = file(&asset) {
-                out.push(Top::Asset(i + 1, p));
+            } else if let Some(p) = own(&asset) {
+                out.push(Top::Asset(i + 1, p, staged));
+            } else if let Some(p) = staged {
+                out.push(Top::Copy(i + 1, p));
             }
         }
         out
@@ -342,9 +351,12 @@ impl StageView {
         for t in self.tops(rel) {
             let (word, l, p) = match &t {
                 Top::Copy(l, p) => ("copy", *l, p),
-                Top::Asset(l, p) => ("asset", *l, p),
+                Top::Asset(l, p, _) => ("asset", *l, p),
             };
             h = self.stamp(mix_str(mix_str(h, word), &self.above[l - 1].id), p);
+            if let Top::Asset(_, _, Some(onto)) = &t {
+                h = self.stamp(mix_str(h, "onto"), onto);
+            }
         }
         h = match self.rom.game_size(rel) {
             Some(n) => mix(mix_str(h, "game"), &n.to_le_bytes()),
@@ -403,15 +415,17 @@ impl StageView {
         for t in self.tops(rel) {
             match &t {
                 Top::Copy(_, p) => base = self.rom.host(&self.disk.host_path(p), zs),
-                Top::Asset(l, p) => match self.asset(rel, p) {
+                Top::Asset(l, p, onto) => match self.asset(rel, p, onto.as_deref()) {
                     Ok(made) => base = Some(made),
                     Err(why) => {
-                        // (as the merge leaves it: the layers below serve the path)
                         host_sys::log::warn(&format!(
                             "mods: content.read: {}'s asset patch of {rel} is not applied: {why}",
                             self.above[l - 1].id
                         ));
-                        continue;
+                        // (as the merge leaves it: what the layer's content stage made is served as it is, else the
+                        // layers below serve the path)
+                        let Some(onto) = onto else { continue };
+                        base = self.rom.host(&self.disk.host_path(onto), zs);
                     }
                 },
             }
@@ -441,11 +455,18 @@ impl StageView {
         made
     }
 
-    /// An asset patch applied to the game's own file, as the merge applies it.
-    fn asset(&self, rel: &str, patch: &Path) -> Result<Vec<u8>, String> {
+    /// An asset patch applied to the game's own file, or to the file its layer's content stage made at the path
+    /// (`onto`), as the merge applies it.
+    fn asset(&self, rel: &str, patch: &Path, onto: Option<&Path>) -> Result<Vec<u8>, String> {
         let patch = self.rom.host(&self.disk.host_path(patch), false).ok_or("it cannot be read")?;
         let head = content::binpatch::head(&patch).map_err(|e| e.to_string())?;
-        let original = self.rom.game_original(rel).ok_or_else(|| format!("the game has no {rel}"))?;
+        let original = match onto {
+            Some(file) => self
+                .rom
+                .host(&self.disk.host_path(file), is_zs(rel))
+                .ok_or_else(|| format!("the copy its content made of {rel} cannot be read"))?,
+            None => self.rom.game_original(rel).ok_or_else(|| format!("the game has no {rel}"))?,
+        };
         head.check(&original).map_err(|e| e.to_string())?;
         content::binpatch::apply(&original, &patch).map_err(|e| e.to_string())
     }
@@ -491,10 +512,12 @@ impl Served for StageView {
     }
 
     fn exists(&self, rel: &str) -> bool {
-        // (as the merge serves it: a whole copy, or the game's own file, which an asset patch changes or, when it does
-        // not apply, leaves. An asset patch alone makes no file, nor does a typed patch)
+        // (as the merge serves it: a whole copy, what a layer's content stage made (an alias's copy), patched or, when
+        // its patch does not apply, as it is, or the game's own file, which an asset patch changes or leaves. An asset
+        // patch alone makes no file, nor does a typed patch)
         let tops = self.tops(rel);
-        let found = tops.iter().any(|t| matches!(t, Top::Copy(..))) || self.rom.game_size(rel).is_some();
+        let found = tops.iter().any(|t| matches!(t, Top::Copy(..) | Top::Asset(_, _, Some(_))))
+            || self.rom.game_size(rel).is_some();
         // (one not there: its folder's listing, which a file put there later changes, noted once for every file looked
         // for in it; and, with an asset patch of it that serves nothing, the path itself, whose inputs hold the patch)
         match rel.rsplit_once(['/', '\\']) {

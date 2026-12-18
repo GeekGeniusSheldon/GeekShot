@@ -106,6 +106,13 @@ How it is served:
   written in `modcache/files/` once: last layer wins, an archive several mods change is made one of their copies (so an
   asset patch of a pack and another mod's whole pack merge member by member), and member files and typed patches go into
   it as into any file.
+- Where your mod's [content module](content.md) makes a file at the path, a patch applies onto that file instead: an
+  [alias](content.md#a-game-file-at-another-path-alias)'s copy of one of the player's game files, so a changed copy of a
+  game file at a new path ships as its changes too. This holds whether or not the game has a file at the path: an
+  alias whose `to` is a game path serves its copy there in the game's file's place, and the patch is of that copy.
+  Make the patch against the file the alias copies (`from`, [how](content.md#a-game-file-at-another-path-alias)); its
+  hash is checked against the copy as against a game file, so a game update that changes that file leaves the patch
+  unapplied and the copy served as the game has it.
 - A mod that ships both a file and its patch: the whole file is served (the log says so).
 - Two mods that patch or replace one path: the mod lower in the list is served, and the log says which.
 - The format is open: [the `.lspatch` format](lspatch.md), with test vectors, for other tools and loaders.

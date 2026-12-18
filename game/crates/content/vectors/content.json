@@ -7007,6 +7007,13 @@
     {
      "kind": "alias",
      "def": {
+      "from": "Made/A.bin",
+      "to": "Made/B.bin.LsPatch"
+     }
+    },
+    {
+     "kind": "alias",
+     "def": {
       "from": "Made/A.bin"
      }
     },
@@ -7070,6 +7077,9 @@
     },
     {
      "error": "has a part ending in .new"
+    },
+    {
+     "error": "ends in .lspatch, the name of an asset patch"
     },
     {
      "error": "an alias has \"from\" and \"to\""

@@ -1437,8 +1437,9 @@ fn sound_ok(c: &Content, d: &Json) -> R<String> {
 /// game by the stage, so the mod ships nothing of it. Both are RomFS paths ("Model/X.bfres.zs"); both end in `.zs`, or
 /// neither does, in any case (the copy is the game's file as it is). `to` is a path the stage can write on every
 /// system and the layers serve: each part a portable name ([`crate::portable_part_ok`]), at most [`ROMFS_PARTS`] parts,
-/// no folder named as an archive (`.zs`, which the layers read as its members), and not a writer's temporary name
-/// (any part ending in `.new`). Named by `to`: one alias a path.
+/// no folder named as an archive (`.zs`, which the layers read as its members), not a writer's temporary name
+/// (any part ending in `.new`), and not an asset patch's name (`.lspatch`, which the layers read as a patch of another
+/// file). Named by `to`: one alias a path.
 fn alias_ok(c: &Content, d: &Json) -> R<String> {
     only(d, &["from", "to"], "an alias")?;
     let (Some(from), Some(to)) = (str_field(d, "from"), str_field(d, "to")) else {
@@ -1517,6 +1518,12 @@ fn alias_to_ok(to: &str) -> Result<(), String> {
         return Err(
             "has a part ending in .new, the name a file is written under before it is moved to its own".to_owned()
         );
+    }
+    if to.to_ascii_lowercase().ends_with(crate::binpatch::EXTENSION) {
+        return Err(format!(
+            "ends in {}, the name of an asset patch, which the layers apply to another file rather than serve",
+            crate::binpatch::EXTENSION
+        ));
     }
     Ok(())
 }

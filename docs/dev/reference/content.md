@@ -246,8 +246,9 @@ the list were on.
   later ones are never in it, so a module never reads what it declared, and no order between modules is needed beyond
   the list's: the stage already runs them in it.
 - **A file of the view.** The top whole copy among the layers above (a layer's `romfs/` over its `romfslite/` over its
-  stage's `romfs/`, each path in any case; an asset patch where the layer has no whole copy, applied to the game's own
-  file and passed over when it does not apply), else the game's own; then the typed patches of it of that layer and
+  stage's `romfs/`, each path in any case; an asset patch where the layer's own folders have no whole copy, applied to
+  the file its stage made at the path when there is one, an alias's copy, else to the game's own file, and passed over
+  when it does not apply, the stage's file then served as it is), else the game's own; then the typed patches of it of that layer and
   those after it, by layer and then by path, through the merge's applier (`content::merge::apply_patches`, what
   `apply_quiet` applies with). A copy lower in the list wins over the patches above it, as in the merge. Made at the
   read of a path; the last `view::RECENT` made are kept (not every file of the run: a module reading every map would
@@ -304,6 +305,11 @@ the list were on.
 ## What a game run has to confirm
 
 Built from reading the game's files; the feature tests are its only runs in the game. A first run should confirm:
+
+- An alias's copy served at its new path, and changed there. **Seen in a run** (Windows, 2026-12-15): a map's files
+  aliased under a new map's name (92 aliases), its placement and parameter files changed by typed patches of the new
+  paths and its collision and volume stats files by asset patches of them (made against the aliased game files); the
+  new map, entered by an exit pointed at it, loaded and played with the changes (its added collision solid).
 
 - A new item and a new actor copied from the game's appear and behave as the copied one; a changed game actor takes its
   changes. **Seen in a run** (Windows, adult Hyrule Field): `Player_Adult` changed to Dark Link's model (`modelOf`, and

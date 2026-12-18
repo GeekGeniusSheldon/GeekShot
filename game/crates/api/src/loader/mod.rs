@@ -4644,7 +4644,7 @@ fn build_layers(
         names.push(id.clone());
         let mut n = 0;
         let had = (parts.patches.len(), parts.members.len(), parts.assets.len());
-        if let Some(out) = out {
+        if let Some(out) = &out {
             // (its content stage's outputs, as its own files: its own romfs folder's after them win a path)
             let r = out.join("romfs");
             if disk.kind(&r) == Some(EntryKind::Dir) {
@@ -4677,6 +4677,20 @@ fn build_layers(
         }
         if let Some(root) = &romfs {
             n += add_tree(disk, b, root, "", layer, 0, &mut parts);
+        }
+        if let Some(out) = &out {
+            // (an asset patch of a path its content stage made a file at, such as an alias's copy of a game file under
+            // a new name, applies onto that file: the game has none there. The file is the stage walk's copy of the
+            // patch's RomFS key, any case, with its own host path and spelling, as the content view finds it; a copy
+            // the mod's own folders put there after it took its place, and is served whole)
+            let stage = disk.host_path(&out.join("romfs"));
+            for a in parts.assets[had.2..].iter_mut() {
+                let Some(e) = b.find(&content::layers::key(&a.rel)) else { continue };
+                if let Some(c) = e.copies().iter().find(|c| c.layer == layer && !c.made && c.host.starts_with(&stage)) {
+                    a.onto = Some(c.host.clone());
+                    a.rel = e.rel().to_owned();
+                }
+            }
         }
         if let Some(root) = &romfs_ext {
             add_ext(disk, root, "", layer, 0, &mut parts.ext);
@@ -4784,6 +4798,7 @@ fn add_tree(
                         layer,
                         rel: target.to_owned(),
                         host: disk.host_path(&host),
+                        onto: None,
                     });
                 } else {
                     let (size, mtime) = disk.meta(&host).unwrap_or((0, 0));

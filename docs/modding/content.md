@@ -798,7 +798,7 @@ alias({
 | Field | What |
 |---|---|
 | `from` | the game's file: its RomFS path, at most 255 bytes, `/` between its parts, no leading `/`, no `.` or `..` part, no `\` or `:` |
-| `to` | the path it is served at too, the same rules, and a path every system can write: at most 24 parts, each a name Windows holds too (no device name such as `CON`, no `.` or space at its end, none of `<>:"\|?*`), no folder ending in `.zs` (the layers read such a folder as an archive's members), and no part ending in `.new`; it ends in `.zs` when `from` does, and not when it does not (in any case) |
+| `to` | the path it is served at too, the same rules, and a path every system can write: at most 24 parts, each a name Windows holds too (no device name such as `CON`, no `.` or space at its end, none of `<>:"\|?*`), no folder ending in `.zs` (the layers read such a folder as an archive's members), no part ending in `.new`, and not ending in `.lspatch` (the layers read such a file as an asset patch of another, [Asset patches](files.md#asset-patches)); it ends in `.zs` when `from` does, and not when it does not (in any case) |
 
 A `from` the game does not have, or cannot read (over 256 MiB, or not decoded), is not served: the log says which
 (`mods: <id>: content: romfs/<to> is not made: ...`), and the copy is tried again at the next start, as it is after a
@@ -806,6 +806,25 @@ write that failed (a full disk). A `to` the game has already is served the copy 
 `romfs/` would be, and two mods' files at one path follow the list's order ([files](files.md)). A `to` one of your
 mod's own declarations makes already (a `sound`'s stream, an item's icon) is that declaration's: the alias is left
 out. One alias a path in a mod.
+
+To change the copy, ship your changes rather than the changed file: an [asset patch](files.md#asset-patches) at
+`romfs/<to>.lspatch` applies onto the copy (in place of the game's file at `to`, when the game has one), and a
+[typed patch](files.md#typed-patches-changing-keys-not-whole-files) of `to` applies to it as to any file of your mod.
+The asset tools work on game paths, so make the patch against `from` and move it:
+
+1. `Longshot.exe mod asset extract <from>`, edit `extracted-assets/<from>`, then `Longshot.exe mod asset diff <from>`.
+   This writes `romfs/<from>.lspatch`.
+2. Rename it to `romfs/<to>.lspatch` (with `.zs` when `to` has it). Do not leave it at `<from>`: there it would
+   change the game's own file.
+
+`mod asset status` looks for a game file at `<to>`, so it says `no game file` for this patch, though the
+game applies it. Check it in the log of a start instead: the line `mods: <id>: N RomFS files (M of them asset patches)`
+counts it, and a patch that is not applied gets its own line, `mods: <id>: romfs/<to>.lspatch: not applied: <why>`
+(after a game update that changed `from`, for one). A file the PC build rewords (a text archive whose button names
+it changes) is copied as the player's game serves it, reworded, while `extract` gives the game's original: a patch
+made that way names other bytes and is not applied. For such a file, make the patch against the copy itself: the
+file `romfs/<to>` in one of the folders of the game folder's `modcache/content/` (one for each mod's content stage),
+written at the first start with the alias.
 
 ## Flags
 

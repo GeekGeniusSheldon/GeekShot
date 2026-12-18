@@ -335,6 +335,9 @@ pub struct AssetPatch {
     pub rel: String,
     /// The patch on this PC.
     pub host: PathBuf,
+    /// The file it applies onto when the game has none at its path: its mod's own content made there (an alias's copy
+    /// of one of the player's game files, `content.alias`), on this PC. `None`: the game's own file.
+    pub onto: Option<PathBuf>,
 }
 
 /// What an emulator mod's `romfs_ext/` file does to its path.
@@ -905,14 +908,27 @@ impl Step<'_, '_, '_> {
     /// One asset patch applied (or its file found made) and added as its mod's copy: why not, when not.
     fn asset_one(&mut self, a: &AssetPatch) -> Result<(), String> {
         let key = layers::key(&a.rel);
-        if self.b.find(&key).is_some_and(|e| e.copies().iter().any(|c| c.layer == a.layer && !c.made)) {
+        // (the layer's own copy is the file it applies onto, when its content made one there; any other is shipped)
+        let onto = a.onto.as_deref();
+        if self
+            .b
+            .find(&key)
+            .is_some_and(|e| e.copies().iter().any(|c| c.layer == a.layer && !c.made && Some(c.host.as_path()) != onto))
+        {
             return Err(format!("the mod ships {} whole too, which is served", a.rel));
         }
         let patch = self.rom.host(&a.host, false).ok_or("it cannot be read")?;
         let head = crate::binpatch::head(&patch).map_err(|e| e.to_string())?;
         // (the whole original checked at every start, by its SHA-256: a game update that changed it, anywhere, leaves
-        // the patch unapplied, never a file made from the old one served)
-        let original = self.rom.game_original(&a.rel).ok_or_else(|| format!("the game has no {}", a.rel))?;
+        // the patch unapplied, never a file made from the old one served; an alias's copy is the player's game file it
+        // copies, checked the same way)
+        let original = match onto {
+            Some(file) => self
+                .rom
+                .host(file, is_zs(&a.rel))
+                .ok_or_else(|| format!("the copy its content made of {} cannot be read", a.rel))?,
+            None => self.rom.game_original(&a.rel).ok_or_else(|| format!("the game has no {}", a.rel))?,
+        };
         head.check(&original).map_err(|e| e.to_string())?;
         let made_key = mix(mix_str(SEED, ASSET_RECORD), &patch);
         let path = self.made_path(&a.rel, made_key);
@@ -926,8 +942,14 @@ impl Step<'_, '_, '_> {
             self.out.written += 1;
         }
         let size = self.rom.host_size(&path).unwrap_or(0);
+        // (the made file in the copy's place: the copy is taken out first, as `add_made` keeps a layer's own copy, and
+        // put back if the made file is not added, so the path is served as before rather than from the layers below)
+        let took = onto.is_some_and(|file| self.b.take_copy(&key, a.layer, file));
         // (its last write: the content's key, which names the file, so the archives' record sees the same copy)
         if !self.b.add_made(&key, &a.rel, a.layer, &path, size, made_key | 1) {
+            if let (true, Some(file)) = (took, onto) {
+                self.b.put_back_copy(&key, a.layer, file);
+            }
             return Err(format!("{} is a folder of a mod's", a.rel));
         }
         self.out.served += 1;
@@ -2781,7 +2803,7 @@ mod tests {
     fn asset(rom: &MemRom, layer: usize, rel: &str, from: &[u8], to: &[u8]) -> AssetPatch {
         let host = PathBuf::from(format!("/mods/{layer}/romfs/{rel}.lspatch"));
         rom.put(host.to_str().unwrap(), &crate::binpatch::make(from, to).unwrap());
-        AssetPatch { layer, rel: rel.to_owned(), host }
+        AssetPatch { layer, rel: rel.to_owned(), host, onto: None }
     }
 
     fn ext(rom: &MemRom, layer: usize, rel: &str, kind: ExtKind, bytes: &[u8]) -> ExtFile {
@@ -2892,6 +2914,95 @@ mod tests {
     }
 
     #[test]
+    fn an_asset_patch_applies_onto_the_copy_an_alias_made() {
+        // (the game's file, and the mod's content stage's copy of it at a path the game has not: an alias's)
+        let mut rom = MemRom::default();
+        let game: Vec<u8> = (0..4000u32).flat_map(u32::to_le_bytes).collect();
+        rom.game.insert("Data/Old.bin".into(), game.clone());
+        let copy = "/cache/content/k/romfs/Data/New.bin";
+        rom.put(copy, &game);
+        let mut edited = game.clone();
+        edited[200..204].copy_from_slice(b"NEW!");
+        let mut patch = asset(&rom, 1, "Data/New.bin", &game, &edited);
+        patch.onto = Some(PathBuf::from(copy));
+        let parts = Parts { assets: vec![patch.clone()], ..Parts::default() };
+        let layers = Layers::new();
+        let with_copy = || {
+            let mut b = layers.builder();
+            b.add(&layers::key("Data/New.bin"), Path::new(copy), "Data/New.bin", 16000, 1, false, 1);
+            b
+        };
+        let mut b = with_copy();
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        let e = b.find(&layers::key("Data/New.bin")).unwrap();
+        assert_eq!(e.copies().len(), 1, "the made file in the copy's place");
+        let top = e.top().unwrap();
+        assert!(top.made && top.layer == 1 && top.host.starts_with("/g/modcache/files"));
+        assert_eq!(rom.host(&top.host, false).unwrap(), edited);
+        assert_eq!((out.counts[&1].assets, out.counts[&1].assets_failed), (1, 0));
+
+        // (without the copy to apply onto, the game has no file there: as before, not applied)
+        let bare = Parts { assets: vec![asset(&rom, 1, "Data/New.bin", &game, &edited)], ..Parts::default() };
+        let mut b = with_copy();
+        let out = merge(&mut b, &bare, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(out.counts[&1].assets_failed, 1);
+        assert!(!b.find(&layers::key("Data/New.bin")).unwrap().top().unwrap().made);
+
+        // (a patch made from other bytes than the copy's is refused by its hash, the copy served as it is)
+        let wrong = vec![7u8; 16000];
+        let mut other = asset(&rom, 1, "Data/New.bin", &wrong, &edited);
+        other.onto = Some(PathBuf::from(copy));
+        let mut b = with_copy();
+        let out =
+            merge(&mut b, &Parts { assets: vec![other], ..Parts::default() }, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(out.counts[&1].assets_failed, 1);
+        assert_eq!(b.find(&layers::key("Data/New.bin")).unwrap().top().unwrap().host, Path::new(copy));
+
+        // (the mod shipping the file whole as well: that file is served, the patch not applied)
+        rom.put("/mods/1/romfs/Data/New.bin", b"whole");
+        let mut b = with_copy();
+        b.add(&layers::key("Data/New.bin"), Path::new("/mods/1/romfs/Data/New.bin"), "Data/New.bin", 5, 1, false, 1);
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(out.counts[&1].assets_failed, 1);
+
+        // (a hot reload that cannot rebuild, its patch removed: the made file is dropped, and the alias's copy it took
+        // the place of is served again, not the game's nothing)
+        // (the patch file written again: the one of other bytes above took its place)
+        let patch = asset(&rom, 1, "Data/New.bin", &game, &edited);
+        let parts =
+            Parts { assets: vec![AssetPatch { onto: Some(PathBuf::from(copy)), ..patch.clone() }], ..Parts::default() };
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        b.add(&layers::key("Data/New.bin"), Path::new(copy), "Data/New.bin", 16000, 1, false, 1);
+        merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        b.publish();
+        assert!(layers.resolve("Data/New.bin").is_some_and(|p| p.starts_with("/g/modcache/files")));
+        layers.enable_rebuilds();
+        let mut b = layers.rebuild().unwrap();
+        let changes = b.drop_gone(|p| p == patch.host);
+        assert!(changes.iter().any(|c| c.key == layers::key("Data/New.bin")), "{changes:?}");
+        b.publish();
+        assert_eq!(layers.resolve("Data/New.bin").as_deref(), Some(Path::new(copy)));
+
+        // (a higher mod serving the path whole: it wins, and still wins once the lower mod's patch is removed in such a
+        // reload, rather than the alias's copy put back under it)
+        rom.put("/mods/2/romfs/Data/New.bin", b"higher");
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        b.add(&layers::key("Data/New.bin"), Path::new(copy), "Data/New.bin", 16000, 1, false, 1);
+        b.add(&layers::key("Data/New.bin"), Path::new("/mods/2/romfs/Data/New.bin"), "Data/New.bin", 6, 1, false, 2);
+        merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        b.publish();
+        let higher = Path::new("/mods/2/romfs/Data/New.bin");
+        assert_eq!(layers.resolve("Data/New.bin").as_deref(), Some(higher));
+        layers.enable_rebuilds();
+        let mut b = layers.rebuild().unwrap();
+        b.drop_gone(|p| p == patch.host);
+        b.publish();
+        assert_eq!(layers.resolve("Data/New.bin").as_deref(), Some(higher));
+    }
+
+    #[test]
     fn a_game_update_that_keeps_a_files_size_makes_its_patched_file_again() {
         let mut rom = MemRom::default();
         let game: Vec<u8> = (0..4000u32).flat_map(u32::to_le_bytes).collect();
@@ -2999,6 +3110,7 @@ mod tests {
             layer: 1,
             rel: "Other.bin".into(),
             host: "/mods/1/romfs/Other.bin.lspatch".into(),
+            onto: None,
         });
         let layers = Layers::new();
         let mut b = layers.builder();

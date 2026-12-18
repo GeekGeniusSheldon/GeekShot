@@ -2671,6 +2671,9 @@ struct DiskRom {
     build: String,
     /// The host files read, every clone's, in their order.
     host_reads: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    /// Files the build made for the PC in place of the game's (a reworded text archive): what
+    /// [`content::merge::Rom::game`] serves, not [`content::merge::Rom::game_original`].
+    reworded: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 impl DiskRom {
@@ -2682,6 +2685,12 @@ impl DiskRom {
 
 impl content::merge::Rom for DiskRom {
     fn game(&self, rel: &str) -> Option<Vec<u8>> {
+        let find = |m: &std::collections::BTreeMap<String, Vec<u8>>| {
+            m.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.clone())
+        };
+        find(&self.reworded).or_else(|| find(&self.game))
+    }
+    fn game_original(&self, rel: &str) -> Option<Vec<u8>> {
         self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.clone())
     }
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>> {
@@ -2984,6 +2993,114 @@ fn a_content_alias_serves_the_players_game_file_at_its_path_and_a_missing_one_no
     assert!(zs.contains(&out.join("romfs").join(TO)), "a .zs is written as a zstd frame");
     assert!(zs.contains(&out.join("romfs/Made/Lower.zs")), "in any case: .ZS is one too");
     assert!(disk.get(out.join("romfs/Model/Gone.bin.zs")).is_none(), "a game file the game lacks is not made");
+}
+
+#[test]
+fn an_asset_patch_of_an_alias_path_applies_onto_the_players_game_file_it_copies() {
+    alias_patch_applies("Made/Copy.bin");
+    // (the patch's path spelled in another case is the same RomFS path: the same copy, patched)
+    alias_patch_applies("made/COPY.bin");
+}
+
+/// An alias to `Made/Copy.bin` and its asset patch at `patch_at` (that path in some case), over two starts.
+fn alias_patch_applies(patch_at: &str) {
+    use crate::services::served::Served as _;
+    const FROM: &str = "Made/Source.bin";
+    const TO: &str = "Made/Copy.bin";
+    let disk = Arc::new(MemDisk::new());
+    alias_mod(&disk, &[(FROM, TO)]);
+    let mut rom = boots_game(&disk);
+    let game: Vec<u8> = (0..4000u32).flat_map(u32::to_le_bytes).collect();
+    rom.game.insert(FROM.to_owned(), game.clone());
+    let mut edited = game.clone();
+    edited[300..304].copy_from_slice(b"NEW!");
+    // (the mod ships only its change of the copy, made against the game's file the alias copies)
+    disk.put(
+        format!("/p/mods/mooki/alias/romfs/{patch_at}{}", content::binpatch::EXTENSION),
+        content::binpatch::make(&game, &edited).unwrap(),
+    );
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    // (one start: what the merge serves at TO, and what a content module of a mod below reads there)
+    let start = |rom: &DiskRom, run: &mut Declares| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
+        let layers = content::layers::Layers::new();
+        l.publish_layers(&layers, Some(rom), None);
+        let view = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &l.layer_sources());
+        (served(&layers, &disk, TO), view.file(TO).map(|f| f.to_vec()))
+    };
+    let (made, seen) = start(&rom, &mut run);
+    assert_eq!(made.as_deref(), Some(&edited[..]), "the alias's copy, patched");
+    assert_eq!(seen, made, "a reader below sees the file the merge serves");
+    // (a game update that changes the file: the patch names the old one, so the copy is served as the game has it)
+    let mut updated = game.clone();
+    updated[0] ^= 1;
+    rom.game.insert(FROM.to_owned(), updated.clone());
+    let (made, seen) = start(&rom, &mut run);
+    assert_eq!(made.as_deref(), Some(&updated[..]), "not applied onto another version");
+    assert_eq!(seen, made, "and the reader sees the copy as it is, as the merge serves it");
+}
+
+/// An alias of a file the build rewords for the PC (a text archive) copies the reworded file the player's game serves,
+/// so its asset patch is made against that copy: one made against the game's original (what `mod asset extract` gives)
+/// is refused by its hash, and the copy served as it is.
+#[test]
+fn an_alias_of_a_reworded_file_is_patched_against_the_copy_it_makes() {
+    use crate::services::served::Served as _;
+    const FROM: &str = "Mals/Text.Product.sarc.zs";
+    const TO: &str = "Mals/Mine.Product.sarc.zs";
+    let original: Vec<u8> = (0..4000u32).flat_map(u32::to_le_bytes).collect();
+    let mut reworded = original.clone();
+    reworded[8..12].copy_from_slice(b"PC!!");
+    let edit = |base: &[u8]| {
+        let mut e = base.to_vec();
+        e[300..304].copy_from_slice(b"NEW!");
+        e
+    };
+    for (base, applies) in [(&original, false), (&reworded, true)] {
+        let disk = Arc::new(MemDisk::new());
+        alias_mod(&disk, &[(FROM, TO)]);
+        let mut rom = boots_game(&disk);
+        rom.game.insert(FROM.to_owned(), original.clone());
+        rom.reworded.insert(FROM.to_owned(), reworded.clone());
+        let patch = content::binpatch::make(base, &edit(base)).unwrap();
+        disk.put(format!("/p/mods/mooki/alias/romfs/{TO}{}", content::binpatch::EXTENSION), patch);
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+        let layers = content::layers::Layers::new();
+        l.publish_layers(&layers, Some(&rom), None);
+        let view = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &l.layer_sources());
+        let want = if applies { edit(&reworded) } else { reworded.clone() };
+        assert_eq!(served(&layers, &disk, TO), Some(want.clone()), "made against the copy: {applies}");
+        assert_eq!(view.file(TO).map(|f| f.to_vec()), Some(want), "the reader sees what the merge serves");
+    }
+}
+
+/// A new map's placement file served by an alias and changed by an asset patch is a map file to a placement read, the
+/// patch applied or not: the alias's copy is served either way.
+#[test]
+fn a_patched_alias_of_a_placement_file_is_found_as_the_maps() {
+    const FROM: &str = "Banc/F1/Old_Dynamic.bcett.byml.zs";
+    const TO: &str = "Banc/F1/New_Dynamic.bcett.byml.zs";
+    let disk = Arc::new(MemDisk::new());
+    alias_mod(&disk, &[(FROM, TO)]);
+    let mut rom = boots_game(&disk);
+    rom.game.insert(FROM.to_owned(), b"x".to_vec());
+    // (a patch made against other bytes: not applied)
+    disk.put(format!("/p/mods/mooki/alias/romfs/{TO}{}", content::binpatch::EXTENSION), "not a patch of this file");
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    let view = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &l.layer_sources());
+    let files = crate::services::served::map_files(&view, "New").unwrap();
+    assert_eq!(files, [("dynamic", TO.to_owned())]);
 }
 
 #[test]
