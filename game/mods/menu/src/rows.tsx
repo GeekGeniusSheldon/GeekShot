@@ -13,7 +13,7 @@ import type { ModsHostTab } from "longshot/mods-host";
 import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
-  bindValue,
+  bindValue, fitKey, modLabel, namedLabel,
   countPageOf, fitHelp, helpOf, isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage,
   modBindingOf, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
@@ -424,10 +424,11 @@ const editModKey = (tab: ModsHostTab, modId: string, action: string, key: string
 /** A manifest id's row id in the Mods tab's list (what an edit names), system/mods-tab's view.ts rowIdOf. */
 const modRowIdOf = (tab: ModsHostTab, id: string) => tab.mods.find((m) => m.page?.id === id)?.id ?? id;
 
-/** A keybind's label as the Mods tab says it: one the game gives a mod (its action `$debugKey`: Open debug page) in the
- *  menu's language, a mod's own as the mod wrote it (system/mods-tab's view.ts hostWord). */
+/** A keybind's label: one the game gives a mod (its action `$debugKey`: Open debug page) in the menu's language, a
+ *  mod's own as the mod wrote or translated it (system/mods-tab's view.ts hostWord), cut to its manifest's 128 bytes
+ *  ({@link modLabel}). */
 const keybindLabel = (k: { readonly action: string; readonly label: string }) =>
-  k.action.startsWith("$") && k.label ? t(k.label) : k.label;
+  modLabel(k.action.startsWith("$") && k.label ? t(k.label) : k.label);
 
 /** A mod's name as the Mods tab says it. */
 const modNameOf = (tab: ModsHostTab, id: string) => {
@@ -453,21 +454,24 @@ function ModBindings({ go, skip }: { go: Go; skip: ReadonlySet<string> }) {
   const parts = Math.ceil(all.length / MOD_LINES_A_PART);
   const part = Math.min(asked, parts - 1);
   const lines = all.slice(part * MOD_LINES_A_PART, (part + 1) * MOD_LINES_A_PART);
+  const more = `: ${t("More")}`;
   return (
     <>
       {lines.map((k) => {
-        const label = `${modNameOf(tab, k.modId)}: ${keybindLabel(k)}`;
+        const label = namedLabel(modNameOf(tab, k.modId), `: ${keybindLabel(k)}`, more);
         const help = k.clashes.length ? t("It shares a key or a button with another binding.") : undefined;
         const at = `@mod:${k.modId}:${k.action}`;
+        // (the row's keys: this one, and the kit's with `:pad` and `:more` after it)
+        const focus = fitKey(at, ":more");
         return k.setting ? (
-          <KitBindingRow key={at} label={label} focusKey={at} help={help} disabled={!writable}
+          <KitBindingRow key={at} label={label} focusKey={focus} help={help} disabled={!writable}
             keyValue={k.key ?? ""} padValue={k.pad ?? ""}
             onKey={(key) => editModKey(tab, k.modId, k.action, key === "" ? null : key, k.pad)}
             onPad={(pad) => editModKey(tab, k.modId, k.action, k.key, pad === "" ? null : pad)}
-            onMore={() => go(bindingPage(at, label))} moreLabel={`${label}: ${t("More")}`} />
+            onMore={() => go(bindingPage(at, label))} moreLabel={`${label}${more}`} />
         ) : (
-          <KitBindingRow key={at} label={label} focusKey={at} help={help} keyValue={k.key ?? ""} padValue={k.pad ?? ""}
-            keyOff padOff warn={k.clashes.length > 0} />
+          <KitBindingRow key={at} label={label} focusKey={focus} help={help} keyValue={k.key ?? ""}
+            padValue={k.pad ?? ""} keyOff padOff warn={k.clashes.length > 0} />
         );
       })}
       {parts > 1 ? (
@@ -492,7 +496,7 @@ function ModBindingPage({ modId, action }: { modId: string; action: string; go: 
   const k = tab.keybinds.find((x) => x.modId === modId && x.action === action && x.setting);
   if (!k)
     return <Note tone="muted" style={st.line}>{t("No mod has a keybind.")}</Note>;
-  const at = `@mod:${modId}:${action}`;
+  const at = fitKey(`@mod:${modId}:${action}`, ":clear");
   return (
     <>
       <Field label={t("Key")}>

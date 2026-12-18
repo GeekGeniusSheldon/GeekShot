@@ -763,8 +763,9 @@ fn status_of(name: &str) -> PageStatus {
 /// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
 /// mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
-/// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
-/// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
+/// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place),
+/// `prompt: { modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
+/// asks) and `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
@@ -915,6 +916,25 @@ pub fn put(a: &J) -> Result<J, String> {
                 .collect(),
             ..Default::default()
         },
+        prompt: a.get("prompt").filter(|p| p.is_object()).map(|p| api::perms::PromptView {
+            serial: 1,
+            kind: api::perms::PromptKind::Enable,
+            mod_id: text(p, "modId"),
+            mod_name: text(p, "modName"),
+            version: text(p, "version"),
+            asked: list(p, "asked")
+                .into_iter()
+                .map(|name| {
+                    let info = api::manifest::permission::info(&name);
+                    api::perms::Asked {
+                        told: info.as_ref().map_or("", |i| i.told),
+                        risk: info.as_ref().map_or("high", api::perms::risk_name),
+                        names: Vec::new(),
+                        name,
+                    }
+                })
+                .collect(),
+        }),
         ..TabSnapshot::default()
     };
     let cheats = a

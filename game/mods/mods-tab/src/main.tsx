@@ -27,8 +27,8 @@ import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, failedLine, hostWords, hudLabel, join, listStatus, modHelp, modName, nameOf, placeLabel,
-  restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
+import { LIST, about, failedLine, fitKey, fitLabel, hostWords, hudLabel, join, listStatus, modHelp, modName, nameOf,
+  placeLabel, restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
 /** The slot of the menu's tree the tab is drawn in (its Mods tab's body), and its owner. */
@@ -179,7 +179,7 @@ function CheatLines({ cx, folder }: { cx: Cx; folder: string }) {
   return (
     <>
       {lines.map((c) => c.kind === "data"
-        ? <Checkbox key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, join(c.note))}
+        ? <Checkbox key={`cheat${c.index}`} label={fitLabel(c.name)} {...focusOf(cx, `@cheat:${c.index}`, join(c.note))}
             value={c.on} disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
         : <Note key={`cheat${c.index}`} tone={c.kind === "heading" ? "plain" : "muted"}>
             {c.kind === "heading" ? c.name : `${c.name}${c.note ? `: ${c.note}` : ""}`}
@@ -217,7 +217,7 @@ function ModLineOf({ r, listBad, movable }: ModLineProps) {
   // (its place's lines after the mod's own, kept whole with them: only the description is cut, Longshot #3149)
   const help = modHelp(listBad, r, null, false, movable ? [moveHelp()] : []);
   return (
-    <Link focusKey={r.id} help={help} label={modName(r)}
+    <Link focusKey={fitKey(r.id)} help={help} label={fitLabel(modName(r))}
       onPress={() => open(null, { kind: "mod", id: r.id })}>
       {r.loadsLast ? <Text style={look.tag}>{t("Loads last")}</Text> : null}
       <Text style={state.act ? look.attention : look.muted}>{state.text}</Text>
@@ -278,12 +278,15 @@ function List({ cx }: { cx: Cx }) {
             mine.some((r) => r.loadsLast) ? t("Mods marked Loads last stay at the bottom.") : ""].filter(Boolean).join(" ")}
         </Note>
       ) : null}
-      {loose.map((f) => (
-        <Section key={`cheats:${f}`} title={t("Cheats: {folder}", { folder: f })}
-          reveal={tab.cheats.some((c) => c.folder === f && cx.st.target === `@cheat:${c.index}`)}>
-          <CheatLines cx={cx} folder={f} />
-        </Section>
-      ))}
+      {loose.map((f) => {
+        const title = t("Cheats: {folder}", { folder: f });
+        return (
+          <Section key={`cheats:${f}`} id={fitKey(title, "@section:")} title={fitLabel(title)}
+            reveal={tab.cheats.some((c) => c.folder === f && cx.st.target === `@cheat:${c.index}`)}>
+            <CheatLines cx={cx} folder={f} />
+          </Section>
+        );
+      })}
       {across ? (
         <Section title={t("Across mods")} reveal={cx.st.target === "@commands" || cx.st.target === "@hud"}>
           {tab.commands.length ? <OpenLine cx={cx} focus="@commands" name={t("Commands")} page={{ kind: "commands" }}
@@ -633,11 +636,12 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
   if (!p)
     return null;
   const says = p.kind === "request" ? "{name} asks for:" : p.kind === "update" ? "{name} now needs:" : "{name} needs:";
+  const title = `${p.modName} ${p.version}`;
   // (in the built-in theme: no mod's theme can hide or dress up what is asked)
   return (
     <BuiltinTheme>
       {/* (its id beside its name: a name is the mod's own to choose, and may be another's, "Longshot" even) */}
-      <Section title={`${p.modName} ${p.version}`}>
+      <Section id={fitKey(title, "@section:")} title={title}>
         <Note>{t(says, { name: `${p.modName} (${p.modId})` })}</Note>
         {p.asked.map((a) => (
           <Column key={a.name} gap="$space.1">
@@ -720,7 +724,7 @@ function ModsTab() {
     <Box style={look.tab} onOpen={() => set({ ...START })}>
       {!state.channel && state.why && tab.safeStart === 0 ? <Note tone="muted">{state.why}</Note> : null}
       <Pages at={at} keep={[LIST.kind]} page={(key, shown, end) => (
-        <Box page={key} style={look.page}>
+        <Box page={fitKey(key)} style={look.page}>
           <Body cx={cx} p={pages.current.get(key) ?? LIST} />
           {shown && key === at && st.target ? <Asked key={st.target} /> : null}
           {end}

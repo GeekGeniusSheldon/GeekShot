@@ -952,7 +952,8 @@ impl NodeProps {
                 "name" if kind == K::Slot => self.slot = text_of(&[K::Slot], 64)?,
                 "reorderSplit" => self.reorder_split = int_of(&[K::Box], 0, u32::MAX)?,
                 "epoch" => self.epoch = int_of(&[K::Slot], 0, u32::MAX)?.unwrap_or(0),
-                "of" => self.slot_of = text_of(&[K::Slot], 128)?,
+                // (a mod's id: two parts of 64 bytes and the slash between them)
+                "of" => self.slot_of = text_of(&[K::Slot], 129)?,
                 // (the game's own icon of an item, an image the main thread reads: its src is "item:" and the name)
                 "item" => self.set_src("item", source(&[K::Icon], ITEM_PREFIX, 63)?),
                 // (the game's map picture of an area, read as an item's icon is: its src is "map:" and the name)
@@ -1487,6 +1488,16 @@ mod tests {
             t.apply(Kind::Tabs, json!({"titles": long(caps::TITLES)}).as_object().unwrap(), &no_src).is_err(),
             "a Tabs' titles count among its props' bytes"
         );
+    }
+
+    #[test]
+    fn a_mod_page_slot_takes_a_mod_id_of_its_most_bytes() {
+        let id = format!("{}/{}", "a".repeat(64), "b".repeat(64));
+        let mut p = NodeProps::default();
+        p.apply(Kind::Slot, json!({"of": id}).as_object().unwrap(), &no_src).unwrap();
+        assert_eq!(p.slot_of.as_deref(), Some(id.as_str()));
+        let longer = json!({"of": format!("{id}c")});
+        assert!(NodeProps::default().apply(Kind::Slot, longer.as_object().unwrap(), &no_src).is_err());
     }
 
     #[test]

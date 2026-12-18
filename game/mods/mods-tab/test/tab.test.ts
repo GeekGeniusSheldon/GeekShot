@@ -518,6 +518,47 @@ export default {
       ["Twin (alpha/twin): HUD", "Twin (beta/twin): HUD", "Twin (alpha/twin) (gamma/x): HUD"]);
   },
 
+  "long ids, folders and cheats are listed, and each long id's page, own page and permissions open: none refused":
+    async (game: Game, assert: Assert) => {
+    // (ids at their 129 bytes, alike but for the last letter; folders and a cheat of 300 bytes: as a line's focus key
+    //  (128 bytes at most), a page's (128), a section's (`@section:` and its title), a mod page's `of` and a label
+    //  (256) the UI refused the list or the page whole)
+    const ids = ["a".repeat(64) + "/" + "b".repeat(63) + "c", "a".repeat(64) + "/" + "b".repeat(63) + "d"];
+    const folder = "Ж".repeat(150), loose = "Ф".repeat(150), cheat = "Ч".repeat(150);
+    await start(game, { mods: [...MODS.slice(0, 1), ...ids.map((id, i) => ({ id, name: `Long ${i}`, page: {
+      permissions: [{ name: "storage", optional: true }, { name: "ui.settings", granted: true }] } })),
+      { id: `local/${folder}`, folder, page: null }], cheats: [{ name: cheat, folder: loose, kind: 1 }] });
+    assert.deepEqual(game.faults, [], "the list drawn, no fault");
+    const labelled = (f: (label: string) => boolean) => game.ui.nodes("slot")
+      .filter((n: any) => typeof n.props?.focusKey === "string" && f(String(n.props.label ?? "")));
+    const keys = ["Long 0", "Long 1"].map((l) => labelled((x) => x === l).map((n: any) => n.props.focusKey));
+    assert.ok(keys.every((k) => k.length === 1) && keys[0]![0] !== keys[1]![0], `a line and a key each: ${keys}`);
+    for (const cut of [/^Ж+…$/, /^Ч+…$/, /^Cheats: Ф+…$/])
+      assert.equal(labelled((x) => cut.test(x)).length, 1, `the folder's line, the cheat's, the loose cheats': ${cut}`);
+    for (const [i, label] of ["Long 0", "Long 1"].entries()) {
+      game.ui.activate(labelled((x) => x === label)[0]);
+      await drawn(game);
+      assert.ok(key(game, "@switch") && all(game, { kind: "Slot" }).length === 1,
+        `${ids[i]}'s page, its own page in it`);
+      await press(game, "@permissions");
+      assert.ok(key(game, "@perm:0"), `${ids[i]}'s permissions`);
+      await press(game, "@back");
+      await press(game, "@back");
+    }
+    assert.deepEqual(game.faults, [], "no fault");
+  },
+
+  "a permission prompt of a mod of a long name is drawn, Allow and Deny under its name": async (game: Game,
+    assert: Assert) => {
+    // (a name at its 128 bytes: its section's focus key, `@section:` before its name and version, past 128 bytes)
+    const name = "Ж".repeat(64);
+    await start(game, { mods: MODS.slice(0, 1),
+      prompt: { modId: "local/asker", modName: name, version: "1.0.0", asked: ["storage"] } });
+    assert.deepEqual(game.faults, [], "the prompt drawn, no fault");
+    assert.ok(all(game, `${name} 1.0.0`).length >= 1, "its name and version over it");
+    assert.ok(key(game, "@yes") && key(game, "@no"), "Allow and Deny");
+  },
+
   "a long list is shown whole or not at all, the mod's names once each": async (game: Game, assert: Assert) => {
     const many = Array.from({ length: 40 }, (_, i) => ({ id: `local/m${i}`, name: `Mod ${i}` }));
     game.modsTab.put({ mods: many });

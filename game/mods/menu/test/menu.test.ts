@@ -1625,6 +1625,78 @@ export default {
     assert.ok(!results().includes("@mods:setting:system/menu-test:hdr_paper_white"), `once: ${results()}`);
   },
 
+  "the Bindings page draws a mod's keybind of a long id, name and label, and opens its own page: nothing refused":
+    async (game: Game, assert: Assert) => {
+    // (an id at its 129 bytes and an action at its 64: as focus keys (128 bytes at most, `:pad` and `:more` after)
+    //  and as its page's (128) the UI refused the page; a name at its 128 and the label as the mod's strings translate
+    //  it, of 250: the row's label, its … and its own page's Button past the 256 the UI takes)
+    const id = "a".repeat(64) + "/" + "b".repeat(64), action = "a" + "b".repeat(63);
+    const name = "Ж".repeat(64), label = "L".repeat(128), translated = "L".repeat(250);
+    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label }] } }],
+      keybinds: [{ modId: id, action, label: translated, key: "J", pad: null, clashes: [], setting: true }] });
+    await started(game, menuDecls(game));
+    await showTabOf(game, "controls");
+    await press(game, "controls_page");
+    await reread(game);
+    assert.deepEqual(game.faults, [], "the page drawn, no fault");
+    const mine = () => page(game).filter((n) => String(n.props?.focusKey ?? "").startsWith("@mod:a"));
+    const keys = mine().map((n) => n.props!.focusKey as string);
+    assert.equal(new Set(keys).size, 3, `its key, its button and its … a focus key each: ${keys}`);
+    const named = mine().find((n) => n.kind === "Keybind")!.props!.label as string;
+    assert.ok(/^Ж+…: L{125}…$/.test(named), `its name cut, its label cut to its manifest's 128 bytes: ${named}`);
+    game.ui.activate(mine().find((n) => String(n.props!.focusKey).endsWith(":more"))!);
+    await drawn(game);
+    assert.deepEqual(game.faults, [], "its own page drawn, no fault");
+    assert.deepEqual(mine().map((n) => String(n.props!.focusKey).split(":").pop()), ["key", "pad", "clear"],
+      "its own page: its key, its button, Clear");
+  },
+
+  "search finds a mod of a long id, name and folder, its keybind of a long label and a long cheat: each result drawn":
+    async (game: Game, assert: Assert) => {
+    // (as `@result:` focus keys (128 bytes at most) and labels (256) the UI refused the results whole)
+    const id = "a".repeat(64) + "/" + "b".repeat(64), action = "a" + "b".repeat(63);
+    const name = "Findme " + "Ж".repeat(57) + " Tails", label = "Findme " + "L".repeat(121);
+    const translated = `${label} Wordy`;
+    const folder = "Findme " + "Ж".repeat(150), cheat = "Findme " + "Ч".repeat(150);
+    game.addMod("../mods-tab");
+    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label }] } },
+      { id: "local/files", folder, cheatsFolder: "codes", page: null }],
+      cheats: [{ name: cheat, folder: "codes", kind: 1 }],
+      keybinds: [{ modId: id, action, label: translated, key: "J", pad: null, clashes: [], setting: true }] });
+    await started(game, menuDecls(game));
+    const find = async (query: string) => {
+      game.ui.change(input(game, "@search"), query);
+      for (let i = 0; i < 400 && (i < 120 || shows(game, "Searching…")); i++)
+        await game.frames(1);
+      await drawn(game);
+      assert.deepEqual(game.faults, [], `${query}: the results drawn, no fault`);
+      const results = page(game).filter((n) => String(n.props?.focusKey ?? "").startsWith("@result:"));
+      return { results, labels: results.map((n) => n.props!.label as string) };
+    };
+    // (by its id alone: the mod's keybind found as one of its mod's, its setting not)
+    const byId = (await find("a".repeat(64))).labels;
+    assert.ok(byId.some((l) => /^Findme Ж+…: Findme L+ Wordy$/.test(l)), `the keybind by its mod's id: ${byId}`);
+    // (by the last word of its mod's name, which the keybind's label cuts)
+    const byTail = (await find("tails")).labels;
+    assert.ok(byTail.some((l) => /^Findme Ж+…: Findme L+ Wordy$/.test(l)), `the keybind by its name: ${byTail}`);
+    // (by the last word of its label, past the 128 bytes a manifest's label takes)
+    const byLabel = (await find("wordy")).labels;
+    assert.ok(byLabel.some((l) => l.endsWith(`: ${translated}`)), `the keybind by its whole label: ${byLabel}`);
+    const { results, labels } = await find("findme");
+    assert.ok(labels.includes(name), `the mod by its name: ${labels}`);
+    assert.ok(labels.some((l) => /^Findme Ж+…$/.test(l)), `the folder's mod, its name cut: ${labels}`);
+    assert.ok(labels.some((l) => /^Findme Ч+…$/.test(l)), `the cheat, its name cut: ${labels}`);
+    assert.ok(labels.some((l) => /^Findme Ж+…: Findme L+$/.test(l) && l.endsWith(`: ${label}`)),
+      `the keybind, its mod's name cut and its label whole: ${labels}`);
+    const mod = results.find((n) => n.props!.label === name)!;
+    await focusOn(game, mod.props!.focusKey as string);
+    game.ui.nav("confirm");
+    await drawn(game);
+    await game.frames(40);   // (the tab's page drawn, and its ask for the focus over)
+    assert.deepEqual(game.faults, [], "its page drawn, no fault");
+    assert.ok(game.ui.nodes("slot").some((n: Node) => n.kind === "Text" && n.text === name), "the mod's page");
+  },
+
   "the Mods tab: a keybind row's two boxes are one column down the page, whatever each row's label": async (game: Game,
     assert: Assert) => {
     const long = "A label long enough to take more of the row than the short one does, and wrap";

@@ -23,7 +23,8 @@ import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
-import { bindingOf, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf, tabShown } from "./view.ts";
+import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf,
+  tabShown } from "./view.ts";
 import type { View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
@@ -149,7 +150,7 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
       onPress={() => go({ kind: "open", id: ABOUT, label: t("About") })} />
   ) : null;
   return (
-    <PageBody page={page} style={search ? own.searched : undefined}>
+    <PageBody page={fitKey(page)} style={search ? own.searched : undefined}>
       {search ? <TabSearch on={search.on} go={go} /> : null}
       {/* (the page stays drawn under the results, hidden, so it is there at once when the search ends) */}
       <Box style={search?.searching ? own.gone : own.rows}>
