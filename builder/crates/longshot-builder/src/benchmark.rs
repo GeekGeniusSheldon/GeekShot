@@ -25,7 +25,8 @@ const PRESETS: [(&str, &str); 4] =
 
 /// A preset's LONGSHOT_SET entries (system/graphics's mod.toml; a choice by its index in its `options`): the
 /// output size through `output_res` (the host reads its line, a size as `WxH`, host/nn_applet.c; `custom_output_size` is
-/// the menu's text box alone), `dlss` 6 "Off (no upscaling)", `resolution` 1 "100%". V-Sync and the cap: [`EVERY_RUN`].
+/// the menu's text box alone), `dlss` 6 "Off (no upscaling)", and the legacy `resolution` ID 1 for 100%.
+/// V-Sync and the cap: [`EVERY_RUN`].
 fn preset_entries(size: &str) -> Vec<String> {
     [
         format!("output_res={size}"),
@@ -693,7 +694,6 @@ mod tests {
             ("system/graphics", "frame_rate_cap", "Uncapped"),
             ("system/graphics", "vsync", "Off"),
             ("system/graphics", "dlss", "Off (no upscaling)"),
-            ("system/graphics", "resolution", "100%"),
             ("system/graphics", "frame_generation", "Off"),
             ("system/fps-counter", "fps_counter", "Dev"),
             ("system/controls", "mouse_camera", "Off"),
@@ -711,6 +711,8 @@ mod tests {
             let n: usize = set[&(id.to_string(), key.to_string())].parse().unwrap();
             assert_eq!(options.get(n).map(String::as_str), Some(label), "{id}:{key}={n}");
         }
+        // Resolution overrides use the legacy wire ID, not the index in the graphics manifest.
+        assert_eq!(set.get(&("system/graphics".to_owned(), "resolution".to_owned())).map(String::as_str), Some("1"));
         // (the Fast-forward keybind: none, its key's and its chord's)
         assert_eq!(set[&("system/gameplay".to_owned(), "fast_forward_trigger".to_owned())], "");
         // (the toggles: on or off as meant)
