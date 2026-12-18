@@ -430,6 +430,7 @@ fn the_ui_hears_the_controller_s_buttons_only_with_the_game_in_front() {
         compact_pad: 0,
         pad: 0,
         bound: (pad::EAST, pad::SOUTH),
+        popout_focused: false,
         nintendo: false,
     };
     let (down, counts) = (|_| false, |_| true);
@@ -699,6 +700,22 @@ fn compact_and_confirm_buttons() {
 }
 
 #[test]
+fn menu_face_overrides_keep_the_gameplay_bindings_as_fallback() {
+    let nintendo = (pad::EAST, pad::SOUTH);
+    let pc = (pad::SOUTH, pad::EAST);
+    for (a, b) in [nintendo, pc, (pad::NORTH, pad::WEST), (-1, -1)] {
+        assert_eq!(menu_face_buttons(a, b, 0, 0), confirm_back(a, b));
+        assert_eq!(menu_face_buttons(a, b, 1, 2), pc);
+        assert_eq!(menu_face_buttons(a, b, -1, 99), confirm_back(a, b));
+    }
+    assert_eq!(menu_face_buttons(nintendo.0, nintendo.1, 0, 2), pc);
+    assert_eq!(menu_face_buttons(nintendo.0, nintendo.1, 1, 0), pc);
+    assert_eq!(menu_face_buttons(nintendo.0, nintendo.1, 3, 3), (pad::WEST, pad::EAST));
+    assert_eq!(menu_face_buttons(9, pad::SOUTH, 4, 0), (pad::NORTH, pad::SOUTH), "A on a shoulder");
+    assert_eq!(menu_face_buttons(nintendo.0, nintendo.1, 0, 0), nintendo, "reset both rows");
+}
+
+#[test]
 fn the_menu_s_unit() {
     let (u, margin, share) = unit(720.0, 2);
     assert!((u - 0.9).abs() < 1e-6 && (margin - 18.0).abs() < 1e-4 && (share - 1.0).abs() < 1e-6);
@@ -722,6 +739,19 @@ fn a_test_s_script() {
     assert_eq!(s.tick(5_000_000_000, false), None, "waits for the preview's question");
     assert_eq!(s.tick(6_000_000_000, true), None);
     assert_eq!(s.tick(7_000_000_000, false), Some(("ENTER".into(), 1.0)));
+}
+
+#[test]
+fn hosted_insert_scripts_use_the_selected_physical_buttons() {
+    let mut r = Rig::new();
+    r.at.bound = (pad::WEST, pad::NORTH);
+    r.press(vk::F1);
+    assert!(r.tick());
+    r.m.script = Script::new("0:PADW,0:PADN,0:ENTER,0:ESC");
+    for expected in [nav::CONFIRM, nav::BACK, nav::CONFIRM, nav::BACK] {
+        r.begin();
+        assert_eq!(r.m.script_nav, expected);
+    }
 }
 
 #[test]
@@ -776,4 +806,26 @@ fn the_menus_other_keys_make_the_prompts_name_keys_in_play_too() {
     r.at.front = false;
     r.at.list_keys = 1;
     assert!(!r.begin().keys_used);
+}
+
+#[test]
+fn compact_uses_insert_positions_only_while_insert_has_focus() {
+    let mut r = Rig::new();
+    r.press(vk::F1);
+    r.tick();
+    r.begin();
+    r.frame(0, false);
+    // Confirm occupies the usual top position, so Compact moves to the left.
+    let mut press_compact = |popout_focused| {
+        let released = Input { bound: (pad::NORTH, pad::EAST), popout_focused, ..Input::default() };
+        r.m.present(&released, &|_| false, &|_| true);
+        r.frame(0, false);
+        let pressed = Input { pad: 1 << pad::WEST, ..released };
+        let compact = r.m.present(&pressed, &|_| false, &|_| true).nav & nav::COMPACT != 0;
+        r.frame(0, false);
+        compact
+    };
+    assert!(press_compact(false), "the displayed Compact button works in Insert");
+    assert!(!press_compact(true), "a fresh press does not toggle Insert while the pop-out has focus");
+    assert!(press_compact(false), "the Compact button works again when focus returns");
 }

@@ -45,6 +45,8 @@ void game_binds_read(GameBinds *out) {
 
 int game_binding(int set, int button, int slot) {
     (void)game_binds_generation();
+    /* The stub has no menu overrides; an invalid pair falls back to the game bindings. */
+    if (set == HOS_BIND_MENU_PAD) return 0;
     return set == HOS_BIND_PAD ? stub_binds.pad[button][slot] : stub_binds.key[button][slot];
 }
 

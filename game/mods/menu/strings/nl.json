@@ -805,8 +805,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "Aan: DLAA maakt het 3D-beeld glad vóór de bloom en tone mapping van het spel, zodat de gloed uit een glad beeld komt.",
  "One press of the Walk key walks, the next runs again.": "Eén druk op de wandeltoets laat wandelen, de volgende weer rennen.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "Andere mods kunnen hun eigen regels in je status zetten (een vistelling, een speedrunsplit), elk pas nadat je het Je Discord-status wijzigen hebt verleend: die met de hoogste prioriteit wordt getoond, en de jouwe weer als geen het doet. Je vrienden zien het. Het logboek van het spel zegt welke mod het zet.",
- "Put every binding back to its default?": "Elke toewijzing terugzetten naar de standaard?",
- "Puts every binding on this page back to its default.": "Zet elke toewijzing op deze pagina terug naar de standaard.",
  "Quadruple": "Viervoudig",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "Leest een tag van jou met de lezer van een Switch 2 Pro Controller (via USB) en bewaart hem in je NFC-map, zodat hij voortaan vanaf dit tabblad getikt kan worden. De tag zelf verandert niet.",
  "Refreshes the user preset list and reloads the selected file.": "Vernieuwt de lijst met eigen presets en laadt het gekozen bestand opnieuw.",
@@ -1208,5 +1206,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "Een toets, of de knop of combinatie van de controller, die tijdens het spelen het menu opent bij het opdrachtenpalet: de commando's die je mods bieden (de pagina Commando's van het tabblad Mods). Esc of B sluit het. Zonder blijft het palet op het tabblad Mods.",
  "Fast-forward": "Vooruitspoelen",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "Houd deze toets, of de knop of combinatie van de controller, ingedrukt om het spel te versnellen zolang je hem vasthoudt, of druk hem één keer in met Vooruitspoelen schakelen aan. Het spel krijgt de invoer nog steeds: ZL en ZR richten ook en gebruiken voorwerpen. Alleen zolang Cheats inschakelen aan staat.",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Eén druk op de vooruitspoeltoets of -knop (Besturing, Toewijzingen) zet vooruitspoelen aan en de volgende zet het uit, in plaats van hem vast te houden. Het menu openen, een mod die de invoer overneemt, naar een ander venster gaan of de toewijzing wijzigen zet het uit."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Eén druk op de vooruitspoeltoets of -knop (Besturing, Toewijzingen) zet vooruitspoelen aan en de volgende zet het uit, in plaats van hem vast te houden. Het menu openen, een mod die de invoer overneemt, naar een ander venster gaan of de toewijzing wijzigen zet het uit.",
+  "Bottom": "Onder",
+  "Follow bindings": "Toewijzingen volgen",
+  "Menu back button": "Terugknop in menu",
+  "Menu confirm button": "Bevestigingsknop in menu",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Kiest de terugknop in het Insert-menu. Toewijzingen volgen gebruikt de B-toewijzing van het spel.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Kiest de bevestigingsknop in het Insert-menu. Toewijzingen volgen gebruikt de A-toewijzing van het spel.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Toewijzingen herstellen en Bevestigen en Terug in het Insert-menu terugzetten op ‘Toewijzingen volgen’?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Herstelt de standaardtoewijzingen. Bevestigen en Terug in het Insert-menu gaan terug naar ‘Toewijzingen volgen’.",
+  "Top": "Boven"
 }

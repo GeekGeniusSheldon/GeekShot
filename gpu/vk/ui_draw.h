@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 18u
+#define MKW_UI_VERSION 19u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -210,7 +210,7 @@ typedef struct MkwUiInput {
     uint32_t nav;             /* MKW_UI_NAV_* */
     float wheel[2];           /* lines, y up positive */
     float dt;                 /* seconds since the last present */
-    uint32_t glyphs;          /* 0 keyboard, 1 Xbox, 2 PlayStation, 3 Switch, 4 Steam Deck */
+    uint32_t glyphs;          /* low byte: family; nibbles at 8, 12, 16: one-based Confirm, Back, Compact */
     const uint16_t *keys;     /* Windows key codes pressed this present */
     const uint8_t *text;      /* typed UTF-8, ntext bytes, not NUL-terminated */
     const uint8_t *compose;   /* the IME's composition, UTF-8 (ncompose 0: none) */

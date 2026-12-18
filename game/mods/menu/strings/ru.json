@@ -825,8 +825,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "Вкл.: DLAA сглаживает 3D до блума и тонального отображения игры, чтобы свечение строилось из гладкой картинки.",
  "One press of the Walk key walks, the next runs again.": "Одно нажатие клавиши шага — шаг, следующее — снова бег.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "Другие моды могут добавлять в ваш статус свои строки (счёт рыбалки, сплит спидрана), каждый только после того, как вы выдали ему «Изменение статуса Discord»: показывается строка с наивысшим приоритетом, а ваша — снова, когда таких нет. Ваши друзья её видят. Журнал игры говорит, какой мод её задаёт.",
- "Put every binding back to its default?": "Вернуть все назначения к значениям по умолчанию?",
- "Puts every binding on this page back to its default.": "Возвращает все назначения на этой странице к значениям по умолчанию.",
  "Quadruple": "Четверной",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "Считывает вашу метку считывателем Switch 2 Pro Controller (по USB) и сохраняет её в папку NFC, чтобы с этого момента её можно было приложить из этой вкладки. Сама метка не меняется.",
  "Refreshes the user preset list and reloads the selected file.": "Обновляет список пользовательских пресетов и перезагружает выбранный файл.",
@@ -1228,5 +1226,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "Клавиша или кнопка либо сочетание контроллера, которые во время игры открывают меню на палитре команд: команды ваших модов (страница «Команды» вкладки «Моды»). Esc или B закрывает её. Без назначения палитра всё равно есть на вкладке «Моды».",
  "Fast-forward": "Ускорение",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "Удерживайте эту клавишу или кнопку либо сочетание контроллера, чтобы ускорить игру, пока они удерживаются, или нажмите один раз при включённом «Переключении ускорения». Игра всё равно получает ввод: ZL и ZR также фиксируют цель и используют предметы. Только пока включено «Включить читы».",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Нажатие клавиши или кнопки ускорения («Управление», «Назначения») включает ускорение, а следующее выключает, вместо удержания. Открытие меню, мод, забирающий ввод, переход в другое окно или смена назначения выключают его."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Нажатие клавиши или кнопки ускорения («Управление», «Назначения») включает ускорение, а следующее выключает, вместо удержания. Открытие меню, мод, забирающий ввод, переход в другое окно или смена назначения выключают его.",
+  "Bottom": "Нижняя",
+  "Follow bindings": "По назначению в игре",
+  "Menu back button": "Кнопка возврата в меню",
+  "Menu confirm button": "Кнопка подтверждения в меню",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Выбирает кнопку возврата в меню Insert. Вариант «По назначению в игре» использует назначение кнопки B.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Выбирает кнопку подтверждения в меню Insert. Вариант «По назначению в игре» использует назначение кнопки A.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Восстановить стандартные назначения и вернуть «По назначению в игре» для подтверждения и возврата в меню Insert?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Восстанавливает стандартные назначения. Для подтверждения и возврата в меню Insert снова будет выбрано «По назначению в игре».",
+  "Top": "Верхняя"
 }

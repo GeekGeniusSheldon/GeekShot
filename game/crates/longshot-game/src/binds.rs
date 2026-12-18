@@ -91,11 +91,15 @@ pub unsafe extern "C" fn game_binds_read(out: *mut GameBinds) {
 }
 
 /// A control's slot (0 or 1): `set` 0 the gamepad's input (-1 none), 1 the key (0 none); `set` 2, Sprint's layout
-/// moves (`sprint_auto_bind`, button and slot unused). Any thread.
+/// moves (button and slot unused); set 3 asks for the Insert menu's face positions, with Back, Confirm and Compact in
+/// ascending nibbles, bit 12 when a custom choice is active, and face + 1 in bits 13–15. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_binding(set: c_int, button: c_int, slot: c_int) -> c_int {
     if set == 2 {
         return c_int::try_from(doc().with_binds(binds::Table::sprint_auto)).unwrap_or(0);
+    }
+    if set == 3 {
+        return crate::menu_input::face_positions();
     }
     let none = if set == 0 { -1 } else { 0 };
     let (Some(set), Some(button), Ok(slot)) = (set_of(set), control(button), usize::try_from(slot)) else {

@@ -538,7 +538,7 @@ it. A run that ended neither cleanly nor through its crash handler (killed, out 
 | `HOS_INPUT_VERIFY=1` | A playback started in a running game is Verify (the game's physics, corrected), not Follow (pinned to the recording by game time) |
 | `HOS_INPUT_ROUTE=1` | With `HOS_INPUT_RECORD`: a [route](reference/input.md#routes), no guest words or addresses; `HOS_INPUT_SAVE` names its save |
 | `HOS_INPUT_FROM=boot` | A recording starts at the game's first controller read, not the frame after Link's first update |
-| `RX_VK_MENU_SCRIPT=<s>:<key>,...` | Timed Insert-menu keys: `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR PADS PADE PADW PADN`, `TYPE:<text>`, and in a text field `HOME END BACK DEL`; the run counts as focused for the microphone test |
+| `RX_VK_MENU_SCRIPT=<s>:<key>,...` | Timed Insert-menu keys: `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR PADS PADE PADW PADN`, `TYPE:<text>`, and in a text field `HOME END BACK DEL`; the run counts as focused for the microphone test. On a hosted Insert page, `PADS PADE PADW PADN` are the physical bottom, right, left and top buttons and follow the active Confirm and Back mapping. Use `ENTER` and `ESC` to confirm and go back independently of that mapping. |
 | `RX_VK_UI_PROMPTS=pad` or `keys` | The menu's button prompts for a pad or keys (screenshots) |
 
 Presses are `<seconds>:<button>[+<button>...][/<ms>]`, comma-separated: `2:A,5.5:LUP/1500,9:ZL+R`. Buttons:

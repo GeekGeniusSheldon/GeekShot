@@ -832,9 +832,9 @@ void ui_tick() {
     std::string typed;
     char compose[256];
     int compose_caret = -1, ncompose = 0;
-    const auto glyphs = [] {
+    const auto glyphs = [](int face) {
         if (!pad_last) return 0u;
-        switch (host->prompt_face ? host->prompt_face() : -1) {
+        switch (face) {
         case HOS_PROMPT_XBOX: return 1u;
         case HOS_PROMPT_PS4: case HOS_PROMPT_PS5: return 2u;
         case HOS_PROMPT_SWITCH: return 3u;
@@ -850,6 +850,16 @@ void ui_tick() {
     // (the game's page, while it asks one: the input's then, and its hosting is the game's to say (game_ui_present))
     hosted_asked = modal || debug;
     const bool hosting = hosted_asked && ui_hosted();
+    const bool insert_visible = modal && hosting;
+    const auto menu_pair = [] { return host->binding(HOS_BIND_MENU_PAD, 0, 0); };
+    const auto game_binding = [](int b) { return host->binding(HOS_BIND_PAD, b ? HOS_SW_B : HOS_SW_A, 0); };
+    const auto insert_prompts = host->binding && insert_visible
+        ? ui_keys::face_buttons(true, menu_pair, game_binding) : ui_keys::FaceButtons{};
+    const auto navigation = ui_keys::insert_face_route(modal, hosting, pop_focus != nullptr)
+        ? insert_prompts : host->binding && (hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus)
+            ? ui_keys::face_buttons(false, menu_pair, game_binding) : ui_keys::FaceButtons{};
+    const int confirm = navigation.confirm, back = navigation.back;
+    const bool custom = navigation.custom;
     if (dev.offscreen) {
         // (headless: no window, no input; the UI laid out at the shots' size, drawn into each by record_image; the
         //  control bridge's menu_key presses come through the window's queue)
@@ -909,16 +919,15 @@ void ui_tick() {
         const uint32_t way_press = menu_ways.tick(raw, modal, &ways);
         if (ours && !pass) {
             // the controller: its D-pad, and its left stick in the Insert menu (held: repeated as the menu's), the buttons
-            // A and B are bound to, the shoulders
-            int confirm = ui_keys::kSouth, back = ui_keys::kEast;
-            if (host->binding) ui_keys::confirm_back(host->binding(HOS_BIND_PAD, HOS_SW_A, 0), host->binding(HOS_BIND_PAD, HOS_SW_B, 0), &confirm, &back);
+            // chosen for Confirm and Back, and the shoulders
             const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
                 const bool pressed = (way_press >> i & 1) != 0;
                 if (pad_repeats[i].tick(pressed, (ways >> i & 1) != 0, now) || pressed) in.nav |= dirs[i];
             }
-            if (press >> confirm & 1) in.nav |= MKW_UI_NAV_CONFIRM;
-            if (press >> back & 1) in.nav |= MKW_UI_NAV_BACK;
+            const uint32_t face_press = ui_keys::menu_face_presses(press, confirm, back, custom);
+            if (face_press >> confirm & 1) in.nav |= MKW_UI_NAV_CONFIRM;
+            if (face_press >> back & 1) in.nav |= MKW_UI_NAV_BACK;
             if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_PREV;
             if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_NEXT;
             if (press) pad_last = true;
@@ -965,7 +974,13 @@ void ui_tick() {
     if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;
     in.popouts = npop_in ? pop_in : nullptr, in.npopouts = npop_in;
     in.focus_in = pop_focus ? pop_focus->key : 0;
-    in.glyphs = glyphs();
+    // Pop-out focus changes navigation only. The main Insert page keeps its own prompts.
+    in.glyphs = glyphs(insert_visible ? insert_prompts.face : host->prompt_face ? host->prompt_face() : -1);
+    if (in.glyphs && insert_visible) {
+        in.glyphs |= (static_cast<uint32_t>(insert_prompts.confirm + 1) << 8) |
+                     (static_cast<uint32_t>(insert_prompts.back + 1) << 12) |
+                     (static_cast<uint32_t>(insert_prompts.compact + 1) << 16);
+    }
     in.keys = keys.data(), in.nkeys = (uint32_t)keys.size();
     in.text = (const uint8_t*)typed.data(), in.ntext = (uint32_t)typed.size();
     in.compose = ncompose > 0 ? (const uint8_t*)compose : nullptr, in.ncompose = (uint32_t)std::max(ncompose, 0);

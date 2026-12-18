@@ -22,8 +22,7 @@ which settings to start with on your PC, and what every row does.
   Mods tab. Press <kbd>Enter</kbd> to type (with a controller, the **ABC** button opens keys on the screen), then pick a
   result to go to it. A row hidden just now is not listed.
 - **Compact menu** shrinks the menu to the bottom left so you can watch the game while you change things. Right Shift
-  (the **Compact menu** key of **Controls → Bindings**, which takes a controller's button or chord too) or a
-  controller's Y switches it on and off.
+  (the **Compact menu** key of **Controls → Bindings**, which takes a controller's button or chord too) or the displayed **Compact** / **Full size** controller prompt switches it on and off.
 - **Save, restart or quit** from the power button at the right of the menu's top bar.
 
 ### When a change applies
@@ -144,7 +143,7 @@ preset.
 | | Ultrawide menus | Full width; Centred, blurred sides; Centred, black bars; Extended (with the Aspect ratio at the monitor's shape) | Centred, blurred sides |
 | | Fill title screen | Off, On: on a screen wider than 16:9, with the Aspect ratio at the monitor's shape, the title screen's movies are zoomed to the screen's width, a little of their top and bottom cut off; Off keeps them in the middle 16:9 like the story movies (changes at once) | On |
 | | Menu size | Small, Medium, Large: how large the menu, the FPS counter and the start-up screen are drawn. The Progress window fills the screen at each; at Large its text is a fifth larger, for a TV across the room | Medium |
-| | Compact menu | Off, On: the menu small at the bottom left, so more of the game shows (the Compact menu key, or a controller's Y, switches it too) | Off |
+| | Compact menu | Off, On: the menu small at the bottom left, so more of the game shows (the Compact menu key or the displayed Compact / Full size controller prompt switches it too) | Off |
 | | Menu theme | Modern dark (the launcher's browns), Modern blue (slate greys and blue), Classic (the game's own tan and gold), then any [themes your mods add](../modding/themes.md); the menu, the FPS counter and the start-up screen. If a mod's theme cannot be read, open the menu and press F10 (or Y on a controller five times) to get Modern dark back | Modern dark |
 | | Game language | The game's 16 languages, each by its own name (after a restart) | The language your version was built in, else English (US) |
 | | Menu language | Auto (the game's language), or English, Português (Brasil), Español (Latinoamérica), Español (España), Français, Deutsch, Italiano, Nederlands, Polski, Русский, 日本語, 한국어, 简体中文, 繁體中文 | Auto |
@@ -192,6 +191,8 @@ preset.
 | | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Bindings page; changes at once where the game allows it, else after a restart) | Auto |
 | | Reset to defaults | an action, on the Bindings page: puts the game's controls and the shortcuts back to their defaults, after asking first (mods' keybinds stay) | — |
 | | Camera speed | 50% to 400%, in steps of 25 | 100% |
+| | Menu confirm button | Follow bindings, Bottom, Right, Left or Top | Follow bindings |
+| | Menu back button | Follow bindings, Bottom, Right, Left or Top | Follow bindings |
 | | Disable camera centering | Off, On | Off |
 | | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Bindings page's Sprint: Toggle, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
 | | Controller in background | Off, On; off, and locked, while Pause in background (Gameplay) is on | Off |
@@ -230,7 +231,7 @@ preset.
 | | Walk speed | 15% to 90%, in steps of 5 | 45% |
 | | Open menu | A key, and a controller's button or buttons pressed together (a chord, such as Minus + R3), that open and close the menu; F1 and Select + Start always do too. Buttons pressed together act as they are pressed; one button acts as it is let go, if no other was pressed while it was held (so a mod's shortcut can hold it with another: Start, then A). While the menu is open, a button it uses itself (a face button, the D-pad, the shoulder buttons or the triggers) keeps its job there. A profile from before had its Menu shortcut and Controller menu button here | Insert, Home |
 | | Esc opens the menu | Off, On: Esc opens it too, as a PC game's pause menu (open, Esc still goes back) | On |
-| | Compact menu key | A key (as it is let go with nothing else pressed) and a controller's button or chord (as it is pressed) that make the menu compact, and full again (a controller's Y does too). A key the menu already uses (Enter, Esc, Backspace, Tab, Space, Delete, the arrows, W, A, S, D, Q, R, Home, End, Page Up, Page Down, a left click) keeps its job in the menu and makes nothing compact | Right Shift |
+| | Compact menu key | A key (as it is let go with nothing else pressed) and a controller's button or chord (as it is pressed) that make the menu compact, and full again (the displayed Compact / Full size prompt does too). A key the menu already uses (Enter, Esc, Backspace, Tab, Space, Delete, the arrows, W, A, S, D, Q, R, Home, End, Page Up, Page Down, a left click) keeps its job in the menu and makes nothing compact | Right Shift |
 | | Command palette | A key and a controller's button or chord that open the menu at the command palette, the commands your mods offer, while you play | None |
 | | Fast-forward | A key and a controller's button or chord: fast-forward while held, or a press on and the next off with Fast-forward toggle (shown while Enable cheats is on; with it off there is no fast-forward; the game still gets the input: ZL and ZR also Z-target and use items). A profile from before keeps its Fast-forward trigger here (ZL, ZR, ZL + ZR or F3) | None |
 | | Your mods' keybinds | Each running mod's keybinds, the same as on its own page in the Mods tab: a change on one is a change on the other. One whose key or chord another binding uses says so in its help | |
@@ -797,3 +798,7 @@ holds Sprint instead, on by default).
 
 When something looks or runs wrong, change a single setting and compare the same place in the game. To report a
 performance problem, follow [Report slow performance](performance-report.md).
+
+### Insert menu buttons
+
+Under **Controls**, set **Menu confirm button** and **Menu back button** independently. Follow bindings uses the game's A and B bindings. An explicit position takes priority over Follow bindings. If both choices select the same position, Confirm keeps it and Back uses a spare button. The saved choices remain unchanged. When both custom buttons are pressed together, Back wins. Reset to defaults on Controls → Bindings also returns both choices to Follow bindings after confirmation.

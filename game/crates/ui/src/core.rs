@@ -487,6 +487,8 @@ pub struct Core {
     clicked_at: f64,
     /// The controller's glyphs this tick's prompts show and are laid out for (`Input::glyphs`).
     glyphs: u32,
+    /// The corresponding glyphs for roots outside Insert.
+    gameplay_glyphs: u32,
     last: Input,
     caret_t: f32,
     out: Output,
@@ -855,6 +857,7 @@ impl Core {
             opened_now: false,
             clicked_at: f64::NEG_INFINITY,
             glyphs: 0,
+            gameplay_glyphs: 0,
             last: Input::default(),
             caret_t: 0.0,
             out: Output::default(),
@@ -1995,9 +1998,11 @@ impl Core {
                 d.all_dirty = true;
             }
         }
-        if input.glyphs != self.glyphs {
+        let gameplay_glyphs = input.gameplay_glyphs.unwrap_or(input.glyphs & 0xff);
+        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs {
             // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose)
             self.glyphs = input.glyphs;
+            self.gameplay_glyphs = gameplay_glyphs;
             for d in self.mods.values_mut() {
                 d.all_dirty = true;
             }
@@ -2439,6 +2444,11 @@ impl Core {
         if hosted != was_hosted {
             self.pause_coverage.get_mut().take();
             self.pause_return_focus = None;
+            if self.glyphs != self.gameplay_glyphs {
+                for d in self.mods.values_mut() {
+                    d.all_dirty = true;
+                }
+            }
             if let Some(w) = was_hosted
                 && self.window_focus == Some(w)
             {
@@ -4081,6 +4091,22 @@ impl Core {
         }
     }
 
+    /// The Insert positions belong to its hosted page, the slots it contains and the engine's bar over it.
+    fn glyphs_for_root(&self, k: Key, surface: Option<Surface>) -> u32 {
+        if self.glyphs == self.gameplay_glyphs {
+            return self.glyphs;
+        }
+        if self.hosted.is_some_and(|(page, _)| {
+            k == page
+                || surface == Some(Surface::ScreenOverHost)
+                || (self.filler_of.contains_key(&k) && self.fills(page, k))
+        }) {
+            self.glyphs
+        } else {
+            self.gameplay_glyphs
+        }
+    }
+
     fn relayout(&mut self, k: Key, surface: Option<Surface>, cascade: &mut u32) {
         self.relayout_avail(k, surface, cascade, [None, None]);
     }
@@ -4104,6 +4130,7 @@ impl Core {
 
     fn relayout_avail(&mut self, k: Key, surface: Option<Surface>, cascade: &mut u32, avail: [Option<f32>; 2]) {
         let bar_tabs = self.bar_of(k).map(|b| b.0);
+        let glyphs = self.glyphs_for_root(k, surface);
         let density = self.roots.get(&k).map_or(1.0, |r| r.density);
         // (a popped-out window the player resized: at its system window's size)
         let root_size = self.pop_size_of(k);
@@ -4153,7 +4180,7 @@ impl Core {
             slot: &slot,
             bar_tabs,
             sizing: &sizing,
-            glyphs: self.glyphs,
+            glyphs,
             pending: &pending,
             resized,
             root_size,
@@ -4236,6 +4263,7 @@ impl Core {
         };
         let Some(doc) = self.mods.get(&k.0) else { return };
         let Some(r) = self.roots.get(&k) else { return };
+        let glyphs = self.glyphs_for_root(k, r.surface);
         let s = self.scale;
         self.fonts.set_density(r.density);
         // (a slot's filler (the Mods tab's) shows the focus of the window it fills: the hosted page's)
@@ -4320,7 +4348,7 @@ impl Core {
             banner: self.hosted_action.filter(|_| self.hosted.is_some_and(|h| h.0 == k)),
             editor,
             caret_on,
-            glyphs: self.glyphs,
+            glyphs,
             title,
             popout,
             bar,

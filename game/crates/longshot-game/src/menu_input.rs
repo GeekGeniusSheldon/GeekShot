@@ -2,10 +2,8 @@
 //! ([`game_ui_begin`], then `game_ui_present`'s input and answer) and the control bridge's status.
 
 use core::ffi::{c_char, c_int};
-use std::{
-    cell::RefCell,
-    sync::{Arc, OnceLock},
-};
+use std::cell::{Cell, RefCell};
+use std::sync::{Arc, OnceLock};
 
 use api::services::menu_input::{self as menu, Begin, Input as MenuInput, Present, Shell};
 use game_core::menus::pause_pages::{self, Canvas, FooterAction, HostedPage, OverlayState};
@@ -35,14 +33,42 @@ const SHELL_PAUSE_HEADER: u32 = 32;
 /// `HOS_PROMPT_SWITCH`.
 const PROMPT_SWITCH: i32 = 0;
 
-fn bound() -> (i32, i32) {
-    crate::options::early_doc().with_binds(confirm_back_inputs)
+#[derive(Clone, Copy)]
+struct PresentPad {
+    game: (i32, i32),
+    insert: (i32, i32),
+    face: i32,
+    custom: bool,
 }
 
-/// The pad inputs bound to A and B (the menu's Confirm and Back).
-fn confirm_back_inputs(t: &binds::Table) -> (i32, i32) {
+thread_local! {
+    // The renderer calls begin, the binding query, and present on the same thread.
+    static PRESENT_PAD: Cell<Option<PresentPad>> = const { Cell::new(None) };
+}
+
+fn bound(settings: Option<&host_sys::settings_abi::LsSettings>) -> PresentPad {
     use binds::{Set, control};
-    (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0))
+    let (a, b) = crate::options::early_doc()
+        .with_binds(|t| (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0)));
+    let (confirm, back) = settings.map_or((0, 0), |s| (s.menu_confirm_button, s.menu_back_button));
+    let custom = (1..=4).contains(&confirm) || (1..=4).contains(&back);
+    PresentPad {
+        game: menu::confirm_back(a, b),
+        insert: menu::menu_face_buttons(a, b, confirm, back),
+        face: -1,
+        custom,
+    }
+}
+
+fn sampled_pad(settings: Option<&host_sys::settings_abi::LsSettings>) -> PresentPad {
+    PresentPad { face: host::prompts_face(), ..bound(settings) }
+}
+
+pub(crate) fn face_positions() -> i32 {
+    let pad = PRESENT_PAD.get().unwrap_or_else(|| sampled_pad(link::now()));
+    let (confirm, back) = pad.insert;
+    let compact = menu::compact_button(pad.face == PROMPT_SWITCH, confirm, back);
+    ((pad.face + 1) << 13) | (i32::from(pad.custom) << 12) | (compact << 8) | (confirm << 4) | back
 }
 
 // A headless renderer without overlays never calls game_ui_begin. A stall between
@@ -59,6 +85,7 @@ fn clock_ns() -> u64 {
 
 fn begin(flags: u32) -> Shell {
     let settings = link::now();
+    let mut pad = bound(settings);
     let front = flags & BEGIN_FRONT != 0;
     // (polled, not taken from the window's queue: a mod's window or page reads these presses)
     let list_keys = (0u32..)
@@ -79,11 +106,16 @@ fn begin(flags: u32) -> Shell {
         palette_pad: settings.map_or(0, |s| s.command_palette_key_pad.cast_unsigned()),
         prompt: crate::mods_host::prompt_serial(),
         pad: host::pad_raw(),
-        bound: bound(),
+        bound: pad.insert,
         // (asked only while a script waits for it: the renderer's lock)
         preview: menu::Script::env().is_some_and(|s| s.starts_with("confirm:")) && link::preview(Preview::Seconds) > 0,
     };
-    menu::with(|m| m.begin(&at, &mut host::take_key_press, &crate::mods_host::current_mod_keys))
+    let shell = menu::with(|m| m.begin(&at, &mut host::take_key_press, &crate::mods_host::current_mod_keys));
+    if shell.modal {
+        pad.face = host::prompts_face();
+    }
+    PRESENT_PAD.set(Some(pad));
+    shell
 }
 
 /// A present's start, before the renderer takes the UI's keys: the menu's keys and buttons taken and acted on
@@ -125,10 +157,11 @@ pub unsafe extern "C" fn game_ui_begin(flags: u32, reserved: *mut u32) -> u32 {
 /// (the Menu size's) come back for the menu's page, unit 0 without one.
 pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32) {
     let settings = link::now();
+    let pad = PRESENT_PAD.take().unwrap_or_else(|| sampled_pad(settings));
     let raw = host::pad_raw();
     // (one read of the bindings: Confirm and Back, and where the game's faces are, which a pad Keybind names by their
     // letters; the inputs it takes are the controller's own, binds::chord)
-    let (bound, faces) = crate::options::early_doc().with_binds(|t| (confirm_back_inputs(t), t.faces()));
+    let faces = crate::options::early_doc().with_binds(|t| t.faces());
     let read = MenuInput {
         keys: &inp.keys,
         typed: !inp.text.is_empty(),
@@ -136,18 +169,18 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
         compact_key: settings.map_or(0, |s| s.compact_menu_key),
         compact_pad: settings.map_or(0, |s| s.compact_menu_key_pad.cast_unsigned()),
         pad: raw,
-        bound,
-        nintendo: host::prompts_face() == PROMPT_SWITCH,
+        bound: pad.insert,
+        popout_focused: inp.focus_in != 0,
+        nintendo: pad.face == PROMPT_SWITCH,
     };
-    let (confirm, back) = menu::confirm_back(read.bound.0, read.bound.1);
-    let compact = menu::compact_button(read.nintendo, confirm, back);
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
     if p.pad_held {
         inp.pad = raw & binds::chord::INPUTS;
         inp.pad_faces = Some(faces);
     }
     inp.pad_lost = p.pad_lost;
-    inp.set_playstation_action_buttons(confirm, back, compact);
+    let (a, b) = pad.game;
+    inp.set_playstation_action_buttons(a, b, menu::compact_button(false, a, b));
     let size = apply(inp, &p, width, height, settings.map_or(0, |s| s.menu_size));
     let letterbox = crate::sysmods::pause_letterbox();
     let overlay = if inp.host.is_some() || p.menu_open {

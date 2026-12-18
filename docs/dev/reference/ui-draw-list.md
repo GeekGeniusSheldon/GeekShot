@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 18. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+`MKW_UI_VERSION` is 19. Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
 The visit follows the visible body through its exit animation, even when input has already moved to another page.
 A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
 
@@ -293,7 +293,7 @@ drawn with a white texel or skipped; say so in the log once.
 pointer in the window, the last input the controller's, Shift, Ctrl, `taken`, pop-outs), `pointer` (the target's
 pixels), `buttons`, `pressed`, `released` (`MKW_UI_BUTTON_*`), `nav` (the arrows and the D-pad, the left stick too while the Insert menu is open, confirm and back as the
 player's A and B are bound, the shoulders, Delete; the keyboard's tab and page keys are `keys`: `Core::menu_keys`,
-`page_keys`; a held one repeated), `wheel`, `dt`, `glyphs` (the controller's face for prompts), `keys` (Windows key
+`page_keys`; a held one repeated), `wheel`, `dt`, `glyphs` (the controller's face for prompts in bits 0–7, followed by one-based Confirm, Back and Compact positions in four-bit fields at bits 8, 12 and 16. Zero selects the family default), `keys` (Windows key
 codes pressed), `text` (typed UTF-8), `compose` and `compose_caret` (an input method's composition, UTF-8, its caret in
 bytes: the Vulkan renderer's from `MkwVkHost.text_compose`, version 66, which the window's thread fills from SDL's text
 editing events or Windows' `WM_IME_COMPOSITION`), `taken` (with `MKW_UI_IN_TAKEN`: the `serial` of the last frame whose

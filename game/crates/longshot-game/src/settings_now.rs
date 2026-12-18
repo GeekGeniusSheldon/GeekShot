@@ -939,6 +939,8 @@ impl DocOptions {
     /// The Controls page's Reset to defaults: every control's inputs and Toggle (Sprint's on, the buttons' off) back,
     /// Sprint laid out again while it is on.
     pub fn reset_controls(&self) {
+        self.put("menu_confirm_button", "0");
+        self.put("menu_back_button", "0");
         for name in binds::NAMES {
             let key = format!("bind_{name}");
             if self.decl(&key).is_some() {
@@ -1830,6 +1832,32 @@ fullscreen = true
     }
 
     #[test]
+    fn menu_face_choices_persist_and_reset_without_changing_gameplay_bindings() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control, pad};
+        let d = doc("layout_preset=0\n", &[]);
+        let gameplay =
+            |d: &DocOptions| d.with_binds(|t| (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0)));
+        let menu = |d: &DocOptions| {
+            let (a, b) = gameplay(d);
+            let s = d.snapshot();
+            api::services::menu_input::menu_face_buttons(a, b, s.menu_confirm_button, s.menu_back_button)
+        };
+        let nintendo = (pad::EAST, pad::SOUTH);
+        assert_eq!(gameplay(&d), nintendo);
+        assert_eq!(menu(&d), nintendo);
+        d.put("menu_confirm_button", "1");
+        d.put("menu_back_button", "2");
+        let reopened = next_start(&d);
+        assert_eq!(gameplay(&reopened), nintendo);
+        assert_eq!(menu(&reopened), (pad::SOUTH, pad::EAST));
+        reopened.put("menu_confirm_button", "0");
+        reopened.put("menu_back_button", "0");
+        assert_eq!(gameplay(&reopened), nintendo);
+        assert_eq!(menu(&reopened), nintendo);
+    }
+
+    #[test]
     fn auto_follows_a_new_controller_after_start_and_preserves_a_manual_face_binding() {
         let _one = lock(&FAKE_LINK);
         use binds::{Set, control, pad};
@@ -1905,8 +1933,12 @@ fullscreen = true
         d.set_line("layout_preset", "1");
         assert_eq!(next_start(&d).with_binds(|t| t.binding(Set::Pad, control::A, 0)), 0, "Xbox: A on the bottom");
         d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        d.put("menu_confirm_button", "3");
+        d.put("menu_back_button", "4");
         d.reset_controls();
         let after = next_start(&d);
+        let snapshot = after.snapshot();
+        assert_eq!((snapshot.menu_confirm_button, snapshot.menu_back_button), (0, 0));
         assert_eq!(after.with_binds(|t| t.binding(Set::Key, control::A, 0)), 69);
         assert_eq!(after.with_binds(|t| t.binding(Set::Pad, control::A, 0)), 1);
         assert_eq!(sprint_buttons(&after), SPRINT_LAID_OUT, "Sprint on: laid out again");

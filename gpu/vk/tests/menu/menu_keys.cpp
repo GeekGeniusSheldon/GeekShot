@@ -39,6 +39,29 @@ static int fixture_main(int argc, char** argv) {
             confirm_back(a, b, &c, &k);
             NEED(c >= kSouth && c <= kNorth && k >= kSouth && k <= kNorth && c != k);
         }
+    {
+        const uint32_t cross = 1u << kSouth, circle = 1u << kEast;
+        NEED(menu_face_presses(cross, kSouth, kEast, true) == cross);
+        NEED(menu_face_presses(circle, kSouth, kEast, true) == circle);
+        NEED(menu_face_presses(cross | circle, kSouth, kEast, true) == circle);
+        NEED(menu_face_presses(cross | circle, kSouth, kEast, false) == (cross | circle));
+    }
+    {
+        int overrides = 0;
+        auto packed = [&] { ++overrides; return (4 << 13) | (1 << 12) | (kNorth << 8) | (kSouth << 4) | kEast; };
+        auto nintendo = [](int b) { return b ? kSouth : kEast; };
+        const auto insert = face_buttons(insert_face_route(true, true, false), packed, nintendo);
+        NEED(insert.confirm == kSouth && insert.back == kEast && insert.compact == kNorth &&
+              insert.face == 3 && insert.custom);
+        const auto debug = face_buttons(insert_face_route(false, true, false), packed, nintendo);
+        const auto placed = face_buttons(insert_face_route(false, false, false), packed, nintendo);
+        const auto popout = face_buttons(insert_face_route(true, true, true), packed, nintendo);
+        for (const auto& shared : {debug, placed, popout}) {
+            NEED(shared.confirm == kEast && shared.back == kSouth && shared.compact == -1 &&
+                  shared.face == -1 && !shared.custom);
+        }
+        NEED(overrides == 1);
+    }
     {   // (a held key repeats: after 0.35 s, 12 a second, 30 a second once held 1.5 s)
         HeldRepeats r;
         const int64_t ms = 1000000;

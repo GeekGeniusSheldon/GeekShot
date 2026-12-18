@@ -1489,11 +1489,17 @@ pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
             Triangle => "\u{25B3}",
         };
     }
-    let pad = glyphs & 0xff != 0;
+    let family = glyphs & 0xff;
+    let pad = family != 0;
+    let cap = |shift: u32, fallback: usize| {
+        let positions = if family == 3 { ["B", "A", "Y", "X"] } else { ["A", "B", "X", "Y"] };
+        let choice = ((glyphs >> shift) & 0xf).wrapping_sub(1);
+        positions.get(choice as usize).copied().unwrap_or(positions[fallback])
+    };
     match a {
-        Action::Confirm if pad => "A",
-        Action::Back if pad => "B",
-        Action::Compact if pad => "Y",
+        Action::Confirm if pad => cap(8, usize::from(family == 3)),
+        Action::Back if pad => cap(12, usize::from(family != 3)),
+        Action::Compact if pad => cap(16, if family == 3 { 2 } else { 3 }),
         Action::Confirm => "Enter",
         Action::Back => "Esc",
         Action::UpDown => "\u{2195}",
@@ -1554,6 +1560,22 @@ fn paint_edge_caption(glyphs: &DrawList, left: f32, right: f32, out: &mut DrawLi
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn button_prompts_take_the_navigating_face_positions() {
+    let nintendo_positions = (2 << 8) | (1 << 12);
+    let pc_positions = (1 << 8) | (2 << 12);
+    assert_eq!(prompt_text(Action::Confirm, None, 2 | nintendo_positions), "\u{25CB}");
+    assert_eq!(prompt_text(Action::Back, None, 2 | nintendo_positions), "\u{2715}");
+    assert_eq!(prompt_text(Action::Confirm, None, 2 | pc_positions), "\u{2715}");
+    assert_eq!(prompt_text(Action::Back, None, 2 | pc_positions), "\u{25CB}");
+    assert_eq!(prompt_text(Action::Confirm, None, 3 | pc_positions), "B");
+    assert_eq!(prompt_text(Action::Back, None, 3 | pc_positions), "A");
+    assert_eq!(prompt_text(Action::Confirm, None, 0), "Enter");
+    assert_eq!(prompt_text(Action::Back, None, 0), "Esc");
+    assert_eq!(prompt_text(Action::Compact, None, 2 | (3 << 16)), "\u{25A1}");
 }
 
 /// A tab title's text size and the room either side of it (virtual px), at most and at least.

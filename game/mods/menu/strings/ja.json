@@ -821,8 +821,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "オン: DLAAはゲームのブルームとトーンマップの前に3Dを滑らかにし、滑らかな画像から光のにじみを作ります。",
  "One press of the Walk key walks, the next runs again.": "歩きキーを1回押すと歩き、次に押すと再び走ります。",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "他のMODもあなたのステータスに独自の行（釣りの記録、スピードランのスプリット）を出せます。ただし「Discordのステータスを変更」を許可したMODだけです: 優先度が最も高いものが表示され、どれも出さないときはあなたのものに戻ります。フレンドにも見えます。どのMODが設定したかはゲームのログに出ます。",
- "Put every binding back to its default?": "すべての割り当てを初期値に戻しますか？",
- "Puts every binding on this page back to its default.": "このページのすべての割り当てを初期値に戻します。",
  "Quadruple": "4倍",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "自分のタグをSwitch 2 Proコントローラーのリーダー（USB接続）で読み取り、NFCフォルダーに保存します。以後このタブからタッチできます。タグ自体は変更されません。",
  "Refreshes the user preset list and reloads the selected file.": "ユーザープリセットの一覧を更新し、選択中のファイルを読み直します。",
@@ -1224,5 +1222,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "プレイ中にコマンドパレットでメニューを開くキー、またはコントローラーのボタンや組み合わせ。MODが提供するコマンドです（MODタブのコマンドページ）。EscかBで閉じます。未設定でも、MODタブからパレットを使えます。",
  "Fast-forward": "早送り",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "このキー、またはコントローラーのボタンや組み合わせを押している間、ゲームを速く進めます。早送りの切り替えがオンなら1回押すだけです。ゲームにも入力は届きます。ZLとZRは注目や道具の使用にもなります。チートを有効にするがオンの間だけ働きます。",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "早送りのキーまたはボタン（操作設定、キー・ボタン割り当て）を1回押すと早送りがオンになり、もう1回でオフになります。押し続ける必要はありません。メニューを開く、MODが入力を使う、別のウィンドウに切り替える、割り当てを変えると、オフになります。"
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "早送りのキーまたはボタン（操作設定、キー・ボタン割り当て）を1回押すと早送りがオンになり、もう1回でオフになります。押し続ける必要はありません。メニューを開く、MODが入力を使う、別のウィンドウに切り替える、割り当てを変えると、オフになります。",
+  "Bottom": "下",
+  "Follow bindings": "割り当てに従う",
+  "Menu back button": "メニューの戻るボタン",
+  "Menu confirm button": "メニューの決定ボタン",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Insert メニューの戻るボタンを選びます。「割り当てに従う」ではゲーム内の B の割り当てを使います。",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Insert メニューの決定ボタンを選びます。「割り当てに従う」ではゲーム内の A の割り当てを使います。",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "割り当てをリセットし、Insertメニューの決定と戻るを「割り当てに従う」に戻しますか？",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "初期の割り当てを復元します。Insertメニューの決定と戻るは「割り当てに従う」に戻ります。",
+  "Top": "上"
 }

@@ -198,6 +198,7 @@ unsafe fn input_of(c: &InputC) -> Input {
         pad_faces: None,
         pad_trail: game_ui::input::PadTrail::default(),
         pad_lost: false,
+        gameplay_glyphs: None,
         keys: keys.to_vec(),
         repeat_keys: if c.version >= 14 {
             // SAFETY: the caller's: `nrepeat_keys` readable key codes.

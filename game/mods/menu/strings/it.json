@@ -813,8 +813,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "Attivo: il DLAA smussa il 3D prima del bloom e del tone mapping del gioco, così il bagliore nasce da un'immagine liscia.",
  "One press of the Walk key walks, the next runs again.": "Una pressione del tasto Cammina fa camminare, la successiva fa di nuovo correre.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "Altre mod possono mettere righe proprie nel tuo stato (un conteggio di pesca, un parziale di speedrun), ciascuna solo dopo che le hai concesso Cambiare il tuo stato Discord: si vede quella con la priorità più alta, e di nuovo la tua quando nessuna lo fa. I tuoi amici lo vedono. Il log del gioco dice quale mod lo imposta.",
- "Put every binding back to its default?": "Riportare ogni assegnazione al suo valore predefinito?",
- "Puts every binding on this page back to its default.": "Riporta ogni assegnazione di questa pagina al suo valore predefinito.",
  "Quadruple": "Quadrupli",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "Legge un tag tuo con il lettore di uno Switch 2 Pro Controller (via USB) e lo salva nella tua cartella NFC, così da poterlo toccare da questa scheda da allora in poi. Il tag stesso non viene modificato.",
  "Refreshes the user preset list and reloads the selected file.": "Aggiorna l'elenco dei preset utente e ricarica il file scelto.",
@@ -1216,5 +1214,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "Un tasto, o il tasto o la combinazione del controller, che apre il menu sulla tavolozza comandi mentre giochi: i comandi offerti dalle tue mod (la pagina Comandi della scheda Mod). Esc o B la chiude. Senza nessuno, la scheda Mod ha comunque la tavolozza.",
  "Fast-forward": "Avanti veloce",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "Tieni premuto questo tasto, o il tasto o la combinazione del controller, per accelerare il gioco finché è premuto, oppure premilo una volta con Avanti veloce a interruttore attivo. Il gioco riceve comunque l'input: ZL e ZR mirano e usano anche gli oggetti. Solo mentre Attiva i trucchi è attivo.",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Una pressione del tasto o della combinazione di avanti veloce (Comandi, Assegnazioni) attiva l'avanti veloce e la successiva lo disattiva, invece di tenerlo premuto. Aprire il menu, una mod che prende l'input, passare a un'altra finestra o cambiare l'assegnazione lo disattiva."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Una pressione del tasto o della combinazione di avanti veloce (Comandi, Assegnazioni) attiva l'avanti veloce e la successiva lo disattiva, invece di tenerlo premuto. Aprire il menu, una mod che prende l'input, passare a un'altra finestra o cambiare l'assegnazione lo disattiva.",
+  "Bottom": "In basso",
+  "Follow bindings": "Segui le assegnazioni",
+  "Menu back button": "Pulsante Indietro del menu",
+  "Menu confirm button": "Pulsante di conferma del menu",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Sceglie il pulsante Indietro del menu Insert. Segui le assegnazioni usa il pulsante assegnato a B nel gioco.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Sceglie il pulsante di conferma del menu Insert. Segui le assegnazioni usa il pulsante assegnato ad A nel gioco.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Ripristinare le assegnazioni e tornare a «Segui le assegnazioni» per Conferma e Indietro nel menu Insert?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Ripristina le assegnazioni predefinite. Conferma e Indietro nel menu Insert tornano a «Segui le assegnazioni».",
+  "Top": "In alto"
 }

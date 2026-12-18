@@ -13,7 +13,7 @@
 //! encodes them for its target (sRGB, or scaled to the paper white's nits for HDR).
 
 /// `MKW_UI_VERSION`: the layout of every struct below.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 /// A quad's kind (`MKW_UI_QUAD_*`).
 pub mod quad {

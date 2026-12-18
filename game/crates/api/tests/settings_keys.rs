@@ -29,6 +29,8 @@ const FROZEN: &[(&str, &str)] = &[
     ("benchmark_preset", "game:BENCHMARK"),      // (#2501: the Benchmark system mod's settings for Run benchmark)
     ("button_prompts", "&opts.prompts"),
     ("camera_speed", "&opts.camera_speed"),
+    ("menu_confirm_button", "&opts.menu_confirm_button"),
+    ("menu_back_button", "&opts.menu_back_button"),
     ("colour_vision", "&opts.colour_vision"),
     ("command_palette_key", "&opts.palette_key"), // (new with the command palette's key, 2026-11-24)
     ("compact_menu", "&opts.compact_menu"),       // (new with the compact menu's row, 2026-12-02)

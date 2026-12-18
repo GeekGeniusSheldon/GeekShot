@@ -812,8 +812,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "Ligado: o DLAA suaviza o 3D antes do bloom e do mapeamento de tons do jogo, para que o brilho venha de uma imagem suave.",
  "One press of the Walk key walks, the next runs again.": "Um toque na tecla de andar anda, o próximo volta a correr.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "Outros mods podem pôr linhas próprias no seu status (uma contagem de pesca, um parcial de speedrun), cada um só depois que você conceder Mudar seu status do Discord: o de maior prioridade aparece, e o seu de novo quando nenhum aparece. Seus amigos o veem. O log do jogo diz qual mod o define.",
- "Put every binding back to its default?": "Voltar todas as atribuições ao padrão?",
- "Puts every binding on this page back to its default.": "Volta todas as atribuições desta página ao padrão.",
  "Quadruple": "Quádruplo",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "Lê uma tag sua com o leitor de um Switch 2 Pro Controller (por USB) e a salva na sua pasta NFC, para que possa ser tocada desta aba daí em diante. A tag em si não é alterada.",
  "Refreshes the user preset list and reloads the selected file.": "Atualiza a lista de predefinições do usuário e recarrega o arquivo escolhido.",
@@ -1215,5 +1213,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "Uma tecla, ou o botão ou a combinação do controle, que abre o menu na paleta de comandos enquanto você joga: os comandos que seus mods oferecem (a página Comandos da aba Mods). Esc ou B fecha. Sem nenhuma, a aba Mods continua com a paleta.",
  "Fast-forward": "Avanço rápido",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "Segure esta tecla, ou o botão ou a combinação do controle, para acelerar o jogo enquanto segura, ou aperte uma vez com Alternar avanço rápido ligado. O jogo continua recebendo a entrada: ZL e ZR também miram e usam itens. Só enquanto Ativar trapaças está ligado.",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Um toque na tecla ou no botão de avanço rápido (Controles, Atribuições) liga o avanço rápido e o próximo desliga, em vez de segurar. Abrir o menu, um mod que toma a entrada, trocar para outra janela ou mudar a atribuição o desliga."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Um toque na tecla ou no botão de avanço rápido (Controles, Atribuições) liga o avanço rápido e o próximo desliga, em vez de segurar. Abrir o menu, um mod que toma a entrada, trocar para outra janela ou mudar a atribuição o desliga.",
+  "Bottom": "Embaixo",
+  "Follow bindings": "Seguir atribuições",
+  "Menu back button": "Botão Voltar do menu",
+  "Menu confirm button": "Botão de confirmação do menu",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Escolhe o botão Voltar do menu Insert. Seguir atribuições usa o botão atribuído a B no jogo.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Escolhe o botão de confirmação do menu Insert. Seguir atribuições usa o botão atribuído a A no jogo.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Restaurar as atribuições e voltar a «Seguir atribuições» para Confirmar e Voltar no menu Insert?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Restaura as atribuições padrão. Confirmar e Voltar no menu Insert voltam a «Seguir atribuições».",
+  "Top": "Em cima"
 }

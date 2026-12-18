@@ -812,8 +812,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "Wł.: DLAA wygładza obraz 3D przed bloomem i mapowaniem tonów gry, by poświata powstawała z gładkiego obrazu.",
  "One press of the Walk key walks, the next runs again.": "Jedno naciśnięcie klawisza chodu włącza chód, następne znów bieg.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "Inne mody mogą wstawiać własne wiersze do twojego statusu (licznik łowienia, międzyczas speedrunu), każdy dopiero gdy przyznasz mu Zmiana statusu na Discordzie: pokazywany jest ten o najwyższym priorytecie, a twój znów, gdy żaden tego nie robi. Twoi znajomi go widzą. Log gry mówi, który mod go ustawia.",
- "Put every binding back to its default?": "Przywrócić każde przypisanie do domyślnego?",
- "Puts every binding on this page back to its default.": "Przywraca każde przypisanie na tej stronie do domyślnego.",
  "Quadruple": "Poczwórne",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "Odczytuje twój tag czytnikiem Switch 2 Pro Controller (przez USB) i zapisuje go w folderze NFC, by od tej pory można go było dotknąć z tej karty. Sam tag nie jest zmieniany.",
  "Refreshes the user preset list and reloads the selected file.": "Odświeża listę presetów użytkownika i wczytuje ponownie wybrany plik.",
@@ -1215,5 +1213,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "Klawisz albo przycisk lub kombinacja kontrolera, które podczas gry otwierają menu na palecie poleceń: poleceniach twoich modów (strona Polecenia karty Mody). Esc lub B ją zamyka. Bez przypisania karta Mody nadal ma paletę.",
  "Fast-forward": "Przewijanie",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "Przytrzymaj ten klawisz albo przycisk lub kombinację kontrolera, aby przyspieszyć grę na czas przytrzymania, albo wciśnij raz przy włączonym Przełączaniu przewijania. Gra nadal dostaje te wejścia: ZL i ZR także celują i używają przedmiotów. Tylko gdy Włącz kody jest włączone.",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Wciśnięcie klawisza lub przycisku przewijania (Sterowanie, Przypisania) włącza przewijanie, a następne je wyłącza, zamiast przytrzymywania. Otwarcie menu, mod przejmujący wejście, przejście do innego okna lub zmiana przypisania je wyłącza."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "Wciśnięcie klawisza lub przycisku przewijania (Sterowanie, Przypisania) włącza przewijanie, a następne je wyłącza, zamiast przytrzymywania. Otwarcie menu, mod przejmujący wejście, przejście do innego okna lub zmiana przypisania je wyłącza.",
+  "Bottom": "Dół",
+  "Follow bindings": "Zgodnie z przypisaniami",
+  "Menu back button": "Przycisk powrotu w menu",
+  "Menu confirm button": "Przycisk potwierdzenia w menu",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Wybiera przycisk powrotu w menu Insert. Zgodnie z przypisaniami używa ustawienia przycisku B z gry.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Wybiera przycisk potwierdzenia w menu Insert. Zgodnie z przypisaniami używa ustawienia przycisku A z gry.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Przywrócić przypisania oraz opcję „Zgodnie z przypisaniami” dla Potwierdzenia i Powrotu w menu Insert?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Przywraca domyślne przypisania. Potwierdzenie i Powrót w menu Insert wracają do opcji „Zgodnie z przypisaniami”.",
+  "Top": "Góra"
 }

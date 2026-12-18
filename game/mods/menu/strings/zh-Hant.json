@@ -821,8 +821,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "開啟：DLAA 在遊戲的泛光和色調對映之前平滑 3D 畫面，讓光暈來自平滑的畫面。",
  "One press of the Walk key walks, the next runs again.": "按一下步行鍵開始步行，再按一下恢復奔跑。",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "其他模組也可以在你的狀態裡加入自己的行（釣魚記錄、速通分段），但每個都須先獲得你授予的「更改你的 Discord 狀態」：顯示優先順序最高的那個，都沒有時再顯示你的。你的好友會看到。遊戲日誌會寫明是哪個模組設定的。",
- "Put every binding back to its default?": "把所有綁定恢復為預設？",
- "Puts every binding on this page back to its default.": "把此頁的所有綁定恢復為預設。",
  "Quadruple": "四倍",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "用 Switch 2 Pro 手把的讀取器（USB）讀取你自己的標籤並儲存到 NFC 資料夾，之後就能在此頁使用。標籤本身不會被修改。",
  "Refreshes the user preset list and reloads the selected file.": "重新整理使用者預設列表並重新載入所選檔案。",
@@ -1224,5 +1222,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "遊戲中在命令面板處開啟選單的按鍵，或手把的按鈕或組合：你的模組提供的指令（模組分頁的指令頁面）。按 Esc 或 B 關閉。未設定時，模組分頁仍有命令面板。",
  "Fast-forward": "快轉",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "按住此按鍵，或手把的按鈕或組合，即可在按住期間加快遊戲；開啟快轉切換後只需按一次。遊戲仍會收到該輸入：ZL 和 ZR 也會注目和使用道具。僅在啟用作弊開啟時有效。",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "按一次快轉的按鍵或按鈕（按鍵設定，按鍵綁定）開啟快轉，再按一次關閉，無需按住。開啟選單、模組接管輸入、切換到其他視窗或更改綁定都會將其關閉。"
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "按一次快轉的按鍵或按鈕（按鍵設定，按鍵綁定）開啟快轉，再按一次關閉，無需按住。開啟選單、模組接管輸入、切換到其他視窗或更改綁定都會將其關閉。",
+  "Bottom": "下方",
+  "Follow bindings": "跟隨按鍵綁定",
+  "Menu back button": "選單返回鍵",
+  "Menu confirm button": "選單確認鍵",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "選擇 Insert 選單中的返回鍵。跟隨按鍵綁定時使用遊戲中 B 鍵的綁定。",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "選擇 Insert 選單中的確認鍵。跟隨按鍵綁定時使用遊戲中 A 鍵的綁定。",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "重設綁定並將 Insert 選單的確認鍵和返回鍵恢復為「跟隨按鍵綁定」嗎？",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "恢復預設綁定。Insert 選單的確認鍵和返回鍵將恢復為「跟隨按鍵綁定」。",
+  "Top": "上方"
 }

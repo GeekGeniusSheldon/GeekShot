@@ -685,7 +685,8 @@ uint32_t game_binds_generation(void);
 void game_binds_read(struct GameBinds *out);
 
 // A control's slot (0 or 1): `set` 0 the gamepad's input (-1 none), 1 the key (0 none); `set` 2, Sprint's layout
-// moves (`sprint_auto_bind`, button and slot unused). Any thread.
+// moves (button and slot unused); set 3 asks for the Insert menu's face positions, with Back, Confirm and Compact in
+// ascending nibbles, bit 12 when a custom choice is active, and face + 1 in bits 13–15. Any thread.
 int game_binding(int set, int button, int slot);
 
 // A control's slot set as an edit sets it (-1 or 0 clears it).

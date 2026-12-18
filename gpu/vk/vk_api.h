@@ -110,8 +110,10 @@ enum { HOS_PAD_ART_N = HOS_PAD_RTRIGGER + 1 };
    of the inputs the Controls page binds */
 enum { HOS_PAD_TOUCHPAD = 31 };
 /* The sets of the controls' inputs (MkwVkHost.binding; game.h game_binding, game_bind, game_rebind_control):
-   HOS_BIND_SPRINT_AUTO reads what Sprint's layout moved (button and slot unused; game/crates/binds). */
-enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO };
+   HOS_BIND_SPRINT_AUTO reads what Sprint's layout moved (button and slot unused; game/crates/binds).
+   HOS_BIND_MENU_PAD returns Insert face positions (button and slot unused): Back, Confirm and Compact in ascending
+   nibbles, custom in bit 12, and face + 1 in bits 13-15. */
+enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO, HOS_BIND_MENU_PAD };
 /* game_rebind_control's approved flags, above every row's bit: a rebind applies only if the conflicting rows match
    approved; on a conflict it returns 0 and reports a bit per affected HOS_KEY_* or HOS_SW_* row. HOS_REBIND_PROBE: only
    report the conflicts (1 none, 0 some), change nothing. HOS_REBIND_SWAP: each conflicting row gets the slot's old input
@@ -242,7 +244,8 @@ typedef struct MkwVkHost {
     uint32_t (*pad_raw)(void);
     /* (longshot) the controls' inputs, the game's (game/crates/binds), read for the Insert menu's own keys. button: the
        Switch's, HOS_SW_*, or HOS_KEY_*; set HOS_BIND_PAD: the gamepad inputs that press it (HOS_PAD_* positions, -1 none;
-       slots 0 and 1); set HOS_BIND_KEY: the keys that do (Windows key codes, 0 none; slots 0 and 1) */
+       slots 0 and 1); set HOS_BIND_KEY: the keys that do (Windows key codes, 0 none; slots 0 and 1);
+       HOS_BIND_MENU_PAD: the packed Insert face positions (button and slot unused) */
     int (*binding)(int set, int button, int slot);
     /// Display aspect of the presented picture, after crop: the camera aspect applied at startup.
     /// Zero means no override; the renderer then fits the cropped texture's pixel aspect.

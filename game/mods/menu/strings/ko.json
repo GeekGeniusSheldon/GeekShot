@@ -824,8 +824,6 @@
  "On: DLAA smooths the 3D before the game's bloom and tone map, so the glow is made from a smooth picture.": "켬: DLAA가 게임의 블룸과 톤 매핑 전에 3D를 매끄럽게 해, 매끄러운 화면에서 빛번짐을 만듭니다.",
  "One press of the Walk key walks, the next runs again.": "걷기 키를 한 번 누르면 걷고, 다음에 누르면 다시 달립니다.",
  "Other mods may put their own lines in your status (a fishing tally, a speedrun's split), each only once you granted it Change your Discord status: the highest priority one shows, and yours again when none does. Your friends see it. The game's log says which mod sets it.": "다른 모드도 내 상태에 자기 줄(낚시 기록, 스피드런 구간 기록)을 넣을 수 있지만, 각각 Discord 상태 변경을 허락한 뒤에만입니다: 우선순위가 가장 높은 것이 보이고, 아무것도 없으면 다시 내 것이 보입니다. 친구들도 봅니다. 어느 모드가 정했는지는 게임 로그에 나옵니다.",
- "Put every binding back to its default?": "모든 지정을 기본값으로 되돌릴까요?",
- "Puts every binding on this page back to its default.": "이 페이지의 모든 지정을 기본값으로 되돌립니다.",
  "Quadruple": "4배",
  "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed.": "내 태그를 Switch 2 Pro 컨트롤러의 리더(USB)로 읽어 NFC 폴더에 저장합니다. 그 뒤로는 이 탭에서 댈 수 있습니다. 태그 자체는 바뀌지 않습니다.",
  "Refreshes the user preset list and reloads the selected file.": "사용자 프리셋 목록을 새로 고치고 선택한 파일을 다시 불러옵니다.",
@@ -1227,5 +1225,14 @@
  "A key, or the controller's button or chord, that opens the menu at the command palette while you play: the commands your mods offer (the Mods tab's Commands page). Esc or B closes it. With none, the Mods tab still has the palette.": "플레이 중에 명령 팔레트로 메뉴를 여는 키, 또는 컨트롤러 버튼이나 조합. 모드가 제공하는 명령입니다(모드 탭의 명령 페이지). Esc나 B로 닫습니다. 설정하지 않아도 모드 탭에서 팔레트를 쓸 수 있습니다.",
  "Fast-forward": "빨리 감기",
  "Hold this key, or the controller's button or chord, to speed up gameplay while held, or press it once with Fast-forward toggle on. The game still gets the input: ZL and ZR also Z-target and use items. Only while Enable cheats is on.": "이 키, 또는 컨트롤러 버튼이나 조합을 누르고 있는 동안 게임을 빠르게 진행합니다. 빨리 감기 전환이 켜져 있으면 한 번만 누르면 됩니다. 게임도 입력을 받습니다: ZL과 ZR은 주목과 아이템 사용도 합니다. 치트 사용이 켜져 있을 때만 작동합니다.",
- "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "빨리 감기 키나 버튼(조작, 키·버튼 설정)을 한 번 누르면 빨리 감기가 켜지고 다시 누르면 꺼집니다. 누르고 있을 필요가 없습니다. 메뉴를 열거나, 모드가 입력을 가져가거나, 다른 창으로 전환하거나, 설정을 바꾸면 꺼집니다."
+ "A press of the Fast-forward key or button (Controls, Bindings) turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the binding turns it off.": "빨리 감기 키나 버튼(조작, 키·버튼 설정)을 한 번 누르면 빨리 감기가 켜지고 다시 누르면 꺼집니다. 누르고 있을 필요가 없습니다. 메뉴를 열거나, 모드가 입력을 가져가거나, 다른 창으로 전환하거나, 설정을 바꾸면 꺼집니다.",
+  "Bottom": "아래",
+  "Follow bindings": "버튼 할당 따르기",
+  "Menu back button": "메뉴 뒤로 버튼",
+  "Menu confirm button": "메뉴 확인 버튼",
+  "Picks the Insert menu's Back button. Follow bindings uses the game's B binding.": "Insert 메뉴의 뒤로 버튼을 선택합니다. 버튼 할당 따르기는 게임의 B 버튼 할당을 사용합니다.",
+  "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Insert 메뉴의 확인 버튼을 선택합니다. 버튼 할당 따르기는 게임의 A 버튼 할당을 사용합니다.",
+  "Reset bindings and return Insert Confirm and Back to Follow bindings?": "버튼 할당을 초기화하고 Insert 메뉴의 확인과 뒤로를 ‘버튼 할당 따르기’로 되돌릴까요?",
+  "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "기본 버튼 할당을 복원합니다. Insert 메뉴의 확인과 뒤로는 다시 ‘버튼 할당 따르기’로 설정됩니다.",
+  "Top": "위"
 }

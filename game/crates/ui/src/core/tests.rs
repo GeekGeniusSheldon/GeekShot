@@ -4945,6 +4945,60 @@ fn each_button_prompt_is_as_wide_as_the_cap_it_shows_for_the_keys_and_the_pads_g
 }
 
 #[test]
+fn insert_face_positions_stay_on_the_hosted_page_and_its_bar() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["create", 1, "Box", null],
+        ["create", 2, "ButtonPrompt", {"action": "confirm"}],
+        ["create", 3, "Window", {"title": "Mod"}],
+        ["create", 4, "ButtonPrompt", {"action": "confirm"}],
+        ["create", 5, "Box", null],
+        ["create", 6, "ButtonPrompt", {"action": "confirm"}],
+        ["insert", 1, 2, 0], ["insert", 3, 4, 0], ["insert", 5, 6, 0],
+        ["mount", 1, "settings", null], ["mount", 3, "window", {"focus": false}],
+    ]));
+    u.core.apply(Msg::Batch {
+        mod_serial: 1,
+        id: "test".into(),
+        name: "Test".into(),
+        changes: vec![crate::ops::Change::Mount(5, Surface::ScreenOverHost)],
+    });
+    let host = Some(Host { rect: [100.0, 100.0, 900.0, 700.0], mod_id: "test".into(), surface: 1, ..Host::default() });
+    let presenting =
+        |glyphs| Input { glyphs, flags: flag::MENU_OPEN | flag::HOSTED, host: host.clone(), ..Input::default() };
+    let masks = |u: &Ui, root| {
+        u.core.roots[&(1, root)]
+            .painted
+            .list
+            .quads
+            .iter()
+            .filter(|q| q.kind == crate::draw::quad::MASK)
+            .map(|q| q.uv)
+            .collect::<Vec<_>>()
+    };
+    u.tick(&presenting(1)); // Xbox defaults, including A for Confirm.
+    let (page, window, bar) = (masks(&u, 1), masks(&u, 3), masks(&u, 5));
+    assert!(!page.is_empty() && !window.is_empty() && !bar.is_empty());
+    u.tick(&presenting(1 | (4 << 8))); // Top (Y) now confirms in Insert.
+    assert_ne!(masks(&u, 1), page, "the hosted page uses Insert Confirm");
+    assert_ne!(masks(&u, 5), bar, "the Insert bar uses the same Confirm");
+    assert_eq!(masks(&u, 3), window, "the independent mod window keeps its original prompt");
+
+    let mut ps = presenting(2 | (4 << 8)); // Triangle in Insert, Square in the game binding table.
+    ps.set_playstation_action_buttons(2, 1, 3);
+    u.tick(&ps);
+    let confirm = |root| {
+        let key = (1, root);
+        let glyphs = u.core.glyphs_for_root(key, u.core.roots[&key].surface);
+        paint::playstation_button(crate::ops::Action::Confirm, glyphs)
+    };
+    use crate::icons::PlayStationButton::{Square, Triangle};
+    assert!(matches!(confirm(1), Some(Triangle)));
+    assert!(matches!(confirm(5), Some(Triangle)));
+    assert!(matches!(confirm(3), Some(Square)), "an independent window keeps the game's bound PlayStation button");
+}
+
+#[test]
 fn a_page_opened_by_a_key_or_a_button_shows_its_focus_though_the_pointer_jumped_as_it_opened() {
     let mut u = Ui::new();
     u.commit(json!([["create", 1, "Box", null], ["create", 2, "Pressable", {"onPress": true}],

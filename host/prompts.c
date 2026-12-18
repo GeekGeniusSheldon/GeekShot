@@ -535,9 +535,9 @@ static int live_face_now = -1, live_bind_now[BINDS];
 static int part_face[PARTS], part_bind[PARTS][BINDS];
 static int served_face[PARTS], served_bind[PARTS][BINDS];   /* (each part's file as served: what the game loads again) */
 static void live_start(int face, const int *bind) {   /* (the first file served: the start's) */
-    if (live_face_now >= 0) return;
+    if (__atomic_load_n(&live_face_now, __ATOMIC_RELAXED) >= 0) return;
     memcpy(live_bind_now, bind, sizeof live_bind_now);
-    live_face_now = face;
+    __atomic_store_n(&live_face_now, face, __ATOMIC_RELAXED);
 }
 static void part_served(int p, int face, const int *bind) {   /* (its file written for this face and these controls) */
     served_face[p] = part_face[p] = face;
@@ -769,7 +769,7 @@ static int live_face(void) {
     if (__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE)) return startup_guide_face;
     const int choice = hos_prompts_row >= 0 ? hos_prompts_row : HOS_SETTING(button_prompts, -1);
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
-    if (choice < 0) return live_face_now;   /* (no menu: the start's) */
+    if (choice < 0) return __atomic_load_n(&live_face_now, __ATOMIC_RELAXED);   /* (no menu: the start's) */
     char name[128] = "";
     int type = 0, sdl = 0;
     hos_sdl_pad_first(name, sizeof name, &type, &sdl);
@@ -784,7 +784,7 @@ void hos_prompts_live(void) {
     static int64_t last;
     uint32_t found_times = 0;
     const int pool = game_prompts_textures_found(&found_times);   /* (the Button prompts mod, told of the pools by nvn_native.c) */
-    if (live_face_now < 0 || InterlockedCompareExchange(&busy, 1, 0)) return;
+    if (__atomic_load_n(&live_face_now, __ATOMIC_RELAXED) < 0 || InterlockedCompareExchange(&busy, 1, 0)) return;
     if (!pool && !__atomic_load_n(&lay_n, __ATOMIC_ACQUIRE) && !game_prompts_layouts_at() && !game_prompts_font_at()) {
         InterlockedExchange(&busy, 0);
         return;
@@ -801,7 +801,7 @@ void hos_prompts_live(void) {
             InterlockedExchange(&busy, 0);
             return;
         }
-        live_face_now = face;
+        __atomic_store_n(&live_face_now, face, __ATOMIC_RELAXED);
         memcpy(live_bind_now, bind, sizeof live_bind_now);
         if (found_times != tex.found) {   /* (the pool made again since: it holds the file as served; a change since is
             written now) */
@@ -859,7 +859,8 @@ int hos_prompts_live_parts(void) {
 int hos_prompts_face(void) {
     char dir[MAX_PATH];
     int face;
-    if (live_face_now >= 0) return live_face_now;
+    const int live_face = __atomic_load_n(&live_face_now, __ATOMIC_RELAXED);
+    if (live_face >= 0) return live_face;
     return setup_state >= 2 && setup(dir, sizeof dir, &face) ? face : -1;
 }
 
