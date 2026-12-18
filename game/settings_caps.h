@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 24u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 25u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -185,7 +185,7 @@ typedef struct LsRendererStatus {
     uint8_t dlss_why;         /* why DLSS does not run here: vk_dlss.h DlssWhy */
     uint8_t hdr_sdr_why;      /* why the picture stays SDR with HDR on: vk_internal.h HdrSdrWhy, 0 it does not */
     uint8_t nfc_scan;         /* the NFC Scan row's scan: host/nn_nfp.c SCAN_* (0 none ... 6 not read or not written) */
-    uint8_t reserved5;
+    uint8_t gyro_calibration; /* 0 idle, 1 learning, 2 done, 3 no sensor reading, 4 motion disabled, 5 interrupted */
     char nfc_scan_name[LS_STATUS_TEXT_BYTES];   /* the scanned tag's file name (nfc_scan 2: saved), cut */
     uint32_t row_bits;        /* LS_ROW_*: the rows' state the game words (a device not connected, the filter not needed) */
     uint8_t dlss_env_preset;  /* RX_VK_DLSS_PRESET for the DLSS model now: 0 not set, '0' NVIDIA's default, else its letter */

@@ -60,6 +60,7 @@ static int toggle_clears;
 static void hos_input_clear_toggles(void) { ++toggle_clears; }
 [[maybe_unused]] static void hos_fast_forward_key_down(int) {}   // (nn_hid.c: Fast-forward toggle's presses and focus losses)
 [[maybe_unused]] static void hos_fast_forward_focus_lost(void) {}
+[[maybe_unused]] static void hos_gyro_aim_focus_lost(void) {}
 #include <atomic>
 #include <cmath>
 #include <climits>

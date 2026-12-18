@@ -127,10 +127,11 @@ function wantKeys(page: string): string[] {
     if (e === "save" || e === "restart" || e === "quit")
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
-      || e === "custom_output_size" || e === "headset_aim_hand")) {
+      || e === "custom_output_size" || e === "headset_aim_hand"
+      || declOf(e)?.hideWhen === "motion_style != 1")) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
-      //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake:
-      //  their own tests)
+      //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake;
+      //  the Custom gyro rows are hidden with Motion style at its default Original: their own tests)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
@@ -533,7 +534,8 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   motion: [
     "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
-    "motion_deadzone", "headset_aim_hand",
+    "motion_deadzone", "headset_aim_hand", "recalibrate_gyro", "motion_style", "gyro_active", "gyro_space",
+    "horizontal_sensitivity", "vertical_sensitivity", "gyro_dead_zone", "gyro_tightening", "touchpad_pauses_gyro",
   ],
   controller_speaker: [
     "pad_speaker_enabled",

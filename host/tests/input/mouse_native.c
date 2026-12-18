@@ -20,6 +20,8 @@ int setting_value(const char *field, int otherwise) {
          : !strcmp(field, "mouse_camera") ? menu_native : !strcmp(field, "mouse_aim_sensitivity") ? aim_percent : otherwise;
 }
 int hos_input_movie_active(void) { return movie_active; }
+static int gyro_turned;
+int hos_gyro_aim_take_camera_turn(void) { const int turned = gyro_turned; gyro_turned = 0; return turned; }
 int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
 void hos_mouse_give_back(int32_t dx, int32_t dy) { move_x += dx, move_y += dy; }
 int hos_script_mouse_take(int32_t *dx, int32_t *dy) { *dx = script_x, *dy = script_y; script_x = script_y = 0; return scripted; }
@@ -62,6 +64,9 @@ int main(void) {
     hos_mouse_native_stick(1);
     CHECK(hos_mouse_cam_held() == 1);
     hos_mouse_native_stick(0);
+    CHECK(hos_mouse_cam_held() == 0);
+    gyro_turned = 1;
+    CHECK(hos_mouse_cam_held() == 1);
     CHECK(hos_mouse_cam_held() == 0);
     hos_mouse_native_free(0);   /* a button the game takes the stick for */
     CHECK(hos_mouse_cam_free() == 0 && hos_mouse_native() == -1);

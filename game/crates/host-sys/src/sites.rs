@@ -14,6 +14,10 @@ macro_rules! site_fns {
 }
 
 site_fns! {
+    /// `camera.gyroStick`: add the custom gyro's turn to the processed stick.
+    gyro_stick => hos_gyro_aim_camera;
+    /// `camera.gyroActivity`: clear the idle bit when the custom gyro moved.
+    gyro_activity => hos_gyro_aim_activity;
     /// `zstd.stream`: the decode on the host's libzstd (host/hos_zstd.c).
     zstd_stream => hos_zstd_stream;
     /// `zstd.frames`: the whole-buffer decode (host/hos_zstd.c).

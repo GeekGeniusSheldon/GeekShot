@@ -207,6 +207,12 @@ uint32_t hos_output_size(int height);
 uint64_t hos_rt_pool_size(uint64_t game);
 
 /* ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not */
+/* Adds the controller's turn to the processed camera stick before its first store. */
+int hos_gyro_aim_camera(Ctx *c);
+/* Clears the camera's idle bit after a custom gyro turn. */
+int hos_gyro_aim_activity(Ctx *c);
+/* Lets the mouse target adopt the actual angles after a gyro stick turn. */
+int hos_gyro_aim_take_camera_turn(void);
 /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
 int hos_zstd_stream(Ctx *c);
 /* host/hos_zstd.c: `zstd.frames`' whole-buffer decode. */
@@ -718,6 +724,10 @@ int hos_pad_motion(float accel[3], float gyro[3]);
 /* (host/pad_sdl.c, any thread) Whether a controller with a gyroscope is connected, for the Motion controls row:
    2 one is, 1 the connected one has none, 0 no controller, -1 not known. */
 int hos_sdl_gyro_status(void);
+/* (host/pad_sdl.c, any thread) Ask the pad thread to relearn its resting rate. */
+void hos_sdl_gyro_recalibrate(void);
+/* (host/pad_sdl.c, any thread) 0 idle, 1 learning, 2 done, 3 no sensor reading, 4 motion disabled, 5 interrupted. */
+int hos_sdl_gyro_calibration(void);
 /* (host/prompts.c, any thread) The kind of controller the player plays with, `HOS_PROMPT_*`: 0 Switch, 1 Xbox,
    2 PlayStation 4, 3 PlayStation 5, 4 Steam Deck, 5 keyboard. */
 int hos_pad_device(void);

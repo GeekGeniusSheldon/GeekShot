@@ -95,6 +95,8 @@ pub fn callbacks() -> Vec<EngineCallback> {
         rust("items.customHudTick", crate::equipment::custom_hud_tick),
         rust("items.customHudCurrent", crate::equipment::custom_hud_current),
         rust("items.customHudName", crate::equipment::custom_hud_name),
+        EngineCallback { site: "camera.gyroStick", handler: Handler::C(host_sys::sites::gyro_stick()) },
+        EngineCallback { site: "camera.gyroActivity", handler: Handler::C(host_sys::sites::gyro_activity()) },
         rust("camera.update", on_camera_update),
         rust("pauseButtons.layout", crate::pause_buttons::on_layout),
         rust("pauseButtons.screen", crate::pause_buttons::on_screen),

@@ -202,6 +202,31 @@ pub fn nfc_scan_name() -> String {
     text(unsafe { crate::host::hos_nfc_scan_name() })
 }
 
+/// Ask the pad thread to relearn the gyroscope's resting rate.
+pub fn gyro_recalibrate() {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: sets an atomic request flag, callable from any thread.
+        unsafe { crate::ffi::hos_sdl_gyro_recalibrate() };
+    }
+    #[cfg(feature = "fake")]
+    fake::with(|f| f.asked.push("recalibrate".to_owned()));
+}
+
+/// The pad thread's progress, from idle (0) to learning, done or no sensor.
+pub fn gyro_calibration() -> u8 {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: reads only the pad thread's status word.
+        let status = unsafe { crate::ffi::hos_sdl_gyro_calibration() };
+        u8::try_from(status).unwrap_or(0)
+    }
+    #[cfg(feature = "fake")]
+    {
+        0
+    }
+}
+
 /// A short rumble on the controller used last.
 pub fn rumble_test() {
     // SAFETY: a value call, any thread's.

@@ -524,6 +524,7 @@ place = { tab = "motion", order = 10 }
 
 [[settings]]
 id = "motion_sensitivity_x"
+hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "slider"
 min = 10
 max = 600
@@ -539,6 +540,7 @@ place = { tab = "motion", order = 20 }
 
 [[settings]]
 id = "motion_sensitivity_y"
+hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "slider"
 min = 10
 max = 300
@@ -554,6 +556,7 @@ place = { tab = "motion", order = 30 }
 
 [[settings]]
 id = "invert_motion_x"
+hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "toggle"
 label = "Invert motion X"
 help = "Turns the motion aim's left and right around."
@@ -564,6 +567,7 @@ place = { tab = "motion", order = 40 }
 
 [[settings]]
 id = "invert_motion_y"
+hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "toggle"
 label = "Invert motion Y"
 help = "Turns the motion aim's up and down around."
@@ -574,6 +578,7 @@ place = { tab = "motion", order = 50 }
 
 [[settings]]
 id = "motion_deadzone"
+hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "choice"
 options = ["Low", "Standard", "High"]
 default = 1
@@ -599,7 +604,137 @@ store = "options"
 presetExempt = true
 hideWhen = "headset == 0"
 abi = ["host"]
+place = { tab = "motion", order = 65 }
+
+[[settings]]
+id = "recalibrate_gyro"
+type = "button"
+label = "Recalibrate gyro"
+help = "Learns the controller's gyro drift again, for when the aim creeps by itself. Press it, then set the controller down on a flat surface for about three seconds. Longshot also learns the drift by itself whenever the controller rests still."
+verb = "Start"
+textWhen = [
+  { when = "status.gyroCalibration == 1", text = "Set it down" },
+  { when = "status.gyroCalibration == 2", text = "Done" },
+  { when = "status.gyroCalibration == 3", text = "No motion controller" },
+  { when = "status.gyroCalibration == 4", text = "Motion controls are off" },
+  { when = "status.gyroCalibration == 5", text = "Calibration interrupted" },
+  { text = "Start" },
+]
 place = { tab = "motion", order = 70 }
+
+[[settings]]
+id = "motion_style"
+type = "choice"
+options = ["Original", "Custom"]
+default = 0
+label = "Motion style"
+help = "Motion sensitivity X/Y, Invert motion X/Y and Motion deadzone apply only to Original, including when Custom hands aiming back to the game. Custom has its own sensitivity, gyro space, dead zone (zero by default) and tightening. Motion controls and Recalibrate gyro apply to both."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 80 }
+
+[[settings]]
+id = "gyro_active"
+type = "choice"
+options = ["Always", "When the game allows"]
+default = 0
+label = "Gyro active"
+help = "Custom: Always turns the camera with the gyro at all times. When the game allows turns it only while the game aims an item, where the game's own gyro aiming would be on."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 90 }
+
+[[settings]]
+id = "gyro_space"
+type = "choice"
+options = ["Player space", "World space", "Local yaw", "Local roll", "Local yaw + roll", "Laser pointer"]
+default = 0
+label = "Gyro space"
+help = "Custom: how turning the controller turns the camera. Player space works the same however the controller is held. World space follows the real vertical exactly. Local yaw turns with the controller flat like a dial, local roll by tilting it like a wheel, local yaw + roll with both. Laser pointer aims where the controller points, with no dead zone or tightening."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 100 }
+
+[[settings]]
+id = "horizontal_sensitivity"
+type = "slider"
+min = 1
+max = 100
+step = 1
+default = 20
+displayScale = 0.1
+label = "Horizontal sensitivity"
+help = "Custom: degrees the camera turns left or right for each degree the controller turns. The game's camera sensitivity options scale it as well."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 110 }
+
+[[settings]]
+id = "vertical_sensitivity"
+type = "slider"
+min = 1
+max = 100
+step = 1
+default = 20
+displayScale = 0.1
+label = "Vertical sensitivity"
+help = "Custom: degrees the camera turns up or down for each degree the controller tilts. The game's camera sensitivity options scale it as well."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 120 }
+
+[[settings]]
+id = "gyro_dead_zone"
+type = "slider"
+min = 0
+max = 100
+step = 1
+default = 0
+displayScale = 0.1
+label = "Gyro dead zone"
+help = "Custom: ignores small, slow movements so the camera stays still while the controller is held still. 0 is off."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 130 }
+
+[[settings]]
+id = "gyro_tightening"
+type = "slider"
+min = 0
+max = 100
+step = 1
+default = 15
+displayScale = 0.1
+label = "Gyro tightening"
+help = "Custom: softens very slow movements to smooth out hand shake, without slowing normal aiming. 0 is off."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 140 }
+
+[[settings]]
+id = "touchpad_pauses_gyro"
+type = "toggle"
+default = true
+label = "Touchpad pauses gyro"
+help = "Custom: touch the touchpad (DualSense, DualShock 4) to pause the gyro."
+hideWhen = "motion_style != 1"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 150 }
 
 [[settings]]
 id = "bind_a"

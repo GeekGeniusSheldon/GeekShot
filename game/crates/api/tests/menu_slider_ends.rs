@@ -6,7 +6,7 @@
 mod common;
 use std::collections::BTreeSet;
 
-const STOPS: [&str; 26] = [
+const STOPS: [&str; 30] = [
     "microphone_gain",
     "pad_speaker_volume",
     "pad_speaker_sync",
@@ -17,6 +17,10 @@ const STOPS: [&str; 26] = [
     "rumble_strength",
     "motion_sensitivity_x",
     "motion_sensitivity_y",
+    "horizontal_sensitivity",
+    "vertical_sensitivity",
+    "gyro_dead_zone",
+    "gyro_tightening",
     "volume",
     "camera_speed",
     "field_of_view",

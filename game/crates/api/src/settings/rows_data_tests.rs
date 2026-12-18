@@ -591,6 +591,17 @@ fn a_list_choices_line_compares_it() {
 fn the_rows_state_the_game_is_given_words_them() {
     let d = declared();
     let mut a = At::new();
+    for (status, label) in [
+        (0, "Start"),
+        (1, "Set it down"),
+        (2, "Done"),
+        (3, "No motion controller"),
+        (4, "Motion controls are off"),
+        (5, "Calibration interrupted"),
+    ] {
+        a.s.gyro_calibration = status;
+        assert_eq!(a.text(&d, "recalibrate_gyro", 0), Some(t(label)));
+    }
     a.gyro = 2;
     assert_eq!(a.text(&d, "motion_controls", 1), Some(t("On (gyro found)")));
     a.gyro = 1;

@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 24;
+pub const CAPS_LAYOUT: u32 = 25;
 /// `LS_RES_VALUES`: the Render resolution row's values, each with its 3D size in [`LsRendererStatus::render_size`].
 pub const RES_VALUES: usize = 10;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
@@ -396,7 +396,7 @@ pub struct LsRendererStatus {
     pub dlss_why: u8,
     pub hdr_sdr_why: u8,
     pub nfc_scan: u8,
-    pub reserved5: u8,
+    pub gyro_calibration: u8,
     pub nfc_scan_name: [u8; STATUS_TEXT_BYTES],
     pub row_bits: u32,
     pub dlss_env_preset: u8,
@@ -472,7 +472,7 @@ impl Default for LsRendererStatus {
             dlss_why: 0,
             hdr_sdr_why: 0,
             nfc_scan: 0,
-            reserved5: 0,
+            gyro_calibration: 0,
             nfc_scan_name: [0; STATUS_TEXT_BYTES],
             row_bits: 0,
             dlss_env_preset: 0,
@@ -1338,7 +1338,7 @@ mod tests {
                 "dlss_why",
                 "hdr_sdr_why",
                 "nfc_scan",
-                "reserved5",
+                "gyro_calibration",
                 "nfc_scan_name",
                 "row_bits",
                 "dlss_env_preset",

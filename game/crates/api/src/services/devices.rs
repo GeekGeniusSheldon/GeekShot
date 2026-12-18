@@ -244,6 +244,7 @@ impl Devices {
                 host::nfc_scan(true);
             }
             "test_vibration" => host::rumble_test(),
+            "recalibrate_gyro" => host::gyro_recalibrate(),
             "save_pipeline_list" => match SHARE.get() {
                 Some(share) => (share.press)(),
                 None => return false,
@@ -546,6 +547,7 @@ fn status_part(s: &mut LsRendererStatus) {
         s.close_asked = u8::from(m.close_asked());
     });
     // (the scan's and the vibration's state as the host has them now)
+    s.gyro_calibration = host::gyro_calibration();
     let scan = host::nfc_scan(false);
     s.nfc_scan = u8::try_from(scan.clamp(0, 255)).unwrap_or(0);
     put(&mut s.nfc_scan_name, &if scan == 2 { host::nfc_scan_name() } else { String::new() });

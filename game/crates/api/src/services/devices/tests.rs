@@ -183,10 +183,10 @@ fn the_buttons_drive_the_host_and_others_are_left_to_the_renderer() {
     d.refresh_nfc();
     d.nfc_tag = 2;
     asked();
-    for key in ["tap_tag", "remove_tag", "scan_tag", "test_vibration", "restart", "quit"] {
+    for key in ["tap_tag", "remove_tag", "scan_tag", "test_vibration", "recalibrate_gyro", "restart", "quit"] {
         assert!(d.press(key), "{key}");
     }
-    assert_eq!(asked(), ["tap 1", "tap -1", "scan", "rumble", "restart", "quit"]);
+    assert_eq!(asked(), ["tap 1", "tap -1", "scan", "rumble", "recalibrate", "restart", "quit"]);
     for key in ["bug_report", "reshade_rescan"] {
         assert!(!d.press(key), "{key}");
     }

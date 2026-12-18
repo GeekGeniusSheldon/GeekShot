@@ -629,6 +629,15 @@ replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its press
 name = "the hold works with Enable cheats off"
 replace = [["if ((!vk && !chord) || hos_input_held() || !ff_cheats_on()) return 0;", "if ((!vk && !chord) || hos_input_held()) return 0;"]]
 
+# (the Custom gyro gate's transitions, focus boundary and ownership epoch: host/gyro_aim.c)
+[gyro_gate]
+source = "host/gyro_aim.c"
+parts = [{block = "void hos_gyro_aim_focus_lost("}, {block = "static int owns_sensor_raw("},
+         {block = "static void ownership_note("}, {block = "unsigned hos_gyro_aim_ownership_epoch("},
+         {block = "int hos_gyro_aim_owns_sensor("}, {block = "void hos_gyro_aim_feed("},
+         {block = "int hos_gyro_aim_camera("}, {block = "int hos_gyro_aim_take_camera_turn("},
+         {block = "int hos_gyro_aim_activity("}]
+
 # (pad_menu_button: the pause menu's cursor on a mod's button and the A the host keeps from the game there)
 [pad_menu_button]
 source = "host/pad_mods.c"

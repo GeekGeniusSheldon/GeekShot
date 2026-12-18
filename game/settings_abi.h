@@ -64,6 +64,14 @@ typedef struct LsSettings {
     int32_t invert_motion_y;                 /* invert_motion_y (controls: host) */
     int32_t motion_deadzone;                 /* motion_deadzone (controls: host) */
     int32_t headset_aim_hand;                /* headset_aim_hand (controls: host) */
+    int32_t motion_style;                    /* motion_style (controls: host) */
+    int32_t gyro_active;                     /* gyro_active (controls: host) */
+    int32_t gyro_space;                      /* gyro_space (controls: host) */
+    int32_t horizontal_sensitivity;          /* horizontal_sensitivity (controls: host) */
+    int32_t vertical_sensitivity;            /* vertical_sensitivity (controls: host) */
+    int32_t gyro_dead_zone;                  /* gyro_dead_zone (controls: host) */
+    int32_t gyro_tightening;                 /* gyro_tightening (controls: host) */
+    int32_t touchpad_pauses_gyro;            /* touchpad_pauses_gyro (controls: host) */
     int32_t bind_a;                          /* bind_a (controls: host) */
     int32_t bind_b;                          /* bind_b (controls: host) */
     int32_t bind_x;                          /* bind_x (controls: host) */
@@ -395,6 +403,14 @@ typedef struct LsSettings {
     "invert_motion_y int32_t 0\n" \
     "motion_deadzone int32_t 0\n" \
     "headset_aim_hand int32_t 0\n" \
+    "motion_style int32_t 0\n" \
+    "gyro_active int32_t 0\n" \
+    "gyro_space int32_t 0\n" \
+    "horizontal_sensitivity int32_t 0\n" \
+    "vertical_sensitivity int32_t 0\n" \
+    "gyro_dead_zone int32_t 0\n" \
+    "gyro_tightening int32_t 0\n" \
+    "touchpad_pauses_gyro int32_t 0\n" \
     "bind_a int32_t 0\n" \
     "bind_b int32_t 0\n" \
     "bind_x int32_t 0\n" \
@@ -740,6 +756,14 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(invert_motion_y, "invert_motion_y") \
     X(motion_deadzone, "motion_deadzone") \
     X(headset_aim_hand, "headset_aim_hand") \
+    X(motion_style, "motion_style") \
+    X(gyro_active, "gyro_active") \
+    X(gyro_space, "gyro_space") \
+    X(horizontal_sensitivity, "horizontal_sensitivity") \
+    X(vertical_sensitivity, "vertical_sensitivity") \
+    X(gyro_dead_zone, "gyro_dead_zone") \
+    X(gyro_tightening, "gyro_tightening") \
+    X(touchpad_pauses_gyro, "touchpad_pauses_gyro") \
     X(minimap_button, "minimap_button") \
     X(minimap, "minimap") \
     X(autosave, "autosave:") \

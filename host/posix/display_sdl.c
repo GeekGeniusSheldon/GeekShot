@@ -13,6 +13,7 @@
 #include "../hos.h"
 void hos_input_clear_toggles(void);
 void hos_fast_forward_key_down(int vk), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
+void hos_gyro_aim_focus_lost(void);   /* (host/gyro_aim.c: a sample gathered before it is stale on focus regained) */
 #include "../hos_sdl.h"
 #if defined(__APPLE__)
 #include "darwin_vulkan.h"
@@ -1418,6 +1419,7 @@ void hos_display_loop(void) {
                     gm_focus_changed(0);
                     focus_reported = 0;
                     hos_fast_forward_focus_lost();
+                    hos_gyro_aim_focus_lost();
                     hos_input_clear_toggles();
                     __atomic_store_n(&hos_posix_window[0], 0, __ATOMIC_RELEASE);
                     hos_background_focus_changed();

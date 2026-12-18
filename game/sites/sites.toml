@@ -131,6 +131,30 @@ builds.e0f3ccfa = { fn = "f_82ea2220" }
 
 # Native mouse look (game_core::camera::mouse).
 [[site]]
+name = "camera.gyroStick"
+doc = "The processed right stick is in s1 and s0 before its first store, inversion and idle test"
+engine = "hos_gyro_aim_camera"
+at = "before"
+shape = "filter"
+thread = "serial"
+args = ["x20:ptr:camera", "w21:u32:cameraFlags", "s1:f32:stickX", "s0:f32:stickY"]
+signature_offset = 0x154
+signature = "1e2acc20 1e29cc21 bd053a81 bd053e80"
+builds.e0f3ccfa = { fn = "f_8039c300", offset = 0x15c }
+
+[[site]]
+name = "camera.gyroActivity"
+doc = "The processed stick idle bit is in w8 before the final flags store of this path"
+engine = "hos_gyro_aim_activity"
+at = "before"
+shape = "filter"
+thread = "serial"
+args = ["w8:u32:flags"]
+signature_offset = 0x1ec
+signature = "321d0108 6d4123e9 b9053288 91152280"
+builds.e0f3ccfa = { fn = "f_8039c300", offset = 0x1f4 }
+
+[[site]]
 name = "camera.update"
 engine = "hos_site_mouse_camera"
 doc = "The player camera's update is about to run (x0 the camera)"
@@ -4546,6 +4570,18 @@ builds.e0f3ccfa = { data = 0x84c0f4a0 }
 [[location]]
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)
 builds.e0f3ccfa = { data = 0x84ea2de0 }
+
+[[location]]
+name = "camera.gyroActorManager"
+builds.e0f3ccfa = { data = 0x84c9e0d0 }
+
+[[location]]
+name = "camera.gyroLinkClass"
+builds.e0f3ccfa = { data = 0x84b6dfc0 }
+
+[[location]]
+name = "camera.gyroGlobalStep"
+builds.e0f3ccfa = { data = 0x84d61fc8 }
 
 # The values the data rules read (a rule site's `value`): each a C variable of the host's, volatile, defined by the
 # host's feature that owns it (`symbol`, of the C type `type`). game-sites' build.rs declares each; the lift's rule code

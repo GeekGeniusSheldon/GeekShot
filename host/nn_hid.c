@@ -28,6 +28,8 @@
    Npad states share one layout (NpadCommonState): { s64 sampling; u64 buttons; s32 lx, ly; s32 rx, ry; u32 attributes;
    pad } = 0x28 bytes. */
 #include "hos.h"
+#include "gyro_aim.h"
+#include "game_host.h"
 #include "hos_paths.h"
 #include "options_path.h"
 #include "control.h"
@@ -1251,6 +1253,11 @@ static int motion_counts(int front, const char *env, int menu) {
     return front || pads_in_background(env, menu);
 }
 
+int hos_gyro_aim_input_counts(void) {
+    return !hos_input_held() && !hos_input_movie_active() &&
+           motion_counts(game_in_front(), getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING);
+}
+
 #ifndef VK_XBUTTON1
 #define VK_XBUTTON1 0x05
 #define VK_XBUTTON2 0x06
@@ -2077,10 +2084,9 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
     static const char *background_env;
     static int background_looked;
     if (!background_looked) background_looked = 1, background_env = getenv("HOS_INPUT_BACKGROUND");
-    int hos_input_movie_active(void);
-    int hos_input_movie_playing(void);
     int hos_input_movie_gyro(MovieMotion *h, int max, int live);
-    const int counts = motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) && !hos_input_movie_playing();
+    const int counts = motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) &&
+                       !hos_gyro_aim_owns_sensor() && !hos_input_movie_playing();
     int live = count && counts ? hos_sdl_motion_history(h, count) : 0;
     if (hos_input_movie_active()) {   /* (HOS_INPUT_RECORD / HOS_INPUT_PLAY: the readings handed out, recorded, or the recording's) */
         MovieMotion mm[HOS_MOTION_HISTORY];

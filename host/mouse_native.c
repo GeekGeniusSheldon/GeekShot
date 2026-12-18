@@ -155,7 +155,10 @@ int hos_mouse_cam_ran(int32_t state) {
 
 /* Whether the game gives the camera free control now (free_look), and whether the player's own stick turns it */
 int hos_mouse_cam_free(void) { return free_look(); }
-int hos_mouse_cam_held(void) { return stick_held != 0; }
+int hos_mouse_cam_held(void) {
+    const int gyro_moved = hos_gyro_aim_take_camera_turn();
+    return stick_held != 0 || gyro_moved;
+}
 
 /* The mouse's motion since the last take, with a test script's (MX=, MY=): 1 when the mouse is captured; 0 and nothing
    taken while a mod's pointer capture holds it (the motion is the mod's) */

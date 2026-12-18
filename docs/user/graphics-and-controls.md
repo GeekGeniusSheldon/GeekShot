@@ -210,7 +210,7 @@ preset.
 | | Touchpad opens Map and Pause | Off, On | Off |
 | | Hookshot: squeeze to fire | Off, On | Off |
 | | Hookshot: let go to cancel | Off, On | Off |
-| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Aim hand (Off, Left, Right; Right: shown with VR Headset on, [Headset](advanced.md#headset)) | |
+| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Aim hand (Off, Left, Right; Right: shown with VR Headset on, [Headset](advanced.md#headset)), Recalibrate gyro, and Motion style (Original, Custom; Original) | |
 | | DualSense: accent each note | Off, On | On |
 | | Lift weak rumble | 0% to 100%, in steps of 5 | 0% |
 | | Xbox direct rumble | Off, On | Off |
@@ -259,6 +259,14 @@ preset.
 | | Input recording: Record input | Records your input from the game's next update until you press it again: the controller, motion, the mouse camera, and the cheats' teleports and switches. The file goes in your folder, `recordings/`. For tests and bug reports | |
 | | Input recording: Play recording | Opens a page: Stop playback while one plays, Last recording, then your recordings, newest first. your character is taken to a recording's age and map and put where it started; your controller does nothing for the game until it ends or you stop it, and the menu turns compact so you can watch | |
 | | Input recording: Drift correction | Off, Every update, Every second, Every 5 s: how often a replay puts your character and the camera back on the recording while they are within 1 m of it | Every update |
+
+For mouse-like motion aiming, set Motion style to Custom. Set Gyro active to Always or When the game allows, which activates
+custom gyro while aiming supported items. Gyro space sets how controller rotations map to camera movement. You can adjust
+horizontal and vertical sensitivity, the gyro dead zone and tightening, and pause by touching a supported controller's touchpad.
+Use Recalibrate gyro in either style. Set the controller down until the row says Done. Touchpad pause needs SDL to see the
+controller's touchpad: when motion comes from the HID fallback and SDL has no matching controller with touch data for it,
+touching the touchpad does not pause the gyro. That is expected on a Steam Deck started from Steam: its built-in gyro
+comes through the HID fallback, and Steam keeps SDL from opening the Deck's own controls, so its trackpads do not pause it.
 
 The menu opens on the **Display** tab: the **Screen** (with **HDR**, its tuning on the **Customize HDR** page, shown
 while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter,

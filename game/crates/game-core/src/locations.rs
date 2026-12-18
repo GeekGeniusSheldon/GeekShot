@@ -358,6 +358,14 @@ locations! {
     /// Widescreen: the system overlay kept.
     wide_keepSystemOverlay = "wide.keepSystemOverlay",
 
+    // ---- Custom gyro (host/gyro_aim.c resolves these by name) ----
+    /// The actor manager's slot for finding the controlled Link.
+    camera_gyroActorManager = "camera.gyroActorManager",
+    /// The Link actor's class, checked before reading his aiming state.
+    camera_gyroLinkClass = "camera.gyroLinkClass",
+    /// The engine's frame step: how far this camera update advances.
+    camera_gyroGlobalStep = "camera.gyroGlobalStep",
+
     // ---- the present and the output preview (host/nvn_native.c reads it, by its name) ----
     /// The slot of the game's framework object (its graphics at +0xd8), whose flag the preview's window swap sets.
     present_framework = "present.framework",

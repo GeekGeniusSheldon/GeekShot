@@ -13,9 +13,11 @@ static void ReleaseSRWLockShared(SRWLOCK *l) { (void)l; }
 static SRWLOCK state_lock;
 static int64_t motion_sample_ns, clock_now;
 static int motion_head, motion_count, motion_live, motion_headset, remote, aim_live, aim_asked, aim_hand = -1;
+static unsigned motion_hist_epoch, aim_epoch;
 static int64_t motion_pose_ns, aim_pose = -1;
 static HosMotionSample motion_hist[HOS_MOTION_HISTORY];
 static int64_t hos_now_ns(void) { return clock_now; }
+unsigned hos_gyro_aim_ownership_epoch(void) { return aim_epoch; }
 static int game_builder_pads_remote(void) { return remote; }
 int hos_headset_aim_live(int hand, int64_t pose_ns) { aim_asked++, aim_hand = hand, aim_pose = pose_ns; return aim_live; }
 #include "cut/motion_history.inc"
@@ -53,6 +55,11 @@ int main(void) {
     CHECK(aim_asked > 0 && aim_hand == 0 && aim_pose == 9000 * ms);
     motion_headset = 2, aim_live = 1;   /* (the right hand's) */
     CHECK(history() == 3 && aim_hand == 1);
+    /* a Custom gyro ownership change cuts the history: readings from before the boundary are never handed out */
+    aim_epoch = 1;
+    CHECK(history() == 0);
+    motion_hist_epoch = 1;
+    CHECK(history() == 3);
     motion_live = 0, aim_live = 1;   /* (no motion: none) */
     CHECK(history() == 0);
     return LS_DONE();

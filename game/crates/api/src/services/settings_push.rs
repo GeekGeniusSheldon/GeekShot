@@ -26,6 +26,8 @@ pub(crate) enum Fact {
     Vibration,
     /// Save my pipeline list's status.
     PipelineList,
+    /// Recalibrate gyro's status.
+    GyroCalibration,
     /// Frame generation's maker.
     FgMaker,
     /// Frame generation's makers not offered, and whether it was forced.
@@ -94,6 +96,7 @@ fn fact_of(name: &str) -> Option<Fact> {
     Some(match name {
         "status.vibration" => Vibration,
         "status.pipelineList" => PipelineList,
+        "status.gyroCalibration" => GyroCalibration,
         "status.fgMaker" => FgMaker,
         "status.fgUnavailable" => FgUnavailable,
         "status.fgSkip" => FgSkip,
@@ -326,6 +329,7 @@ const ALL: [Fact; FACTS] = {
     [
         Vibration,
         PipelineList,
+        GyroCalibration,
         FgMaker,
         FgUnavailable,
         FgSkip,
@@ -362,6 +366,7 @@ pub(crate) fn status_facts(s: Option<&host_sys::settings_link::LsRendererStatus>
     let mut put = |fact: Fact, v: i64| f[fact as usize] = v;
     put(Vibration, i64::from(s.vibration));
     put(PipelineList, i64::from(s.pipeline_list));
+    put(GyroCalibration, i64::from(s.gyro_calibration));
     put(FgMaker, i64::from(s.fg_maker));
     put(FgUnavailable, i64::from(s.fg_unavailable));
     put(FgSkip, i64::from(s.fg_skip));

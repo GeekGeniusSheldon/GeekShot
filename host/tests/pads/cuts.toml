@@ -131,6 +131,25 @@ replace = [["hos_headset_aim_live(motion_headset - 1, motion_pose_ns)", "hos_hea
 name = "the headset not told the readings' pose"
 replace = [["hos_headset_aim_live(motion_headset - 1, motion_pose_ns)", "hos_headset_aim_live(motion_headset - 1, 0)"]]
 
+# (the Custom gyro handoff boundary: acquisition, history cut and publication beside the reader)
+[motion_handoff]
+source = "host/pad_sdl.c"
+parts = [{block = "static void motion_history_acquire("}, {block = "static int motion_history_cut("},
+         {block = "static int motion_history_publish("}, {block = "int hos_sdl_motion_history("}]
+
+# (a controller's HID touch folded into the paired SDL pad, never another source's)
+[motion_hid_touch]
+source = "host/pad_sdl.c"
+parts = [{block = "static int hid_sdl_pad_index("}, {block = "static int motion_touch_source("},
+         {block = "static int motion_touched("}]
+
+# (the recalibration request's source and serial binding, interruption and completion)
+[motion_calibration]
+source = "host/pad_sdl.c"
+parts = [{block = "int hos_sdl_gyro_calibration("}, {block = "void hos_sdl_gyro_recalibrate("},
+         {block = "static void motion_calibration_no_read("}, {block = "static void motion_calibration_start("},
+         {block = "static void motion_calibration_check("}, {block = "static int motion_calibration_complete("}]
+
 [headset_pad]
 source = "host/headset_pad.h"
 whole = true

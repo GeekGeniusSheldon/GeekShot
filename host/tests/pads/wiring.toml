@@ -73,7 +73,7 @@ why = "with no SDL controllers (HOS_NO_SDL, none found, or not starting) the VR 
 
 [[rule]]
 file = "host/pad_sdl.c"
-has = ["    motion_headset = vr_read ? vr_hand + 1 : 0, motion_pose_ns = vr_pose_ns;",
+has = ["    motion_headset = headset, motion_pose_ns = pose_ns;",
        "        state_buttons = b;\n        state_r2 = pulled, state_touch = presses;",
        "    return pads_state_take(buttons, stick, deck_builtin_input, r2_pull, touch_presses);"]
 lacks = ["hos_pad_touch_presses", "hos_pad_r2_pull", "sample_stale"]

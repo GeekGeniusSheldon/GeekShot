@@ -25,6 +25,7 @@ use super::{dlss5, ray_tracing, sim_turf};
 pub const STATUS: &[&str] = &[
     "vibration",
     "pipelineList",
+    "gyroCalibration",
     "fgMaker",
     "fgUnavailable",
     "fgSkip",
@@ -196,6 +197,7 @@ fn status_field(s: &LsRendererStatus, f: &str) -> Option<Val> {
     match f {
         "vibration" => i(s.vibration.into()),
         "pipelineList" => i(s.pipeline_list.into()),
+        "gyroCalibration" => i(s.gyro_calibration.into()),
         "fgMaker" => i(s.fg_maker.into()),
         "fgUnavailable" => i(s.fg_unavailable.into()),
         "fgSkip" => i(s.fg_skip.into()),

@@ -278,6 +278,18 @@ pub fn jack_of(report: &[u8]) -> Option<i32> {
     report.get(at).map(|b| i32::from(b & 1))
 }
 
+/// The first active finger on touchpad 0: how far across (0 the left edge to 1000) plus 1; 0 none. `finger` answers
+/// `Some(x)` for an active finger.
+fn touch_across(mut finger: impl FnMut(std::ffi::c_int) -> Option<f32>) -> u32 {
+    for f in 0..2 {
+        if let Some(x) = finger(f) {
+            // (a NaN casts to 0; clamp keeps the position within the pad)
+            return (x.clamp(0.0, 1.0) * 1000.0) as u32 + 1;
+        }
+    }
+    0
+}
+
 /// What a pad says of itself each poll.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Info {
@@ -1498,10 +1510,12 @@ mod sdl {
                 } else {
                     0
                 };
-                let (mut down, mut x, mut y, mut pressure) = (false, 0f32, 0f32, 0f32);
-                let touched = (c.finger)(g, 0, 0, &raw mut down, &raw mut x, &raw mut y, &raw mut pressure);
-                // (`as`: a NaN is 0, anything past the ends is held to them by the clamp)
-                let touch = if touched && down { (x.clamp(0.0, 1.0) * 1000.0) as u32 + 1 } else { 0 };
+                // Keep the first active finger's position for Map and Pause.
+                let touch = super::touch_across(|finger| {
+                    let (mut down, mut x, mut y, mut pressure) = (false, 0f32, 0f32, 0f32);
+                    let touched = (c.finger)(g, 0, finger, &raw mut down, &raw mut x, &raw mut y, &raw mut pressure);
+                    (touched && down).then_some(x)
+                });
                 Info {
                     battery,
                     touch,
@@ -2251,6 +2265,20 @@ mod tests {
         let mut s = Session::new(&full);
         s.serve(&Request::default().bytes(), 1);
         assert_eq!(s.out(&out(1, op::HID_WRITE, &report(0x32, 142)).put()).0, BUSY);
+    }
+
+    #[test]
+    fn the_first_active_touchpad_finger_is_kept() {
+        let touch = |mask: usize| {
+            touch_across(|finger| {
+                let bit = 1 << finger;
+                (mask & bit != 0).then_some(if finger == 0 { 0.25 } else { 0.75 })
+            })
+        };
+        assert_eq!(touch(0), 0);
+        assert_eq!(touch(1), 251);
+        assert_eq!(touch(2), 751);
+        assert_eq!(touch(3), 251);
     }
 
     #[test]
