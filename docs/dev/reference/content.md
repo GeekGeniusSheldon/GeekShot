@@ -186,7 +186,8 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 - **Map frames** (`mapFrame`): the map screen's two lists, `Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml`
   (each place's maps, `BancName`, and their pictures, `TextureName`) and
   `Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml` (the top-down capture of each place, entry for entry:
-  `CameraPos` the picture's middle, `Height` what it shows along Z), both served as they are (not compressed), and the
+  `CameraPos` the picture's middle, `Height` what it shows along Z (an area's) or across X (a dungeon's)), both served
+  as they are (not compressed), and the
   picture (`UI/CustomTex/Map/Field/<picture>.bntx.zs`): its size from its BRTI, the part of it the map is drawn on from
   its pixels (`content::read::drawn_part`, decoded by the renderer's decoder if it takes them at once, else all of it).
   The picture lies over the world as a top-down view, +Z down it and +X to its right (seen in the game: Castle Town,

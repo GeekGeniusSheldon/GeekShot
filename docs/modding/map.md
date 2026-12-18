@@ -35,8 +35,8 @@ when the cursor is on it.
 The game's maps file (`content.read.mapParam`) splits the world into **pages**: `"Field"`, each dungeon's page, and
 others; Master Quest's dungeons have pages of their own (`InsideTheDekuTree_MQ`). `content.read.mapPages` lists them
 all, each with the capture its picture was made by: its `height` is the page's scale, the metres of the world the
-picture shows from top to bottom. A page with floors (a dungeon's) shows one at a time; `floor` numbers them as the
-game does, from its lowest.
+picture shows, from top to bottom for an area and from left to right for a dungeon. A page with floors (a dungeon's)
+shows one at a time; `floor` numbers them as the game does, from its lowest.
 
 A point of a page is given as `xz`: the **world's** X and Z, in metres, as the game keeps its own icons' spots (a
 chest's is its placement's position); the game moves the page's picture over them by the page's frame

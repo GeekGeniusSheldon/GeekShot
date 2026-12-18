@@ -856,7 +856,8 @@ pub fn placements_json(
 pub const MAP_MENU_FILE: &str = "Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml";
 /// The top-down captures the map screen's pictures were made by (not compressed): its root's `MapCaptureParamArray`,
 /// entry for entry the places of [`MAP_MENU_FILE`], each with `CameraPos` (`{ X, Y, Z }`, the picture's middle in the
-/// world) and `Height` (what the picture shows along Z, metres), `IsDungeon` for a dungeon's.
+/// world) and `Height` (what the picture shows, metres: along Z an area's, across X a dungeon's), `IsDungeon` for a
+/// dungeon's.
 pub const MAP_CAPTURE_FILE: &str = "Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml";
 
 /// The files the map picture `name` (a [`MapFrame`]'s `picture`, a [`MapFloor`]'s, `<Image map>`'s name) may be, as
@@ -1018,7 +1019,8 @@ pub struct MapFrame {
     pub x: f64,
     /// Its middle in the world, Z.
     pub z: f64,
-    /// What it shows along Z (the capture's `Height`), metres: the picture's height.
+    /// What it shows (the capture's `Height`), metres: along Z for an area's picture (its height), across X for a
+    /// dungeon's (its width).
     pub depth: f64,
     /// A dungeon's (the capture's `IsDungeon`): its pictures are its floors'.
     pub dungeon: bool,
@@ -1027,8 +1029,9 @@ pub struct MapFrame {
 impl MapFrame {
     /// As `content.read.mapFrame` gives it, the picture being `w` x `h` pixels: `{"location", "picture", "left",
     /// "right", "top", "bottom", "floors"}`, the world's X at the picture's left and right edges and its Z at the
-    /// picture's top and bottom edges (metres; the width shown is `depth * w / h`, the picture's pixels square): a
-    /// top-down view, the world's -Z at its top and -X at its left, as the game's map screen shows it. An area's
+    /// picture's top and bottom edges (metres; the picture's pixels square, so an area's picture is `depth` along Z,
+    /// its height, and `depth * w / h` across X, a dungeon's `depth` across X, its width, and `depth * h / w` along
+    /// Z): a top-down view, the world's -Z at its top and -X at its left, as the game's map screen shows it. An area's
     /// `picture` is its own and its `floors` empty; a dungeon's `picture` is `all`, the whole dungeon's (null when it
     /// has none), and `floors` each `{"name", "back", "main", "y", "places", "rooms"}` (a picture or a height missing:
     /// null; `places` the ids as `placements` writes them). `drawn` is the part of the picture the map is drawn on
@@ -1046,8 +1049,12 @@ impl MapFrame {
         if w == 0 || h == 0 {
             return None;
         }
-        let sx = self.depth * f64::from(w) / f64::from(h) / 2.0;
-        let sz = self.depth / 2.0;
+        let (sx, sz) = if self.dungeon {
+            // (a dungeon's capture: its Height is its picture's width, the X extent, the Z one by its ratio)
+            (self.depth / 2.0, self.depth * f64::from(h) / f64::from(w) / 2.0)
+        } else {
+            (self.depth * f64::from(w) / f64::from(h) / 2.0, self.depth / 2.0)
+        };
         let mut o = Out::new(JSON);
         let name = |o: &mut Out, s: Option<&str>| match s {
             Some(s) => o.str(s.as_bytes()),
@@ -1139,9 +1146,10 @@ pub fn master_quest_base(map: &str) -> Option<&str> {
     map.strip_suffix("_MQ").filter(|base| !base.is_empty())
 }
 
-/// `map`'s place on the map screen, from its menu file's bytes ([`MAP_MENU_FILE`]'s): the first place whose
-/// `BancName` names the map (an `_Alternative` its `ChangeBancInfo` lists: the map it stands for, its name without
-/// `_Alternative`) and the `TextureName` of the same rank. A Master Quest map that no place names
+/// `map`'s place on the map screen, from its menu file's bytes ([`MAP_MENU_FILE`]'s): the place whose `BancName`
+/// names the map and whose `LocationName` is the map itself, else the first place that names it (an `_Alternative`
+/// its `ChangeBancInfo` lists: the map it stands for, its name without `_Alternative`), and the `TextureName` of the
+/// same rank. A Master Quest map that no place names
 /// ([`master_quest_base`]) has its normal quest's map's place: the same rooms, drawn by the same pictures. `None`
 /// when no place names the map or its picture's name is empty.
 pub fn map_menu(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> {
@@ -1172,8 +1180,15 @@ fn map_menu_named(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> 
             maps.iter().position(|b| *b == Some(base.as_bytes()))
         });
         if let Some(at) = at {
-            found = Some((rank, place, at));
-            break;
+            // (the place named as the map wins over an earlier one that lists it, as HyruleCastle's lists
+            // GanonCastle; with none named so, the first that lists it)
+            let own = matches!(m.dict_get(place, b"LocationName"), Some((0xA0, s)) if named(m.string(s)));
+            if own || found.is_none() {
+                found = Some((rank, place, at));
+            }
+            if own {
+                break;
+            }
         }
     }
     let Some((rank, place, at)) = found else { return Ok(None) };
@@ -2282,7 +2297,7 @@ mod tests {
                 place("Hill", &["Hill_Child", "Shared"], &["Hill_Child_00", "Hill_Shared_00", ""], None),
                 place("Shared", &["Shared", "Shared"], &["Shared_00", "Shared_00", ""], None),
                 place("Bare", &["Bare_Child"], &[""], None),
-                place("Late", &["Late_Child"], &["Late_Child_00"], None),
+                place("Late", &["Late_Child", "Hill_Child"], &["Late_Child_00", "Late_Hill_00", ""], None),
             ]),
         );
         let mut cap = Dict::new();
@@ -2316,8 +2331,18 @@ mod tests {
         assert_eq!(frame("Meadow_Adult_Alternative"), Some(meadow("Meadow_Adult_00")), "an alternative: its base's");
         assert_eq!(frame("Meadow_Child_Alternative"), None, "an alternative the place does not list");
         let shared = frame("Shared").unwrap();
-        assert_eq!((shared.location.as_str(), shared.picture.as_str()), ("Hill", "Hill_Shared_00"), "the first place");
-        assert_eq!((shared.x, shared.z, shared.depth), (1.0, 2.0, 30.0));
+        assert_eq!(
+            (shared.location.as_str(), shared.picture.as_str()),
+            ("Shared", "Shared_00"),
+            "the place named as the map is, over an earlier place that lists it"
+        );
+        assert_eq!((shared.x, shared.z, shared.depth), (7.0, 8.0, 40.0));
+        let hill = frame("Hill_Child").unwrap();
+        assert_eq!(
+            (hill.location.as_str(), hill.picture.as_str(), hill.x, hill.z),
+            ("Hill", "Hill_Child_00", 1.0, 2.0),
+            "no place named as the map is: the first place that lists it"
+        );
         let cave =
             MapFrame { location: "Cave".into(), picture: "Cave".into(), x: 0.0, z: 0.0, depth: 50.0, dungeon: true };
         assert_eq!(frame("Cave"), Some(cave), "a dungeon's: its pictures' stem");
@@ -2353,8 +2378,10 @@ mod tests {
                 .contains(r#""drawn":{"left":0.25,"top":0.1,"right":0.75,"bottom":0.9}"#)
         );
         assert_eq!(f.json(0, 100, None, None, &[]), None);
-        // (a dungeon's: its whole's picture, and its floors)
+        // (a dungeon's: its capture's Height is its picture's width, 200 m, so it shows 100 m along Z)
         f.dungeon = true;
+        let (l, r, t, b) = (-39.5, 60.5, -45, 5);
+        let edges = format!(r#""left":{l},"right":{r},"top":{t},"bottom":{b}"#);
         let floor = |name: &str, back: Option<&str>, main: Option<&str>| MapFloor {
             name: name.into(),
             back: back.map(Into::into),

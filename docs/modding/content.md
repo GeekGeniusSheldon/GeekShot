@@ -969,20 +969,22 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   `picture` is the picture's name, which `<Image map={picture}>` shows ([pictures and icons](ui.md#pictures-and-icons));
   `left` and `right` are the world's X at the picture's left and right edges, `top` and `bottom` its Z at its top and
   bottom edges, in the units of the placements' positions. A point `[x, y, z]` is at `(x - left) / (right - left)`
-  across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies. `location` is the place
-  as the map screen names it (`KokiriForest`). The child's map has the child's picture and the adult's the adult's; an
-  `_Alternative` map the place lists has the picture of the map it stands for. A dungeon's map is drawn floor by floor:
-  `floors` lists them top to bottom, each `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it,
-  `3F`, `B1`; `back` the floor's ground and `main` its rooms over it, pictures `<Image map>` shows, `null` when the game
-  has none), and `picture` is the whole dungeon's (`null` when it has none), every picture over the same edges; an
-  area's `floors` is empty. Which floor a point is on, from the game's dungeon maps file: `places` are the ids of the
-  placements the map screen shows on that floor (its chests, its Gold Skulltulas, its doors), `rooms` the dungeon's
-  rooms on it (a placement's room is its `params.DefaultDungeonRoomIndex`; a room on several floors is on each), and
-  `y` the height the floor starts at, `null` (and no places or rooms) when the file says nothing of it. Some places lie
-  above the height of the floor over the one the map screen shows them on: by its `places` first. `drawn` is
-  the part of the picture the map is drawn on, its opaque pixels' box (a small area's map fills only its middle),
-  `{ left, top, right, bottom }` as fractions of the picture's width and height (all of it, 0 to 1, when its pixels
-  cannot be read): to scale that part up to a box. `null` when the map screen shows no picture of that map of its own.
+  across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies. Its pixels are square:
+  the game's capture gives an area's picture's height in metres and a dungeon's width, the other edge by the picture's
+  ratio. `location` is the place as the map screen names it (`KokiriForest`). The child's map has the child's picture
+  and the adult's the adult's; an `_Alternative` map the place lists has the picture of the map it stands for. A
+  dungeon's map is drawn floor by floor: `floors` lists them top to bottom, each
+  `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; `back` the floor's ground and
+  `main` its rooms over it, pictures `<Image map>` shows, `null` when the game has none), and `picture` is the whole
+  dungeon's (`null` when it has none), every picture over the same edges; an area's `floors` is empty. Which floor a
+  point is on, from the game's dungeon maps file: `places` are the ids of the placements the map screen shows on that
+  floor (its chests, its Gold Skulltulas, its doors), `rooms` the dungeon's rooms on it (a placement's room is its
+  `params.DefaultDungeonRoomIndex`; a room on several floors is on each), and `y` the height the floor starts at, `null`
+  (and no places or rooms) when the file says nothing of it. Some places lie above the height of the floor over the one
+  the map screen shows them on: by its `places` first. `drawn` is the part of the picture the map is drawn on, its
+  opaque pixels' box (a small area's map fills only its middle), `{ left, top, right, bottom }` as fractions of the
+  picture's width and height (all of it, 0 to 1, when its pixels cannot be read): to scale that part up to a box. `null`
+  when the map screen shows no picture of that map of its own.
 
   ```tsx
   const frame = await read.mapFrame("KokiriForest_Child");
@@ -1015,15 +1017,17 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   always the file's. Beside the file's keys: `page`; `file`, the maps file it was read from (a patch's `target`); a
   floor's `name` as the map screen shows it (`B1`, `1F`); `menu` and `capture`, the map screen's place
   (`{ location, picture }`) and the top-down capture its picture was made by (`{ x, z, height, dungeon }`: its middle
-  and how much of Z it shows, the files `mapFrame` reads); and `dungeon`, `{ param, name, field }`: the dungeon its map
+  and how much it shows, `height`: along Z an area's, across X a dungeon's, the files `mapFrame` reads); and `dungeon`,
+  `{ param, name, field }`: the dungeon its map
   belongs to, `name` the one whose `DungeonInfo.<name>` flags hold its map, compass and boss key (`flags.get(
   "DungeonInfo.InsideTheDekuTree.IsGetCompass")`), `null` when it names none (an area's: `field` is true) or one
   of another name: only the DungeonParam's own name (`param`) and that name without `_Child` or `_Adult` are tried, so
   a mod's DungeonParam whose target is a dungeon of another name reads `null` too. Each is `null` when the game has
   none, `menu` and `capture` each on its own (a place with no capture still has its `menu`). A Master Quest page that
   no place of the map screen names has its normal quest's map's `menu` and `capture`: the same rooms, drawn by the
-  same pictures. The page's **scale** is its capture's: its picture shows `capture.height` metres of the world from
-  top to bottom, so a picture drawn `h` pixels high draws `h / capture.height` pixels a metre (on a map screen that is
+  same pictures. The page's **scale** is its capture's: its picture shows `capture.height` metres of the world, from
+  top to bottom for an area and from left to right for a dungeon, so a picture drawn `h` pixels high draws
+  `h / capture.height` pixels a metre (a dungeon's, `w` pixels wide, `w / capture.height`; on a map screen that is
   open, `toScreen` places a point for you). `null` when no maps file has such a page; a page past 256 KiB as JSON, or
   one that takes more than 4 Mi steps to read (a byte of the file's key table, an entry or an item looked at, a byte
   of a key compared: a mod's page whose lists point at one big entry many times, or a file whose keys pass 4 MiB, for
@@ -1049,7 +1053,7 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
 
   ```ts
   for (const { page, capture } of await read.mapPages())
-    if (capture) log.info(`${page}: ${capture.height} m from top to bottom`);
+    if (capture) log.info(`${page}: ${capture.height} m ${capture.dungeon ? "left to right" : "top to bottom"}`);
   ```
 - **The language**: the game's own (the Insert menu's Game language) unless you give one: an archive's
   code (`USen`, `EUen`, `EUfr`, `USfr`, `JPja`...) or a language (`en`, `en-GB`, `fr`, `fr-CA`, `es-419`, `pt-BR`,
