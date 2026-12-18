@@ -1057,7 +1057,7 @@ HUD roots in mount order (`#1`, `#2`, …). Fixed roots (`stack: false`) stay of
 toward that numbering. If you mount a fixed root first, the first stacked root still gets `#1` when it has no `id`.
 
 Give each stacked root a stable `id` so its saved position survives changes to the mount order. Use `title`
-for the label players see.
+for the label players see. The page lists your roots under your mod's name, so a label need not repeat it.
 
 ```tsx
 mount(<Tracker />, { surface: "hud", id: "tracker", title: "Item tracker", region: "top-right" });

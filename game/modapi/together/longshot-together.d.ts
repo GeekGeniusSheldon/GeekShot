@@ -98,7 +98,10 @@ declare module "longshot/mods" {
     readonly pad?: string | null;
   }
 
-  /** An entry of Longshot's `"hud"`: what the Mods tab's HUD page calls one of this mod's HUD roots (its `<Hud id>`). */
+  /**
+   * An entry of Longshot's `"hud"`: what the Mods tab's HUD page calls one of this mod's HUD roots (its `<Hud id>`),
+   * under this mod's name.
+   */
   export interface HudEntry {
     readonly id: string;
     readonly label: string;

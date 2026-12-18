@@ -57,6 +57,9 @@ export function failedLine(n: number): string {
 /** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */
 export const HELP_BYTES = 1024;
 
+/** The most bytes of UTF-8 an input's `label` takes (the UI refuses more: `longshot/ui`'s create faults). */
+const LABEL_BYTES = 256;
+
 /** `s`'s length in bytes of UTF-8, as the UI counts it. */
 export function utf8Bytes(s: string): number {
   let n = 0;
@@ -258,10 +261,27 @@ export function riskMark(risk: string): string {
   return risk === "high" ? t("High risk") : "";
 }
 
-/** A mod's name by its manifest id (its row's, else the id). */
-export function nameOf(tab: ModsHostTab, id: string): string {
+/** A mod's name by its manifest id (its row's, else the id), followed by the id, "Twins (owner/name)", where it could
+ *  be taken for another mod of the list's (as the mod inspector tells twins apart): another has the same name, or this
+ *  one ends with another's id in brackets. At most `room` bytes of UTF-8: the name cut, the id kept whole. */
+export function nameOf(tab: ModsHostTab, id: string, room = Infinity): string {
   const r = tab.mods.find((m) => m.page?.id === id);
-  return r ? modName(r) : id;
+  if (!r)
+    return id;
+  const name = modName(r);
+  const alike = tab.mods.some((m) => m !== r
+    && (modName(m) === name || (m.page !== null && name.endsWith(` (${m.page.id})`))));
+  if (!alike)
+    return cutTo(name, room);
+  const beside = ` (${id})`;
+  return cutTo(name, room - utf8Bytes(beside)) + beside;
+}
+
+/** A HUD row's control name: its mod's ({@link nameOf}), then its root's label, in {@link LABEL_BYTES}: the mod's name
+ *  cut to the room the rest leaves (a name of 128 bytes, the id beside it and a label of 64 can be 326 together). */
+export function hudLabel(tab: ModsHostTab, id: string, label: string): string {
+  const after = `: ${label}`;
+  return nameOf(tab, id, LABEL_BYTES - utf8Bytes(after)) + after;
 }
 
 /** The row id of a manifest id (what an edit names). */
@@ -288,4 +308,3 @@ export function hostWords(s: ModsHostSetting): ModsHostSetting {
 export function settingOfFocus(focus: string | undefined): string | null {
   return focus?.startsWith("@setting:") ? focus.slice("@setting:".length) : null;
 }
-

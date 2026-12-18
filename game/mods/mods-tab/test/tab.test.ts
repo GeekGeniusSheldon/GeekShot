@@ -467,6 +467,57 @@ export default {
     assert.equal(all(game, "local/fov:scale").length, 1, "what it names, under it");
   },
 
+  "HUD layout lists each mod's roots under its name, the id beside a name two mods share, each row its root's label":
+    async (game: Game, assert: Assert) => {
+    await start(game, { mods: [...MODS.slice(0, 1), { id: "mooki/a-long-mod-id", name: "Tracker" },
+      { id: "mooki/twin", name: "Twin" }, { id: "kiwi/twin", name: "Twin" }], hud: [
+      { modId: "mooki/a-long-mod-id", key: "pins", label: "Pin list" },
+      { modId: "mooki/a-long-mod-id", key: "notice", label: "Notices" },
+      { modId: "mooki/twin", key: "hud", label: "HUD" }, { modId: "kiwi/twin", key: "hud", label: "HUD" }] });
+    await press(game, "@hud");
+    const texts = all(game, { kind: "Text" }).map((n: any) => n.text);
+    assert.deepEqual(texts.slice(texts.indexOf("HUD layout") + 1).filter((x: string) => x !== "Its own place"),
+      ["Tracker", "Pin list", "Notices", "Twin (mooki/twin)", "HUD", "Twin (kiwi/twin)", "HUD"]);
+    assert.deepEqual([0, 1, 2, 3].map((k) => key(game, `@hud:${k}`).props.label),
+      ["Tracker: Pin list", "Tracker: Notices", "Twin (mooki/twin): HUD", "Twin (kiwi/twin): HUD"],
+      "each row's control named with its mod, as its help card says it");
+    game.ui.change(key(game, "@hud:3"), 1);
+    await drawn(game);
+    assert.deepEqual(game.modsTab.edits(), ["hud kiwi/twin hud top-left"], "the last row moves the last mod's root");
+  },
+
+  "HUD layout opens with the longest names two mods share: the name cut on a character, its id and label whole":
+    async (game: Game, assert: Assert) => {
+    // (a mod's name at its 128 bytes, ids of 128 and a root's label at its 64: a row's control named with them whole
+    //  would be 325 bytes, past the 256 the UI takes, and the UI would refuse the page)
+    const name = "𝄞".repeat(32);
+    const ids = ["a".repeat(63) + "/" + "b".repeat(64), "a".repeat(63) + "/" + "c".repeat(64)];
+    const label = "L".repeat(64);
+    await start(game, { mods: [...MODS.slice(0, 1), ...ids.map((id) => ({ id, name }))],
+      hud: ids.map((modId) => ({ modId, key: "hud", label })) });
+    await press(game, "@hud");
+    assert.deepEqual(game.faults, [], "the page drawn, no fault");
+    const texts = all(game, { kind: "Text" }).map((n: any) => n.text);
+    assert.ok(ids.every((id) => texts.includes(`${name} (${id})`)), "each heading the whole name and its id");
+    // (the name cut to the 59 bytes its id and the label leave: 14 of its characters and "…", 256 bytes in all)
+    const cut = "𝄞".repeat(14) + "…";
+    assert.deepEqual([0, 1].map((k) => key(game, `@hud:${k}`).props.label), ids.map((id) => `${cut} (${id}): ${label}`),
+      "each row's control named with the name cut on a character, its id and the label whole");
+  },
+
+  "HUD layout gives its id to a mod whose name ends in another's id, so its heading and rows don't read as that mod's":
+    async (game: Game, assert: Assert) => {
+    const ids = ["alpha/twin", "beta/twin", "gamma/x"];
+    await start(game, { mods: [...MODS.slice(0, 1), { id: ids[0], name: "Twin" }, { id: ids[1], name: "Twin" },
+      { id: ids[2], name: "Twin (alpha/twin)" }], hud: ids.map((modId) => ({ modId, key: "hud", label: "HUD" })) });
+    await press(game, "@hud");
+    const texts = all(game, { kind: "Text" }).map((n: any) => n.text);
+    assert.deepEqual(texts.slice(texts.indexOf("HUD layout") + 1).filter((x: string) => x !== "Its own place"),
+      ["Twin (alpha/twin)", "HUD", "Twin (beta/twin)", "HUD", "Twin (alpha/twin) (gamma/x)", "HUD"]);
+    assert.deepEqual([0, 1, 2].map((k) => key(game, `@hud:${k}`).props.label),
+      ["Twin (alpha/twin): HUD", "Twin (beta/twin): HUD", "Twin (alpha/twin) (gamma/x): HUD"]);
+  },
+
   "a long list is shown whole or not at all, the mod's names once each": async (game: Game, assert: Assert) => {
     const many = Array.from({ length: 40 }, (_, i) => ({ id: `local/m${i}`, name: `Mod ${i}` }));
     game.modsTab.put({ mods: many });

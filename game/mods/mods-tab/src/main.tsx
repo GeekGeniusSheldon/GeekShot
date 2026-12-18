@@ -27,7 +27,7 @@ import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, failedLine, hostWords, join, listStatus, modHelp, modName, nameOf, placeLabel,
+import { LIST, about, failedLine, hostWords, hudLabel, join, listStatus, modHelp, modName, nameOf, placeLabel,
   restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
@@ -603,16 +603,25 @@ function CommandPage({ cx, index }: { cx: Cx; index: number }) {
 
 function HudPage({ cx }: { cx: Cx }) {
   const options = cx.tab.hudPlaces.map(placeLabel);
+  const mods = [...new Set(cx.tab.hud.map((h) => h.modId))];
   return (
     <Column>
       <Head cx={cx} title={t("HUD layout")}>
-        {cx.tab.hud.map((h, k) => (
-          <Field key={`${h.modId}:${h.key}`} label={`${h.modId}: ${h.label}`}>
-            <Choice label={`${h.modId}: ${h.label}`} {...focusOf(cx, `@hud:${k}`)} options={options}
-              value={Math.max(cx.tab.hudPlaces.indexOf(h.place), 0)} disabled={!cx.writable}
-              onChange={(i) => edit("hud", { id: h.modId, key: h.key, place: cx.tab.hudPlaces[i] ?? "own" })} />
-          </Field>
-        ))}
+        {mods.map((id) => {
+          const name = nameOf(cx.tab, id);
+          // (a row's control named with its mod, as the Bindings page's: its help card and a screen reader say whose)
+          return (
+            <Section key={id} title={name} collapsible={false}>
+              {cx.tab.hud.map((h, k) => h.modId !== id ? null : (
+                <Field key={h.key} label={h.label}>
+                  <Choice label={hudLabel(cx.tab, id, h.label)} {...focusOf(cx, `@hud:${k}`)} options={options}
+                    value={Math.max(cx.tab.hudPlaces.indexOf(h.place), 0)} disabled={!cx.writable}
+                    onChange={(i) => edit("hud", { id: h.modId, key: h.key, place: cx.tab.hudPlaces[i] ?? "own" })} />
+                </Field>
+              ))}
+            </Section>
+          );
+        })}
       </Head>
     </Column>
   );
