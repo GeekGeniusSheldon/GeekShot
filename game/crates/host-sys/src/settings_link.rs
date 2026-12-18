@@ -1043,6 +1043,15 @@ pub fn action(a: Action<'_>) -> i32 {
     #[cfg(feature = "fake")]
     {
         let _ = raw;
+        if let Action::Effect { mod_id, index, on } = a {
+            // (the renderer keeps the player's switch of the mod's `index`th effect; it runs while both switches are on)
+            let mut list = fake::lock(&fake::EFFECTS);
+            let at = usize::try_from(index).ok();
+            if let Some((_, e)) = list.iter_mut().filter(|(m, _)| m == mod_id).nth(at.unwrap_or(usize::MAX)) {
+                e.player_on = u8::from(on);
+                e.state = if e.on != 0 && on { 1 } else { 0 };
+            }
+        }
         fake::lock(&fake::ACTIONS).push(format!("{a:?}"));
         1
     }

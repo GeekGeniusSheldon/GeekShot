@@ -201,6 +201,101 @@ export default {
     assert.deepEqual(game.modsTab.edits(), ["switch local/lib off"]);
   },
 
+  "a screen effect's player switch can be turned off and back on": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "off after the press");
+    await press(game, "@effect:0");
+    assert.deepEqual(game.modsTab.edits(), ["effect local/heart-log 0 off", "effect local/heart-log 0 on"]);
+    assert.equal(key(game, "@effect:0").props.selected, true, "on again");
+  },
+
+  "a screen effect's player switch shows the renderer's value when its page is opened again": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    await press(game, "@back");
+    await press(game, "local/heart-log");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "still off on the reopened page");
+    await press(game, "@effect:0");
+    assert.deepEqual(game.modsTab.edits(), ["effect local/heart-log 0 off", "effect local/heart-log 0 on"]);
+  },
+
+  "a screen effect's switch shows the renderer's value when its section is shut and opened again": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    await press(game, "@section:Screen effects");
+    // (30 frames: the closing animation over. The fake game's layout does not end it, so the rows stay mounted here and
+    //  the box's remount is only to be seen in the game)
+    await game.frames(30);
+    await press(game, "@section:Screen effects");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "still off after the section is opened again");
+    await press(game, "@effect:0");
+    assert.deepEqual(game.modsTab.edits(), ["effect local/heart-log 0 off", "effect local/heart-log 0 on"]);
+  },
+
+  "a screen effect's switch shows a replacement effect's value with no other change": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "off after the press");
+    await game.frames(10);   // (the reread after the press is over: only the periodic one can show the replacement)
+    // (the renderer's effect is replaced; the tab's other data is the same, and no event fires)
+    game.modsTab.put({ mods });
+    await game.frames(40);
+    assert.equal(key(game, "@effect:0").props.selected, true, "the new effect's own value");
+  },
+
+  "a screen effect's switch shows a replacement made after the mod had none for 40 frames": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    await game.frames(10);
+    game.modsTab.put({ mods: [{ ...mods[0], page: { effects: [] } }] });
+    await game.frames(40);
+    game.modsTab.put({ mods });
+    await game.frames(40);
+    assert.equal(key(game, "@effect:0").props.selected, true, "the new effect's own value");
+  },
+
+  "a screen effect's switch and its mod's switch are listed in the order they were pressed": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    await press(game, "@switch");
+    assert.deepEqual(game.modsTab.edits(), ["effect local/heart-log 0 off", "switch local/heart-log off"]);
+  },
+
+  "a screen effect that replaces another shows its own player switch": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{}] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    await press(game, "@effect:0");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "off after the press");
+    // (the mod restarted: its state shows it, and its effect is a new one, on)
+    game.modsTab.put({ mods: mods.map((m) => ({ ...m, detail: "Started again." })) });
+    await drawn(game);
+    assert.equal(key(game, "@effect:0").props.selected, true, "the new effect's own value");
+    await press(game, "@effect:0");
+    assert.deepEqual(game.modsTab.edits(), ["effect local/heart-log 0 off", "effect local/heart-log 0 off"]);
+  },
+
+  "a screen effect the player switched off is waiting, not the mod's switch off": async (game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: { effects: [{ playerOn: false }] } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    assert.notEqual(key(game, "@effect:0").props.selected, true, "off as the renderer has it");
+    assert.doesNotMatch(String(key(game, "@effect:0").props.help ?? ""), /The mod has it off/);
+  },
+
   "Restart now is the list's own line": async (game: Game, assert: Assert) => {
     await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true });
     assert.equal(game.ui.text(key(game, "@restart")), "Build, then start");

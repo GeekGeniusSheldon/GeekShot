@@ -16,12 +16,12 @@
 // The menu's search leads here: the menu's event `goto` ({ page, focus }) shows that page with that control focused.
 // TSX, compiled by the game as it loads it.
 
-import { Box, ModPage, Text, memo, mount, notify, styles, useFrame, useHost, useRef, useState } from "longshot/ui";
+import { Box, ModPage, Text, memo, mount, notify, styles, useEffect, useFrame, useHost, useRef, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
 import { BindingRow, BuiltinTheme, Button, Checkbox, Choice, Column, Fact, Field, Link, Note, Pages, ReorderList, Row, Section,
  Slider, SubPage, TextInput } from "longshot/ui/kit";
 import * as host from "longshot/mods-host";
-import type { ModsHostArg, ModsHostMod, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
+import type { ModsHostArg, ModsHostMod, ModsHostPage, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 import dev from "longshot/dev";
 import game, { update } from "longshot/game";
 import log from "longshot/log";
@@ -110,6 +110,19 @@ const focusOf = (cx: Cx, key: string, help?: string) =>
  *  a line is drawn again only when its own row changed). */
 const cur: { st: State; set: (next: State) => void; tab: ModsHostTab | null } =
   { st: START, set: () => undefined, tab: null };
+
+/** How many times the tab is to be read again, once a frame: after a screen effect's switch the renderer's value comes
+ *  a frame or two later and fires no event. */
+const reread = { frames: 0, bump: () => undefined as void };
+const REREAD_FRAMES = 6;
+/** How many mod pages with screen effects are open, and the frames since the tab was last read for them: while any is open the tab
+ *  is read again about twice a second, since a mod restarted (its effect replaced) fires no event either. */
+const shown = { n: 0, idle: 0 };
+const REREAD_EVERY = 30;
+function rereadTab() {
+  reread.frames = REREAD_FRAMES;
+  reread.bump();
+}
 
 function open(_cx: Cx | null, page: Page) {
   cur.set({ ...cur.st, page, target: undefined });
@@ -382,6 +395,18 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
 
 function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const p = r.page;
+  // (once this page has had a screen effect, the tab is read again about twice a second while the page is open, even
+  //  while its effect list is empty: a mod that replaces its effect releases the old one before making the new one)
+  const hadEffects = useRef(false);
+  if (p && p.effects.length)
+    hadEffects.current = true;
+  const polled = hadEffects.current;
+  useEffect(() => {
+    if (!polled)
+      return undefined;
+    shown.n++;
+    return () => { shown.n--; };
+  }, [polled]);
   const offAsked = cx.st.offAsked && Date.now() - cx.st.offAsked.at < OFF_ASKED_MS ? cx.st.offAsked.id : null;
   const help = modHelp(cx.tab.listBad, r, offAsked, true);
   const granted = p ? p.permissions.filter((q) => q.granted).length : 0;
@@ -450,11 +475,7 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
       {p && p.effects.length ? (
         <Section title={t("Screen effects")}>
           {p.effects.map((f) => (
-            <Checkbox key={`fx${f.index}`} label={t("Effect {n} ({where})", { n: f.index + 1, where: t(EFFECT_POINT[f.point]) })}
-              {...focusOf(cx, `@effect:${f.index}`, join(f.why, f.gpuMs > 0 ? t("{ms} ms of the GPU a frame.", { ms: f.gpuMs.toFixed(2) }) : "",
-                f.on ? "" : t("The mod has it off.")))}
-              value={f.playerOn} disabled={!cx.writable}
-              onChange={(on) => edit("effect", { id: p.id, index: f.index, on })} />
+            <EffectSwitch key={`fx${f.index}`} cx={cx} id={p.id} f={f} />
           ))}
         </Section>
       ) : null}
@@ -627,6 +648,22 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
   );
 }
 
+/** A screen effect's player switch, shown as the renderer has it: the tab is read again after each press (see
+ *  ModsTab), since the renderer's change fires no event. Nothing is kept here, so a box drawn again (its section opened
+ *  again, its mod restarted) shows the renderer's value, never an earlier press; the tab is read when a box is drawn
+ *  and about twice a second while one is shown. */
+function EffectSwitch({ cx, id, f }: { cx: Cx; id: string; f: ModsHostPage["effects"][number] }) {
+  // (drawn, or drawn again as its section is opened: the renderer's value is read now, not the one the tab was read with)
+  useEffect(() => { rereadTab(); }, []);
+  return (
+    <Checkbox label={t("Effect {n} ({where})", { n: f.index + 1, where: t(EFFECT_POINT[f.point]) })}
+      {...focusOf(cx, `@effect:${f.index}`, join(f.why, f.gpuMs > 0 ? t("{ms} ms of the GPU a frame.", { ms: f.gpuMs.toFixed(2) }) : "",
+        f.on ? "" : t("The mod has it off.")))}
+      value={f.playerOn} disabled={!cx.writable}
+      onChange={(on) => { edit("effect", { id, index: f.index, on }); rereadTab(); }} />
+  );
+}
+
 /** A page's body. */
 function Body({ cx, p }: { cx: Cx; p: Page }) {
   const r = "id" in p ? cx.tab.mods.find((m) => m.id === p.id) : undefined;
@@ -643,7 +680,23 @@ function Body({ cx, p }: { cx: Cx; p: Page }) {
 function ModsTab() {
   const [st, set] = useState<State>(START);
   const pages = useRef(new Map<string, Page>());
-  const tab = useHost(host.tab, [host.stateChanged, host.profileChanged]);
+  const [again, setAgain] = useState(0);
+  reread.bump = () => setAgain((n) => n + 1);
+  useFrame(() => {
+    if (shown.n > 0 && ++shown.idle >= REREAD_EVERY) {
+      shown.idle = 0;
+      reread.frames = Math.max(reread.frames, 1);
+    }
+    if (reread.frames > 0) {
+      reread.frames--;
+      setAgain((n) => n + 1);
+    }
+  });
+  const read = useHost(host.tab, [host.stateChanged, host.profileChanged], [again]);
+  // (undefined in the render whose `again` moved on: the tab drawn last stays until the next frame's read)
+  const kept = useRef<ModsHostTab | null>(null);
+  const tab = read ?? kept.current ?? host.tab();
+  kept.current = tab;
   const state = useHost(host.state, [host.stateChanged, host.profileChanged]);
   cur.st = st;
   cur.set = set;

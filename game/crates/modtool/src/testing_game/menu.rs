@@ -567,8 +567,27 @@ fn take_actions(sets: &mut Vec<String>) {
             PAGES.lock().unwrap_or_else(PoisonError::into_inner).push(k.to_owned());
         } else if a == "Close" {
             sets.push("close".to_owned());
+        } else if a.starts_with("Effect {") {
+            // (the Mods tab's screen effect switch: `Effect { mod_id: "a/b", index: 0, on: false }`)
+            let at = |k: &str| a.split(k).nth(1).and_then(|v| v.split([',', ' ', '"']).find(|w| !w.is_empty()));
+            let (id, index) = (a.split('"').nth(1).unwrap_or(""), at("index: ").unwrap_or("?"));
+            EFFECT_EDITS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(format!("effect {id} {index} {}", if a.contains("on: true") { "on" } else { "off" }));
         }
     }
+}
+
+/// The Mods tab's screen effect switches the renderer was told, not yet in the tab's edits.
+static EFFECT_EDITS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Moves the effect switches the renderer was told into the tab's edits, so they stay in the order the mod asked them
+/// among its other edits: called before each of those is added, and before `edits()` lists them.
+fn drain_effect_edits() {
+    take_actions(&mut SETS.lock().unwrap_or_else(PoisonError::into_inner));
+    let fx = std::mem::take(&mut *EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner));
+    with(|t| t.edits.extend(fx));
 }
 
 /// `game.menu.pagesTold`: the pages the renderer was told the menu shows, in order (it runs the microphone test while
@@ -654,6 +673,8 @@ pub fn reset() {
     game_core::save_now::set_for_tests(None);
     host_sys::settings_link::fake_set(None, None);
     let _ = host_sys::settings_link::fake_take_actions();
+    host_sys::settings_link::fake_set_effects(Vec::new());
+    EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner).clear();
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
     LANG.lock().unwrap_or_else(PoisonError::into_inner).clear();
     ANSWERS.lock().unwrap_or_else(PoisonError::into_inner).clear();
@@ -684,6 +705,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn edit(&self, e: Edit) {
+        drain_effect_edits();
         let s = match e {
             Edit::Switch { id, on } => format!("switch {id} {}", if on { "on" } else { "off" }),
             Edit::Move { id, up } => format!("move {id} {}", if up { "up" } else { "down" }),
@@ -703,6 +725,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn restart(&self) {
+        drain_effect_edits();
         with(|t| t.edits.push("restartToApply".to_owned()));
     }
 
@@ -711,6 +734,7 @@ impl ModsTabHost for FakeModsTab {
     }
 
     fn cheat_set(&self, index: usize, on: bool) {
+        drain_effect_edits();
         with(|t| {
             t.edits.push(format!("cheat {index} {}", if on { "on" } else { "off" }));
             if let Some(c) = t.cheats.get_mut(index) {
@@ -906,6 +930,19 @@ pub fn put(a: &J) -> Result<J, String> {
             on: b(c, "on").unwrap_or(false),
         })
         .collect();
+    // (a page's `effects: [{ on?, playerOn? }]` (both on by default): the renderer's screen effects of that mod, as it runs them)
+    let mut fx = Vec::new();
+    for m in a.get("mods").and_then(J::as_array).into_iter().flatten() {
+        for e in m.pointer("/page/effects").and_then(J::as_array).into_iter().flatten() {
+            // (`on`: the mod's own switch; `playerOn`: the player's: independent, and it runs only with both)
+            let on = u8::from(b(e, "on").unwrap_or(true));
+            let player_on = u8::from(b(e, "playerOn").unwrap_or(true));
+            let state = if on & player_on == 1 { 1 } else { 0 };
+            let st = host_sys::settings_link::LsEffectStatus { on, player_on, state, ..Default::default() };
+            fx.push((text(m, "id"), st));
+        }
+    }
+    host_sys::settings_link::fake_set_effects(fx);
     with(|t| {
         t.snap = Arc::new(snap);
         t.builder = b(a, "builder").unwrap_or(false);
@@ -940,7 +977,10 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
 /// What the mod asked of the tab, in order, since the last look.
 #[must_use]
 pub fn edits() -> J {
-    json!(with(|t| std::mem::take(&mut t.edits)))
+    drain_effect_edits();
+    take_actions(&mut SETS.lock().unwrap_or_else(PoisonError::into_inner));
+    let out = with(|t| std::mem::take(&mut t.edits));
+    json!(out)
 }
 
 /// `game.frameStats(s)`: the renderer's frame statistics as longshot/stats reads them (null: none, no renderer). `s` as
