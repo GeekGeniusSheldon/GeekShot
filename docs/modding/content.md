@@ -1010,8 +1010,15 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   | `CollectSign[i]`, `CollectSignAll[i]` | a Gold Skulltula: `InstanceID`, `Trans`, `OriginTrans`, `IsUseOriginTrans`, `IsInBox` | `<page>/CollectSign/<i>`, `<page>/CollectSignAll/<i>` |
   | `CollectHeart[i]`, `CollectHeartAll[i]` | a Piece of Heart: `InstanceID`, `ActorHash`, `GameDataHashName`, `Trans`, `Type`, `IsInvisible` | `<page>/CollectHeart/<i>`, `<page>/CollectHeartAll/<i>` |
   | `TBox[i]` | a chest: `InstanceID`, `Trans` | `<page>/TBox/<i>` |
-  | `Floor[f]` | a dungeon's floor, the lowest first: `TransY` (the height it starts at), its own `Facility`, `CollectSign`, `CollectHeart`, `TBox` | `<page>/Floor/<f>/TBox/-` |
+  | `EntranceAnchor[i]` | an entrance the map shows an icon of: `InstanceID`, `IconType`, `IconRotate`, `Location` (the place it leads to), `Trans`, `IsVisible` | `<page>/EntranceAnchor/<i>` |
+  | `PlayerIconAnchor[i]` | where the map shows Link after a warp: `InstanceID`, `Trans`, `Rotate` | `<page>/PlayerIconAnchor/<i>` |
+  | `CenterTrans[i]` | an area of the page (a few areas have them): `AreaID`, `RoomNo`, `Trans`, `ZoomScale` | `<page>/CenterTrans/<i>` |
+  | `Floor[f]` | a dungeon's floor, the lowest first: `TransY` (the height it starts at), its own `Facility`, `CollectSign`, `CollectHeart`, `TBox`, `EntranceAnchor`, `PlayerIconAnchor` | `<page>/Floor/<f>/TBox/-` |
+  | `Floor[f].Door[i]` | a door or shutter on the floor: `InstanceID`, `Trans`, `Rotate`, `IsBossRoom`, `IsChainLocked`, `ChainLockHash` | `<page>/Floor/<f>/Door/<i>` |
+  | `Floor[f].StoneTablet[i]` | a tablet that changes the water's level: `InstanceID`, `Trans`, `WaterLevelChange` | `<page>/Floor/<f>/StoneTablet/<i>` |
   | `Room[r]` | a dungeon's room `r` (a placement's `params.DefaultDungeonRoomIndex`): `Floor` (the floors it is on, `MinFloor` the first), `CenterTrans`, `ZoomScale`, `IsInvisibleMiniMap` | `<page>/Room/<r>/ZoomScale` |
+  | `Room[r].Entrance[i]` | a way into the room (a `DungeonRoomArea` placement): `InstanceID`, `Trans` | `<page>/Room/<r>/Entrance/<i>` |
+  | `Room[r].AreaAnchor[i]` | an area of the room: `AreaID`, `Trans`, `ZoomScale` | `<page>/Room/<r>/AreaAnchor/<i>` |
   | `MapMode`, `MinFloor`, `FloorNum`, `BossRoomId` | the page's own numbers | `<page>/MinFloor` |
 
   `InstanceID` is the placement's id, 16 lower-case hex digits as [`placements`](#reading-the-games-data) gives it, and

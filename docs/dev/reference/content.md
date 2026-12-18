@@ -214,16 +214,15 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
   its file, place and capture (`served::map_pages`, `content::read::map_pages_json`); its log line counts each file's
   pages and names those with no capture. The file's root is a dictionary of pages by map; the read
   gives a fixed set of its keys, each of one type (`content::read`'s `PAGE_VALUES`, `PAGE_LISTS`, `FLOOR_LISTS`,
-  `ROOM` and the entries' fields), by their own names so a path read is a typed patch's path; a key of another type is
-  left out, and a list's item that is no dictionary is `null`, so indices stay the file's. Its `Door`,
-  `EntranceAnchor`, `StoneTablet`, `PlayerIconAnchor`, `CenterTrans` (a page's areas) and a room's `Entrance` and
-  `AreaAnchor` are not given yet. Beside them: the map screen's place and capture of the page's map (`map_frame`), and
+  `ROOM`, `ROOM_LISTS` and the entries' fields), every key the game's two files have, by their own names so a path
+  read is a typed patch's path; a key of another type is left out, and a list's item that is no dictionary is `null`,
+  so indices stay the file's. Beside them: the map screen's place and capture of the page's map (`map_frame`), and
   its dungeon: its map's game parameters
   (`Banc/GameBancParam/<map>.game__banc__GameBancParam.bgyml`, through `$parent` up to four deep) name a DungeonParam
   (`Scene/Component/DungeonParam/<param>.game__scene__DungeonParam.bgyml`), whose `TargetGameData` is the murmur3 of the
   dungeon's name (`DungeonInfo.<name>`: its map, compass and boss key), the param's name or that name without `_Child` or
-  `_Adult` (`GerudoFortress`); `IsFieldData` marks an area's. A page is at most 256 KiB as JSON (the largest is some
-  24 KiB with every key), written a value at a time into the capped JSON, and its read, the root's lookup with it,
+  `_Adult` (`GerudoFortress`); `IsFieldData` marks an area's. A page is at most 256 KiB as JSON (the largest, the Spirit
+  Temple's, some 18 KiB), written a value at a time into the capped JSON, and its read, the root's lookup with it,
   takes no more than 4 Mi steps (`MAP_STEPS`: first a byte of the key table each, every key's end looked for once;
   then an entry or an item looked at, a byte of a key compared, never a key's whole; a list's items may all point at
   one big entry), past it `MapPageTooLong`; a list, an entry, a value or a key

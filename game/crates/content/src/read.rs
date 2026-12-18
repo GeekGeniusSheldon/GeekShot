@@ -1292,9 +1292,43 @@ const COLLECT_HEART: &[(&str, Kind)] = &[
     ("Type", Kind::Int),
     ("IsInvisible", Kind::Bool),
 ];
+/// An entrance the map screen shows an icon of (`EntranceAnchor`, a `MapIconEntranceAnchor`): the icon, which way it
+/// turns, the place it leads to and whether it shows.
+const ENTRANCE_ANCHOR: &[(&str, Kind)] = &[
+    ("InstanceID", Kind::Hex),
+    ("IconType", Kind::Int),
+    ("IconRotate", Kind::Int),
+    ("Location", Kind::Str),
+    ("Trans", Kind::Vec3),
+    ("IsVisible", Kind::Bool),
+];
+/// Where the map shows Link after a warp (`PlayerIconAnchor`, a `PlayerIconMapWarpPosAnchor`), and which way he faces.
+const PLAYER_ICON_ANCHOR: &[(&str, Kind)] = &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3), ("Rotate", Kind::Vec3)];
+/// An area of a page (a page's `CenterTrans`): its id, its room, its middle and its minimap's scale.
+const PAGE_AREA: &[(&str, Kind)] =
+    &[("AreaID", Kind::Int), ("RoomNo", Kind::Int), ("Trans", Kind::Vec3), ("ZoomScale", Kind::Num)];
+/// A dungeon's door or shutter (`Door`): where it is, which way it turns, whether it opens on the boss's room and its
+/// chains.
+const DOOR: &[(&str, Kind)] = &[
+    ("InstanceID", Kind::Hex),
+    ("Trans", Kind::Vec3),
+    ("Rotate", Kind::Vec3),
+    ("IsBossRoom", Kind::Bool),
+    ("IsChainLocked", Kind::Bool),
+    ("ChainLockHash", Kind::Hex),
+];
+/// A tablet that changes the water's level (`StoneTablet`), to which level.
+const STONE_TABLET: &[(&str, Kind)] =
+    &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3), ("WaterLevelChange", Kind::Int)];
 /// A room of a dungeon (`Room`), by its index: the floors it is on, its middle and its minimap's scale.
 const ROOM: &[(&str, Kind)] =
     &[("Floor", Kind::Ints), ("CenterTrans", Kind::Vec3), ("ZoomScale", Kind::Num), ("IsInvisibleMiniMap", Kind::Bool)];
+/// A way into a room (a room's `Entrance`, a `DungeonRoomArea`): its placement and where it is.
+const ROOM_ENTRANCE: &[(&str, Kind)] = &[("InstanceID", Kind::Hex), ("Trans", Kind::Vec3)];
+/// An area of a room (`AreaAnchor`): its id, its middle and its minimap's scale.
+const ROOM_AREA: &[(&str, Kind)] = &[("AreaID", Kind::Int), ("Trans", Kind::Vec3), ("ZoomScale", Kind::Num)];
+/// A room's lists.
+const ROOM_LISTS: &[(&str, &[(&str, Kind)])] = &[("Entrance", ROOM_ENTRANCE), ("AreaAnchor", ROOM_AREA)];
 /// A page's own values.
 const PAGE_VALUES: &[(&str, Kind)] =
     &[("MapMode", Kind::Int), ("MinFloor", Kind::Int), ("FloorNum", Kind::Int), ("BossRoomId", Kind::Int)];
@@ -1306,10 +1340,21 @@ const PAGE_LISTS: &[(&str, &[(&str, Kind)])] = &[
     ("CollectHeart", COLLECT_HEART),
     ("CollectHeartAll", COLLECT_HEART),
     ("TBox", TBOX),
+    ("EntranceAnchor", ENTRANCE_ANCHOR),
+    ("PlayerIconAnchor", PLAYER_ICON_ANCHOR),
+    ("CenterTrans", PAGE_AREA),
 ];
 /// A floor's lists.
-const FLOOR_LISTS: &[(&str, &[(&str, Kind)])] =
-    &[("Facility", FACILITY), ("CollectSign", COLLECT_SIGN), ("CollectHeart", COLLECT_HEART), ("TBox", TBOX)];
+const FLOOR_LISTS: &[(&str, &[(&str, Kind)])] = &[
+    ("Facility", FACILITY),
+    ("CollectSign", COLLECT_SIGN),
+    ("CollectHeart", COLLECT_HEART),
+    ("TBox", TBOX),
+    ("Door", DOOR),
+    ("EntranceAnchor", ENTRANCE_ANCHOR),
+    ("PlayerIconAnchor", PLAYER_ICON_ANCHOR),
+    ("StoneTablet", STONE_TABLET),
+];
 
 /// The array at `off` without reading its items: where its types and its values start, and how many; `None` when no
 /// array fits there.
@@ -1488,8 +1533,9 @@ fn put_field(x: &Doc<'_>, o: &mut Out, (t, v): (u8, u32), kind: Kind) {
 }
 
 /// The keys of `fields` the dictionary at `off` (one that fits) has, each `,"<key>":<value>` (`first`: the first
-/// without its comma), in their order (a key it lacks, or one of another type, left out).
-fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut first: bool) {
+/// without its comma), in their order (a key it lacks, or one of another type, left out); whether it put none and
+/// `first` was set.
+fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut first: bool) -> bool {
     for &(k, kind) in fields {
         let Some(tv) = find(x, o, off, k.as_bytes()) else { continue };
         match field_is(x, o, tv, kind) {
@@ -1497,7 +1543,7 @@ fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut f
             Ok(false) => continue,
             Err(f) => {
                 o.failed.get_or_insert(f);
-                return;
+                return first;
             }
         }
         o.put(if first { "\"" } else { ",\"" });
@@ -1506,29 +1552,42 @@ fn put_fields(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], mut f
         put_field(x, o, tv, kind);
         first = false;
     }
+    first
 }
 
-/// The dictionary at `off` as an object of the keys of `fields` it has ([`put_fields`]); a dictionary that does not
-/// fit there is broken.
-fn put_entry(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)]) {
+/// The dictionary at `off` as an object of the keys of `fields` it has ([`put_fields`]), then its lists `lists`
+/// ([`put_lists`]); a dictionary that does not fit there is broken.
+fn put_entry(x: &Doc<'_>, o: &mut Out, off: u32, fields: &[(&str, Kind)], lists: &[(&str, &[(&str, Kind)])]) {
     if !dict_fits(x, off) {
         return o.fail();
     }
     o.put("{");
-    put_fields(x, o, off, fields, true);
+    let first = put_fields(x, o, off, fields, true);
+    put_lists(x, o, off, lists, first);
     o.put("}");
 }
 
 /// The list `key` of the dictionary at `off` (one that fits), an item at a time (each spent, [`spend`]):
-/// `,"<key>":[` then each item by `each` (an item that is no dictionary `null`, so an item's index is the file's),
-/// then `]`. A list the dictionary lacks, or one that is no array, is left out; one that does not fit is broken.
-fn put_list(x: &Doc<'_>, o: &mut Out, off: u32, key: &str, each: &mut dyn FnMut(&mut Out, usize, u32)) {
-    let Some((0xC0, a)) = find(x, o, off, key.as_bytes()) else { return };
-    let Some(a) = Items::at(x, a) else { return o.fail() };
-    o.put(&format!(",\"{key}\":["));
+/// `,"<key>":[` (`first`: without its comma) then each item by `each` (an item that is no dictionary `null`, so an
+/// item's index is the file's), then `]`. A list the dictionary lacks, or one that is no array, is left out; one that
+/// does not fit is broken. Whether it put nothing and `first` was set.
+fn put_list(
+    x: &Doc<'_>,
+    o: &mut Out,
+    off: u32,
+    key: &str,
+    first: bool,
+    each: &mut dyn FnMut(&mut Out, usize, u32),
+) -> bool {
+    let Some((0xC0, a)) = find(x, o, off, key.as_bytes()) else { return first };
+    let Some(a) = Items::at(x, a) else {
+        o.fail();
+        return first;
+    };
+    o.put(&format!("{}\"{key}\":[", if first { "" } else { "," }));
     for i in 0..a.n {
         if o.failed.is_some() || !spend(o, 1) {
-            return;
+            return false;
         }
         o.put(if i > 0 { "," } else { "" });
         match a.get(x, i) {
@@ -1537,12 +1596,14 @@ fn put_list(x: &Doc<'_>, o: &mut Out, off: u32, key: &str, each: &mut dyn FnMut(
         }
     }
     o.put("]");
+    false
 }
 
-/// The lists `lists` of the dictionary at `off` ([`put_list`]), each item an object of its fields.
-fn put_lists(x: &Doc<'_>, o: &mut Out, off: u32, lists: &[(&str, &[(&str, Kind)])]) {
+/// The lists `lists` of the dictionary at `off` ([`put_list`]; `first`: the first without its comma), each item an
+/// object of its fields.
+fn put_lists(x: &Doc<'_>, o: &mut Out, off: u32, lists: &[(&str, &[(&str, Kind)])], mut first: bool) {
     for &(k, fields) in lists {
-        put_list(x, o, off, k, &mut |o, _, item| put_entry(x, o, item, fields));
+        first = put_list(x, o, off, k, first, &mut |o, _, item| put_entry(x, o, item, fields, &[]));
     }
 }
 
@@ -1618,16 +1679,16 @@ pub fn map_param(data: &[u8], page: &str, at: &MapPage<'_>) -> Result<Option<Str
 /// One page of a maps file (`data`, the file `file` names: [`MAP_PARAM_FILE`] or Master Quest's
 /// [`MAP_PARAM_MQ_FILE`]; its root a dictionary by page, the map's name), as `content.read.mapParam` gives it:
 /// `{"page", "file"}` (`file` the maps file, a typed patch's target), then the
-/// page's own values (`MapMode`, `MinFloor`, `FloorNum`, `BossRoomId`) and lists (`Facility`, `CollectSign`,
-/// `CollectSignAll`, `CollectHeart`, `CollectHeartAll`, `TBox`), its `Floor`s (each with `name`, the floor as the map
-/// screen names it, null past `B9` to `9F`; its `TransY` and its lists `Facility`, `CollectSign`, `CollectHeart`,
-/// `TBox`) and its `Room`s, by the file's own keys so a path here is a typed patch's path; then `menu` (`{"location",
-/// "picture"}`), `capture` (`{"x", "z", "height", "dungeon"}`) and `dungeon` (`{"param", "name", "field"}`), each null
-/// when `at` has none. A key the page lacks, or of another type, is left out; an item of a list that is no dictionary
-/// is null. `None` when the file has no such page; [`ReadError::DocTooLarge`] past [`JSON`] bytes (made a value at a
-/// time, so no more than that is made), [`ReadError::MapPageTooLong`] past [`MAP_STEPS`] (the root's lookup with
-/// it), [`ReadError::DocBroken`] when a list, an entry, a value or a key it reads points outside the file, and
-/// [`ReadError::NoMapPages`] when the root is no dictionary.
+/// page's own values ([`PAGE_VALUES`]) and lists ([`PAGE_LISTS`]), its `Floor`s (each with `name`, the floor as the
+/// map screen names it, null past `B9` to `9F`; its `TransY` and its lists, [`FLOOR_LISTS`]) and its `Room`s (each
+/// its values, [`ROOM`], then its lists, [`ROOM_LISTS`]), by the file's own keys so a path here is a typed patch's
+/// path; then `menu` (`{"location", "picture"}`), `capture` (`{"x", "z", "height", "dungeon"}`) and `dungeon`
+/// (`{"param", "name", "field"}`), each null when `at` has none. A key the page lacks, or of another type, is left
+/// out; an item of a list that is no dictionary is null. `None` when the file has no such page;
+/// [`ReadError::DocTooLarge`] past [`JSON`] bytes (made a value at a time, so no more than that is made),
+/// [`ReadError::MapPageTooLong`] past [`MAP_STEPS`] (the root's lookup with it), [`ReadError::DocBroken`] when a
+/// list, an entry, a value or a key it reads points outside the file, and [`ReadError::NoMapPages`] when the root
+/// is no dictionary.
 pub fn map_param_in(data: &[u8], file: &str, page: &str, at: &MapPage<'_>) -> Result<Option<String>, ReadError> {
     let (x, p, steps) = match map_page(data, page)? {
         (x, Some(p), steps) => (x, p, steps),
@@ -1641,9 +1702,9 @@ pub fn map_param_in(data: &[u8], file: &str, page: &str, at: &MapPage<'_>) -> Re
     o.put(",\"file\":");
     o.str(file.as_bytes());
     put_fields(&x, &mut o, p, PAGE_VALUES, false);
-    put_lists(&x, &mut o, p, PAGE_LISTS);
+    put_lists(&x, &mut o, p, PAGE_LISTS, false);
     let lowest = find(&x, &mut o, p, b"MinFloor").and_then(|(t, v)| number(&x, t, v)).unwrap_or(0.0) as i64;
-    put_list(&x, &mut o, p, "Floor", &mut |o, i, f| {
+    put_list(&x, &mut o, p, "Floor", false, &mut |o, i, f| {
         if !dict_fits(&x, f) {
             return o.fail();
         }
@@ -1653,10 +1714,10 @@ pub fn map_param_in(data: &[u8], file: &str, page: &str, at: &MapPage<'_>) -> Re
             None => o.put("null"),
         }
         put_fields(&x, o, f, &[("TransY", Kind::Num)], false);
-        put_lists(&x, o, f, FLOOR_LISTS);
+        put_lists(&x, o, f, FLOOR_LISTS, false);
         o.put("}");
     });
-    put_list(&x, &mut o, p, "Room", &mut |o, _, r| put_entry(&x, o, r, ROOM));
+    put_list(&x, &mut o, p, "Room", false, &mut |o, _, r| put_entry(&x, o, r, ROOM, ROOM_LISTS));
     o.put(",\"menu\":");
     put_menu(&mut o, at.menu);
     o.put(",\"capture\":");
@@ -2573,8 +2634,9 @@ mod tests {
         assert_eq!(floor_params(b"nope", "Cave", &mut floors), Err(ReadError::NotByml));
     }
 
-    /// A made-up maps file: `Cave`'s page (floors B1 and 1F, two rooms, an icon and a Gold Skulltula of its whole, keys
-    /// of other types and keys the read does not give among them) and `Field`'s (a bare area's).
+    /// A made-up maps file: `Cave`'s page (floors B1 and 1F, four rooms, an icon, a Gold Skulltula, an entrance, the
+    /// player's icon and an area of its whole, a door, an entrance and a stone tablet of a floor, a room's entrance and
+    /// area, keys of other types and keys the read does not give among them) and `Field`'s (a bare area's).
     fn maps_file() -> Vec<u8> {
         let vec3 = |a: f32, b: f32, c: f32| Node::Array(vec![Node::Float(a), Node::Float(b), Node::Float(c)]);
         let dict = |pairs: Vec<(&str, Node)>| {
@@ -2585,11 +2647,42 @@ mod tests {
             Node::Dict(d)
         };
         let chest = |id: u64, x: f32| dict(vec![("InstanceID", Node::UInt64(id)), ("Trans", vec3(x, 0.5, -2.0))]);
+        let entrance = |id: u64, location: &str| {
+            dict(vec![
+                ("InstanceID", Node::UInt64(id)),
+                ("IconType", Node::Int(2)),
+                ("IconRotate", Node::Int(180)),
+                ("Location", Node::string(location)),
+                ("Trans", vec3(0.0, 106.0, 49.25)),
+                ("IsVisible", Node::Bool(true)),
+            ])
+        };
         let b1 = dict(vec![
             ("TransY", Node::Float(-12.5)),
             ("TBox", Node::Array(vec![chest(0xfedc_ba98_7654_3210, 1.0), Node::Int(7), chest(0x11, 2.25)])),
-            ("Door", Node::Array(vec![chest(0x99, 0.0)])),
+            ("Torch", Node::Array(vec![chest(0x99, 0.0)])),
             ("CollectHeart", Node::Array(Vec::new())),
+            (
+                "Door",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0x5a8c_fa72_09e9_d54c)),
+                    ("Trans", vec3(-17.25, 88.0, -7.5)),
+                    ("Rotate", vec3(0.0, -1.5, 0.0)),
+                    ("IsBossRoom", Node::Bool(true)),
+                    ("IsChainLocked", Node::Bool(false)),
+                    ("ChainLockHash", Node::UInt64(0)),
+                ])]),
+            ),
+            ("EntranceAnchor", Node::Array(vec![entrance(0x3745_2559_82b2_b5ad, "KakarikoVillage")])),
+            ("PlayerIconAnchor", Node::Array(Vec::new())),
+            (
+                "StoneTablet",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0xc29a_8885_a52e_e860)),
+                    ("Trans", vec3(-6.0, 107.5, -4.5)),
+                    ("WaterLevelChange", Node::Int(1)),
+                ])]),
+            ),
         ]);
         let page = dict(vec![
             ("MapMode", Node::Int(2)),
@@ -2617,6 +2710,24 @@ mod tests {
                     ("IsInBox", Node::Int(1)),
                 ])]),
             ),
+            ("EntranceAnchor", Node::Array(vec![entrance(0x0904_c323_b97d_56e1, "")])),
+            (
+                "PlayerIconAnchor",
+                Node::Array(vec![dict(vec![
+                    ("InstanceID", Node::UInt64(0x5b77_4eb0_8599_8581)),
+                    ("Trans", vec3(-4.0, 103.0, -10.0)),
+                    ("Rotate", vec3(3.0, -0.75, 3.0)),
+                ])]),
+            ),
+            (
+                "CenterTrans",
+                Node::Array(vec![dict(vec![
+                    ("AreaID", Node::Int(1)),
+                    ("RoomNo", Node::Int(-1)),
+                    ("Trans", vec3(10.0, 100.5, -60.0)),
+                    ("ZoomScale", Node::Float(2.5)),
+                ])]),
+            ),
             ("Floor", Node::Array(vec![b1, Node::Null])),
             (
                 "Room",
@@ -2626,10 +2737,19 @@ mod tests {
                         ("CenterTrans", vec3(0.0, -5.0, 4.5)),
                         ("ZoomScale", Node::Float(1.5)),
                         ("IsInvisibleMiniMap", Node::Bool(false)),
-                        ("Entrance", Node::Array(Vec::new())),
+                        ("Entrance", Node::Array(vec![chest(0x3f9c_ac38_80c4_f1cc, 16.5)])),
+                        (
+                            "AreaAnchor",
+                            Node::Array(vec![dict(vec![
+                                ("AreaID", Node::Int(2)),
+                                ("Trans", vec3(0.0, 102.0, -20.0)),
+                                ("ZoomScale", Node::Float(0.75)),
+                            ])]),
+                        ),
                     ]),
                     dict(vec![("Floor", Node::Array(vec![Node::Float(0.5)])), ("ZoomScale", Node::UInt(u32::MAX))]),
                     dict(vec![("ZoomScale", Node::Double(0.1))]),
+                    dict(vec![("Floor", Node::string("no floors")), ("Entrance", Node::Array(vec![Node::Int(3)]))]),
                 ]),
             ),
         ]);
@@ -2651,11 +2771,23 @@ mod tests {
             r#""Facility":[{"InstanceID":"0123456789abcdef","IconType":5,"GameDataHashName":"IsGet.Fairy","#,
             r#""Trans":[10,20,30],"HeartPieceHash0":"0000000000000000","HeartPieceHash1":"ffffffffffffffff"}],"#,
             r#""CollectSign":[{"InstanceID":"0000000000000042","Trans":[1,2,3],"IsUseOriginTrans":true}],"#,
+            r#""EntranceAnchor":[{"InstanceID":"0904c323b97d56e1","IconType":2,"IconRotate":180,"Location":"","#,
+            r#""Trans":[0,106,49.25],"IsVisible":true}],"#,
+            r#""PlayerIconAnchor":[{"InstanceID":"5b774eb085998581","Trans":[-4,103,-10],"Rotate":[3,-0.75,3]}],"#,
+            r#""CenterTrans":[{"AreaID":1,"RoomNo":-1,"Trans":[10,100.5,-60],"ZoomScale":2.5}],"#,
             r#""Floor":[{"name":"B1","TransY":-12.5,"CollectHeart":[],"#,
             r#""TBox":[{"InstanceID":"fedcba9876543210","Trans":[1,0.5,-2]},null,"#,
-            r#"{"InstanceID":"0000000000000011","Trans":[2.25,0.5,-2]}]},null],"#,
-            r#""Room":[{"Floor":[-1,0],"CenterTrans":[0,-5,4.5],"ZoomScale":1.5,"IsInvisibleMiniMap":false},"#,
-            r#"{"ZoomScale":4294967295},{"ZoomScale":0.10000000000000001}],"#,
+            r#"{"InstanceID":"0000000000000011","Trans":[2.25,0.5,-2]}],"#,
+            r#""Door":[{"InstanceID":"5a8cfa7209e9d54c","Trans":[-17.25,88,-7.5],"Rotate":[0,-1.5,0],"#,
+            r#""IsBossRoom":true,"IsChainLocked":false,"ChainLockHash":"0000000000000000"}],"#,
+            r#""EntranceAnchor":[{"InstanceID":"3745255982b2b5ad","IconType":2,"IconRotate":180,"#,
+            r#""Location":"KakarikoVillage","Trans":[0,106,49.25],"IsVisible":true}],"PlayerIconAnchor":[],"#,
+            r#""StoneTablet":[{"InstanceID":"c29a8885a52ee860","Trans":[-6,107.5,-4.5],"WaterLevelChange":1}]},"#,
+            r#"null],"#,
+            r#""Room":[{"Floor":[-1,0],"CenterTrans":[0,-5,4.5],"ZoomScale":1.5,"IsInvisibleMiniMap":false,"#,
+            r#""Entrance":[{"InstanceID":"3f9cac3880c4f1cc","Trans":[16.5,0.5,-2]}],"#,
+            r#""AreaAnchor":[{"AreaID":2,"Trans":[0,102,-20],"ZoomScale":0.75}]},"#,
+            r#"{"ZoomScale":4294967295},{"ZoomScale":0.10000000000000001},{"Entrance":[null]}],"#,
             r#""menu":{"location":"Cave","picture":"Cave"},"#,
             r#""capture":{"x":0.10000000000000001,"z":-2,"height":80,"dungeon":true},"#,
             r#""dungeon":{"param":"Cave","name":"Cave","field":false}}"#
@@ -2663,6 +2795,12 @@ mod tests {
         assert_eq!(json, expected);
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["Floor"][0]["TBox"][2]["InstanceID"], "0000000000000011", "an item's index is the file's");
+        assert_eq!(v["Room"][0]["Entrance"][0]["InstanceID"], "3f9cac3880c4f1cc", "a room's entrance, its placement");
+        assert_eq!(
+            v["Room"][3],
+            serde_json::json!({ "Entrance": [null] }),
+            "a room with none of its values, its lists"
+        );
         assert_eq!(v["Room"][1]["ZoomScale"].as_u64(), Some(u64::from(u32::MAX)), "a uint read back whole");
         assert_eq!(v["Room"][2]["ZoomScale"].as_f64(), Some(0.1), "a double read back whole");
         assert_eq!(v["capture"]["x"].as_f64(), Some(0.1));
@@ -2919,6 +3057,7 @@ mod tests {
         assert_eq!(broken(b1, b"TBox"), Err(ReadError::DocBroken), "a floor's list");
         assert_eq!(broken(room, b"Floor"), Err(ReadError::DocBroken), "a value's array");
         assert_eq!(broken(room, b"CenterTrans"), Err(ReadError::DocBroken), "a value's array");
+        assert_eq!(broken(room, b"Entrance"), Err(ReadError::DocBroken), "a room's list");
         let mut f = file.clone();
         set_value(&mut f, root, b"Cave", past);
         assert_eq!(has_map_page(&f, "Cave"), Err(ReadError::DocBroken));
