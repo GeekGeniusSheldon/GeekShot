@@ -153,6 +153,38 @@ pub struct RawIcon {
     pub at: u64,
     /// A tick the game hides (a heart's, in a box).
     pub game_hidden: bool,
+    /// The save's flag that says a tick is taken; `None` for an icon of another kind, and for a tick the game never
+    /// draws (a Skulltula of no id, a heart with no actor or no name).
+    pub taken_by: Option<TickFlag>,
+}
+
+/// The save's flag a tick is taken by, which the ticks' update reads each frame: the game draws a tick only once it is
+/// taken, and then as done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickFlag {
+    /// A Bool64bitKey flag, by a placement's id: a Gold Skulltula's own, a Piece of Heart's actor's.
+    Placement(u64),
+    /// The Bool of the chest a Piece of Heart is in, by the chest's id ([`crate::flags::chest_flag`]).
+    Chest(u64),
+    /// A Bool, by its name's hash.
+    Bool(u32),
+}
+
+/// The flag a Piece of Heart's tick at `at` is taken by, by its entry's [`lm::TICK_TAKEN_BY`].
+fn heart_flag(at: u64) -> Option<TickFlag> {
+    match lm::TICK_TAKEN_BY.read(at)? {
+        lm::TAKEN_BY_ACTOR => lm::TICK_ACTOR.read(at).filter(|&id| id != 0).map(TickFlag::Placement),
+        lm::TAKEN_BY_CHEST => lm::TICK_ACTOR.read(at).map(TickFlag::Chest),
+        // (a Bool's: the game looks in the BoolArray and the BoolExp flags too, which hold none of these names)
+        _ => {
+            let mut name = [0u8; lm::TICK_NAME_ROOM as usize - 1];
+            if !mem::read_bytes(lm::TICK_NAME.read(at)?, 0, &mut name) {
+                return None;
+            }
+            let name = name.split(|&b| b == 0).next().unwrap_or_default();
+            (!name.is_empty()).then(|| TickFlag::Bool(crate::flags::hash(name)))
+        }
+    }
 }
 
 fn spot(at: u64) -> Option<(u64, [f32; 2])> {
@@ -191,6 +223,7 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
                 floor: fl(lm::SPOT_FLOOR.read(at)),
                 at,
                 game_hidden: false,
+                taken_by: None,
             });
         }
     }
@@ -204,7 +237,13 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
             _ => GameIconKind::Other,
         };
         let game_hidden = kind == GameIconKind::Heart && lm::TICK_INVISIBLE.read(at) == Some(1);
-        out.push(RawIcon { kind, id, xz, floor: fl(lm::TICK_FLOOR.read(at)), at, game_hidden });
+        let taken_by = match kind {
+            // (a Skulltula of no id is never drawn)
+            GameIconKind::Skull => (id != 0).then_some(TickFlag::Placement(id)),
+            GameIconKind::Heart => heart_flag(at),
+            _ => None,
+        };
+        out.push(RawIcon { kind, id, xz, floor: fl(lm::TICK_FLOOR.read(at)), at, game_hidden, taken_by });
     }
     let (a, n) = list(icons, lm::ICONS_TABLET_COUNT, lm::ICONS_TABLET_CAP, lm::ICONS_TABLETS);
     for i in 0..n {
@@ -217,6 +256,7 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
                 floor: fl(lm::SPOT_FLOOR.read(at)),
                 at,
                 game_hidden: false,
+                taken_by: None,
             });
         }
     }
@@ -224,14 +264,30 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
         && let Some((id, xz)) = spot(icons + lm::ICONS_BOSS)
     {
         let floor = fl(lm::ICONS_BOSS_FLOOR.read(icons));
-        out.push(RawIcon { kind: GameIconKind::Boss, id, xz, floor, at: icons + lm::ICONS_BOSS, game_hidden: false });
+        out.push(RawIcon {
+            kind: GameIconKind::Boss,
+            id,
+            xz,
+            floor,
+            at: icons + lm::ICONS_BOSS,
+            game_hidden: false,
+            taken_by: None,
+        });
     }
     if let Some(a) = lm::ICONS_PLACES.read_ptr(icons) {
         for i in 0..places.min(u64::from(lm::ICONS_PLACE_CAP.read(icons).unwrap_or(0))) {
             let at = a + i * lm::PLACE_STRIDE;
             if let Some((id, xz)) = spot(at) {
                 let floor = fl(lm::SPOT_FLOOR.read(at));
-                out.push(RawIcon { kind: GameIconKind::Facility, id, xz, floor, at, game_hidden: false });
+                out.push(RawIcon {
+                    kind: GameIconKind::Facility,
+                    id,
+                    xz,
+                    floor,
+                    at,
+                    game_hidden: false,
+                    taken_by: None,
+                });
             }
         }
     }

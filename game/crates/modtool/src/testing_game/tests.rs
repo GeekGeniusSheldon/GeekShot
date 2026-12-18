@@ -3909,7 +3909,8 @@ override({ placement: "00000000000000a1" }, { show: "game", screen: "minimap" })
         r#"import { gameIcons } from "longshot/map";
 export default {
   "as the open screen": async (game, assert) => {
-    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0] }, { kind: "heart", xz: [4, 0] }] });
+    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0], done: true },
+      { kind: "heart", xz: [4, 0], done: true }] });
     game.map.open("Field");
     game.map.close();
     game.map.minimap("Field");
@@ -3921,8 +3922,8 @@ export default {
     assert.deepEqual(shown(), [true, true], "the pause map open: its own");
   },
   "a placement's rule over its kind's": async (game, assert) => {
-    game.map.page("Lake", { icons: [{ kind: "skull", xz: [0, 0], placement: "00000000000000a1" },
-      { kind: "skull", xz: [4, 0] }] });
+    game.map.page("Lake", { icons: [{ kind: "skull", xz: [0, 0], placement: "00000000000000a1", done: true },
+      { kind: "skull", xz: [4, 0], done: true }] });
     game.map.minimap("Lake");
     await game.frames(1);
     assert.deepEqual(gameIcons("Lake").map((i) => i.shown), [false, true],
@@ -3936,6 +3937,33 @@ export default {
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "as the open screen").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "a placement's rule over its kind's").status, Status::Passed, "{r:#?}");
+}
+
+/// The game draws a Skulltula's or a heart's tick only once it is taken (`done`): the fake's `gameIcons` gives one not
+/// taken not shown, on the pause map and shown always too, nor done by a placement's `done`.
+#[test]
+fn game_icons_show_a_tick_only_once_taken() {
+    let s = a_mod(
+        "game-icons-taken",
+        r#"import { override } from "longshot/map";
+override("heart", { show: "always" });
+override({ placement: "00000000000000b4" }, { show: "always", done: true });"#,
+        r#"import { gameIcons } from "longshot/map";
+export default {
+  "only once taken": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0], done: true }, { kind: "skull", xz: [4, 0] },
+      { kind: "heart", xz: [8, 0], done: true }, { kind: "heart", xz: [12, 0], placement: "00000000000000b4" }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => [i.shown, i.done]), [[true, true], [false, false], [true, true],
+      [false, false]], "the taken ones; a heart not taken neither shown always nor done by its placement's override");
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud\"]", r#"map.draw"], "claims": ["map.game-icons"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "only once taken").status, Status::Passed, "{r:#?}");
 }
 
 /// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the

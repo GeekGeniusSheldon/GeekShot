@@ -6316,7 +6316,7 @@ The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss
 override(select: value, options: MapOverrideOptions) -> void
 ```
 
-Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the game loaded has it). Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
+Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the game draws none not taken. Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
 
 | | |
 |---|---|
@@ -8539,7 +8539,7 @@ An enum: one of these strings. How an override shows the game's icons. Since 0.1
 | Value | Meaning |
 |---|---|
 | `game` | As the game decides (the compass, the map, what was seen): the override let go. |
-| `always` | Always, whether the game would show it or not. |
+| `always` | Always, whether the game would show it or not; a Gold Skulltula's sign or a heart only once it is taken (the game draws none not taken). |
 | `never` | Never. |
 
 ### MapTargetKind (enum)

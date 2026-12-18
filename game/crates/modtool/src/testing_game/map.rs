@@ -108,9 +108,14 @@ impl State {
                         Show::Never => i.shown = false,
                         Show::Game => {}
                     }
-                    if let Some(d) = o.done {
+                    // (the game takes `done` for a chest only: a tick's is whether it is taken)
+                    if let (Some(d), GameIconKind::Chest) = (o.done, i.kind) {
                         i.done = d;
                     }
+                }
+                // (the game draws a tick only once it is taken, whatever an override says)
+                if matches!(i.kind, GameIconKind::Skull | GameIconKind::Heart) && !i.done {
+                    i.shown = false;
                 }
                 i
             })

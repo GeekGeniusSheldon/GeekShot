@@ -153,6 +153,8 @@ struct Engine {
     cursor: cursor::Cursor,
     held_a: bool,
     stepped_ns: i64,
+    /// Where each tick's Bool64bitKey flag was found ([`game::TickFlag::Placement`]): read again, it is one entry.
+    tick_flags: HashMap<u64, crate::flags::Bool64Cursor>,
 }
 
 fn key(k: MapKind) -> u8 {
@@ -655,7 +657,7 @@ impl Engine {
         visible_targets(&placed, icons, &m, clip)
     }
 
-    fn game_icons(&self, page: &str, on: Option<MapKind>) -> Vec<GameIcon> {
+    fn game_icons(&mut self, page: &str, on: Option<MapKind>) -> Vec<GameIcon> {
         let Some(raw) = self.loaded.get(page).cloned() else { return Vec::new() };
         // (the live icons of a screen showing the page, for the map and the compass held)
         let rec = self.showing(page, on).map(|i| &self.screens[i]);
@@ -663,8 +665,10 @@ impl Engine {
         // (as the screen showing it draws it)
         let screen = on.or_else(|| rec.and_then(|r| game::kind(r.screen))).unwrap_or(MapKind::Pause);
         let flags = crate::flags::GameData::current();
+        let tick_flags = &mut self.tick_flags;
         raw.iter()
             .map(|i| {
+                let taken = i.taken_by.is_some_and(|by| tick_taken(flags, by, tick_flags));
                 // (only what a site makes the game draw: [`Overrides::honoured`])
                 let (show, forced_done) = self.overrides.honoured(screen, i.kind, i.id);
                 let game_shown = match i.kind {
@@ -677,14 +681,17 @@ impl Engine {
                     GameIconKind::Heart => !i.game_hidden,
                     _ => true,
                 };
-                let shown = match show {
-                    Show::Game => game_shown,
-                    Show::Always => true,
-                    Show::Never => false,
-                };
+                // (the game draws a tick only once it is taken, whatever an override says)
+                let drawable = taken || !matches!(i.kind, GameIconKind::Skull | GameIconKind::Heart);
+                let shown = drawable
+                    && match show {
+                        Show::Game => game_shown,
+                        Show::Always => true,
+                        Show::Never => false,
+                    };
                 let game_done = match i.kind {
                     GameIconKind::Chest => flags.and_then(|f| f.bool(crate::flags::chest_flag(i.id))).unwrap_or(false),
-                    GameIconKind::Skull | GameIconKind::Heart => true,
+                    GameIconKind::Skull | GameIconKind::Heart => taken,
                     _ => false,
                 };
                 GameIcon {
@@ -1118,7 +1125,7 @@ impl Overrides {
     /// | kind | `show` by kind | `show` by placement | `done` |
     /// |---|---|---|---|
     /// | chest | yes | yes | yes (`map.chestDone`) |
-    /// | skull, heart (ticks) | yes | yes | no: a tick is the game's done mark itself |
+    /// | skull, heart (ticks) | yes, once taken | yes, once taken | no: a tick is the game's done mark itself |
     /// | boss | yes | yes (a page has one) | no |
     /// | tablet | yes | no: one switch draws all of a page's | no |
     /// | facility | never only | never only | no |
@@ -1183,6 +1190,22 @@ impl Rec {
     fn holds_game_state(&self) -> bool {
         self.filled.is_some_and(|f| f.3 > 0) || !self.ticks.is_empty() || !self.places_hidden.is_empty()
     }
+}
+
+/// Whether the save has a tick's flag set, as the ticks' update reads it (`false` while there are no flags); a
+/// Bool64bitKey flag's place is kept in `found` ([`Engine::tick_flags`]).
+fn tick_taken(
+    flags: Option<crate::flags::GameData>,
+    by: game::TickFlag,
+    found: &mut HashMap<u64, crate::flags::Bool64Cursor>,
+) -> bool {
+    let Some(f) = flags else { return false };
+    match by {
+        game::TickFlag::Placement(id) => f.bool64(id, found.entry(id).or_default()),
+        game::TickFlag::Chest(id) => f.bool(crate::flags::chest_flag(id)),
+        game::TickFlag::Bool(hash) => f.bool(hash),
+    }
+    .unwrap_or(false)
 }
 
 /// Of the screen records showing a page (index, kind, drawn in the last presents), the one a question about `on`
@@ -2106,27 +2129,117 @@ mod tests {
     }
 
     /// The minimap draws none of the game's ticks but those an override shows always (`map.minimapTicks`): the
-    /// minimap's answer says so, the pause map's is the game's own.
+    /// minimap's answer says so, the pause map's is the game's own (both ticks taken).
     #[test]
     fn the_minimap_shows_none_of_the_games_ticks_but_those_shown_always() {
         host_sys::fake::reset();
         const MINI: u64 = 0x8f80_0000;
         const ICONS: u64 = 0x8f90_0000;
+        let taken = crate::flags::hash(b"Taken");
+        crate::flags::fake_bools(0x8fb0_0000, &[(taken, true)]);
         fake_screen(MINI, MapKind::Minimap, ICONS);
         let mut e = Engine::default();
         e.screens.push(Rec { screen: MINI, icons: ICONS, page: "Field".to_owned(), ..Rec::default() });
-        let tick = |kind, id| game::RawIcon { kind, id, xz: [0.0, 0.0], floor: None, at: 0, game_hidden: false };
+        let tick = |kind, id| game::RawIcon {
+            kind,
+            id,
+            xz: [0.0, 0.0],
+            floor: None,
+            at: 0,
+            game_hidden: false,
+            taken_by: Some(game::TickFlag::Bool(taken)),
+        };
         e.loaded.insert(
             "Field".to_owned(),
             Arc::new(vec![tick(GameIconKind::Skull, 0x13), tick(GameIconKind::Heart, 0x14)]),
         );
-        let shown = |e: &Engine, on| e.game_icons("Field", on).iter().map(|i| i.shown).collect::<Vec<_>>();
-        assert_eq!(shown(&e, None), [false, false], "the minimap shows the page: no tick of the game's");
-        assert_eq!(shown(&e, Some(MapKind::Pause)), [true, true]);
+        let shown = |e: &mut Engine, on| e.game_icons("Field", on).iter().map(|i| i.shown).collect::<Vec<_>>();
+        assert_eq!(shown(&mut e, None), [false, false], "the minimap shows the page: no tick of the game's");
+        assert_eq!(shown(&mut e, Some(MapKind::Pause)), [true, true]);
         let mut o = Overrides::default();
         o.screens[screen_at(MapKind::Minimap)].kinds.insert(kind_key(GameIconKind::Skull), (Show::Always, None));
         e.overrides = Arc::new(o);
-        assert_eq!(shown(&e, None), [true, false], "the Skulltulas' shown always");
+        assert_eq!(shown(&mut e, None), [true, false], "the Skulltulas' shown always");
+    }
+
+    /// The game draws a Gold Skulltula's or a Piece of Heart's tick only once it is taken, a flag of the save it reads
+    /// each frame: a Skulltula's Bool64bitKey by its id; a heart's by its entry's type, its actor's Bool64bitKey, the
+    /// Bool of the chest it is in, or a Bool by name. `gameIcons` gives one not taken neither shown nor done, shown
+    /// always too, and a taken one done (a heart the game hides, a place's prize heart, not shown).
+    #[test]
+    fn a_tick_is_shown_and_done_only_once_taken() {
+        host_sys::fake::reset();
+        const PAUSE: u64 = 0x8f80_0000;
+        const ICONS: u64 = 0x8f90_0000;
+        const TICKS: u64 = 0x8fa0_0000;
+        const FLAGS: u64 = 0x8fb0_0000;
+        const BOOL64: u64 = 0x8fc0_0000;
+        fake_screen(PAUSE, MapKind::Pause, ICONS);
+        host_sys::fake::map(ICONS, 0x500);
+        host_sys::fake::map(TICKS, 0x1000);
+        // (kind, id, how a heart is kept taken, its actor, its Bool's name)
+        const BY_NAME: i32 = 2;
+        let ticks: [(u32, u64, i32, u64, &str); 8] = [
+            (lm::TICK_SKULL, 0x11, 0, 0, ""),
+            (lm::TICK_SKULL, 0x12, 0, 0, ""),
+            (lm::TICK_HEART, 0x21, lm::TAKEN_BY_ACTOR, 0x31, ""),
+            (lm::TICK_HEART, 0x22, lm::TAKEN_BY_CHEST, 0x32, ""),
+            (lm::TICK_HEART, 0x23, BY_NAME, 0, "Heart_Taken"),
+            (lm::TICK_HEART, 0x24, BY_NAME, 0, "Heart_Left"),
+            (lm::TICK_HEART, 0x25, lm::TAKEN_BY_ACTOR, 0x33, ""),
+            (lm::TICK_HEART, 0x26, BY_NAME, 0, "Heart_Taken"),
+        ];
+        for (i, &(kind, id, by, actor, name)) in ticks.iter().enumerate() {
+            let at = TICKS + i as u64 * lm::TICK_STRIDE;
+            let _ = lm::SPOT_ID.write(at, id);
+            let _ = lm::TICK_KIND.write(at, kind);
+            let _ = lm::TICK_ACTOR.write(at, actor);
+            let _ = lm::TICK_TAKEN_BY.write(at, by);
+            let _ = lm::TICK_NAME.write(at, at + lm::TICK_NAME_INLINE);
+            host_sys::fake::write(at + lm::TICK_NAME_INLINE, name.as_bytes());
+        }
+        let _ = lm::TICK_INVISIBLE.write(TICKS + 7 * lm::TICK_STRIDE, 1);
+        let _ = lm::ICONS_TICKS.write(ICONS, TICKS);
+        let _ = lm::ICONS_TICK_CAP.write(ICONS, 50);
+        let _ = lm::ICONS_TICK_COUNT.write(ICONS, ticks.len() as i32);
+        crate::flags::fake_bools(
+            FLAGS,
+            &[
+                (crate::flags::chest_flag(0x32), true),
+                (crate::flags::hash(b"Heart_Taken"), true),
+                (crate::flags::hash(b"Heart_Left"), false),
+            ],
+        );
+        // (the Bool64bitKey list, by id: the Skulltula 0x11 taken, 0x12 not; the actors 0x31 taken, 0x33 not; the
+        //  heart 0x21's own id, not its flag, 0)
+        let bool64 = [(0x11u64, 1u8), (0x12, 0), (0x21, 0), (0x31, 1), (0x33, 0)];
+        host_sys::fake::map(BOOL64, 0x1000);
+        for (i, &(id, v)) in bool64.iter().enumerate() {
+            let at = BOOL64 + i as u64 * crate::layout::flags::BOOL64_STRIDE;
+            host_sys::fake::write_u64(at + crate::layout::flags::BOOL64_ID, id);
+            host_sys::fake::write(at + crate::layout::flags::BOOL64_VALUE, &[v]);
+        }
+        let mgr = crate::flags::GameData::current().expect("the fake's flags").addr();
+        host_sys::fake::write_u32(mgr + crate::layout::flags::BOOL64_AT, bool64.len() as u32);
+        host_sys::fake::write_u64(mgr + crate::layout::flags::BOOL64_AT + 8, BOOL64);
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: PAUSE, icons: ICONS, page: "Field".to_owned(), ..Rec::default() });
+        e.loaded.insert("Field".to_owned(), Arc::new(game::read_icons(ICONS, 0)));
+        let answer = |e: &mut Engine| {
+            e.game_icons("Field", Some(MapKind::Pause)).iter().map(|i| (i.shown, i.done)).collect::<Vec<_>>()
+        };
+        let (t, f) = (true, false);
+        assert_eq!(answer(&mut e), [(t, t), (f, f), (t, t), (t, t), (t, t), (f, f), (f, f), (f, t)]);
+        let mut o = Overrides::default();
+        for kind in [GameIconKind::Skull, GameIconKind::Heart] {
+            o.screens[screen_at(MapKind::Pause)].kinds.insert(kind_key(kind), (Show::Always, None));
+        }
+        e.overrides = Arc::new(o);
+        assert_eq!(
+            answer(&mut e),
+            [(t, t), (f, f), (t, t), (t, t), (t, t), (f, f), (f, f), (t, t)],
+            "shown always: those taken"
+        );
     }
 
     #[test]

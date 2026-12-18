@@ -5,8 +5,8 @@
 //! - the screen: the page set-up (f_834012c0), the page load (f_8113b7a0: the page into the icons, then the floor the
 //!   player is on into [`SCREEN_FLOOR`] and [`ICONS_FLOOR`], and the mirrored world into [`SCREEN_MIRRORED`]);
 //! - the icons: the place icons' update (f_80222cf0, each drawn frame), the chests' (f_802276f0), the boss room's
-//!   (f_80228c00), the tablets' (f_80228970) and the ticks' (f_80229040); a spot on the map is made a place in the
-//!   icons' pane by f_80228b60 ([`ICONS_ORIGIN`] ... [`ICONS_ZOOM`]);
+//!   (f_80228c00), the tablets' (f_80228970) and the ticks' (f_80229040, a heart's flag f_80226290); a spot on the
+//!   map is made a place in the icons' pane by f_80228b60 ([`ICONS_ORIGIN`] ... [`ICONS_ZOOM`]);
 //! - the pools: the icons' constructor (f_80f9b1d0: the place slots, ten, and the names of the nine it clones) and the
 //!   place list's (f_8113efe0, ten entries);
 //! - a pane: as `game_core::pause_buttons` and the widescreen mod read them (its transform's columns, its size).
@@ -247,6 +247,23 @@ pub const TICK_KIND: Field<u32> = Field::new(0x14);
 pub const TICK_FLOOR: Field<i32> = Field::new(0x18);
 /// A tick drawn hidden, which the game honours only for a heart's kind ([`TICK_HEART`]).
 pub const TICK_INVISIBLE: Field<u8> = Field::new(0xc0);
+/// A Piece of Heart's placement that the save keeps it taken by: its actor's ([`TAKEN_BY_ACTOR`]) or the chest it is in
+/// ([`TAKEN_BY_CHEST`]). (A Gold Skulltula is kept taken by its own id, [`SPOT_ID`].)
+pub const TICK_ACTOR: Field<u64> = Field::new(0x20);
+/// How the save keeps a Piece of Heart taken: [`TAKEN_BY_ACTOR`], [`TAKEN_BY_CHEST`], else by the Bool named
+/// [`TICK_NAME`].
+pub const TICK_TAKEN_BY: Field<i32> = Field::new(0x28);
+/// A Piece of Heart's Bool's name (a pointer to its string, kept in the entry: [`TICK_NAME_INLINE`]), cut at its room
+/// less one byte.
+pub const TICK_NAME: Field<u64> = Field::new(0x30);
+/// The name's own bytes in the entry.
+pub const TICK_NAME_INLINE: u64 = 0x3c;
+/// The name's room in the entry.
+pub const TICK_NAME_ROOM: u32 = 0x80;
+/// Kept taken by its actor's Bool64bitKey flag.
+pub const TAKEN_BY_ACTOR: i32 = 0;
+/// Kept taken by the Bool of the chest it is in (`IsTreasureBoxOpen.<the chest's id>`).
+pub const TAKEN_BY_CHEST: i32 = 1;
 /// A Piece of Heart's tick.
 pub const TICK_HEART: u32 = 6;
 /// A Gold Skulltula's tick.
@@ -405,6 +422,19 @@ mod tests {
         }
         assert!(PLACE_NAME_CAP.offset() + 4 <= PLACE_NAME_INLINE);
         assert!(TICK_INVISIBLE.offset() < TICK_STRIDE);
+        let tick = [
+            (SPOT_ID.offset(), 8),
+            (TICK_KIND.offset(), 4),
+            (TICK_FLOOR.offset(), 4),
+            (TICK_ACTOR.offset(), 8),
+            (TICK_TAKEN_BY.offset(), 4),
+            (TICK_NAME.offset(), 8),
+            (TICK_NAME_INLINE, u64::from(TICK_NAME_ROOM)),
+            (TICK_INVISIBLE.offset(), 1),
+        ];
+        for w in tick.windows(2) {
+            assert!(w[0].0 + w[0].1 <= w[1].0, "{w:?}");
+        }
         assert_eq!(PLACE_NAME_INLINE + u64::from(PLACE_NAME_ROOM) - 1, PLACE_NAME_END);
         assert_eq!(PLACE_TAIL + 16, PLACE_STRIDE);
         assert_eq!(NAME_INLINE + u64::from(NAME_ROOM) - 1, NAME_END);

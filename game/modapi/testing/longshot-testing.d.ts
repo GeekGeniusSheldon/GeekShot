@@ -1512,7 +1512,8 @@ declare module "longshot/testing" {
     close(): this;
     /** The minimap shows a page; `null`: it is hidden. */
     minimap(page: string | null, options?: { floor?: number; origin?: readonly [number, number]; scale?: number }): this;
-    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said. */
+    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said; a skull or
+     *  heart not done is not shown (the game draws none not taken). */
     page(page: string, options?: { floors?: readonly number[]; icons?: readonly { readonly kind: string;
       readonly xz: readonly [number, number]; readonly placement?: string; readonly floor?: number;
       readonly shown?: boolean; readonly done?: boolean }[] }): this;

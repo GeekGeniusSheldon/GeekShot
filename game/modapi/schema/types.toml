@@ -3313,7 +3313,7 @@ since = "0.1"
 doc = "How an override shows the game's icons."
 values = [
   { name = "game", doc = "As the game decides (the compass, the map, what was seen): the override let go." },
-  { name = "always", doc = "Always, whether the game would show it or not." },
+  { name = "always", doc = "Always, whether the game would show it or not; a Gold Skulltula's sign or a heart only once it is taken (the game draws none not taken)." },
   { name = "never", doc = "Never." },
 ]
 

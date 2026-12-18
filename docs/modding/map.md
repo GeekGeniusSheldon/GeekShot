@@ -170,14 +170,15 @@ override("counters", { totals: true });                        // the area's cou
   (`show: "game"`) leaves the one for both elsewhere; one for both replaces the selection's every override.
   `gameIcons` tells `shown` and `done` as the screen showing the page draws them (an open one first, then one closed on
   the page, the pause map's before the minimap's; a page neither shows, by the pause map's rules): the minimap draws
-  none of the game's `skull` and `heart` icons but those an override shows `"always"`.
+  none of the game's `skull` and `heart` icons but those an override shows `"always"`. The game draws a `skull` or
+  `heart` only once it is taken, and as done: one not taken is neither `shown` nor `done`, whatever an override says.
   `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals there are beside
   those found. Overrides stand until the mod changes them or stops.
 
 | Kind | `show` by kind | `show` by placement | `done` |
 |---|---|---|---|
 | `chest` | yes | yes | yes |
-| `skull`, `heart` | yes | yes | no: their tick is the game's done mark itself |
+| `skull`, `heart` | yes, once taken | yes, once taken | no: their tick is the game's done mark itself |
 | `boss` | yes | yes | no |
 | `tablet` | yes | no: the game shows a page's tablets all or none | no |
 | `facility` | `"never"` (or `"game"`): the game draws every place it has | the same | no |

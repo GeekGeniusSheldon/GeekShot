@@ -141,7 +141,8 @@ whether the area's counters show the totals there are. An override stands until 
 "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an \
 ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by \
 its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the \
-game loaded has it). Only one mod changes the game's \
+game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the \
+game draws none not taken. Only one mod changes the game's \
 icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another \
 mod holds it). Reading them (`gameIcons`) needs no claim."""
 ts = "override(select: MapOverrideSelect, options: MapOverrideOptions): void"
