@@ -13,3 +13,9 @@ why = "the renderer's status says whether the render thread runs (render_thread 
 file = "host/nvn_native.c"
 has = ["nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);", 'getenv("HOS_PRESENT_NOWAIT")']
 why = "the present poll is HOS_PRESENT_NOWAIT when set, else the renderer status's render_thread"
+
+[[rule]]
+file = "gpu/vk/vk_rt_scene.cpp"
+has = ["vkCmdBindTransformFeedbackBuffersEXT(cmd,", "vkCmdBeginTransformFeedbackEXT(cmd,", "vkCmdEndTransformFeedbackEXT(cmd,"]
+lacks = ["PFN_vkCmdBindTransformFeedbackBuffersEXT", "PFN_vkCmdBeginTransformFeedbackEXT", "PFN_vkCmdEndTransformFeedbackEXT"]
+why = "a capture's transform feedback goes through vk_work.h: through pointers of its own the render thread waits for the recorder at each call"

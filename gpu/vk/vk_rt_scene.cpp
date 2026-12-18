@@ -243,9 +243,6 @@ bool xfb_asked = false, xfb_ok = false;
 constexpr uint64_t kLeafProgram = 0x5bea5f63bbd3d665ull;
 bool leaf_program(uint64_t key) { return key == kLeafProgram; }
 VkPhysicalDeviceTransformFeedbackFeaturesEXT f_xfb{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};
-PFN_vkCmdBindTransformFeedbackBuffersEXT xfb_bind = nullptr;
-PFN_vkCmdBeginTransformFeedbackEXT xfb_begin = nullptr;
-PFN_vkCmdEndTransformFeedbackEXT xfb_end = nullptr;
 thread_local bool xfb_wanted = false;   // (this thread's last draw: its capture asked for, scene_xfb_wanted)
 thread_local bool native_wanted = false;   // (this thread's last native mesh draw: its capture asked for, scene_mesh_capture_wanted)
 
@@ -2895,12 +2892,8 @@ void scene_device_made() {
 #define RT_LOAD(var, name) var = (PFN_##name)vkGetDeviceProcAddr(dev.device, #name)
     // (transform feedback apart from ray tracing: scene_device_extensions. The captures are read by their buffer's
     // address, so it is counted as there only with bufferDeviceAddress)
-    if (xfb_asked && f_xfb.transformFeedback && dev.vk12.bufferDeviceAddress) {
-        RT_LOAD(xfb_bind, vkCmdBindTransformFeedbackBuffersEXT);
-        RT_LOAD(xfb_begin, vkCmdBeginTransformFeedbackEXT);
-        RT_LOAD(xfb_end, vkCmdEndTransformFeedbackEXT);
-        xfb_ok = xfb_bind && xfb_begin && xfb_end;
-    }
+    if (xfb_asked && f_xfb.transformFeedback && dev.vk12.bufferDeviceAddress)
+        xfb_ok = vkCmdBindTransformFeedbackBuffersEXT && vkCmdBeginTransformFeedbackEXT && vkCmdEndTransformFeedbackEXT;
     if (!asked) return;
     RT_LOAD(as_create, vkCreateAccelerationStructureKHR);
     RT_LOAD(as_destroy, vkDestroyAccelerationStructureKHR);
@@ -4931,35 +4924,28 @@ bool scene_xfb_begin(VkCommandBuffer cmd) {
     x.at = M.xfb_used, x.begun = true;
     M.xfb_used += bytes;
     const VkDeviceSize offset = x.at + 32, size = (VkDeviceSize)x.corners * 16;
-    // (the transform feedback calls record into cmd itself, not through vk_work.h, as the builds do: with RX_VK_RECORDER=thread
-    // the pass's begin, the capture pipeline's bind and the draw before are still packets in the ring until this boundary, and
-    // without it these calls reached cmd first, outside the pass, from this thread while the recorder thread used its pool:
-    // the device was lost in the Market, VUID-vkCmdBeginTransformFeedbackEXT-None-04128 and -renderpass)
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
-    xfb_bind(cmd, 0, 1, &M.xfb, &offset, &size);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (nothing queued since: a no-op; gpu/vk/tests/recorder/recorder_sync.cpp wants it at each call)
-    xfb_begin(cmd, 0, 0, nullptr, nullptr);
+    xfb_capture_begin(cmd, M.xfb, offset, size);
     return true;
 }
 
-// (longshot, #1449) the temporal chain's motion capture: the same calls into its own buffer, the pass left open
 bool xfb_available() { return xfb_ok; }
 
+// (longshot, #1449) the calls around a captured draw: the scene's captures above, and the temporal chain's motion capture into
+// its own buffer, the pass left open. They go through vk_work.h, as the pass's begin, the capture pipeline's bind and the draw
+// do: with RX_VK_RECORDER=thread the recorder makes them all in this order. Made straight into cmd they reached it ahead of
+// those packets, outside the pass, from this thread while the recorder thread used its pool: the device was lost in the
+// Market, VUID-vkCmdBeginTransformFeedbackEXT-None-04128 and -renderpass
 void xfb_capture_begin(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size) {
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (as scene_xfb_begin: the pass, the pipeline and the draw before first)
-    xfb_bind(cmd, 0, 1, &buffer, &offset, &size);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
-    xfb_begin(cmd, 0, 0, nullptr, nullptr);
+    vkCmdBindTransformFeedbackBuffersEXT(cmd, 0, 1, &buffer, &offset, &size);
+    vkCmdBeginTransformFeedbackEXT(cmd, 0, 0, nullptr, nullptr);
 }
 
 void xfb_capture_end(VkCommandBuffer cmd) {
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the captured draw, a packet, reaches cmd before the capture ends)
-    xfb_end(cmd, 0, 0, nullptr, nullptr);
+    vkCmdEndTransformFeedbackEXT(cmd, 0, 0, nullptr, nullptr);
 }
 
 void scene_xfb_end(VkCommandBuffer cmd) {
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the captured draw, a packet, reaches cmd before the capture ends)
-    xfb_end(cmd, 0, 0, nullptr, nullptr);
+    xfb_capture_end(cmd);
     State& M = st();
     std::lock_guard mk(M.mu);
     const State::XfbPending x = xfb_pending;

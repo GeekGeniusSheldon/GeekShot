@@ -204,9 +204,9 @@ TEST_CASE("the capture does not need ray tracing: transform feedback is asked fo
     const std::string feat = src_block(scene, "void scene_device_features(void**& tail) {");
     CHECK(src_at(feat, "if (xfb_asked) *tail = &f_xfb") < src_at(feat, "if (!asked) return;"));
     const std::string made = src_block(scene, "void scene_device_made() {");
-    CHECK(src_at(made, "xfb_ok = xfb_bind && xfb_begin && xfb_end;") < src_at(made, "if (!asked) return;"));
+    CHECK(src_at(made, "xfb_ok = vkCmdBindTransformFeedbackBuffersEXT && vkCmdBeginTransformFeedbackEXT && vkCmdEndTransformFeedbackEXT;") < src_at(made, "if (!asked) return;"));
     // (the captures are read by their buffer's address)
-    CHECK(src_has(made, "if (xfb_asked && f_xfb.transformFeedback && dev.vk12.bufferDeviceAddress) {"));
+    CHECK(src_has(made, "if (xfb_asked && f_xfb.transformFeedback && dev.vk12.bufferDeviceAddress)"));
     // a listed program translated in this run keeps its vertex stage with ray tracing off too
     const std::string kept = src_block(scene, "void scene_program_translated(");
     CHECK(src_has(kept, "if (!tracing && !listed) return;"));

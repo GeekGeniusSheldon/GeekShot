@@ -194,7 +194,7 @@ TEST_CASE("every vkCmd* is counted, or known to need no count") {
     const std::set<std::string> draw_pass{"vkCmdPipelineBarrier2", "vkCmdBeginRendering", "vkCmdEndRendering", "vkCmdDraw",
         "vkCmdDrawIndexed", "vkCmdDrawIndirect", "vkCmdDrawIndexedIndirect", "vkCmdDrawIndirectCount", "vkCmdDrawIndexedIndirectCount",
         "vkCmdDrawMeshTasksEXT", "vkCmdDrawMeshTasksIndirectEXT", "vkCmdDrawMeshTasksIndirectCountEXT", "vkCmdClearAttachments",
-        "vkCmdBeginQuery", "vkCmdEndQuery",
+        "vkCmdBeginQuery", "vkCmdEndQuery", "vkCmdBeginTransformFeedbackEXT", "vkCmdEndTransformFeedbackEXT",
         "vkCmdExecuteCommands"};   // (MeshBatch's segments, in the pass)
     const std::set<std::string> other{"vkCmdDispatch", "vkCmdDispatchIndirect", "vkCmdCopyBuffer", "vkCmdCopyBufferToImage",
         "vkCmdCopyImageToBuffer", "vkCmdCopyImage", "vkCmdBlitImage", "vkCmdResolveImage", "vkCmdClearColorImage",

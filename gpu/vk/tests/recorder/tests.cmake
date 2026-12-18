@@ -1,7 +1,7 @@
 # The recorder (vk_recorder.h, vk_work.h) and the Threaded rendering row (tests/README.md).
 set(rec_args DEFINES VK_NO_PROTOTYPES RX_REC_TEST_HOOKS INCLUDES "${REPO}/gpu/vk" "${REPO}/gpu/vk/compat" NEEDS vulkan_headers linux
              WARN FLAGS -Wno-unused-function -Wno-missing-field-initializers)
-ls_test(recorder_sync OPTIMIZE SOURCES recorder_sync.cpp CUTS rec_loader rec_sync_work rec_sync_recorder ${rec_args} TIMEOUT 300)
+ls_test(recorder_sync OPTIMIZE SOURCES recorder_sync.cpp CUTS rec_loader rec_sync_work rec_sync_recorder rec_sync_xfb_capture ${rec_args} TIMEOUT 300)
 ls_test(recorder_fast SOURCES recorder_fast.cpp CUTS rec_loader rec_fast_work rec_fast_recorder ${rec_args} TIMEOUT 120)
 ls_test(recorder_own_idle SOURCES recorder_own_idle.cpp CUTS rec_loader rec_own_work rec_own_recorder ${rec_args} TIMEOUT 120)
 ls_test(recorder_parts SOURCES recorder_parts.cpp ${rec_args} TIMEOUT 300

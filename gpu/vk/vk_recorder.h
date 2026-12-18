@@ -96,7 +96,8 @@ void logf(const char* fmt, ...);        // (vk_main.cpp)
     V(vkCmdSetDepthCompareOp) V(vkCmdSetStencilTestEnable) V(vkCmdSetRasterizerDiscardEnable) V(vkCmdSetPolygonModeEXT)             \
     V(vkCmdSetDepthClampEnableEXT) V(vkCmdSetAlphaToCoverageEnableEXT)                                                             \
     A(vkCmdSetColorBlendEnableEXT) A(vkCmdSetColorBlendEquationEXT) A(vkCmdSetColorWriteMaskEXT)                                   \
-    V(vkCmdWriteBufferMarkerAMD) A(vkCmdSetCheckpointNV) V(vkCmdWriteTimestamp2) V(vkCmdResetQueryPool) V(vkCmdCopyQueryPoolResults)
+    V(vkCmdWriteBufferMarkerAMD) A(vkCmdSetCheckpointNV) V(vkCmdWriteTimestamp2) V(vkCmdResetQueryPool) V(vkCmdCopyQueryPoolResults) \
+    A(vkCmdBindTransformFeedbackBuffersEXT) A(vkCmdBeginTransformFeedbackEXT) A(vkCmdEndTransformFeedbackEXT)
 
 // (DEFER) The calls that drain the thread's held packets first (vk_work.h has a macro for each: the test checks the two lists agree,
 // and that every file making one of these calls includes vk_work.h or is on its list of known exceptions). K: a ::vkx function,
@@ -2177,5 +2178,33 @@ RX_REC_PACKER void pk_vkCmdSetCheckpointNV(VkCommandBuffer cb, const void* marke
     e.emit(OP_vkCmdSetCheckpointNV, [=] { ::vkx::vkCmdSetCheckpointNV(cb, marker); }, [&] { ::vkx::vkCmdSetCheckpointNV(cb, marker); });
 }
 inline constexpr auto& rx_vkCmdSetCheckpointNV = Route<::vkx::vkCmdSetCheckpointNV, pk_vkCmdSetCheckpointNV>::call;
+
+RX_REC_PACKER void pk_vkCmdBindTransformFeedbackBuffersEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b,
+                                                           const VkDeviceSize* off, const VkDeviceSize* size) {
+    Enc e;
+    const VkBuffer* cbuf = e.dup(b, n);
+    const VkDeviceSize *coff = e.dup(off, n), *csize = e.dup(size, n);
+    e.emit(OP_vkCmdBindTransformFeedbackBuffersEXT, [=] { ::vkx::vkCmdBindTransformFeedbackBuffersEXT(cb, first, n, cbuf, coff, csize); },
+           [&] { ::vkx::vkCmdBindTransformFeedbackBuffersEXT(cb, first, n, b, off, size); });
+}
+inline constexpr auto& rx_vkCmdBindTransformFeedbackBuffersEXT = Route<::vkx::vkCmdBindTransformFeedbackBuffersEXT, pk_vkCmdBindTransformFeedbackBuffersEXT>::call;
+
+RX_REC_PACKER void pk_vkCmdBeginTransformFeedbackEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* off) {
+    Enc e;
+    const VkBuffer* cbuf = e.dup(b, n);
+    const VkDeviceSize* coff = e.dup(off, n);
+    e.emit(OP_vkCmdBeginTransformFeedbackEXT, [=] { ::vkx::vkCmdBeginTransformFeedbackEXT(cb, first, n, cbuf, coff); },
+           [&] { ::vkx::vkCmdBeginTransformFeedbackEXT(cb, first, n, b, off); });
+}
+inline constexpr auto& rx_vkCmdBeginTransformFeedbackEXT = Route<::vkx::vkCmdBeginTransformFeedbackEXT, pk_vkCmdBeginTransformFeedbackEXT>::call;
+
+RX_REC_PACKER void pk_vkCmdEndTransformFeedbackEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* off) {
+    Enc e;
+    const VkBuffer* cbuf = e.dup(b, n);
+    const VkDeviceSize* coff = e.dup(off, n);
+    e.emit(OP_vkCmdEndTransformFeedbackEXT, [=] { ::vkx::vkCmdEndTransformFeedbackEXT(cb, first, n, cbuf, coff); },
+           [&] { ::vkx::vkCmdEndTransformFeedbackEXT(cb, first, n, b, off); });
+}
+inline constexpr auto& rx_vkCmdEndTransformFeedbackEXT = Route<::vkx::vkCmdEndTransformFeedbackEXT, pk_vkCmdEndTransformFeedbackEXT>::call;
 
 } // namespace mkwvk::rec

@@ -149,12 +149,23 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
     }
 }
 
+TEST_CASE("the ray tracing scene's capture waits for the recorder no more than its begin and end calls do") {
+    const std::string scene = blank(read_repo_file("gpu/vk/vk_rt_scene.cpp"), false);
+    for (const auto& [marker, call] : {std::pair{"bool scene_xfb_begin(VkCommandBuffer cmd) {", "xfb_capture_begin(cmd, M.xfb,"},
+                                       std::pair{"void scene_xfb_end(VkCommandBuffer cmd) {", "xfb_capture_end(cmd);"}}) {
+        CAPTURE(marker);
+        const std::string body = src_block(scene, marker);
+        CHECK(src_has(body, call));
+        CHECK_MESSAGE(body.find("boundary(") == std::string::npos, "a wait for the recorder around the scene's capture");
+    }
+}
+
 static const char* const kDirect = "::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);";
 static const std::string kUi = R"(\bui\s*::\s*record(?:_to|_capture)?\s*\()";
 static const std::string kNgx = R"(\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NGX_VULKAN_(?:CreateFeature|EvaluateFeature))\s*\()"
                                 R"(|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b)";
 static const std::string kFfx = R"(\bl\s*\.\s*dispatch\s*\()", kXess = R"(\bl\s*\.\s*execute\s*\()";
-static const std::string kRt = R"((?:^|[^\w.>:])(?:as_build|mm_build|xfb_bind|xfb_begin|xfb_end)\s*\()";
+static const std::string kRt = R"((?:^|[^\w.>:])(?:as_build|mm_build)\s*\()";
 /// recordings by code vk_work.h does not see, each with B_DIRECT as the statement just before (comments do not count)
 static int direct_sites(const std::string& file, const std::string& pattern) {
     std::string code = blank(read_repo_file(file), false);

@@ -272,6 +272,12 @@ F(vkCmdWriteTimestamp2, (VkCommandBuffer cb, VkPipelineStageFlags2 s, VkQueryPoo
 F(vkCmdResetQueryPool, (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n), handle(cb), handle(p), put(f), put(n);)
 F(vkCmdCopyQueryPoolResults, (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o, VkDeviceSize s,
   VkQueryResultFlags fl), handle(cb), handle(p), put(f), put(n), handle(b), put(o), put(s), put(fl);)
+F(vkCmdBindTransformFeedbackBuffersEXT, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* o,
+  const VkDeviceSize* s), handle(cb), put(first); each(b, n, [](VkBuffer v) { handle(v); }); each(o, n, [](VkDeviceSize v) { put(v); });
+  put((uint8_t)(s != nullptr)); if (s) each(s, n, [](VkDeviceSize v) { put(v); });)
+#define RX_XFB(name) F(name, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* o), handle(cb), put(first); \
+                       each(b, n, [](VkBuffer v) { handle(v); }); put((uint8_t)(o != nullptr)); if (o) each(o, n, [](VkDeviceSize v) { put(v); });)
+RX_XFB(vkCmdBeginTransformFeedbackEXT) RX_XFB(vkCmdEndTransformFeedbackEXT)
 
 static VkResult VKAPI_CALL fake_vkBeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo* bi) {
     Guard g_(cb, "vkBeginCommandBuffer", false);

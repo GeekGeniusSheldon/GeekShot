@@ -4,6 +4,9 @@
 // backpressure, teardown and status reads, held at each point the producer must wait for it (a gate, not a timer).
 #include "cut/rec_sync_work.inc"
 #include "fake_vk.h"
+namespace mkwvk::rt {
+#include "cut/rec_sync_xfb_capture.inc"
+} // namespace mkwvk::rt
 
 // ---- the arena's aligned blocks: counted (a block lost is a leak), the Nth made to fail
 static std::atomic<long> g_aligned_live{0}, g_aligned_calls{0}, g_fail_nth{0};
@@ -151,6 +154,17 @@ static void vertex_streams(VkCommandBuffer cmd, int d) {
     vkCmdBindVertexBuffers2(cmd, 3, 1, &one, &off, nullptr, nullptr);   // (null stays null)
     if (g_mutate) poison(&one), poison(&off);
 }
+static void transform_feedback(VkCommandBuffer cmd) {   // (with counter buffers, which the renderer's captures leave out)
+    VkBuffer bufs[2] = {H<VkBuffer>(0x9800), H<VkBuffer>(0x9801)}, counter = H<VkBuffer>(0x9802);
+    VkDeviceSize offs[2] = {32, 4096}, sizes[2] = {1600, 640}, at = 16;
+    vkCmdBindTransformFeedbackBuffersEXT(cmd, 0, 2, bufs, offs, sizes);
+    vkCmdBeginTransformFeedbackEXT(cmd, 0, 1, &counter, &at);
+    if (g_mutate) poison(bufs, 2), poison(offs, 2), poison(sizes, 2), poison(&counter), poison(&at);
+    vkCmdDraw(cmd, 100, 1, 0, 0);
+    counter = H<VkBuffer>(0x9803), at = 24;
+    vkCmdEndTransformFeedbackEXT(cmd, 0, 1, &counter, &at);
+    if (g_mutate) poison(&counter), poison(&at);
+}
 static void begin_pass(VkCommandBuffer cmd, int pass) {
     VkRenderingAttachmentInfo ca[8]{}, da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     for (uint32_t i = 0; i < 8; i++) {
@@ -245,6 +259,7 @@ static void frame() {   // (every packed call at least once)
             default: vkCmdDrawMeshTasksIndirectCountEXT(cmd, H<VkBuffer>(0x9E02), 0, H<VkBuffer>(0x9E01), 12, 5, 12); break;
             }
             vkCmdEndQuery(cmd, H<VkQueryPool>(0x401), at);
+            if (!d) transform_feedback(cmd);
         }
         VkClearAttachment ca{VK_IMAGE_ASPECT_COLOR_BIT, 1, {}};
         ca.clearValue.color.uint32[2] = 0xABCD + pass;
@@ -809,6 +824,47 @@ TEST_CASE("thread: every vkCmd* run by the recorder thread, in order, waited for
         rec::g_ring_bytes = bytes, rec::g_ring_room = room;
     }
     rec::g_poison = false;
+}
+
+/// A draw captured once more as vk_draw.cpp's motion_capture records it, between vk_rt_scene.cpp's begin and end
+static void captured_draw() {
+    const VkCommandBuffer cmd = H<VkCommandBuffer>(0x100);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, H<VkPipeline>(0x810));
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
+    mkwvk::rt::xfb_capture_begin(cmd, H<VkBuffer>(0x9800), 256, 4800);
+    vkCmdDrawIndexed(cmd, 300, 1, 6, 0, 0);
+    mkwvk::rt::xfb_capture_end(cmd);
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_FALSE);
+}
+TEST_CASE("a captured draw's transform feedback reaches the driver in its place, and the producer waits for none of it") {
+    rec::g_parts = false;
+    const std::vector<Call> ref = run(captured_draw, rec::OFF, false);
+    std::string ops;
+    for (const Call& c : ref) ops += c.op + " ";
+    CHECK(ops == "vkCmdBindPipeline vkCmdSetRasterizerDiscardEnable vkCmdBindTransformFeedbackBuffersEXT vkCmdBeginTransformFeedbackEXT "
+                 "vkCmdDrawIndexed vkCmdEndTransformFeedbackEXT vkCmdSetRasterizerDiscardEnable ");
+    compare("captured draw, sync", ref, run(captured_draw, rec::SYNC, false));
+    compare("captured draw, deferred", ref, run(captured_draw, rec::DEFER, false));
+    for (const bool parts : {false, true}) {   // (parts: the hand-off by part, the game's default)
+        rec::g_rec.stop();                     // (a recorder takes g_parts as it starts)
+        rec::g_parts = parts;
+        rec::set_mode(rec::THREAD);
+        g_log.clear();
+        g_gate = true;   // (the recorder held at its first call: a producer that waits for it opens the gate)
+        bool waited;
+        {
+            std::lock_guard lk(g_replay_mu);
+            captured_draw();
+            waited = !g_gate;
+            release();
+        }
+        rec::set_mode(rec::OFF);
+        CHECK(rec::g_rec.parts == parts);
+        CHECK_MESSAGE(!waited, "the capture waited for the recorder");
+        compare(parts ? "captured draw, thread by part" : "captured draw, thread", ref, g_log);
+    }
+    rec::g_rec.stop();
+    rec::g_parts = false;
 }
 
 TEST_CASE("B_DIRECT: packed, direct, packed reach the driver in order") {

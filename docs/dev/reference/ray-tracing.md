@@ -244,10 +244,11 @@ copy made on a thread). `rt_scene_mesh.comp` turns the positions into world tria
 every 4th frame like the mesh draws. Its instances are `0x80`: the sun and the reflections take them,
 AO does not. On by default (`RX_VK_RT_XFB=0` turns it off): it was off for a day after the device was lost in the Market on a run's
 first capture of two particle draws. Found since: with threaded rendering the capture's three calls reached the command
-buffer at once from the replay thread, ahead of the queued pass and pipeline they belong to; they now wait for the
-recorder thread first (`boundary(B_DIRECT)`, as the structure builds do), and a capture asked for belongs to the thread
-that asked. A core-validation run with it on (Kokiri -> Market) then showed none of the lost run's messages and lost
-nothing, as did a stress run Kokiri -> Market -> drawbridge -> Hyrule Field with the falling leaves' capture. The extension is asked for whenever the device lists it and `RX_VK_RT` is not 0, as the others are (the rows change
+buffer at once from the replay thread, ahead of the queued pass and pipeline they belong to. They were first made to wait
+for the recorder thread (`boundary(B_DIRECT)`, as the structure builds do) and now go through the recorder themselves, in
+their place among the pass's commands (`xfb_capture_begin`, `xfb_capture_end`); a capture asked for belongs to the thread
+that asked. With the waits, a core-validation run with it on (Kokiri -> Market) showed none of the lost run's messages
+and lost nothing, as did a stress run Kokiri -> Market -> drawbridge -> Hyrule Field with the falling leaves' capture. The extension is asked for whenever the device lists it and `RX_VK_RT` is not 0, as the others are (the rows change
 while the game runs); `RX_VK_RT_XFB=0` turns the capture off, not the extension. In the
 Lost Woods the status line's count of cascade draws left out went from 5.5 a frame to none. The same leaf seen by two
 cascades is in twice, at the same place. The capturing vertex stage is made from the program's SPIR-V: a program translated in this run

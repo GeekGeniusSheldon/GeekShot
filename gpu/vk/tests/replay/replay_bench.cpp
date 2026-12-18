@@ -392,6 +392,12 @@ template <> struct Data<I_vkCmdBindVertexBuffers2> {
             mix_u(h, handle_id(b[i])), mix_u(h, o ? o[i] : 0), mix_u(h, size ? size[i] : ~0ull), mix_u(h, stride ? stride[i] : ~0ull);
     }
 };
+template <> struct Data<I_vkCmdBindTransformFeedbackBuffersEXT> {
+    static void mix_data(uint64_t& h, VkCommandBuffer, uint32_t, uint32_t n, const VkBuffer* b, const VkDeviceSize* o,
+                         const VkDeviceSize* size) {
+        for (uint32_t i = 0; b && i < n; i++) mix_u(h, handle_id(b[i])), mix_u(h, o ? o[i] : 0), mix_u(h, size ? size[i] : ~0ull);
+    }
+};
 // (descriptor update templates: their entries, kept as each was made, say what a push or an update with one carries;
 // hashed as the writes it stands for)
 // and what it updates: a set, or a push to a bind point's set

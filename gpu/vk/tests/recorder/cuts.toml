@@ -96,6 +96,25 @@ replace = [["    default: return false;   // (unordered: the end of the list)", 
 name = "thread: the calls of unordered() waiting after all"
 replace = [["        else if (unordered(k)) return;\n", ""]]
 
+# (the calls around a draw captured by transform feedback)
+[rec_sync_xfb_capture]
+source = "gpu/vk/vk_rt_scene.cpp"
+parts = [{block = "void xfb_capture_begin("}, {block = "void xfb_capture_end("}]
+
+[[rec_sync_xfb_capture.mutant]]
+name = "thread: a capture's begin waits for the recorder"
+replace = [["    vkCmdBindTransformFeedbackBuffersEXT(cmd,", "    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);\n    vkCmdBindTransformFeedbackBuffersEXT(cmd,"]]
+output = "the capture waited for the recorder"
+
+[[rec_sync_xfb_capture.mutant]]
+name = "thread: a capture's end waits for the recorder"
+replace = [["    vkCmdEndTransformFeedbackEXT(cmd,", "    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);\n    vkCmdEndTransformFeedbackEXT(cmd,"]]
+output = "the capture waited for the recorder"
+
+[[rec_sync_xfb_capture.mutant]]
+name = "a capture begun straight on the driver, ahead of its pass's packets"
+replace = [["    vkCmdBeginTransformFeedbackEXT(cmd,", "    (::vkx::vkCmdBeginTransformFeedbackEXT)(cmd,"]]   # (in brackets: vk_work.h's macro would take the name)
+
 # ---- recorder_fast: RX_VK_RECORDER_FAST's packets (test_vk_recorder_fast)
 [rec_fast_work]
 source = "gpu/vk/vk_work.h"
