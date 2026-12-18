@@ -375,6 +375,27 @@ pub struct MemberFile {
     pub host: PathBuf,
 }
 
+/// The order to make new packs in (each its name and the actors it copies or takes components from; `None`, a spec
+/// that cannot be read, made where it is): each after the new packs it uses, else as listed. Packs that use each
+/// other in a circle are made last, as listed (each then fails for want of the other's).
+fn copy_order(wants: &[Option<(String, Vec<String>)>]) -> Vec<usize> {
+    let mut left: Vec<usize> = (0..wants.len()).collect();
+    let mut out = Vec::with_capacity(wants.len());
+    while !left.is_empty() {
+        let waiting: BTreeSet<&str> = left.iter().filter_map(|&i| wants[i].as_ref().map(|(n, _)| n.as_str())).collect();
+        let (ready, rest): (Vec<usize>, Vec<usize>) = left.iter().partition(|&&i| {
+            wants[i].as_ref().is_none_or(|(name, uses)| uses.iter().all(|u| u == name || !waiting.contains(u.as_str())))
+        });
+        if ready.is_empty() {
+            out.extend(rest);
+            break;
+        }
+        out.extend(ready);
+        left = rest;
+    }
+    out
+}
+
 /// A new pack of a content stage's (`packs/<name>.txt` of its folder).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPack {
@@ -1247,6 +1268,9 @@ impl Step<'_, '_, '_> {
         // (a "where" resolved as it applied: its matches are what conflicts are read from)
         let mut resolved: Vec<Option<Patch>> = Vec::new();
         let mut unmatched: Vec<(usize, usize)> = Vec::new();
+        // (a BYML file's own document before the patches: its conflicts read with it, two adds at one path going into a
+        //  list, or one of them into a map)
+        let mut before: Option<Document> = None;
         let (made, failures) = if fit.is_empty() {
             (None, Vec::new())
         } else if flow {
@@ -1261,6 +1285,7 @@ impl Step<'_, '_, '_> {
         } else {
             match Document::read(base) {
                 Ok(mut doc) => {
+                    before = Some(doc.clone());
                     let out = crate::patch::apply(&mut doc, &fit);
                     let made = if out.applied > 0 { doc.write().ok() } else { None };
                     (resolved, unmatched) = (out.resolved, out.unmatched);
@@ -1303,7 +1328,7 @@ impl Step<'_, '_, '_> {
             );
             self.say(&line);
         }
-        for c in crate::patch::conflicts(&checked) {
+        for c in crate::patch::conflicts_in(&checked, before.as_ref()) {
             let (lose, win) = (parts.patches[reads[c.loser].file].layer, parts.patches[reads[c.winner].file].layer);
             let (a, b) = ((self.names)(lose), (self.names)(win));
             let words =
@@ -1536,9 +1561,22 @@ impl Step<'_, '_, '_> {
     }
 
     /// The content stages' new packs, each made of the pack the layers serve for the actor it copies, its model and
-    /// animations checked against it, and its skin made after it.
+    /// animations checked against it, and its skin made after it. A pack that copies another new pack, or takes
+    /// components from one, is made after it ([`copy_order`]): the specs come in their files' order, by name.
     fn new_packs(&mut self, parts: &Parts) {
-        for np in &parts.packs {
+        let wants: Vec<Option<(String, Vec<String>)>> = parts
+            .packs
+            .iter()
+            .map(|np| {
+                let spec = self.rom.host(&np.spec, false)?;
+                let (name, from) = crate::pack::names(&spec)?;
+                let mut uses = crate::pack::donors(&spec);
+                uses.push(from);
+                Some((name, uses))
+            })
+            .collect();
+        for i in copy_order(&wants) {
+            let np = &parts.packs[i];
             let Some(spec) = self.rom.host(&np.spec, false) else {
                 self.count(np.layer).packs_failed += 1;
                 continue;
@@ -1749,10 +1787,15 @@ impl Step<'_, '_, '_> {
                     None => format!("{rel} is not there"),
                     Some((b, _)) => match crate::assets::anim_check(&b, model.as_deref()) {
                         Err(e) => format!("{rel} is no animation file the game reads: {e}"),
+                        // (one of the game's: what it holds is the game's own, and only its bones are said)
                         Ok(a) => format!(
-                            "{rel}: {} animations ({}){}{}",
+                            "{rel}: {} animations{}{}{}",
                             a.count,
-                            crate::assets::join_listed(&a.names, 300),
+                            if self.rom.game_size(&rel).is_some() {
+                                String::new()
+                            } else {
+                                format!(" ({})", crate::assets::join_listed(&a.names, 300))
+                            },
                             if a.missing.is_empty() {
                                 String::new()
                             } else {
@@ -3484,6 +3527,31 @@ mod tests {
             .map(|rel| b.find(&layers::key(rel)).and_then(|e| e.made().map(|m| rom.host(m, false).unwrap())))
             .collect();
         (out, served)
+    }
+
+    #[test]
+    fn new_packs_are_made_after_the_new_packs_they_copy() {
+        let w = |name: &str, uses: &[&str]| Some((name.to_owned(), uses.iter().map(|u| (*u).to_owned()).collect()));
+        // (B copies Z, Z copies the game's A; C takes a component from B; D is unreadable)
+        let wants = [w("Obj_B", &["Obj_Z"]), None, w("Obj_C", &["Obj_A", "Obj_B"]), w("Obj_Z", &["Obj_A"])];
+        assert_eq!(copy_order(&wants), [1, 3, 0, 2]);
+        // (a circle: made last, as listed)
+        assert_eq!(copy_order(&[w("X", &["Y"]), w("Y", &["X"]), w("Q", &["Obj_A"])]), [2, 0, 1]);
+
+        // (a stage's B copies its Z, whose spec's file sorts after B's: both are made and served)
+        let rom = actor_game();
+        rom.put("/g/stage/packs/a.txt", b"longshot content pack 1\nname Obj_B\nfrom Obj_Z\n");
+        rom.put("/g/stage/packs/z.txt", b"longshot content pack 1\nname Obj_Z\nfrom Obj_A\n");
+        let np = |f: &str| NewPack { layer: 1, spec: format!("/g/stage/packs/{f}").into(), dir: "/g/stage".into() };
+        let parts = Parts { packs: vec![np("a.txt"), np("z.txt")], ..Parts::default() };
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        assert_eq!((out.counts[&1].packs, out.counts[&1].packs_failed), (2, 0));
+        for actor in ["Obj_B", "Obj_Z"] {
+            let rel = format!("Pack/Actor/{actor}.pack.zs");
+            assert!(b.find(&layers::key(&rel)).and_then(|e| e.made()).is_some(), "{actor}'s pack is served");
+        }
     }
 
     #[test]

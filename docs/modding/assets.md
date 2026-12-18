@@ -109,10 +109,12 @@ actor({
 });
 ```
 
-An actor's clips are in **animation files** its Animation component names, in its `AnimationResources`; its animation
-state machine plays a clip **by name** (`Wait`, `Move_Walk`, `Jump`...). `animations` puts files of the mod's
-(`.anim.bfres`, or `.anim.bfres.zs` already compressed) in that list for the new actor (at most 8; not with a change of
-its `Animation` component in `components`, which the list goes into): before the game's (`order: "first"`, when left out) or after them (`"last"`). A clip of
+An actor's clips are in **animation files** its Animation component and its `ActorInfo` row name, in their
+`AnimationResources`; its animation state machine plays a clip **by name** (`Wait`, `Move_Walk`, `Jump`...).
+`animations` puts files in both lists for the new actor (at most 8; not with a change of its `Animation` component in
+`components`, which the list goes into): before the game's (`order: "first"`, when left out) or after them (`"last"`).
+Each is a file of the mod's (`.anim.bfres`, or `.anim.bfres.zs` already compressed), or one of the player's own game
+([below](#the-games-own-animations)). A clip of
 yours named as one the actor plays already can be played in its place, and the actor's other clips stay the game's. Which
 of two clips of one name the game plays (the first file's or the last's) is one of the things a game run has to say: try
 `"first"`, and `"last"` if yours is not the one played. New names are only played by a state machine that names them,
@@ -121,6 +123,44 @@ which is not editable yet ([what is next](#what-is-not-yet)).
 The start checks each file (an animation file, inside its bounds) against the actor's model and says, in the log, which
 clips it holds and the bones it moves that the model lacks (the game moves the bones it finds by name and leaves the
 others).
+
+### The game's own animations
+
+```ts
+import { actor } from "longshot/content";
+
+actor({
+  id: "Watchman",
+  from: "Npc_SomeSeatedVillager",
+  animations: [{ from: "Npc_SomeWalkingVillager" }],        // every animation file that one has and this one lacks
+});
+actor({
+  id: "Runner",
+  from: "Npc_SomeVillager",
+  animations: [{ game: "SomeVillagers_Animation" }],        // one animation file, by its name
+});
+```
+
+Many of the game's people have only the clips the game has them play. One that sits behind a counter may have no clip of
+standing or walking, so a copy that is placed elsewhere holds its arms out, and one given a path may stay where it is. A body
+with the **same skeleton** has the clips. Name it with `from`, or one of the game's animation files with `game`: no file
+of the game's ships, and a name the player's game does not have is the stage's error. Ask for it in the manifest with
+`content.actor.gameAnimations`.
+
+- `from` is a game actor: each animation file it has and the copied actor lacks is put in, in its order (one the copied
+  actor's own copies were given already counts as had). A file it plays retargeted (`IsRetarget`) is retargeted in yours
+  too, from the same model. A file it names that the player's game lacks is the stage's error. `game` is a file's name
+  (`Model/<name>.anim.bfres.zs`); `read.component(actor, "Animation")` gives an actor's, as `AnimationResources`.
+- **Both lists.** The files go into the actor's Animation component and its `ActorInfo` row, each list made where it has
+  none. The actor needs an Animation component (one without is the stage's error), and `rows.ActorInfo` may not write
+  `AnimationResources` beside `animations`.
+- **Choose the same skeleton.** The bones are found by name, and those the model lacks are left as they are. The log names
+  them, so a long list there is another kind of body.
+- **The log says what is missing** when your content is made: a character of a [patrol or a
+  schedule](content.md#paths-and-patrols) with no walk (`Def_Move_Walk`, or an animal's `Move_Walk`: a copy with none was
+  seen to stay where it was placed, though one of the game's floats along with none), and one of them, or a new actor
+  with a schedule, with no way of standing (`Def_Wait`, `Wait`). An actor that brings animation files of the mod's is not
+  looked at: they may hold the clip.
 
 ### Making a clip: glTF and `mod anim`
 

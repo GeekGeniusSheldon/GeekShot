@@ -537,7 +537,7 @@ struct Work<'a> {
 
 /// A flag named as the mod names its content (`":Sung"` the patching mod's own, `"<mod>:Sung"` another's): its game
 /// name, as `content.flag` makes it; `None` when it names none. A name without a `:` is a game name, as it is.
-fn flag_name(prefix: &str, flag: &str) -> Option<String> {
+pub(crate) fn flag_name(prefix: &str, flag: &str) -> Option<String> {
     let Some((owner, id)) = flag.split_once(':') else { return Some(flag.to_owned()) };
     let owner = if owner.is_empty() { prefix } else { owner };
     (!owner.is_empty() && crate::plan::id_ok(id)).then(|| format!("{}.{id}", crate::plan::word(owner)))

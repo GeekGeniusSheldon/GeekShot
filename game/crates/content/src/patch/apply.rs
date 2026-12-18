@@ -19,6 +19,8 @@ const WRONG: Why = "the value is not of the node's type (or the one \"type\" nam
 const NO_ROW: Why = "the table has no row of that key";
 const NO_PLACEMENT: Why = "the file has no placement of that hash";
 const NO_RAIL: Why = "the file has no rail of that hash";
+const TOO_BIG: Why = "the copies of the file are more bytes than the patches of a file may make in all";
+const TOO_DEEP: Why = "the copy would go deeper than a patch's containers may";
 
 /// The ops of `uses` applied to `doc`, in order. An op that does not apply (its path is not there, a value that does
 /// not fit) is left out, and said in [`Applied::failures`]. A `"where"` op is resolved on the document as the ops before
@@ -27,11 +29,13 @@ const NO_RAIL: Why = "the file has no rail of that hash";
 /// or its value written to them past [`WRITES`] bytes, is a failure, none of it applied.
 pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
     let mut out = Applied::default();
+    // (the bytes the `from` copies of all the uses have made so far: bounded in all, see [`COPIES`])
+    let mut copied = 0usize;
     for (u, used) in uses.iter().enumerate() {
         let p = used.patch;
         if p.ops.iter().all(|o| o.select.is_none()) {
             for (k, op) in p.ops.iter().enumerate() {
-                match apply_op(doc, p, op) {
+                match apply_op(doc, p, op, &mut copied) {
                     Ok(()) => out.applied += 1,
                     Err(why) => out.failures.push(OpFailure { patch: u, op: k, why: why.to_owned() }),
                 }
@@ -45,7 +49,7 @@ pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
         let mut ops = Vec::with_capacity(p.ops.len());
         for (k, op) in p.ops.iter().enumerate() {
             if op.select.is_none() {
-                match apply_op(doc, p, op) {
+                match apply_op(doc, p, op, &mut copied) {
                     Ok(()) => out.applied += 1,
                     Err(why) => out.failures.push(OpFailure { patch: u, op: k, why: why.to_owned() }),
                 }
@@ -96,7 +100,7 @@ pub fn apply(doc: &mut Document, uses: &[PatchUse<'_>]) -> Applied {
                 one.parts[0].clone_from(&key);
                 one.key = Some(key);
                 one.hash = hash;
-                match apply_op(doc, p, &one) {
+                match apply_op(doc, p, &one, &mut copied) {
                     Ok(()) => {
                         out.applied += 1;
                         ops.push(one.clone());
@@ -288,7 +292,7 @@ fn relative_at(n: &mut Node, parts: &[String], rel: Relative) -> Result<(), Why>
     rel.change(n)
 }
 
-fn apply_op(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
+fn apply_op(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) -> Result<(), Why> {
     match p.kind {
         PatchKind::Rows => apply_row(doc, p, op),
         PatchKind::Placements => apply_place(doc, op),
@@ -298,6 +302,9 @@ fn apply_op(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
         PatchKind::Rails => apply_rail(doc, op),
         PatchKind::Keys => {
             let root = doc.root.as_mut().ok_or("the document is empty")?;
+            if let Some(from) = &op.from {
+                return copy_at(root, from, op.raw.as_deref(), &op.parts, copied);
+            }
             match op.relative {
                 Some(rel) => relative_at(root, &op.parts, rel),
                 None => apply_at(root, op.op, &op.parts, op.raw.as_deref(), op.value_type),
@@ -338,6 +345,8 @@ fn hash_of(part: &str) -> Option<u64> {
 fn child_at(c: &Node, part: &str) -> Option<usize> {
     match c {
         Node::Dict(d) => d.position(part),
+        // (`-` is the last item: what an add at `-` just put there, for the ops after it)
+        Node::Array(v) if part == "-" => v.len().checked_sub(1),
         Node::Array(v) => v.len().checked_sub(1).and_then(|end| index_of(part, end)),
         Node::Hash32(h) | Node::Hash64(h) => hash_of(part).and_then(|k| h.position(k)),
         _ => None,
@@ -429,6 +438,119 @@ fn convert(v: &Value, ty: u8) -> Result<Node, Why> {
         }
         _ => return Err(WRONG),
     })
+}
+
+/// Bytes the `from` copies of all the ops applied to one document may make in all, at most (each node's own and its
+/// strings', binaries' and keys'): a copy is made of the document as the ops before it left it, so a small patch could
+/// copy a subtree into itself again and again, or copy a long string many times, and grow the document without bound
+/// before the writer's own limit is reached.
+pub const COPIES: usize = 64 << 20;
+
+/// The bytes under `n` (itself included: its node, and its string's, binary's or keys' bytes) and the depth of its
+/// containers, counting at most `room` bytes: `None` once there are more.
+fn measure(n: &Node, room: usize, depth: usize) -> Option<(usize, usize)> {
+    if depth > crate::patch::DEPTH {
+        return None;
+    }
+    let own = size_of::<Node>()
+        + match n {
+            Node::String(b) | Node::Binary(b) => b.len(),
+            Node::Dict(d) => d.keys().map(<[u8]>::len).sum(),
+            _ => 0,
+        };
+    let (mut bytes, mut deepest) = (own, depth);
+    if bytes > room {
+        return None;
+    }
+    for i in 0..n.len() {
+        let Some(c) = n.child(i) else { continue };
+        let (k, d) = measure(c, room - bytes, depth + 1)?;
+        bytes += k;
+        deepest = deepest.max(d);
+        if bytes > room {
+            return None;
+        }
+    }
+    Some((bytes, deepest))
+}
+
+/// A copy's `"set"` (a rows add's or a keys add's that copies: an object of paths inside the copy and their values)
+/// made in `copy`: a relative value changes the number there; a path the copy has is set, as a set op sets it; one it
+/// lacks is added. A path it has whose set fails (a value of another type into a typed array) fails the whole edit,
+/// rather than being added beside what is there.
+fn edit_copy(copy: &mut Node, set: Option<&Value>) -> Result<(), Why> {
+    let Some(Value::Obj(set)) = set else { return Ok(()) };
+    for (path, v) in set {
+        let parts = split_path(path).map_err(|_| "its \"set\" has a path that is not one")?;
+        if let Some(rel) = super::relative(v) {
+            relative_at(copy, &parts, rel)?;
+            continue;
+        }
+        let op = if has_path(copy, &parts) { OpKind::Set } else { OpKind::Add };
+        apply_at(copy, op, &parts, Some(v), None)?;
+    }
+    Ok(())
+}
+
+/// Whether `n` has a node at `parts`. A last part `-` in an array names no node there: it is where an add appends, so
+/// a set of `List/-` adds an item rather than replacing the last. In a dictionary `-` is a key like any other.
+fn has_path(n: &Node, parts: &[String]) -> bool {
+    let Some((last, through)) = parts.split_last() else { return true };
+    let mut at = n;
+    for part in through {
+        match child_at(at, part).and_then(|i| at.child(i)) {
+            Some(c) => at = c,
+            None => return false,
+        }
+    }
+    if last == "-" && matches!(at, Node::Array(_)) {
+        return false;
+    }
+    child_at(at, last).and_then(|i| at.child(i)).is_some()
+}
+
+/// What `root` has at `from`, copied to the new place `parts`: a null is added there, for the types and the places an
+/// add is held to, and takes the copy. With `set` (the op's `"set"`, an object of paths inside the copy and their
+/// values), the copy is edited ([`edit_copy`]) before it is put in. The copy's bytes count toward `copied`
+/// ([`COPIES`]), and what it would make the document's depth is checked ([`crate::patch::DEPTH`]) before it is copied
+/// and again once it is edited, so an edit cannot make a container deeper than the writer takes.
+fn copy_at(root: &mut Node, from: &str, set: Option<&Value>, parts: &[String], copied: &mut usize) -> Result<(), Why> {
+    // (the bytes of `n` put in at `parts`, when they fit what is left of the bound and the depth)
+    let fits = |n: &Node, copied: usize| -> Result<usize, Why> {
+        let (bytes, depth) = measure(n, COPIES.saturating_sub(copied), 0).ok_or(TOO_BIG)?;
+        if depth + parts.len() > crate::patch::DEPTH {
+            return Err(TOO_DEEP);
+        }
+        Ok(bytes)
+    };
+    let mut at = &*root;
+    for part in split_path(from).map_err(|_| "\"from\" is not a path")? {
+        let i = child_at(at, &part).ok_or("the path it copies is not in the document")?;
+        at = at.child(i).ok_or(NOT_IN)?;
+    }
+    // (the source is measured first only to fail before cloning one too big; the edited copy is what counts)
+    fits(at, *copied)?;
+    let mut copy = at.clone();
+    if set.is_some() {
+        if !copy.is_container() {
+            return Err("its \"from\" is not a container, so \"set\" has nothing to set inside");
+        }
+        edit_copy(&mut copy, set)?;
+    }
+    *copied += fits(&copy, *copied)?;
+    apply_at(root, OpKind::Add, parts, Some(&Value::Null), None)?;
+    let (last, through) = parts.split_last().ok_or(NOT_IN)?;
+    let mut parent = root;
+    for part in through {
+        let i = child_at(parent, part).ok_or(NOT_IN)?;
+        parent = parent.child_mut(i).ok_or(NOT_IN)?;
+    }
+    let i = match (&*parent, last.as_str()) {
+        (Node::Array(v), "-") => v.len().saturating_sub(1),
+        _ => child_at(parent, last).ok_or(NOT_IN)?,
+    };
+    *parent.child_mut(i).ok_or(NOT_IN)? = copy;
+    Ok(())
 }
 
 /// A keys op at `root`: `kind` of `parts` with `value`, of type `ty` when `"type"` named one.
@@ -527,6 +649,43 @@ fn row_find(table: &[Node], column: &str, key: &str) -> Option<usize> {
     table.iter().position(|r| row_key(r, column) == Some(key.as_bytes()))
 }
 
+/// Whether an add goes into a list of `doc` (the document before any patch): the place its path's parent names is an
+/// array, or, in a row, a list the row lacks that the add makes (at the list's start or end).
+pub(super) fn into_list(doc: &Document, p: &Patch, op: &PatchOp) -> bool {
+    let Some((last, mut through)) = op.parts.split_last() else { return false };
+    let at_end = matches!(last.as_str(), "0" | "-");
+    let mut at = doc.root.as_ref();
+    if p.kind == PatchKind::Rows {
+        let Some(table) = at.and_then(Node::as_array) else { return false };
+        let column = p.column.as_deref().unwrap_or("__RowId");
+        let Some(row) = row_find(table, column, op.key.as_deref().unwrap_or_default()) else { return at_end };
+        at = table.get(row);
+        through = through.get(1..).unwrap_or_default();
+    }
+    for part in through {
+        at = at.and_then(|n| n.child(child_at(n, part)?));
+    }
+    match at {
+        Some(Node::Array(_)) => true,
+        None => p.kind == PatchKind::Rows && at_end,
+        Some(_) => false,
+    }
+}
+
+/// An empty list put at `list` of the dictionary `through` names in `node`, when that dictionary has no `list`.
+fn make_list(node: &mut Node, through: &[String], list: &str) {
+    let mut at = node;
+    for part in through {
+        let Some(i) = child_at(at, part) else { return };
+        let Some(next) = at.child_mut(i) else { return };
+        at = next;
+    }
+    // (a dictionary that has it keeps its own)
+    if let Node::Dict(d) = at {
+        d.insert(list, Node::Array(Vec::new()));
+    }
+}
+
 fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
     let table = doc.root.as_mut().and_then(Node::as_array_mut).ok_or("the file is not a table (an array of rows)")?;
     let column = p.column.as_deref().unwrap_or("__RowId");
@@ -547,6 +706,21 @@ fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
             }
             return apply_at(&mut table[at], OpKind::Set, &op.parts[1..], op.raw.as_deref(), op.value_type);
         }
+        // (a value added inside a row)
+        OpKind::Add if op.parts.len() > 1 => {
+            let at = at.ok_or(NO_ROW)?;
+            if op.parts.len() == 2 && op.parts[1] == column {
+                return Err("a row's key is not added (the row has it)");
+            }
+            // (an add at a list's start or end makes the list where the row has none: the game's rows leave an empty
+            // list out)
+            if let [through @ .., list, last] = &op.parts[1..]
+                && matches!(last.as_str(), "0" | "-")
+            {
+                make_list(&mut table[at], through, list);
+            }
+            return apply_at(&mut table[at], OpKind::Add, &op.parts[1..], op.raw.as_deref(), op.value_type);
+        }
         OpKind::Add => {}
     }
     if at.is_some() {
@@ -561,18 +735,12 @@ fn apply_row(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), Why> {
         {
             *name = Node::string(key);
         }
-        // (each path of "set": set where the row has it, else added; no "set": the copy as it is)
-        if let Some(Value::Obj(set)) = op.raw.as_deref() {
-            for (path, v) in set {
-                let parts = split_path(path).map_err(|_| "out of memory")?;
-                if let Some(rel) = super::relative(v) {
-                    relative_at(&mut row, &parts, rel)?;
-                    continue;
-                }
-                if apply_at(&mut row, OpKind::Set, &parts, Some(v), None).is_err() {
-                    apply_at(&mut row, OpKind::Add, &parts, Some(v), None)?;
-                }
-            }
+        // (no "set": the copy as it is)
+        edit_copy(&mut row, op.raw.as_deref())?;
+        // (an edit may have made it deeper than the writer takes, one level below the table's root, which would lose
+        // the whole table: the op fails instead, as a keys copy's does)
+        if op.raw.is_some() && measure(&row, usize::MAX, 0).is_none_or(|(_, depth)| depth + 1 > crate::patch::DEPTH) {
+            return Err(TOO_DEEP);
         }
         row
     } else {
@@ -692,6 +860,7 @@ fn apply_place(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
                 floats(&mut a, key);
             }
             let d = a.as_dict_mut().ok_or(WRONG)?;
+            float_at(d, "ExtraCreateRadius");
             // (the game's SRTHash is a uint: a JSON whole number reads as an int, or past 2^31 as an int64)
             if let Some(srt) = d.get_mut("SRTHash") {
                 match *srt {
@@ -1110,6 +1279,255 @@ mod tests {
     const NOT_A_NUMBER_WHY: &str = "the value there is not a number ($add and $mul change numbers)";
     fn whys(a: &Applied) -> Vec<&str> {
         a.failures.iter().map(|f| f.why.as_str()).collect()
+    }
+
+    #[test]
+    fn copies_of_a_file_into_itself_are_bounded_in_all_and_in_depth() {
+        let mut d = doc(dict(vec![("A", Node::Array(vec![Node::Int(1), Node::Int(2)]))]));
+        // (each copy doubles the list it copies into itself: the ones past the bound are refused, none is made)
+        let ops: Vec<String> = (0..40).map(|_| r#"{"op": "add", "path": "A/-", "from": "A"}"#.to_owned()).collect();
+        let a = run(&mut d, &format!(r#"{{"target": "t", "ops": [{}]}}"#, ops.join(",")));
+        assert!(a.applied > 0 && !a.failures.is_empty(), "{} applied, {} failed", a.applied, a.failures.len());
+        assert!(whys(&a).iter().all(|w| w.starts_with("the copies of the file are more bytes")), "{:?}", whys(&a));
+        let (bytes, _) = measure(d.root.as_ref().unwrap(), usize::MAX, 0).unwrap();
+        assert!(bytes < 3 * COPIES, "the document stays within the bound: {bytes} bytes");
+        // (a long string copied many times, each copy a few nodes: its bytes count, across the patches of the file)
+        let long = "x".repeat(1 << 20);
+        let mut d = doc(dict(vec![("S", Node::string(&long)), ("B", Node::Array(vec![]))]));
+        let ops: Vec<String> = (0..50).map(|_| r#"{"op": "add", "path": "B/-", "from": "S"}"#.to_owned()).collect();
+        let patch = Patch::parse(format!(r#"{{"target": "t", "ops": [{}]}}"#, ops.join(",")).as_bytes()).unwrap();
+        let a = apply(&mut d, &[PatchUse { patch: &patch, layer: 1 }, PatchUse { patch: &patch, layer: 2 }]);
+        assert!(a.applied < 64 && a.applied > 32, "{} copies of 1 MiB made", a.applied);
+        assert!(whys(&a).iter().all(|w| w.starts_with("the copies of the file are more bytes")), "{:?}", whys(&a));
+        // (a copy that would go deeper than a patch's containers may is refused)
+        let mut deep = Node::Int(0);
+        for _ in 0..crate::patch::DEPTH - 1 {
+            deep = Node::Array(vec![deep]);
+        }
+        let mut d = doc(dict(vec![("A", deep), ("B", Node::Array(vec![]))]));
+        let a = run(&mut d, r#"{"target": "t", "ops": [{"op": "add", "path": "B/-", "from": "A"}]}"#);
+        assert_eq!(a.applied, 0);
+        assert!(whys(&a)[0].contains("deeper"), "{:?}", whys(&a));
+    }
+
+    /// `-` in a path is an array's last item: the ops after an add at `-` reach what it put there, whatever the
+    /// array held before (another patch's items, fewer than planned).
+    #[test]
+    fn a_dash_in_a_path_is_the_arrays_last_item() {
+        for before in [vec![], vec![Node::Int(1)], vec![Node::Int(1), Node::Int(2), Node::Int(3)]] {
+            let n = before.len();
+            let mut d = doc(dict(vec![("L", Node::Array(before))]));
+            let a = run(
+                &mut d,
+                r#"{"target": "t", "ops": [{"op": "add", "path": "L/-", "value": {"A": 1}},
+                  {"op": "add", "path": "L/-/B", "value": 2}, {"op": "set", "path": "L/-/A", "value": 5}]}"#,
+            );
+            assert!(a.failures.is_empty(), "{:?}", whys(&a));
+            let l = d.root.as_ref().unwrap().get("L").unwrap().as_array().unwrap();
+            assert_eq!(l.len(), n + 1);
+            assert_eq!(l[n], dict(vec![("A", Node::Int(5)), ("B", Node::Int(2))]));
+        }
+        // (in an empty array `-` names no item: only an add's last part)
+        let mut d = doc(dict(vec![("L", Node::Array(vec![]))]));
+        let a = run(&mut d, r#"{"target": "t", "ops": [{"op": "set", "path": "L/-/A", "value": 1}]}"#);
+        assert_eq!(a.applied, 0);
+    }
+
+    #[test]
+    fn a_keys_add_that_copies_sets_inside_the_copy() {
+        // (a table of entries by name, each a dictionary of places: what a new entry made from an old one looks like)
+        let place = |x: f32, id: u64| {
+            dict(vec![
+                ("Trans", Node::Array(vec![Node::Float(x), Node::Float(2.0), Node::Float(3.0)])),
+                ("Id", Node::UInt64(id)),
+            ])
+        };
+        let mut d = doc(dict(vec![
+            ("Old", dict(vec![("", place(1.0, 11)), ("Gate", place(4.0, 12))])),
+            ("List", Node::Array(vec![place(7.0, 21), Node::UInt(8)])),
+        ]));
+        let a = run(
+            &mut d,
+            r#"{"target": "t.byml", "ops": [
+              {"op": "add", "path": "New", "from": "Old", "set": {"Gate/Trans/1": 20, "Gate/Trans/0": {"$add": 1},
+                                                                 "Extra": 1.5}},
+              {"op": "add", "path": "List/-", "from": "List/0", "set": {"Id": 22}},
+              {"op": "add", "path": "Odd", "from": "List/1", "set": {"A": 1}}]}"#,
+        );
+        assert_eq!(a.applied, 2);
+        assert_eq!(whys(&a), ["its \"from\" is not a container, so \"set\" has nothing to set inside"]);
+        let r = d.root.as_ref().unwrap();
+        let new = r.get("New").unwrap();
+        let gate = new.get("Gate").unwrap();
+        // (the copy keeps every type it has: a whole number set on a float is a float, a uint64 stays one)
+        assert_eq!(gate.get("Trans"), Some(&Node::Array(vec![Node::Float(5.0), Node::Float(20.0), Node::Float(3.0)])));
+        assert_eq!(gate.get("Id"), Some(&Node::UInt64(12)));
+        assert_eq!(new.get("").unwrap().get("Id"), Some(&Node::UInt64(11)));
+        assert_eq!(new.get("Extra"), Some(&Node::Float(1.5)), "a path the copy lacks is added");
+        // (the node copied is left as it was; a copy appended to a list is changed where its index is not yet known)
+        assert_eq!(r.get("Old").unwrap().get("Gate"), Some(&place(4.0, 12)));
+        assert_eq!(r.get("List"), Some(&Node::Array(vec![place(7.0, 21), Node::UInt(8), place(7.0, 22)])));
+        assert!(r.get("Odd").is_none());
+    }
+
+    /// A copy's `set` at a path ending in `-` appends to a list that has items, as an add there does, rather than
+    /// replacing its last item; a path through `-` reaches what is last at that point.
+    #[test]
+    fn a_copys_set_at_a_dash_appends() {
+        let list = |items: &[i32]| Node::Array(items.iter().map(|&i| Node::Int(i)).collect());
+        let mut d = doc(dict(vec![("A", dict(vec![("L", list(&[1, 2]))]))]));
+        let a = run(
+            &mut d,
+            r#"{"target": "t", "ops": [{"op": "add", "path": "B", "from": "A", "set": {"L/-": 3}},
+              {"op": "add", "path": "C", "from": "A", "set": {"L/-": {"X": 1}, "L/-/Y": 2}}]}"#,
+        );
+        assert!(a.failures.is_empty(), "{:?}", whys(&a));
+        let r = d.root.as_ref().unwrap();
+        assert_eq!(r.get("B").unwrap().get("L"), Some(&list(&[1, 2, 3])));
+        let c = r.get("C").unwrap().get("L").unwrap().as_array().unwrap();
+        assert_eq!(c[..2], [Node::Int(1), Node::Int(2)]);
+        assert_eq!(c[2], dict(vec![("X", Node::Int(1)), ("Y", Node::Int(2))]));
+        assert_eq!(r.get("A").unwrap().get("L"), Some(&list(&[1, 2])));
+
+        // (the same in a copied row)
+        let mut d = doc(Node::Array(vec![dict(vec![("__RowId", Node::string("a")), ("Entries", list(&[5]))])]));
+        let a = run(
+            &mut d,
+            r#"{"target": "t", "rows": [{"op": "add", "key": "b", "from": "a", "set": {"Entries/-": 6}}]}"#,
+        );
+        assert!(a.failures.is_empty(), "{:?}", whys(&a));
+        let rows = d.root.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(rows[1].get("Entries"), Some(&list(&[5, 6])));
+    }
+
+    #[test]
+    fn a_copys_set_of_a_key_named_dash_sets_it() {
+        // (in a dictionary `-` is a key: set as it is, while a list's `-` still appends)
+        let mut d = doc(dict(vec![("A", dict(vec![("-", Node::Int(1)), ("L", Node::Array(vec![Node::Int(1)]))]))]));
+        let a = run(
+            &mut d,
+            r#"{"target": "t", "ops": [{"op": "add", "path": "B", "from": "A", "set": {"-": 2, "L/-": 3}}]}"#,
+        );
+        assert!(a.failures.is_empty(), "{:?}", whys(&a));
+        let b = d.root.as_ref().unwrap().get("B").unwrap();
+        assert_eq!(b.get("-"), Some(&Node::Int(2)));
+        assert_eq!(b.get("L"), Some(&Node::Array(vec![Node::Int(1), Node::Int(3)])));
+
+        // (the same in a copied row)
+        let mut d = doc(Node::Array(vec![dict(vec![("__RowId", Node::string("a")), ("-", Node::Int(1))])]));
+        let a = run(&mut d, r#"{"target": "t", "rows": [{"op": "add", "key": "b", "from": "a", "set": {"-": 2}}]}"#);
+        assert!(a.failures.is_empty(), "{:?}", whys(&a));
+        assert_eq!(d.root.as_ref().unwrap().as_array().unwrap()[1].get("-"), Some(&Node::Int(2)));
+    }
+
+    #[test]
+    fn a_copied_row_edited_too_deep_is_not_put_in() {
+        // (a row whose deepest container, an empty array, is as deep as a row's may be: under the table's root array,
+        // the row's dictionary and DEPTH - 1 arrays)
+        let mut deep = Node::Array(vec![]);
+        for _ in 0..crate::patch::DEPTH - 2 {
+            deep = Node::Array(vec![deep]);
+        }
+        let inner = vec!["0"; crate::patch::DEPTH - 2].join("/");
+        let mut d =
+            doc(Node::Array(vec![dict(vec![("__RowId", Node::string("a")), ("Deep", deep), ("Life", Node::Int(1))])]));
+        assert!(d.write().is_ok(), "the table as it is fits");
+        let a = run(
+            &mut d,
+            &format!(
+                r#"{{"target": "t", "rows": [
+                  {{"op": "add", "key": "b", "from": "a", "set": {{"Deep/{inner}/-": []}}}},
+                  {{"op": "add", "key": "c", "from": "a", "set": {{"Life": 2}}}},
+                  {{"op": "set", "key": "a", "path": "Life", "value": 3}}]}}"#
+            ),
+        );
+        assert_eq!(a.applied, 2, "{:?}", whys(&a));
+        assert!(whys(&a)[0].contains("deeper"), "{:?}", whys(&a));
+        let rows = d.root.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 2, "the row too deep is not put in");
+        assert_eq!(rows[0].get("Life"), Some(&Node::Int(3)));
+        assert_eq!(rows[1].get("Life"), Some(&Node::Int(2)));
+        // (the table is still written with the ops that applied)
+        assert!(d.write().is_ok());
+    }
+
+    #[test]
+    fn a_copy_whose_edit_fails_or_goes_too_deep_is_not_put_in() {
+        let trans = || Node::Array(vec![Node::Float(1.0), Node::Float(2.0), Node::Float(3.0)]);
+        // (the deepest container an empty array at depth 63 of what is copied: the copy fits at "B", one level down,
+        // until an edit puts a container inside it)
+        let mut deep = Node::Array(vec![]);
+        for _ in 0..crate::patch::DEPTH - 1 {
+            deep = Node::Array(vec![deep]);
+        }
+        let inner = vec!["0"; crate::patch::DEPTH - 1].join("/");
+        let mut d = doc(dict(vec![("A", dict(vec![("Trans", trans())])), ("Deep", deep), ("C", Node::Int(1))]));
+        let a = run(
+            &mut d,
+            &format!(
+                r#"{{"target": "t", "ops": [
+                  {{"op": "add", "path": "Bad", "from": "A", "set": {{"Trans/1": "two"}}}},
+                  {{"op": "add", "path": "Scalar", "from": "C", "set": {{}}}},
+                  {{"op": "add", "path": "B", "from": "Deep", "set": {{"{inner}/-": []}}}},
+                  {{"op": "add", "path": "Fits", "from": "Deep"}},
+                  {{"op": "set", "path": "C", "value": 2}}]}}"#
+            ),
+        );
+        assert_eq!(a.applied, 2, "{:?}", whys(&a));
+        let w = whys(&a);
+        assert_eq!(w.len(), 3);
+        assert!(!w[0].is_empty(), "a string set into a float array fails rather than being inserted");
+        assert_eq!(w[1], "its \"from\" is not a container, so \"set\" has nothing to set inside");
+        assert!(w[2].contains("deeper"), "{w:?}");
+        let r = d.root.as_ref().unwrap();
+        // (no copy was put in where its edit failed, and the node it copies is as it was)
+        assert!(r.get("Bad").is_none() && r.get("Scalar").is_none() && r.get("B").is_none());
+        assert_eq!(r.get("A").unwrap().get("Trans"), Some(&trans()));
+        assert_eq!(r.get("C"), Some(&Node::Int(2)));
+        // (the file is still written with the ops that applied)
+        assert!(d.write().is_ok());
+    }
+
+    #[test]
+    fn an_add_goes_inside_a_row() {
+        let row = |id: &str, list: &[i32]| {
+            let mut d = Dict::new();
+            d.insert(b"__RowId".as_slice(), Node::string(id));
+            d.insert(b"List".as_slice(), Node::Array(list.iter().map(|&i| Node::Int(i)).collect()));
+            Node::Dict(d)
+        };
+        let table = Node::Array(vec![row("Obj_A", &[1]), row("Obj_B", &[2])]);
+        let mut d = Document { big_endian: false, version: 7, root: Some(table) };
+        let a = run(
+            &mut d,
+            r#"{"target": "t", "rows": [
+              {"op": "add", "key": "Obj_B", "path": "List/0", "value": 7},
+              {"op": "add", "key": "Obj_B", "path": "List/-", "value": 9},
+              {"op": "add", "key": "Obj_C", "from": "Obj_B"},
+              {"op": "add", "key": "Obj_C", "path": "List/1", "value": 8},
+              {"op": "add", "key": "Obj_C", "path": "Life", "value": 3},
+              {"op": "add", "key": "Obj_C", "path": "Life", "value": 4},
+              {"op": "add", "key": "Obj_Q", "path": "List/-", "value": 1},
+              {"op": "add", "key": "Obj_B", "path": "__RowId", "value": "x"},
+              {"op": "add", "key": "Obj_N", "value": {"__RowId": "Obj_N"}},
+              {"op": "add", "key": "Obj_N", "path": "List/-", "value": 5},
+              {"op": "add", "key": "Obj_N", "path": "List/0", "value": 4},
+              {"op": "add", "key": "Obj_N", "path": "Gone/1", "value": 1}]}"#,
+        );
+        assert_eq!((a.applied, a.failures.len()), (8, 4), "{a:?}");
+        // (a list the row has not is made by an add at its start or end, not at another place)
+        let rows = d.root.as_ref().and_then(Node::as_array).unwrap();
+        let n = rows.iter().find(|r| r.get("__RowId").and_then(Node::text) == Some("Obj_N")).unwrap();
+        assert_eq!(*n.get("List").and_then(Node::as_array).unwrap(), [Node::Int(4), Node::Int(5)]);
+        assert_eq!(n.get("Gone"), None);
+        let list = |d: &Document, i: usize| -> Vec<Node> {
+            let rows = d.root.as_ref().and_then(Node::as_array).unwrap();
+            rows[i].get("List").and_then(Node::as_array).unwrap().to_vec()
+        };
+        assert_eq!(list(&d, 0), [Node::Int(1)]);
+        assert_eq!(list(&d, 1), [Node::Int(7), Node::Int(2), Node::Int(9)]);
+        assert_eq!(list(&d, 2), [Node::Int(7), Node::Int(8), Node::Int(2), Node::Int(9)]);
+        assert_eq!(d.root.as_ref().and_then(Node::as_array).unwrap()[2].get("Life"), Some(&Node::Int(3)));
     }
 
     #[test]

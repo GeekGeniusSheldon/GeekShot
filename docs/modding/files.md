@@ -174,13 +174,30 @@ them as left out.)
   patched; otherwise it is a path inside the packs, and the member is patched in **every pack that carries it**, as a
   member file is.
 - `ops` are applied in order. `path` names a value from the file's root, its parts between `/`: a key, an array's
-  index, or a hash map's key as a number (`0x1A2B3C4D` or decimal). Inside a part, write `~1` for a `/` and `~0` for a
-  `~`.
+  index (`-` its last item, so the ops after an `add` at `List/-` can name what it added as `List/-/...`), or a hash
+  map's key as a number (`0x1A2B3C4D` or decimal). Inside a part, write `~1` for a `/` and `~0` for a `~`.
   - `set` changes the value at `path`. A number keeps the type the value has (an int stays an int, a float a float)
     and must fit it; `type` names another (`bool`, `int`, `uint`, `float`, `int64`, `uint64`, `double`, `string`,
-    `null`).
+    `null`). A container there, or a value that is an object or an array, is replaced whole by the value as `add` would
+    make it: an object is a dictionary and an array an array, whatever was there (a hash map set to an object becomes a
+    dictionary), unless `type` names another.
   - `add` puts a new value in: a new key of a dictionary or hash map, or into an array before the index (`-`: at its
     end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array.
+  - An `add` may copy instead: `"from"` is the path, in the same file, of a value copied to the new place, in place of
+    `value` and `type` (not with either): it is read as the file is when the op runs (after the ops before it), its
+    BYML type kept. A path that is not in the file, or a copy that would make the file's containers deeper than 64 or
+    all the copies of the patch more than 64 MiB, leaves the op out. With it, `"set"` (an object of paths inside the
+    copy and their values, a [relative value](#deferred-ops-where-and-relative-values) allowed) changes the copy before
+    it is put in, as a `rows` add that copies does: a path the copy has is set as `set` sets it (a number keeps its
+    type, a container is replaced as above), and one it lacks is added as `add` adds it; a path ending in `-` adds to
+    the end of that list (in a dictionary, `-` is a key like any other). A path the copy has whose set fails (a text
+    into a list of floats) leaves the op out; it is not added beside what is there. So does a `"set"`, even `{}`, on a
+    copy that is not a dictionary or array. The copy and its edits apply or fail as one op, and no op ever sees the
+    copy unedited:
+
+    ```json
+    { "op": "add", "path": "Entries/-", "from": "Entries/0", "set": { "Name": "MyEntry", "Trans/1": { "$add": 2 } } }
+    ```
   - `remove` takes the value at `path` out.
   - A `set`'s value `{ "$add": n }` or `{ "$mul": n }` changes the number there instead: plus or times `n`
     ([relative values](#deferred-ops-where-and-relative-values)).
@@ -215,13 +232,18 @@ key column (`__RowId`, or the one `"column"` names), kept in that column's order
   "rows": [
     { "op": "add", "key": "Obj_M37444242_Rupee7", "from": "Obj_Rupee_Blue", "set": { "ModelVariationFmabFrame": 3.0 } },
     { "op": "set", "key": "Enemy_Octorok", "path": "CalcRadius", "value": 50.0 },
+    { "op": "add", "key": "Enemy_Octorok", "path": "AnimationResources/-", "value": { "ModelProjectName": "Octorok_More" } },
     { "op": "remove", "key": "Obj_Unused" } ] }
 ```
 
 `add` puts a new row in at its sorted place: the whole row (`"value"`), or a copy of the row of another key (`"from"`)
-with the paths of `"set"` set where the row has them and added where not (a copied row's `ActorName`, when it names the
-row copied, names the new row). `set` changes a path inside the row of `key` (a number keeps the value's type, as for
-keys), `remove` takes the row out. A key the table has already does not add; a key it has not does not set.
+with the paths of `"set"` set where the row has them and added where not, as for keys (a set that fails, or one that
+makes the row's containers deeper than 64 levels in the file, leaves the op out; a copied row's `ActorName`, when it
+names the row copied, names the new row). An `add` with a `"path"` and a
+`"value"` puts a value **inside** the row of `key`, as the keys' `add` does: a key the row lacks, or a place in one of
+its lists (`List/0` before its first, `List/-` after its last), so two mods that each add to a list are both there.
+`set` changes a path inside the row of `key` (a number keeps the value's type, as for keys), `remove` takes the row out.
+A key the table has already does not add a row; a key it has not does not set, nor add inside.
 
 **Placements in a map** (`"placements"`): a map's file (`Banc/<map>/<map>_<Child|Adult>_<Dynamic|Static>.bcett.byml.zs`)
 lists its placed actors, each named by its 64-bit `Hash`, written as `"0x"` and up to 16 hex digits.

@@ -27,7 +27,7 @@ Read on the player's PC from the game's own packs (`pack.rs`):
 
 The content stage writes a spec per new actor (`packs/<name>.txt`): text, a line a fact, `longshot content pack 1`
 first, then `name`, `from <actor>` and lines `component <ref> <patch file>`, `add-file <ref> <member>`,
-`add-from <ref> <actor>`, `remove <ref>` and `tree <id> <spec file> <member>` (plus model and skin lines other steps
+`add-from <ref> <actor>`, `component-from <ref> <actor> <patch file>`, `remove <ref>` and `tree <id> <spec file> <member>` (plus model and skin lines other steps
 read). The builder copies the pack of the `from` actor and makes the changes:
 
 - **a component change** patches the component's file under the new actor's name. A path may go through a reference
@@ -38,6 +38,10 @@ read). The builder copies the pack of the `from` actor and makes the changes:
   as soon as it is chosen), and the pack takes it as a new member (`sarc::Names`: SARC's name rules, no member of
   that name or hash); the file itself keeps its own name only where the pack has it once. A file reached again
   through a reference a change already set to a copy is that copy, changed again. None free: `PackError::MadeTwice`;
+- **component-from** is an `add-from` whose copy is changed as a component change is (`add: [{ ref, from, set }]` of
+  the modder's declaration, and what `holds` and a schedule make): the donor's component is copied under the new
+  actor's name and the patch file's changes are made in the copy. A reference the change goes through is copied for
+  this line alone (no other line's copy of the same source file is reused), under a name free in the pack;
 - **add**: `add-file` points a reference at a member the pack has; `add-from` copies another actor's component of that
   reference from its pack, with the files it needs (at most 32 adds an actor). Each add is planned first, its files by
   name and size. The changes' and the removals' files are put first, then the adds' (each read out of its donor a

@@ -133,16 +133,17 @@ const red = actor({
 ```
 
 A new actor is a **copy** of an existing one (`from`): its pack (`Pack/Actor/<from>.pack.zs`), as your PC's game has it
-(and as the mods above yours in the list changed it), under the new name. It behaves as the actor it copies; what you
-change is its parameters, its table rows and its model:
+(and as the mods above yours in the list changed it), under the new name. It may copy one of your own actors too, one
+declared before it. It behaves as the actor it copies; what you change is its parameters, its table rows and its model:
 
 - **`components`** (and `params`, the same with `Ref` always added): changes of its component files, [below](#components).
 - **`rows`**: changes of its rows in `ActorInfo` and `GameActorInfo` (and `PouchActorInfo`, for an item): paths in the
   row and their values. Its rows are copies of the copied actor's, set where the row has the path, added where not; a
   relative value (`{ $mul: 2 }`, below) changes the copy's number.
 - **`model`**: a model of yours (below), in place of the copied one.
-- **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files of yours in
-  its AnimationResources ([Assets](assets.md)).
+- **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files it gets, yours
+  or the game's own: a character's that has no walk, say, from one that does ([Assets](assets.md#the-games-own-animations)).
+- **`name`**, **`holds`** and **`range`**: a character's, [below](#characters).
 
 It behaves as what it copies, unless you give it a behaviour of your own: a [scripted component](behaviour.md) (`scripts`)
 or a changed copy of its [behaviour tree](behaviour.md#trees), [new nodes](behaviour.md#new-nodes) and all.
@@ -160,9 +161,49 @@ has shown it for copies of `Npc_Kokiri_009_Child`, `Npc_Kokiri_002_Child`, `Npc_
 `Npc_Hylia_050_Child`, each beside the game's own, which stood. Give such a copy a physics that stands: the same file
 without `_ThroughGround`, when the pack has it (`add: [{ ref: "PhysicsRef", file:
 "Component/Physics/Npc_Kokiri_WC_001.engine__component__PhysicsParam.bgyml" }]` for `Npc_Kokiri_009_Child`), or
-another actor's (`add: [{ ref: "PhysicsRef", from: "Npc_Kokiri_011_Child_NoThroughGround" }]`). Both copies of
+another actor's (`add: [{ ref: "PhysicsRef", from: "Npc_Kokiri_011_Child_NoThroughGround" }]`), with values of
+it changed as it is copied (`set`, paths and values as `components` takes them: `add: [{ ref: "PhysicsRef", from:
+"Npc_Kokiri_011_Child_NoThroughGround", set: { "<path in the component>": value } }]`; only with `from`, not with `file`). Both copies of
 `Npc_Kokiri_009_Child` stood in the run. Changing only `DefaultMoveState` to `"OnGround"` does not help (tried on
 `Npc_Kokiri_009_Child`'s copy).
+
+### Characters
+
+```ts
+const guard = actor({
+  id: "Guard",
+  from: "Npc_SomeVillager",
+  name: { en: "Guard", fr: "Garde" },            // over its texts; false: no name
+  holds: { right: "Npc_Equipment_003" },         // an actor in a hand
+  range: 120,                                    // lives and is drawn within 120 of the player
+  animations: [{ from: "Npc_SomeGuard" }],       // the clips its body lacks
+});
+```
+
+**A name** is the one shown over the character's texts, in every language you give
+([texts](#texts)). The game shows the text `<actor>_Name` of `ActorMsg/Npc.msbt` for the actor its ActorInfo row's
+`ActorName` says, when its GameActorInfo row has `HasSpeakerName`; `name` writes the three, and `false` takes the last
+away. A copy of a character that has a name has none of that name's text, so say its name, or `false`.
+
+#### What a character holds
+
+`holds: { right, left }` puts an actor into a hand (or both): one of the game's `Npc_Equipment_...` (its people's spears,
+brooms, buckets and lamps), or your own copy of one with a model of yours. `holds: { from }` takes all that another of the game's
+characters holds and wears, where that one has it (a mask on its head, two tools). It is the character's `EquipmentUser`
+component, another actor's copied into its pack, so not with a change of that component in the same `actor()`.
+
+The hands are the bones `Weapon_R` and `Weapon_L`, which the body's model must have (the game's people's have). What a
+character does with what it holds is its schedule's: a [patrol](#a-patrol) or a [schedule](#a-schedule) keeps it in its hands, or puts it
+out of sight with `holds: false`.
+
+#### How far away
+
+A person of the game's lives and is drawn within 80 of the player (the map's units), and its files are read within 180.
+Past that it is not there: it does not walk, and stands at its place when the player comes near. `range` changes that for every one
+of the actor: one distance for living and being drawn (its files read 100 sooner), or `{ active, drawn, loaded }`, each
+from 1: `active` and `drawn` to 2000, `loaded` to 2100. A single
+placement is made farther away with `place({ createRange })`. Each actor that lives is work in every frame: widen the
+few a scene needs.
 
 ### Changing the game's actors
 
@@ -180,8 +221,8 @@ changeActor({
 ```
 
 It takes `model` (yours, or a game model's: `modelOf`), `skin`, `components`, `add`, `remove`, `rows` (the actor's own
-rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path) and `animations`, as `actor()`
-does; not `scripts` and not `id` (it is the game's actor, under its own name). Its pack is your copy of the game's actor's
+rows in `ActorInfo`, `GameActorInfo` and `PouchActorInfo`: set where the row has the path), `animations`, `holds` and
+`range`, as `actor()` does; not `scripts` and not `id` (it is the game's actor, under its own name). Its pack is your copy of the game's actor's
 pack, changed in place: its own ActorParam with the references you change, its component files with your changes. One
 `changeActor` an actor a mod; your own actors are changed in their `actor()`. It is `changeActor`, not `change.actor`:
 `change` is the function that changes a placement.
@@ -385,7 +426,8 @@ const id = place({
 
 An actor placed in one of the game's maps (`Banc/<map>/<map>_<Child|Adult>_<Dynamic|Static>.bcett.byml.zs`; `layer:
 "static"` for the static file). `params` is the placement's own parameters (its `Dynamic`: a pot's drop, a chest's
-contents). Its id is made of your mod's id, the map's file and your id, so it is the same every session; `items.checked`
+contents), and `createRange` makes it that much farther from the player than the game would
+([how far away](#how-far-away)). Its id is made of your mod's id, the map's file and your id, so it is the same every session; `items.checked`
 names it as `<map>/<its id without 0x>` when the game saves it as a check. **New maps** are not possible: a map is terrain,
 baked collision and lighting nobody can make yet.
 
@@ -439,7 +481,7 @@ patrol({
 ```
 
 > **Preview.** Made from reading the game's own rails and schedules. A game run has confirmed a game character's
-> patrol of a closed path, on a slope and round bends. The rest is tested without the game: what a run has yet to
+> patrol of a closed path, on a slope and round bends, and a mod's own guard walking. The rest is tested without the game: what a run has yet to
 > confirm is in [docs/dev/reference/content.md](../dev/reference/content.md#paths-and-patrols).
 
 Three declarations: a **path** is a line through a map, a **patrol** has a placed character walk it at every hour, and
@@ -509,12 +551,15 @@ played. The game counts a wait in frames, 30 to a second.
 | `actor` | the actor that is placed there: the game's, or [your own](#your-own-actors-and-placements) | (required) |
 | `placement` | that actor's placement in the path's map: its id, 16 hex digits | (required) |
 | `gait` | `"walk"` or `"run"` | `"walk"`: the actor's own walk |
+| `holds` | what it [holds](#what-a-character-holds) is in its hands (`true`) or out of sight (`false`) | in its hands, for your own actor given something to hold; else the game's way |
 
 **Not every character can run.** A run plays the actor's own run animation, and many of the game's people have
 none: of the five Hylian bodies looked at (`ML`, `MN`, `MO`, `WN`, `WX`) only `MN` has one; the dogs and cuccos do.
 A `gait: "run"` for an actor without one is refused when the game starts ("has no run"), since the
-character would stand where it is instead. An actor of your own that brings animations is not checked: its run is
-yours to bring.
+character would stand where it is instead. An actor of your own may take another's run
+([`animations: [{ from }]`](assets.md#the-games-own-animations)); one that brings animation files of yours is not
+checked. A character with **no walk** is not refused, since not every body that moves walks (one of the game's floats
+along its path with no walk clip), but the log says so: a copy with none was seen to stay where it was placed.
 
 It returns the placement's id. What it makes:
 
@@ -568,6 +613,10 @@ a walk).
 | `face` | the way it stands at the place, in degrees about y | as it arrived |
 | `animation` | what it does at the place: the actor's own name for an animation | it stands |
 | `gait` | `"walk"` or `"run"`: how it walks the path or goes to the place | `"walk"` |
+| `home` | `true`: it goes [home](#home-bed-and-states) | one of `walk`, `go`, `home` and `sleep` |
+| `sleep` | `true`: it goes to its [bed](#home-bed-and-states) and sleeps (`animation`: how) | one of the four |
+| `warp` | `true`: it is at the place at once, not walking | it walks |
+| `holds` | what it [holds](#what-a-character-holds) is in its hands (`true`) or out of sight (`false`) | as a patrol's |
 
 It returns the placement's id. What it makes, beside what a patrol makes:
 
@@ -579,6 +628,44 @@ It returns the placement's id. What it makes, beside what a patrol makes:
 
 A schedule walks **one path** (its placement names one rail; several actions may walk it) and goes to **at most 9
 places**. The hours are the game's clock: where the game holds the time still, the action of that hour holds.
+
+#### Home, bed and states
+
+```ts
+const closed = flag({ id: "MarketClosed", kind: "bool" });
+
+schedule({
+  actor: "Npc_SomeVillager", placement: "00a1b2c3d4e5f607", map: "SomeVillage", age: "adult",
+  home: { at: [30, 41, -14], face: 180, door: "0a0b0c0d0e0f0102" },   // inside, behind that door
+  bed: { at: [31, 41, -16], inBed: true },
+  actions: [{ at: 7, go: [14, 40.2, 3] }, { at: 19, home: true }],
+  states: [{ flag: ":MarketClosed", actions: [{ sleep: true, animation: "Rest_Sleep" }] }],
+});
+```
+
+- **`home`** is where the character goes with `{ home: true }`: it walks there until its next action, as the game's
+  villagers do at night, and the game's own homes make it disappear on arrival. `door` is a door of the map it opens on
+  its way (its placement's id, in the same static file; yours by `place()`); without one it walks to the spot. The game
+  puts the spot a few steps behind the door. A game run saw a character reach its home spot and stay in view there: that
+  it disappears, and that it comes out for its next action, is not confirmed.
+- **`bed`** is where it sleeps with `{ sleep: true }`. `inBed` for a bed with covers; `animation` how it sleeps (a name of the
+  actor's own: the game's sleepers have `Rest_Sleep`, `Act_SitChair_Sleep`, `Sleep`). It is not woken.
+- **`states`** are other days, each while a flag is set (`not`: while it is clear): the game's flag by its name, yours by
+  its id. Of the states whose flag holds **the last is the day**, after the game's own states of that character. In a state
+  the character's talk is that of its default schedule. Only your own flags are checked when the mod is made (`":Id"`, or
+  your own id before the colon: a bool flag declared before it). A flag of the game's or another mod's is not checked:
+  what the game does with a name it has no flag of is not confirmed, and with `not` a flag that is never set would make
+  the state the day.
+- A schedule with `states` and **no `actions`** leaves the character its own days, and gives it yours only while a flag
+  holds. So the placement of a game character must not already be linked to an anchor of a kind a state goes to
+  (`AnchorAction<n>`, `AnchorGoBackHome`, `AnchorSleep`), nor follow a rail a state walks: the content is refused with
+  the reason, and `actions` (which replace the day) or another placement avoids it.
+- **`warp: true`** on an action of a place, a home or a bed puts the character there at once, not walking. On a change
+  of state it is not confirmed that the game warps (a run saw the character not come back with it, and with a walk it did).
+
+Read from the game's schedules. A game run has confirmed a bed (the character goes to it and sleeps), a state that holds
+while its flag is clear (`not`), and that of two states that hold the last is the day; a home through a door and `warp`
+on a change of state are not confirmed yet.
 
 ### Your own actors and placements
 
@@ -609,12 +696,10 @@ its own): without one the placement is still the game's actor, and the stage say
 
 ### Not yet for paths
 
-- **A schedule under a flag of the story.** A patrol or a schedule is the same in every state of the story (the
-  game's own talk for each state is kept); a routine of your own for one state only is not yet.
 - **Talking to every walker.** In the adult village's test one walker stopped and talked, and two did not answer the
   talk button while on their paths (one of them answers at its other placement, which follows no path). Why is not
   yet known, so try the talk of the character you choose.
-- **More than one path a schedule**, and sleeping.
+- **More than one path a schedule.**
 - **A point's wait until a flag**, which the game's rails have beside the wait in seconds.
 - **Other kinds of rail** (a moving platform's, a sound's). A typed patch's [`rails`](files.md#rows-placements-texts-flags-and-rails)
   adds any.
@@ -1263,7 +1348,7 @@ Not in the game at all yet:
   ([calls and queries](behaviour.md#calling-your-script-from-a-tree)), with one answer for every actor: an answer for
   each actor is not yet ([why](../dev/reference/behaviour-trees.md#calling-a-mods-code-from-a-tree)).
 - New maps, and new scenes.
-- A schedule under a flag of the story, and more than one path a schedule ([Paths and patrols](#not-yet-for-paths)).
+- More than one path a schedule ([Paths and patrols](#not-yet-for-paths)).
 - Control tags the game has no tag for (`{pause}`, `{name}`), and colours other than the key-word highlight: the numbered
   form (`{tag:...}`) writes any tag the game's own texts use.
 - Saved flags of the kinds other than `bool64` (`save.flags`): a new item the game would remember by a flag of its own

@@ -2769,6 +2769,7 @@ impl crate::script::ContentRunner for Declares {
             let def = crate::value::Json::parse(def).map_err(|e| e.message)?;
             let r = match kind {
                 "item" => ContentApi::item(services, &mut cx, &def).map(drop),
+                "actor" => ContentApi::actor(services, &mut cx, &def).map(drop),
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
@@ -3190,6 +3191,62 @@ fn the_plan_is_kept_and_a_start_with_the_same_files_runs_no_module() {
     disk.put("/p/mods/mooki/boots/content.js", "item {\"id\": \"shoes\", \"from\": \"Item_Boots_Iron\"}");
     start(&mut run);
     assert_eq!(run.ran.len(), 2);
+}
+
+/// content's notes: a copy of a character whose Animation component lists no files has no way of standing; the note
+/// is written beside the outputs as they are made, and a start that finds them made keeps it.
+#[test]
+fn a_contents_notes_are_written_as_it_is_made_and_kept_with_it() {
+    use content::byml::{Dict, Document, Node};
+    const WALKER: &str = "Npc_Walker";
+    let byml = |root: Node| Document { big_endian: false, version: 7, root: Some(root) }.write().unwrap();
+    let anim = format!("Component/Animation/{WALKER}.engine__component__AnimationParam.bgyml");
+    let schedule = format!("Component/AISchedule/{WALKER}.bgyml");
+    let mut comps = Dict::new();
+    comps.insert("AnimationRef", Node::string(&format!("?{anim}")));
+    comps.insert("AIScheduleRef", Node::string(&format!("?{schedule}")));
+    let mut param = Dict::new();
+    param.insert("Components", Node::Dict(comps));
+    let mut list = Dict::new();
+    list.insert("AnimationResources", Node::Array(Vec::new()));
+    let mut day = Dict::new();
+    day.insert("ActionSchedule", Node::Array(Vec::new()));
+    let mut days = Dict::new();
+    days.insert("DefaultSchedule", Node::Dict(day));
+    let pack = content::sarc::build(&[
+        (&format!("Actor/{WALKER}.engine__actor__ActorParam.bgyml"), &byml(Node::Dict(param))),
+        (&anim, &byml(Node::Dict(list))),
+        (&schedule, &byml(Node::Dict(days))),
+    ])
+    .unwrap();
+    let disk = Arc::new(MemDisk::new());
+    content_mod(
+        &disk,
+        "mooki/walker",
+        &format!("actor {{\"id\": \"Copy\", \"from\": \"{WALKER}\"}}"),
+        "\"content.add\"",
+    );
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/walker\",\"granted\":[\"content.add\"]}]}");
+    let mut game = std::collections::BTreeMap::new();
+    game.insert(ACTOR_INFO.to_owned(), table(&[WALKER]));
+    game.insert(format!("Pack/Actor/{WALKER}.pack.zs"), pack);
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let start = |run: &mut Declares| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
+        l.rows()[l.row("mooki/walker").unwrap()].content_out.clone().unwrap()
+    };
+    let out = start(&mut run);
+    let notes = disk.get(out.join("notes.txt")).expect("the notes beside the outputs");
+    let notes = String::from_utf8(notes).unwrap();
+    assert!(notes.contains("_Copy has no way of standing (its animations have no Def_Wait or Wait clip)"), "{notes}");
+    assert!(disk.get(out.join("plan.json")).is_some());
+    // (the next start finds them made: the module is not run, and the notes are kept)
+    assert_eq!(start(&mut run), out);
+    assert_eq!(run.ran.len(), 1);
+    assert_eq!(disk.get(out.join("notes.txt")), Some(notes.into_bytes()));
 }
 
 #[test]

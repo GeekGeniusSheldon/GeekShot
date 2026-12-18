@@ -3802,6 +3802,22 @@
        "value": 3.0
       },
       {
+       "op": "add",
+       "key": "Enemy_Madeup",
+       "path": "AnimationResources/0",
+       "value": {
+        "ModelProjectName": "M9672b484_C189ecf7c_A0"
+       }
+      },
+      {
+       "op": "add",
+       "key": "Enemy_Madeup",
+       "path": "AnimationResources/-",
+       "value": {
+        "ModelProjectName": "M9672b484_C189ecf7c_A1"
+       }
+      },
+      {
        "op": "set",
        "key": "Obj_Madeup_Chest",
        "path": "ModelProjectName",
@@ -4444,7 +4460,7 @@
      "error": "a patch: op 1: a set op has \"path\" inside the row and \"value\""
     },
     {
-     "error": "a patch: op 1: an op has the key \"extra\", which is not one of op, path, value, type"
+     "error": "a patch: op 1: an op has the key \"extra\", which is not one of op, path, value, from, set, type"
     }
    ],
    "outputs": {

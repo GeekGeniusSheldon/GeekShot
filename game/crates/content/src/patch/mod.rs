@@ -15,9 +15,13 @@
 //! node from the document's root, its parts between `/` (a leading `/` allowed; `~1` is a `/` and `~0` a `~` inside a
 //! part, as in a JSON pointer): a dictionary's key, an array's index, a hash map's key as a number (`0x...` or decimal).
 //!
-//! - `set`: the node at the path takes the value. A scalar keeps its type unless `"type"` names one.
+//! - `set`: the node at the path takes the value. A scalar keeps its type unless `"type"` names one; a container, or a
+//!   value that is an object or an array, is replaced by the value's own type (an object a dictionary, even over a hash
+//!   map).
 //! - `add`: the value is put in at the path: under a new key of a dictionary or hash map, or into an array before the
-//!   index (`-`: at its end).
+//!   index (`-`: at its end). With `"from"` in place of the value, a copy of the node at that path of the file is put
+//!   in, and `"set"` (an object of paths inside the copy and their values) sets each path in the copy where it has it
+//!   and adds it where not, as a rows add that copies does; a set there that fails fails the op.
 //! - `remove`: the node at the path is taken out.
 //!
 //! `"type"` names a value's type where it is not the node's or not plain from the JSON: bool, int (32-bit), uint,
@@ -224,8 +228,8 @@ pub struct PatchOp {
     pub path: String,
     /// The path's parts, unescaped (a keyed kind's first part is its key).
     pub parts: Vec<String>,
-    /// Its value: a set's or add's; a row add's `"set"` object when it copies; a texts set's text; a flag op's whole
-    /// object. `None` for a remove.
+    /// Its value: a set's or add's; a row add's or a keys add's `"set"` object when it copies; a texts set's text; a
+    /// flag op's whole object. `None` for a remove.
     pub value: Option<Json>,
     /// The BYML type ([`crate::byml::kind`]) its `"type"` names.
     pub value_type: Option<u8>,
@@ -240,7 +244,7 @@ pub struct PatchOp {
     pub rail: Option<u64>,
     /// A placements set's `"link"`: the placement of the file this one is linked to from now on.
     pub link: Option<u64>,
-    /// A row add's row copied.
+    /// A row add's row copied; a keys add's path copied.
     pub from: Option<String>,
     /// A keyed set's or remove's `"where"`: the rows, placements or rails it changes, found as it is applied. Its key
     /// is then `None`, its path's first part `*`.
@@ -474,16 +478,30 @@ const CONFLICT_CHECKS: u64 = 4_000_000;
 
 /// The conflicts among `uses`, once a path and pair. Two adds at an array's end (`-`) both apply and are no conflict;
 /// the same set twice is none. A relative change (`$add`, `$mul`) below another write applies on top of it and is no
-/// conflict; a set below a relative change wins and is one. Read from the ops alone, so it needs no document: a
-/// `"where"` op is left out, and is compared once applied, by its matches ([`Applied::checked`]).
+/// conflict; a set below a relative change wins and is one. Read from the ops alone, so it needs no document
+/// ([`conflicts_in`] reads one): a `"where"` op is left out, and is compared once applied, by its matches
+/// ([`Applied::checked`]).
 #[must_use]
 pub fn conflicts(uses: &[PatchUse<'_>]) -> Vec<Conflict> {
-    conflicts_up_to(uses, CONFLICT_CHECKS)
+    conflicts_in(uses, None)
+}
+
+/// [`conflicts`], with the document the uses apply to when there is one: two adds at one path then go by the place's
+/// kind there (a keys or rows patch's). Into a list (at its end or at an index, or a list a row lacks, which the add
+/// makes) both apply and are no conflict; into a map the first is kept and the second refused, so the first is used.
+#[must_use]
+pub fn conflicts_in(uses: &[PatchUse<'_>], doc: Option<&crate::byml::Document>) -> Vec<Conflict> {
+    conflicts_in_up_to(uses, doc, CONFLICT_CHECKS)
 }
 
 /// [`conflicts`], comparing at most `max` ops (a test's own bound).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn conflicts_up_to(uses: &[PatchUse<'_>], max: u64) -> Vec<Conflict> {
+    conflicts_in_up_to(uses, None, max)
+}
+
+fn conflicts_in_up_to(uses: &[PatchUse<'_>], doc: Option<&crate::byml::Document>, max: u64) -> Vec<Conflict> {
     let mut out: Vec<Conflict> = Vec::new();
     let mut checks = 0u64;
     // (flow patches' new events never conflict: each mod's are its own, named after it; two mods' params ops that
@@ -513,18 +531,21 @@ pub(crate) fn conflicts_up_to(uses: &[PatchUse<'_>], max: u64) -> Vec<Conflict> 
                     if ob.relative.is_some() {
                         continue;
                     }
-                    // (two appends to one array: both apply)
-                    if oa.op == OpKind::Add && ob.op == OpKind::Add && oa.parts.len() == ob.parts.len() && appends(oa) {
+                    // (two adds at one path: into one list both apply; into a map the first stays)
+                    let both_add = oa.op == OpKind::Add && ob.op == OpKind::Add && oa.parts.len() == ob.parts.len();
+                    let read = doc.filter(|_| matches!(a.kind, PatchKind::Keys | PatchKind::Rows));
+                    let list = both_add && read.map_or_else(|| appends(oa), |d| apply::into_list(d, a, oa));
+                    // (into a map, two adds have one effect only of one value: "-" is a key there)
+                    let same = if both_add && read.is_some() { same_value(oa, ob) } else { same_effect(oa, ob) };
+                    if list || same {
                         continue;
                     }
-                    if same_effect(oa, ob) {
-                        continue;
-                    }
+                    let (loser, winner) = if both_add && read.is_some() { (j, i) } else { (i, j) };
                     let path = if oa.parts.len() <= ob.parts.len() { &oa.path } else { &ob.path };
-                    if out.iter().any(|c| c.loser == i && c.winner == j && &c.path == path) {
+                    if out.iter().any(|c| c.loser == loser && c.winner == winner && &c.path == path) {
                         continue;
                     }
-                    out.push(Conflict { path: path.clone(), loser: i, winner: j });
+                    out.push(Conflict { path: path.clone(), loser, winner });
                 }
             }
         }
@@ -589,9 +610,9 @@ fn flow_conflicts(uses: &[PatchUse<'_>], max: u64, checks: &mut u64, out: &mut V
     }
 }
 
-/// An add at an array's end (a keys op whose last part is `-`).
+/// An add at an array's end (a keys op whose last part is `-`, or a row's whose path inside the row ends so).
 fn appends(o: &PatchOp) -> bool {
-    o.op == OpKind::Add && o.key.is_none() && o.parts.last().is_some_and(|p| p == "-")
+    o.op == OpKind::Add && (o.key.is_none() || o.parts.len() > 1) && o.parts.last().is_some_and(|p| p == "-")
 }
 
 fn same_effect(a: &PatchOp, b: &PatchOp) -> bool {
@@ -601,6 +622,11 @@ fn same_effect(a: &PatchOp, b: &PatchOp) -> bool {
     if a.op == OpKind::Remove || appends(a) {
         return true;
     }
+    same_value(a, b)
+}
+
+/// Two ops write the same value (or copy the same thing).
+fn same_value(a: &PatchOp, b: &PatchOp) -> bool {
     a.from == b.from && a.value_type == b.value_type && a.flag == b.flag && a.raw == b.raw
 }
 
@@ -944,6 +970,55 @@ mod tests {
             conflicts(&out.checked(&uses)),
             [Conflict { path: "0x0000000000000002/Translate/1".to_owned(), loser: 0, winner: 1 }]
         );
+    }
+
+    #[test]
+    fn two_adds_at_one_place_go_by_the_documents_kind_of_place() {
+        use crate::byml::{Dict, Document, Node};
+        let mut root = Dict::new();
+        root.insert("List", Node::Array(vec![Node::Int(0)]));
+        root.insert("Map", Node::Dict(Dict::new()));
+        let doc = Document { big_endian: false, version: 7, root: Some(Node::Dict(root)) };
+        let ops = |v: i32| {
+            patch(&format!(
+                r#"{{"target": "t.byml", "ops": [{{"op": "add", "path": "List/0", "value": {v}}},
+                {{"op": "add", "path": "Map/-", "value": {v}}}]}}"#
+            ))
+        };
+        let (a, b) = (ops(1), ops(2));
+        let uses = [PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &b, layer: 2 }];
+        // (from the ops alone an insert at an index is taken for a write over another, and "-" for an append)
+        assert_eq!(conflicts(&uses), [Conflict { path: "List/0".to_owned(), loser: 0, winner: 1 }]);
+        // (with the document: both inserts apply; the map keeps the first add and refuses the second)
+        assert_eq!(conflicts_in(&uses, Some(&doc)), [Conflict { path: "Map/-".to_owned(), loser: 1, winner: 0 }]);
+        // (two mods' adds inside one row: into its list, or a list it lacks, both apply; a key, the first)
+        let row = |id: &str, list: bool| {
+            let mut d = Dict::new();
+            d.insert("__RowId", Node::string(id));
+            if list {
+                d.insert("List", Node::Array(vec![Node::Int(0)]));
+            }
+            Node::Dict(d)
+        };
+        let mut table =
+            Document { big_endian: false, version: 7, root: Some(Node::Array(vec![row("A", true), row("B", false)])) };
+        let rows = |v: i32| {
+            patch(&format!(
+                r#"{{"target": "t.byml", "rows": [{{"op": "add", "key": "A", "path": "List/0", "value": {v}}},
+                {{"op": "add", "key": "B", "path": "List/-", "value": {v}}},
+                {{"op": "add", "key": "B", "path": "Size", "value": {v}}}]}}"#
+            ))
+        };
+        let (a, b) = (rows(1), rows(2));
+        let uses = [PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &b, layer: 2 }];
+        assert_eq!(conflicts_in(&uses, Some(&table)), [Conflict { path: "B/Size".to_owned(), loser: 1, winner: 0 }]);
+        let applied = apply(&mut table, &uses);
+        assert_eq!((applied.applied, applied.failures.len()), (5, 1), "{applied:?}");
+        let list = |i: usize| table.root.as_ref().unwrap().child(i).unwrap().get("List").cloned();
+        assert_eq!(list(0), Some(Node::Array(vec![Node::Int(2), Node::Int(1), Node::Int(0)])));
+        assert_eq!(list(1), Some(Node::Array(vec![Node::Int(1), Node::Int(2)])));
+        let size = table.root.as_ref().unwrap().child(1).unwrap().get("Size").cloned();
+        assert_eq!(size, Some(Node::Int(1)), "the first add's");
     }
 
     #[test]

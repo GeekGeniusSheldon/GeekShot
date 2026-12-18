@@ -46,7 +46,31 @@ renames them leaving every other byte as it was, as the game-free tests check ag
 `content.model` serves a model file the mod brings; the start checks it against the copied actor's model and says in the
 log which bones the actor's components name that it lacks. An actor's `animations` puts `.anim.bfres` files of the mod in
 its Animation component's `AnimationResources`, before or after the game's; each is checked against the actor's model,
-and the log names its clips and the bones it moves that the model lacks. `longshot-mod skeleton` writes a model's bones
+and the log names its clips and the bones it moves that the model lacks.
+
+**The row too.** The actor's `ActorInfo` row has an `AnimationResources` of its own: the same files in the same order as
+the component's in each of the 148 actors compared, people, animals and objects. A run in which only the row of a copied
+character was changed showed the clips of the added file, so the row is read; whether the component is read too is not
+known, and both are written (`plan/outputs.rs`, `animation_rows`: rows ops that add inside the row, so two mods'
+changes of one game actor's are both there). The game's rows have no empty list: a row with no files has no
+`AnimationResources`, so a row add at a list's start or end makes the list (`patch/apply.rs`, `apply_row`), as the pack's
+component patch does for a list neither the file nor its parents have (`pack.rs`, `patch_doc`). A retargeted file's entry
+has `IsRetarget` in both and `RetargetModel` in the component only, as the game's do; `{ from }` copies them. **The game's own files** (`{ game }`, `{ from }`) are read from the player's game
+as the outputs are made: `GameFiles::animations_of` is an actor's list. They are named in the lists and checked as a mod's
+are; nothing of them is copied.
+
+**What is said of a character.** `Content::notes`, as the outputs are made, kept in their folder (`notes.txt`) and said at
+each start: no clip of a walk (`WALK_CLIPS`) for a walker of a routine, none of standing (`WAIT_CLIPS`) for a walker or a
+new actor with a schedule. Of the game's 342 people and animals with a schedule, 18 have no clip of standing and are given
+one by their schedules and talks wherever they are; of the 75 whose schedules walk a rail or go home, one has no walk, a
+poe that floats along (its `MovingAS` is another). So both are said and neither is refused.
+
+**Seen in a run** (Windows, RTX 3080, Kokiri Forest as a child, 2026-11-29, hidden): of two copies of one body with no clip
+of standing, the one given another actor's files (`{ from }`) stands, the other holds its arms out; of two copies of one
+with no walk, each with a patrol of its own, the one given a file of the game's (`{ game }`) walks its path round and round,
+the other stays where it is placed (in two places).
+
+`longshot-mod skeleton` writes a model's bones
 as glTF from the player's game, and `longshot-mod anim` writes a glTF's animations as an `.anim.bfres` of the mod's own
 curves.
 

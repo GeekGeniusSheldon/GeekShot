@@ -153,6 +153,19 @@ fn relative_in(v: &Value) -> Result<Option<super::Relative>, Why> {
         .ok_or_else(|| "a relative value is {\"$add\": n} or {\"$mul\": n}, one of them, n a number".to_owned())
 }
 
+/// A copy's `"set"` (a rows add's or a keys add's that copies): an object of paths inside the copy and their values, a
+/// relative value allowed. `inside` names the copy in the error ("the row", "the copy").
+fn copy_set(s: &Value, inside: &str) -> Result<(), Why> {
+    let Value::Obj(m) = s else {
+        return Err(format!("\"set\" is an object of paths inside {inside} and their values"));
+    };
+    for (k, v) in m {
+        split_path(k)?;
+        relative_in(v)?;
+    }
+    Ok(())
+}
+
 /// A set's or add's value: a relative change (`$add`, `$mul`) only of a set, and without a type.
 fn op_value(op: &mut PatchOp, v: &Value) -> Result<(), Why> {
     set_value(op, v);
@@ -265,8 +278,11 @@ fn op_name(name: Option<&Value>, with_add: bool) -> Result<OpKind, Why> {
 /// A keys op.
 fn read_op(o: &Value) -> Result<PatchOp, Why> {
     for (k, _) in members(o)? {
-        if !allowed(k, &["op", "path", "value", "type"]) {
-            return Err(format!("an op has the key \"{}\", which is not one of op, path, value, type", cut(k, 60)));
+        if !allowed(k, &["op", "path", "value", "from", "set", "type"]) {
+            return Err(format!(
+                "an op has the key \"{}\", which is not one of op, path, value, from, set, type",
+                cut(k, 60)
+            ));
         }
     }
     let Some(Value::Str(name)) = o.get("op") else {
@@ -283,6 +299,24 @@ fn read_op(o: &Value) -> Result<PatchOp, Why> {
     op.path.clone_from(path);
     op.parts = split_path(path)?;
     let val = o.get("value");
+    if let Some(from) = o.get("from") {
+        // (an add that copies what the file has at another path)
+        let Value::Str(from) = from else { return Err("\"from\" is the path of what an add copies".to_owned()) };
+        if kind != OpKind::Add || val.is_some() || o.get("type").is_some() {
+            return Err("\"from\" goes with an add op alone, in place of a value and a type".to_owned());
+        }
+        split_path(from)?;
+        op.from = Some(from.clone());
+        // (its "set": paths inside the copy and their values, as a rows add that copies has)
+        if let Some(s) = o.get("set") {
+            copy_set(s, "the copy")?;
+            set_value(&mut op, s);
+        }
+        return Ok(op);
+    }
+    if o.get("set").is_some() {
+        return Err("\"set\" goes with \"from\"".to_owned());
+    }
     match (kind, val) {
         (OpKind::Remove, Some(_)) => return Err("a remove op with a value".to_owned()),
         (OpKind::Set | OpKind::Add, None) => return Err(format!("a {name} op without a value")),
@@ -323,8 +357,16 @@ fn read_row_op(o: &Value) -> Result<PatchOp, Why> {
 /// A rows op's add: the whole row (`"value"`), or the row of `"from"` copied, with `"set"`'s paths and values changed.
 fn row_add(o: &Value, op: &mut PatchOp, key: &str) -> Result<(), Why> {
     let (val, from, set) = (o.get("value"), o.get("from"), o.get("set"));
-    if o.get("path").is_some() {
-        return Err("an add op puts a whole row: no path".to_owned());
+    if let Some(path) = o.get("path") {
+        // (a path: a value added inside the row of the key, as a keys add does)
+        let (Value::Str(path), Some(v)) = (path, val) else {
+            return Err("an add op inside a row has \"path\" and \"value\"".to_owned());
+        };
+        if from.is_some() || set.is_some() {
+            return Err("an add op has a path inside a row, or copies a row: one of them".to_owned());
+        }
+        set_value(op, v);
+        return key_path(op, key, Some(path));
     }
     if val.is_some() == from.is_some() {
         return Err(
@@ -342,13 +384,7 @@ fn row_add(o: &Value, op: &mut PatchOp, key: &str) -> Result<(), Why> {
         op.from = Some(f.to_owned());
     }
     if let Some(s) = set {
-        let Value::Obj(m) = s else {
-            return Err("\"set\" is an object of paths inside the row and their values".to_owned());
-        };
-        for (k, v) in m {
-            split_path(k)?;
-            relative_in(v)?;
-        }
+        copy_set(s, "the row")?;
     }
     if let Some(v) = val {
         op_value(op, v)?;
@@ -1198,10 +1234,36 @@ mod tests {
         assert_eq!(p.kind, PatchKind::Rows);
         assert_eq!(p.column.as_deref(), Some("__RowId"));
         assert_eq!(p.ops[0].from.as_deref(), Some("Obj_Old"));
+        let copy = br#"{"target": "t", "ops": [{"op": "add", "path": "B/-", "from": "A/0"}]}"#;
+        assert_eq!(Patch::parse(copy).unwrap().ops[0].from.as_deref(), Some("A/0"));
+        for bad in
+            [r#"{"op": "set", "path": "B", "from": "A"}"#, r#"{"op": "add", "path": "B", "from": "A", "value": 1}"#]
+        {
+            let e = Patch::parse(format!(r#"{{"target": "t", "ops": [{bad}]}}"#).as_bytes()).unwrap_err();
+            assert!(e.to_string().contains("\"from\" goes with an add op alone"), "{e}");
+        }
+        let copy = br#"{"target": "t", "ops": [{"op": "add", "path": "B", "from": "A", "set": {"C/0": {"$add": 1}}}]}"#;
+        assert!(Patch::parse(copy).unwrap().ops[0].value.is_some(), "the set object is the op's value");
+        for (bad, why) in [
+            (r#"{"op": "add", "path": "B", "value": {}, "set": {"C": 1}}"#, "\"set\" goes with \"from\""),
+            (r#"{"op": "add", "path": "B", "from": "A", "set": [1]}"#, "\"set\" is an object of paths inside the copy"),
+            (r#"{"op": "add", "path": "B", "from": "A", "set": {"C//D": 1}}"#, "has an empty part"),
+        ] {
+            let e = Patch::parse(format!(r#"{{"target": "t", "ops": [{bad}]}}"#).as_bytes()).unwrap_err();
+            assert!(e.to_string().contains(why), "{e}");
+        }
         assert_eq!(p.ops[0].path, "Obj_New");
         assert_eq!(p.ops[1].path, "a~1b/Life");
         assert_eq!(p.ops[1].parts, ["a/b", "Life"]);
         assert_eq!(p.ops[2].key.as_deref(), Some("Obj_Gone"));
+        assert_eq!(
+            err(r#"{"target": "t", "rows": [{"op": "add", "key": "k", "path": "a/-"}]}"#),
+            "op 1: an add op inside a row has \"path\" and \"value\""
+        );
+        assert_eq!(
+            err(r#"{"target": "t", "rows": [{"op": "add", "key": "k", "path": "a/-", "value": 1, "from": "j"}]}"#),
+            "op 1: an add op has a path inside a row, or copies a row: one of them"
+        );
         assert_eq!(
             err(r#"{"target": "t", "rows": [{"op": "add", "key": "k", "value": {}, "from": "j"}]}"#),
             "op 1: an add op has \"value\" (the row) or \"from\" (the key of the row it copies), one of them"

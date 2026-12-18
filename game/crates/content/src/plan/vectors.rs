@@ -33,8 +33,12 @@ impl GameFiles for Models<'_> {
     fn schedule_of(&self, actor: &str) -> Result<GameSchedule, String> {
         Ok(GameSchedule::named(actor))
     }
-    fn runs(&self, _actor: &str) -> Result<bool, String> {
-        Ok(true)
+    fn animations_of(&self, actor: &str) -> Result<Vec<String>, String> {
+        Ok(vec![actor.to_owned()])
+    }
+
+    fn plays(&self, _animations: &[String], _clips: &[&str]) -> bool {
+        true
     }
 }
 

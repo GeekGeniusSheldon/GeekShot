@@ -46,7 +46,10 @@ mod raw;
 mod vectors;
 
 pub use declare::is_zs;
-pub use outputs::{Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS};
+pub use outputs::{
+    Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS, WAIT_CLIPS,
+    WALK_CLIPS, animation_path,
+};
 
 use strict_json::JsonError;
 
@@ -54,7 +57,7 @@ use crate::fnv;
 use crate::json::{self, Json};
 
 /// The outputs' rules' version: a change makes every mod's outputs again.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// Bytes of a declaration's id, at most.
 pub const ID: usize = 24;
 /// What a content flag may be bound to (`content.flag`'s `bind`): `"ocarina.sung"`, set as the ocarina recognises a
@@ -83,6 +86,8 @@ pub const SCHEDULE_ACTIONS: usize = 10;
 /// Places one schedule goes to, at most: the game's actions of that kind (`Action1` to `Action9`, each with its
 /// anchor).
 pub const SCHEDULE_PLACES: usize = 9;
+/// States of one schedule, at most.
+pub const SCHEDULE_STATES: usize = 8;
 
 /// A kind of declaration, as the content module names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
