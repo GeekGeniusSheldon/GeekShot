@@ -837,6 +837,9 @@ bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDevicePro
 }
 
 void coopmat_init() {
+    struct CoopmatReady {
+        ~CoopmatReady() { dev.coopmat_ready.store(true, std::memory_order_release); }
+    } coopmat_ready;
     // (amd-fix) NaN guard on float colour outputs (mma_layout.h frag_nan_guard), on every card since v2.0.6 as NX2navi's patch 0027
     // has it: the neon plants were reported on NVIDIA cards too, and one NaN texel spreads through bloom and blur. RX_VK_NAN_GUARD=0:
     // off, with vk_shader.cpp's GuardFragmentOutputs (one switch for both guards; it replaces RX_VK_NO_NAN_GUARD). The same switch

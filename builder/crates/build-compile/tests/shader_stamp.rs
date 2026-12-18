@@ -14,6 +14,7 @@ fn tree(name: &str) -> PathBuf {
         ("vk_shader.cpp", "#include \"vk_state.h\"\nint shader;\n"),
         ("vk_bank.cpp", "int bank;\n"),
         ("vk_state.h", "struct State { int a; };\n"),
+        ("game_upscale_policy.h", "inline bool network_left_out() { return false; }\n"),
         ("vk_stats.cpp", "int stats = 1;\n"),
     ] {
         let p = vk.join(rel);
@@ -35,7 +36,15 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
         files(&vk).iter().map(|f| f.strip_prefix(&vk).unwrap().to_string_lossy().replace('\\', "/")).collect();
     assert_eq!(
         names,
-        ["compat/notes.txt", "eden/recompiler.cpp", "sirit/emit.h", "vk_shader.cpp", "vk_bank.cpp", "vk_state.h"]
+        [
+            "compat/notes.txt",
+            "eden/recompiler.cpp",
+            "sirit/emit.h",
+            "vk_shader.cpp",
+            "vk_bank.cpp",
+            "vk_state.h",
+            "game_upscale_policy.h",
+        ]
     );
     let first = stamp(&vk).unwrap();
     assert_eq!(first.len(), 16);
@@ -52,5 +61,7 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
     assert_ne!(changed, first, "a stamped file's code moves it");
     let notes = edit(&vk, "compat/notes.txt", "a b\n");
     assert_ne!(notes, changed, "a file that is not C, byte for byte");
-    assert_ne!(edit(&vk, "vk_state.h", "struct State { int a, b; };\n"), notes);
+    let state_changed = edit(&vk, "vk_state.h", "struct State { int a, b; };\n");
+    assert_ne!(state_changed, notes);
+    assert_ne!(edit(&vk, "game_upscale_policy.h", "inline bool network_left_out() { return true; }\n"), state_changed);
 }

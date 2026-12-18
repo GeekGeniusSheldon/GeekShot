@@ -132,6 +132,7 @@ void disk_init() {}
 void programs_load_wait(uint64_t) {}
 void module_id_learned(uint64_t, uint64_t, VkShaderModule) {}
 void descriptor_arrays_note(const Program&) {}   // (the census of indexed descriptor arrays, vk_programs.cpp: none here)
+void program_note_loaded(const Program&) {}      // (cached compute WMMA16 fit check, vk_shader.cpp: none here)
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
 namespace rt {   // (the ray tracing hooks the cache functions call: off here)

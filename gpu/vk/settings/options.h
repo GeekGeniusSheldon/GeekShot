@@ -115,6 +115,7 @@ int frame_rate_cap_now();
 bool render_resolution_auto();   // (the selected Auto row, before host DRS; any thread)
 int resolution_scale();       // (the fixed path's scale in 1/10000: the Resolution row's, as a twelfth of the output)
 bool effective_resolution_auto();   // (runtime resolution Auto after host DRS)
+int effective_resolution_id();   // (runtime resolution row value after host DRS and the upscaler's snapping, upscaler_rows.h kPercent)
 int effective_resolution_scale();   // (runtime scale in 1/10000 after host DRS, RX_VK_DRS=0 restores resolution_scale())
 /// (vk_drs.cpp) The largest render size the upscaler is given now at an output of ow x oh (full: DLAA and the other native
 /// AA modes): a fixed Render resolution step's size (HOS_RES_SCALE over it, as the host's fixed path takes it), the top of the

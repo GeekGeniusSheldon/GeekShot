@@ -29,18 +29,22 @@ TEST_CASE("WMMA16 is wired where it runs") {
     const std::string mul = must_block(warp, "Id EmitMatrixMulAddF16(");
     CHECK_MESSAGE((src_has(mul, "ctx.wmma16_function") && src_has(mul, "ctx.software_matrix_function.value != 0")),
                   "EmitMatrixMulAddF16 does not call the function that was defined");
-    // (the network gate: one line, which keeps out on AMD only what the WMMA16 tiles do not run)
+    // (the network gate: vk_shader.cpp feeds Wmma16Fits into game_upscale_policy::network_left_out, which keeps out on AMD only
+    // what the WMMA16 tiles do not run)
     const std::string shader = read_repo_file("gpu/vk/vk_shader.cpp");
-    std::vector<std::string> gate_lines;
-    for (size_t at = 0; at < shader.size();) {
-        const size_t end = std::min(shader.find('\n', at), shader.size());
-        const std::string l = shader.substr(at, end - at);
-        if (src_has(l, "dev.policy.networks_left_out &&") && !src_has(l, "network_left_out")) gate_lines.push_back(l);
-        at = end + 1;
-    }
-    REQUIRE_MESSAGE(gate_lines.size() == 1, "the network gate was not found");
-    CHECK_MESSAGE(src_has(gate_lines[0], "Wmma16Fits(profile_pinned(uint64_t(wg[0]) * wg[1] * wg[2]), t->program)"),
-                  "a network the WMMA16 tiles do not run is kept on AMD, and compiled as the software multiply");
+    const std::string translate = must_block(shader, "void translate_into(");
+    const std::string gate_block = must_block(translate, "if (game_upscale_policy::network_left_out(kept_one, gate)) {");
+    const std::string gate_code = std::regex_replace(gate_block, std::regex("//[^\\n]*|/\\*[\\s\\S]*?\\*/"), "");
+    CHECK_MESSAGE((src_has(translate, "gate.networks_left_out = dev.policy.networks_left_out;") &&
+                   src_has(translate, "Wmma16Fits(profile_pinned(uint64_t(wg[0]) * wg[1] * wg[2]), t->program)") &&
+                   src_has(gate_code, "p.ready.store(true, std::memory_order_release);") &&
+                   src_has(gate_code, "return;") &&
+                   !std::regex_search(gate_code, std::regex("\\bthrow\\b"))),
+                  "a network the WMMA16 tiles do not run is kept on AMD, or fails to publish p.ready and return without throwing");
+    const std::string policy = read_repo_file("gpu/vk/game_upscale_policy.h");
+    const std::string nlo = must_block(policy, "inline bool network_left_out(");
+    CHECK_MESSAGE(src_has(nlo, "in.networks_left_out && !(in.mma_wmma16 && in.wmma16_fits)"),
+                  "network_left_out does not gate non-kept AMD networks on Wmma16Fits");
     CHECK_MESSAGE(std::regex_search(wi, std::regex(R"(if \(!dev\.vk13\.computeFullSubgroups\) \{[^}]*software_multiplies)")),
                   "wmma16_init turns the tiles on without full compute subgroups");
     const size_t full = src_at(wi, "computeFullSubgroups"), on_full = src_at(wi, "mma_wmma16_full_subgroups = true;"),

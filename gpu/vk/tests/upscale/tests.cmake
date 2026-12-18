@@ -59,3 +59,5 @@ ls_test(sharpen OPTIMIZE SOURCES sharpen.cpp NO_DOCTEST CUTS sharpen_fns sharpen
 ls_test(sharpen_glsl SOURCES sharpen_spirv.cpp NEEDS glslang)
 # (batch 27-28)
 ls_test(xess_rules OPTIMIZE SOURCES xess_rules.cpp WARN)
+# Game's own upscaling path, and what the menu's hint reports of it (the key file and save/load paths of vk_shader.cpp, cut)
+ls_test(game_upscale_policy SOURCES game_upscale_policy.cpp CUTS game_upscale_key_file game_upscale_translate_save game_upscale_seed_commit game_upscale_note_loaded WARN)

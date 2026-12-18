@@ -421,6 +421,90 @@ fn the_games_upscaler_says_why_xess_is_not_offered() {
 }
 
 #[test]
+fn the_games_upscaler_says_when_it_falls_back_on_this_gpu() {
+    let d = declared();
+    let mut a = At::new();
+    let own = t("The game's own network.");
+    let cap_bit = |name: &str| {
+        1u32 << host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == name).expect("capability name")
+    };
+    let fsr3_bit = cap_bit("fsr3");
+    let sgsr2_bit = cap_bit("sgsr2");
+    let fb_both = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may look sharper.",
+    );
+    let fb_fsr3 = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may look sharper.",
+    );
+    let fb_sgsr2 = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may look sharper.",
+    );
+    let fb_mako = t(
+        "Fallback upscaling on this GPU (no native matrix multiplies for the game's network); MAKO may look sharper.",
+    );
+    let sw_both = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1, GSR 2 or MAKO may run faster.",
+    );
+    let sw_fsr3 = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); FSR 3.1 or MAKO may run faster.",
+    );
+    let sw_sgsr2 = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); GSR 2 or MAKO may run faster.",
+    );
+    let sw_mako = t(
+        "Software matrix multiplies on this GPU (no native matrix multiplies for the game's network); MAKO may run faster.",
+    );
+    a.hint = own.clone();
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_mako.clone()), "before caps arrive, only always-available MAKO is named");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_SOFTWARE;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_mako.clone()), "before caps arrive, software hint names MAKO only");
+    a.s.row_bits = 0;
+    a.caps = Some(LsCapabilities { has: fsr3_bit | sgsr2_bit, ..LsCapabilities::default() });
+    assert_eq!(a.hint(&d, "dlss", 0), Some(own.clone()), "native coopmat/WMMA16 GPU keeps default line");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_both.clone()), "fallback GPU with fsr3 + sgsr2 names all three");
+    a.caps.as_mut().unwrap().has = fsr3_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_fsr3), "fallback GPU with fsr3 only omits GSR 2");
+    a.caps.as_mut().unwrap().has = sgsr2_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_sgsr2), "fallback GPU with sgsr2 only omits FSR 3.1");
+    a.caps.as_mut().unwrap().has = 0;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(fb_mako), "fallback GPU without push descriptors names MAKO only");
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_SOFTWARE;
+    a.caps.as_mut().unwrap().has = fsr3_bit | sgsr2_bit;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(sw_both.clone()),
+        "software-multiplies path with fsr3 + sgsr2 names all three"
+    );
+    a.caps.as_mut().unwrap().has = fsr3_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_fsr3), "software-multiplies path with fsr3 only omits GSR 2");
+    a.caps.as_mut().unwrap().has = sgsr2_bit;
+    assert_eq!(a.hint(&d, "dlss", 0), Some(sw_sgsr2), "software-multiplies path with sgsr2 only omits FSR 3.1");
+    a.caps.as_mut().unwrap().has = 0;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(sw_mako),
+        "software-multiplies path without push descriptors names MAKO only"
+    );
+    a.caps.as_mut().unwrap().has = fsr3_bit | sgsr2_bit;
+    let xess = b"Intel XeSS: off for this run (RX_VK_XESS=0).";
+    a.caps.as_mut().unwrap().upscaler_why[2][..xess.len()].copy_from_slice(xess);
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(with("%s %s", vec![sw_both, t("Intel XeSS: off for this run (RX_VK_XESS=0).")])),
+        "unavailable-upscaler reasons still append to the software-multiplies base line"
+    );
+    a.s.row_bits = host_sys::settings_link::ROW_GAME_UPSCALE_FALLBACK;
+    assert_eq!(
+        a.hint(&d, "dlss", 0),
+        Some(with("%s %s", vec![fb_both, t("Intel XeSS: off for this run (RX_VK_XESS=0).")])),
+        "unavailable-upscaler reasons still append to the fallback base line"
+    );
+    assert_eq!(a.hint(&d, "dlss", 1), None, "other upscalers keep their own line");
+}
+
+#[test]
 fn the_rows_lines_by_value_are_the_old_renderers() {
     let d = declared();
     let mut a = At::new();

@@ -50,11 +50,11 @@ TEST_CASE("every gpu/vk header a stamped file includes is stamped or changes no 
   // declarations; mesh_mode, switches, vk_api read by value into the stamp; vk_jobs, vk_new, vk_paths, vk_progcache,
   // vk_shader: threads, allocation, paths, the cache's own format, the structs under its static_asserts; setting_text a switch's
   // name in a log line; spirv_profile RX_VK_SPV_PROFILE's size report, beside the kept module)
-  const std::set<std::string> unstamped = {"flat_map.h", "settings/sim_turf.h", "mesh_mode.h", "switches.h", "vk_api.h", "vk_draw.h",
-                                           "vk_internal.h", "vk_jobs.h", "settings/options.h", "vk_new.h", "vk_paths.h",
-                                           "vk_progcache.h", "vk_program_hooks.h", "vk_shader.h", "setting_text.h",
-                                           "spirv_profile.h"};
-  const std::set<std::string> stamped = {"vk_shader.cpp", "vk_bank.cpp", "vk_state.h"};
+  const std::set<std::string> unstamped = {"flat_map.h", "settings/sim_turf.h", "mesh_mode.h",
+                                           "switches.h", "vk_api.h", "vk_draw.h", "vk_internal.h", "vk_jobs.h",
+                                           "settings/options.h", "vk_new.h", "vk_paths.h", "vk_progcache.h",
+                                           "vk_program_hooks.h", "vk_shader.h", "setting_text.h", "spirv_profile.h"};
+  const std::set<std::string> stamped = {"vk_shader.cpp", "vk_bank.cpp", "vk_state.h", "game_upscale_policy.h"};
   std::set<std::string> found;
   const std::regex inc("(^|\\n)#include \"([^\"]+)\"");
   for (const auto& f : stamped) {

@@ -106,6 +106,7 @@
 #include "vk_texture.h"
 #include "null_dummies.h"   // (TexelDesc: the null descriptors' stand-ins and the texel zero views' formats)
 #include "movie_upscale_policy.h"
+#include "game_upscale_policy.h"
 #include "skip_code.h"
 #include "driver_faults.h"
 #include "driver_cache_env.h"   // (the drivers' own caches as the environment chooses them, Linux)
@@ -17565,19 +17566,9 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
 bool taau_key(uint64_t key) {
     // (the real network where the card runs it as the console does; on the software multiplies it cost most of a frame on AMD's cards, and a
     // locked 60 with this in its place: Longshot issue 52)
-    static const char* keys = getenv("RX_VK_TAAU_KEYS") ? getenv("RX_VK_TAAU_KEYS")
-                              : Shader::Backend::SPIRV::mma_software || env_on("RX_VK_NO_F16")
-                                    ? "fd029a317a9a4b94" : "-";   // (RX_VK_NO_F16: vk_shader.cpp leaves the network out)
-    char hex[24];
-    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)key);
-    bool match = false;
-    for (const char* q = keys; *q && !match;) {
-        const char* e = q;
-        while (*e && *e != ',') e++;
-        match = e > q && *q != '-' && !strncmp(hex, q, (size_t)(e - q));
-        q = *e ? e + 1 : e;
-    }
-    return match;
+    static const char* keys = game_upscale_policy::taau_keys_effective(
+        getenv("RX_VK_TAAU_KEYS"), Shader::Backend::SPIRV::mma_software, env_on("RX_VK_NO_F16"));   // (RX_VK_NO_F16: vk_shader.cpp leaves the network out)
+    return game_upscale_policy::key_matches_uint64(keys, key);
 }
 /// (longshot) A fixed share's network left out (fixed_share_network), upscale_stub's RGB9E5 input stretched into its packed
 /// output by AMD FSR 1 EASU (shaders/fixed_share_upscale.comp): the plain linear stretch left every edge of a 640x360 picture

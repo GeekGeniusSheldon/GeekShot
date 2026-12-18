@@ -131,6 +131,7 @@ struct Program {
     bool rt_gi = false;
     uint8_t rt_refl = 0;   // (the descriptor set of the traced reflection lookup, 0 none; not written to the program cache)
     bool mesh_cap = false;   // (longshot, #1449: the mesh capture's patched copy, its set 1 vk_temporal.h's; not cached)
+    bool wmma16_software = false;   // (kept network whose WMMA16 fit failed during translation: remembered on save, not serialized)
     // (its lit variants once made, by rows wanted (vk_rt_lit.cpp): a draw finds one without the variants' lock and table)
     std::atomic<Program*> rt_lit[4]{};
     // (longshot) the GPU has no mesh shaders: the task and mesh stages are compute pipelines, and a generated vertex
@@ -337,6 +338,16 @@ CreatedProgram program_created_read(const nvn_prog& prog);   // (the game's thre
 uint64_t program_created_key(uint64_t serial, const uint32_t vattr[16], const uint8_t color_types[8]);
 void program_created_forget(uint64_t serial);
 int64_t shader_translated();   // (programs translated so far, by any thread)
+/// (longshot) Cached network-gate flags for `key` from `longshot_left_out_*.bin` (read under one lock in vk_shader.cpp)
+struct ProgramUpscaleFlags {
+    bool left_out = false;
+    bool software = false;
+};
+ProgramUpscaleFlags program_upscale_flags(uint64_t key);
+/// (longshot) Whether `key` is in this device's cached left-out network list (`longshot_left_out_*.bin`, vk_shader.cpp)
+bool program_left_out_known(uint64_t key);
+/// (longshot) Whether key's kept network runs the software multiplies for a failed WMMA16 fit, in this run or an earlier one (the same file)
+bool program_software_known(uint64_t key);
 
 /// (longshot) Texel codecs (texel_codec.h, reports/2026-11-14-texel-formats-design.md section 4) on this GPU: Profile::support_texel_codecs.
 /// On macOS when the GPU's format query gives one of the formats a carrier codec reads no texel buffer view (MoltenVK 1.4.2:

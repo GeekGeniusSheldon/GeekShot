@@ -23,6 +23,7 @@ fn tree(root: &Path) -> Vec<PathBuf> {
         "gpu/vk/vk_shader.cpp",
         "gpu/vk/vk_bank.cpp",
         "gpu/vk/vk_state.h",
+        "gpu/vk/game_upscale_policy.h",
     ];
     rels.iter()
         .map(|rel| {
@@ -55,7 +56,7 @@ fn a_deep_tree_has_the_shallow_tree_s_fingerprint_and_stamp() {
 
     assert_eq!(version::fingerprint(&deep), version::fingerprint(&shallow));
     let (vk_s, vk_d) = (shallow.join("gpu/vk"), deep.join("gpu/vk"));
-    assert_eq!(shader_stamp::files(&vk_d).len(), 7, "no stamped file is left out");
+    assert_eq!(shader_stamp::files(&vk_d).len(), 8, "no stamped file is left out");
     assert_eq!(shader_stamp::stamp(&vk_d).unwrap(), shader_stamp::stamp(&vk_s).unwrap());
 
     std::fs::write(deep.join(DEEP), "changed\n").unwrap();

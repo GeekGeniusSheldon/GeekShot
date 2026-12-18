@@ -75,11 +75,13 @@ void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uin
     if (scale <= 0) return void(w = h = 0);   // (the game's own dynamic size)
     if (scale < 10000) upscaler_rows::share_size(ow, oh, scale / 10000.0f, w, h);
 }
-int effective_resolution_scale() {
+int effective_resolution_id() {
     const uint32_t snap = drs_load_snapshot();
-    const int u = (int)((snap >> 8) & 0xffu);
     const int res = (int)(snap & 0xffu);
-    const int pct = (snap & kDrsSnapActive) ? upscaler_rows::percent(res) : upscaler_rows::percent(ur::snap_render(u, res));
+    return (snap & kDrsSnapActive) ? res : ur::snap_render((int)((snap >> 8) & 0xffu), res);
+}
+int effective_resolution_scale() {
+    const int pct = upscaler_rows::percent(effective_resolution_id());
     const float s = pct / 100.0f;
     return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;
 }

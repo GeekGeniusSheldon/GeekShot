@@ -228,7 +228,9 @@ enum {
                                                 game's program while DLSS FG can run on an RTX 20 or 30, whose own DLSS FG
                                                 makes no frames: the Frame gen. multiplier's 2x and up are tagged
                                                 experimental (mfg_unlocker_rules.h experimental_from) */
-    LS_ROW_MFG_UNLOCKER_FROM_3X = 1u << 9    /* the same on an RTX 40, whose own DLSS FG makes 2x: 3x and up are tagged */
+    LS_ROW_MFG_UNLOCKER_FROM_3X = 1u << 9,   /* the same on an RTX 40, whose own DLSS FG makes 2x: 3x and up are tagged */
+    LS_ROW_GAME_UPSCALE_FALLBACK = 1u << 10, /* Game's own upscaler runs fallback upscaling on this GPU (vk_shader.cpp, vk_draw.cpp) */
+    LS_ROW_GAME_UPSCALE_SOFTWARE = 1u << 11  /* Game's own upscaler runs software matrix multiplies on this GPU (vk_coopmat.cpp, vk_shader.cpp) */
 };
 
 /* (LsRendererAction.kind) what the game asks the renderer to do: typed, never a key with a prefix */

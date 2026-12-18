@@ -4,3 +4,28 @@
 file = "gpu/vk/shaders/recipes.toml"
 has = ['{ name = "fixed_share_upscale_comp", source = "fixed_share_upscale.comp", target = "vulkan1.3", ffx = true }']
 why = "gen-shaders compiles fixed_share_upscale.comp with the FidelityFX headers (ffx = true)"
+
+[[rule]]
+file = "gpu/vk/settings/caps.cpp"
+has = ["gameplay_key_for_resolution(effective_resolution_id())", "program_upscale_flags(key)", "in.wmma16_fits = !flags.software;"]
+why = "the menu's hint reads the network of the effective resolution and its cached left-out/software flags under one lock"
+
+[[rule]]
+file = "gpu/vk/vk_drs.cpp"
+has = ["return (snap & kDrsSnapActive) ? res : ur::snap_render("]
+why = "the effective resolution is host DRS's stop while it runs, else the saved row as the upscaler snaps it"
+
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["p.wmma16_software |= !gate.wmma16_fits;", "if (game_upscale_policy::network_left_out(kept_one, gate))", "if (t.p->wmma16_software) software_remember(t.p->key);", "void program_note_loaded(const Program& p)"]
+why = "a kept network that fails the WMMA16 fit check is remembered by runtime translation, shader preparation, and once on cached program load if the key file is absent"
+
+[[rule]]
+file = "gpu/vk/vk_progcache.cpp"
+has = ["program_note_loaded(*p);"]
+why = "cached compute programs run the one-shot WMMA16 fit check when read from the program cache rather than on every status poll"
+
+[[rule]]
+file = "gpu/vk/vk_coopmat.cpp"
+has = ["dev.coopmat_ready.store(true, std::memory_order_release);"]
+why = "left_out_path() and program_software_known() wait until coopmat_init() has finalized device matrix settings"

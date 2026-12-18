@@ -361,3 +361,39 @@ parts = [{between = ["const float kMaxLobe", "float distance_at("]}, {block = "f
 [sharpen_make]
 source = "gpu/vk/vk_sharpen.cpp"
 parts = [{block = "bool packed_stores() {"}, {block = "bool make_format(State& s, bool rgba) {"}]
+
+# (game_upscale_policy: the key file vk_shader.cpp keeps in the game's cache, the left-out networks and the kept ones on the software
+# multiplies; the check gives it a file, and a device that is up)
+[game_upscale_key_file]
+source = "gpu/vk/vk_shader.cpp"
+between = ["static std::mutex left_out_mu;", "\n}\nnamespace {\nbool ptr_diag_on()"]
+
+[[game_upscale_key_file.mutant]]
+name = "program_software_known latches left_out_loaded before coopmat_init finishes"
+replace = [["bool program_software_known(uint64_t key) {\n    if (!dev.coopmat_ready.load(std::memory_order_acquire) || ", "bool program_software_known(uint64_t key) {\n    if ("]]
+
+# (game_upscale_policy: runtime translation save path and shader preparation seed_compute commit loop in vk_shader.cpp)
+[game_upscale_translate_save]
+source = "gpu/vk/vk_shader.cpp"
+between = ["        if (seed_capture) *seed_capture = std::move(kept);", "\n    } catch (const std::exception& e) {"]
+end_first = true
+
+[[game_upscale_translate_save.mutant]]
+name = "runtime translation forgets a kept software-multiply network"
+replace = [["if (p.wmma16_software) software_remember(p.key);", ""]]
+
+[game_upscale_seed_commit]
+source = "gpu/vk/vk_shader.cpp"
+block = "    for (Try& t : kept) {"
+
+[[game_upscale_seed_commit.mutant]]
+name = "shader preparation forgets a kept software-multiply network"
+replace = [["if (t.p->wmma16_software) software_remember(t.p->key);", ""]]
+
+[game_upscale_note_loaded]
+source = "gpu/vk/vk_shader.cpp"
+block = "void program_note_loaded(const Program& p) {"
+
+[[game_upscale_note_loaded.mutant]]
+name = "cached program load forgets a kept software-multiply network"
+replace = [["if (!Shader::Backend::SPIRV::Wmma16Fits(profile_pinned(threads), ir)) software_remember(p.key);", "(void)Shader::Backend::SPIRV::Wmma16Fits(profile_pinned(threads), ir);"]]

@@ -112,6 +112,7 @@ VkShaderModule make_module(const std::vector<uint32_t>& spirv, uint64_t program 
 bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uint32_t>& spirv);
 uint64_t answers_hash(const Program& p);
 bool answers_fit(const Program& p, const std::vector<Program::Answer>& answers);
+void program_note_loaded(const Program& p);
 extern std::mutex shader_mu;
 extern std::unordered_map<uint64_t, std::vector<std::unique_ptr<Program>>> programs;   // by the stages' code keys
 
