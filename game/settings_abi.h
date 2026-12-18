@@ -503,7 +503,7 @@ typedef struct LsSettings {
     "skip_upscaler_wait int32_t 0\n" \
     "drs_min_scale int32_t 0\n" \
     "drs_target_fps int32_t 0\n" \
-    "resolution int32_t 0\n" \
+    "resolution int32_t 0 resolution\n" \
     "sharpness int32_t 0\n" \
     "dlss5 int32_t 0\n" \
     "dlss5_resolution int32_t 0\n" \

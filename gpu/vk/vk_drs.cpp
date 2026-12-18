@@ -6,8 +6,7 @@
 namespace mkwvk {
 
 int resolution_scale() {
-    const float s = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution)) / 100.0f;
-    return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;   // (the twelfth game_size labels)
+    return scale_twelfth::scale_ten_thousandths(ur::snap_render(upscaler(), opts.resolution));
 }
 namespace {
 bool drs_enabled() {
@@ -20,9 +19,9 @@ bool drs_enabled() {
 }
 bool drs_integrated_gpu() { return dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
 drs::State drs_state;
-// Packed atomic snapshot of (upscaler, effective_resolution_id) + valid/active bits for lock-free cross-thread reads:
-// bit 31 = valid, bit 30 = host DRS active (res is a validated drs::stops_for stop ID, e.g. 42%),
-// bits 8..15 = upscaler, bits 0..7 = effective resolution ID (0 = Auto, else stop ID).
+// Packed atomic snapshot of (upscaler, effective_twelfth) + valid/active bits for lock-free cross-thread reads:
+// bit 31 = valid, bit 30 = host DRS active (res is a validated drs::stops_for twelfth, e.g. 5 for 42%),
+// bits 8..15 = upscaler, bits 0..7 = effective twelfth (0 = Auto, else 4..=12).
 constexpr uint32_t kDrsSnapValid = 1u << 31;
 constexpr uint32_t kDrsSnapActive = 1u << 30;
 std::atomic<uint32_t> drs_snapshot{0};
@@ -64,7 +63,7 @@ void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uin
     const uint32_t snap = drs_load_snapshot();
     int scale = 0;
     if (snap & kDrsSnapActive) {
-        scale = upscaler_rows::percent(drs::initial_stop((int)((snap >> 8) & 0xffu))) * 100;   // (its first stop is its top)
+        scale = scale_twelfth::scale_ten_thousandths(drs::initial_stop((int)((snap >> 8) & 0xffu)));   // (its first stop is its top)
     } else if ((scale = effective_resolution_scale()) > 0) {
         // (host/nn_vi.c: HOS_RES_SCALE is the fixed path's scale over the row's)
         if (const char* e = getenv("HOS_RES_SCALE"); e && *e) {
@@ -78,12 +77,11 @@ void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uin
 int effective_resolution_id() {
     const uint32_t snap = drs_load_snapshot();
     const int res = (int)(snap & 0xffu);
-    return (snap & kDrsSnapActive) ? res : ur::snap_render((int)((snap >> 8) & 0xffu), res);
+    const int u = (int)((snap >> 8) & 0xffu);
+    return (snap & kDrsSnapActive) ? res : ur::snap_render(u, res);
 }
 int effective_resolution_scale() {
-    const int pct = upscaler_rows::percent(effective_resolution_id());
-    const float s = pct / 100.0f;
-    return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;
+    return scale_twelfth::scale_ten_thousandths(effective_resolution_id());
 }
 
 /// The usable GPUs counted (vk_main.cpp pick_device, gpu_device_cards filled): the row offers them, and a card the options file
@@ -108,8 +106,8 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
     const int fg_m = framegen_now();
     s.fg_fixed_mult = fg_m >= 2 ? fg_m : 0;
     s.upscaler = u;
-    s.saved_resolution = opts.resolution;
-    s.min_percent = drs::min_percent_for_option(opts.drs_min_scale);
+    s.saved_twelfth = opts.resolution;
+    s.min_twelfth = scale_twelfth::drs_min_twelfth_from_option(opts.drs_min_scale);
     s.target_fps = drs::target_fps_for_option(opts.drs_target_fps);
     s.integrated_gpu = drs_integrated_gpu();
     s.enabled = true;
@@ -125,7 +123,7 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
                       ur::full_scale(u) ? ": it draws at full size" : opts.resolution != 0 ? ": a fixed size" : "");
     } else {
         int stops[drs::kMaxStops];
-        const int n = drs::stops_for(u, stops, s.min_percent);
+        const int n = drs::stops_for(u, stops, s.min_twelfth);
         std::snprintf(line, sizeof line, "on, %d%% to %d%% for %.1f fps (%s; cap %d, display %d Hz, V-Sync %s)",
                       n > 0 ? ur::percent(stops[0]) : 0, n > 0 ? ur::percent(stops[n - 1]) : 0, 1000.0f / r.budget_ms,
                       s.target_fps > 0 ? "its own target" : "Auto", s.cap_fps, s.display_hz, s.fifo_vsync ? "on" : "off");

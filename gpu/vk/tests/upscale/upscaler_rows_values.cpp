@@ -16,59 +16,64 @@ int main() {
                         ur::supports_nr(ur::FSR4) && ur::supports_nr(ur::FSR4_AA));
     CHECK("unvalidated NR routes excluded", !ur::supports_nr(ur::GAME) && !ur::supports_nr(ur::OFF) &&
                         !ur::supports_nr(ur::XESS) && !ur::supports_nr(ur::XESS_AA));
-    // (the values saved before keep their shares; the new ones are DLSS's ratios, each a twelfth of the output)
-    CHECK("saved values keep their shares", ur::percent(0) == 0 && ur::percent(1) == 100 && ur::percent(2) == 75 &&
-                                                ur::percent(3) == 67 && ur::percent(4) == 50);
-    CHECK("Balanced and Ultra Performance", ur::percent(5) == 58 && ur::percent(6) == 33);
-    CHECK("a value past the row is Auto", ur::percent(10) == 0 && ur::percent(-1) == 0);   // (7 to 9: the slider)
-    for (int v = 1; v < ur::kValues; v++) {
-        const int k = (int)(ur::percent(v) * 12 / 100.0 + 0.5);
-        CHECK("each share is a twelfth", k * 100 / 12 == ur::percent(v) || (k * 100 + 11) / 12 == ur::percent(v));
+    // (canonical twelfths: 0 Auto, 4..=12 = 33%..=100%)
+    CHECK("canonical twelfths keep their shares", ur::percent(0) == 0 && ur::percent(12) == 100 && ur::percent(9) == 75 &&
+                                                  ur::percent(8) == 67 && ur::percent(6) == 50);
+    CHECK("Balanced and Ultra Performance", ur::percent(7) == 58 && ur::percent(4) == 33);
+    CHECK("values outside 4..=12 are Auto", ur::percent(13) == 0 && ur::percent(3) == 0 && ur::percent(-1) == 0);
+    for (int k = mkwvk::scale_twelfth::kMinTwelfth; k <= mkwvk::scale_twelfth::kMaxTwelfth; k++) {
+        CHECK("each share is a twelfth", k * 100 / 12 == ur::percent(k) || (k * 100 + 11) / 12 == ur::percent(k));
     }
-    CHECK("DLSS's mode names", !std::strcmp(ur::dlss_mode_name(3), "Quality") && !std::strcmp(ur::dlss_mode_name(5), "Balanced") &&
-                                   !std::strcmp(ur::dlss_mode_name(4), "Performance") &&
-                                   !std::strcmp(ur::dlss_mode_name(6), "Ultra Performance"));
-    CHECK("no mode name for Auto, 100% or 75%", !ur::dlss_mode_name(0) && !ur::dlss_mode_name(1) && !ur::dlss_mode_name(2));
+    CHECK("DLSS's mode names", !std::strcmp(ur::dlss_mode_name(8), "Quality") && !std::strcmp(ur::dlss_mode_name(7), "Balanced") &&
+                                   !std::strcmp(ur::dlss_mode_name(6), "Performance") &&
+                                   !std::strcmp(ur::dlss_mode_name(4), "Ultra Performance"));
+    CHECK("no mode name for Auto, 100% or 75%", !ur::dlss_mode_name(0) && !ur::dlss_mode_name(12) && !ur::dlss_mode_name(9));
 
-    // the game's own: Auto, 100, 83, 75, 67, 50 (42% and 33% stay out of manual stops)
-    CHECK("game: Right", ur::step(GAME, 0, 1) == 1 && ur::step(GAME, 1, 1) == 8 && ur::step(GAME, 8, 1) == 2 &&
-                             ur::step(GAME, 2, 1) == 3 && ur::step(GAME, 3, 1) == 4 && ur::step(GAME, 4, 1) == 0);
-    CHECK("game: Left", ur::step(GAME, 0, -1) == 4 && ur::step(GAME, 1, -1) == 0 && ur::step(GAME, 2, -1) == 8 &&
-                            ur::step(GAME, 8, -1) == 1 && ur::step(GAME, 4, -1) == 3);
-    // Auto (this PC) tuning skips manual 83% so two steps from 100% still reach 67%
+    // the game's own: Auto, 100 (12), 83 (10), 75 (9), 67 (8), 50 (6) (42% and 33% stay out of manual stops)
+    CHECK("game: Right", ur::step(GAME, 0, 1) == 12 && ur::step(GAME, 12, 1) == 10 && ur::step(GAME, 10, 1) == 9 &&
+                             ur::step(GAME, 9, 1) == 8 && ur::step(GAME, 8, 1) == 6 && ur::step(GAME, 6, 1) == 0);
+    CHECK("game: Left", ur::step(GAME, 0, -1) == 6 && ur::step(GAME, 12, -1) == 0 && ur::step(GAME, 9, -1) == 10 &&
+                            ur::step(GAME, 10, -1) == 12 && ur::step(GAME, 6, -1) == 8);
+    // Auto (this PC) tuning skips manual 83% (10) so two steps from 100% (12) still reach 67% (8)
     CHECK("game tune_step reaches 67% in two steps from 100%",
-          ur::tune_step(GAME, 1, 1) == 2 && ur::tune_step(GAME, 2, 1) == 3 && ur::tune_step(GAME, 3, 1) == 4 &&
-          ur::tune_step(GAME, 8, 1) == 2 && ur::tune_step(GAME, 8, -1) == 1);
-    // Internal step tables are strictly monotonic in percent (descending after Auto, so stepping upward is strictly ascending).
-    auto check_strict_desc = [](const int* s, int n, int start) {
-        for (int i = start + 1; i < n; i++)
-            if (!(ur::percent(s[i - 1]) > ur::percent(s[i]) && ur::percent(s[i]) > 0)) return false;
-        return n > start;
-    };
-    CHECK("kGameSteps strictly ordered by percent", check_strict_desc(ur::kGameSteps, (int)(sizeof ur::kGameSteps / sizeof ur::kGameSteps[0]), 1));
-    CHECK("kGameTuneSteps strictly ordered by percent", check_strict_desc(ur::kGameTuneSteps, (int)(sizeof ur::kGameTuneSteps / sizeof ur::kGameTuneSteps[0]), 1));
-    CHECK("kDlssSteps strictly ordered by percent", check_strict_desc(ur::kDlssSteps, (int)(sizeof ur::kDlssSteps / sizeof ur::kDlssSteps[0]), 1));
-    CHECK("kFsr3Steps strictly ordered by percent", check_strict_desc(ur::kFsr3Steps, (int)(sizeof ur::kFsr3Steps / sizeof ur::kFsr3Steps[0]), 1));
-    CHECK("kSlider strictly ordered by percent", check_strict_desc(ur::kSlider, ur::kSliderN, 0));
-    // DLSS: Auto, Quality 67, Balanced 58, Performance 50, Ultra Performance 33
-    CHECK("dlss: Right", ur::step(DLSS, 0, 1) == 3 && ur::step(DLSS, 3, 1) == 5 && ur::step(DLSS, 5, 1) == 4 &&
-                             ur::step(DLSS, 4, 1) == 6 && ur::step(DLSS, 6, 1) == 0);
-    CHECK("dlss: Left", ur::step(DLSS, 0, -1) == 6 && ur::step(DLSS, 3, -1) == 0 && ur::step(DLSS, 6, -1) == 4);
-    // a value that is not a step (saved with the other upscaler): its neighbours by size
-    CHECK("dlss from 75%", ur::step(DLSS, 2, 1) == 3 && ur::step(DLSS, 2, -1) == 0);
-    CHECK("dlss from 100%", ur::step(DLSS, 1, 1) == 3 && ur::step(DLSS, 1, -1) == 0);
-    CHECK("game from 58%", ur::step(GAME, 5, 1) == 4 && ur::step(GAME, 5, -1) == 3);
-    CHECK("game from 33%", ur::step(GAME, 6, 1) == 0 && ur::step(GAME, 6, -1) == 4);
-    CHECK("DLAA does not step", ur::step(DLAA, 3, 1) == 3 && ur::step(DLAA, 0, -1) == 0);
+          ur::tune_step(GAME, 12, 1) == 9 && ur::tune_step(GAME, 9, 1) == 8 && ur::tune_step(GAME, 8, 1) == 6 &&
+          ur::tune_step(GAME, 10, 1) == 9 && ur::tune_step(GAME, 10, -1) == 12);
+    // Spec masks are strictly monotonic in percent across every upscaler.
+    for (const auto& sp : mkwvk::upscaler_spec::kSpecs) {
+        for (uint16_t mask : {sp.supported_twelfths, sp.manual_twelfths, sp.auto_tune_twelfths}) {
+            int prev_pct = 0;
+            int count = 0;
+            for (int t = mkwvk::scale_twelfth::kMinTwelfth; t <= mkwvk::scale_twelfth::kMaxTwelfth; ++t) {
+                if (!mkwvk::upscaler_spec::has_twelfth(mask, t)) continue;
+                const int p = ur::percent(t);
+                CHECK("spec twelfths strictly ascending in percent", p > prev_pct);
+                prev_pct = p;
+                ++count;
+            }
+            CHECK("spec twelfth mask non-empty", count > 0);
+        }
+    }
+    // DLSS: Auto, 92% (11), 83% (10), 75% (9), Quality 67 (8), Balanced 58 (7), Performance 50 (6), Ultra Performance 33 (4)
+    CHECK("dlss: Right", ur::step(DLSS, 0, 1) == 11 && ur::step(DLSS, 11, 1) == 10 && ur::step(DLSS, 9, 1) == 8 &&
+                             ur::step(DLSS, 8, 1) == 7 && ur::step(DLSS, 7, 1) == 6 && ur::step(DLSS, 6, 1) == 4 &&
+                             ur::step(DLSS, 4, 1) == 0);
+    CHECK("dlss: Left", ur::step(DLSS, 0, -1) == 4 && ur::step(DLSS, 11, -1) == 0 && ur::step(DLSS, 4, -1) == 6);
+    CHECK("dlss tune_step keeps 4-mode Auto ladder", ur::tune_step(DLSS, 11, 1) == 8 && ur::tune_step(DLSS, 8, 1) == 7 &&
+                                                     ur::tune_step(DLSS, 7, 1) == 6 && ur::tune_step(DLSS, 6, 1) == 4);
+    // a value that is not a step (saved with another upscaler): its neighbours by size
+    CHECK("dlss from 100%", ur::step(DLSS, 12, 1) == 11 && ur::step(DLSS, 12, -1) == 0);
+    CHECK("dlss from 42%", ur::step(DLSS, 5, 1) == 4 && ur::step(DLSS, 5, -1) == 6);
+    CHECK("game from 58%", ur::step(GAME, 7, 1) == 6 && ur::step(GAME, 7, -1) == 8);
+    CHECK("game from 33%", ur::step(GAME, 4, 1) == 0 && ur::step(GAME, 4, -1) == 6);
+    CHECK("DLAA does not step", ur::step(DLAA, 8, 1) == 8 && ur::step(DLAA, 0, -1) == 0);
 
-    // another upscaler: the nearest step (the larger on a tie), Auto stays Auto
-    CHECK("snap to DLSS", ur::snap(DLSS, 0) == 0 && ur::snap(DLSS, 1) == 3 && ur::snap(DLSS, 2) == 3 && ur::snap(DLSS, 3) == 3 &&
-                              ur::snap(DLSS, 4) == 4);
-    CHECK("snap to the game's", ur::snap(GAME, 5) == 4 && ur::snap(GAME, 6) == 4 && ur::snap(GAME, 7) == 4 &&
-                                    ur::snap(GAME, 3) == 3 && ur::snap(GAME, 8) == 8 && ur::snap(GAME, 9) == 1 &&
-                                    ur::snap(GAME, 1) == 1);
-    CHECK("DLAA keeps the value", ur::snap(DLAA, 5) == 5 && ur::snap(DLAA, 1) == 1);
-    CHECK("a value past the row snaps to Auto", ur::snap(GAME, 10) == 0 && ur::snap(DLSS, -3) == 0);
+    // another upscaler: the nearest rounded display percent (the larger twelfth on an exact tie), Auto stays Auto
+    CHECK("snap_render to DLSS", ur::snap_render(DLSS, 0) == 0 && ur::snap_render(DLSS, 12) == 11 && ur::snap_render(DLSS, 9) == 9 &&
+                                     ur::snap_render(DLSS, 8) == 8 && ur::snap_render(DLSS, 6) == 6 && ur::snap_render(DLSS, 5) == 6);
+    CHECK("snap_render to the game's", ur::snap_render(GAME, 7) == 6 && ur::snap_render(GAME, 4) == 6 && ur::snap_render(GAME, 5) == 6 &&
+                                           ur::snap_render(GAME, 8) == 8 && ur::snap_render(GAME, 10) == 10 &&
+                                           ur::snap_render(GAME, 11) == 12 && ur::snap_render(GAME, 12) == 12);
+    CHECK("a value past the row snaps to Auto", ur::snap_render(GAME, 13) == 0 && ur::snap_render(DLSS, -3) == 0);
 
     // AMD FSR 3.1 on the same row, after DLAA; the row fixed only with nothing but the game's own to choose
     {
@@ -77,14 +82,15 @@ int main() {
         CHECK("FSR 3.1 after DLAA", ur::FSR3 == 3);
         CHECK("upscaler fixed only with nothing but the game's own",
               ur::upscaler_fixed(ur::bit(GAME)) && !ur::upscaler_fixed(fsr3) && !ur::upscaler_fixed(all));
-        CHECK("FSR 3.1's modes are DLSS's shares", ur::scales_by_mode(ur::FSR3) && ur::scales_by_mode(DLSS) &&
-                                                     !ur::scales_by_mode(DLAA) && !ur::scales_by_mode(GAME));
-        // (FSR 3.1: Auto, 100 % (its native AA), 92 % to 75 %, then AMD's modes)
-        CHECK("FSR 3.1 steps: above Quality too", ur::step(ur::FSR3, 0, 1) == 1 && ur::step(ur::FSR3, 1, 1) == 9 &&
-                                                    ur::step(ur::FSR3, 9, 1) == 8 && ur::step(ur::FSR3, 8, 1) == 2 &&
-                                                    ur::step(ur::FSR3, 2, 1) == 3 && ur::step(ur::FSR3, 3, 1) == 5 &&
-                                                    ur::step(ur::FSR3, 6, 1) == 0 && ur::step(ur::FSR3, 0, -1) == 6 &&
-                                                    ur::snap(ur::FSR3, 2) == 2 && ur::snap(ur::FSR3, 7) == 4);
+        CHECK("FSR 3.1 is temporal, Game is spatial", mkwvk::upscaler_spec::spec_of_legacy(ur::FSR3).temporal &&
+                                                          mkwvk::upscaler_spec::spec_of_legacy(DLSS).temporal &&
+                                                          !mkwvk::upscaler_spec::spec_of_legacy(GAME).temporal);
+        // (FSR 3.1: Auto, 100 % (12), 92 % (11) to 75 % (9), then AMD's modes)
+        CHECK("FSR 3.1 steps: above Quality too", ur::step(ur::FSR3, 0, 1) == 12 && ur::step(ur::FSR3, 12, 1) == 11 &&
+                                                    ur::step(ur::FSR3, 11, 1) == 10 && ur::step(ur::FSR3, 10, 1) == 9 &&
+                                                    ur::step(ur::FSR3, 9, 1) == 8 && ur::step(ur::FSR3, 8, 1) == 7 &&
+                                                    ur::step(ur::FSR3, 4, 1) == 0 && ur::step(ur::FSR3, 0, -1) == 4 &&
+                                                    ur::snap_render(ur::FSR3, 9) == 9 && ur::snap_render(ur::FSR3, 5) == 6);
         CHECK("the model row waits with FSR 3.1", ur::model_fixed(ur::FSR3, false) && !ur::model_fixed(DLSS, false) &&
                                                     !ur::model_fixed(DLAA, false));
     }
@@ -101,11 +107,11 @@ int main() {
                              !ur::is_fsr4(GAME));
         CHECK("full scale", ur::full_scale(DLAA) && ur::full_scale(FSR4_AA) && !ur::full_scale(FSR3) && !ur::full_scale(FSR4) &&
                                 !ur::full_scale(DLSS) && !ur::full_scale(GAME));
-        CHECK("FSR 4's modes are DLSS's shares", ur::scales_by_mode(FSR4) && !ur::scales_by_mode(FSR4_AA));
-        for (int v = 0; v < ur::kValues; v++)
+        CHECK("FSR 4 is temporal", mkwvk::upscaler_spec::spec_of_legacy(FSR4).temporal && !ur::full_scale(FSR4));
+        for (int k : {0, 4, 5, 6, 7, 8, 9, 10, 11, 12})
             for (int dir : {1, -1})
-                CHECK("FSR 4 steps as DLSS", ur::step(FSR4, v, dir) == ur::step(DLSS, v, dir) && ur::snap(FSR4, v) == ur::snap(DLSS, v));
-        CHECK("FSR 4's native AA does not step", ur::step(FSR4_AA, 3, 1) == 3 && ur::snap(FSR4_AA, 5) == 5);
+                CHECK("FSR 4 steps as DLSS", ur::step(FSR4, k, dir) == ur::step(DLSS, k, dir) && ur::snap_render(FSR4, k) == ur::snap_render(DLSS, k));
+        CHECK("FSR 4's native AA does not step", ur::step(FSR4_AA, 8, 1) == 8 && ur::snap_render(FSR4_AA, 7) == 7);
         CHECK("the model row waits with FSR 4", ur::model_fixed(FSR4, false) && ur::model_fixed(FSR4_AA, false));
     }
     // Off (no upscaler, the game's network left out too): after FSR 4's native AA (saved values keep their meaning), on every
@@ -115,38 +121,37 @@ int main() {
         const unsigned menu_min = ur::bit(GAME) | ur::bit(OFF);   // (the menu's mask on a PC with nothing else)
         CHECK("Off keeps its saved value, Intel XeSS after it", OFF == 6 && ur::XESS == 7 && ur::XESS_AA == 8 &&
                                                                    ur::SGSR2 == 9 && ur::MAKO == 10 && ur::kUpscalers == 11);
-        CHECK("GSR 2 takes FSR 3.1's modes and has no Native", ur::scales_by_mode(ur::SGSR2) && !ur::full_scale(ur::SGSR2) &&
-              ur::native_of(ur::SGSR2) == -1 && ur::step(ur::SGSR2, 0, 1) == 1 && ur::snap_render(ur::SGSR2, 9) == 9 &&
+        CHECK("GSR 2 takes FSR 3.1's modes and has no Native", mkwvk::upscaler_spec::spec_of_legacy(ur::SGSR2).temporal && !ur::full_scale(ur::SGSR2) &&
+              ur::native_of(ur::SGSR2) == -1 && ur::step(ur::SGSR2, 0, 1) == 12 && ur::snap_render(ur::SGSR2, 11) == 11 &&
               ur::takes_rgba16f_scene(ur::SGSR2) && !ur::supports_nr(ur::SGSR2));
         // MAKO Scaler: spatial as Off is, with FSR 3.1's stops and no engine's rules
         CHECK("MAKO is not an engine", !ur::is_dlss(ur::MAKO) && !ur::is_fsr4(ur::MAKO) && !ur::full_scale(ur::MAKO) &&
-              !ur::scales_by_mode(ur::MAKO) && !ur::takes_rgba16f_scene(ur::MAKO) && !ur::supports_nr(ur::MAKO) &&
+              !mkwvk::upscaler_spec::spec_of_legacy(ur::MAKO).temporal && !ur::takes_rgba16f_scene(ur::MAKO) && !ur::supports_nr(ur::MAKO) &&
               ur::native_of(ur::MAKO) < 0 && ur::family(ur::MAKO) == ur::FAMILY_NONE);
-        CHECK("MAKO takes FSR 3.1's stops", ur::step(ur::MAKO, 0, 1) == 1 && ur::step(ur::MAKO, 1, 1) == 9 &&
-              ur::step(ur::MAKO, 6, 1) == 0 && ur::snap_render(ur::MAKO, 6) == 6 && ur::snap_render(ur::MAKO, 8) == 8);
+        CHECK("MAKO takes FSR 3.1's stops", ur::step(ur::MAKO, 0, 1) == 12 && ur::step(ur::MAKO, 12, 1) == 11 &&
+              ur::step(ur::MAKO, 4, 1) == 0 && ur::snap_render(ur::MAKO, 4) == 4 && ur::snap_render(ur::MAKO, 10) == 10);
         CHECK("MAKO asks no LOD bias", ur::upscale_lod_bias_for(ur::MAKO, 5000, -1.0f) == 0.0f &&
               ur::upscale_lod_bias_for(ur::MAKO, 0, -1.0f) == 0.0f);
         CHECK("the row is not fixed where Off is", !ur::upscaler_fixed(menu_min));
-        CHECK("Off is not an engine", !ur::is_dlss(OFF) && !ur::is_fsr4(OFF) && !ur::full_scale(OFF) && !ur::scales_by_mode(OFF));
+        CHECK("Off is not an engine", !ur::is_dlss(OFF) && !ur::is_fsr4(OFF) && !ur::full_scale(OFF) && !mkwvk::upscaler_spec::spec_of_legacy(OFF).temporal);
         CHECK("the model row waits with Off", ur::model_fixed(OFF, false));
         // its steps: FSR 3.1's stops (Auto, 100, 92, 83, 75, 67, 58, 50, 33)
-        CHECK("off: Right", ur::step(OFF, 0, 1) == 1 && ur::step(OFF, 1, 1) == 9 && ur::step(OFF, 9, 1) == 8 &&
-                                ur::step(OFF, 8, 1) == 2 && ur::step(OFF, 2, 1) == 3 && ur::step(OFF, 3, 1) == 5 &&
-                                ur::step(OFF, 5, 1) == 4 && ur::step(OFF, 4, 1) == 6 && ur::step(OFF, 6, 1) == 0);
-        CHECK("off: Left", ur::step(OFF, 0, -1) == 6 && ur::step(OFF, 6, -1) == 4 && ur::step(OFF, 1, -1) == 0);
-        CHECK("off keeps 92%, 83%, 58%", ur::snap(OFF, 9) == 9 && ur::snap(OFF, 8) == 8 && ur::snap(OFF, 5) == 5);
-        CHECK("snap to Off", ur::snap(OFF, 0) == 0 && ur::snap(OFF, 1) == 1 && ur::snap(OFF, 2) == 2 && ur::snap(OFF, 6) == 6 &&
-                                 ur::snap(OFF, 7) == 4 && ur::snap(OFF, 12) == 0);
-        CHECK("DLSS's Ultra Performance kept by Off, the game's own takes 50%", ur::snap(OFF, 6) == 6 && ur::snap(GAME, 6) == 4);
-        CHECK("Off's 33% to DLSS stays Ultra Performance", ur::snap(DLSS, ur::step(OFF, 4, 1)) == 6);
+        CHECK("off: Right", ur::step(OFF, 0, 1) == 12 && ur::step(OFF, 12, 1) == 11 && ur::step(OFF, 11, 1) == 10 &&
+                                ur::step(OFF, 10, 1) == 9 && ur::step(OFF, 9, 1) == 8 && ur::step(OFF, 8, 1) == 7 &&
+                                ur::step(OFF, 7, 1) == 6 && ur::step(OFF, 6, 1) == 4 && ur::step(OFF, 4, 1) == 0);
+        CHECK("off: Left", ur::step(OFF, 0, -1) == 4 && ur::step(OFF, 4, -1) == 6 && ur::step(OFF, 12, -1) == 0);
+        CHECK("off keeps 92%, 83%, 58%", ur::snap_render(OFF, 11) == 11 && ur::snap_render(OFF, 10) == 10 && ur::snap_render(OFF, 7) == 7);
+        CHECK("snap_render to Off", ur::snap_render(OFF, 0) == 0 && ur::snap_render(OFF, 12) == 12 && ur::snap_render(OFF, 9) == 9 && ur::snap_render(OFF, 4) == 4 &&
+                                 ur::snap_render(OFF, 5) == 6 && ur::snap_render(OFF, 13) == 0);
+        CHECK("DLSS's Ultra Performance kept by Off, the game's own takes 50%", ur::snap_render(OFF, 4) == 4 && ur::snap_render(GAME, 4) == 6);
+        CHECK("Off's 33% to DLSS stays Ultra Performance", ur::snap_render(DLSS, ur::step(OFF, 6, 1)) == 4);
         CHECK("Off is its own engine, without a Native", ur::engine(OFF) == OFF && ur::native_of(OFF) < 0 && !ur::render_fixed(OFF));
-        CHECK("Off takes FSR 3.1's stops", ur::snap_render(OFF, 6) == 6 && ur::snap_render(OFF, 8) == 8 &&
-                                           ur::snap_render(OFF, 9) == 9 && ur::snap_render(OFF, 5) == 5);
-        for (int v = 0; v < ur::kValues; v++)
+        CHECK("Off takes FSR 3.1's stops", ur::snap_render(OFF, 4) == 4 && ur::snap_render(OFF, 10) == 10 &&
+                                           ur::snap_render(OFF, 11) == 11 && ur::snap_render(OFF, 7) == 7);
+        for (int k : {0, 4, 5, 6, 7, 8, 9, 10, 11, 12})
             for (int dir : {1, -1})
-                CHECK("Off steps as FSR 3.1", ur::step(OFF, v, dir) == ur::step(ur::FSR3, v, dir) &&
-                                                  ur::snap(OFF, v) == ur::snap(ur::FSR3, v) &&
-                                                  ur::snap_render(OFF, v) == ur::snap_render(ur::FSR3, v));
+                CHECK("Off steps as FSR 3.1", ur::step(OFF, k, dir) == ur::step(ur::FSR3, k, dir) &&
+                                                  ur::snap_render(OFF, k) == ur::snap_render(ur::FSR3, k));
     }
     // Intel XeSS and its Native AA (7, 8: after Off, so saved values keep their meaning), where Intel's library loaded
     {
@@ -156,20 +161,21 @@ int main() {
         CHECK("xess bits", ur::xess_bits(true) == (ur::bit(XESS) | ur::bit(XESS_AA)) && ur::xess_bits(false) == 0);
         CHECK("is_xess", ur::is_xess(XESS) && ur::is_xess(XESS_AA) && !ur::is_xess(OFF) && !ur::is_xess(ur::FSR4) &&
                              !ur::is_fsr4(XESS) && !ur::is_dlss(XESS_AA));
-        CHECK("xess scales", ur::full_scale(XESS_AA) && !ur::full_scale(XESS) && ur::scales_by_mode(XESS) &&
-                                 !ur::scales_by_mode(XESS_AA) && ur::takes_rgba16f_scene(XESS) && ur::takes_rgba16f_scene(XESS_AA));
+        CHECK("xess scales", ur::full_scale(XESS_AA) && !ur::full_scale(XESS) &&
+                                 mkwvk::upscaler_spec::spec_of_legacy(XESS).temporal &&
+                                 ur::takes_rgba16f_scene(XESS) && ur::takes_rgba16f_scene(XESS_AA));
         CHECK("xess engine", ur::engine(XESS_AA) == XESS && ur::engine(XESS) == XESS && ur::native_of(XESS) == XESS_AA &&
                                  !ur::render_fixed(XESS_AA));
-        for (int v = 0; v < 10; v++)
-            CHECK("xess steps as FSR 4", ur::step(XESS, v, 1) == ur::step(ur::FSR4, v, 1) &&
-                                             ur::step(XESS, v, -1) == ur::step(ur::FSR4, v, -1) &&
-                                             ur::snap_render(XESS, v) == ur::snap_render(ur::FSR4, v));
-        CHECK("xess mode names", !ur::xess_mode_name(0) && !ur::xess_mode_name(1) &&
-                                     !std::strcmp(ur::xess_mode_name(9), "Ultra Quality Plus") &&
-                                     !std::strcmp(ur::xess_mode_name(3), "Ultra Quality") &&
-                                     !std::strcmp(ur::xess_mode_name(5), "Balanced") &&
-                                     !std::strcmp(ur::xess_mode_name(4), "Balanced") &&
-                                     !std::strcmp(ur::xess_mode_name(6), "Ultra Performance"));
+        for (int k : {0, 4, 5, 6, 7, 8, 9, 10, 11, 12})
+            CHECK("xess steps as FSR 4", ur::step(XESS, k, 1) == ur::step(ur::FSR4, k, 1) &&
+                                             ur::step(XESS, k, -1) == ur::step(ur::FSR4, k, -1) &&
+                                             ur::snap_render(XESS, k) == ur::snap_render(ur::FSR4, k));
+        CHECK("xess mode names", !ur::xess_mode_name(0) && !ur::xess_mode_name(12) &&
+                                     !std::strcmp(ur::xess_mode_name(11), "Ultra Quality Plus") &&
+                                     !std::strcmp(ur::xess_mode_name(8), "Ultra Quality") &&
+                                     !std::strcmp(ur::xess_mode_name(7), "Balanced") &&
+                                     !std::strcmp(ur::xess_mode_name(6), "Balanced") &&
+                                     !std::strcmp(ur::xess_mode_name(4), "Ultra Performance"));
     }
     // the Window scaling filter: needed only when the window is not the picture's size (unknown: needed)
     CHECK("filter not needed at the output's size", !ur::filter_needed(2560, 1440, 2560, 1440));
@@ -236,12 +242,12 @@ int main() {
         CHECK("natives", ur::native_of(DLSS) == DLAA && ur::native_of(FSR4) == FSR4_AA && ur::native_of(GAME) < 0 &&
                              ur::native_of(FSR3) < 0);
         // (the slider: Auto, Native, then the twelfths DLSS takes: 92 83 75 67 58 50 33 % (not 42: no DLSS mode takes it))
-        CHECK("slider values", ur::percent(7) == 42 && ur::percent(8) == 83 && ur::percent(9) == 92);
-        CHECK("snap_render keeps a stop", ur::snap_render(DLSS, 8) == 8 && ur::snap_render(DLAA, 5) == 5 &&
-                                              ur::snap_render(FSR4, 2) == 2 && ur::snap_render(DLSS, 0) == 0);
-        CHECK("snap_render: 100% to 92%, a saved 42% to 50%", ur::snap_render(DLSS, 1) == 9 && ur::snap_render(DLSS, 7) == 4);
-        CHECK("snap_render: engines without a Native as snap", ur::snap_render(GAME, 5) == ur::snap(GAME, 5) &&
-                                                                   ur::snap_render(ur::FSR3, 2) == ur::snap(ur::FSR3, 2));
+        CHECK("slider values", ur::percent(5) == 42 && ur::percent(10) == 83 && ur::percent(11) == 92);
+        CHECK("snap_render keeps a stop", ur::snap_render(DLSS, 10) == 10 && ur::snap_render(DLAA, 7) == 7 &&
+                                              ur::snap_render(FSR4, 9) == 9 && ur::snap_render(DLSS, 0) == 0);
+        CHECK("snap_render: 100% to 92%, a saved 42% to 50%", ur::snap_render(DLSS, 12) == 11 && ur::snap_render(DLSS, 5) == 6);
+        CHECK("snap_render: engines without a Native match manual_twelfths", ur::snap_render(GAME, 7) == 6 &&
+                                                                               ur::snap_render(ur::FSR3, 9) == 9);
         CHECK("render row never fixed", !ur::render_fixed(DLAA) && !ur::render_fixed(FSR4_AA) && !ur::render_fixed(DLSS) &&
                                             !ur::render_fixed(GAME) && !ur::render_fixed(FSR3));
     }
@@ -277,12 +283,12 @@ int main() {
     }
     {   // the 3D's size the Render resolution row shows beside each share (render_size: the renderer's own rounding)
         uint32_t w = 0, h = 0;
-        CHECK("4K 16:9 at 50% is 1920x1080", ur::render_size(ur::OFF, 4, 3840, 2160, w, h) && w == 1920 && h == 1080);
-        CHECK("4K at 67% is 8/12, 2560x1440", ur::render_size(GAME, 3, 3840, 2160, w, h) && w == 2560 && h == 1440);
-        CHECK("2048x1152 at 58% is 1195x672", ur::render_size(DLSS, 5, 2048, 1152, w, h) && w == 1195 && h == 672);
-        CHECK("21:9 at 50%", ur::render_size(GAME, 4, 5120, 2160, w, h) && w == 2560 && h == 1080);
+        CHECK("4K 16:9 at 50% is 1920x1080", ur::render_size(ur::OFF, 6, 3840, 2160, w, h) && w == 1920 && h == 1080);
+        CHECK("4K at 67% is 8/12, 2560x1440", ur::render_size(GAME, 8, 3840, 2160, w, h) && w == 2560 && h == 1440);
+        CHECK("2048x1152 at 58% is 1195x672", ur::render_size(DLSS, 7, 2048, 1152, w, h) && w == 1195 && h == 672);
+        CHECK("21:9 at 50%", ur::render_size(GAME, 6, 5120, 2160, w, h) && w == 2560 && h == 1080);
         CHECK("Auto has no size", !ur::render_size(GAME, 0, 3840, 2160, w, h) && w == 0 && h == 0);
-        CHECK("DLAA draws full size", ur::render_size(DLAA, 4, 3840, 2160, w, h) && w == 3840 && h == 2160);
+        CHECK("DLAA draws full size", ur::render_size(DLAA, 6, 3840, 2160, w, h) && w == 3840 && h == 2160);
     }
     std::puts("upscaler rows: all checks passed");
 }

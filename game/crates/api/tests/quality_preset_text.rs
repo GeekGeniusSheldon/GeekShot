@@ -28,16 +28,27 @@ fn row() -> Value {
     common::rows("graphics")["quality_preset"].clone()
 }
 
+/// A Render resolution twelfth as a percentage (rounded, as `scale_twelfth::percent_of_twelfth`).
+fn percent(twelfth: i64) -> i64 {
+    if (4..=12).contains(&twelfth) { (twelfth * 100 + 6) / 12 } else { 0 }
+}
+
 /// {tier: (the share it asks for, the one a slider with no such stop gets)}
 fn shares() -> Vec<(usize, (i64, i64))> {
     let source = common::read(RULES);
-    let percent = &table(&source, "PERCENT")[0];
-    let slider: Vec<i64> = table(&source, "SLIDER")[0].iter().map(|&v| percent[v as usize]).collect();
+    // (the slider of DLSS, FSR 4 and XeSS: DLSS's manual stops in game/upscalers.toml)
+    let spec = common::read("game/upscalers.toml");
+    let manual = &Regex::new(r#"(?s)id = "dlss".*?manual_twelfths = \[([\d\s,]+)\]"#)
+        .unwrap()
+        .captures(&spec)
+        .expect("dlss in upscalers.toml")[1];
+    let slider: Vec<i64> =
+        manual.split(',').filter(|v| !v.trim().is_empty()).map(|v| percent(v.trim().parse().unwrap())).collect();
     table(&source, "PRESETS")
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let asked = percent[r[0] as usize];
+            let asked = percent(r[0]);
             // (Python's min: the first of the nearest)
             let slid = *slider.iter().min_by_key(|s| (*s - asked).abs()).unwrap();
             (i + 1, (asked, slid))
@@ -91,7 +102,7 @@ fn the_help_says_auto_picks_the_upscaler() {
 #[test]
 fn the_help_says_native_aa_stays_at_full_size() {
     // (no preset changes a chosen DLAA or native AA, and those draw at the full size whatever Render resolution holds)
-    assert!(common::read("gpu/vk/upscaler_rows.h").contains("full_scale(upscaler) ? 100"));
+    assert!(common::read("gpu/vk/upscaler_rows.h").contains("full_scale(upscaler) ? (int)scale_twelfth::kMaxTwelfth"));
     let row = row();
     let help = s(&row["help"]);
     assert!(help.contains("DLAA"));

@@ -678,8 +678,21 @@ const BINDINGS: [&str; 32] = [
     "toggle_hud",
     "sprint",
 ];
-const CODECS: [&str; 12] =
-    ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme"];
+const CODECS: [&str; 13] = [
+    "int",
+    "size",
+    "device",
+    "monitor",
+    "mic",
+    "gpu",
+    "aspect",
+    "view",
+    "language",
+    "outputText",
+    "preset",
+    "theme",
+    "resolution",
+];
 /// (keys of FROZEN that are views of another row's value, never a line of their own: kept as the run's)
 const VIEWS: [&str; 1] = ["dynamic_resolution"]; // (frame_generation_multiplier is a line of its own since OPTIONS_VERSION 9)
 
@@ -750,6 +763,16 @@ fn the_area_mods_keep_the_renderer_s_keys() {
         let codec = str_of(s, "codec").unwrap_or("int");
         assert!(CODECS.contains(&codec), "{key}: \"codec\" {codec:?}");
         assert!(s.get("first").is_none() || str_of(s, "type") == Some("choice"), "{key}: \"first\" is for a choice");
+        if codec == "resolution" {
+            assert!(
+                s.get("first").is_none(),
+                "{key}: \"codec\" \"resolution\" implies offset 4 and must omit \"first\" in mod.toml"
+            );
+            assert!(
+                s.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().all(Value::is_string)),
+                "{key}: \"codec\" \"resolution\" must keep plain string options (no per-option values)"
+            );
+        }
         if str_of(s, "type") == Some("button") {
             assert!(s.get("abi").is_none() && s.get("store").is_none(), "{key}: a button has no value");
         }

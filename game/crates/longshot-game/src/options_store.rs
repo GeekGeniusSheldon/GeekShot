@@ -242,8 +242,18 @@ fn default_saved(d: &SettingDecl) -> Saved {
     match d.native.codec {
         Codec::Size => Saved::Size(0, 0),
         Codec::Preset => Saved::Preset(0, "off".to_owned()),
+        Codec::Resolution => Saved::Int(i64::from(host_sys::scale_twelfth::TWELFTH_DYNAMIC)),
         Codec::Device | Codec::Monitor | Codec::Mic | Codec::Gpu => Saved::Device(v, String::new()),
         _ => Saved::Int(v),
+    }
+}
+
+/// Translate legacy `.ini` `resolution=0..9` into canonical twelfths (`0` or `4..=12`) in place.
+/// Called strictly once on legacy `.ini` ingestion (`DocOptions::from_text`).
+pub fn canonicalize_legacy_ini(doc: &mut OptionsDoc) {
+    if let Some(t) = doc.value_text("resolution") {
+        let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(atoi(t));
+        doc.set("resolution", &twelfth.to_string());
     }
 }
 
@@ -343,6 +353,12 @@ pub fn read_values(doc: &OptionsDoc, decls: &[SettingDecl]) -> BTreeMap<String, 
                     *n = api::themes::value_of(t);
                 }
             }
+            (Saved::Int(n), Codec::Resolution) => {
+                if let Some(t) = doc.value_text(line) {
+                    let v = atoi(t);
+                    *n = if host_sys::scale_twelfth::is_valid_twelfth(v) { v } else { 0 };
+                }
+            }
             (Saved::Int(n), _) => {
                 if let Some(t) = doc.value_text(line) {
                     *n = held(d, atoi(t));
@@ -439,7 +455,7 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
     if !has("resolution")
         && let Some(t) = doc.value_text("dynamic_resolution")
     {
-        set(values, "resolution", if atoi(t) != 0 { 0 } else { 1 });
+        set(values, "resolution", if atoi(t) != 0 { 0 } else { 12 });
     }
     // (Menu size's old 0, Auto: Medium)
     if doc.value_text("menu_size").is_some_and(|t| atoi(t) == 0) {

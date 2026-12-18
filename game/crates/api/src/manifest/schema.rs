@@ -344,7 +344,7 @@ fn setting() -> J {
         ),
         (
             "codec",
-            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme"],
+            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme", "resolution"],
                    "description": "(Longshot's own area mods only) how its line in longshot_options.ini is written, \
                                    when not as its whole number"}),
         ),

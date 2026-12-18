@@ -63,21 +63,28 @@ fn setting_of(d: &J) -> Result<J, String> {
             x["default"] = json!(int(d, "default", 0) != 0);
         }
         "choice" => {
+            let first = int(d, "lo", 0);
             let given: Vec<String> = d
                 .get("choices")
                 .and_then(J::as_array)
                 .map(|c| c.iter().map(|v| said(&json!({ "t": v }), "t")).collect())
                 .unwrap_or_default();
-            let options =
-                if given.is_empty() { (0..=int(d, "hi", 3).max(0)).map(|v| v.to_string()).collect() } else { given };
+            let options = if given.is_empty() {
+                (first..=int(d, "hi", first + 3).max(first)).map(|v| v.to_string()).collect()
+            } else {
+                given
+            };
             x["type"] = json!("choice");
+            if first != 0 {
+                x["first"] = json!(first);
+            }
             // (their hints, when the test gives one for each)
             let hints = d.get("choiceHints").and_then(J::as_array).filter(|h| h.len() == options.len());
             if let Some(h) = hints {
                 x["hints"] = json!(h.iter().map(|v| said(&json!({ "t": v }), "t")).collect::<Vec<_>>());
             }
             x["options"] = json!(options);
-            x["default"] = json!(int(d, "default", 0));
+            x["default"] = json!(int(d, "default", first) - first);
         }
         "slider" => {
             x["type"] = json!("slider");

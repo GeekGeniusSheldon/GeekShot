@@ -22,6 +22,7 @@ mod markdown;
 mod rust;
 pub mod settings_abi;
 mod system;
+pub mod upscaler_spec;
 
 use std::path::Path;
 
@@ -60,6 +61,11 @@ pub fn outputs(s: &Schema) -> Result<Vec<Output>, SchemaError> {
     let fields = settings_abi::fields(&s.root)?;
     out.push(Output { rel: paths::OUT_SETTINGS_ABI_H.into(), text: settings_abi::header(&fields) });
     out.push(Output { rel: paths::OUT_SETTINGS_ABI_RS.into(), text: settings_abi::rust(&fields) });
+    // (the declarative upscaler spec: game/upscalers.toml -> C++, Rust, TypeScript)
+    let upscalers = upscaler_spec::load(&s.root)?;
+    out.push(Output { rel: paths::OUT_UPSCALER_SPEC_H.into(), text: upscaler_spec::cpp(&upscalers) });
+    out.push(Output { rel: paths::OUT_UPSCALER_SPEC_RS.into(), text: upscaler_spec::rust(&upscalers) });
+    out.push(Output { rel: paths::OUT_UPSCALER_SPEC_TS.into(), text: upscaler_spec::typescript(&upscalers) });
     Ok(out)
 }
 

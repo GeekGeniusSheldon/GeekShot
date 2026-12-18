@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 25;
+pub const CAPS_LAYOUT: u32 = 26;
 /// `LS_RES_VALUES`: the Render resolution row's values, each with its 3D size in [`LsRendererStatus::render_size`].
 pub const RES_VALUES: usize = 10;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
@@ -397,6 +397,7 @@ pub struct LsRendererStatus {
     pub hdr_sdr_why: u8,
     pub nfc_scan: u8,
     pub gyro_calibration: u8,
+    pub running_upscaler: u8,
     pub nfc_scan_name: [u8; STATUS_TEXT_BYTES],
     pub row_bits: u32,
     pub dlss_env_preset: u8,
@@ -473,6 +474,7 @@ impl Default for LsRendererStatus {
             hdr_sdr_why: 0,
             nfc_scan: 0,
             gyro_calibration: 0,
+            running_upscaler: 0,
             nfc_scan_name: [0; STATUS_TEXT_BYTES],
             row_bits: 0,
             dlss_env_preset: 0,
@@ -576,10 +578,11 @@ fn with_status<R>(f: impl FnOnce(Option<&LsRendererStatus>) -> R) -> R {
         KEPT.with(|k| k.borrow().as_ref().is_some_and(|(at, made, _)| *at == present && now - *made < STATUS_KEPT_NS));
     if !fresh {
         // (made with the cell let go: the game's part runs the game's code)
-        let mut out = LsRendererStatus::default();
+        let expected_size = u32::try_from(std::mem::size_of::<LsRendererStatus>()).unwrap_or(0);
+        let mut out = LsRendererStatus { size: expected_size, ..LsRendererStatus::default() };
         // SAFETY: out is a whole LsRendererStatus the renderer fills.
         let ok = unsafe { crate::ffi::rx_renderer_status(&raw mut out) } == 1;
-        let s = (ok && out.layout == CAPS_LAYOUT).then(|| {
+        let s = (ok && out.layout == CAPS_LAYOUT && out.size == expected_size).then(|| {
             if let Some(part) = GAME_PART.get() {
                 (part.status)(&mut out);
             }
@@ -1339,6 +1342,7 @@ mod tests {
                 "hdr_sdr_why",
                 "nfc_scan",
                 "gyro_calibration",
+                "running_upscaler",
                 "nfc_scan_name",
                 "row_bits",
                 "dlss_env_preset",
@@ -1363,7 +1367,7 @@ mod tests {
                 + 3 * CAPS_NAMES * CAPS_ID_BYTES,
             "no padding: a multiple of 8"
         );
-        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 96 + STATUS_TEXT_BYTES + 4 * RES_VALUES);
+        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 100 + STATUS_TEXT_BYTES + 4 * RES_VALUES);
         assert!(CAPS_H.contains(&format!("#define LS_RES_VALUES {RES_VALUES} ")));
         assert!(CAPS_H.contains(&format!("#define LS_STATUS_TEXT_BYTES {STATUS_TEXT_BYTES} ")));
         assert_eq!(names(c_fields("LsRendererAction")), ["size", "layout", "kind", "value", "on", "reserved", "key"]);

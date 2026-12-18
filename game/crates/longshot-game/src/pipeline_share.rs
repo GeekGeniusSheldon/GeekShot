@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use host_sys::settings_link::{LsPipelineList, c_text};
+use host_sys::upscaler_spec::{ModeNaming, spec_of_legacy};
 
 mod platform;
 
@@ -34,22 +35,6 @@ const FIELDS: [&str; 8] = [
     "Where you played (areas, dungeons, age, night/rain, ...)",
     "Pipelines",
 ];
-/// By the engine an Upscaler value runs (`gpu/vk/upscaler_rows.h`'s numbers).
-const UPSCALERS: [&str; 11] = [
-    "Game's own",
-    "NVIDIA DLSS",
-    "NVIDIA DLAA",
-    "AMD FSR 3.1",
-    "AMD FSR 4",
-    "AMD FSR 4 Native AA",
-    "Off (no upscaling)",
-    "Intel XeSS",
-    "Intel XeSS Native AA",
-    "Snapdragon GSR 2",
-    "MAKO Scaler",
-];
-/// The Render resolution value's share of the output, in percent (`gpu/vk/upscaler_rows.h` `kPercent`).
-const PERCENT: [u32; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 
 /// The row's state (`LsRendererStatus.pipeline_list`): none this run, saving, saved, not saved.
 const NONE: u8 = 0;
@@ -185,38 +170,28 @@ fn ultrawide_on(
 
 /// The upscaler and the 3D's size, in the report's English.
 fn upscaler_text(upscaler: i32, resolution: i32, render: (u32, u32)) -> String {
-    // (gpu/vk/upscaler_rows.h: DLSS 1, DLAA 2, FSR 3 3, FSR 4 4 and 5, XeSS 7 and 8, SGSR 2 9, MAKO 10)
     let (up, (w, h)) = (upscaler, render);
-    let engine = match up {
-        2 => 1,
-        5 => 4,
-        8 => 7,
-        u => u,
-    };
-    let name = UPSCALERS[usize::try_from(engine).unwrap_or(0).min(UPSCALERS.len() - 1)];
-    if let Some(native) = match up {
-        2 => Some("DLAA"),
-        5 => Some("FSR 4"),
-        8 => Some("XeSS"),
-        _ => None,
-    } {
+    let spec = spec_of_legacy(i64::from(up));
+    let name = spec.label;
+    if spec.legacy_native_aa_ini_id.is_some_and(|id| i32::from(id) == up) {
+        let native = if up == 2 { "DLAA" } else { spec.short_name };
         return format!("{name}, Native ({native}, {w}x{h})");
     }
     let v = crate::engine_rules::snap_render(i64::from(up), i64::from(resolution));
     if w == 0 || h == 0 {
         return format!("{name}, Auto (dynamic)");
     }
-    let percent = usize::try_from(v).ok().and_then(|v| PERCENT.get(v)).copied().unwrap_or(0);
-    // (the vendors' mode names: Intel XeSS's, and DLSS's for the upscalers that scale by mode)
-    let mode = match (up, percent) {
-        (7, 92 | 83) => Some("Ultra Quality Plus"),
-        (7, 75 | 67) => Some("Ultra Quality"),
-        (7, 58 | 50) => Some("Balanced"),
-        (7, 42 | 33) => Some("Ultra Performance"),
-        (1 | 3 | 4 | 9, 67) => Some("Quality"),
-        (1 | 3 | 4 | 9, 58) => Some("Balanced"),
-        (1 | 3 | 4 | 9, 50) => Some("Performance"),
-        (1 | 3 | 4 | 9, 33) => Some("Ultra Performance"),
+    let percent = u32::try_from(host_sys::scale_twelfth::percent_of_twelfth(v)).unwrap_or(0);
+    // (the vendors' mode names: Intel XeSS's, and Standard for temporal upscalers that scale by mode)
+    let mode = match (spec.mode_naming, spec.temporal, percent) {
+        (ModeNaming::Xess, _, 92 | 83) => Some("Ultra Quality Plus"),
+        (ModeNaming::Xess, _, 75 | 67) => Some("Ultra Quality"),
+        (ModeNaming::Xess, _, 58 | 50) => Some("Balanced"),
+        (ModeNaming::Xess, _, 42 | 33) => Some("Ultra Performance"),
+        (ModeNaming::Standard, true, 67) => Some("Quality"),
+        (ModeNaming::Standard, true, 58) => Some("Balanced"),
+        (ModeNaming::Standard, true, 50) => Some("Performance"),
+        (ModeNaming::Standard, true, 33) => Some("Ultra Performance"),
         _ => None,
     };
     match mode {

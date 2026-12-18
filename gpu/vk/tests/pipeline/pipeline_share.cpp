@@ -21,14 +21,24 @@ static std::vector<std::string> numbers(const std::string& t) {
 TEST_CASE("the game's share and the builder's agree, with the menu's names") {
     const std::string mine = read_repo_file("game/crates/longshot-game/src/pipeline_share.rs"),
                       theirs = read_repo_file("builder/crates/build-assets/src/share.rs");
-    for (const auto& [a, b] : {std::pair{"ISSUE_URL", "ISSUE_URL"}, {"LIST_NAME", "LIST"}, {"REPORT_NAME", "REPORT"}, {"FIELDS", "FIELDS"},
-                               {"UPSCALERS", "UPSCALERS"}})
+    for (const auto& [a, b] : {std::pair{"ISSUE_URL", "ISSUE_URL"}, {"LIST_NAME", "LIST"}, {"REPORT_NAME", "REPORT"}, {"FIELDS", "FIELDS"}})
         CHECK_MESSAGE(toml_strings(rust_const(mine, a)) == toml_strings(rust_const(theirs, b)), a);
+    // (the game names the upscalers and shares the Render resolution from upscaler_spec and scale_twelfth, not its own tables;
+    // the builder's PERCENT stays in the legacy disk order, which the codec's legacy-ID-to-twelfth table decodes)
+    CHECK(src_has(mine, "upscaler_spec::"));
+    CHECK(src_has(mine, "scale_twelfth::percent_of_twelfth"));
+    const std::string codec = read_repo_file("game/crates/host-sys/src/upscaler_legacy_codec.rs");
     const auto percent = numbers(rust_const(theirs, "PERCENT"));
-    CHECK(numbers(rust_const(mine, "PERCENT")) == percent);
-    const std::string rows = read_repo_file("gpu/vk/upscaler_rows.h");
-    const size_t kp = src_at(rows, "constexpr int kPercent[] = {");
-    CHECK(numbers(rows.substr(kp, rows.find('}', kp) - kp)) == percent);
+    std::smatch cm;
+    REQUIRE_MESSAGE(std::regex_search(codec, cm, std::regex("LEGACY_RESOLUTION_TO_TWELFTH: \\[u8;[^\\]]*\\]\\s*=\\s*\\[([^\\]]*)\\]")),
+                    "upscaler_legacy_codec.rs has no LEGACY_RESOLUTION_TO_TWELFTH");
+    std::vector<std::string> legacy_percent;   // (each legacy ID's twelfth as its share: percent_of_twelfth, 0 for Auto)
+    for (const auto& n : numbers(cm[1])) {
+        const int k = std::stoi(n);
+        legacy_percent.push_back(std::to_string(4 <= k && k <= 12 ? (k * 100 + 6) / 12 : 0));
+    }
+    CHECK_MESSAGE(legacy_percent == percent, "the Render resolution's legacy shares differ");
+    CHECK(src_has(read_repo_file("gpu/vk/scale_twelfth.h"), "percent_of_twelfth"));
     const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("game/mods/hdr/mod.toml");
     CHECK(toml_options(mod_setting(graphics, "dlss")) == toml_strings(rust_const(theirs, "UPSCALERS")));
     std::vector<std::string> fg = toml_options(mod_setting(graphics, "frame_generation"));

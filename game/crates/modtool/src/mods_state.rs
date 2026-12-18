@@ -577,6 +577,9 @@ fn encode(d: &api::settings::SettingDecl, text: &str) -> Option<toml::Value> {
     if d.native.codec == Codec::Theme {
         return Some(toml::Value::String(api::themes::file_value(text)));
     }
+    if d.native.codec == Codec::Resolution {
+        return Some(toml::Value::Integer(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(atoi(text))));
+    }
     if matches!(d.kind, SettingKind::Toggle) || d.native.codec == Codec::Binding {
         return Some(toml::Value::Boolean(atoi(text) != 0));
     }
@@ -589,8 +592,19 @@ fn encode(d: &api::settings::SettingDecl, text: &str) -> Option<toml::Value> {
     matches!(d.kind, SettingKind::Choice { .. } | SettingKind::Slider { .. }).then(|| toml::Value::Integer(atoi(text)))
 }
 
-/// A built-in choice's name in the file as its line (its index, from the declaration's first): `None` for any other.
+/// A built-in choice's name (or resolution value) in the file as its line: `None` for any other.
 fn decode_name(d: &api::settings::SettingDecl, v: &toml::Value) -> Option<String> {
+    if d.native.codec == api::settings::Codec::Resolution {
+        return match v {
+            toml::Value::Integer(n) => {
+                host_sys::upscaler_legacy_codec::parse_resolution_override(&n.to_string()).ok().map(|t| t.to_string())
+            }
+            toml::Value::String(s) => {
+                host_sys::upscaler_legacy_codec::parse_resolution_override(s).ok().map(|t| t.to_string())
+            }
+            _ => None,
+        };
+    }
     let toml::Value::String(s) = v else { return None };
     if d.native.codec == api::settings::Codec::Theme {
         return api::themes::line_from_file(s).ok();
@@ -758,5 +772,39 @@ mod tests {
         assert!(f.save().unwrap());
         let t: toml::Table = std::fs::read_to_string(&p).unwrap().parse().unwrap();
         assert_eq!(t["system/interface"]["game_language"].as_str(), Some("it"));
+    }
+
+    #[test]
+    fn resolution_round_trips_between_canonical_twelfths_and_legacy_file_values() {
+        let s = Scratch::new("toml-resolution");
+        let p = s.write("settings.toml", "[\"system/graphics\"]\nresolution = 3\n");
+        let f = TomlFile::open(&p, None);
+        assert_eq!(f.line("resolution").as_deref(), Some("8"), "legacy 3 (67%) decodes to twelfth 8");
+
+        let p_low = s.write("settings_low.toml", "[\"system/graphics\"]\nresolution = 6\n");
+        assert_eq!(
+            TomlFile::open(&p_low, None).line("resolution").as_deref(),
+            Some("4"),
+            "legacy 6 (33%) decodes to twelfth 4",
+        );
+
+        let p_pct = s.write("settings_pct.toml", "[\"system/graphics\"]\nresolution = \"67%\"\n");
+        assert_eq!(
+            TomlFile::open(&p_pct, None).line("resolution").as_deref(),
+            Some("8"),
+            "percent string 67% decodes to twelfth 8",
+        );
+
+        f.set_line("resolution", "12");
+        assert_eq!(f.line("resolution").as_deref(), Some("12"), "100% (twelfth 12) reads back as 12");
+        assert!(f.save().unwrap());
+        let t: toml::Table = std::fs::read_to_string(&p).unwrap().parse().unwrap();
+        assert_eq!(t["system/graphics"]["resolution"].as_integer(), Some(1), "twelfth 12 writes legacy 1");
+
+        f.set_line("resolution", "8");
+        assert_eq!(f.line("resolution").as_deref(), Some("8"));
+        assert!(f.save().unwrap());
+        let t: toml::Table = std::fs::read_to_string(&p).unwrap().parse().unwrap();
+        assert_eq!(t["system/graphics"]["resolution"].as_integer(), Some(3), "twelfth 8 writes legacy 3");
     }
 }

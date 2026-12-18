@@ -1123,7 +1123,8 @@ const LsRendererStatus *rx_status(void) {
     const int64_t now = hos_now_ns();
     if (at && now - at >= 0 && now - at < 1000000) return have ? &kept : NULL;
     at = now;
-    have = rx_renderer_status(&kept) == 1 && kept.layout == LS_CAPS_LAYOUT;
+    kept.size = (uint32_t)sizeof(kept);
+    have = rx_renderer_status(&kept) == 1 && kept.layout == LS_CAPS_LAYOUT && kept.size == (uint32_t)sizeof(kept);
     return have ? &kept : NULL;
 }
 

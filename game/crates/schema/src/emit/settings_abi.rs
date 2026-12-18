@@ -122,9 +122,19 @@ pub fn fields(root: &std::path::Path) -> Result<Vec<Field>, SchemaError> {
     Ok(out)
 }
 
-/// Each part's line of the layout's text, in order: its name, its C type and its array bytes (0 for none).
+/// Each part's line of the layout's text, in order: its name, its C type, its array bytes (0 for none), and its
+/// wire-encoding codec when it changes meaning (`resolution`, `upscaler`).
 fn layout_lines(fields: &[Field]) -> Vec<String> {
-    fields.iter().flat_map(Field::parts).map(|(name, ty, n)| format!("{name} {ty} {n}\n")).collect()
+    fields
+        .iter()
+        .flat_map(|f| {
+            let codec = matches!(f.codec.as_str(), "resolution" | "upscaler").then_some(f.codec.as_str());
+            f.parts().into_iter().map(move |(name, ty, n)| match codec {
+                Some(c) => format!("{name} {ty} {n} {c}\n"),
+                None => format!("{name} {ty} {n}\n"),
+            })
+        })
+        .collect()
 }
 
 /// The layout's hash: FNV-1a (64 bits) of the layout's text, as `ls_settings_layout_hash` (C) and `layout_hash`
@@ -197,7 +207,12 @@ pub fn header(fields: &[Field]) -> String {
         }
         o.push_str("    /* (end) */\n\n");
     };
-    list(&mut o, "Every setting held as its whole number", "LS_SETTINGS_INTS", &["int", "aspect", "preset", "theme"]);
+    list(
+        &mut o,
+        "Every setting held as its whole number",
+        "LS_SETTINGS_INTS",
+        &["int", "aspect", "preset", "theme", "resolution"],
+    );
     list(&mut o, "Every size, its fields <name>_w and <name>_h", "LS_SETTINGS_SIZES", &["size"]);
     list(
         &mut o,
@@ -419,6 +434,11 @@ mod tests {
         assert_eq!(
             keybind.parts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
             ["menu_shortcut", "menu_shortcut_pad"]
+        );
+        assert_ne!(
+            layout_hash(&[field("resolution", "int")]),
+            layout_hash(&[field("resolution", "resolution")]),
+            "resolution wire-encoding change must invalidate LS_SETTINGS_LAYOUT"
         );
         let h = header(&[size, gpu, field("vsync", "int"), keybind]);
         assert!(h.contains("int32_t menu_shortcut_pad;"));

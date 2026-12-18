@@ -6,9 +6,11 @@
 #include "menu_sources.h"
 #include "std_all.h"
 #include "gpu/vk/drs.h"
+#include "gpu/vk/scale_twelfth.h"
 
 namespace ur = mkwvk::upscaler_rows;
 namespace drs = mkwvk::drs;
+namespace stw = mkwvk::scale_twelfth;
 
 static int checks = 0, failures = 0;
 #define EXPECT(cond) do { \
@@ -23,8 +25,8 @@ static bool approx(float a, float b, float eps = 0.05f) { return std::fabs(a - b
 
 static drs::Sample make_sample(float gpu_ms, float draws, float native_fps, int upscaler = ur::FSR3,
                                int cap_fps = 60, int display_hz = 120, bool fg = false,
-                               bool integrated = true, int saved_res = 0, bool enabled = true,
-                               int min_percent = drs::kMinPercent) {
+                               bool integrated = true, int saved_twelfth = 0, bool enabled = true,
+                               int min_twelfth = drs::kDefaultMinTwelfth) {
     drs::Sample s{};
     s.gpu_ms = gpu_ms;
     s.draws = draws;
@@ -33,8 +35,8 @@ static drs::Sample make_sample(float gpu_ms, float draws, float native_fps, int 
     s.display_hz = display_hz;
     s.framegen_active = fg;
     s.upscaler = upscaler;
-    s.saved_resolution = saved_res;
-    s.min_percent = min_percent;
+    s.saved_twelfth = saved_twelfth;
+    s.min_twelfth = min_twelfth;
     s.integrated_gpu = integrated;
     s.enabled = enabled;
     return s;
@@ -154,7 +156,7 @@ static void test_target_budgets_and_framegen() {
         r = drs::update(hi, make_sample(5.0f, 1000.0f, 120.0f, ur::FSR3, 120, 120, false, false));
         if (r.action == drs::Action::StepUp && r.new_percent == 100) hi_recovered = true;
     }
-    EXPECT(hi_recovered && ur::percent(hi.resolution_id) == 100);
+    EXPECT(hi_recovered && ur::percent(hi.twelfth) == 100);
 }
 
 static void test_overload_stepdown_and_floor() {
@@ -165,7 +167,7 @@ static void test_overload_stepdown_and_floor() {
     EXPECT(drs::update(st, make_sample(16.0f, 1200.0f, 48.0f, ur::FSR3, 60, 120, false, false)).action == drs::Action::Hold);
     EXPECT(drs::update(st, make_sample(16.0f, 1200.0f, 48.0f, ur::FSR3, 60, 120, false, false)).action == drs::Action::Hold);
     EXPECT(drs::update(st, make_sample(13.0f, 1200.0f, 60.0f, ur::FSR3, 60, 120, false, false)).action == drs::Action::Hold);
-    EXPECT(ur::percent(st.resolution_id) == 100);
+    EXPECT(ur::percent(st.twelfth) == 100);
 
     // Sustained overload walks all the way down 100 -> 92 -> 83 -> 75 -> 67 -> 58 -> 50 and stops at 50%
     const int expected[] = {92, 83, 75, 67, 58, 50};
@@ -178,7 +180,7 @@ static void test_overload_stepdown_and_floor() {
     // Further overload at 50% floor must hold at 50% (never 33%)
     for (int w = 0; w < 20; w++) {
         const auto r = drs::update(st, make_sample(22.0f, 1200.0f, 35.0f, ur::FSR3, 60, 120, false, false));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 50);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 50);
     }
 }
 
@@ -187,13 +189,13 @@ static void test_cpu_bound_guard() {
     // Native FPS is low (38 < 54), but GPU time is low (10.5 ms = 63% < 75% of 16.67 ms): CPU-bound -> stay sharp!
     for (int w = 0; w < 30; w++) {
         const auto r = drs::update(st, make_sample(10.5f, 1400.0f, 38.0f, ur::FSR3, 60, 120, false, false));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 100);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 100);
     }
     // iGPU starting at 100% with GPU at 12.0 ms (72% of budget: below 75% CPU-bound guard) holds 100%
     drs::State st2{};
     for (int w = 0; w < 30; w++) {
         const auto r = drs::update(st2, make_sample(12.0f, 1400.0f, 40.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st2.resolution_id) == 100);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st2.twelfth) == 100);
     }
 }
 
@@ -204,12 +206,12 @@ static void test_cpu_bound_recovery() {
         drs::State st{};
         for (int w = 0; w < 10; w++) {
             const auto r = drs::update(st, make_sample(7.5f, 1400.0f, 40.0f, ur::FSR3, 60, 120, false, true));
-            EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 100);
+            EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 100);
         }
         // Step down 100 -> 92 -> 83 -> 75 -> 67 under sustained GPU overload
         for (int s = 0; s < 4 * drs::kStepDownWindows; s++)
             drs::update(st, make_sample(16.5f, 1400.0f, 45.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(ur::percent(st.resolution_id) == 67);
+        EXPECT(ur::percent(st.twelfth) == 67);
         int downs = 0, ups = 0;
         for (int w = 0; w < 150; w++) {
             const int pct = ur::percent(drs::effective_resolution(st, 0, ur::FSR3, true, true));
@@ -221,7 +223,7 @@ static void test_cpu_bound_recovery() {
         }
         EXPECT(downs == 0);
         EXPECT(ups == 3);
-        EXPECT(ur::percent(st.resolution_id) == 92);
+        EXPECT(ur::percent(st.twelfth) == 92);
     }
 
     // 2. iGPU dropped to 67% then CPU-limited at 40 FPS with very low GPU time (6.5 ms) recovers all the way to 100%
@@ -229,7 +231,7 @@ static void test_cpu_bound_recovery() {
         drs::State st{};
         for (int s = 0; s < 4 * drs::kStepDownWindows; s++)
             drs::update(st, make_sample(16.5f, 1400.0f, 45.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(ur::percent(st.resolution_id) == 67);
+        EXPECT(ur::percent(st.twelfth) == 67);
         int downs = 0, ups = 0;
         for (int w = 0; w < 80; w++) {
             const auto r = drs::update(st, make_sample(6.5f, 1400.0f, 40.0f, ur::FSR3, 60, 120, false, true));
@@ -238,7 +240,7 @@ static void test_cpu_bound_recovery() {
         }
         EXPECT(downs == 0);
         EXPECT(ups == 4);   // 67 -> 75 -> 83 -> 92 -> 100
-        EXPECT(ur::percent(st.resolution_id) == 100);
+        EXPECT(ur::percent(st.twelfth) == 100);
     }
 }
 
@@ -249,7 +251,7 @@ static void test_low_draw_menu_pause() {
         EXPECT(drs::update(st, make_sample(16.5f, 1200.0f, 45.0f, ur::FSR3, 60, 120, false, true)).action == drs::Action::Hold);
     for (int w = 0; w < 10; w++) {
         const auto r = drs::update(st, make_sample(20.0f, 40.0f, 20.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 100);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 100);
     }
     // Single overloaded window after returning from menu must not immediately step down (streak was reset)
     EXPECT(drs::update(st, make_sample(16.5f, 1200.0f, 45.0f, ur::FSR3, 60, 120, false, true)).action == drs::Action::Hold);
@@ -257,7 +259,7 @@ static void test_low_draw_menu_pause() {
     // Low draws with low GPU time must never step up either
     for (int w = 0; w < 30; w++) {
         const auto r = drs::update(st, make_sample(4.0f, 80.0f, 60.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 100);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 100);
     }
 }
 
@@ -266,7 +268,7 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
     drs::State st{};
     for (int w = 0; w < drs::kStepDownWindows; w++)
         drs::update(st, make_sample(16.2f, 1000.0f, 46.0f, ur::FSR3, 60, 120, false, true));
-    EXPECT(ur::percent(st.resolution_id) == 92);
+    EXPECT(ur::percent(st.twelfth) == 92);
 
     // Menu pause during cooldown must NOT consume cooldown
     for (int w = 0; w < 20; w++)
@@ -277,7 +279,7 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
     const int wait_total = drs::kStepDownCooldownWindows + drs::kStepUpWindows - 1;
     for (int w = 0; w < wait_total; w++) {
         const auto r = drs::update(st, make_sample(8.5f, 1000.0f, 60.0f, ur::FSR3, 60, 120, false, true));
-        EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 92);
+        EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 92);
     }
     // Next window completes step-up back to 100%
     const auto up = drs::update(st, make_sample(8.5f, 1000.0f, 60.0f, ur::FSR3, 60, 120, false, true));
@@ -296,7 +298,7 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
             const auto r = drs::update(sim, make_sample(gpu, 1200.0f, fps, ur::FSR3, 60, 120, true, true));
             if (r.action == drs::Action::StepDown || r.action == drs::Action::StepUp) changes++;
         }
-        EXPECT(changes == 1 && ur::percent(sim.resolution_id) == 92);
+        EXPECT(changes == 1 && ur::percent(sim.twelfth) == 92);
     }
 
     // The near-miss boundary: a sustained 59 of 60 fps (16.95 ms) drops a stop; 59.5 fps and a steady 60 hold
@@ -308,7 +310,7 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
         for (float fps : {59.5f, 60.0f}) {
             drs::State hold{};
             for (int w = 0; w < 20; w++) r = drs::update(hold, make_sample(16.8f, 1200.0f, fps, ur::GAME, 60, 120, false, false));
-            EXPECT(r.action == drs::Action::Hold && ur::percent(hold.resolution_id) == 100);
+            EXPECT(r.action == drs::Action::Hold && ur::percent(hold.twelfth) == 100);
         }
     }
 
@@ -324,7 +326,7 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
             const auto r = drs::update(sim, make_sample(gpu, 1200.0f, fps, ur::GAME, 60, 120, false, false));
             if (r.action == drs::Action::StepDown || r.action == drs::Action::StepUp) changes++;
         }
-        EXPECT(changes == 1 && ur::percent(sim.resolution_id) == 92);
+        EXPECT(changes == 1 && ur::percent(sim.twelfth) == 92);
     }
 
     // 4. Light zone recovery on Game's own: 92% at 8.5 ms (projected 100% = 12.8 ms < 85%) DOES climb back to 100%!
@@ -332,13 +334,13 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
         drs::State sim{};
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 49.0f, ur::GAME, 60, 120, false, false));
-        EXPECT(ur::percent(sim.resolution_id) == 92);
+        EXPECT(ur::percent(sim.twelfth) == 92);
         bool climbed = false;
         for (int w = 0; w < drs::kStepDownCooldownWindows + drs::kStepUpWindows + 2; w++) {
             const auto r = drs::update(sim, make_sample(8.5f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
             if (r.action == drs::Action::StepUp && r.new_percent == 100) climbed = true;
         }
-        EXPECT(climbed && ur::percent(sim.resolution_id) == 100);
+        EXPECT(climbed && ur::percent(sim.twelfth) == 100);
     }
 
     // 5. Bounce cooldown escalation AND decay at the top stop (100%): bounce_level must decay back to 0 and
@@ -348,20 +350,20 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
         // Drop 100% -> 92%
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 48.0f, ur::GAME, 60, 120, false, false));
-        EXPECT(ur::percent(sim.resolution_id) == 92 && sim.bounce_level == 0);
+        EXPECT(ur::percent(sim.twelfth) == 92 && sim.bounce_level == 0);
         // Climb back 92% -> 100%
         for (int w = 0; w < drs::kStepDownCooldownWindows + drs::kStepUpWindows; w++)
             drs::update(sim, make_sample(8.0f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
-        EXPECT(ur::percent(sim.resolution_id) == 100 && sim.last_step_up_age == 0);
+        EXPECT(ur::percent(sim.twelfth) == 100 && sim.last_step_up_age == 0);
         // Immediate bounce back down to 92% escalates bounce_level -> 1 (cooldown 20)
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 48.0f, ur::GAME, 60, 120, false, false));
-        EXPECT(ur::percent(sim.resolution_id) == 92 && sim.bounce_level == 1 &&
+        EXPECT(ur::percent(sim.twelfth) == 92 && sim.bounce_level == 1 &&
               sim.cooldown_windows == drs::kStepDownCooldownWindows * 2);
         // Climb back to top stop (100%) after doubled cooldown + step-up windows
         for (int w = 0; w < drs::kStepDownCooldownWindows * 2 + drs::kStepUpWindows; w++)
             drs::update(sim, make_sample(8.0f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
-        EXPECT(ur::percent(sim.resolution_id) == 100 && sim.bounce_level == 1 && sim.last_step_up_age == 0);
+        EXPECT(ur::percent(sim.twelfth) == 100 && sim.bounce_level == 1 && sim.last_step_up_age == 0);
         // Holding steady at the top stop must decay bounce_level -> 0 and reset last_step_up_age -> -1
         for (int w = 0; w < drs::kStepUpWindows + drs::kStepDownWindows + 3; w++)
             drs::update(sim, make_sample(11.0f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
@@ -380,159 +382,158 @@ static void test_switch_bypass_and_saved_resolution() {
     // RX_VK_DRS=0: completely inactive, effective_resolution == 0 (saved)
     EXPECT(drs::effective_resolution(st, saved_resolution, ur::FSR3, true, false) == 0);
     const auto off = drs::update(st, make_sample(20.0f, 1200.0f, 35.0f, ur::FSR3, 60, 120, false, true, saved_resolution, false));
-    EXPECT(off.action == drs::Action::Inactive && st.resolution_id == 0 && saved_resolution == 0);
+    EXPECT(off.action == drs::Action::Inactive && st.twelfth == 0 && saved_resolution == 0);
 
     // Active DRS steps runtime state only; saved_resolution remains 0
     for (int w = 0; w < drs::kStepDownWindows; w++)
         drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, true, true, saved_resolution, true));
-    EXPECT(saved_resolution == 0 && ur::percent(st.resolution_id) == 92);
+    EXPECT(saved_resolution == 0 && ur::percent(st.twelfth) == 92);
     EXPECT(ur::percent(drs::effective_resolution(st, saved_resolution, ur::FSR3, true, true)) == 92);
 
     // Switching upscaler mid-play resets runtime state cleanly to the new upscaler's stops
     EXPECT(ur::percent(drs::effective_resolution(st, saved_resolution, ur::GAME, false, true)) == 100);
-    EXPECT(st.upscaler == ur::GAME && ur::percent(st.resolution_id) == 100);
+    EXPECT(st.upscaler == ur::GAME && ur::percent(st.twelfth) == 100);
 
-    // Switching to fixed resolution (e.g. 75% = id 2) resets DRS state cleanly and returns saved_resolution
-    EXPECT(drs::effective_resolution(st, 2, ur::GAME, false, true) == 2);
-    EXPECT(st.resolution_id == 0);
-    const auto fixed = drs::update(st, make_sample(20.0f, 1200.0f, 35.0f, ur::GAME, 60, 120, false, false, 2, true));
-    EXPECT(fixed.action == drs::Action::Inactive && st.resolution_id == 0);
+    // Switching to fixed resolution (e.g. 75% = 9/12) resets DRS state cleanly and returns saved_twelfth
+    EXPECT(drs::effective_resolution(st, 9, ur::GAME, false, true) == 9);
+    EXPECT(st.twelfth == 0);
+    const auto fixed = drs::update(st, make_sample(20.0f, 1200.0f, 35.0f, ur::GAME, 60, 120, false, false, 9, true));
+    EXPECT(fixed.action == drs::Action::Inactive && st.twelfth == 0);
 
     // Read-only publish must NOT mutate a fresh State, and integrated GPUs start at the top stop (100% on FSR 3.1)
     // and hold it in a light scene until sustained overload occurs.
     drs::State fresh{};
     drs::State tmp0 = fresh;
     EXPECT(ur::percent(drs::effective_resolution(tmp0, 0, ur::FSR3, false, true)) == 100);
-    EXPECT(fresh.resolution_id == 0 && fresh.upscaler == -1);
+    EXPECT(fresh.twelfth == 0 && fresh.upscaler == -1);
     drs::State tmp1 = fresh;
     EXPECT(ur::percent(drs::effective_resolution(tmp1, 0, ur::FSR3, true, true)) == 100);
     const auto first_igpu = drs::update(fresh, make_sample(14.0f, 1200.0f, 60.0f, ur::FSR3, 60, 120, false, true, 0, true));
-    EXPECT(first_igpu.action == drs::Action::Hold && ur::percent(fresh.resolution_id) == 100);
+    EXPECT(first_igpu.action == drs::Action::Hold && ur::percent(fresh.twelfth) == 100);
 }
 
 static void test_drs_min_scale_floors() {
-    // Option mapping: 0 -> 33%, 1 -> 42%, 2 -> 50% (default), out-of-range -> 50%
-    EXPECT(drs::min_percent_for_option(0) == 33);
-    EXPECT(drs::min_percent_for_option(1) == 42);
-    EXPECT(drs::min_percent_for_option(2) == 50);
-    EXPECT(drs::min_percent_for_option(3) == 58);
-    EXPECT(drs::min_percent_for_option(4) == 67);
-    EXPECT(drs::min_percent_for_option(5) == 75);
-    EXPECT(drs::min_percent_for_option(-1) == 50);
-    EXPECT(drs::min_percent_for_option(99) == 50);
+    // Option mapping: 0 -> 4/12 (33%), 1 -> 5/12 (42%), 2 -> 6/12 (50% default), out-of-range -> 6/12 (50%)
+    EXPECT(stw::drs_min_twelfth_from_option(0) == 4);
+    EXPECT(stw::drs_min_twelfth_from_option(1) == 5);
+    EXPECT(stw::drs_min_twelfth_from_option(2) == 6);
+    EXPECT(stw::drs_min_twelfth_from_option(3) == 7);
+    EXPECT(stw::drs_min_twelfth_from_option(4) == 8);
+    EXPECT(stw::drs_min_twelfth_from_option(5) == 9);
+    EXPECT(stw::drs_min_twelfth_from_option(-1) == 6);
+    EXPECT(stw::drs_min_twelfth_from_option(99) == 6);
 
     int stops[drs::kMaxStops];
 
-    // Default 50% floor matches legacy stops_for(u, stops) across every upscaler
+    // Default 50% floor (6/12) matches stops_for(u, stops) across every upscaler
     for (int u : {(int)ur::GAME, (int)ur::FSR3, (int)ur::OFF, (int)ur::DLSS, (int)ur::FSR4, (int)ur::XESS}) {
         int a[drs::kMaxStops], b[drs::kMaxStops];
         const int na = drs::stops_for(u, a);
-        const int nb = drs::stops_for(u, b, 50);
+        const int nb = drs::stops_for(u, b, 6);
         EXPECT(na == nb);
         for (int i = 0; i < na; i++) EXPECT(a[i] == b[i]);
     }
 
-    // 42% floor unlocks 42% on FSR 3.1, FSR 4, XeSS and Off; DLSS skips 42% (no NGX mode) and Game stays 50%..100%
+    // 42% (5/12) floor unlocks 42% on FSR 3.1, FSR 4, XeSS and Off; DLSS skips 42% (no NGX mode) and Game stays 50%..100%
     {
-        const int n = drs::stops_for(ur::FSR3, stops, 42);
+        const int n = drs::stops_for(ur::FSR3, stops, 5);
         EXPECT(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
-        const int n = drs::stops_for(u, stops, 42);
+        const int n = drs::stops_for(u, stops, 5);
         EXPECT(n == 7 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
     }
     {
-        const int n = drs::stops_for(ur::OFF, stops, 42);
+        const int n = drs::stops_for(ur::OFF, stops, 5);
         EXPECT(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
-        const int n = drs::stops_for(ur::MAKO, stops, 42);
+        const int n = drs::stops_for(ur::MAKO, stops, 5);
         EXPECT(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
-        const int n = drs::stops_for(ur::DLSS, stops, 42);
+        const int n = drs::stops_for(ur::DLSS, stops, 5);
         EXPECT(n == 6 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 92);
     }
     {
-        const int n = drs::stops_for(ur::GAME, stops, 42);
+        const int n = drs::stops_for(ur::GAME, stops, 5);
         EXPECT(n == 7 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
 
-    // 33% floor unlocks 33% (and 42% where supported); DLSS unlocks 33% without 42%; Game stays 50%..100%
+    // 33% (4/12) floor unlocks 33% (and 42% where supported); DLSS unlocks 33% without 42%; Game stays 50%..100%
     {
-        const int n = drs::stops_for(ur::FSR3, stops, 33);
+        const int n = drs::stops_for(ur::FSR3, stops, 4);
         EXPECT(n == 9 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[2]) == 50 &&
               ur::percent(stops[n - 1]) == 100);
     }
     for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
-        const int n = drs::stops_for(u, stops, 33);
+        const int n = drs::stops_for(u, stops, 4);
         EXPECT(n == 8 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 92);
     }
     {
-        const int n = drs::stops_for(ur::DLSS, stops, 33);
+        const int n = drs::stops_for(ur::DLSS, stops, 4);
         EXPECT(n == 7 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
     }
     {
-        const int n = drs::stops_for(ur::OFF, stops, 33);
+        const int n = drs::stops_for(ur::OFF, stops, 4);
         EXPECT(n == 9 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 100);
     }
     {
-        const int n = drs::stops_for(ur::GAME, stops, 33);
+        const int n = drs::stops_for(ur::GAME, stops, 4);
         EXPECT(n == 7 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
 
-    // Sustained overload on FSR 3.1 with 42% floor steps down to 42% and holds there (never 33%)
+    // Sustained overload on FSR 3.1 with 42% (5/12) floor steps down to 42% and holds there (never 33%)
     {
         drs::State st{};
         const int expected[] = {92, 83, 75, 67, 58, 50, 42};
         for (int want : expected) {
             drs::Result r{};
             for (int w = 0; w < drs::kStepDownWindows; w++)
-                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 42));
+                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 5));
             EXPECT(r.action == drs::Action::StepDown && r.new_percent == want);
         }
         for (int w = 0; w < 10; w++) {
-            const auto r = drs::update(st, make_sample(22.0f, 1200.0f, 30.0f, ur::FSR3, 60, 120, false, true, 0, true, 42));
-            EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 42);
+            const auto r = drs::update(st, make_sample(22.0f, 1200.0f, 30.0f, ur::FSR3, 60, 120, false, true, 0, true, 5));
+            EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 42);
         }
     }
 
-    // Sustained overload on FSR 3.1 with 33% floor walks through 42% down to 33%, holds there, and clamps up to 50% if floor is raised
+    // Sustained overload on FSR 3.1 with 33% (4/12) floor walks through 42% down to 33%, holds there, and clamps up to 50% if floor is raised
     {
         drs::State st{};
         const int expected[] = {92, 83, 75, 67, 58, 50, 42, 33};
         for (int want : expected) {
             drs::Result r{};
             for (int w = 0; w < drs::kStepDownWindows; w++)
-                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 33));
+                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 4));
             EXPECT(r.action == drs::Action::StepDown && r.new_percent == want);
         }
         for (int w = 0; w < 10; w++) {
-            const auto r = drs::update(st, make_sample(24.0f, 1200.0f, 28.0f, ur::FSR3, 60, 120, false, true, 0, true, 33));
-            EXPECT(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 33);
+            const auto r = drs::update(st, make_sample(24.0f, 1200.0f, 28.0f, ur::FSR3, 60, 120, false, true, 0, true, 4));
+            EXPECT(r.action == drs::Action::Hold && ur::percent(st.twelfth) == 33);
         }
-        // Raising floor back to 50% clamps immediately to 50% on next update
-        const auto clamped = drs::update(st, make_sample(14.0f, 1200.0f, 60.0f, ur::FSR3, 60, 120, false, true, 0, true, 50));
-        EXPECT(clamped.action == drs::Action::Hold && ur::percent(st.resolution_id) == 50);
+        // Raising floor back to 50% (6/12) clamps immediately to 50% on next update
+        const auto clamped = drs::update(st, make_sample(14.0f, 1200.0f, 60.0f, ur::FSR3, 60, 120, false, true, 0, true, 6));
+        EXPECT(clamped.action == drs::Action::Hold && ur::percent(st.twelfth) == 50);
     }
 
     // Snapshot active-bit semantics (kDrsSnapActive in vk_drs.cpp effective_resolution_scale()):
-    // active DRS stop 7 preserves 42% (5/12 -> 4167), while fixed/inactive stop 7 snaps via ur::snap_render to 50% (5000).
+    // active DRS stop 5 (5/12) preserves 42% (4167), while fixed/inactive stop 5 snaps via ur::snap_render to 50% (5000).
     auto snap_scale = [](int u, int res, bool drs_active) {
-        const int pct = drs_active ? ur::percent(res) : ur::percent(ur::snap_render(u, res));
-        const float s = pct / 100.0f;
-        return s > 0.0f ? (int)(std::clamp((int)std::lround(s * 12.0f), 1, 12) * 10000.0f / 12.0f + 0.5f) : 0;
+        const int twelfth = drs_active ? res : ur::snap_render(u, res);
+        return stw::scale_ten_thousandths(twelfth);
     };
     for (int u : {(int)ur::FSR3, (int)ur::FSR4, (int)ur::XESS, (int)ur::OFF}) {
-        EXPECT(snap_scale(u, 7, true) == 4167);
-        EXPECT(snap_scale(u, 7, false) == 5000);
+        EXPECT(snap_scale(u, 5, true) == 4167);
+        EXPECT(snap_scale(u, 5, false) == 5000);
     }
-    // Fixed stops 58% (5), 83% (8), and 92% (9) stay intact under Off, matching FSR 3.1.
-    EXPECT(snap_scale(ur::OFF, 5, false) == 5833);
-    EXPECT(snap_scale(ur::OFF, 8, false) == 8333);
-    EXPECT(snap_scale(ur::OFF, 9, false) == 9167);
-    EXPECT(snap_scale(ur::DLSS, 7, false) == 5000);
-    EXPECT(snap_scale(ur::GAME, 7, false) == 5000);
+    // Fixed stops 58% (7), 83% (10), and 92% (11) stay intact under Off, matching FSR 3.1.
+    EXPECT(snap_scale(ur::OFF, 7, false) == 5833);
+    EXPECT(snap_scale(ur::OFF, 10, false) == 8333);
+    EXPECT(snap_scale(ur::OFF, 11, false) == 9167);
+    EXPECT(snap_scale(ur::DLSS, 5, false) == 5000);
+    EXPECT(snap_scale(ur::GAME, 5, false) == 5000);
 }
 
 // One ~1 s window on FSR 3.1 (an iGPU, 120 Hz, no V-Sync clamp) against `cap` fps: fixed_mult is a fixed Frame Generation
@@ -543,7 +544,7 @@ static drs::Result tick(drs::State& st, float gpu_ms, float fps, int cap = 30, b
     return drs::update(st, s);
 }
 
-static int pct_of(const drs::State& st) { return ur::percent(st.resolution_id); }
+static int pct_of(const drs::State& st) { return ur::percent(st.twelfth); }
 
 static void test_severe_overload_multi_stop() {
     // 1. nightly-1020 (68.3 ms / 33.3 ms budget = 2.05x at 9.3 FPS): two consecutive severe windows go straight to the stop
@@ -658,9 +659,9 @@ static void test_bounce_damping_recovers_and_resets() {
         EXPECT(up_at == drs::kStepUpWindows && pct_of(after_cap) == 100);
     }
 
-    // 4. Calm decay clears bounce_stop_id when bounce_level reaches 0: after bouncing to 75%, a scene at 65% of budget
+    // 4. Calm decay clears bounce_stop_twelfth when bounce_level reaches 0: after bouncing to 75%, a scene at 65% of budget
     //    (21.6 / 33.3 ms, between the tightened 62% and normal 68% thresholds) stays damped through cooldown + calm decay,
-    //    then clears bounce_stop_id and recovers to 83%.
+    //    then clears bounce_stop_twelfth and recovers to 83%.
     {
         drs::State st{};
         for (int w = 0; w < 3 * drs::kStepDownWindows; w++) tick(st, 32.0f, 25.0f);   // 100 -> 92 -> 83 -> 75
@@ -669,13 +670,13 @@ static void test_bounce_damping_recovers_and_resets() {
             tick(st, 21.6f, 30.0f);   // climb 75 -> 83
         EXPECT(pct_of(st) == 83);
         for (int w = 0; w < drs::kStepDownWindows; w++) tick(st, 31.7f, 25.0f);   // bounce 83 -> 75
-        EXPECT(pct_of(st) == 75 && st.bounce_level == 1 && st.bounce_stop_id == st.resolution_id);
+        EXPECT(pct_of(st) == 75 && st.bounce_level == 1 && st.bounce_stop_twelfth == st.twelfth);
         for (int w = 0; w < 2 * drs::kStepDownCooldownWindows + drs::kBounceDecayWindows - 1; w++) {
             const auto r = tick(st, 21.6f, 30.0f);
             EXPECT(r.action == drs::Action::Hold && pct_of(st) == 75);
         }
         EXPECT(tick(st, 21.6f, 30.0f).action == drs::Action::Hold);
-        EXPECT(st.bounce_level == 0 && st.bounce_stop_id == 0);
+        EXPECT(st.bounce_level == 0 && st.bounce_stop_twelfth == 0);
         bool recovered = false;
         for (int w = 0; w < drs::kStepUpWindows - 1 && !recovered; w++) {
             const auto r = tick(st, 21.6f, 30.0f);

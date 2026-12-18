@@ -6,6 +6,8 @@
 
 #include <string>
 
+#include "upscaler_spec.h"
+
 namespace mkwvk::dlssg_rules {
 
 /// Where Streamline's own log and data go (Preferences::pathToLogsAndData): the game folder's logs\ (an organized folder's,
@@ -54,17 +56,11 @@ inline int upscaler(const Start& s) { return s.upscaler_switch >= 0 ? s.upscaler
 /// Whether the Upscaler names a temporal Upscaler: DLSS-G makes its frames from one's depth and motion, and without one the
 /// renderer's own frame generation makes them, as without Streamline. The row alone, not whether its engine runs on this
 /// GPU: that is not known before Vulkan
-inline bool temporal(const Start& s) { return upscaler(s) != 0 && upscaler(s) != 6 && upscaler(s) != 10; }
+inline bool temporal(const Start& s) { return upscaler_spec::spec_of_legacy(upscaler(s)).temporal; }
 
-/// The Upscalers Streamline is started with (upscaler_rows.h): NVIDIA DLSS (1) and DLAA (2). With another one the frames are
-/// made as without Streamline: NGX's DLSS-G where that Upscaler's engine runs, else the renderer's own frame generation.
-/// Started with FSR 4, which does not run on an NVIDIA GPU, Streamline gave up, and its DLSS-G plugin still presented every
-/// frame through a swapchain of its own for the whole run
-constexpr int kStreamlineUpscalers[] = {1, 2};
+/// Whether Streamline is started with the active Upscaler (from game/upscalers.toml).
 inline bool streamline_upscaler(const Start& s) {
-    for (int u : kStreamlineUpscalers)
-        if (u == upscaler(s)) return true;
-    return false;
+    return upscaler_spec::spec_of_legacy(upscaler(s)).supports_streamline_fg;
 }
 
 /// Whether the Upscaler row at row, the run's switches and other rows as at the start (s), waits for the restart while

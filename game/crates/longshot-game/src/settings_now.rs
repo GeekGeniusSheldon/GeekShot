@@ -129,6 +129,7 @@ impl DocOptions {
     ) -> Self {
         let mut doc = OptionsDoc::parse(text);
         Self::legacy_turf(&mut doc);
+        options_store::canonicalize_legacy_ini(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
         let legacy_moved = options_store::migrate_legacy_choices(&mut doc, &decls);
         // (the menu shortcuts' old choices, before OPTIONS_VERSION 10: the keybinds they were)
@@ -241,7 +242,7 @@ impl DocOptions {
             unwritten: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             binds: Mutex::new(binds::Table::default()),
-            last_fixed: std::sync::atomic::AtomicI64::new(engine_rules::QUALITY),
+            last_fixed: std::sync::atomic::AtomicI64::new(engine_rules::DEFAULT_FIXED_TWELFTH),
             owners: Mutex::new(owners),
             schema: settings_file::Schema::native(),
             first_start: !doc_has_settings,
@@ -350,6 +351,19 @@ impl DocOptions {
         let (mut read, mut set) = (Vec::new(), Vec::new());
         for key in launcher.keys() {
             let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
+            if d.native.codec == api::settings::Codec::Resolution {
+                let max_legacy = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT - 1).unwrap_or(9);
+                let raw = options_store::atoi(t.trim()).clamp(0, max_legacy);
+                let raw_text = raw.to_string();
+                let was = before.get(key).map(|s| options_store::atoi(s.trim()).clamp(0, max_legacy).to_string());
+                if was.as_ref() != Some(&raw_text) {
+                    let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(raw);
+                    doc.set(key, &twelfth.to_string());
+                    set.push(key.to_owned());
+                }
+                read.push(format!("{key}={raw_text}"));
+                continue;
+            }
             let Some(text) = held_text(d, t.trim()) else { continue };
             // (the record read as the line is: one an older Longshot wrote, a preset by its number, is the same choice)
             if before.get(key).and_then(|was| held_text(d, was)).as_ref() != Some(&text) {
@@ -1921,14 +1935,14 @@ fullscreen = true
         assert!(fake_applied().is_some(), "a snapshot handed to the renderer");
         assert_eq!(d.snapshot().quality_preset, 6, "the renderer given Auto's rows");
         // (a later start on the same PC: nothing chosen again; on another card: chosen again)
-        let same = doc(&d.text(), &[]);
+        let same = DocOptions::from_file(&d.file_text(), None, options_store::area_decls(), &[]);
         assert!(!same.first_start);
-        same.set_line("resolution", "2");
+        same.set_line("resolution", "9");
         same.put("quality_preset", "6");
         same.take_facts();
-        assert!(has_line(&same, "resolution=2"), "the same PC: its rows left: {}", same.text());
+        assert!(has_line(&same, "resolution=9"), "the same PC: its rows left: {}", same.text());
         fake_set(Some(LsCapabilities { auto_fingerprint: 0x1002_73bf_0000_0001, ..caps.clone() }), None);
-        let other = doc(&same.text(), &[]);
+        let other = DocOptions::from_file(&same.file_text(), None, options_store::area_decls(), &[]);
         other.take_facts();
         assert!(has_line(&other, "auto_for=100273bf00000001"), "another card: chosen again: {}", other.text());
         // (RX_VK_AUTO_PRESET=0, the renderer says: a first start keeps the defaults)
@@ -1978,13 +1992,13 @@ fullscreen = true
         // (on Auto, chosen for this PC, the game's own network at 100%: frames missed, the GPU the cause)
         let d = doc("quality_preset=6\nauto_for=00000000000000ab\ndlss=0\nresolution=1\n", &[]);
         d.take_facts();
-        assert!(has_line(&d, "resolution=2") && has_line(&d, "auto_steps=1,1"), "one step lighter: {}", d.text());
+        assert!(has_line(&d, "resolution=9") && has_line(&d, "auto_steps=1,1"), "one step lighter: {}", d.text());
         d.take_facts();
-        assert!(has_line(&d, "resolution=2"), "the same measurement is taken once: {}", d.text());
+        assert!(has_line(&d, "resolution=9"), "the same measurement is taken once: {}", d.text());
         // (room to spare now: never up after a step down; settled)
         fake_set(Some(caps), Some(status(3, 2)));
         d.take_facts();
-        assert!(has_line(&d, "resolution=2"), "no seesaw: {}", d.text());
+        assert!(has_line(&d, "resolution=9"), "no seesaw: {}", d.text());
         assert!(has_line(&d, "auto_tuned=00000000000000ab"), "settled on this PC: {}", d.text());
         fake_set(None, None);
     }
@@ -2089,11 +2103,11 @@ fog_sky_scattering_percent = 150
         d.set_dynamic_resolution(true);
         assert!(has_line(&d, "resolution=0") && d.dynamic_resolution(), "{}", d.text());
         d.set_dynamic_resolution(false);
-        assert!(has_line(&d, "resolution=5"), "the fixed stop it had: {}", d.text());
-        d.set_line("resolution", "4");
+        assert!(has_line(&d, "resolution=7"), "the fixed stop it had: {}", d.text());
+        d.set_line("resolution", "6");
         d.set_dynamic_resolution(true);
         d.set_dynamic_resolution(false);
-        assert!(has_line(&d, "resolution=4"), "the last one set: {}", d.text());
+        assert!(has_line(&d, "resolution=6"), "the last one set: {}", d.text());
     }
 
     #[test]
@@ -2765,7 +2779,7 @@ fog_sky_scattering_percent = 150
         let d = doc("quality_preset=0\nresolution=3\nupscaling=0\nsharpness=0\n", &[]);
         d.set_line("quality_preset", "2");
         for line in
-            ["resolution=2", "upscaling=2", "sharpness=30", "frame_pacing=1", "handheld_profile=0", "memory_budget=2"]
+            ["resolution=9", "upscaling=2", "sharpness=30", "frame_pacing=1", "handheld_profile=0", "memory_budget=2"]
         {
             assert!(has_line(&d, line), "{line} in {}", d.text());
         }

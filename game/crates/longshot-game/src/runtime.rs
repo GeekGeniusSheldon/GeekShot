@@ -184,6 +184,9 @@ fn graphics_choice_label(key: &str, value: &str) -> String {
     let label = decl.and_then(|d| match &d.kind {
         SettingKind::Choice { choices, .. } => {
             let n = value.trim().parse::<i64>().ok()?;
+            if d.native.codec == api::settings::Codec::Resolution && n == 0 {
+                return Some("Auto (dynamic)".to_owned());
+            }
             let i = usize::try_from(d.native.read(n)).ok()?;
             choices.get(i).map(|c| (*c).to_owned())
         }
@@ -811,7 +814,7 @@ mod tests {
                 "frame_rate_cap" => Some("6"), // (its line: index 8 Uncapped, first -2)
                 "vsync" => Some("2"),
                 "output_res" => Some("1920x1080"),
-                "resolution" => Some("1"),
+                "resolution" => Some("12"),
                 "dlss" => Some("6"),
                 "upscaling" => Some("0"),
                 "frame_generation" => Some("0"),
@@ -826,6 +829,20 @@ mod tests {
              output 1920x1080 (output_res=1920x1080); resolution=100%; upscaler (dlss)=Off (no upscaling); \
              window scaling filter (upscaling)=Off; frame_generation=Off (default); handheld_profile=default"
         );
+        let dyn_got = benchmark_settings_line(None, (1920, 1080), None, |key| match key {
+            "resolution" => Some("0".to_owned()),
+            "dlss" => Some("0".to_owned()),
+            _ => None,
+        });
+        assert!(
+            dyn_got.contains("resolution=Auto (dynamic); upscaler (dlss)=Game's own;"),
+            "Dynamic resolution logs Auto (dynamic): {dyn_got}"
+        );
+        let fixed_58 = benchmark_settings_line(None, (1920, 1080), None, |key| match key {
+            "resolution" => Some("7".to_owned()),
+            _ => None,
+        });
+        assert!(fixed_58.contains("resolution=58%;"), "7/12 logs 58%: {fixed_58}");
     }
 
     /// `p` as a whole path here: as it is on Unix, under a drive on Windows, where `/u` is only rooted and the

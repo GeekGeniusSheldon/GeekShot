@@ -245,6 +245,7 @@ fn standard_values(id: &str, decls: &[api::settings::decl::SettingDecl]) -> BTre
         let value = match &d.default {
             _ if key == "view_distance_preset" => "2".to_owned(),
             _ if key == "quality_preset" => "0".to_owned(),
+            _ if d.native.codec == api::settings::Codec::Resolution => "0".to_owned(),
             SettingValue::Bool(b) => u8::from(*b).to_string(),
             SettingValue::Int(n) => n.to_string(),
             SettingValue::Number(n) => n.to_string(),
@@ -443,6 +444,7 @@ mod tests {
         let set = benchmark_standard(vars("menu", "1080p"));
         let get = |id: &str, key: &str| set.get(&(id.to_owned(), key.to_owned())).cloned();
         assert_eq!(get("system/graphics", "quality_preset").as_deref(), Some("0"));
+        assert_eq!(get("system/graphics", "resolution").as_deref(), Some("0"), "resolution defaults to Dynamic (0)");
         assert!(get("system/graphics", "anisotropic_filtering").is_some());
         assert_eq!(get("system/grass", "grass_distance").as_deref(), Some("4"));
         for key in ["view_distance_preset", "fog_resolution_limit", "bloom_resolution"] {

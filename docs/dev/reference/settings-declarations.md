@@ -73,7 +73,7 @@ recording page's buttons (`api::services::recordings`).
 | `choiceHints` | a choice's hint for each of its values from `lo`, whatever the value is now (empty: none declared): what the menu's search reads |
 | `unit`, `displayScale` | a slider's unit and the factor its value is shown at; no unit when its values' texts are words (Native, Auto) |
 | `notPickable` | values shown but never picked (Layout preset's Custom), and each choice whose `choiceNeeds` capability this PC or build has not (an Upscaler or a frame generation maker that cannot run here): the list shows one only while it is the value, and a `set` of one is refused |
-| `shownOrder` | a choice's values in the order its list shows them (Render resolution's Auto, then lowest to highest); empty, as declared. Display only: the values, the saved settings, `hintWhen`'s `value`s and the renderer's steps keep their numbers, and Left and Right step through the order shown |
+| `shownOrder` | a choice's values in the order its list shows them (Grass quality's Auto, then Low to Extreme); empty, as declared. Display only: the values, the saved settings, `hintWhen`'s `value`s and the renderer's steps keep their numbers, and Left and Right step through the order shown |
 | `presets` | (slider) its named values, `{ label, value, hint }` each, in the order the menu lists them (empty: none): the row is a dropdown of them and Custom, the slider under it while the value is none of them |
 | `opens` | the page a link opens |
 | `verb`, `confirm` | what a press does, and the question asked first (Reset to defaults) |

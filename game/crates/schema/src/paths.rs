@@ -42,3 +42,13 @@ pub fn modapi_rel(rel: &str) -> String {
 pub const OUT_SETTINGS_ABI_H: &str = "game/settings_abi.h";
 /// Its Rust mirror, in `host-sys`.
 pub const OUT_SETTINGS_ABI_RS: &str = "game/crates/host-sys/src/settings_abi.rs";
+/// The declarative upscaler specification (`emit::upscaler_spec`).
+pub const UPSCALERS_TOML: &str = "game/upscalers.toml";
+/// The renderer capability header used to validate `upscalers.toml` `cap` names without a Cargo cycle.
+pub const SETTINGS_CAPS_H: &str = "game/settings_caps.h";
+/// Generated C++ upscaler spec header.
+pub const OUT_UPSCALER_SPEC_H: &str = "gpu/vk/upscaler_spec.h";
+/// Generated Rust upscaler spec module in `host-sys`.
+pub const OUT_UPSCALER_SPEC_RS: &str = "game/crates/host-sys/src/upscaler_spec.rs";
+/// Generated TypeScript upscaler spec module in the menu mod.
+pub const OUT_UPSCALER_SPEC_TS: &str = "game/mods/menu/src/upscaler_spec.ts";

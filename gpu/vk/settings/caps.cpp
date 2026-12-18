@@ -90,7 +90,7 @@ int fill_capabilities(LsCapabilities* out) {
     out->framegen_most = 8;   // (Frame generation's 8x: DLSS FG's own most is the row's line, framegen_capped)
     out->auto_tier = (uint8_t)std::clamp(auto_choice.tier, 0, 5);
     out->auto_upscaler = (uint8_t)std::clamp(auto_choice.upscaler, 0, (int)ur::kUpscalers - 1);   // (the game's Auto, #2434)
-    out->auto_resolution = (uint8_t)std::clamp(auto_choice.resolution, 0, ur::kValues - 1);
+    out->auto_resolution = scale_twelfth::is_valid_twelfth(auto_choice.resolution) ? (uint8_t)auto_choice.resolution : 0u;
     std::lock_guard lk(settings_mu);
     // (each list's ids beside its names: the game keeps the chosen device's id, and its name for while it is unplugged;
     // the audio, monitor and NFC lists are the game's own, api services/devices.rs)
@@ -137,7 +137,7 @@ int fill_capabilities(LsCapabilities* out) {
 }
 
 int fill_renderer_status(LsRendererStatus* out) {
-    if (!out) return 0;
+    if (!out || (out->size != 0 && out->size < sizeof(LsRendererStatus))) return 0;
     *out = LsRendererStatus{};
     out->size = sizeof(LsRendererStatus);
     out->layout = LS_CAPS_LAYOUT;
@@ -145,6 +145,7 @@ int fill_renderer_status(LsRendererStatus* out) {
     out->upscaler = family == HOS_UPSCALER_DLSS ? LS_RUNNING_DLSS
                     : family == HOS_UPSCALER_FSR ? LS_RUNNING_FSR
                     : family == HOS_UPSCALER_XESS ? LS_RUNNING_XESS : LS_RUNNING_NONE;
+    out->running_upscaler = (uint8_t)(std::clamp(upscaler(), 0, (int)ur::kUpscalers - 1) + 1);
     out->memory_tier = (uint8_t)std::clamp(memory_tier_now(), 0, 5);
     out->render_thread = (uint8_t)((render_thread_wanted() ? 1 : 0) | (recorder_thread_wanted() ? 2 : 0));
     // (hdr_native, the rest: vk_replay.cpp renderer_status)
@@ -181,12 +182,12 @@ int fill_renderer_status(LsRendererStatus* out) {
     // (what Auto (this PC) measured in play, for the game's tuning: auto_tune_measure)
     out->auto_load = auto_load.load(std::memory_order_relaxed);
     out->auto_load_serial = auto_load_serial.load(std::memory_order_acquire);
-    static_assert(LS_RES_VALUES == upscaler_rows::kValues, "LsRendererStatus.render_size: one per Render resolution value");
-    for (int v = 0; v < LS_RES_VALUES; v++) {   // (the Render resolution row's sizes, as the renderer draws them)
+    // (slot 0 holds the picture's whole output size; Rust facts.rs computes fixed twelfth and DRS floor sizes from it)
+    {
         uint32_t w = 0, h = 0;
-        if (v == 0) game_size(1.0f, w, h);   // (Auto has no size of its own: the picture's whole size, Dynamic res. min.'s notes' base)
-        else render_size_of(v, w, h);
-        out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
+        game_size(1.0f, w, h);
+        out->render_size[0][0] = (uint16_t)std::min(w, 65535u);
+        out->render_size[0][1] = (uint16_t)std::min(h, 65535u);
     }
     return 1;
 }

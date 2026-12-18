@@ -76,6 +76,11 @@ fn settings_are_menu_rows() {
             return;
         }
         let n: i64 = text.parse().unwrap_or_else(|_| panic!("{key}: {text}"));
+        if codec(d).as_deref() == Some("resolution") {
+            // (launcher.ini keeps legacy resolution ids 0..=9: 0 Dynamic, 1=100%, 2=75%, 3=67%, 4=50%, 5=58%, 6=33%, 7=42%, 8=83%, 9=92%)
+            assert!((0..10).contains(&n), "{key}");
+            return;
+        }
         match d["type"].as_str().unwrap() {
             "toggle" => assert!(n == 0 || n == 1, "{key}"),
             "choice" if d.get("choicesFrom").is_none() => {
@@ -96,7 +101,14 @@ fn settings_are_menu_rows() {
         }
         for (key, text) in setting.get("defaults").and_then(Value::as_object).into_iter().flatten() {
             let d = decls.get(key).unwrap_or_else(|| panic!("{}: {key}", setting["id"]));
-            if codec(d).as_deref() != Some("size") {
+            if codec(d).as_deref() == Some("resolution") {
+                // (the launcher's default is legacy Dynamic (0), as the graphics mod's Dynamic resolution default)
+                assert_eq!(
+                    text.as_str().unwrap().parse::<i64>().unwrap(),
+                    0,
+                    "{key}: the launcher's default must be legacy Dynamic (0)"
+                );
+            } else if codec(d).as_deref() != Some("size") {
                 // (Python's int() of the declaration's default: a number, a bool or a number's text)
                 let default = d.get("default").map_or(0, |v| {
                     v.as_integer()

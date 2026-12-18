@@ -76,6 +76,22 @@ pub fn options_line(key: &str) -> Option<String> {
     OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.line(key)
 }
 
+/// Canonical twelfth for a `Codec::Resolution` key from an [`OptionsFile`] (`0` when unset or Dynamic, `4..=12` when fixed).
+#[must_use]
+pub fn resolution_twelfth_from(opts: &dyn OptionsFile, key: &str) -> i64 {
+    let twelfth = opts.line(key).and_then(|t| leading_int(&t)).unwrap_or(0);
+    if host_sys::scale_twelfth::is_valid_twelfth(twelfth) { twelfth } else { 0 }
+}
+
+/// Current canonical twelfth for a `Codec::Resolution` key from the live options file (`Some(0)` when unset or
+/// Dynamic, `Some(4..=12)` when fixed, `None` before the settings service starts).
+#[must_use]
+pub fn resolution_twelfth_now(key: &str) -> Option<i64> {
+    let g = OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let opts = g.as_ref()?;
+    Some(resolution_twelfth_from(&**opts, key))
+}
+
 /// Changes told in one frame, at most; more wait for the next frames (none is dropped: a setting waits once, so the
 /// queue is never longer than the settings declared).
 pub const CHANGES: usize = 256;
@@ -419,6 +435,13 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
                 None => J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?.min(1)),
             }
         }
+        Codec::Resolution if choice => {
+            let twelfth = leading_int(&options.line(&s.id)?)?;
+            if twelfth == 0 {
+                return None;
+            }
+            J::from(twelfth.checked_sub(n.first)?)
+        }
         Codec::Int | Codec::Mic | Codec::Gpu if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
@@ -547,6 +570,9 @@ fn options_lines(
             if !(0..=aspect_last(sampled)).contains(&index()) {
                 return Err("not one of the Aspect ratio's shapes".into());
             }
+            vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
+        }
+        Codec::Resolution if choice => {
             vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
         }
         Codec::Int | Codec::Mic | Codec::Gpu if choice => {
@@ -796,8 +822,9 @@ impl MenuHandle {
         self.set_sampled(mod_id, key, Some(value), None);
     }
 
-    /// Remove a player mod override. Selecting the displayed default is still a normal edit.
-    pub(crate) fn reset(&self, mod_id: &str, key: &str) {
+    /// Remove a player mod override (or reset a `Codec::Resolution` setting to Dynamic `0`).
+    /// Selecting the displayed default is still a normal edit.
+    pub fn reset(&self, mod_id: &str, key: &str) {
         self.set_sampled(mod_id, key, None, None);
     }
 
@@ -1023,10 +1050,43 @@ impl Settings {
         }
     }
 
+    /// Effective canonical twelfth (`0` Dynamic, `4..=12` fixed) for a `Codec::Resolution` setting, preferring the
+    /// canonical options line (`--settings` / saved) over a raw `setting_switch` override.
+    fn resolution_twelfth(&self, id: &str, key: &str) -> Option<i64> {
+        self.options.line(key).and_then(|t| leading_int(&t)).or_else(|| {
+            (self.setting_switch)(id, key)
+                .and_then(|sw| host_sys::upscaler_legacy_codec::parse_resolution_override(&sw).ok())
+                .map(i64::from)
+        })
+    }
+
+    /// Map a canonical twelfth (`0` Dynamic, `4..=12` fixed) to the declared choice index for `Codec::Resolution`.
+    /// Dynamic (`0`) returns `s.default` (index 4 = 67%), matching the fixed-mode slider default.
+    fn resolution_choice_of(s: &SettingSpec, twelfth: i64) -> Option<J> {
+        if twelfth == 0 {
+            return Some(s.default.clone());
+        }
+        let idx = twelfth.checked_sub(s.native.first)?;
+        let v = J::from(idx);
+        setting::value_ok(s, &v).ok().map(|()| v)
+    }
+
     /// The value this run: a system mod's setting switch when it is set to one of its values, else [`Self::value_of`].
     fn run_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
+        if kept == Kept::Options
+            && s.native.codec == Codec::Resolution
+            && let Some(v) = self.resolution_twelfth(id, &s.id).and_then(|t| Self::resolution_choice_of(s, t))
+        {
+            return v;
+        }
         if let Some(sw) = (self.setting_switch)(id, &s.id) {
-            if let Some(v) = line_value(s, &sw) {
+            if s.native.codec == Codec::Resolution {
+                if let Ok(twelfth) = host_sys::upscaler_legacy_codec::parse_resolution_override(&sw)
+                    && let Some(v) = Self::resolution_choice_of(s, i64::from(twelfth))
+                {
+                    return v;
+                }
+            } else if let Some(v) = line_value(s, &sw) {
                 return v;
             }
             host_sys::log::warn(&format!(
@@ -1084,16 +1144,22 @@ impl Settings {
                 self.options.pack_changed();
                 return Ok(setting::json_of(s, &self.value_of(storage, id, ver, s, kept).0) != before);
             }
-            let v = v.unwrap_or_else(|| s.default.clone());
-            let lines = options_lines(s, &v, sampled)
-                .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
-            // A live index can still be the same after a device list changes while its saved id is different.
-            let changed = if sampled.is_some() {
+            let reset_dynamic = v.is_none() && s.native.codec == Codec::Resolution;
+            let val = v.unwrap_or_else(|| s.default.clone());
+            let lines = if reset_dynamic {
+                vec![(s.id.clone(), "0".to_owned())]
+            } else {
+                options_lines(s, &val, sampled)
+                    .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?
+            };
+            // A live index can still be the same after a device list changes while its saved id is different;
+            // Codec::Resolution can also move between Dynamic ("0") and the manifest default ("8", 67%).
+            let changed = if sampled.is_some() || s.native.codec == Codec::Resolution {
                 lines
                     .iter()
                     .any(|(key, text)| self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str()))
             } else {
-                setting::json_of(s, &v) != before
+                setting::json_of(s, &val) != before
             };
             // Reselecting the same distance preset can clear other mods' overrides.
             let distances = || super::view_distance::ROWS.map(|(k, _)| self.options.line(k));
@@ -1189,6 +1255,17 @@ impl Settings {
         Ok(setting::json_of(s, &self.run_value(storage, id, m.version, s, Kept::of(s.store))))
     }
 
+    /// Value as external mods see it (`settings.get("<mod>:<id>")`, `settings.readChanged`):
+    /// translates `Codec::Resolution` from canonical twelfths (`0` Dynamic, `4..=12`) to legacy resolution IDs
+    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) so mods keep full compatibility with `main`.
+    fn mod_api_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
+        if kept == Kept::Options && s.native.codec == Codec::Resolution {
+            let twelfth = self.resolution_twelfth(id, &s.id).unwrap_or(0);
+            return J::from(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(twelfth));
+        }
+        self.run_value(storage, id, ver, s, kept)
+    }
+
     /// Another mod's setting as JSON text, for a mod whose `reads` lists it (`settings.get("<mod>:<id>")`): `m` that
     /// mod's manifest while it runs. `None` while it does not run, or declares no such setting: a native mod's from
     /// its registration, a script mod's from its manifest.
@@ -1197,7 +1274,7 @@ impl Settings {
         let m = m?;
         if let Some((i, n)) = self.native_spec(id, key).filter(|(_, n)| !n.script) {
             let s = &n.specs[i];
-            return Some(setting::json_of(s, &self.run_value(storage, id, n.ver, s, Kept::of(n.decls[i].store))));
+            return Some(setting::json_of(s, &self.mod_api_value(storage, id, n.ver, s, Kept::of(n.decls[i].store))));
         }
         self.value(storage, id, m, key).ok()
     }
@@ -1828,8 +1905,9 @@ impl Settings {
                 let owner = running.iter().find(|(r, _)| *r == id).map(|(_, m)| m.as_ref());
                 // (a native mod's, from its registration, running or not listed)
                 let native = || {
-                    self.native.get(&id).filter(|n| !n.script)?;
-                    self.native_get_any(storage, &id, &key).ok().map(|v| to_json(&v).to_string())
+                    let (i, n) = self.native_spec(&id, &key).filter(|(_, n)| !n.script)?;
+                    let s = &n.specs[i];
+                    Some(setting::json_of(s, &self.mod_api_value(storage, &id, n.ver, s, Kept::of(n.decls[i].store))))
                 };
                 let value = self
                     .other_value(storage, &id, owner, &key)
@@ -2924,5 +3002,130 @@ mod tests {
         s.fire(&main, &mut st, &[]);
         assert_eq!(opts.line("game_language").as_deref(), Some(""));
         assert_eq!(get(&s, &st), SettingValue::Int(0));
+    }
+
+    static RESOLUTION_OPTIONS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn resolution_mod_api_translates_between_canonical_twelfths_and_legacy_ids() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let parsed = crate::manifest::native::parse(&toml).expect("its manifest");
+        let m = parsed.manifest;
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:resolution"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let running = vec![("local/reader".to_owned(), Arc::clone(&reader))];
+        s.fire(&main, &mut st, &running);
+
+        // Unset (Dynamic default) reads as legacy 0, never the fixed manifest default index 4 (67%).
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("0"));
+        assert_eq!(resolution_twelfth_from(&*opts, "resolution"), 0);
+
+        // Explicit Dynamic ("0") also reads as legacy 0.
+        opts.set_line("resolution", "0");
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("0"));
+
+        // Every fixed twelfth 4..=12 maps to its exact main legacy resolution ID 1..=9.
+        for (twelfth, want_legacy) in
+            [(12, "1"), (9, "2"), (8, "3"), (6, "4"), (7, "5"), (4, "6"), (5, "7"), (10, "8"), (11, "9")]
+        {
+            opts.set_line("resolution", &twelfth.to_string());
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(),
+                Some(want_legacy),
+                "twelfth {twelfth} -> legacy {want_legacy}"
+            );
+        }
+
+        // Switching Dynamic ("0") -> 67% (index 4 -> twelfth 8) fires settings.readChanged with legacy 3,
+        // and MenuHandle::reset returns to Dynamic ("0") firing settings.readChanged with legacy 0.
+        opts.set_line("resolution", "0");
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(4));
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("resolution").as_deref(), Some("8"));
+        assert!(
+            evs.iter().any(|(target, ev, payload)| {
+                target == "local/reader"
+                    && *ev == "settings.readChanged"
+                    && matches!(payload, Value::Record(fields) if fields.iter().any(|(k, v)| k == "value" && *v == Value::Json(Json::parse("3").unwrap())))
+            }),
+            "Dynamic -> 67% must notify readers with legacy 3: {evs:?}"
+        );
+
+        s.menu().reset("system/graphics", "resolution");
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("resolution").as_deref(), Some("0"));
+        assert!(
+            evs.iter().any(|(target, ev, payload)| {
+                target == "local/reader"
+                    && *ev == "settings.readChanged"
+                    && matches!(payload, Value::Record(fields) if fields.iter().any(|(k, v)| k == "value" && *v == Value::Json(Json::parse("0").unwrap())))
+            }),
+            "reset to Dynamic must notify readers with legacy 0: {evs:?}"
+        );
+    }
+
+    #[test]
+    fn run_value_decodes_resolution_overrides_via_codec() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+
+        for (raw, want_idx) in [("1", 8), ("3", 4), ("0", 4), ("67%", 4), ("auto", 4), ("9", 7)] {
+            let opts = Arc::new(MemOptions::default());
+            let raw_owned = raw.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "resolution").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(
+                s.native_get(&main, &st, "system/graphics", "resolution").unwrap(),
+                SettingValue::Int(want_idx),
+                "resolution override {raw:?} -> choice index {want_idx}"
+            );
+        }
+
+        // Effective canonical options line (--settings) takes precedence over raw LONGSHOT_SET in both run_value and mod_api_value.
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let opts = Arc::new(MemOptions::with(&[("resolution", "8")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "resolution").then(|| "1".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(4));
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "resolution").as_deref(), Some("3"));
+
+        // Invalid override falls back to the stored file value (50% -> index 2).
+        let opts = Arc::new(MemOptions::with(&[("resolution", "6")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "resolution").then(|| "99".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(2));
     }
 }

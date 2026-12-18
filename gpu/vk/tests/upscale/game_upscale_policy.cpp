@@ -135,47 +135,48 @@ TEST_CASE("a card with native matrix multiplies runs every gameplay network") {
 }
 
 TEST_CASE("software multiplies: 100% runs the kept network, 75% is replaced by the stand-in, the rest are left out") {
-  CHECK(path(1, software()) == Path::Software);
-  CHECK(path(9, software()) == Path::Software);   // (92% snaps to 100%)
-  for (int r : {0, 2, 8, 3, 5, 4, 6, 7}) CHECK_MESSAGE(path(r, software()) == Path::Fallback, "resolution ", r);
+  CHECK(path(12, software()) == Path::Software);
+  CHECK(path(11, software()) == Path::Software);   // (92% snaps to 100%)
+  CHECK(path(10, software()) == Path::Software);   // (83% runs 100% network)
+  for (int r : {0, 9, 8, 7, 6, 5, 4}) CHECK_MESSAGE(path(r, software()) == Path::Fallback, "twelfth ", r);
   gup::Inputs no_stand_in = software();
   no_stand_in.env_taau_keys = "-";
-  CHECK(path(2, no_stand_in) == Path::Software);
-  CHECK(path(3, no_stand_in) == Path::Fallback);   // (a fixed share's network is left out: not kept)
+  CHECK(path(9, no_stand_in) == Path::Software);
+  CHECK(path(8, no_stand_in) == Path::Fallback);   // (a fixed share's network is left out: not kept)
   gup::Inputs no_push = software();
   no_push.push_descriptor = false;
-  CHECK(path(2, no_push) == Path::Software);
-  CHECK(path(3, no_push) == Path::Fallback);
+  CHECK(path(9, no_push) == Path::Software);
+  CHECK(path(8, no_push) == Path::Fallback);
 }
 
 TEST_CASE("switches and missing features that leave the networks out") {
   gup::Inputs in = rtx();
   in.shader_f16 = false;
-  for (int r : {1, 2}) CHECK(path(r, in) == Path::Fallback);
+  for (int r : {12, 9}) CHECK(path(r, in) == Path::Fallback);
   in = rtx(), in.no_f16 = true;
-  for (int r : {1, 2}) CHECK(path(r, in) == Path::Fallback);
+  for (int r : {12, 9}) CHECK(path(r, in) == Path::Fallback);
   in = rtx(), in.native_mma = false;
-  for (int r : {1, 2}) CHECK(path(r, in) == Path::Fallback);
+  for (int r : {12, 9}) CHECK(path(r, in) == Path::Fallback);
   in = rtx(), in.env_taau_keys = "9dc98871eb7fc101";   // (the 100% network chosen for the stand-in)
-  CHECK(path(1, in) == Path::Fallback);
-  CHECK(path(2, in) == Path::Native);
+  CHECK(path(12, in) == Path::Fallback);
+  CHECK(path(9, in) == Path::Native);
   in = software(), in.env_network_keep = "-";
-  CHECK(path(1, in) == Path::Fallback);
+  CHECK(path(12, in) == Path::Fallback);
 }
 
 TEST_CASE("a WMMA16 network that fails the fit check: kept ones run the software multiplies, the others are left out") {
   gup::Inputs in = wmma16();
   in.wmma16_fits = false;
-  CHECK(path(1, in) == Path::Software);
-  CHECK(path(2, in) == Path::Software);
-  CHECK(path(3, in) == Path::Fallback);
+  CHECK(path(12, in) == Path::Software);
+  CHECK(path(9, in) == Path::Software);
+  CHECK(path(8, in) == Path::Fallback);
   in = wmma16(), in.cached_left_out = true;   // (a rejection the left-out file holds)
-  CHECK(path(3, in) == Path::Fallback);
-  CHECK(path(1, in) == Path::Fallback);
+  CHECK(path(8, in) == Path::Fallback);
+  CHECK(path(12, in) == Path::Fallback);
 }
 
 TEST_CASE("the network follows the renderer's effective resolution, not the saved row") {
-  // (resolution values, upscaler_rows.h kPercent: 0 Auto, 1 100%, 2 75%, 3 67%, 4 50%, 5 58%, 6 33%, 7 42%, 8 83%, 9 92%)
+  // (canonical twelfths: 0 Auto, 4 33%, 5 42%, 6 50%, 7 58%, 8 67%, 9 75%, 10 83%, 11 92%, 12 100%)
   // Auto under host DRS starts Game's own at 100%: the 100% network, which the software multiplies run (F7)
   mkwvk::drs::State st;
   const int auto_id = mkwvk::drs::effective_resolution(st, 0, ur::GAME, false, true);
@@ -184,26 +185,28 @@ TEST_CASE("the network follows the renderer's effective resolution, not the save
   CHECK(path(auto_id, software()) == Path::Software);
   CHECK(path(0, software()) == Path::Fallback);   // (the saved row: Auto, the 75% network: the old, wrong report)
   // Strictly ascending numerical resolution order (33%..100%) snaps monotonically under Game's own
-  const int ascending[] = {6, 7, 4, 5, 3, 2, 8, 9, 1};
   const int expected_pct[] = {33, 42, 50, 58, 67, 75, 83, 92, 100};
   int prev_snapped_pct = 0;
-  for (size_t i = 0; i < 9; i++) {
-    CHECK(ur::percent(ascending[i]) == expected_pct[i]);
-    const int snapped_pct = ur::percent(ur::snap_render(ur::GAME, ascending[i]));
+  for (int t = 4; t <= 12; t++) {
+    CHECK(ur::percent(t) == expected_pct[t - 4]);
+    const int snapped_pct = ur::percent(ur::snap_render(ur::GAME, t));
     CHECK(snapped_pct >= prev_snapped_pct);
     prev_snapped_pct = snapped_pct;
   }
-  // Game's own takes only its steps: a saved 58% runs the 50% network, 33% and 42% too, 92% the 100%, 83% the 75%
+  // Direct twelfth mapping includes 42% (5) -> kFixedShare42Key and 83% (10) -> kGameplay100Key
+  CHECK(gup::gameplay_key_for_resolution(5) == gup::kFixedShare42Key);
+  CHECK(gup::gameplay_key_for_resolution(10) == gup::kGameplay100Key);
+  // Game's own takes only its steps: a saved 58% runs the 50% network, 33% and 42% too, 83% and 92% the 100%
   const auto key_of = [](int saved) { return gup::gameplay_key_for_resolution(ur::snap_render(ur::GAME, saved)); };
-  CHECK(key_of(6) == gup::kFixedShare50Key);
-  CHECK(key_of(7) == gup::kFixedShare50Key);
   CHECK(key_of(4) == gup::kFixedShare50Key);
   CHECK(key_of(5) == gup::kFixedShare50Key);
-  CHECK(key_of(3) == gup::kFixedShare67Key);
-  CHECK(key_of(2) == gup::kGameplay75Key);
-  CHECK(key_of(8) == gup::kGameplay75Key);
-  CHECK(key_of(9) == gup::kGameplay100Key);
-  CHECK(key_of(1) == gup::kGameplay100Key);
+  CHECK(key_of(6) == gup::kFixedShare50Key);
+  CHECK(key_of(7) == gup::kFixedShare50Key);
+  CHECK(key_of(8) == gup::kFixedShare67Key);
+  CHECK(key_of(9) == gup::kGameplay75Key);
+  CHECK(key_of(10) == gup::kGameplay100Key);
+  CHECK(key_of(11) == gup::kGameplay100Key);
+  CHECK(key_of(12) == gup::kGameplay100Key);
   // (host DRS off, Auto saved: the game's own dynamic size, the 75% network)
   CHECK(gup::gameplay_key_for_resolution(ur::snap_render(ur::GAME, 0)) == gup::kGameplay75Key);
 }

@@ -154,6 +154,10 @@ fn the_quality_presets_rows_are_a_layer_under_the_file() {
     assert_eq!(back.doc.value_text("sharpness"), Some("30"), "the preset's, read back");
     let custom = write(&lines("quality_preset=2\nsharpness=45\n"), &s, &BTreeMap::new());
     assert!(custom.contains("sharpness = 45"), "the player's own over the preset's\n{custom}");
+    let back_default = write(&lines("quality_preset=2\nsharpness=0\n"), &s, &BTreeMap::new());
+    assert!(back_default.contains("sharpness = 0"), "explicit default kept over preset fill\n{back_default}");
+    let reloaded = read(&back_default, &s).expect("read");
+    assert_eq!(reloaded.doc.value_text("sharpness"), Some("0"), "explicit default survives reload over preset fill");
 }
 
 #[test]
@@ -293,4 +297,54 @@ fn the_menu_theme_is_named_and_a_mods_theme_not_there_is_kept() {
     assert_eq!(values["menu_theme"], crate::options_store::Saved::Int(0));
     crate::options_store::write_values(&mut doc, &decls, &values);
     assert_eq!(doc.value_text("menu_theme"), Some("me/gone:theme"));
+}
+
+#[test]
+fn resolution_reads_percent_strings_and_round_trips_legacy_ids() {
+    let s = schema();
+    let r = read("[\"system/graphics\"]\nresolution = \"67%\"\n", &s).expect("TOML");
+    assert!(r.dropped.is_empty(), "{:?}", r.dropped);
+    assert_eq!(r.doc.value_text("resolution"), Some("8"), "67% decodes to canonical 8/12");
+    let written = write(&r.doc, &s, &BTreeMap::new());
+    let t: Table = written.parse().expect("TOML");
+    assert_eq!(t["system/graphics"]["resolution"].as_integer(), Some(3), "writes legacy disk id 3\n{written}");
+
+    let mut bad = Vec::new();
+    let (cli_pct, _) = crate::run_set::parse("system/graphics:resolution=67%");
+    let o_pct = overrides(&s, &cli_pct, &[], &BTreeMap::new(), &mut bad);
+    assert!(bad.is_empty(), "{bad:?}");
+    assert_eq!(o_pct, vec![("resolution".to_owned(), "8".to_owned())]);
+
+    let (cli_legacy, _) = crate::run_set::parse("system/graphics:resolution=3");
+    let o_legacy = overrides(&s, &cli_legacy, &[], &BTreeMap::new(), &mut bad);
+    assert!(bad.is_empty(), "{bad:?}");
+    assert_eq!(o_legacy, vec![("resolution".to_owned(), "8".to_owned())]);
+
+    // Exhaustive 0..=9 legacy TOML round-trip -> canonical twelfth -> legacy TOML.
+    for legacy in 1..host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT as i64 {
+        let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(legacy);
+        let toml_in = format!("[\"system/graphics\"]\nresolution = {legacy}\n");
+        let parsed = read(&toml_in, &s).expect("TOML");
+        assert!(parsed.dropped.is_empty(), "{legacy}: {:?}", parsed.dropped);
+        assert_eq!(parsed.doc.value_text("resolution"), Some(twelfth.to_string().as_str()));
+        let toml_out = write(&parsed.doc, &s, &BTreeMap::new());
+        let tbl: Table = toml_out.parse().expect("TOML");
+        assert_eq!(tbl["system/graphics"]["resolution"].as_integer(), Some(legacy), "round-trip {legacy}");
+    }
+    // Auto (0) is default and omitted when written back without a preset overriding it.
+    let auto = read("[\"system/graphics\"]\nresolution = \"auto\"\n", &s).expect("TOML");
+    assert_eq!(auto.doc.value_text("resolution"), Some("0"));
+    assert!(!write(&auto.doc, &s, &BTreeMap::new()).contains("resolution"));
+
+    // With a preset that fills a fixed scale (Balanced -> 100%), an explicit Auto (0) must survive save + reload.
+    let preset_auto =
+        read("[\"system/graphics\"]\nquality_preset = \"balanced-8gb\"\nresolution = \"auto\"\nsharpness = 45\n", &s)
+            .expect("TOML");
+    assert!(preset_auto.dropped.is_empty(), "{:?}", preset_auto.dropped);
+    assert_eq!(preset_auto.doc.value_text("resolution"), Some("0"));
+    let saved = write(&preset_auto.doc, &s, &BTreeMap::new());
+    let tbl: Table = saved.parse().expect("TOML");
+    assert_eq!(tbl["system/graphics"]["resolution"].as_integer(), Some(0), "explicit auto kept under preset: {saved}");
+    let reloaded = read(&saved, &s).expect("TOML");
+    assert_eq!(reloaded.doc.value_text("resolution"), Some("0"), "reloaded resolution stays Dynamic (0)");
 }

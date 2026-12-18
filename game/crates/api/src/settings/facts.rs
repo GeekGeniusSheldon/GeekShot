@@ -83,9 +83,9 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // (the Ray tracing preset by its rows, ray_tracing::CUSTOM for none)
     ("rayTracing.preset", &["rt_*"]),
     // (the 3D's width and height at Render resolution value `value` under the Upscaler now, at the picture shown:
-    // the renderer's own size (LsRendererStatus.render_size), 0 at Auto or a value past the row)
-    ("render.w", &["value", "status.renderSize"]),
-    ("render.h", &["value", "status.renderSize"]),
+    // the renderer's own size (LsRendererStatus.render_size[0] + running_upscaler), 0 at Auto or a value past the row)
+    ("render.w", &["value", "status.renderSize", "dlss"]),
+    ("render.h", &["value", "status.renderSize", "dlss"]),
     // (the 3D's size at Dynamic res. min.'s choice `value`: its share (DRS_MIN_TWELFTHS) of the 100% size, as Dynamic
     // resolution draws it under the Upscaler, not snapped to the fixed ladder)
     ("drsMin.w", &["value", "status.renderSize", "dlss"]),
@@ -309,30 +309,46 @@ impl Ctx<'_> {
             }
             "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
-                let axis = usize::from(name == "render.h");
-                // (slot 0 is the picture's whole size, not Auto's: Auto has none)
-                let size = usize::try_from(self.value)
-                    .ok()
-                    .filter(|&v| v > 0)
-                    .and_then(|v| self.status.and_then(|s| s.render_size.get(v)));
-                Val::Int(size.map_or(0, |z| i64::from(z[axis])))
-            }
-            "drsMin.w" | "drsMin.h" => {
-                // (Dynamic resolution's stops are not the fixed ladder's: the floor's own share of the picture's whole
-                // size (render_size's slot 0, not 100%'s, which DLSS, FSR 4 and XeSS snap to 92%), as gpu/vk/upscaler_rows.h share_size cuts it; Game's own goes no lower than 50%, DLSS skips 42%)
-                let Some(&k) = usize::try_from(self.value).ok().and_then(|v| DRS_MIN_TWELFTHS.get(v)) else {
-                    return Some(Val::Int(0));
-                };
-                let k = match get("dlss").unwrap_or(0) {
-                    0 => k.max(6),
-                    1 if k == 5 => 6,
-                    _ => k,
-                };
+                // (slot 0 is the picture's whole size; snap to the exact running upscaler as the renderer does)
                 let full = self
                     .status
                     .and_then(|s| s.render_size.first())
                     .map_or([0, 0], |z| [u32::from(z[0]), u32::from(z[1])]);
-                Val::Int(i64::from(if name == "drsMin.h" { full[1] * k / 12 } else { (full[0] * k).div_ceil(12) }))
+                let running = self
+                    .status
+                    .and_then(|s| (s.running_upscaler > 0).then(|| i64::from(s.running_upscaler - 1)))
+                    .or_else(|| get("dlss"))
+                    .unwrap_or(0);
+                let twelfth = if self.value == 0 {
+                    0
+                } else if host_sys::upscaler_spec::is_legacy_native_aa(running) {
+                    if host_sys::scale_twelfth::is_fixed_twelfth(self.value) { 12 } else { 0 }
+                } else {
+                    let spec = host_sys::upscaler_spec::spec_of_legacy(running);
+                    i64::from(host_sys::upscaler_spec::snap_twelfth(spec.manual_twelfths, self.value))
+                };
+                let (w, h) = host_sys::scale_twelfth::size_of_twelfth(full[0], full[1], twelfth);
+                Val::Int(i64::from(if name == "render.h" { h } else { w }))
+            }
+            "drsMin.w" | "drsMin.h" => {
+                // (Dynamic resolution's floor share of the picture's whole size (render_size[0]), rounded up on both
+                // axes matching C++ share_size, clamped by the active running upscaler's spec)
+                let Some(&k) = usize::try_from(self.value).ok().and_then(|v| DRS_MIN_TWELFTHS.get(v)) else {
+                    return Some(Val::Int(0));
+                };
+                let running = self
+                    .status
+                    .and_then(|s| (s.running_upscaler > 0).then(|| i64::from(s.running_upscaler - 1)))
+                    .or_else(|| get("dlss"))
+                    .unwrap_or(0);
+                let spec = host_sys::upscaler_spec::spec_of_legacy(running);
+                let k = host_sys::upscaler_spec::effective_drs_min_twelfth(spec, i64::from(k));
+                let full = self
+                    .status
+                    .and_then(|s| s.render_size.first())
+                    .map_or([0, 0], |z| [u32::from(z[0]), u32::from(z[1])]);
+                let (w, h) = host_sys::scale_twelfth::size_of_twelfth(full[0], full[1], i64::from(k));
+                Val::Int(i64::from(if name == "drsMin.h" { h } else { w }))
             }
             _ => return None,
         })

@@ -70,23 +70,23 @@ TEST_CASE("Auto (this PC) tells a handheld, and which Deck, from the machine and
     // menu's 100%, which on a Deck is the panel's own 1280x800: its Output resolution is its screen (output.rs
     // default_size). Docked, the row is still 100% of the Output resolution that display gets, as on any PC: the Deck's
     // picture is not held down to the panel by this row, and the row's arms say so out loud
-    check("Steam Deck OLED", I, "AMD Custom GPU 0932 (RADV VANGOGH)", "1", 1, 1, 1, 6144, ::gpu_clock::kDeckOled, 1280, 800,
+    check("Steam Deck OLED", I, "AMD Custom GPU 0932 (RADV VANGOGH)", "1", 1, 1, 12, 6144, ::gpu_clock::kDeckOled, 1280, 800,
           ::DECK_ID_OLED);
     // (a Deck whose driver answers by a name this build has never seen - a Mesa version that renames the APU, or a build
     // string we do not match - is still a Deck, because the machine says so: the panel's own 100% either way)
-    check("Steam Deck OLED, its GPU under a name we do not know", I, "AMD Radeon Graphics (RADV VANGOGH)", "1", 1, 1, 1,
+    check("Steam Deck OLED, its GPU under a name we do not know", I, "AMD Radeon Graphics (RADV VANGOGH)", "1", 1, 1, 12,
           6144, ::gpu_clock::kDeckOled, 1280, 800, ::DECK_ID_OLED);
-    check("Steam Deck LCD outside Steam", I, "AMD Custom GPU 0405 (RADV VANGOGH)", nullptr, 1, 1, 1, 6144, ::gpu_clock::kDeckLcd, 1280, 800,
+    check("Steam Deck LCD outside Steam", I, "AMD Custom GPU 0405 (RADV VANGOGH)", nullptr, 1, 1, 12, 6144, ::gpu_clock::kDeckLcd, 1280, 800,
           ::DECK_ID_LCD);
-    check("Steam Deck LCD docked at 1440p", I, "AMD Custom GPU 0405 (RADV VANGOGH)", "1", 1, 1, 1, 6144, ::gpu_clock::kDeckLcd, 2560, 1440,
+    check("Steam Deck LCD docked at 1440p", I, "AMD Custom GPU 0405 (RADV VANGOGH)", "1", 1, 1, 12, 6144, ::gpu_clock::kDeckLcd, 2560, 1440,
           ::DECK_ID_LCD);
-    check("Steam Deck OLED docked at 4K", I, "AMD Custom GPU 0932 (RADV VANGOGH)", "1", 1, 1, 1, 6144, ::gpu_clock::kDeckOled, 3840, 2160,
+    check("Steam Deck OLED docked at 4K", I, "AMD Custom GPU 0932 (RADV VANGOGH)", "1", 1, 1, 12, 6144, ::gpu_clock::kDeckOled, 3840, 2160,
           ::DECK_ID_OLED);
     // (a machine whose firmware says Jupiter is a handheld whatever its renderer answers by, integrated or not: the model
     // name is the device's own answer, so a Deck whose APU is passed through or reported as some other card still gets
     // Minimum's tier with the panel's 100%, and not a desktop's tier with a Deck's row bolted onto it)
     check("Jupiter by firmware, its renderer reporting a discrete card", D, "AMD Radeon RX 6600 (RADV NAVI23)", nullptr, 1, 1,
-          1, 8176, ::gpu_clock::kDeckLcd, 2560, 1440, ::DECK_ID_LCD);
+          12, 8176, ::gpu_clock::kDeckLcd, 2560, 1440, ::DECK_ID_LCD);
     // (a handheld that is not a Deck keeps Minimum's own Render resolution: the rule is measured on Decks. Steam's flag on an
     // integrated GPU still makes it a handheld, which is what the SteamDeck=1 branch is for, so its answer is pinned)
     check("another integrated GPU under Steam's Gaming Mode", I, "AMD Radeon 780M (RADV PHOENIX)", "1", 1, 1, 0, 8192, ::gpu_clock::kNotDeck, 1280, 800);

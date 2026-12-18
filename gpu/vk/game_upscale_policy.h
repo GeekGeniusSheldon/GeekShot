@@ -13,22 +13,24 @@ inline constexpr uint64_t kGameplay100Key = 0x9dc98871eb7fc101ull;
 inline constexpr uint64_t kFixedShare67Key = 0x6676619641320ba7ull;
 inline constexpr uint64_t kFixedShare58Key = 0xf10782f9e58b6a7cull;
 inline constexpr uint64_t kFixedShare50Key = 0x72ba090c70fe2614ull;
+inline constexpr uint64_t kFixedShare42Key = 0x19346f9c9299279eull;
 inline constexpr uint64_t kFixedShare33Key = 0x0775215f8da720e6ull;
 
 inline constexpr const char* kDefaultKeepKeys = "fd029a317a9a4b94,9dc98871eb7fc101";
 
-/// The gameplay network the renderer runs at Render resolution value `resolution` (upscaler_rows.h kPercent): the effective one
+/// The gameplay network the renderer runs at Render resolution twelfth `twelfth` (0 = Auto, 4..=12 = 33%..=100%): the effective one
 /// (options.h effective_resolution_id), not the saved row, so Auto under host DRS is its stop and Game's own snapped steps count.
-inline uint64_t gameplay_key_for_resolution(int resolution) {
-    switch (resolution) {
-    case 1:
-    case 9: return kGameplay100Key;    // 100% (and 92% snapped to 100% under Game's own)
-    case 3: return kFixedShare67Key;   // 67%
-    case 5: return kFixedShare58Key;   // 58%
-    case 4:
-    case 7: return kFixedShare50Key;   // 50% (and 42% snapped to 50% under Game's own)
-    case 6: return kFixedShare33Key;   // 33%
-    default: return kGameplay75Key;    // Auto / 75% / 83% snapped to 75%
+inline uint64_t gameplay_key_for_resolution(int twelfth) {
+    switch (twelfth) {
+    case 12:
+    case 11:
+    case 10: return kGameplay100Key;    // 100% (and 92%/83% snapped to 100% under Game's own)
+    case 8: return kFixedShare67Key;    // 67%
+    case 7: return kFixedShare58Key;    // 58%
+    case 6: return kFixedShare50Key;    // 50%
+    case 5: return kFixedShare42Key;    // 42%
+    case 4: return kFixedShare33Key;    // 33%
+    default: return kGameplay75Key;     // Auto / 75%
     }
 }
 

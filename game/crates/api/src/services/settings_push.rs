@@ -390,6 +390,7 @@ pub(crate) fn status_facts(s: Option<&host_sys::settings_link::LsRendererStatus>
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         s.render_size.hash(&mut h);
+        s.running_upscaler.hash(&mut h);
         i64::from_ne_bytes(h.finish().to_ne_bytes())
     });
 }

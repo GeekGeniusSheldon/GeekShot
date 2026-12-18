@@ -1,0 +1,160 @@
+# Single source of truth for Longshot's upscaling engines.
+# Run `cargo run -p schema-gen` after edits to regenerate:
+#   - gpu/vk/upscaler_spec.h
+#   - game/crates/host-sys/src/upscaler_spec.rs
+#   - game/mods/menu/src/upscaler_spec.ts
+# Checked in CI by `cargo run -q -p schema-gen --locked -- --check`.
+# Note: drs_min_twelfth is derived by schema-gen as supported_twelfths[0].
+
+[[upscaler]]
+id = "game"
+label = "Game's own"
+short_name = "Built-in"
+temporal = false
+family = "none"
+cap = ""
+supported_twelfths = [6, 7, 8, 9, 10, 11, 12]
+manual_twelfths = [6, 8, 9, 10, 12]
+auto_tune_twelfths = [6, 8, 9, 12]
+auto_tune_max_twelfth = 12
+lod_bias_policy = "spatial_zero"
+mode_naming = "none"
+supports_neural_rendering = false
+supports_streamline_fg = false
+legacy_ini_id = 0
+legacy_toml_name = "game-s-own"
+
+[[upscaler]]
+id = "dlss"
+label = "NVIDIA DLSS"
+short_name = "DLSS"
+temporal = true
+family = "dlss"
+cap = "dlss"
+supported_twelfths = [4, 6, 7, 8, 9, 10, 11]   # NGX skips 5 (42%); R3 adds 12
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11]      # R3 adds 12 (Native AA)
+auto_tune_twelfths = [4, 6, 7, 8]
+auto_tune_max_twelfth = 8
+lod_bias_policy = "temporal_offset"
+mode_naming = "standard"
+supports_neural_rendering = true
+supports_streamline_fg = true
+legacy_ini_id = 1
+legacy_toml_name = "nvidia-dlss"
+legacy_native_aa_ini_id = 2
+legacy_native_aa_toml_name = "nvidia-dlaa"
+native_aa_label = "DLAA"
+
+[[upscaler]]
+id = "fsr3"
+label = "AMD FSR 3.1"
+short_name = "FSR 3.1"
+temporal = true
+family = "fsr"
+cap = "fsr3"
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11, 12]
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_max_twelfth = 8
+lod_bias_policy = "temporal_offset"
+mode_naming = "standard"
+supports_neural_rendering = true
+supports_streamline_fg = false
+legacy_ini_id = 3
+legacy_toml_name = "amd-fsr-3-1"
+
+[[upscaler]]
+id = "fsr4"
+label = "AMD FSR 4"
+short_name = "FSR 4"
+temporal = true
+family = "fsr"
+cap = "fsr4"
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11] # R3 adds 12
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11]       # R3 adds 12 (Native AA)
+auto_tune_twelfths = [4, 6, 7, 8]
+auto_tune_max_twelfth = 8
+lod_bias_policy = "temporal_offset"
+mode_naming = "standard"
+supports_neural_rendering = true
+supports_streamline_fg = false
+legacy_ini_id = 4
+legacy_toml_name = "amd-fsr-4"
+legacy_native_aa_ini_id = 5
+legacy_native_aa_toml_name = "amd-fsr-4-native-aa"
+native_aa_label = "FSR 4 Native AA"
+
+[[upscaler]]
+id = "xess"
+label = "Intel XeSS"
+short_name = "XeSS"
+temporal = true
+family = "xess"
+cap = "xess"
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11] # R3 adds 12
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11]       # R3 adds 12 (Native AA)
+auto_tune_twelfths = [4, 6, 7, 8]
+auto_tune_max_twelfth = 8
+lod_bias_policy = "temporal_zero"
+mode_naming = "xess"
+supports_neural_rendering = false
+supports_streamline_fg = false
+legacy_ini_id = 7
+legacy_toml_name = "intel-xess"
+legacy_native_aa_ini_id = 8
+legacy_native_aa_toml_name = "intel-xess-native-aa"
+native_aa_label = "XeSS Native AA"
+
+[[upscaler]]
+id = "sgsr2"
+label = "Snapdragon GSR 2"
+short_name = "GSR 2"
+temporal = true
+family = "none"
+cap = "sgsr2"
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11, 12]
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_max_twelfth = 8
+lod_bias_policy = "temporal_offset"
+mode_naming = "standard"
+supports_neural_rendering = false
+supports_streamline_fg = false
+legacy_ini_id = 9
+legacy_toml_name = "snapdragon-gsr-2"
+
+[[upscaler]]
+id = "mako"
+label = "MAKO Scaler"
+short_name = "MAKO"
+temporal = false
+family = "none"
+cap = ""
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11, 12]
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_max_twelfth = 12
+lod_bias_policy = "spatial_zero"
+mode_naming = "standard"
+supports_neural_rendering = false
+supports_streamline_fg = false
+legacy_ini_id = 10
+legacy_toml_name = "mako-scaler"
+
+[[upscaler]]
+id = "off"
+label = "Off (no upscaling)"
+short_name = "off"
+temporal = false
+family = "none"
+cap = ""
+supported_twelfths = [4, 5, 6, 7, 8, 9, 10, 11, 12]
+manual_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_twelfths = [4, 6, 7, 8, 9, 10, 11, 12]
+auto_tune_max_twelfth = 12
+lod_bias_policy = "spatial_zero"
+mode_naming = "none"
+supports_neural_rendering = false
+supports_streamline_fg = false
+legacy_ini_id = 6
+legacy_toml_name = "off-no-upscaling"

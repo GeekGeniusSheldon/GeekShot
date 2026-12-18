@@ -73,10 +73,10 @@ function ResolutionRow({ d, s, style, focus }: RowProps) {
   const rawLabels = stops.length ? textsOf(d, stops) : [];
   const labels = fullScale ? rawLabels : rawLabels.map((text, i) => withNote(d, s, stops[i]!, text));
   const { choices, index } = resolutionChoices(d, upscaler, s.value, t, labels, !dlssLocked);
-  const options = choices.map((c) => fullScale && c.resolution === null ? withNote(d, s, 1, c.label) : c.label);
+  const options = choices.map((c) => fullScale && c.resolution === null ? withNote(d, s, 12, c.label) : c.label);
   const help = helpOf(d, s);
   const disabled = s.fixed || s.locked !== "" || (fullScale && dlssLocked);
-  const fixedReset = snapRenderResolution(upscaler, d.default !== 0 ? d.default : FIXED_RESOLUTION_DEFAULT);
+  const fixedReset = snapRenderResolution(upscaler, FIXED_RESOLUTION_DEFAULT);
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
@@ -560,7 +560,7 @@ function SettingLineOf(props: RowProps): UiNode {
             set(d, on ? 1 : 0);
         }} />;
     case "choice": {
-      const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 0 && d.hi === 9 ? ResolutionRow
+      const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 4 && d.hi === 12 ? ResolutionRow
         : d.key === "dlss" && d.lo === 0 ? UpscalerRow : d.key === OUTPUT_RES ? OutputResRow : ChoiceRow;
       if (d.verb) {
         // (a choice a press acts on: its verb a row of its own under it)

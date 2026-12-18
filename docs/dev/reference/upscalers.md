@@ -8,8 +8,19 @@ are paced and presented is in [architecture](architecture.md#frame-generations-p
 
 ## The engines
 
-The Upscaler row's values are in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h). Saved values never change meaning,
-so new engines are added at the end.
+The declarative upscaler table lives in [`game/upscalers.toml`](../../../game/upscalers.toml), and `schema-gen` generates the
+runtime C++, Rust, and TypeScript tables (`gpu/vk/upscaler_spec.h`, `game/crates/host-sys/src/upscaler_spec.rs`, and
+`game/mods/menu/src/upscaler_spec.ts`). The Upscaler row's legacy IDs are in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h)
+and never change meaning, so new engines are added at the end.
+
+In memory and across the host–renderer contract ([`vk_api.h`](../../../gpu/vk/vk_api.h)), render resolution is
+represented in monotonic twelfths (`0` = Dynamic/Auto, `4..=12` = `33%..=100%`; see `gpu/vk/scale_twelfth.h` and
+`game/crates/host-sys/src/scale_twelfth.rs`). `LsSettings.resolution` and `LsCapabilities.auto_resolution` carry twelfths,
+`LsRendererStatus.render_size[0]` carries the output picture size, and `LsRendererStatus.running_upscaler` carries the exact
+active upscaler (`upscaler() + 1`, `0` when unknown) so menu size notes match renderer snapping and fallback. On disk,
+[`upscaler_legacy_codec.rs`](../../../game/crates/host-sys/src/upscaler_legacy_codec.rs) keeps legacy `0..=9` integers: the
+migration reads them from `longshot_options.ini` and `launcher.ini` into twelfths, and the settings writer encodes twelfths back
+to them in `settings.toml`, so a downgrade still reads the file.
 
 | Value | Upscaler | Code | Needs |
 |---|---|---|---|

@@ -50,7 +50,10 @@ TEST_CASE("presets, the menu's names, the library's folders, RX_VK_XESS") {
         CAPTURE(p);
         CHECK((!a || !b ? a == b : std::strcmp(a, b) == 0));
     }
-    for (int s : ur::kSlider) NAMED("every slider stop has a name", ur::xess_mode_name(s) != nullptr);
+    const auto& xess_spec = mkwvk::upscaler_spec::spec_of(mkwvk::upscaler_spec::Upscaler::Xess);
+    for (int s = mkwvk::scale_twelfth::kMinTwelfth; s <= mkwvk::scale_twelfth::kMaxTwelfth; s++)
+        if (mkwvk::upscaler_spec::has_twelfth(xess_spec.manual_twelfths, s))
+            NAMED("every slider stop has a name", ur::xess_mode_name(s) != nullptr);
     NAMED("Auto has none", !xr::share_name(0) && !ur::xess_mode_name(0));
     // where libxess.dll is looked for
     auto d = xr::library_dirs("C:\\xess", "C:\\ls\\bin", "C:\\game");

@@ -1082,7 +1082,7 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
     if let Some(c) = f.short("codec", 16)? {
         n.codec = Codec::by_name(&c)
             .filter(|c| *c != Codec::Binding)
-            .ok_or("\"codec\" is int, size, device, monitor, mic, gpu, aspect, view, language or preset")?;
+            .ok_or("\"codec\" is int, size, device, monitor, mic, gpu, aspect, view, language, outputText, preset, theme or resolution")?;
         if !matches!(spec.store, Store::Options) && n.codec != Codec::View {
             return Err("\"codec\" is for a setting kept in the options file (store = \"options\")".into());
         }
@@ -1091,10 +1091,17 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         if !choice {
             return Err("\"first\" is for a choice".into());
         }
+        if n.codec == Codec::Resolution {
+            return Err("\"codec\" \"resolution\" implies offset 4 and must omit \"first\"".into());
+        }
         n.first = first
             .as_i64()
             .filter(|v| (-1000..=1000).contains(v))
             .ok_or("\"first\" is a whole number, -1000 to 1000")?;
+    } else if n.codec == Codec::Resolution {
+        // Canonical fixed twelfths start at 4 (33%..=100%), while legacy options files and the control bridge use
+        // 0..=9 via Codec::Resolution. Omitting `first` in mod.toml keeps raw readers from shifting bridge values.
+        n.first = 4;
     }
     if let Some(l) = f.get("shownIn") {
         if spec.shown_if.is_none() {

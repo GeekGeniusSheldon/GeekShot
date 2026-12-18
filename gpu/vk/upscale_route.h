@@ -49,27 +49,18 @@ bool latest(Sample* out, int64_t max_age_ns);
 // rows as set: the record says what drew, these only what was asked for (an engine that did not draw, Auto). English on
 // purpose: screenshots and bug reports use the same words in every language
 inline const char* engine_name(int u) {
-    namespace ur = upscaler_rows;
-    switch (u) {
-    case ur::DLSS: return "DLSS";
-    case ur::DLAA: return "DLAA";
-    case ur::FSR3: return "FSR 3.1";
-    case ur::FSR4: case ur::FSR4_AA: return "FSR 4";
-    case ur::XESS: case ur::XESS_AA: return "XeSS";
-    case ur::OFF: return "off";
-    case ur::SGSR2: return "GSR 2";
-    case ur::MAKO: return "MAKO";
-    default: return "Built-in";
-    }
+    const auto& sp = upscaler_spec::spec_of_legacy(u);
+    if (u == upscaler_rows::DLAA && sp.native_aa_label) return sp.native_aa_label;
+    return sp.short_name;
 }
 
 /// The Render resolution stop a width share is (within a point), as the engine names it; null when none
 inline const char* stop_name(int engine, int share) {
     namespace ur = upscaler_rows;
-    for (int v = 1; v < ur::kValues; v++) {
-        const int p = ur::percent(v);
-        if (p <= 0 || p >= 100 || share < p - 1 || share > p + 1) continue;
-        return ur::is_xess(engine) ? ur::xess_mode_name(v) : ur::dlss_mode_name(v);
+    for (int twelfth = scale_twelfth::kMinTwelfth; twelfth < scale_twelfth::kMaxTwelfth; twelfth++) {
+        const int p = scale_twelfth::percent_of_twelfth(twelfth);
+        if (share < p - 1 || share > p + 1) continue;
+        return ur::is_xess(engine) ? ur::xess_mode_name(twelfth) : ur::dlss_mode_name(twelfth);
     }
     return nullptr;
 }
