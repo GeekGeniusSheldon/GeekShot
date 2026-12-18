@@ -17,7 +17,7 @@ between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    i
 
 [[init_body_head.mutant]]
 name = "the host's settings not taken before load_global"
-replace = [["(void)apply_settings_snapshot(host->game_settings(), host->game_settings_at_start());", ";"]]
+replace = [["(void)apply_settings_snapshot(now, at_start);", ";"]]
 
 [[init_body_head.mutant]]
 name = "a pre-pause host is accepted with incompatible UI frames"

@@ -34,8 +34,10 @@ static const char* hos_load_error() { return ""; }
     return nullptr;
 }
 static LsSettings now_is, start_is;
-static const LsSettings* give_now() { return &now_is; }
-static const LsSettings* give_start() { return &start_is; }
+// (#3423: the host's start snapshot is what publishes the current one on a cold start, --prepare-shaders: asked first)
+static bool start_asked = false, now_before_start = false;
+static const LsSettings* give_now() { if (!start_asked) now_before_start = true; return &now_is; }
+static const LsSettings* give_start() { start_asked = true; return &start_is; }
 static const LsSettings* give_none() { return nullptr; }
 TEST_CASE("a host with the old UI frames and no pause draw markers is refused before renderer startup") {
     MkwVkHost old{};
@@ -54,6 +56,7 @@ TEST_CASE("load_global finds the host's settings applied, and still runs on a ho
     init_body(&h);
     CHECK_MESSAGE(seen == 1, "load_global ran before the renderer had the game's settings");
     CHECK((taken_now == &now_is && taken_start == &start_is));
+    CHECK_MESSAGE(!now_before_start, "the current snapshot was asked for before the start one: null on a cold start");
     taken_now = taken_start = nullptr, seen = -1;
     h.game_settings = give_none, h.game_settings_at_start = give_none;
     init_body(&h);

@@ -106,6 +106,8 @@ help = "Intel graphics: how many shaders Intel's compiler is given at once. Appl
 store = "options"
 restart = true
 presetExempt = true
+switch = "RX_VK_NO_INTEL_SERIAL"
+switchValues = ["", "*", "0|off|false|no|<empty>"]
 abi = ["renderer"]
 place = { tab = "debug", after = "save_pipeline_list", order = 80 }
 

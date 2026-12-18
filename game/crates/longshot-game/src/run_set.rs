@@ -354,8 +354,10 @@ mod tests {
         // (each switch alone, with a value its setting takes: that setting, and only it, set for the run)
         for d in crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter()) {
             let Some(name) = d.native.switch.clone() else { continue };
-            let tries =
-                ["1", "0", "2", "on"].into_iter().map(str::to_owned).chain(d.native.switch_values.iter().cloned());
+            let tries = ["1", "0", "2", "on"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(d.native.switch_values.iter().flat_map(|v| v.split('|').map(str::to_owned)));
             let Some(text) = tries.into_iter().find(|t| api::settings::decl::switch_value(d, t).is_ok()) else {
                 panic!("{name}: no value of 1, 0, 2, on or its switchValues sets {}", d.key);
             };
@@ -425,6 +427,54 @@ mod tests {
         if let Some(d) = find(&|d| d.native.switch_add == 1) {
             assert_eq!(switch_value(&d, "0").as_deref(), Ok("1"), "a switch's 0 is the setting's 1 (0 is Auto)");
             assert!(switch_value(&d, "x").is_err(), "no number");
+        }
+    }
+
+    #[test]
+    fn the_old_intel_serial_switch_sets_the_intel_shader_compiles_row() {
+        // (#3423: a Launcher or longshot_env.txt that still sets RX_VK_NO_INTEL_SERIAL: =1 side by side, =0 one at a time)
+        let key = ("system/developer".to_owned(), "intel_shader_compiles".to_owned());
+        let d = crate::registry::NATIVE_MODS
+            .iter()
+            .flat_map(|m| m.manifest().settings.iter())
+            .find(|d| d.key == "intel_shader_compiles")
+            .expect("the row");
+        let run = |text: &'static str| switches(|n| (n == "RX_VK_NO_INTEL_SERIAL").then(|| text.to_owned()));
+        assert_eq!(run("1").get(&key), Some(&d.native.saved(1).to_string()), "=1: Side by side");
+        assert_eq!(run("0").get(&key), Some(&d.native.saved(2).to_string()), "=0: One at a time");
+        for on in ["on", "ON", "true", "yes"] {
+            assert_eq!(run(on).get(&key), Some(&d.native.saved(1).to_string()), "={on}: Side by side");
+        }
+        for other in ["2", "maybe", "serial"] {
+            assert_eq!(
+                run(other).get(&key),
+                Some(&d.native.saved(1).to_string()),
+                "={other}: any other value is Side by side, as before"
+            );
+        }
+        assert_eq!(run("").get(&key), Some(&d.native.saved(2).to_string()), "empty: One at a time, as before");
+        for side in ["<empty>", "\n0", "\r0", "<EMPTY>"] {
+            assert_eq!(
+                run(side).get(&key),
+                Some(&d.native.saved(1).to_string()),
+                "={side:?}: Side by side, as the old parser read it"
+            );
+        }
+        for off in [" 0", "\t0 \r\n", "off", "false", "no"] {
+            assert_eq!(run(off).get(&key), Some(&d.native.saved(2).to_string()), "={off}: One at a time");
+        }
+    }
+
+    #[test]
+    fn other_choice_switches_keep_trimming_all_white_space() {
+        // (#3423 review: only the Intel alias reads as the old parser did; RX_VK_GPU_CLOCK="\n0" is still Off)
+        let d = crate::registry::NATIVE_MODS
+            .iter()
+            .flat_map(|m| m.manifest().settings.iter())
+            .find(|d| d.key == "gpu_clock")
+            .expect("the row");
+        for off in ["0", "\n0", " 0\r\n", "\t0"] {
+            assert_eq!(api::settings::decl::switch_value(d, off), Ok(d.native.saved(1).to_string()), "={off:?}: Off");
         }
     }
 

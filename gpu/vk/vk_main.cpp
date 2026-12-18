@@ -2823,8 +2823,13 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     cxx_escape::g_hooks.fatal = fatal_end;   // (vk_replay.cpp's replay_fatal: the crash window reads its "vk: FATAL:")
     // (#2434: the settings before anything reads them. Once: load_global's dlssg_load and create_device ask settings_start();
     // before settings_init, its start pass reads the same snapshots)
-    if (host->game_settings && host->game_settings_at_start)
-        (void)apply_settings_snapshot(host->game_settings(), host->game_settings_at_start());
+    // (the start snapshot in a statement of its own, before the current one: the order of a call's arguments is the compiler's,
+    // and the builder's --prepare-shaders path asks for the current one before the game has published it)
+    if (host->game_settings && host->game_settings_at_start) {
+        const LsSettings* at_start = host->game_settings_at_start();
+        const LsSettings* now = host->game_settings();
+        (void)apply_settings_snapshot(now, at_start);
+    }
     if (!load_global()) {
 #ifdef _WIN32
         logf("vk: load_global failed (Vulkan loader library or vkCreateInstance missing)");

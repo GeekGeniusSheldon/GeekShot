@@ -466,7 +466,7 @@ mod's page: a value the game keeps for itself, such as Auto (this PC)'s fingerpr
 an environment switch; kept, listed by `longshot --list-settings` and set for a run with `LONGSHOT_SET` like any other),
 `switch = "RX_VK_..."` (the environment switch that sets it for a run, as `LONGSHOT_SET` would: read from the game's process
 environment, which the builder makes with `longshot_env.txt` resolved, by `longshot-game` `run_set.rs` `switches`; with
-`switchValues`, a choice's switch value per option, `switchScale`, a slider's multiplier, and `switchAdd`, added to it; [switches](../dev/reference/switches.md#switches-that-set-a-setting)),
+`switchValues`, a choice's switch value per option (an option may list spellings as `a|b`, `*` for any other value, `<empty>` for an empty one; naming `<empty>` also reads the value with the old host parser's white-space trim), `switchScale`, a slider's multiplier, and `switchAdd`, added to it; [switches](../dev/reference/switches.md#switches-that-set-a-setting)),
 and, until input movies name settings by key, a `legacyId` (its old option number).
 
 **The registry.** `longshot-game`'s `build.rs` walks `game/mods/*/` and makes the registry of the native mods
