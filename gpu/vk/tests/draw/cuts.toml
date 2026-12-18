@@ -514,9 +514,6 @@ block = "bool pending_targets_match("
 name = "the depth's layout ignored"
 replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;", "// broken: ignore depth_layout"]]
 
-[[clo_match.mutant]]
-name = "the depth's layout compared for colour clears too"
-replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;", "if (a.depth && a.depth_layout != b.depth_layout) return false;"]]
 
 [clo_begin]
 source = "gpu/vk/vk_draw.cpp"
@@ -553,6 +550,10 @@ replace = [["if (samples & pending_written & ~writes) end_pass(cmd);", "(void)pe
 [clo_color]
 source = "gpu/vk/vk_draw.cpp"
 block = "void clear_color_target("
+
+[[clo_color.mutant]]
+name = "a colour clear of targets with a depth waits for its pass again (#4050)"
+replace = [["        if (!same_open && !at.depth) {", "        if (!same_open) {"]]
 
 [[clo_color.mutant]]
 name = "a clear clipped to nothing returns early"
@@ -600,27 +601,11 @@ replace = [["if (pass().pending.active) end_pass(cmd);", "(void)cmd;"]]
 
 [clo_depth_loop]
 source = "gpu/vk/vk_draw.cpp"
-between = ["    const bool fallback_mesh = ", "    BufferRef mesh_args{};"]
-
-[[clo_depth_loop.mutant]]
-name = "a sampled depth's waiting colour clears always go out"
-replace = [["if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))", "if (false)"]]
+between = ["    for (Texture* t : gfx_depth_sampled()) {", "    BufferRef mesh_args{};"]
 
 [[clo_depth_loop.mutant]]
 name = "a sampled depth's layout checked with its clear still waiting"
-replace = [["            else\n                end_pass(cmd);", "            else\n                (void)0;"]]
-
-[[clo_depth_loop.mutant]]
-name = "colour clears of other targets wait through a sampled depth"
-replace = [["if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))", "if (!ps.pending.ds_aspect)"]]
-
-[[clo_depth_loop.mutant]]
-name = "a fallback mesh draw's clears wait"
-replace = [["t == at.depth && !fallback_mesh && pending_targets_match", "t == at.depth && pending_targets_match"]]
-
-[[clo_depth_loop.mutant]]
-name = "the fallback mesh test inverted"
-replace = [["p.fallback && d.mesh", "p.fallback && !d.mesh"]]
+replace = [["        if (ps.pending.active && ps.pending.at.depth == t) end_pass(cmd);", "        (void)0;"]]
 
 [clo_reader]
 source = "gpu/vk/vk_draw.cpp"

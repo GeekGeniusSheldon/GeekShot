@@ -9214,8 +9214,8 @@ VkImageLayout depth_attachment_layout(bool samples_depth, bool writes_depth, boo
 }
 
 /// Whether the clears waiting are for these targets. The depth's layout counts only while a depth or stencil clear waits
-/// (that one needs ATTACHMENT_OPTIMAL): colour clears alone go into the pass in whatever layout its first draw asks for,
-/// so a draw that only reads the depth takes them with no clear-only pass and no layout change there and back.
+/// (that one needs ATTACHMENT_OPTIMAL). Colour clears wait alone only for targets without a depth (clear_color_target,
+/// #4050), so with a depth attached a depth or stencil clear always waits too.
 bool pending_targets_match(const PendingClears& p, const Targets& b) {
     const Targets& a = p.at;
     if (a.depth_view != b.depth_view || a.n != b.n || a.width != b.width || a.height != b.height ||
@@ -10459,7 +10459,11 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
         bool same_open = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
                          ps.n == at.n && ps.width == at.width && ps.height == at.height;
         for (int i = 0; i < at.n && same_open; i++) same_open = ps.color[i] == at.color_view[i];
-        if (!same_open) {
+        // (#4050) Not when the targets have a depth: a colour's LOAD_OP_CLEAR in a pass with a depth target left an 8x8 block of
+        // that depth holding a plane no draw wrote, on AMD's Windows driver (RX 9070 XT, 26.11.2). The draws after it failed
+        // their depth test there and the game's water read the missing values as a deep volume (a red patch with bloom). Such
+        // a clear opens its pass at once and clears inside it, as before the switch; a depth clear still waits for its pass
+        if (!same_open && !at.depth) {
             PendingClears& pend = pending_clears(cmd, at);
             pend.color_mask |= (uint8_t)(1u << index);
             std::memcpy(&pend.color_val[index], rgba, 16);
@@ -10595,6 +10599,7 @@ void clear_load_op_begin_recording() {
         const int on = env_on_or("RX_VK_CLEAR_LOAD_OP", 1) ? 1 : 0;
         logf("vk: RX_VK_CLEAR_LOAD_OP=%d: %s (HOS_AB may flip it by recording)", on,
              on ? "full-rect clears wait for their pass and go out as its LOAD_OP_CLEAR"
+                  " (a colour clear of targets with a depth: at once, #4050)"
                 : "clears go out at once, as before (vkCmdClearAttachments; a depth clear that opens a pass, by its load op)");
         return on;
     }();
@@ -16441,23 +16446,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     }
     if (depth_fb || prev_depth_fb) descriptors_disturbed();
-    // (a mesh draw on the compute fallback draws in no pass of its own: fallback_record ends the pass, which would send
-    // clears left waiting out then, after t's layout below, and its dispatch would sample t in ATTACHMENT_OPTIMAL)
-    const bool fallback_mesh = p.fallback && d.mesh;
     for (Texture* t : gfx_depth_sampled()) {
         if (!is_depth_texture(t)) continue;
         const VkImageLayout want = (depth_fb && t == at.depth) ? VK_IMAGE_LAYOUT_GENERAL
                                                                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-        if (ps.pending.active && ps.pending.at.depth == t) {
-            // (the clears waiting go out first: their pass attaches t in ATTACHMENT_OPTIMAL and leaves it so, a depth clear
-            // or not, which the check below must see. But colour clears alone, waiting for this draw's own targets, go
-            // into its pass, which attaches t as `want`: no pass is open, so t changes layout here and they wait on. Not
-            // for a fallback mesh draw, which has no pass for them to go into)
-            if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))
-                texture_transition_layout(cmd, t, want);
-            else
-                end_pass(cmd);
-        }
+        // (the clears waiting for a pass that attaches t go out first: that pass attaches t in ATTACHMENT_OPTIMAL and leaves
+        // it so, which the check below must see. They hold t's own clear: a colour clear of targets with a depth never waits,
+        // clear_color_target, #4050)
+        if (ps.pending.active && ps.pending.at.depth == t) end_pass(cmd);
         if (t->layout != want) end_pass(cmd);
         texture_transition_layout(cmd, t, want);
     }
