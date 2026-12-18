@@ -39,6 +39,31 @@ static bool start_asked = false, now_before_start = false;
 static const LsSettings* give_now() { if (!start_asked) now_before_start = true; return &now_is; }
 static const LsSettings* give_start() { start_asked = true; return &start_is; }
 static const LsSettings* give_none() { return nullptr; }
+static bool profile_loaded = false, current_read_too_soon = false;
+static const LsSettings* load_profile() {
+    profile_loaded = true;
+    return &start_is;
+}
+static const LsSettings* current_after_profile_load() {
+    if (profile_loaded) return &now_is;
+    current_read_too_soon = true;
+    return nullptr;
+}
+
+TEST_CASE("renderer startup loads the profile before reading current settings") {
+    MkwVkHost h{};
+    h.version = MKWVK_API_VERSION;
+    h.game_settings_at_start = load_profile;
+    h.game_settings = current_after_profile_load;
+    taken_now = taken_start = nullptr;
+    seen = -1;
+    profile_loaded = current_read_too_soon = false;
+    init_body(&h);
+    CHECK_MESSAGE(!current_read_too_soon, "current settings read before the startup profile was loaded");
+    CHECK(seen == 1);
+    CHECK(taken_now == &now_is);
+    CHECK(taken_start == &start_is);
+}
 TEST_CASE("a host with the old UI frames and no pause draw markers is refused before renderer startup") {
     MkwVkHost old{};
     old.version = MKWVK_API_VERSION + 1;   // (another interface's: 104, before the pause draw markers, was one)

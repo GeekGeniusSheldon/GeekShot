@@ -102,20 +102,11 @@ TEST_CASE("only pipelines draw() made reach the list") {
     const std::string d = src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {");
     CHECK((src_count(d, "graphics_pipeline(*variant, ") == 1 && src_count(d, "graphics_pipeline(") == 4));   // (longshot: the segmented variant's and the retry's too)
     CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 4);
-    int six = 0;   // (pipeline_note with the draw's colour types, a 6th argument: graphics_pipeline's alone)
-    for (size_t at = draw.find("pipeline_note("); at != std::string::npos; at = draw.find("pipeline_note(", at + 1)) {
-        size_t i = at + 14, args = 1;
-        for (int depth = 0; i < draw.size() && (depth || draw[i] != ')'); i++) {
-            depth += (draw[i] == '(' || draw[i] == '[' || draw[i] == '{') - (draw[i] == ')' || draw[i] == ']' || draw[i] == '}');
-            args += !depth && draw[i] == ',';
-        }
-        const std::string call = draw.substr(at, i + 1 - at);
-        if (args >= 6 && !src_has(call, "uint64_t key")) {
-            six++;
-            CHECK(src_has(gp, call));
-        }
-    }
-    CHECK(six == 1);
+    // (one definition and both calls: only play supplies colour types. Preparation asks for confirmation in slot seven)
+    CHECK(src_count(draw, "pipeline_note(") == 3);
+    CHECK(src_count(gp, "pipeline_note(key, p, s, at, topo, color_types)") == 1);
+    const std::string prep = src_block(draw, "void state_list_prepare(");
+    CHECK(src_count(prep, "pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, psycho ? &recorded : nullptr)") == 1);
     for (const char* fn : {"void precompile_run(", "void state_list_prepare("})
         if (src_has(draw, fn)) CHECK((!src_has(src_block(draw, fn), "state_record(") && !src_has(src_block(draw, fn), "graphics_pipeline(")));
     const std::string writers = src_block(draw, "\nvoid state_record(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, const uint8_t color_types[8]) {") + src_block(draw, "\nvoid state_open_locked() {") +

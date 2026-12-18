@@ -73,17 +73,40 @@ namespace v_other {
 
 namespace keycheck {   // (note_key_check: a note whose state now makes another key is passed over, and its key freed once)
 typedef int VkPrimitiveTopology;
-struct Program {};
+struct Program {
+    uint64_t key = 0, variant = 0;
+    struct { uint64_t hash = 0; } seg;
+};
 struct NvnState {};
-struct Targets {};
-struct PipeNote { uint64_t key = 0; NvnState s; uint32_t topo = 0; };
+struct Targets {
+    uint32_t n = 0, samples = 0, depth_format = 0, color_format[8]{};
+    void* depth = nullptr;
+};
+struct PipeNote {
+    uint64_t key = 0, prog = 0, variant = 0;
+    NvnState s;
+    uint32_t topo = 0, n = 0, samples = 0, depth_format = 0, color_format[8]{};
+    bool has_depth = false;
+};
 static uint64_t g_key;
 static Targets note_targets(const PipeNote&) { return {}; }
 static uint64_t pipeline_key(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology) { return g_key; }
 static std::atomic<size_t> notes_key_moved{0};
 static std::mutex note_mu;
 static std::unordered_set<uint64_t> noted, notes_key_left;
-static void logf(const char*) {}
+static void logf(const char*, ...) {}
+static bool env_on(const char*) { return false; }
+static void state_record(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const uint8_t*) {}
+static bool note_file, notes_write_failed, append_ok;
+static int appends;
+static void notes_open_locked(std::nullptr_t) {}   // (an unavailable file stays unavailable)
+static std::string pipe_notes_path() { return {}; }
+namespace note_pack {
+static bool append(bool, const std::string&, const uint8_t*, size_t, bool) {
+    appends++;
+    return append_ok;
+}
+}  // namespace note_pack
 #include "cut/outlive_note_key.inc"
 }
 
@@ -144,6 +167,37 @@ TEST_CASE("note_key_check passes over a note whose key moved") {
     CHECK((note_new_locked(7) && !note_new_locked(7)));
     CHECK((note_new_locked(11) && !note_new_locked(11)));
 }
+
+TEST_CASE("pipeline_note confirms a saved or duplicate key, never an unavailable or failed write") {
+    noted.clear();
+    notes_key_left.clear();
+    notes_write_failed = note_file = false;
+    append_ok = true;
+    appends = 0;
+    bool recorded = true;
+    const auto note = [&](uint64_t key) { return pipeline_note(key, {}, {}, {}, 0, nullptr, &recorded); };
+    CHECK_FALSE(note(1));
+    CHECK((!recorded && noted.empty() && appends == 0));
+
+    note_file = true;
+    CHECK(note(1));
+    CHECK((recorded && appends == 1));
+    recorded = false;
+    CHECK_FALSE(note(1));
+    CHECK((recorded && appends == 1));
+
+    note_file = false;
+    CHECK_FALSE(note(1));   // (a remembered key alone cannot confirm coverage without the file)
+    CHECK((!recorded && appends == 1));
+    note_file = true;
+    append_ok = false;
+    recorded = true;
+    CHECK_FALSE(note(2));
+    CHECK((!recorded && !noted.count(2) && notes_write_failed && appends == 2));
+    recorded = true;
+    CHECK_FALSE(note(1));   // (even a duplicate cannot confirm coverage after a write failure)
+    CHECK((!recorded && appends == 2));
+}
 }  // namespace keycheck
 
 TEST_CASE("the pipeline side's readers judge their heads by pipelines_stamp_ok") {
@@ -158,7 +212,6 @@ TEST_CASE("the pipeline side's readers judge their heads by pipelines_stamp_ok")
         const std::string body = src_block(draw, fn);
         CHECK_MESSAGE((src_has(body, need) && !src_has(body, "== program_cache_stamp()") && !src_has(body, "!= program_cache_stamp()")), fn);
     }
-    CHECK(src_has(src_block(draw, "bool pipeline_note(uint64_t key"), "if (!note_file || !note_new_locked(key)) return false;"));
 }
 
 LS_SELF_MAIN(run_case)

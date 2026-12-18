@@ -287,7 +287,7 @@ replace = [["pcache_stamp::check(dir, program_cache_stamp(), pipelines_stamp_ok)
 [outlive_note_key]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void note_key_passed(uint64_t key)"}, {block = "bool note_new_locked(uint64_t key)"},
-         {block = "bool note_key_check(const Program& p, const PipeNote& n)"}]
+         {block = "bool note_key_check(const Program& p, const PipeNote& n)"}, {block = "bool pipeline_note(uint64_t key"}]
 
 # (pipeline_cache_file: the file helper whole, for its mutants)
 [pcf_header]

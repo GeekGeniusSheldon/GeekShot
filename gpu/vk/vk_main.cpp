@@ -26,6 +26,7 @@
 #include "vk_api.h"
 #include "../../host/launcher_startup.h"
 #include "vk_draw.h"
+#include "vk_pipelines.h"
 #include "vk_texture.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
@@ -2382,6 +2383,7 @@ bool started_up() {
         // (the run archives this preparation filled saved now: its windowless end never reaches the renderer's close)
         vkx::metal_archives.close();
 #endif
+        log_psycho_preparation_status();
         program_cache_publish();   // (the next game folder begins from it: vk_progcache.cpp seed_path)
         remove(skipped_path().c_str());
         if (prepare_left_workers() || driver_faults() > 0) {   // (exit() would unload a driver that may still hold workers)
@@ -2828,7 +2830,7 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     if (host->game_settings && host->game_settings_at_start) {
         const LsSettings* at_start = host->game_settings_at_start();
         const LsSettings* now = host->game_settings();
-        (void)apply_settings_snapshot(now, at_start);
+        if (!apply_settings_snapshot(now, at_start)) logf("vk: initial settings snapshot rejected");
     }
     if (!load_global()) {
 #ifdef _WIN32

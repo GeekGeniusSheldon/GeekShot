@@ -213,7 +213,7 @@ parts = [{block = "static const Program* seed_variant_made("}, {block = "const P
 # (batch 22) the start's progress through the load at create
 [start_create_branch]
 source = "gpu/vk/vk_draw.cpp"
-block = "if (programs_load_at_create()) {"
+block = "const bool prepare_psycho ="
 
 [[start_create_branch.mutant]]
 name = "the preparation goes on to load at create calls after the warm that left its marker"

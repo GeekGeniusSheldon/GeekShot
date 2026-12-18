@@ -17,7 +17,13 @@ between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    i
 
 [[init_body_head.mutant]]
 name = "the host's settings not taken before load_global"
-replace = [["(void)apply_settings_snapshot(now, at_start);", ";"]]
+replace = [['if (!apply_settings_snapshot(now, at_start)) logf("vk: initial settings snapshot rejected");', '(void)now; (void)at_start;']]
+
+[[init_body_head.mutant]]
+name = "current settings read before the startup profile is loaded"
+replace = [["const LsSettings* at_start = host->game_settings_at_start();", "const LsSettings* early_now = host->game_settings();"],
+           ["const LsSettings* now = host->game_settings();", "const LsSettings* at_start = host->game_settings_at_start();"],
+           ["apply_settings_snapshot(now, at_start)", "apply_settings_snapshot(early_now, at_start)"]]
 
 [[init_body_head.mutant]]
 name = "a pre-pause host is accepted with incompatible UI frames"

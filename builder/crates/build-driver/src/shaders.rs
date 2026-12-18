@@ -322,7 +322,12 @@ fn supervised(
     }
     let limit = crate::supervisor::entry_limit(crate::env);
     let cache_unavailable = std::cell::Cell::new(false);
+    let psycho_expected = scene_preparation_mode(folder, profile, &crate::env) == Some(true);
+    let psycho_ready = std::cell::Cell::new(false);
     let report = |stream, message: &str| {
+        if message.trim_end().ends_with("vk: preparation: PsychoV35 cache ready for the noted pipelines") {
+            psycho_ready.set(true);
+        }
         if message.contains("vk: program cache ")
             && (message.contains("another Longshot is using it: this one runs without it")
                 || message.contains("did not open: this run without the cache"))
@@ -334,6 +339,7 @@ fn supervised(
     let unstarted = std::cell::Cell::new(false);
     let start = |extra: &[String]| {
         cache_unavailable.set(false);
+        psycho_ready.set(false);
         let ran = run_once(exe, folder, shared, profile, level, jobs, room_mb, extra, &report, started, stop);
         if ran.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::Interrupted) {
             unstarted.set(true);
@@ -348,6 +354,9 @@ fn supervised(
         Err(e) => not(End::Failed, e.to_string()),
         Ok((_, d)) if d.action == crate::supervisor::Action::Done && cache_unavailable.get() => {
             not(End::Failed, "the renderer could not use its shader cache".into())
+        }
+        Ok((_, d)) if d.action == crate::supervisor::Action::Done && psycho_expected && !psycho_ready.get() => {
+            not(End::Failed, "PsychoV35 pipeline coverage was not confirmed; the cache needs refresh".into())
         }
         Ok((_, d)) if d.action == crate::supervisor::Action::Done => Ok(()),
         Ok((Some(c), _)) if could_not_load(c, cfg!(windows)) => not(
@@ -1282,6 +1291,8 @@ fn scene_preparation_mode(
     profile: Option<&Path>,
     get: &impl Fn(&str) -> Option<String>,
 ) -> Option<bool> {
+    // play::game_profile gives an installed pack the parent profile's settings and switches.
+    let profile = profile.map(|p| modtool::packs::parent(p).unwrap_or(p));
     let read = |path: &Path| match std::fs::read(path) {
         Ok(bytes) => Some(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
@@ -1466,9 +1477,16 @@ pub fn prepare_unless_kept(
             shader_cache::remember_legacy(&cache, &p.driver, &get);
         }
         r.stage(Stage::Shaders, "Preparing the shaders");
-        r.log("shaders: prepared before from the same renderer, shader list, pipeline lists and drivers: kept");
+        if p.scene {
+            r.log("shaders: PsychoV35 preparation receipt matches this renderer, shader lists, driver and cache: kept");
+        } else {
+            r.log("shaders: prepared before from the same renderer, shader list, pipeline lists and drivers: kept");
+        }
         r.progress(1.0);
         return true;
+    }
+    if checked.as_ref().is_some_and(|p| p.scene) {
+        r.log("shaders: PsychoV35 preparation needs refresh: no matching cache receipt");
     }
     Record::forget(folder);
     let done = prepare_in(exe, folder, &cache, profile, level, jobs, r);
@@ -1525,6 +1543,7 @@ enum Reuse {
 struct Preparation {
     record: Record,
     driver: String,
+    scene: bool,
     reuse: Option<Reuse>,
 }
 
@@ -1554,7 +1573,7 @@ impl Preparation {
                     .is_some_and(|old| old.key == local.key);
             matches.then_some(Reuse::Legacy)
         });
-        Some(Self { record, driver, reuse })
+        Some(Self { record, driver, scene, reuse })
     }
 
     fn remember(&self, folder: &Path, cache: &Path, get: &impl Fn(&str) -> Option<String>) {
@@ -1610,8 +1629,8 @@ impl Record {
     ) -> Option<Record> {
         let mut rec = Record::default();
         let mut k = build_base::key::Key::new();
-        // Invalidate enabled receipts made when the key could describe legacy settings the child did not read.
-        k.text("level", level.name()).text("driver", driver).text("scene rgba16f", if scene { "on-v2" } else { "off" });
+        // Older Psycho receipts can describe a run that read current settings before loading the startup profile.
+        k.text("level", level.name()).text("driver", driver).text("scene rgba16f", if scene { "on-v3" } else { "off" });
         for name in key_files(windows) {
             let path = if name.starts_with("longshot_vk.") {
                 folder.join(name)
@@ -2154,6 +2173,10 @@ mod tests {
         let fixture = fixture.replace(
             "echo made > cache/longshot_programs.bin",
             r#"cat "${LONGSHOT_PROFILE:?}/settings/settings.ini" > cache/longshot_programs.bin || exit 10"#,
+        );
+        let fixture = fixture.replace(
+            "echo '@@done shaders'",
+            "echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'\necho '@@done shaders'",
         );
         std::fs::write(&driver, fixture).unwrap();
         let staging = out.parent().unwrap().join("work/prepare");

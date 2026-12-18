@@ -115,15 +115,46 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         fs::create_dir_all(on.join("settings")).unwrap();
         fs::write(off.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
         fs::write(on.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        let pack = on.join("modpacks/installed");
+        fs::create_dir_all(pack.join("settings")).unwrap();
+        fs::write(pack.join("modpack.json"), "{}").unwrap();
+        fs::write(pack.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
         let exe = root.join("prepare");
-        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
+        fs::write(
+            &exe,
+            r#"#!/bin/sh
+journal=; from=0
+while [ $# -gt 0 ]; do
+    case "$1" in --prepare-journal) journal=$2; shift ;; --prepare-from) from=$2; shift ;; esac
+    shift
+done
+cat "$LONGSHOT_PROFILE/settings/settings.ini" >> "$LONGSHOT_SHADER_CACHE/seen"
+if [ -f "$LONGSHOT_SHADER_CACHE/retry" ] && [ "$from" = 0 ]; then
+    echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'
+    printf 'run 10de 0a0b0c0d 0\nb 1 compute 10de 0a0b0c0d 00000000000000aa 0000000000000000\n' >> "$journal"
+    kill -9 $$
+fi
+if [ -f "$LONGSHOT_SHADER_CACHE/ready" ]; then
+    echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'
+fi
+echo '@@done shaders'
+"#,
+        )
+        .unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(shaders::prepare_unless_kept(&exe, &first, Some(&off), false, CompileShaders::All, 1, get, &reporter));
         assert!(shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));
-        assert!(shaders::prepare_unless_kept(&exe, &second, Some(&on), false, CompileShaders::All, 1, get, &reporter));
+        let prepare_pack =
+            || shaders::prepare_unless_kept(&exe, &second, Some(&pack), false, CompileShaders::All, 1, get, &reporter);
+        assert!(!prepare_pack(), "completion without Psycho coverage from the parent cannot issue a receipt");
+        fs::write(cache.join("retry"), []).unwrap();
+        assert!(!prepare_pack(), "coverage from a crashed attempt cannot certify the subsequent attempt");
+        fs::remove_file(cache.join("retry")).unwrap();
+        fs::write(cache.join("ready"), []).unwrap();
+        assert!(prepare_pack());
         assert_eq!(
             fs::read_to_string(cache.join("seen")).unwrap(),
-            "hdr=2\nhdr_tone_mapper=0\nhdr=2\nhdr_tone_mapper=1\n"
+            format!("hdr=2\nhdr_tone_mapper=0\n{}", "hdr=2\nhdr_tone_mapper=1\n".repeat(4))
         );
         assert!(!shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));
     }
