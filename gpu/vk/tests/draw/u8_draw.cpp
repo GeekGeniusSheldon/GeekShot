@@ -228,6 +228,10 @@ static void draw_tail(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, VkPri
     (void)cb;
 #include "cut/u8_tail.inc"
 }
+// (in draw(), ahead of the capture-only path and the count rewrite: a count draw of maxDrawCount 0 draws nothing, of any primitive)
+static void count_zero(const DrawArgs& d) {
+#include "cut/u8_count_zero.inc"
+}
 }  // namespace stub
 using namespace stub;
 
@@ -490,5 +494,21 @@ int main(int argc, char** argv) {
     CHECK(index_at(0) == 0 && index_at(2) == 2 && index_at(5) == 3);
     d.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, d.indexed = false, d.first = 3, d.count = 9;
     CHECK(run(d, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, false) && dc.kind == kPlain && dc.count == 9 && dc.first == 3);
+
+    // (a count draw of maxDrawCount 0 draws nothing, triangles as quads; a plain indirect draw's 0 is one record; a count
+    // draw of 1 or more goes on)
+    const auto zero_skipped = [](const DrawArgs& z) { skipped_at = 0; count_zero(z); return skipped_at != 0; };
+    DrawArgs z;
+    z.indirect = 0x400, z.count_addr = 0x600, z.max = 0;
+    for (int prim : {NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP, NVN_DRAW_PRIMITIVE_QUADS}) {
+        z.prim = prim;
+        CHECK(zero_skipped(z));
+    }
+    z.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, z.max = 1;
+    CHECK(!zero_skipped(z));
+    z.max = 0, z.count_addr = 0;
+    CHECK(!zero_skipped(z));
+    z.indirect = 0;
+    CHECK(!zero_skipped(z));
     return fails ? 1 : 0;
 }

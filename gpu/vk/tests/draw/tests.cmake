@@ -52,7 +52,7 @@ foreach(mode IN ITEMS rebase bind)
   else()
     set(rebase_value 1)
   endif()
-  ls_test(u8_draw_${mode} SOURCES u8_draw.cpp NO_DOCTEST CUTS u8_tail u8_helpers ARGS ${mode} ENV RX_VK_INDEX_REBASE=${rebase_value}
+  ls_test(u8_draw_${mode} SOURCES u8_draw.cpp NO_DOCTEST CUTS u8_tail u8_helpers u8_count_zero ARGS ${mode} ENV RX_VK_INDEX_REBASE=${rebase_value}
           FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable)
 endforeach()
 ls_test(u8_notes SOURCES u8_notes.cpp NO_DOCTEST CUTS u8_notes)

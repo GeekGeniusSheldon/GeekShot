@@ -619,6 +619,22 @@ replace = [["g_clear_load_op = v != 0;", "g_clear_load_op = v == 0;"]]
 source = "gpu/vk/vk_draw.cpp"
 between = ["    if (!vertex_complete) occ.drop(kOccVertexInput);", "\n}\n\n/// A dispatch over 2 ms"]
 
+[u8_count_zero]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    if (d.indirect && d.count_addr && d.max == 0) SKIP_HERE();", "    if (rt_capture_only) return rt_capture_draw("]
+
+[[u8_count_zero.mutant]]
+name = "a count draw of maxDrawCount 0 is skipped for quads alone, as before"
+replace = [
+  ["if (d.indirect && d.count_addr && d.max == 0)", "if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && d.indirect && d.count_addr && d.max == 0)"],
+]
+
+[[u8_count_zero.mutant]]
+name = "a plain indirect draw of max 0 is skipped too"
+replace = [
+  ["if (d.indirect && d.count_addr && d.max == 0)", "if (d.indirect && d.max == 0)"],
+]
+
 [u8_restart]
 source = "gpu/vk/vk_draw.cpp"
 block = "bool restart_in_use("

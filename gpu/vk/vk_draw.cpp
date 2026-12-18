@@ -16101,6 +16101,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             return;
         }
     }
+    // (a count draw of maxDrawCount 0 draws nothing, of any primitive: it is not promoted to one record, which its count could
+    // then draw, nor captured. A plain indirect draw's 0 is one record: the draw command as given)
+    if (d.indirect && d.count_addr && d.max == 0) SKIP_HERE();
     if (rt_capture_only) return rt_capture_draw(cmd, s, plain, d, at);   // (no pipeline, no pass)
     topo = pipeline_topology(plain, topo);   // (the mesh fallback's: its mesh program's points, lines or triangles)
     // (longshot, ProvokingFirst: provoking.h) on a device without provokingVertexLast, a direct triangle draw whose pipeline depends on
@@ -16656,8 +16659,6 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // segment gathers (whose copies of the records and the index extent it reads), and drawn below with one vkCmdDrawIndexedIndirect
     // of maxDrawCount records. Not done, it is left out, loudly. A count no pool holds is drawn as on every driver: its maximum
     QuadDraw quad_records{};
-    // (a count draw of maxDrawCount 0 draws nothing: it is not promoted to one record, which its count could then draw)
-    if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && d.indirect && d.count_addr && d.max == 0) SKIP_HERE();
     if (d.prim == NVN_DRAW_PRIMITIVE_QUADS && d.indirect && d.max >= 0 && d.stride >= 0) {
         const BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
                                         : gpu_buffer_bind(d.indirect, indirect_bytes(d), false);
