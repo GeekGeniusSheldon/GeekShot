@@ -135,37 +135,6 @@ int hos_game_is_mkw(void) { return !strcmp(hos_main_build_id, "d00e4f399e411d061
 /* nn_fs.c */
 extern const char *hos_romfs_dir, *hos_user_dir;
 
-/* HOS_LARGE_PAGES=1 (experiment): the guest window in 2 MB pages, for fewer TLB misses (the game touches hundreds of MB
-   of scattered heap; 4 KB pages cover only ~12 MB of it in the CPU's TLB). The whole window is then physical memory at
-   once (4 GB, locked), and Windows needs the account to hold "Lock pages in memory" (SeLockMemoryPrivilege, Local
-   Security Policy > User Rights Assignment; log off and on after): without it this logs why and uses normal pages. */
-int hos_large_pages;   /* (hos_mem.c: freed pages are not discarded then) */
-#if defined(_WIN32) && !defined(A64_MEM_ZERO)
-#pragma comment(lib, "advapi32.lib")   /* (the token privilege calls) */
-static void *reserve_large(SIZE_T size) {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return NULL;
-    TOKEN_PRIVILEGES tp = {0};
-    tp.PrivilegeCount = 1;
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    const BOOL looked = LookupPrivilegeValueA(NULL, "SeLockMemoryPrivilege", &tp.Privileges[0].Luid);
-    const BOOL adjusted = looked && AdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL);
-    const DWORD err = GetLastError();
-    CloseHandle(token);
-    if (!adjusted || err == ERROR_NOT_ALL_ASSIGNED) {
-        hos_log("mem: HOS_LARGE_PAGES: this account does not hold SeLockMemoryPrivilege (\"Lock pages in memory\"): "
-                "normal pages");
-        return NULL;
-    }
-    const SIZE_T large = GetLargePageMinimum();
-    if (!large || size % large) return NULL;
-    void *p = VirtualAlloc((void *)A64_HOST_BASE, size, MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES, PAGE_READWRITE);
-    if (!p) hos_log("mem: HOS_LARGE_PAGES: %llu MB of large pages not available (error %lu): normal pages",
-                    (unsigned long long)(size >> 20), GetLastError());
-    return p;
-}
-#endif
-
 #if !defined(_WIN32) && !defined(A64_MEM_ZERO)
 extern int hos_guest_memfd;   /* (below) */
 #endif
@@ -216,11 +185,6 @@ static int reserve_guest(void) {
 #elif defined(_WIN32)
     /* Committed but untouched pages cost no physical memory. Not write-watched: lifted stores and host writes mark
        their pages themselves (the soft write watch, rt/a64.h A64_MARK), and the renderer reads those marks. */
-    if (env_on("HOS_LARGE_PAGES") && reserve_large(GUEST_SPACE) == (void *)A64_HOST_BASE) {
-        hos_large_pages = 1;
-        hos_log("mem: the guest window is in large pages (%llu MB)", (unsigned long long)(GUEST_SPACE >> 20));
-        return 1;
-    }
     /* mkw-recomp: 512 GB reserved, committed as the runtime hands memory out (hos_commit) or on first touch */
     void hos_commit_init(void);
     hos_commit_init();

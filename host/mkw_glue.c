@@ -1236,7 +1236,7 @@ static DWORD WINAPI sample_all_thread(void *p) {
 }
 
 void hos_prof_start(void) {
-    walk_init();   /* (set already unless hos_commit_init was skipped (HOS_LARGE_PAGES); before the samplers' threads below) */
+    walk_init();   /* (set already unless hos_commit_init was skipped (A64_MEM_ZERO); before the samplers' threads below) */
     const char *tt = getenv("HOS_THREAD_TIMES");
     if (tt && atoi(tt) > 0) CreateThread(NULL, 0, thread_times_thread, (void *)(uintptr_t)atoi(tt), 0, NULL);
     const char *e = getenv("HOS_PROFILE_EVERY");

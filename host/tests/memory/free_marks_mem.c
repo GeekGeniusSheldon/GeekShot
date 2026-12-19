@@ -4,7 +4,6 @@
 #include "free_marks.h"
 #include <stdarg.h>
 const uint64_t hos_image_base = 0x80000000ULL, hos_image_end = 0x80001000ULL;
-int hos_large_pages;
 static int discards;
 int hos_posix_guest_discard(void *p, size_t n) { (void)p, (void)n; discards++; return 0; }
 int hos_commit(uint64_t addr, uint64_t size) { (void)addr, (void)size; return 1; }

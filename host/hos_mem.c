@@ -356,8 +356,6 @@ static void discard_pages(uint64_t addr, uint64_t size) {
     }
 #endif
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
-    extern int hos_large_pages;   /* (hos_main.c: large pages cannot be discarded) */
-    if (hos_large_pages) return;
     typedef DWORD(WINAPI * DiscardFn)(PVOID, SIZE_T);
     static DiscardFn discard;
     static int looked;
