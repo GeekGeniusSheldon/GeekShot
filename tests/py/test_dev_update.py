@@ -26,8 +26,9 @@ def args(**kw):
     return argparse.Namespace(**a)
 
 def test_env(home):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LONGSHOT_", "XDG_"))}
-    env.update(LONGSHOT_DEV_HOME=os.path.join(home, "dev"), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LONGSHOT_", "XDG_", "GIT_"))}
+    env.update(LONGSHOT_DEV_HOME=os.path.join(home, "dev"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     return env
 

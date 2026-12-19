@@ -1,6 +1,6 @@
 # The pipeline tour (scripts/pipeline_tour.py and scripts/tours/) without the game: its wiring in the game's sources,
 # routes, presses, command line, lists, the bridge, memory guard, renderer profile and game copy.
-from tests.py.support import ROOT, load
+from tests.py.support import ROOT, load, symlink
 import json
 import os
 import re
@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 
 from devtools import mod_manifest
@@ -940,25 +941,6 @@ def game_copy(tour):
             assert not (tour.romfs_changed(copy, seal) != ["b.bin"]), "a write into the hard-linked romfs/ was not found"
             shutil.rmtree(copy)
             assert not (open(os.path.join(game, "romfs/Pack/a.pack"), "rb").read() != b"A" * 4096), "removing the copy changed the game folder"
-            real_usage = tour.shutil.disk_usage
-            tour.shutil.disk_usage = lambda p: types.SimpleNamespace(total=0, used=0, free=1 << 20)
-            try:
-                tour.copy_game(game, copy)
-                fail("a copy was made with 1 MB free")
-            except SystemExit as e:
-                if "free" not in str(e) or os.path.exists(copy):
-                    raise
-            finally:
-                tour.shutil.disk_usage = real_usage
-            moved = os.path.join(d, "romfs-elsewhere")
-            os.rename(os.path.join(game, "romfs"), moved)
-            os.symlink(moved, os.path.join(game, "romfs"))
-            try:
-                tour.copy_game(game, copy)
-                fail("a linked romfs/ was copied")
-            except SystemExit as e:
-                if "hard-link" not in str(e) or os.path.exists(copy):
-                    raise
     finally:
         tour.subprocess.run = real_run
 
@@ -1020,4 +1002,33 @@ class PipelineTour(unittest.TestCase):
                              "a recording changed and the profile was not made again: python -I scripts/pipeline_tour.py merge-profile --remake")
 
     def test_game_copy(self):
+        cp = shutil.which("cp")
+        if cp is None:
+            self.skipTest("copying and hard-linking the fixture requires GNU cp")
+        version = subprocess.run([cp, "--version"], capture_output=True, timeout=5, check=False)
+        if version.returncode or b"GNU coreutils" not in version.stdout:
+            self.skipTest("copying and hard-linking the fixture requires GNU cp")
         game_copy(self.tour)
+
+    def test_game_copy_refuses_low_space(self):
+        with tempfile.TemporaryDirectory() as d:
+            game, copy = os.path.join(d, "game"), os.path.join(d, "copy")
+            os.makedirs(os.path.join(game, "romfs"))
+            with mock.patch.object(self.tour.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as cp, \
+                    mock.patch.object(self.tour.shutil, "disk_usage", return_value=mock.Mock(free=1 << 20)):
+                with self.assertRaisesRegex(SystemExit, "free"):
+                    self.tour.copy_game(game, copy)
+                cp.assert_called_once()
+            self.assertFalse(os.path.lexists(copy))
+
+    def test_game_copy_refuses_linked_romfs(self):
+        with tempfile.TemporaryDirectory() as d:
+            game, copy, target = (os.path.join(d, name) for name in ("game", "copy", "romfs-elsewhere"))
+            os.mkdir(game)
+            os.mkdir(target)
+            symlink(self, os.path.join(game, "romfs"), target, directory=True)
+            with mock.patch.object(self.tour.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as cp:
+                with self.assertRaisesRegex(SystemExit, "hard-link"):
+                    self.tour.copy_game(game, copy)
+                cp.assert_called_once()
+            self.assertFalse(os.path.lexists(copy))

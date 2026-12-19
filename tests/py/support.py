@@ -1,5 +1,6 @@
 # Shared helpers of tests/py: the repository root (scripts/ on sys.path), a script loaded by its path, a temporary folder.
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,16 @@ def tmpdir(test):
     d = Path(tempfile.mkdtemp(prefix="ls-py-"))
     test.addCleanup(shutil.rmtree, d, True)
     return d
+
+
+def symlink(test, link, target, *, directory=False):
+    """Create a real fixture link, skipping only when Windows denies symlink creation."""
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            test.skipTest("creating a symlink requires an unavailable Windows privilege (WinError 1314)")
+        raise
 
 
 def temp_repo(test, files=None):

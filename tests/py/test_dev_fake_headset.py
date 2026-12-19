@@ -14,6 +14,7 @@ import time
 import unittest
 
 from devtools import fakeheadset, gametests, smoke
+from tests.py.support import symlink
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -266,10 +267,18 @@ class Runtime(unittest.TestCase):
                     f.write("x")
             self.assertFalse(fakeheadset.built(d), "no loader link: not a build")
             os.makedirs(os.path.join(d, "loader"))
-            os.symlink(os.path.join("..", fakeheadset.LIBRARY), os.path.join(d, fakeheadset.LOADER))
-            self.assertTrue(fakeheadset.built(d), "the library, its manifest and its link: a build")
-            os.remove(os.path.join(d, fakeheadset.LIBRARY))
-            self.assertFalse(fakeheadset.built(d), "the library gone: the link leads nowhere")
+            library, loader = (os.path.join(d, name) for name in (fakeheadset.LIBRARY, fakeheadset.LOADER))
+            os.link(library, loader)
+            self.assertTrue(fakeheadset.built(d), "the library, its manifest and its loader: a build")
+            os.remove(library)
+            self.assertFalse(fakeheadset.built(d), "a loader still there cannot stand in for the missing library")
+            with self.subTest("symbolic loader"):
+                os.link(loader, library)
+                os.remove(loader)
+                symlink(self, loader, os.path.join("..", fakeheadset.LIBRARY))
+                self.assertTrue(fakeheadset.built(d), "a loader link to the library also counts")
+                os.remove(library)
+                self.assertFalse(fakeheadset.built(d), "the library gone: the link leads nowhere")
 
     def test_manifest(self):
         """The runtime manifest names the library beside it, in the loader's file format 1.0.0"""

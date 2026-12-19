@@ -50,8 +50,9 @@ static HRESULT ask(REFKNOWNFOLDERID id, HANDLE token, wchar_t *got) {   /* (thro
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     const int native = argc > 2 && !strcmp(argv[2], "native");
-    wchar_t own[1024], got[1024];
+    wchar_t own[1024], local[1024], got[1024];
     CHECK("Windows answers ProgramData itself", SUCCEEDED(ask(&FOLDERID_ProgramData, NULL, own)) && own[0]);
+    const HRESULT local_hr = ask(&FOLDERID_LocalAppData, NULL, local);
     SetEnvironmentVariableW(L"LONGSHOT_SANDBOX_PROGRAMDATA", L"D:\\Datos de programa");
     hos_file_set_log(log_fn);
     CHECK("the layer installed", hos_file_hooks_install());
@@ -62,7 +63,9 @@ int main(int argc, char **argv) {
     CHECK("counted", hos_file_program_data_answered() == 1);
     CHECK("logged once, with Windows' error", said_n == 1 && strstr(last, "0x80070005") && strstr(last, "Datos de programa"));
     CHECK("again: given, not logged again", ask(&FOLDERID_ProgramData, NULL, got) == S_OK && said_n == 1);
-    CHECK("another known folder: Windows' answer", SUCCEEDED(ask(&FOLDERID_LocalAppData, NULL, got)) && got[0]);
+    const HRESULT got_hr = ask(&FOLDERID_LocalAppData, NULL, got);
+    CHECK("another known folder: Windows' answer kept",
+          got_hr == local_hr && !wcscmp(got, local) && (FAILED(local_hr) || local[0]) && said_n == 1);
     CHECK("a token's: never answered", FAILED(ask(&FOLDERID_ProgramData, (HANDLE)(LONG_PTR)-4, got)) && !got[0]);
     const wchar_t *bad[] = {L"relative\\ProgramData", L"\\\\server\\share\\ProgramData", L"C:", L"C:\\Pro\tgramData", L"", NULL};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {

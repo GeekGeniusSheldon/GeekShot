@@ -1,6 +1,6 @@
 # scripts/longshot_saves.py, game-free: finding Hookshot's and every emulator's folders, importing and exporting, the
 # backups, the guards, and the Hookshot import's checks. Temp folders and made-up saves only.
-from tests.py.support import ROOT, load
+from tests.py.support import ROOT, load, symlink
 import contextlib
 import functools
 import io
@@ -339,12 +339,15 @@ class Copy(Case):
         secret = self.tmp / "secret.txt"
         secret.write_bytes(b"not a save")
         before = tree(self.hs)
-        for make in (lambda o: (o / "slot_00" / "progress.sav").unlink() or (o / "slot_00" / "progress.sav").symlink_to(secret),
-                     lambda o: (o / "account.sav").unlink() or (o / "account.sav").symlink_to(secret),
-                     lambda o: (o / "slot_00" / "deep").symlink_to(self.tmp, target_is_directory=True)):
-            other = self.tmp / ("linked-%d" % len(list(self.tmp.glob("linked-*"))))
+        for i, (rel, target, directory) in enumerate((
+            ("slot_00/progress.sav", secret, False), ("account.sav", secret, False), ("slot_00/deep", self.tmp, True),
+        )):
+            other = self.tmp / ("linked-%d" % i)
             make_save(other, b"L", slots=("slot_00",))
-            make(other)
+            link = other / rel
+            if not directory:
+                link.unlink()
+            symlink(self, link, target, directory=directory)
             code, out, err = self.run_main("import", "--from", str(other))
             self.assertEqual(code, 1, out)
             self.assertIn("is a link", err)
@@ -474,14 +477,18 @@ class Copy(Case):
                 shutil.rmtree(real, ignore_errors=True)
                 real.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(self.hs), real)
-                self.hs.symlink_to(real, target_is_directory=True)
-                code, out, err = self.run_main("import", "--from", str(self.li), "--longshot", str(self.hs))
-                self.assertEqual(code, 0, err)
-                self.assertTrue(self.hs.is_symlink())
-                self.assertEqual(tree(real), tree(self.li))
-                self.assertEqual(sorted(p.name for p in real.parent.iterdir()), ["save"])
-                self.hs.unlink()
-                shutil.move(str(real), self.hs)
+                try:
+                    symlink(self, self.hs, real, directory=True)
+                    code, out, err = self.run_main("import", "--from", str(self.li), "--longshot", str(self.hs))
+                    self.assertEqual(code, 0, err)
+                    self.assertTrue(self.hs.is_symlink())
+                    self.assertEqual(tree(real), tree(self.li))
+                    self.assertEqual(sorted(p.name for p in real.parent.iterdir()), ["save"])
+                finally:
+                    if self.hs.is_symlink():
+                        self.hs.unlink()
+                    if not self.hs.exists():
+                        shutil.move(str(real), self.hs)
         if os.name == "posix" and os.geteuid() != 0:
             with self.subTest("a folder that can't be written"):
                 self.fresh_saves()
