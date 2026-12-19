@@ -16,7 +16,6 @@ use super::{
 
 const STATE: Field<u32> = Field::new(0x354);
 const SYSTEM: u32 = 8;
-const STOCK_COUNT: u64 = 2;
 const NATIVE_GUIDES: u64 = 5;
 const BACK: (u32, u32) = (2, 0);
 const ROW_HEIGHT: f32 = 120.0;
@@ -272,9 +271,12 @@ impl Layout {
 
 struct Row {
     screen: u64,
-    stock: [(u32, u32); 2],
+    /// The game's guides to give back: none when the game showed Back alone.
+    stock: Vec<(u32, u32)>,
+    /// The overlay's page they were read on: they go back only on it.
+    page: Option<u32>,
     layout: Option<Layout>,
-    /// The Minus menu's panel's row: the game's guides left as they were, nothing of them to give back.
+    /// The Minus menu's panel's row.
     panel: bool,
 }
 
@@ -336,15 +338,35 @@ fn fill_guide(c: &mut impl Caller, screen: u64, index: usize, (key, label): (u32
     Ok(())
 }
 
+fn shown_guides(screen: u64) -> Option<u64> {
+    let panes = mem::read_ptr(screen, at::PAUSE_OVERLAY_GUIDES.1)?;
+    Some(
+        (0..NATIVE_GUIDES)
+            .filter(|&i| {
+                mem::read_ptr(panes, i * 8)
+                    .and_then(|pane| at::OVERLAY_VISIBILITY.read(pane))
+                    .is_some_and(|flags| flags & 1 != 0)
+            })
+            .fold(0, |shown, i| shown | 1 << i),
+    )
+}
+
 fn matches_back_guide(screen: u64) -> bool {
-    let Some(panes) = mem::read_ptr(screen, at::PAUSE_OVERLAY_GUIDES.1) else { return false };
-    guide_binding(screen, 0) == Some(BACK)
-        && (0..NATIVE_GUIDES).all(|i| {
-            let shown = mem::read_ptr(panes, i * 8)
-                .and_then(|pane| at::OVERLAY_VISIBILITY.read(pane))
-                .is_some_and(|flags| flags & 1 != 0);
-            shown == (i == 0)
-        })
+    guide_binding(screen, 0) == Some(BACK) && shown_guides(screen) == Some(1)
+}
+
+/// The guides a Map shows under the panel's page, Back among them: none to give back when it is alone, else all of them
+/// (a dungeon's map's World Map, the overworld's Move and Zoom opened from it).
+fn panel_stock(screen: u64) -> Option<Vec<(u32, u32)>> {
+    if matches_back_guide(screen) {
+        return Some(Vec::new());
+    }
+    let shown = shown_guides(screen)?;
+    if shown == 0 || shown & (shown + 1) != 0 {
+        return None;
+    }
+    let stock = (0..shown.count_ones()).map(|i| guide_binding(screen, i)).collect::<Option<Vec<_>>>()?;
+    stock.iter().any(|&(key, _)| key == BACK.0).then_some(stock)
 }
 
 fn show(c: &mut impl Caller, screen: u64) -> Result<(), GameCallError> {
@@ -352,28 +374,44 @@ fn show(c: &mut impl Caller, screen: u64) -> Result<(), GameCallError> {
     fill_guide(c, screen, 0, BACK)
 }
 
-fn restore(c: &mut impl Caller, screen: u64, stock: [(u32, u32); 2]) -> Result<(), GameCallError> {
-    call::at(c, Location::saves_pauseGuides, &[screen, STOCK_COUNT])?;
-    for (index, binding) in stock.into_iter().enumerate() {
+fn restore(c: &mut impl Caller, screen: u64, stock: &[(u32, u32)]) -> Result<(), GameCallError> {
+    call::at(c, Location::saves_pauseGuides, &[screen, stock.len() as u64])?;
+    for (index, &binding) in stock.iter().enumerate() {
         fill_guide(c, screen, index, binding)?;
     }
     Ok(())
 }
 
 pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
-    // (the Minus menu's panel's mod page, over its Map: the game shows Back alone there, the page's actions go beside it)
-    if registered::panel_page_shown() && STATE.read(screen) == Some(registered::PANEL_MAP) && matches_back_guide(screen)
+    // (the Minus menu's panel's mod page, over its Map: Back alone, the page's actions beside it; the Map's other
+    // guides come back with it)
+    let native = STATE.read(screen);
+    if registered::panel_page_shown()
+        && registered::panel_map(native)
+        && let Some(stock) = panel_stock(screen)
     {
+        let more = !stock.is_empty();
+        // (Back alone not set: the game's guides as they were, as for the pause menu's row)
+        if more && show(c, screen).is_err() {
+            let _ = restore(c, screen, &stock);
+            return;
+        }
         let display = registered::displayed_page();
         let mut row = lock(&ROW);
-        // (the pause menu's row, left as that menu closed: its layout put back before this one takes the stock from it)
+        // (the pause menu's row, left as that menu closed: its layout put back before this one takes its place)
         if let Some(old) = row.take_if(|old| old.screen != screen || !old.panel)
             && old.screen == screen
             && let Some(layout) = old.layout
         {
             layout.restore(screen);
         }
-        let current = row.get_or_insert(Row { screen, stock: [BACK, BACK], layout: None, panel: true });
+        let current =
+            row.get_or_insert_with(|| Row { screen, stock: Vec::new(), page: native, layout: None, panel: true });
+        // (the guides read on another Map, the menu closed over the page and opened again elsewhere: not this one's)
+        if more || current.page != native {
+            current.stock = stock;
+            current.page = native;
+        }
         if current.layout.as_ref().is_none_or(|layout| !layout.matches(screen)) {
             current.layout = Layout::bind(screen);
         }
@@ -382,13 +420,17 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
         }
         return;
     }
-    // (the panel's row once its page has gone: its layout put back, the game's guides untouched)
-    if let Some(old) = lock(&ROW).take_if(|row| row.panel)
-        && let Some(layout) = old.layout
-    {
-        layout.restore(old.screen);
+    // (the panel's row once its page has gone: its layout put back, and the Map's guides if the page took them)
+    let old = lock(&ROW).take_if(|row| row.panel);
+    if let Some(old) = old {
+        if let Some(layout) = old.layout {
+            layout.restore(old.screen);
+        }
+        if !old.stock.is_empty() && old.screen == screen && native == old.page {
+            let _ = restore(c, screen, &old.stock);
+        }
     }
-    if STATE.read(screen) != Some(SYSTEM) {
+    if native != Some(SYSTEM) {
         if let Some(old) = lock(&ROW).take_if(|row| row.screen == screen)
             && let Some(layout) = old.layout
         {
@@ -410,7 +452,7 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
             if let Some(layout) = old.layout {
                 layout.restore(screen);
             }
-            let _ = restore(c, screen, old.stock);
+            let _ = restore(c, screen, &old.stock);
         }
         return;
     }
@@ -418,7 +460,7 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
     if row.is_none() {
         let Some(first) = guide_binding(screen, 0) else { return };
         let Some(back) = guide_binding(screen, 1) else { return };
-        *row = Some(Row { screen, stock: [first, back], layout: None, panel: false });
+        *row = Some(Row { screen, stock: vec![first, back], page: native, layout: None, panel: false });
         refresh = true;
     }
     let current = row.as_mut().expect("the native footer is owned");
@@ -427,7 +469,7 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
         refresh = true;
     }
     if refresh {
-        let stock = current.stock;
+        let stock = current.stock.clone();
         drop(row);
         if show(c, screen).is_err() {
             if let Some(old) = lock(&ROW).take_if(|row| row.screen == screen)
@@ -435,7 +477,7 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
             {
                 layout.restore(screen);
             }
-            let _ = restore(c, screen, stock);
+            let _ = restore(c, screen, &stock);
             return;
         }
         row = lock(&ROW);
@@ -454,6 +496,128 @@ pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64) {
 mod tests {
     use super::*;
     use host_sys::fake;
+
+    /// A caller that records each call's arguments: the guides' count (two) and a guide's fill (four); with `fail`, the
+    /// fill of Back as the first guide fails.
+    #[derive(Default)]
+    struct Guides(Vec<Vec<u64>>, bool);
+
+    impl Caller for Guides {
+        fn call_with(
+            &mut self,
+            _: guest::GameFn,
+            _: guest::CallOpts,
+            args: &[u64],
+        ) -> Result<host_sys::call::CallResult, guest::CallError> {
+            self.0.push(args.to_vec());
+            if self.1 && args[1..] == [0, u64::from(BACK.0), u64::from(BACK.1)] {
+                return Err(guest::CallError::Refused(0));
+            }
+            Ok(host_sys::call::CallResult::default())
+        }
+
+        fn stack_pointer(&self) -> Option<u64> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_mod_page_over_a_dungeons_map_shows_back_alone_and_gives_that_map_its_guides_back() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        const COUNT: u64 = 0x7100_0000;
+        const FILL: u64 = 0x7100_0100;
+        const WORLD_MAP: (u32, u32) = (4, 7);
+        let screen = 0x8463_0000;
+        let slots = screen + 0x400;
+        let panes = screen + 0x700;
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(screen, 0x1000);
+        fake::add_function(COUNT, |_| host_sys::call::CallResult::default());
+        fake::add_function(FILL, |_| host_sys::call::CallResult::default());
+        crate::locations::fake::set(Location::saves_pauseGuides, COUNT);
+        crate::locations::fake::set(Location::saves_pauseGuide, FILL);
+        fake::write_u64(screen + at::PAUSE_OVERLAY_GUIDES.1, slots);
+        let shown = |guides: u64| {
+            for i in 0..NATIVE_GUIDES {
+                let pane = panes + i * at::OVERLAY_PANE_SIZE;
+                fake::write_u64(slots + i * 8, pane);
+                fake::write_u32(pane + at::OVERLAY_VISIBILITY.offset(), u32::from(i < guides));
+            }
+        };
+        let on_map = |page: u32| {
+            fake::write_u32(screen + STATE.offset(), page);
+            registered::panel_update(Some(page), host_sys::time::now_ns());
+        };
+        // (the page, the panel and the row left as they were, the test passed or not)
+        struct Gone;
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                registered::remove_page(149);
+                registered::panel_update(None, host_sys::time::now_ns());
+                let _ = registered::take_cue();
+                let _ = lock(&ROW).take();
+                crate::locations::fake::reset();
+                fake::reset();
+            }
+        }
+        let _gone = Gone;
+        let _ = lock(&ROW).take();
+        // (a dungeon's map: World Map and Back)
+        on_map(17);
+        shown(2);
+        note_guide(screen, 0, WORLD_MAP.0, WORLD_MAP.1);
+        note_guide(screen, 1, BACK.0, BACK.1);
+        assert!(registered::add_page(149, "test", "page", "Page", 100.0, registered::PagePlacement::AfterMap));
+        registered::panel_row_ready(true);
+        registered::panel_click(Some(149));
+        // (Back alone not set: the map's guides put back as they were)
+        let mut c = Guides(Vec::new(), true);
+        update(&mut c, screen);
+        assert_eq!(
+            c.0,
+            [vec![screen, 1], vec![screen, 0, 2, 0], vec![screen, 2], vec![screen, 0, 4, 7], vec![screen, 1, 2, 0]],
+            "a failed Back gives the guides back"
+        );
+        let mut c = Guides::default();
+        update(&mut c, screen);
+        assert_eq!(c.0, [vec![screen, 1], vec![screen, 0, 2, 0]], "the page shows Back alone");
+        shown(1);
+        c.0.clear();
+        update(&mut c, screen);
+        assert!(c.0.is_empty(), "once");
+        registered::panel_click(None);
+        update(&mut c, screen);
+        assert_eq!(
+            c.0,
+            [vec![screen, 2], vec![screen, 0, 4, 7], vec![screen, 1, 2, 0]],
+            "leaving it gives the map its guides back"
+        );
+        // (the page again, then the overworld's map under it with Back alone, as when the menu closed over the page
+        // opens again there)
+        shown(2);
+        registered::panel_click(Some(149));
+        update(&mut c, screen);
+        shown(1);
+        on_map(3);
+        c.0.clear();
+        update(&mut c, screen);
+        registered::panel_click(None);
+        update(&mut c, screen);
+        assert!(c.0.is_empty(), "the dungeon map's guides stay off the overworld's: {:?}", c.0);
+        // (the page again over the dungeon's map, then the pause menu's Items (5) with no page shown, as with Plus)
+        on_map(17);
+        shown(2);
+        note_guide(screen, 0, WORLD_MAP.0, WORLD_MAP.1);
+        note_guide(screen, 1, BACK.0, BACK.1);
+        registered::panel_click(Some(149));
+        update(&mut c, screen);
+        shown(1);
+        on_map(5);
+        c.0.clear();
+        update(&mut c, screen);
+        assert!(c.0.is_empty(), "nor on the pause menu's: {:?}", c.0);
+    }
 
     #[test]
     fn back_and_its_click_area_follow_the_guide_across_live_hud_changes() {

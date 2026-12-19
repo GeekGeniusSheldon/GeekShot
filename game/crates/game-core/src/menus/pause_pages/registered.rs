@@ -24,6 +24,9 @@ const REQUEST_NS: i64 = 400_000_000;
 const SHOULDER_NS: i64 = 120_000_000;
 const L: u64 = 1 << host_sys::input::HID_BITS[4];
 const R: u64 = 1 << host_sys::input::HID_BITS[5];
+/// The Minus menu's panel turns with ZL and ZR as with L and R (the game's own pages do): its mod pages too.
+const TURN_LEFT: u64 = L | 1 << host_sys::input::HID_BITS[6];
+const TURN_RIGHT: u64 = R | 1 << host_sys::input::HID_BITS[7];
 const BACK: u64 = 1 << host_sys::input::HID_BITS[1];
 const Y: u64 = 1 << host_sys::input::HID_BITS[3];
 const DIRECTIONS: u64 = 0xf << 12;
@@ -550,11 +553,19 @@ struct Controls {
     reorder: bool,
 }
 
-/// The overlay's page (its `+0x354`) on the Minus menu's panel's Map.
+/// The overlay's page (its `+0x354`) on the Minus menu's panel's Map, the overworld's.
 pub(in crate::menus) const PANEL_MAP: u32 = 3;
-/// The panel's pages (its `+0x354`): Key Items, Threads of Time and the Map. The pause menu's are others (Collection 7,
-/// Equipment 4, Items 5, System 8), so the field alone tells the two menus apart.
-pub(in crate::menus) const PANEL_PAGES: [u32; 3] = [10, 0, PANEL_MAP];
+/// The Map's pages: the overworld's, in a dungeon its map (17) and the overworld's opened from it (2), and the Map with
+/// nothing to show yet ("Unavailable right now", 19).
+const PANEL_MAPS: [u32; 4] = [PANEL_MAP, 17, 2, 19];
+/// The panel's pages (its `+0x354`): Key Items, Threads of Time and the Map's. The pause menu's are others (Collection
+/// 7, Equipment 4, Items 5, System 8), so the field alone tells the two menus apart.
+const PANEL_PAGES: [u32; 6] = [10, 0, PANEL_MAPS[0], PANEL_MAPS[1], PANEL_MAPS[2], PANEL_MAPS[3]];
+
+/// Whether the overlay's page is one of the panel's Map, the last of its own pages, which the mod pages follow.
+pub(in crate::menus) fn panel_map(page: Option<u32>) -> bool {
+    page.is_some_and(|page| PANEL_MAPS.contains(&page))
+}
 /// The panel is open while its overlay updated within this; once Back, Plus or Minus has gone to the game, which
 /// closes it, or with no mod page shown.
 const PANEL_SEEN_NS: i64 = 100_000_000;
@@ -571,9 +582,10 @@ fn panel_held(gap: i64, menu: impl FnOnce() -> Option<bool>) -> bool {
     }
 }
 
-/// The Minus menu's panel (Key Items, Threads of Time, Map) and the pages placed after its Map. The game ignores R on
-/// the Map, its last page, so that press opens the first of them; L and R step through them, and L from the first
-/// returns to the Map, which stays the game's page underneath, hidden while a mod page shows. No native turn is asked.
+/// The Minus menu's panel (Key Items, Threads of Time, Map) and the pages placed after its Map. The game ignores R (and
+/// ZR, its other turn) on the Map, its last page, so that press opens the first of them; L and R (ZL and ZR) step
+/// through them, and L from the first returns to the Map, which stays the game's page underneath, hidden while a mod
+/// page shows. No native turn is asked.
 #[derive(Default)]
 struct Panel {
     /// The overlay's page at its last update while the panel, not the pause menu, ran.
@@ -1130,7 +1142,7 @@ pub(super) fn panel_tabs() -> Option<(Tabs, usize)> {
     let wall = host_sys::time::now_ns();
     let native = match r.panel.native.filter(|_| r.panel_open(wall))? {
         10 => 0,
-        PANEL_MAP => 2,
+        page if PANEL_MAPS.contains(&page) => 2,
         _ => 1,
     };
     let order: Vec<Entry> = STOCK_PAGES[..PANEL_STOCK]
@@ -1451,10 +1463,11 @@ fn route_read(input: Controls, visible: bool, wall_ns: i64, playback: bool, canc
     (buttons, mask_left || consumed.left)
 }
 
-/// A controller read while the Minus menu's panel is open (None: it is not). R on the Map opens the first mod page; on
-/// a mod page L and R step through them (L from the first back to the Map), Plus and Minus close the panel as the game
-/// does, and the page takes the rest, Back included (it gives Back to the game when it leaves it unused, as on the
-/// pause menu), the game seeing none of it; the left stick it held stays from the game until it is back to neutral.
+/// A controller read while the Minus menu's panel is open (None: it is not). R or ZR on the Map opens the first mod
+/// page; on a mod page L and R (ZL and ZR) step through them (L from the first back to the Map), Plus and Minus close
+/// the panel as the game does, and the page takes the rest, Back included (it gives Back to the game when it leaves it
+/// unused, as on the pause menu), the game seeing none of it; the left stick it held stays from the game until it is
+/// back to neutral.
 fn route_panel(
     r: &mut Registry,
     input: Controls,
@@ -1512,14 +1525,22 @@ fn route_panel_buttons(
         (to_game, true)
     };
     let at = page.and_then(|key| r.panel_pages().position(|p| p == key));
-    if pressed & (L | R) != 0 {
+    // (a page's own ZL or ZR shortcut wins over the turn, hidden or disabled too: it stays reserved)
+    let shortcut_turns = page.and_then(|key| r.pages.iter().find(|p| p.key == key)).map_or(0, |page| {
+        [6, 7]
+            .into_iter()
+            .filter(|&button| page.shortcuts[button].is_some())
+            .fold(0, |bits, button| bits | 1 << host_sys::input::HID_BITS[button])
+    });
+    let turns = pressed & (TURN_LEFT | TURN_RIGHT) & !shortcut_turns;
+    if turns != 0 {
         r.panel.resume = None;
     }
     let Some(at) = at else {
-        // (R on the Map opens a page only once the header drew the row with its tabs)
+        // (R or ZR on the Map opens a page only once the header drew the row with its tabs)
         let first = r.panel_pages().next();
-        if r.panel.native == Some(PANEL_MAP)
-            && pressed & R != 0
+        if panel_map(r.panel.native)
+            && pressed & TURN_RIGHT != 0
             && hosted
             && PANEL_ROW.load(Ordering::Relaxed)
             && let Some(first) = first
@@ -1530,8 +1551,8 @@ fn route_panel_buttons(
         }
         return (held, false);
     };
-    if pressed & (L | R) != 0 {
-        let right = pressed & R != 0;
+    if turns != 0 {
+        let right = turns & TURN_RIGHT != 0;
         let to = if right {
             Some(r.panel_pages().nth(at + 1).unwrap_or_else(|| page.unwrap_or_default()))
         } else {
@@ -1770,7 +1791,7 @@ pub(in crate::menus) fn panel_update(native: Option<u32>, wall: i64) {
         r.panel.seen = wall;
         PANEL_SEEN.store(wall.cast_unsigned(), Ordering::Relaxed);
     }
-    if native != Some(PANEL_MAP) {
+    if !panel_map(native) {
         r.panel_select(None);
     } else if let Some((key, at)) = r.panel.want.take()
         && wall - at < PANEL_HOLD_NS
@@ -1802,7 +1823,7 @@ pub(in crate::menus) fn panel_click(key: Option<u64>) {
     r.panel.want = None;
     r.panel.resume = None;
     match key {
-        Some(key) if r.panel.native == Some(PANEL_MAP) => {
+        Some(key) if panel_map(r.panel.native) => {
             if r.panel.selected != Some(key) {
                 let right = r.panel.selected.is_none_or(|from| {
                     r.panel_pages().position(|p| p == key) > r.panel_pages().position(|p| p == from)
@@ -2188,6 +2209,65 @@ mod tests {
         assert_eq!(owner.panel(Some(0), true, false, 7), None, "its body up, the page not turned yet, soon after");
         assert_eq!(owner.panel(Some(0), true, false, 4 + s), None, "a body up long after the turn is the pause menu's");
         assert_eq!(owner.panel(None, false, false, 5 + s), None);
+    }
+
+    #[test]
+    fn a_dungeons_map_is_the_minus_menus_map_with_its_mod_pages_after_it() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        host_sys::fake::reset();
+        let (zl, zr) = (1 << host_sys::input::HID_BITS[6], 1 << host_sys::input::HID_BITS[7]);
+        // (the page and the panel left as they were, the test passed or not)
+        struct Gone;
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                remove_page(148);
+                lock(&REGISTRY).panel = Panel::default();
+            }
+        }
+        let _gone = Gone;
+        assert!(add_page(148, "test", "page", "Page", 100.0, PagePlacement::AfterMap));
+        lock(&REGISTRY).panel = Panel::default();
+        panel_row_ready(true);
+        let t = host_sys::time::now_ns();
+        // (the Map is any of the game's: a dungeon's (17), the overworld's opened from it (2), the one with nothing to
+        // show yet (19), the overworld's (3); still the panel, not the pause menu)
+        for map in [17, 2, 19, 3] {
+            assert_eq!(OverlayOwner::default().panel(Some(map), false, false, 0), Some(map));
+            panel_update(Some(map), t);
+            assert_eq!(panel_tabs().expect("the row with the mod tab").1, 2, "page {map} is the Map");
+        }
+        let dungeon_map = 17;
+        panel_update(Some(dungeon_map), t);
+        route_read(Controls::default(), false, t + 1, false, 0, true);
+        let r = route_read(Controls { buttons: R, ..Controls::default() }, false, t + 2, false, 0, true).0;
+        assert_eq!((r, lock(&REGISTRY).panel.selected), (0, Some(148)), "R on the dungeon map opens the page");
+        // (ZL and ZR turn the game's own pages as L and R do: the mod page's too)
+        let press = |buttons, at| {
+            panel_update(Some(dungeon_map), at);
+            route_read(Controls::default(), false, at, false, 0, true);
+            route_read(Controls { buttons, ..Controls::default() }, false, at + 1, false, 0, true).0
+        };
+        assert_eq!(press(zl, t + 10), 0);
+        assert_eq!(lock(&REGISTRY).panel.selected, None, "ZL: back to the Map");
+        assert_eq!(press(zr, t + 20), 0);
+        assert_eq!(lock(&REGISTRY).panel.selected, Some(148), "ZR on the Map opens the page");
+        // (a page's own ZL shortcut is its action's, not a turn)
+        add_footer_action(148, 22, Some(6), "Zed").unwrap();
+        lock(&REGISTRY).panel.presses.clear();
+        assert_eq!(press(zl, t + 30), 0);
+        let r = lock(&REGISTRY);
+        assert_eq!(r.panel.selected, Some(148), "ZL bound by the page stays on it");
+        assert!(r.panel.presses.iter().any(|p| !p.shortcuts.is_empty()), "and is the page's shortcut");
+        drop(r);
+        // (disabled, then hidden, the action keeps its button reserved: still no turn)
+        change_footer_action(148, 22, FooterChange::Enabled(false));
+        assert_eq!(press(zl, t + 32), 0);
+        assert_eq!(lock(&REGISTRY).panel.selected, Some(148), "a disabled ZL action keeps ZL");
+        change_footer_action(148, 22, FooterChange::Enabled(true));
+        change_footer_action(148, 22, FooterChange::Visible(false));
+        assert_eq!(press(zl, t + 34), 0);
+        assert_eq!(lock(&REGISTRY).panel.selected, Some(148), "a hidden ZL action keeps ZL");
+        panel_update(None, t + 40);
     }
 
     #[test]
@@ -3047,6 +3127,8 @@ mod tests {
     #[test]
     fn releasing_a_page_drops_its_pose_and_unconsumed_input() {
         let _alone = lock(&crate::menus::PAUSE_TESTS);
+        // (the Minus menu's panel as no other test left it: its cue is the one this reads)
+        lock(&REGISTRY).panel = Panel::default();
         let screen = 0x8462_5000;
         started(screen);
         native(screen, Some(System), Some(System), None, 0);

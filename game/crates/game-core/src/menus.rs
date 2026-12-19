@@ -699,7 +699,8 @@ static MAP_PAGE: AtomicBool = AtomicBool::new(false);
 /// The game's HUD screen, kept as the screens are seen.
 static HUD_SCREEN: AtomicU64 = AtomicU64::new(0);
 
-/// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3) or the pause menu's.
+/// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3, 17, 2 or 19) or the pause
+/// menu's.
 const PANEL_PAGE_FIELD: u64 = 0x354;
 
 /// The panel's frame (`MenuOverlay_00`: the pause menu's tab bar and button hints), and when its update last ran.

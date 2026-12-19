@@ -120,7 +120,10 @@ The game also checks this for JavaScript callers and throws `ArgumentError`.
 Key Items, Threads of Time, Map, then the mod pages in registration order. Only `after` takes `map` (its type,
 `PauseMenuAfterTab`, is not `before`'s); a JavaScript caller passing `before: "map"` gets `ArgumentError`.
 R on the Map opens the first mod page; L and R step through them, L from the first returns to the Map, and R on the
-last stays. Back goes to the page first, as in the pause menu, then closes the menu; Minus and Plus close it at once.
+last stays. ZR and ZL do as R and L, as on the game's own pages, unless the page shown binds them to a footer action.
+The Map is any of the game's: the overworld's, a dungeon's, the overworld's opened from a dungeon, or the one with
+nothing to show yet; a mod page shows Back alone over it and gives the Map its other guides back as it leaves. Back
+goes to the page first, as in the pause menu, then closes the menu; Minus and Plus close it at once.
 On Windows, clicking a tab opens it, from any page of the menu. Over a mod page the hidden Map takes no mouse input.
 The page is the same `PausePage` as in the pause menu: its body, footer actions, events and tests work the same way.
 In tests, `game.menu.openPause("map")` opens the Minus menu on its Map and `openPause({ id })` on the page. The F8
@@ -488,12 +491,13 @@ If a replacement layout lacks the required carousel panes, the menu uses the sto
 tabs and controls until the panes are available again. Registrations stay intact.
 
 The Minus menu shares the pause menu's overlay, its field `+0x354` naming the page shown (Key Items 10, Threads of
-Time 0, Map 3). Its mod pages follow the Map: the game stays on the Map underneath, its picture hidden (the map
+Time 0, and the Map: the overworld's 3, a dungeon's 17, the overworld's opened from a dungeon 2, nothing to show yet
+19). Its mod pages follow the Map: the game stays on the Map underneath, its picture hidden (the map
 screen's `MapMenu_00` root pane), while the registry routes the controller to the mod page and the header adds the tabs
 after the game's three, in the Minus menu's own caption look. Turning back to the Map shows it again. Closed on a
 mod page, the menu opens on that page the next time. The pause
 menu's own values of `+0x354` are others (Collection 7, Equipment 4, Items 5, System 8), so the overlay is the Minus
-menu's only while it holds one of these three. The menu is closed once its overlay has stopped for 100 ms after Back,
+menu's only while it holds one of these. The menu is closed once its overlay has stopped for 100 ms after Back,
 Minus or Plus went to the game; with a mod page shown and nothing sent to close it, a longer gap is a hitch, and the
 page keeps the controller for up to a second.
 
