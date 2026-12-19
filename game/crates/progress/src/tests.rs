@@ -269,6 +269,30 @@ fn the_built_in_ids_are_named_and_stable() {
     }
 }
 
+/// Gerudo Valley's Song of Storms grotto is in both ages' maps, its invisible chest with a flag in each, but past the
+/// bridge a child cannot cross: one line, its needs the adult's, done by either age's flag. Two lines, the child's stayed
+/// feasible once the chest was opened as an adult, and could never be done.
+#[test]
+fn the_gerudo_valley_storms_grotto_invisible_chest_is_one_line_done_by_either_ages_flag() {
+    let c = shipped();
+    let id = "chest.gerudo_valley.song_of_storms_grotto_invisible_chest";
+    assert!(c.items.iter().all(|i| i.id != format!("{id}_child")), "a line of its own for the child's chest");
+    let i = c.items.iter().find(|i| i.id == format!("{id}_adult")).unwrap();
+    // each age's chest flag from the placements, not from the line itself
+    let placements = test_placements(SOURCE);
+    let flag = |map: &str| {
+        let ids = &placements[&(map.to_owned(), "Obj_TBox_GlassTruth_A_01".to_owned())];
+        assert_eq!(ids.len(), 1, "{map}");
+        hash(format!("IsTreasureBoxOpen.{}", ids[0]).as_bytes())
+    };
+    let (adult, child) = (flag("GerudoValley_Adult"), flag("GerudoValley_Child"));
+    assert_ne!(adult, child);
+    for (age, f) in [("adult", adult), ("child", child)] {
+        assert!(i.done(&Save::read(&save(&[(f, 1)], &[], &[])).unwrap()), "opened as {age}: {}", i.test_text);
+    }
+    assert!(!i.done(&Save::read(&save(&[], &[], &[])).unwrap()), "not opened");
+}
+
 #[test]
 fn a_catalogue_with_a_bad_id_kind_or_reward_does_not_read() {
     let read = |l: &str| Catalogue::read(&format!("#chapter\t0\n{l}\n")).map(|_| ()).map_err(|e| e.to_string());

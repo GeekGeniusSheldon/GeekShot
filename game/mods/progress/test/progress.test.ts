@@ -1733,7 +1733,7 @@ export default {
     await untilText(game, "within reach now");
     await drawn(game);
     const text = game.ui.text();
-    assert.ok(/Gerudo Valley 2 Side quests[\s\S]*Gold Skulltulas[\s\S]*G ERUDO V ALLEY 2 within reach now\. 14 of the 14 here still to find\./
+    assert.ok(/Gerudo Valley 2 Side quests[\s\S]*Gold Skulltulas[\s\S]*G ERUDO V ALLEY 2 within reach now\. 13 of the 13 here still to find\./
       .test(text), "the rows, then the sheet: " + text.slice(0, 600));
     assert.ok(/NEXT IN THE STORY Link Wakes Up/.test(text), "the story's step below the lines: " + text.slice(-300));
   },
