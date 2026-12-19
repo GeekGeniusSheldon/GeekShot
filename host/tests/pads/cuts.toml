@@ -228,7 +228,7 @@ replace = [["a *= (float)strength / 100.0f;", ""]]
 source = "host/headset_pad.c"
 parts = [{block = "static int headset_on(void) {"}, {between = ["static int r2_seen = -1;", "/* (nn_hid.c pads_read, its reader's thread)"]},
          {block = "int hos_headset_pads(uint64_t *raw"}, {block = "int hos_headset_hookshot(int pad"},
-         {block = "int hos_headset_live(void) {"}, {block = "int hos_headset_aim_live(int hand"}, {block = "int hos_headset_motion(int64_t now"},
+         {block = "int hos_headset_live(void) {"}, {block = "int hos_headset_gamepad(void) {"}, {block = "int hos_headset_aim_live(int hand"}, {block = "int hos_headset_motion(int64_t now"},
          {between = ["static volatile uint32_t side_amp[2];", "void hos_headset_rumble_side("]},
          {block = "void hos_headset_rumble_side(int side"}, {block = "void hos_headset_rumble_poll(int64_t now"}]
 

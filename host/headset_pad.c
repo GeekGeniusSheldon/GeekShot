@@ -81,6 +81,13 @@ int hos_headset_live(void) {
     return seen && now - seen < 1000000000LL;
 }
 
+/* (prompts.c hos_pad_device, prompts_face.c Auto's face; any thread) whether the controllers there now are laid out as
+   a gamepad (hs_gamepad_layout) */
+int hos_headset_gamepad(void) {
+    MkwVkHeadsetPad p;
+    return headset_on() && hos_headset_read(&p) && hs_gamepad_layout(&p);
+}
+
 /* (pad_sdl.c hos_sdl_motion_history, any thread) whether a reading of hand's aim from the pose at pose_ns (the headset's
    clock) is still the game's, by the headset's own word: that hand still the Aim hand, there, its aim tracked (no frame
    for 200 ms, the hand gone or its orientation only estimated: no), and the pose no older than 100 ms by the headset's

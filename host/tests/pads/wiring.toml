@@ -78,3 +78,8 @@ has = ["    motion_headset = headset, motion_pose_ns = pose_ns;",
        "    return pads_state_take(buttons, stick, deck_builtin_input, r2_pull, touch_presses);"]
 lacks = ["hos_pad_touch_presses", "hos_pad_r2_pull", "sample_stale"]
 why = "the pads' pull and touchpad press are published and read with their buttons, one poll's under one lock; the motion history knows whose readings it holds, a VR controller's expiring by the headset's own word on their hand and pose"
+
+[[rule]]
+file = "host/prompts.c"
+has = ["return hos_xinput_pads() || hos_headset_gamepad() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;"]
+why = "VR controllers laid out as a gamepad (the Steam Frame's) are an Xbox pad to Auto layout when no other pad is there, so their A B X Y are the game's A B X Y"

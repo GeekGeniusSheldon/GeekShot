@@ -60,9 +60,15 @@ TEST_CASE("the controllers' profiles") {
         }
         // (no button twice on one hand: one press would be two of the pad's)
         for (int h = 0; h < 2; h++)
-            for (int a = kStickClick; a <= kMenu; a++)
-                for (int b = a + 1; b <= kMenu; b++)
-                    RULE("no button twice", !p.hand[h][a] || !p.hand[h][b] || std::strcmp(p.hand[h][a], p.hand[h][b]) != 0);
+            for (int a = kStickClick; a < kInputs; a++)
+                for (int b = a + 1; b < kInputs; b++)
+                    if (a != kHaptic && b != kHaptic)
+                        RULE("no button twice", !p.hand[h][a] || !p.hand[h][b] || std::strcmp(p.hand[h][a], p.hand[h][b]) != 0);
+        // (the gamepad-like inputs only where the controller is one: every other profile plays as before)
+        const bool pad_like = std::strcmp(p.path, "/interaction_profiles/valve/frame_controller_valve") == 0;
+        for (int h = 0; h < 2; h++)
+            for (int in = kShoulder; in < kInputs; in++)
+                if (!pad_like) RULE("no gamepad-like input on another controller", !p.hand[h][in]);
     }
     RULE("OpenXR's own profiles are there with no extension", own >= 5);
     RULE("Touch is first, the simple controller last", std::strcmp(kProfiles[0].path, "/interaction_profiles/oculus/touch_controller") == 0 &&
@@ -72,6 +78,26 @@ TEST_CASE("the controllers' profiles") {
     RULE("Touch's X Y A B", std::strcmp(t.hand[0][kLower], "input/x/click") == 0 && std::strcmp(t.hand[0][kUpper], "input/y/click") == 0 &&
                                 std::strcmp(t.hand[1][kLower], "input/a/click") == 0 && std::strcmp(t.hand[1][kUpper], "input/b/click") == 0);
     RULE("Touch's Menu on the left only", t.hand[0][kMenu] && !t.hand[1][kMenu]);
+    // the Steam Frame: a pad's places. A B X Y on the right where a pad has them, the D-pad and View on the left, the
+    // bumpers as the shoulders, the right Menu Start, the grips unbound (pressed by a hand merely holding it)
+    const Profile* f = nullptr;
+    for (const Profile& p : kProfiles)
+        if (std::strcmp(p.path, "/interaction_profiles/valve/frame_controller_valve") == 0) f = &p;
+    REQUIRE(f);
+    const auto at = [&](int h, Input in, const char* part) { return f->hand[h][in] && std::strcmp(f->hand[h][in], part) == 0; };
+    RULE("the Frame's A B X Y a pad's", at(1, kLower, "input/a/click") && at(1, kUpper, "input/b/click") &&
+                                            at(1, kWest, "input/x/click") && at(1, kNorth, "input/y/click"));
+    RULE("the Frame's D-pad a pad's", at(0, kDpadUp, "input/dpad_up/click") && at(0, kDpadRight, "input/dpad_right/click") &&
+                                          at(0, kDpadDown, "input/dpad_down/click") && at(0, kDpadLeft, "input/dpad_left/click"));
+    RULE("the Frame's bumpers the shoulders", at(0, kShoulder, "input/shoulder/click") && at(1, kShoulder, "input/shoulder/click"));
+    RULE("the Frame's Menu on the right, View on the left", at(1, kMenu, "input/menu/click") && !f->hand[0][kMenu] &&
+                                                               at(0, kView, "input/view/click") && !f->hand[1][kView]);
+    RULE("the Frame's grips unbound", !f->hand[0][kSqueeze] && !f->hand[1][kSqueeze]);
+    RULE("the Frame laid out as a gamepad, no other controller", [&] {
+        for (const Profile& p : kProfiles)
+            if (p.gamepad != (&p == f)) return false;
+        return true;
+    }());
     // an extension's profile: offered only with it on
     int with = 0, without = 0;
     for (const Profile& p : kProfiles) {
@@ -111,6 +137,51 @@ TEST_CASE("the controllers' paths are the ones OpenXR defines for them") {
         }
     }
     RULE("every controller in the tables", std::size(kProfiles) == std::size(openxr_profiles::kProfiles));
+}
+
+TEST_CASE("each press its own bit, as the game side reads it") {
+    std::set<uint32_t> bits;
+    for (const ButtonBit& b : kButtonBits) {
+        RULE("a button input", b.in != kAim && b.in != kTrigger && b.in != kSqueeze && b.in != kStick && b.in != kHaptic);
+        RULE("one bit, each once", b.bit && !(b.bit & (b.bit - 1)) && bits.insert(b.bit).second);
+    }
+    RULE("every button input has one", bits.size() == std::size(kButtonBits) && std::size(kButtonBits) == (size_t)kInputs - 5);
+    // each input pressed alone: its own bit, the one a pad's place needs (host/headset_pad.h); let go: none
+    const struct {
+        Input in;
+        uint32_t bit;
+    } expect[] = {{kLower, MKWVK_HAND_LOWER},   {kUpper, MKWVK_HAND_UPPER},     {kStickClick, MKWVK_HAND_STICK},
+                  {kMenu, MKWVK_HAND_MENU},     {kShoulder, MKWVK_HAND_SHOULDER}, {kWest, MKWVK_HAND_WEST},
+                  {kNorth, MKWVK_HAND_NORTH},   {kDpadUp, MKWVK_HAND_UP},       {kDpadRight, MKWVK_HAND_RIGHT},
+                  {kDpadDown, MKWVK_HAND_DOWN}, {kDpadLeft, MKWVK_HAND_LEFT},   {kView, MKWVK_HAND_VIEW}};
+    for (const auto& e : expect) {
+        CAPTURE(kActions[e.in].name);
+        RULE("pressed alone, its bit", hand_buttons([&](Input in) { return in == e.in; }) == e.bit);
+    }
+    RULE("none pressed, none", hand_buttons([](Input) { return false; }) == 0);
+    RULE("all pressed, all", hand_buttons([](Input) { return true; }) == 0xfffu);
+}
+
+TEST_CASE("a hand's active word") {
+    const Profile* frame = profile_named("/interaction_profiles/valve/frame_controller_valve");
+    const Profile* touch = profile_named("/interaction_profiles/oculus/touch_controller");
+    REQUIRE((frame && touch));
+    RULE("a path not in the tables", !profile_named("/interaction_profiles/valve/frame_controller"));
+    RULE("none read", hand_active(false, frame) == 0);
+    RULE("the Frame a gamepad", hand_active(true, frame) == (MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD));
+    RULE("Touch a controller alone", hand_active(true, touch) == MKWVK_ACTIVE_CONTROLLER);
+    RULE("a profile not in the tables a controller alone", hand_active(true, nullptr) == MKWVK_ACTIVE_CONTROLLER);
+}
+
+TEST_CASE("an input only made where an offered profile binds it") {
+    const auto none = [](const char*) { return false; };
+    const auto frame = [](const char* e) { return std::strcmp(e, "XR_VALVE_frame_controller_interaction") == 0; };
+    RULE("the trigger always", input_offered(kTrigger, none));
+    for (int in = kShoulder; in < kInputs; in++) {
+        CAPTURE(kActions[in].name);
+        RULE("the Frame's own not without its extension", !input_offered((Input)in, none));
+        RULE("and with it", input_offered((Input)in, frame));
+    }
 }
 
 TEST_CASE("an aim only while its orientation is tracked") {

@@ -204,6 +204,37 @@ replace = [
 ]
 
 [[headset_controls.mutant]]
+name = "the Frame's X and Y swapped"
+replace = [
+  ["\"input/shoulder/click\", \"input/x/click\", \"input/y/click\"}", "\"input/shoulder/click\", \"input/y/click\", \"input/x/click\"}"],
+]
+
+[[headset_controls.mutant]]
+name = "the Frame's bumper on a path it doesn't have"
+replace = [
+  ["\"output/haptic\", \"input/shoulder/click\", \"input/x/click\"", "\"output/haptic\", \"input/bumper/click\", \"input/x/click\""],
+]
+
+[[headset_controls.mutant]]
+name = "the D-pad's up and down bits swapped"
+replace = [
+  ["{kDpadUp, MKWVK_HAND_UP},         {kDpadRight, MKWVK_HAND_RIGHT},", "{kDpadUp, MKWVK_HAND_DOWN},       {kDpadRight, MKWVK_HAND_RIGHT},"],
+  ["{kDpadDown, MKWVK_HAND_DOWN},   {kDpadLeft", "{kDpadDown, MKWVK_HAND_UP},     {kDpadLeft"],
+]
+
+[[headset_controls.mutant]]
+name = "every controller laid out as a gamepad"
+replace = [
+  ["return !live ? 0 : MKWVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? MKWVK_ACTIVE_GAMEPAD : 0);", "return !live ? 0 : MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;"],
+]
+
+[[headset_controls.mutant]]
+name = "every input made, offered or not"
+replace = [
+  ["if (offered(p, extension_on) && (p.hand[0][in] || p.hand[1][in])) return true;", "if (offered(p, extension_on) || true) return true;"],
+]
+
+[[headset_controls.mutant]]
 name = "an orientation only estimated still aimed"
 replace = [
   ["return (location_flags & (kOrientationValid | kOrientationTracked)) == (kOrientationValid | kOrientationTracked);",
@@ -589,3 +620,20 @@ replace = [["        ending = true;   // (no new session takes the ring until th
 [[fake_openxr.mutant]]
 name = "a session ended with no waiter woken"
 replace = [["    wake_waiters();   // (a wait of another thread's: the session is not running)\n", ""]]
+
+# (the controllers as the renderer reads them each frame: headset_controls_reader.cpp, against its own small OpenXR)
+[headset_controls_reader]
+source = "gpu/vk/vk_headset_controls.cpp"
+between = ["namespace mkwvk::headset::controls {\nnamespace {", "using namespace mkwvk::headset::controls;"]
+
+[[headset_controls_reader.mutant]]
+name = "a button read from the other hand"
+replace = [["gi.subactionPath = hands[h];\n    XrActionStateBoolean st", "gi.subactionPath = hands[1 - h];\n    XrActionStateBoolean st"]]
+
+[[headset_controls_reader.mutant]]
+name = "the buttons not read"
+replace = [["o.buttons = hc::hand_buttons(", "o.buttons = 0 & hc::hand_buttons("]]
+
+[[headset_controls_reader.mutant]]
+name = "the Frame's hands not named a gamepad's"
+replace = [["o.active = hc::hand_active(live, bound[h]);", "o.active = hc::hand_active(live, nullptr);"]]

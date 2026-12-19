@@ -82,6 +82,21 @@ inline const char* const kWmr[] = {
     "input/menu/click", "input/squeeze/click", "input/trigger/value", "input/thumbstick", "input/thumbstick/x",
     "input/thumbstick/y", "input/thumbstick/click", "input/trackpad", "input/trackpad/x", "input/trackpad/y",
     "input/trackpad/click", "input/trackpad/touch", "input/grip/pose", "input/aim/pose", "output/haptic", nullptr};
+// Steam Frame (XR_VALVE_frame_controller_interaction; not in OpenXR's registry: Valve's Unity package's table,
+// com.valvesoftware.openxr.utils, and the paths SteamVR 2.19's vrclient.so holds). A B X Y and Menu on the right, a D-pad
+// and View on the left; a shoulder button (the bumper) and System on both
+#define OXR_FRAME                                                                                                              \
+    "input/system/click", "input/system/touch", "input/shoulder/click", "input/shoulder/touch", "input/squeeze/value",       \
+        "input/squeeze/click", "input/squeeze/touch", "input/trigger/value", "input/trigger/click", "input/trigger/touch",    \
+        "input/thumbstick", "input/thumbstick/x", "input/thumbstick/y", "input/thumbstick/click", "input/thumbstick/touch",  \
+        "input/grip/pose", "input/aim/pose", "output/haptic"
+inline const char* const kFrameL[] = {"input/dpad_up/click", "input/dpad_up/touch", "input/dpad_right/click",
+                                      "input/dpad_right/touch", "input/dpad_down/click", "input/dpad_down/touch",
+                                      "input/dpad_left/click", "input/dpad_left/touch", "input/view/click", "input/view/touch",
+                                      OXR_FRAME, nullptr};
+inline const char* const kFrameR[] = {"input/a/click", "input/a/touch", "input/b/click", "input/b/touch", "input/x/click",
+                                      "input/x/touch", "input/y/click", "input/y/touch", "input/menu/click", "input/menu/touch",
+                                      OXR_FRAME, nullptr};
 // Khronos Simple Controller
 inline const char* const kSimple[] = {"input/select/click", "input/menu/click", "input/grip/pose", "input/aim/pose",
                                       "output/haptic", nullptr};
@@ -98,6 +113,7 @@ inline const Profile kProfiles[] = {
     {"/interaction_profiles/htc/vive_controller", nullptr, {kVive, kVive}},
     {"/interaction_profiles/microsoft/motion_controller", nullptr, {kWmr, kWmr}},
     {"/interaction_profiles/samsung/odyssey_controller", "XR_EXT_samsung_odyssey_controller", {kWmr, kWmr}},
+    {"/interaction_profiles/valve/frame_controller_valve", "XR_VALVE_frame_controller_interaction", {kFrameL, kFrameR}},
     {"/interaction_profiles/khr/simple_controller", nullptr, {kSimple, kSimple}},
 };
 
@@ -110,5 +126,6 @@ inline const Profile kProfiles[] = {
 #undef OXR_HP
 #undef OXR_COSMOS
 #undef OXR_FOCUS3
+#undef OXR_FRAME
 
 }  // namespace openxr_profiles

@@ -1,10 +1,13 @@
 /* host/prompts_face.c, the prompts' Auto face: a name that says the maker's buttons wins, else SDL's type (SDL3's numbers
    or SDL2's; a DualSense named "Wireless Controller" got the Xbox's); a Steam Controller the Deck's; then
-   hos_prompts_auto_face: Xbox for an XInput pad alone, else the keyboard's face or the Switch's with no controller. */
+   hos_prompts_auto_face: Xbox for an XInput pad alone or the Steam Frame's controllers alone, else the keyboard's face or
+   the Switch's with no controller. */
 #include "c_check.h"
 #include "host/prompts_parts.h"
 static int pads_xinput;
 int hos_xinput_pads(void) { return pads_xinput; }
+static int headset_gamepad;
+int hos_headset_gamepad(void) { return headset_gamepad; }
 static const struct { const char *name; int sdl, type, face; } names[] = {
     {"", 3, 0, HOS_PROMPT_SWITCH},
     {"Steam Controller", 3, 0, HOS_PROMPT_STEAMDECK},
@@ -50,6 +53,11 @@ int main(void) {
     pads_xinput = 1;
     CHECK(hos_prompts_auto_face("", 0, 0, 1) == HOS_PROMPT_XBOX);
     pads_xinput = 0;
+    headset_gamepad = 1;   /* (the Steam Frame's controllers alone, with or without the keyboard's face) */
+    CHECK(hos_prompts_auto_face("", 0, 0, 1) == HOS_PROMPT_XBOX);
+    CHECK(hos_prompts_auto_face("", 0, 0, 0) == HOS_PROMPT_XBOX);
+    CHECK(hos_prompts_auto_face("DualSense Wireless Controller", 3, 0, 1) == HOS_PROMPT_PS5);   /* (a pad's face wins) */
+    headset_gamepad = 0;
     CHECK(hos_prompts_auto_face("", 0, 0, 0) == HOS_PROMPT_SWITCH);
     CHECK(hos_prompts_auto_face("Wireless Controller", 3, 6, 0) == HOS_PROMPT_PS5);
     CHECK(hos_prompts_auto_face("Wireless Controller", 2, 7, 0) == HOS_PROMPT_PS5);

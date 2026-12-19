@@ -5,7 +5,8 @@
    The pad: a standard pad's places, the letters where they are printed on Touch. The right hand's lower button (A) is the pad's
    bottom face button, its upper (B) the right one; the left hand's lower (X) the left one, its upper (Y) the top one. The
    triggers are the pad's triggers (ZL, ZR by default), the grips its shoulders (L, R), the sticks and their clicks the
-   pad's, the left Menu button Start (Plus).
+   pad's, the left Menu button Start (Plus). A gamepad-like controller (the Steam Frame) has a pad's own: its right X and Y
+   the left and top face buttons, its D-pad the pad's, its bumpers the shoulders, View Back (Minus).
 
    The motion: SDL's pad frame is +X right, +Y out of the face buttons, +Z toward the player; OpenXR's aim pose is +X right,
    +Y up, -Z along the ray. A controller held pointing ahead is a pad held flat pointing ahead, so the axes are the same. The
@@ -27,7 +28,11 @@ static inline int hs_pulled(float pull, int was) { return pull >= (was ? HS_PULL
 static inline uint64_t hs_pad_buttons(const MkwVkHeadsetPad *p, uint32_t *pulled) {
     static const int lower[2] = {HOS_PAD_WEST, HOS_PAD_SOUTH}, upper[2] = {HOS_PAD_NORTH, HOS_PAD_EAST};
     static const int click[2] = {HOS_PAD_LSTICK, HOS_PAD_RSTICK}, trigger[2] = {HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER};
-    static const int grip[2] = {HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER};
+    static const int shoulder[2] = {HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER};
+    static const struct { uint32_t bit; int pad; } own[] = {
+        {MKWVK_HAND_WEST, HOS_PAD_WEST}, {MKWVK_HAND_NORTH, HOS_PAD_NORTH}, {MKWVK_HAND_UP, HOS_PAD_UP},
+        {MKWVK_HAND_RIGHT, HOS_PAD_RIGHT}, {MKWVK_HAND_DOWN, HOS_PAD_DOWN}, {MKWVK_HAND_LEFT, HOS_PAD_LEFT},
+        {MKWVK_HAND_VIEW, HOS_PAD_BACK}};
     uint64_t b = 0;
     uint32_t now = 0;
     for (int h = 0; h < 2; h++) {
@@ -37,11 +42,20 @@ static inline uint64_t hs_pad_buttons(const MkwVkHeadsetPad *p, uint32_t *pulled
         if (x->buttons & MKWVK_HAND_UPPER) b |= 1ULL << upper[h];
         if (x->buttons & MKWVK_HAND_STICK) b |= 1ULL << click[h];
         if (x->buttons & MKWVK_HAND_MENU) b |= 1ULL << HOS_PAD_START;
+        if (x->buttons & MKWVK_HAND_SHOULDER) b |= 1ULL << shoulder[h];
+        for (unsigned i = 0; i < sizeof own / sizeof own[0]; i++)
+            if (x->buttons & own[i].bit) b |= 1ULL << own[i].pad;
         if (hs_pulled(x->trigger, (*pulled >> h) & 1)) b |= 1ULL << trigger[h], now |= 1u << h;
-        if (hs_pulled(x->squeeze, (*pulled >> (2 + h)) & 1)) b |= 1ULL << grip[h], now |= 4u << h;
+        if (hs_pulled(x->squeeze, (*pulled >> (2 + h)) & 1)) b |= 1ULL << shoulder[h], now |= 4u << h;
     }
     *pulled = now;
     return b;
+}
+
+/* Whether a controller in either hand is laid out as a gamepad (the Steam Frame's: MKWVK_ACTIVE_GAMEPAD), its face
+   buttons named as an Xbox pad's: Auto layout then takes them as one (host/prompts.c hos_pad_device) */
+static inline int hs_gamepad_layout(const MkwVkHeadsetPad *p) {
+    return ((p->hand[0].active | p->hand[1].active) & MKWVK_ACTIVE_GAMEPAD) != 0;
 }
 
 /* The right controller's trigger pull as a pad's R2 pull (pad_sdl.c hos_sdl_pads: 0 to 1000), for the Hookshot's Squeeze
@@ -97,11 +111,11 @@ static inline uint64_t hs_used_signature(const MkwVkHeadsetPad *p) {
     for (int h = 0; h < 2; h++) {
         const MkwVkHeadsetHand *x = &p->hand[h];
         if (!x->active) continue;
-        uint32_t s = x->buttons & 0xffu;
-        s |= (uint32_t)(x->trigger > 0.5f) << 8 | (uint32_t)(x->squeeze > 0.5f) << 9;
-        s |= (uint32_t)(x->stick[0] > 0.5f) << 10 | (uint32_t)(x->stick[0] < -0.5f) << 11;
-        s |= (uint32_t)(x->stick[1] > 0.5f) << 12 | (uint32_t)(x->stick[1] < -0.5f) << 13;
-        sig |= (uint64_t)(s | 1u << 16) << (32 * h);
+        uint32_t s = x->buttons & 0xfffu;
+        s |= (uint32_t)(x->trigger > 0.5f) << 12 | (uint32_t)(x->squeeze > 0.5f) << 13;
+        s |= (uint32_t)(x->stick[0] > 0.5f) << 14 | (uint32_t)(x->stick[0] < -0.5f) << 15;
+        s |= (uint32_t)(x->stick[1] > 0.5f) << 16 | (uint32_t)(x->stick[1] < -0.5f) << 17;
+        sig |= (uint64_t)(s | 1u << 18) << (32 * h);
     }
     return sig;
 }

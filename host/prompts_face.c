@@ -52,10 +52,11 @@ int hos_prompts_face_of_pad(const char *name, int sdl, int type) {
     return by_type >= 0 ? by_type : HOS_PROMPT_XBOX;   /* (Xbox pads, and the many that copy their layout) */
 }
 
-/* Auto's face: the first controller's (by SDL's name and type: sdl, the SDL it came from); with none, and none through XInput
-   either, the keyboard's (keyboard_built: the build made the keyboard face, prompts/keyboard/) */
+/* Auto's face: the first controller's (by SDL's name and type: sdl, the SDL it came from); with none, an XInput pad's or
+   the headset's controllers laid out as a gamepad (the Steam Frame's, host/headset_pad.c), the Xbox's; with neither, the
+   keyboard's (keyboard_built: the build made the keyboard face, prompts/keyboard/) */
 int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_built) {
-    if (!name[0] && hos_xinput_pads()) return HOS_PROMPT_XBOX;
+    if (!name[0] && (hos_xinput_pads() || hos_headset_gamepad())) return HOS_PROMPT_XBOX;
     if (!name[0] && keyboard_built) return HOS_PROMPT_KEYBOARD;
     return hos_prompts_face_of_pad(name, sdl, type);
 }

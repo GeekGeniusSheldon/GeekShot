@@ -107,14 +107,14 @@ static int keyboard_textures;   /* (older builds only made the keyboard's font a
 static int auto_face(const char *name, int sdl, int type) { return hos_prompts_auto_face(name, sdl, type, keyboard_built); }
 
 /* (game_host.h: the mods' pad state's device) the kind of controller the player plays with: Auto's face of the first
-   controller, an XInput pad's the Xbox's, none the keyboard's (whether the build drew the keyboard's face or not, and
-   whatever the Button prompts row shows) */
+   controller, an XInput pad's the Xbox's, VR controllers laid out as a gamepad (the Steam Frame's) the Xbox's too, none
+   the keyboard's (whether the build drew the keyboard's face or not, and whatever the Button prompts row shows) */
 int hos_pad_device(void) {
     char name[256];
     int type = 0, sdl = 0;
     hos_sdl_pad_first(name, sizeof name, &type, &sdl);
     if (name[0]) return hos_prompts_face_of_pad(name, sdl, type);
-    return hos_xinput_pads() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;
+    return hos_xinput_pads() || hos_headset_gamepad() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;
 }
 
 /* HOS_PROMPT_* (faces[]) */

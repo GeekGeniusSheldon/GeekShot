@@ -69,7 +69,9 @@ the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation,
 The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`
 makes one action set on the session: each hand's aim pose, trigger, grip, stick, stick click, the two face buttons and the
 left Menu button, and its vibration, with bindings suggested for every controller `gpu/vk/headset_controls.h` lists (Touch,
-Touch Plus and Pro, Index, Vive, Cosmos, Focus 3, Windows Mixed Reality, Reverb G2, Odyssey, Pico 4, the simple controller).
+Touch Plus and Pro, Index, Vive, Cosmos, Focus 3, Windows Mixed Reality, Reverb G2, Odyssey, Pico 4, the Steam Frame, the
+simple controller). The Steam Frame's controllers are laid out as a gamepad, so its profile binds a pad's buttons too: the
+bumpers, the right hand's X and Y, the left D-pad and View.
 A profile an extension brings is turned on at the instance's start only where the runtime lists that extension. The
 runtime binds the one in the player's hands; the log names it (`vk: headset: controllers: the left hand's is ...`). The
 thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
@@ -86,9 +88,27 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Sticks, their clicks | sticks, their clicks | the sticks |
 | Left Menu | Start | Plus |
 
-The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. They give no Back
-(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts the game's Minus
-or D-pad on one of their buttons, and the menu opens from the keyboard. While they are there the pads count with the
+The Steam Frame (`XR_VALVE_frame_controller_interaction`) has a gamepad's buttons, each where a pad has them. Without that
+extension, SteamVR offers the Frame as Touch and lays Touch's bindings over it. Its letters are an Xbox pad's, so with no
+other pad there, Auto layout takes the Frame as one (`host/prompts.c hos_pad_device`, from the renderer's
+`MKWVK_ACTIVE_GAMEPAD`) and its A B X Y are the game's A B X Y. The Frame's own inputs have actions only where the runtime
+offers its profile: on another runtime the frames read nothing more than before.
+
+| Steam Frame | Pad | The game, by default |
+|---|---|---|
+| Right A, B, X, Y | bottom, right, left, top face button | A, B, X, Y |
+| Left D-pad | D-pad | D-pad |
+| Bumpers | shoulders | L, R |
+| Triggers | triggers | ZL, ZR |
+| Sticks, their clicks | sticks, their clicks | the sticks |
+| Right Menu, left View | Start, Back | Plus, Minus |
+| Grips | (unbound: a hand holding the controller presses them) | |
+
+The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. Touch-style
+controllers give no Back (Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts
+the game's Minus or D-pad on one of their buttons, and the menu opens from the keyboard. The Steam Frame's give both,
+but the pair opens the menu only with the game's window in front: the menu reads no pad behind another window, and in
+the headset another window is usually in front. While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
 ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
 pad's R2 for the Hookshot's Squeeze to fire and Let go to cancel (`hos_headset_hookshot`), the deeper of it and the

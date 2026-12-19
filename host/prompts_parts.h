@@ -28,6 +28,7 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
 /* ---- what they call of the rest of the host */
 void hos_log(const char *fmt, ...);                                     /* hos.h */
 int hos_xinput_pads(void);                                              /* nn_hid.c */
+int hos_headset_gamepad(void);                                          /* headset_pad.c */
 uint64_t hos_zs_romfs_content_size(const char *rel);                    /* zs.c */
 
 /* ---- prompts_face.c */
@@ -39,8 +40,8 @@ extern const unsigned char hos_prompt_switch_pad[HOS_SW_N];
 int hos_prompts_face_of_type(int sdl, int type);
 /* the face of a controller by its name (SDL's) and type, HOS_PROMPT_*: "" no controller, the Switch's */
 int hos_prompts_face_of_pad(const char *name, int sdl, int type);
-/* Auto's face: the first controller's; with none, and none through XInput either, the keyboard's when the build made it
-   (keyboard_built) */
+/* Auto's face: the first controller's; with none, an XInput pad or VR controllers laid out as a gamepad (the Steam
+   Frame's) the Xbox's; with neither, the keyboard's when the build made it (keyboard_built) */
 int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_built);
 
 /* ---- prompts_binds.c */

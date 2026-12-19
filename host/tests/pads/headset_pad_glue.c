@@ -305,5 +305,21 @@ int main(void) {
         hos_headset_rumble_poll(1200000000LL, 0, -1, 100, 0);
         CHECK(vibrates == 4);
     }
+    /* ---- a gamepad's layout (Auto layout's, host/prompts.c hos_pad_device): only a controller laid out as one, only with
+       the row on and the controllers there ---- */
+    {
+        const MkwVkHeadsetPad keep = pad;
+        const int had = have_pad, was = set.headset;
+        set.headset = 1, have_pad = 1;
+        pad.hand[0].active = pad.hand[1].active = MKWVK_ACTIVE_CONTROLLER;
+        CHECK(!hos_headset_gamepad());
+        pad.hand[1].active = MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;
+        CHECK(hos_headset_gamepad());
+        set.headset = 0;
+        CHECK(!hos_headset_gamepad());
+        set.headset = 1, have_pad = 0;
+        CHECK(!hos_headset_gamepad());
+        pad = keep, have_pad = had, set.headset = was;
+    }
     return LS_DONE();
 }

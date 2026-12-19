@@ -53,6 +53,7 @@ XrAction actions[hc::kInputs] = {};
 XrPath hands[2] = {};
 XrSpace aim_space[2] = {};
 std::string profile[2];
+const hc::Profile* bound[2] = {};   // (each hand's profile, as the runtime last named it; nullptr none or one not in the tables)
 bool profiles_due = false;   // (the runtime's event says a controller was bound: then named in the log)
 float rumble_playing[2] = {};
 int64_t rumble_sent_ns[2] = {};
@@ -108,6 +109,7 @@ void say_profiles() {
         if (ps.interactionProfile) xrPathToString(inst, ps.interactionProfile, sizeof text, &n, text);
         if (profile[h] == text) continue;
         profile[h] = text;
+        bound[h] = hc::profile_named(text);
         logf("vk: headset: controllers: the %s hand's is %s", h ? "right" : "left", text);
     }
 }
@@ -183,8 +185,13 @@ void make(PFN_xrGetInstanceProcAddr proc, XrInstance instance, XrSession s) {
     static const XrActionType types[hc::kInputs] = {
         XR_ACTION_TYPE_POSE_INPUT,    XR_ACTION_TYPE_FLOAT_INPUT,   XR_ACTION_TYPE_FLOAT_INPUT,
         XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
-        XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT};
+        XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT,
+        XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+        XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+        XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT};
     for (int in = 0; in < hc::kInputs; in++) {
+        // (an input no offered profile binds has no action: the frames read nothing for it)
+        if (!hc::input_offered((hc::Input)in, extension_on)) continue;
         XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
         std::strcpy(ci.actionName, hc::kActions[in].name);
         std::strcpy(ci.localizedActionName, hc::kActions[in].label);
@@ -231,9 +238,8 @@ void frame(XrSpace room, XrTime time) {
             if (actions[hc::kStick] && XR_SUCCEEDED(xrGetActionStateVector2f(session, &gi, &st)) && st.isActive)
                 live = true, o.stick[0] = st.currentState.x, o.stick[1] = st.currentState.y;
         }
-        o.buttons = (get_bool(hc::kLower, h, &live) ? MKWVK_HAND_LOWER : 0) | (get_bool(hc::kUpper, h, &live) ? MKWVK_HAND_UPPER : 0) |
-                    (get_bool(hc::kStickClick, h, &live) ? MKWVK_HAND_STICK : 0) | (get_bool(hc::kMenu, h, &live) ? MKWVK_HAND_MENU : 0);
-        o.active = live;
+        o.buttons = hc::hand_buttons([&](hc::Input in) { return get_bool(in, h, &live); });
+        o.active = hc::hand_active(live, bound[h]);
         XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
         if (aim_space[h] && XR_SUCCEEDED(xrLocateSpace(aim_space[h], room, time, &l)) &&
             hc::aim_usable(l.locationFlags)) {

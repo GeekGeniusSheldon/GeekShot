@@ -643,10 +643,16 @@ typedef int (*mkwvk_texture_decode_fn)(uint32_t format, uint32_t width, uint32_t
 
 /* (longshot) The headset's controllers (gpu/vk/vk_headset_controls.cpp, docs/dev/reference/headset.md#the-controllers), looked up
    by name as mkwvk_texture_decode is: mkwvk_headset_pad and mkwvk_headset_rumble. A hand's buttons: MKWVK_HAND_* bits, each the
-   button a controller has in that place (headset_controls.h's profiles) */
-enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8 };
+   button a controller has in that place (headset_controls.h's profiles). A gamepad-like controller's (the Steam Frame's): its
+   shoulder button, the right hand's left and top face buttons (X, Y), the D-pad and View, new bits in the same word */
+enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8, MKWVK_HAND_SHOULDER = 16,
+       MKWVK_HAND_WEST = 32, MKWVK_HAND_NORTH = 64, MKWVK_HAND_UP = 128, MKWVK_HAND_RIGHT = 256, MKWVK_HAND_DOWN = 512,
+       MKWVK_HAND_LEFT = 1024, MKWVK_HAND_VIEW = 2048 };
+/* A hand's active word: a controller there, its buttons read; and with it, whether its profile lays it out as a gamepad
+   (the Steam Frame's), its face buttons named as an Xbox pad's. A host that only tests the word for zero reads both */
+enum { MKWVK_ACTIVE_CONTROLLER = 1, MKWVK_ACTIVE_GAMEPAD = 2 };
 typedef struct MkwVkHeadsetHand {
-    uint32_t active;     /* a controller in this hand, its buttons read */
+    uint32_t active;     /* 0 none, else MKWVK_ACTIVE_* */
     uint32_t aimed;      /* its aim pose located (aim valid) */
     uint32_t buttons;    /* MKWVK_HAND_* */
     float trigger, squeeze;   /* 0 to 1 */

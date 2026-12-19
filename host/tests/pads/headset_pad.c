@@ -31,6 +31,11 @@ int main(void) {
             {1, MKWVK_HAND_LOWER, HOS_PAD_SOUTH},  {1, MKWVK_HAND_UPPER, HOS_PAD_EAST},   {0, MKWVK_HAND_LOWER, HOS_PAD_WEST},
             {0, MKWVK_HAND_UPPER, HOS_PAD_NORTH},  {0, MKWVK_HAND_STICK, HOS_PAD_LSTICK}, {1, MKWVK_HAND_STICK, HOS_PAD_RSTICK},
             {0, MKWVK_HAND_MENU, HOS_PAD_START},   {1, MKWVK_HAND_MENU, HOS_PAD_START},
+            /* (a gamepad-like controller's, the Steam Frame's: its own places on either hand) */
+            {0, MKWVK_HAND_SHOULDER, HOS_PAD_LSHOULDER}, {1, MKWVK_HAND_SHOULDER, HOS_PAD_RSHOULDER},
+            {1, MKWVK_HAND_WEST, HOS_PAD_WEST},    {1, MKWVK_HAND_NORTH, HOS_PAD_NORTH},  {0, MKWVK_HAND_UP, HOS_PAD_UP},
+            {0, MKWVK_HAND_RIGHT, HOS_PAD_RIGHT},  {0, MKWVK_HAND_DOWN, HOS_PAD_DOWN},    {0, MKWVK_HAND_LEFT, HOS_PAD_LEFT},
+            {0, MKWVK_HAND_VIEW, HOS_PAD_BACK},
         };
         for (size_t i = 0; i < sizeof each / sizeof *each; i++) {
             p = both();
@@ -61,6 +66,18 @@ int main(void) {
         p.hand[1].buttons = MKWVK_HAND_UPPER;
         CHECK(hs_pad_buttons(&p, &pulled) == bit(HOS_PAD_EAST) && pulled == 0);
     }
+    /* ---- a gamepad's layout: a hand's controller laid out as one (the Steam Frame's), not a Touch-style one ---- */
+    {
+        MkwVkHeadsetPad p = both();
+        CHECK(!hs_gamepad_layout(&p));
+        p.hand[1].active = MKWVK_ACTIVE_CONTROLLER | MKWVK_ACTIVE_GAMEPAD;
+        CHECK(hs_gamepad_layout(&p));
+        p = both(), p.hand[0].active = MKWVK_ACTIVE_GAMEPAD | MKWVK_ACTIVE_CONTROLLER, p.hand[1].active = 0;
+        CHECK(hs_gamepad_layout(&p));
+        uint32_t pulled = 0;   /* (the flag is no press: the buttons as without it) */
+        p.hand[0].buttons = MKWVK_HAND_UP;
+        CHECK(hs_pad_buttons(&p, &pulled) == bit(HOS_PAD_UP));
+    }
     /* ---- the sticks ---- */
     CHECK(hs_axis(0) == 0 && hs_axis(1) == 32767 && hs_axis(-1) == -32767 && hs_axis(0.5f) == 16384);
     CHECK(hs_axis(7) == 32767 && hs_axis(-7) == -32767 && hs_axis(NAN) == 0);
@@ -73,6 +90,8 @@ int main(void) {
         p.hand[0].stick[0] = 0.8f;
         CHECK(hs_used_signature(&p) != rest);
         p = both(), p.hand[1].buttons = MKWVK_HAND_LOWER;
+        CHECK(hs_used_signature(&p) != rest);
+        p = both(), p.hand[0].buttons = MKWVK_HAND_VIEW;   /* (the highest bit, the Frame's View) */
         CHECK(hs_used_signature(&p) != rest);
         p = both(), p.hand[1].active = 0;
         CHECK(hs_used_signature(&p) != rest);   /* (a controller gone counts too) */
