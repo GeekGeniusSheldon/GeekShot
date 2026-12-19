@@ -157,8 +157,12 @@ renderer or the host reads (`"abi"`, fields of the settings snapshot) take their
 HDR off is HDR off. The player switches a system mod
 in the Mods tab's **Built in** group, which comes before their own mods (under **Your mods**). The switch takes effect
 at once, as for any script mod with nothing a start makes ([lifecycle](scripting.md#when-the-player-turns-your-mod-off)). The profile's `profile.json` gets the
-mod's entry (`{ "id": "system/mod-inspector", "on": false }`) only once the player changes the switch. Until then the manifest's
-default holds, including a later release's.
+mod's entry (`{ "id": "system/mod-inspector", "on": false }`) only once the player changes the switch, in the game's
+Mods tab or the launcher's (`mod enable`, `mod disable`), after the other built-in mods' entries at the top of the list
+(the builder writes it for the game, which cannot write the profile itself). Until then the manifest's
+default holds, including a later release's. (Before 2026-12-19 a switch of a built-in mod with no entry yet was lost: the
+game kept it for the run alone, and the launcher's said the mod was not installed, or for a built-in Rust mod that it
+could not be switched.)
 
 A system mod's switch is `profile.json`'s entry in every game with a profile, with mods of the player's or none: a
 game with none reads `profile.json` for the system mods' entries alone (2026-11-20; before, it took the defaults, so a

@@ -568,6 +568,19 @@ impl Profile {
         self.mods.push(e);
     }
 
+    /// A built-in mod's entry (`system/<name>`), `{"id", "on"}`, put after the built-in mods' entries at the top of the
+    /// list, where the game writes them and `order` counts them; one it has already is left as it is. Its first switch,
+    /// the player's: until then it has none, and its manifest's default holds (a later release's too).
+    pub(crate) fn put_built_in(&mut self, id: &str, on: bool) {
+        if self.entry(id).is_some() {
+            return;
+        }
+        let mut e = Entry { members: vec![("id".into(), raw(json_string(id)))] };
+        put(&mut e.members, "on", raw(on.to_string()));
+        let at = self.mods.iter().take_while(|e| e.id().starts_with("system/")).count();
+        self.mods.insert(at, e);
+    }
+
     /// [`RECORDED`] put in.
     pub(crate) fn set_recorded(&mut self) {
         put(&mut self.members, RECORDED, raw("1".into()));

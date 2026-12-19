@@ -19,7 +19,7 @@ impl Loader {
     /// the Mods tab changed in this run, and nothing else of the tab's: a switch the tab changed is the tab's, the
     /// others stay the file's; the order is the tab's when the tab moved a mod, else the file's. An entry of a mod
     /// that is not there stays in its place, with what else it holds; a mod the file did not name gets an entry, after
-    /// the others. A file that is not a list is left as it is, the change not saved. `true` when written; else the
+    /// the others (a built-in mod's, at its first switch, after the built-in mods' entries at the top). A file that is not a list is left as it is, the change not saved. `true` when written; else the
     /// change is kept for the next write.
     pub(super) fn write_state(&mut self) -> bool {
         if self.cfg.safe_start {
@@ -118,6 +118,13 @@ impl Loader {
                 }
             }
         }
+        // (a built-in mod's new entry, its first switch, with the built-in mods' at the top of the list: where the
+        // builder puts them and its `order` counts them)
+        let built_in: Vec<&str> = self.rows.iter().filter(|r| r.system).map(|r| r.id.as_str()).collect();
+        let (fresh, mut out): (Vec<ListMod>, Vec<ListMod>) =
+            out.into_iter().partition(|m| built_in.contains(&m.id.as_str()) && !old.iter().any(|o| o.id == m.id));
+        let at = out.iter().take_while(|m| m.id.starts_with("system/")).count();
+        out.splice(at..at, fresh);
         // (a folder mod run linked in is this run's alone: the profile keeps its own entry for that id as it was, and
         // gets none when it had none)
         let dev: Vec<&str> = self.rows.iter().filter(|r| r.dev).map(|r| r.id.as_str()).collect();
@@ -149,10 +156,15 @@ impl Loader {
         if let Some(sink) = &self.list_sink {
             // (the builder writes the profile under its edit lock: the entries it has, the tab's switches, order and
             // grants (never the unsafe tier's, the trust file's). Of the mods the profile does not name, only a switched
-            // one of its own `mods/`: the game cannot add one that is not there)
+            // one of its own `mods/` (the game cannot add one that is not there), and a built-in mod's first switch
+            // (named only once switched), whose entry the builder writes by its own rules)
             let mods: Vec<super::SinkEntry> = out
                 .iter()
-                .filter(|m| old.iter().any(|o| o.id == m.id) || copied.contains(&m.id.as_str()))
+                .filter(|m| {
+                    old.iter().any(|o| o.id == m.id)
+                        || copied.contains(&m.id.as_str())
+                        || built_in.contains(&m.id.as_str())
+                })
                 .map(|m| {
                     let extras = crate::perms::GrantExtras {
                         unasked: m.raw("unasked").map(str::to_owned),

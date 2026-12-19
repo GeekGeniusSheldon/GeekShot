@@ -6,7 +6,8 @@
 //! back). Never a permission of the unsafe tier
 //! ([`UNSAFE_TIER`], the trust file's), another key, or what trust has accepted (a mod's network is held to the trust
 //! file's `"net"`, which only the builder's own window confirms): the entries that are there are kept whole but for `on`, whatever the request carries. A mod that is not in
-//! the profile can't be added here (adding one is an install).
+//! the profile can't be added here (adding one is an install), but for one the caller takes ([`set_mods_adding`]: the
+//! builder's built-in mods, whose entry their first switch writes, and whose switch it checks each time).
 
 use crate::Profile;
 use crate::file::{json_string, members};
@@ -35,11 +36,31 @@ type Lists<'a> = Vec<(&'a str, Option<String>)>;
 /// `incoming` (a JSON array of objects, each a string `id` and a boolean `on`; every other key ignored) applied to the
 /// profile's `"mods"`: its entries in `incoming`'s order, each its existing entry with `on` set, and the lists given
 /// ([`Lists`]: `granted`, `unasked`, `takenBack`; an empty `unasked` or `takenBack` takes its key out). An existing entry
-/// `incoming` leaves out stays, after the others, as it was.
+/// `incoming` leaves out stays as it was, after the others; a built-in mod's (`system/`) with the built-in mods' at the
+/// top of the list, where their order is counted (a first switch the game sent before the builder wrote another).
 ///
 /// # Errors
 /// `bad_args` for anything that is not that shape (or an id twice), `not_found` for an id the profile does not have.
 pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(), ModsError> {
+    set_mods_adding(profile, incoming, &|id, _, entry| match entry {
+        true => Ok(()),
+        false => Err(refused("not_found", format!("{id} is not a mod of this profile"))),
+    })
+}
+
+/// [`set_mods`], where each `system/` mod's switch that changes (or has no entry yet) is asked of `check` (its id, its
+/// switch, and whether the profile has an entry for it): one it takes (`Ok`) is switched, and a mod with no entry gets one, `{"id", "on"}` and the lists
+/// given, in its place in `incoming`'s order; its refusal is the request's. Any other mod the profile does not have is
+/// refused (`not_found`). The builder's: a built-in mod has no entry until its first switch, and a required one stays on
+/// whether it has one or not.
+///
+/// # Errors
+/// As [`set_mods`]'s, and `check`'s refusal.
+pub fn set_mods_adding(
+    profile: &mut Profile,
+    incoming: &serde_json::Value,
+    check: &dyn Fn(&str, bool, bool) -> Result<(), ModsError>,
+) -> Result<(), ModsError> {
     let list = incoming.as_array().ok_or_else(|| refused("bad_args", "mods is a list"))?;
     let mut wanted: Vec<(&str, bool, Lists<'static>)> = Vec::new();
     for entry in list {
@@ -77,15 +98,26 @@ pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(
     let mut out: Vec<String> = Vec::new();
     let mut used = vec![false; have.len()];
     for (id, on, granted) in &wanted {
-        let at = ids
-            .iter()
-            .position(|h| h.as_deref() == Some(id))
-            .ok_or_else(|| refused("not_found", format!("{id} is not a mod of this profile")))?;
-        used[at] = true;
-        let mut m = members(have[at].get()).map_err(|_| refused("bad_args", format!("{id}'s entry is no object")))?;
+        let at = ids.iter().position(|h| h.as_deref() == Some(id));
+        let mut m = if let Some(at) = at {
+            used[at] = true;
+            members(have[at].get()).map_err(|_| refused("bad_args", format!("{id}'s entry is no object")))?
+        } else {
+            if !id.starts_with("system/") {
+                return Err(refused("not_found", format!("{id} is not a mod of this profile")));
+            }
+            let id = RawValue::from_string(json_string(id)).map_err(|e| refused("bad_args", e.to_string()))?;
+            vec![("id".into(), id)]
+        };
         let flag = RawValue::from_string(on.to_string()).map_err(|e| refused("bad_args", e.to_string()))?;
+        let same = m.iter().find(|(k, _)| k == "on").map(|(_, v)| v.get() == flag.get());
+        // (a built-in mod's switch that changes, or its entry written: asked; one left as it was passes, as modtool's
+        // `switch_allowed` lets it, so a required mod's old entry that says off never blocks the rest of the request)
+        if id.starts_with("system/") && same != Some(true) {
+            check(id, *on, at.is_some())?;
+        }
         // (a switch the player changed: no longer a mod only written down as copied in, `modtool::record_mods`)
-        if m.iter().find(|(k, _)| k == "on").map_or(!*on, |(_, v)| v.get() != flag.get()) {
+        if same.map_or(!*on, |s| !s) {
             m.retain(|(k, _)| k != "copied");
         }
         match m.iter_mut().find(|(k, _)| k == "on") {
@@ -105,11 +137,13 @@ pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(
         }
         out.push(object_text(&m));
     }
-    for (at, entry) in have.iter().enumerate() {
-        if !used[at] {
-            out.push(entry.get().to_string());
-        }
-    }
+    // (the entries left out, as they were: a built-in mod's after the built-in mods' at the top, the others at the end)
+    let top = wanted.iter().take_while(|(id, _, _)| id.starts_with("system/")).count();
+    let (built_in, rest): (Vec<_>, Vec<_>) = (0..have.len())
+        .filter(|&at| !used[at])
+        .partition(|&at| ids[at].as_deref().is_some_and(|i| i.starts_with("system/")));
+    out.splice(top..top, built_in.iter().map(|&at| have[at].get().to_string()));
+    out.extend(rest.iter().map(|&at| have[at].get().to_string()));
     let text = format!("[{}]", out.join(", "));
     profile.put("mods", RawValue::from_string(text).map_err(|e| refused("bad_args", e.to_string()))?);
     Ok(())
@@ -213,6 +247,51 @@ mod tests {
         let before = p.clone();
         assert_eq!(set_mods(&mut p, &json!([{"id":"a","on":true,"unasked":"x"}])).unwrap_err().code, "bad_args");
         assert_eq!(p, before);
+    }
+
+    /// A built-in mod the profile does not have that the caller takes (its first switch) gets an entry in its place in
+    /// the order; one it refuses is the request's refusal, and changes nothing, with an entry or without (a required one
+    /// switched off). An entry a request leaves out keeps its place among the built-in mods' at the top.
+    #[test]
+    fn a_built_in_mod_the_caller_takes_gets_an_entry_and_its_switch_is_checked_each_time() {
+        let mut p = ana();
+        // (as the builder's: a required one off refused, a built-in mod of this build taken, an entry it does not know
+        // switched as any entry is)
+        let check = |id: &str, on: bool, entry: bool| match id {
+            "system/menu" if !on => Err(refused("system_required", format!("{id} stays on"))),
+            "system/glow" | "system/fov" | "system/menu" => Ok(()),
+            _ if entry => Ok(()),
+            _ => Err(refused("not_found", format!("{id}: no"))),
+        };
+        set_mods_adding(&mut p, &json!([{"id":"system/glow","on":false},{"id":"a","on":true}]), &check).unwrap();
+        let mods = mods_of(&p);
+        assert_eq!(mods[0], json!({"id":"system/glow","on":false}));
+        assert_eq!(mods[1]["id"], "a");
+        // (a required one: its entry written on, then never off)
+        set_mods_adding(&mut p, &json!([{"id":"system/menu","on":true},{"id":"system/glow","on":false}]), &check)
+            .unwrap();
+        let before = p.clone();
+        let r = set_mods_adding(&mut p, &json!([{"id":"system/menu","on":false},{"id":"a","on":true}]), &check);
+        assert_eq!(r.unwrap_err().code, "system_required");
+        assert_eq!(p, before);
+        // (a first switch sent before the builder wrote another: the one left out stays with the built-in mods)
+        set_mods_adding(&mut p, &json!([{"id":"system/fov","on":false},{"id":"a","on":true}]), &check).unwrap();
+        let ids: Vec<String> =
+            mods_of(&p).as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(ids, ["system/fov", "system/menu", "system/glow", "a", "b", "c"]);
+        // (set_mods takes none, and any other mod the profile does not have stays refused)
+        assert_eq!(set_mods(&mut p, &json!([{"id":"system/other","on":false}])).unwrap_err().code, "not_found");
+        let r = set_mods_adding(&mut p, &json!([{"id":"zzz","on":true}]), &|_, _, _| Ok(()));
+        assert_eq!(r.unwrap_err().code, "not_found");
+        // (a required mod's old entry that says off, sent as it is, and an entry this build does not know, switched:
+        // both pass, the rest of the request with them)
+        let mut p = Profile::parse(
+            r#"{"v":1,"mods":[{"id":"system/menu","on":false},{"id":"system/gone","on":true},{"id":"a","on":true}]}"#,
+        )
+        .unwrap();
+        let r = json!([{"id":"system/menu","on":false},{"id":"system/gone","on":false},{"id":"a","on":false}]);
+        set_mods_adding(&mut p, &r, &check).unwrap();
+        assert_eq!(mods_of(&p), r);
     }
 
     #[test]

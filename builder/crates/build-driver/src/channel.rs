@@ -1073,7 +1073,24 @@ fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
         Ok(p) => p,
         Err(e) => return Reply::err("refused", e.to_string()),
     };
-    if let Err(e) = launcher_profile::set_mods(&mut p, mods) {
+    // (a built-in mod's switch that changes, by the same rules as `mod disable`'s: a required one stays on, its entry
+    // there or not; one with no entry gets it at its first switch, the player's in the game's Mods tab, when it is a built-in mod of
+    // this build; an entry this build does not know is switched as any entry is. Any other mod the profile does not
+    // have is refused, as an install's to add)
+    let built_in = |id: &str, on: bool, entry: bool| -> Result<(), launcher_profile::ModsError> {
+        match modtool::service::built_in_switch(id, on) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code == "system_required" => {
+                Err(launcher_profile::ModsError { code: "system_required", text: e.text })
+            }
+            Err(_) if entry => Ok(()),
+            Err(_) => Err(launcher_profile::ModsError {
+                code: "not_found",
+                text: format!("{id} is not a mod of this profile"),
+            }),
+        }
+    };
+    if let Err(e) = launcher_profile::set_mods_adding(&mut p, mods, &built_in) {
         return Reply::err(e.code, e.text);
     }
     if let Err(e) = p.write(&layout.file()) {

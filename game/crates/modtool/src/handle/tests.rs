@@ -367,6 +367,52 @@ fn trust_code(b: &FakeBuilder, s: &Scratch) {
     t.write().unwrap();
 }
 
+/// A built-in mod the profile has no entry for (the player never switched it) is switched all the same, its entry
+/// written before the player's own mods; a built-in Rust mod as a script one; a required one, script or Rust, stays on.
+/// The launcher's switch of a built-in mod is this `disable`: before, it was `not_found` ("not installed") for a script
+/// one with no entry, and `system_not_loaded` for every Rust one.
+#[test]
+fn a_built_in_mod_with_no_entry_is_switched_and_kept() {
+    use api::system::built::{SYSTEM_MODS, SYSTEM_REQUIRED};
+    let s = profile("ops-system-first-switch");
+    let b = builder("ops-system-first-switch", &s);
+    let cli = |op: crate::ops::Op| {
+        b.with(|cx| {
+            let net: std::rc::Rc<dyn crate::net::Net> = std::rc::Rc::new(crate::net::FakeNet::default());
+            let env = crate::service::Env { cx, net, id: 0, events: &|_| {}, cancelled: &|| false };
+            crate::service::perform(crate::ops::Caller::Cli, op, &env)
+        })
+    };
+    let id = |s: &str| crate::ops::IdArgs { id: s.into() };
+    let script = SYSTEM_MODS.iter().find(|m| m.flags & SYSTEM_REQUIRED == 0).expect("an optional script built-in mod");
+    let script = format!("system/{}", script.name);
+    let natives: Vec<(String, bool)> =
+        api::system::native_ok().map(|(name, _, m)| (format!("system/{name}"), m.required)).collect();
+    let native = natives.iter().find(|(_, r)| !r).map(|(id, _)| id.clone()).expect("an optional Rust built-in mod");
+    let ids =
+        || -> Vec<String> { profile::Profile::read(s.path()).unwrap().mods().iter().map(profile::Entry::id).collect() };
+    let on = |m: &str| profile::Profile::read(s.path()).unwrap().entry(m).map(profile::Entry::on);
+    assert!(cli(crate::ops::Op::Disable(id(&script))).is_ok(), "{script} switched off");
+    assert_eq!(on(&script), Some(false));
+    assert!(cli(crate::ops::Op::Disable(id(&native))).is_ok(), "{native} switched off");
+    assert_eq!(on(&native), Some(false));
+    assert_eq!(ids(), [script.clone(), native.clone(), "me/code".into(), "me/plain".into()], "built-in ones first");
+    assert!(cli(crate::ops::Op::Enable(id(&native))).is_ok());
+    assert_eq!(on(&native), Some(true));
+    // (switched on as it already was by default: the entry is still the change, the player's choice now holds)
+    if let Some(other) = SYSTEM_MODS.iter().filter(|m| m.flags & SYSTEM_REQUIRED == 0).nth(1) {
+        let other = format!("system/{}", other.name);
+        let r = cli(crate::ops::Op::Enable(id(&other))).unwrap();
+        assert_eq!(r["changed"], true, "{r}");
+        assert_eq!(on(&other), Some(true));
+    }
+    if let Some((required, _)) = natives.iter().find(|(_, r)| *r) {
+        assert_eq!(cli(crate::ops::Op::Disable(id(required))).unwrap_err().code, "system_required");
+        assert_eq!(on(required), None, "nothing written");
+    }
+    assert_eq!(cli(crate::ops::Op::Disable(id("system/no-such-mod"))).unwrap_err().code, "system_not_loaded");
+}
+
 #[test]
 fn switches_follow_the_mods_tabs_rules() {
     let s = profile("ops-switch-rules");

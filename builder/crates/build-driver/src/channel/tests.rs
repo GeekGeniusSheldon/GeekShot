@@ -741,6 +741,73 @@ fn set_mods_keeps_the_switch_of_a_mod_copied_in_since_the_start() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// A built-in mod's first switch in the game's Mods tab (the profile has no entry for it yet): the builder writes its
+/// entry, before the player's mods, and keeps the switch. Only a built-in mod of this build, and a required one never
+/// off; anything else the profile does not have is still refused, and a refusal writes nothing.
+#[test]
+fn set_mods_writes_a_built_in_mods_first_switch() {
+    use api::system::built::{SYSTEM_MODS, SYSTEM_REQUIRED};
+    let (d, cfg) = profile("set-mods-built-in");
+    let file = cfg.profile.join("profile.json");
+    let mut g = Game::plain(cfg);
+    g.hello();
+    let optional = SYSTEM_MODS.iter().find(|m| m.flags & SYSTEM_REQUIRED == 0).expect("an optional built-in mod");
+    let id = format!("system/{}", optional.name);
+    let ask = |n: u32, first: &str, on: bool| {
+        format!(
+            r#"{{"id":{n},"op":"set_mods","args":{{"mods":[{{"id":"{first}","on":{on}}},{{"id":"a","on":true}},{{"id":"b","on":false}}]}}}}"#
+        )
+    };
+    let r = g.ask(&ask(2, &id, false));
+    assert_eq!(r["ok"], true, "{r}");
+    let after: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(after["mods"][0], json!({"id": id, "on": false}), "{after}");
+    assert_eq!(after["mods"][1]["id"], "a");
+    // (two first switches, the second sent before the builder wrote the first: the first's entry, left out of the
+    // second request, stays with the built-in mods' at the top)
+    let other =
+        SYSTEM_MODS.iter().filter(|m| m.flags & SYSTEM_REQUIRED == 0).nth(1).expect("two optional built-in mods");
+    let other = format!("system/{}", other.name);
+    let r = g.ask(&ask(9, &other, false));
+    assert_eq!(r["ok"], true, "{r}");
+    let after: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(after["mods"][0], json!({"id": other, "on": false}), "{after}");
+    assert_eq!(after["mods"][1], json!({"id": id, "on": false}), "{after}");
+    assert_eq!(after["mods"][2]["id"], "a", "{after}");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let r = g.ask(&ask(3, "system/no-such-mod", false));
+    assert_eq!(r["code"], "not_found", "{r}");
+    if let Some(m) = SYSTEM_MODS.iter().find(|m| m.flags & SYSTEM_REQUIRED != 0) {
+        let r = g.ask(&ask(4, &format!("system/{}", m.name), false));
+        assert_eq!(r["code"], "system_required", "{r}");
+    }
+    // (a built-in Rust mod as a script one: a required one stays on, an optional one gets its entry)
+    let natives: Vec<(&str, bool)> = api::system::native_ok().map(|(name, _, m)| (name, m.required)).collect();
+    if let Some((name, _)) = natives.iter().find(|(_, r)| *r) {
+        let r = g.ask(&ask(5, &format!("system/{name}"), false));
+        assert_eq!(r["code"], "system_required", "{r}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "refused: unchanged");
+    if let Some((name, _)) = natives.iter().find(|(_, r)| !r) {
+        let r = g.ask(&ask(6, &format!("system/{name}"), false));
+        assert_eq!(r["ok"], true, "{r}");
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(after["mods"][0], json!({"id": format!("system/{name}"), "on": false}), "{after}");
+    }
+    // (a required one: its entry written on, then never switched off by a later request)
+    if let Some(m) = SYSTEM_MODS.iter().find(|m| m.flags & SYSTEM_REQUIRED != 0) {
+        let required = format!("system/{}", m.name);
+        let r = g.ask(&ask(7, &required, true));
+        assert_eq!(r["ok"], true, "{r}");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let r = g.ask(&ask(8, &required, false));
+        assert_eq!(r["code"], "system_required", "{r}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "refused: unchanged");
+    }
+    g.end();
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// A store mod the launcher moved to another source while the game runs (`profile.json` now pins another copy): a
 /// confined game's trust change for the copy it loaded is not made (`stale`), and the replacement's entry is left byte
 /// for byte. The builder reads the profile's list as it is under the lock, never its copy from the start.

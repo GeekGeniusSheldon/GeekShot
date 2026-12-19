@@ -863,6 +863,63 @@ fn system_glow(disk: &Arc<MemDisk>, name: &str) -> LoaderConfig {
     cfg
 }
 
+/// A built-in mod the profile has no entry for yet (the player never switched it), switched with a channel to the
+/// builder: its switch is sent too, before the player's own mods (where the builder writes the system mods' entries),
+/// so that the builder keeps it; before, only the entries the profile had were sent and the switch was lost at the next
+/// start.
+#[test]
+fn with_a_list_sink_a_built_in_mods_first_switch_is_sent() {
+    let disk = Arc::new(MemDisk::new());
+    let cfg = system_glow(&disk, "glow");
+    disk.put("/p/mods/grass/romfs/x.bin", "x");
+    let profile = "{\"v\": 1, \"mods\": [{\"id\": \"local/grass\", \"on\": true}]}";
+    disk.put("/p/profile.json", profile);
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(cfg);
+    type Sent = Vec<Vec<super::SinkEntry>>;
+    let sent: Arc<std::sync::Mutex<Sent>> = Arc::default();
+    let s = Arc::clone(&sent);
+    l.set_list_sink(Box::new(move |m| {
+        s.lock().unwrap().push(m.to_vec());
+        true
+    }));
+    let mut scripts = Scripts::default();
+    l.start(&main, &mut services);
+    l.frame(&main, &mut services, &mut scripts);
+    l.tab().edit(Edit::Switch { id: "system/glow".into(), on: false });
+    l.frame(&main, &mut services, &mut scripts);
+    assert_eq!(
+        sent.lock().unwrap().last().cloned(),
+        Some(vec![
+            ("system/glow".to_owned(), false, None, crate::perms::GrantExtras::default()),
+            ("local/grass".to_owned(), true, None, crate::perms::GrantExtras::default())
+        ])
+    );
+    assert_eq!(disk.text("/p/profile.json").unwrap(), profile, "the builder writes the profile");
+}
+
+/// Without a channel to the builder the loader writes the profile itself: a built-in mod's first switch gets its entry
+/// with the built-in mods' at the top of the list, as the builder places it.
+#[test]
+fn a_built_in_mods_first_switch_is_written_with_the_built_in_ones() {
+    let disk = Arc::new(MemDisk::new());
+    let cfg = system_glow(&disk, "glow");
+    disk.put("/p/mods/grass/romfs/x.bin", "x");
+    disk.put("/p/profile.json", "{\"v\": 1, \"mods\": [{\"id\": \"local/grass\", \"on\": true}]}");
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(cfg);
+    let mut scripts = Scripts::default();
+    l.start(&main, &mut services);
+    l.frame(&main, &mut services, &mut scripts);
+    l.tab().edit(Edit::Switch { id: "system/glow".into(), on: false });
+    l.frame(&main, &mut services, &mut scripts);
+    let written = list::ModsList::parse(disk.text("/p/profile.json").unwrap().as_bytes()).unwrap();
+    let mods: Vec<(&str, bool)> = written.mods.iter().map(|m| (m.id.as_str(), m.enabled)).collect();
+    assert_eq!(mods, [("system/glow", false), ("local/grass", true)]);
+}
+
 #[test]
 fn a_script_built_in_mod_switched_off_hides_its_rows_and_keeps_their_values() {
     let disk = Arc::new(MemDisk::new());
