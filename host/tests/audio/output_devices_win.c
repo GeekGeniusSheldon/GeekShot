@@ -11,7 +11,12 @@
 #include <string.h>
 #include <stdint.h>
 #include <wchar.h>
-const char *hos_options_file(void) { return "./longshot_options.ini"; }
+#include <direct.h>
+#include "ls_paths.h"
+/* (the fixture's settings file: a relative name under $LS_BUILD/tmp, which main makes the current folder, never the
+   checkout ctest runs it from; ASCII, so a build path outside the code page works) */
+static const char options_path[] = "output_devices_win/longshot_options.ini";
+const char *hos_options_file(void) { return options_path; }
 /* (the game's settings and the start's snapshot, game_settings_at_start, from that file: the shared stand-in, after
    host/game_settings.h, whose HOS_SETTING_START the host file reads it through) */
 #include "host/game_settings.h"
@@ -44,7 +49,14 @@ static HRESULT WINAPI fake_create(REFCLSID clsid, LPUNKNOWN outer, DWORD context
 #include "host/audio_output_devices.c"
 
 int main(void) {
-    FILE *settings = fopen("longshot_options.ini", "w"); assert(settings);
+    /* (the build folder read wide, as the environment holds it: a narrow getenv is the system's code page, as
+       source_load.cpp says) */
+    (void)LS_BUILD; /* (it stops the check when the variable is not set) */
+    if (_wchdir(_wgetenv(L"LS_BUILD"))) { fputs("FAIL: cannot enter LS_BUILD\n", stderr); return 1; }
+    _wmkdir(L"tmp");
+    if (_wchdir(L"tmp")) { fputs("FAIL: cannot enter LS_BUILD/tmp\n", stderr); return 1; }
+    _wmkdir(L"output_devices_win");
+    FILE *settings = fopen(options_path, "w"); assert(settings);
     fputs("audio_output=2\nmicrophone=1\naudio_output_device_id=endpoint-23\n", settings); fclose(settings);
     char id[HOS_OUTPUT_ID_CAP] = {0}, name[HOS_OUTPUT_NAME_CAP]; unsigned generation = 0;
     hos_audio_output_preference(id, sizeof id, &generation);
@@ -75,5 +87,9 @@ int main(void) {
     hos_audio_output_select(""); hos_audio_output_preference(id, sizeof id, &generation);
     assert(!*id);
     synthetic_count = 0; hos_audio_output_count();
+    if (remove(options_path) || _wrmdir(L"output_devices_win")) { /* (nothing left behind) */
+        fprintf(stderr, "FAIL: LS_BUILD/tmp/%s and its folder not removed\n", options_path);
+        return 1;
+    }
     return 0;
 }
