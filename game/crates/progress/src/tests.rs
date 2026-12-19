@@ -293,6 +293,34 @@ fn the_gerudo_valley_storms_grotto_invisible_chest_is_one_line_done_by_either_ag
     assert!(!i.done(&Save::read(&save(&[], &[], &[])).unwrap()), "not opened");
 }
 
+/// The last two story lines on a save that finished the game: the game keeps `IsGameClear` but not always their steps
+/// (a save written after the credits can have them back before Complete), so each is done by its step or by the game
+/// finished. Reported on a finished save, the tapestry whole, that showed both left.
+#[test]
+fn the_last_story_lines_are_done_on_a_save_that_finished_the_game() {
+    let c = shipped();
+    let clear = hash(b"IsGameClear");
+    for (id, step) in [
+        ("story.inside_ganon_castle.light_and_darkness", "Step_Defeat_Ganon"),
+        ("story.inside_ganon_castle.escaping_ganondorfs_collapsing_castle", "Step_EscapeFromCrumblingGanonCastle"),
+    ] {
+        let i = c.line(id).unwrap().1;
+        assert!(i.done(&Save::read(&save(&[(clear, 1)], &[], &[])).unwrap()), "game finished: {}", i.test_text);
+        let complete = save(&[], &[(hash(step.as_bytes()), hash(b"Complete"))], &[]);
+        assert!(i.done(&Save::read(&complete).unwrap()), "its step complete: {}", i.test_text);
+        assert!(!i.done(&Save::read(&save(&[(clear, 0)], &[], &[])).unwrap()), "neither: {}", i.test_text);
+    }
+}
+
+/// The Hall of Fallen Foes' rest room chests close again each time the trials start, and the save keeps nothing of
+/// one opened before: a line for them could only be done during a run. No line, and the Hall keeps its quest.
+#[test]
+fn the_hall_of_fallen_foes_rest_room_chests_have_no_line() {
+    let c = shipped();
+    assert!(c.items.iter().all(|i| !i.id.starts_with("chest.boss_rush.")), "a rest room chest's line");
+    assert!(c.items.iter().any(|i| i.area == "BossRush"), "the Hall's quest gone");
+}
+
 #[test]
 fn a_catalogue_with_a_bad_id_kind_or_reward_does_not_read() {
     let read = |l: &str| Catalogue::read(&format!("#chapter\t0\n{l}\n")).map(|_| ()).map_err(|e| e.to_string());
