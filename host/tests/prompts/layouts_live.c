@@ -30,12 +30,12 @@ static int live_face(void) { return chosen_face; }
 static int setup(char *dir, size_t n, int *start) { (void)dir; (void)n; (void)start; return 1; }
 static void texture_bin(const char *dir, int face) { (void)dir; (void)face; }
 static void live_textures(const char *dir, int face, const int *bind, int n64) { (void)dir; (void)face; (void)bind; (void)n64; }
-static int tex_n64_part, tex_n64_served;   /* (the Ocarina controls row the textures show: Switch 2 here) */
+static int tex_n64_part, tex_n64_served, font_n64_live, lay_n64_part;   /* (the Ocarina controls row the textures and the layouts show: Switch 2 here) */
 static int ocarina_n64(void) { return 0; }
 static void live_layouts(const char *dir, int face, const int *bind) {
     (void)dir; written_face = face; written_binding = bind[0];
 }
-static void live_font(const char *dir, int face, const int *bind) { (void)dir; (void)face; (void)bind; }
+static int live_font(const char *dir, int face, const int *bind) { (void)dir; (void)face; (void)bind; return 1; }
 #include "cut/prompts_live.inc"
 int main(void) {
     layout_at = 0x10000; /* found, search closed; textures and font supplied by a mod */

@@ -457,3 +457,213 @@ fn the_codes_are_the_fonts_as_built() {
         assert!(SLOT_BASE as usize + SLOTS <= BIND_BASE as usize);
     }
 }
+
+/// What a text's code draws, as the font is built (build-assets' glyphs: a `BIND_BASE` code is its face's icon of its
+/// pad input, a `STICK_GAME` code the game's own stick icon, a slot the key it is pointed at).
+#[derive(Debug, PartialEq, Eq)]
+enum Shows {
+    /// A face's icon of a pad input (`HOS_PAD_*`).
+    Pad(u32, u32),
+    /// The game's stick icon ([`STICK_CODE`]'s order: 7 R down, 8 R up, 10 R right, 11 R left).
+    Stick(u32),
+    /// A key's icon.
+    Key(u32),
+    /// Anything else: the code as it is.
+    Code(u32),
+}
+
+fn shows(c: u32) -> Shows {
+    let pads = FACES as u32 * SW_N as u32 * PAD_ART_N as u32;
+    if (BIND_BASE..BIND_BASE + pads).contains(&c) {
+        let at = c - BIND_BASE;
+        return Shows::Pad(at / PAD_ART_N as u32 / SW_N as u32, at % PAD_ART_N as u32);
+    }
+    if (STICK_GAME..STICK_GAME + 15).contains(&c) {
+        return Shows::Stick(c - STICK_GAME);
+    }
+    if (SLOT_BASE..SLOT_BASE + SLOTS as u32).contains(&c)
+        && let Some(&(_, k)) = lock(&LIVE_FONT).slots.get((c - SLOT_BASE) as usize)
+    {
+        return Shows::Key(u32::from(k));
+    }
+    Shows::Code(c)
+}
+
+/// The icons of a text, in order.
+fn icons_of(t: &[u8]) -> Vec<u32> {
+    let mut v = Vec::new();
+    let mut copy = t.to_vec();
+    rewrite(&mut copy, |c| {
+        v.push(c);
+        None
+    });
+    v
+}
+
+/// The game's settings with the Controls tab's Ocarina controls row on Switch 2 (0) or N64 / GameCube (1).
+fn ocarina_controls(row: i32) {
+    use host_sys::settings_abi::LsSettings;
+    let s: &'static LsSettings = Box::leak(Box::new(LsSettings { ocarina_controls: row, ..LsSettings::new(1) }));
+    host_sys::settings_link::apply(s, s);
+}
+
+#[test]
+fn the_ocarina_note_line_follows_the_ocarina_controls_row() {
+    // (the game's state as the engine callbacks' test has it: each test in a process of its own, as nextest runs them)
+    // (the ocarina waiting for a note, as the line is up: a line found is kept for the wait)
+    crate::video::start_note_wait_for_tests();
+    // (the line under the ocarina's staff as it waits for a note: "Play a note" L R Y X A, each icon a text box of its
+    // own, panes T_Icon_00 to _04. With N64 / GameCube the A button plays the low D (the L note) and the right stick the
+    // other four: R down, Y left, X up, A right, host/nn_hid.c oc_notes; L, R, Y and X play nothing)
+    fake::reset();
+    let f = font();
+    let n = f.len() as u32 + 8;
+    let mut head = [0u8; 64];
+    head.copy_from_slice(&f[..64]);
+    let (slot, face, stream, font_at) = (0x10_0000u64, 0x10_1000u64, 0x10_2000u64, 0x20_0000u64);
+    fake::map(0x10_0000, 0x4000);
+    fake::map(font_at - 8, 0x2000);
+    fake::write_u64(slot + 8, face);
+    fake::write_u64(face + 192, stream);
+    fake::write_u64(stream, font_at - 8);
+    fake::write_u64(stream + 8, u64::from(n));
+    fake::write(font_at, &f);
+    set_font_served(n, &head);
+    set_keyboard_built(true);
+    OTHER_FACE.store(0, Ordering::Relaxed);
+    glyph(slot);
+    assert_eq!(super::font_at(), font_at);
+
+    // (a text box: its text at +0xf0, its length at +0x124, its status words at +8, its pane's name at +0x108; the
+    // line's five 0x260 apart, as the game makes them)
+    let (sw_a, sw_b, sw_x, sw_y, sw_l, sw_r) = (0, 1, 2, 3, 6, 7);
+    let (boxes, apart, texts, names, status) = (0x30_0000u64, 0x260u64, 0x30_2000u64, 0x30_3000u64, 0x30_3800u64);
+    fake::map(boxes, 0x4000);
+    let make_box = |b: u64, name: &str, button: usize, i: u64| {
+        let (t, nm) = (texts + 16 * i, names + 16 * i);
+        fake::write(t, &utf8(SWITCH_CODE[button]));
+        let mut z = name.as_bytes().to_vec();
+        z.push(0);
+        fake::write(nm, &z);
+        fake::write_u64(b + 0xf0, t);
+        fake::write_u32(b + 0x124, 3);
+        fake::write_u64(b + 0x108, nm);
+        fake::write_u64(b + 8, status + 8 * i);
+        fake::write_u32(status + 8 * i, 1);
+        fake::write_u32(status + 8 * i + 4, 0x20000);
+    };
+    let line: Vec<u64> = (0..5).map(|k| boxes + k * apart).collect();
+    for (k, (&b, button)) in line.iter().zip([sw_l, sw_r, sw_y, sw_x, sw_a]).enumerate() {
+        make_box(b, &format!("T_Icon_0{k}"), button, k as u64);
+    }
+    // (B, "Cancel", in a pane of its own; and another hint's T_Icon_00 showing L with no note line around it)
+    let cancel = boxes + 6 * apart;
+    make_box(cancel, "T_B_00", sw_b, 6);
+    let other = boxes + 10 * apart;
+    make_box(other, "T_Icon_00", sw_l, 10);
+    // (a T_Icon_04 showing A at the start of its memory: the line's other boxes would be in memory nothing maps, left
+    // unread)
+    let lone = 0x50_0000u64;
+    fake::map(lone, 0x1000);
+    make_box(lone, "T_Icon_04", sw_a, 11);
+    let draw = |all: &[u64]| -> Vec<Shows> {
+        all.iter()
+            .map(|&b| {
+                text_draw(b);
+                shows(icons_of(&fake::read(guest_u64(b + 0xf0).unwrap(), 3))[0])
+            })
+            .collect()
+    };
+    let all: Vec<u64> = line.iter().copied().chain([cancel, other, lone]).collect();
+
+    // (an Xbox pad, the default controls: Switch A on the pad's east button, as the Switch has it)
+    let bind = default_bind();
+    let xbox = 1;
+    let mut installed = f.clone();
+    assert!(bind_font(&mut installed, xbox, &bind) > 0);
+    assert_eq!(font_write(&mut installed, xbox, &bind), FontWrite::Written);
+    let as_bound = |b: usize| shows(text_code(SWITCH_CODE[b], xbox, &bind, true, &[], |_, _| None).unwrap());
+    let switch2: Vec<Shows> = [sw_l, sw_r, sw_y, sw_x, sw_a, sw_b, sw_l, sw_a].into_iter().map(as_bound).collect();
+    let n64 = || {
+        vec![
+            Shows::Pad(xbox as u32, bind[sw_a] as u32),
+            Shows::Stick(7),
+            Shows::Stick(11),
+            Shows::Stick(8),
+            Shows::Stick(10),
+        ]
+    };
+
+    ocarina_controls(0);
+    assert_eq!(draw(&all), switch2, "Switch 2: L R Y X A and B as bound");
+
+    ocarina_controls(1);
+    let mut want = n64();
+    want.extend([as_bound(sw_b), as_bound(sw_l), as_bound(sw_a)]);
+    assert_eq!(
+        draw(&all),
+        want,
+        "N64 / GameCube: the low D on A, the other notes the right stick's ways; Cancel, another hint's L and a lone A as bound"
+    );
+    assert_eq!(
+        u32::from_le_bytes(fake::read(status, 4).try_into().unwrap()) & 0x20000,
+        0x20000,
+        "the box laid out again"
+    );
+    assert_eq!(draw(&all), want, "drawn again: the line still known as the note line");
+
+    // (the row back on Switch 2 while the line is up: its buttons again)
+    ocarina_controls(0);
+    assert_eq!(draw(&all), switch2, "back to Switch 2");
+
+    // (the keyboard face: the low D shows the key on Switch A)
+    let mut keyboard = f.clone();
+    assert!(bind_font(&mut keyboard, KEYBOARD, &bind) > 0);
+    assert_eq!(font_write(&mut keyboard, KEYBOARD, &bind), FontWrite::Written);
+    ocarina_controls(1);
+    let drawn = draw(&line);
+    assert_eq!(drawn[0], Shows::Key(bind[SW_N + sw_a] as u32), "the key on A");
+    assert_eq!(drawn[1..], n64()[1..]);
+    // (an icon of the line rewritten as any text's for a moment, the right stick's way as the mouse's: the line again)
+    fake::write(guest_u64(line[2] + 0xf0).unwrap(), &utf8(STICK_KEYS + 11));
+    assert_eq!(draw(&line)[1..], n64()[1..], "the mouse's icon made the stick's again");
+    // (a box of the line found showing another button, its memory another hint's since: the line forgotten, its low D
+    // back to L's key)
+    fake::write(guest_u64(line[4] + 0xf0).unwrap(), &utf8(SWITCH_CODE[sw_b]));
+    draw(&line[4..]);
+    assert_eq!(draw(&line[..1]), [Shows::Key(bind[SW_N + sw_l] as u32)], "the line forgotten");
+
+    // (the line found again; then drawn as the wait is over, a song playing back, the line whole: still the line's
+    // icons, the line checked whole)
+    fake::write(guest_u64(line[4] + 0xf0).unwrap(), &utf8(SWITCH_CODE[sw_a]));
+    assert_eq!(draw(&line)[1..], n64()[1..], "the line found again");
+    crate::video::force_note_wait_for_tests(crate::video::NoteWait::Off);
+    assert_eq!(draw(&line)[1..], n64()[1..], "the line drawn after the wait");
+    // (the hint gone, no wait on, another made in its memory, its panes named as the line's are, as the game's hints
+    // share their names: a lone T_Icon_00 showing L, the boxes after it no longer the line's. As bound, not the low
+    // D's A: with no wait on, nothing is kept)
+    let names_at: Vec<u64> = line.iter().map(|&b| guest_u64(b + 0x108).unwrap()).collect();
+    fake::write(guest_u64(line[0] + 0xf0).unwrap(), &utf8(SWITCH_CODE[sw_l]));
+    for &b in &line[1..] {
+        fake::write_u64(b + 0x108, names + 0x400);
+    }
+    fake::write(names + 0x400, b"T_Other\0");
+    assert_eq!(draw(&line[..1]), [Shows::Key(bind[SW_N + sw_l] as u32)], "another hint's L where the line was");
+    // (the line made again and found in a wait; the next wait, the same in its memory: a new wait forgets the line. As
+    // bound)
+    for (&b, &at) in line.iter().zip(&names_at) {
+        fake::write_u64(b + 0x108, at);
+    }
+    crate::video::start_note_wait_for_tests();
+    assert_eq!(draw(&line)[1..], n64()[1..], "the line found in a wait");
+    // (kept while the wait is on: a neighbour's name unreadable, which would fail the line were it read again)
+    fake::write_u64(line[1] + 0x108, 0x7000_0000);
+    assert_eq!(draw(&line[..1]), [Shows::Key(bind[SW_N + sw_a] as u32)], "the line kept in its wait");
+    fake::write_u64(line[1] + 0x108, names_at[1]);
+    crate::video::start_note_wait_for_tests();
+    fake::write(guest_u64(line[0] + 0xf0).unwrap(), &utf8(SWITCH_CODE[sw_l]));
+    for &b in &line[1..] {
+        fake::write_u64(b + 0x108, names + 0x400);
+    }
+    assert_eq!(draw(&line[..1]), [Shows::Key(bind[SW_N + sw_l] as u32)], "another hint's L in the next wait");
+}

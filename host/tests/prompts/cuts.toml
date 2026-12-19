@@ -10,6 +10,15 @@ block = "enum { HOS_SW_A"
 source = "host/prompts.c"
 parts = [{block = "static void add_run("}, {block = "static Run *texture_runs("}]
 
+# (the ocarina hint's icons spaced for what they show: the controls and the Ocarina controls row)
+[prompts_hint_shift]
+source = "host/prompts.c"
+block = "static void hint_shift("
+
+[[prompts_hint_shift.mutant]]
+name = "spaced for the bound buttons with N64 / GameCube"
+replace = [["i == 0 ? HOS_SW_A : -1;", "notes[i];"]]
+
 # (batch 33-34: the Guide's start-up files)
 [prompts_guide_startup]
 source = "host/prompts.c"
@@ -32,7 +41,24 @@ parts = [{block = "static void layout_free("}, {block = "static int run_as_serve
 
 [prompts_live]
 source = "host/prompts.c"
-parts = [{block = "static int live_parts(void) {"}, {block = "int hos_prompts_live_parts(void) {"}, {block = "void hos_prompts_live(void) {"}]
+parts = [{block = "static int hint_n64(void) {"}, {block = "static int live_parts(void) {"}, {block = "int hos_prompts_live_parts(void) {"},
+         {block = "void hos_prompts_live(void) {"}]
+
+[[prompts_live.mutant]]
+name = "the layouts not spaced again for the Ocarina controls row"
+replace = [["lay_n64_part != hint_n64()", "lay_n64_part != lay_n64_part"]]
+
+[[prompts_live.mutant]]
+name = "the font not written for the Ocarina controls row"
+replace = [["|| (p == PART_FONT && n64 && !font_n64_live)", "|| (p == PART_FONT && 0 && !font_n64_live)"]]
+
+[[prompts_live.mutant]]
+name = "the hint spaced for the stick before the texts show it"
+replace = [["return ocarina_n64() && font_n64_live > 0;", "return ocarina_n64() && font_n64_live != 0;"]]
+
+[[prompts_live.mutant]]
+name = "a failed font write never tried again"
+replace = [["if (!n64 && font_n64_live < 0) font_n64_live = 0;", "if (!n64 && font_n64_live < 0) font_n64_live = -1;"]]
 
 [prompts_layout_tail]
 source = "host/prompts.c"

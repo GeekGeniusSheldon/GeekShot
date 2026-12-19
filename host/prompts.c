@@ -342,7 +342,8 @@ static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32
    each: u8 Switch button (0xff: always), u8 pad input, u16 flags (texture_runs), u32 runs; each run: u32 offset, u32 length, the bytes; a later
    entry over an earlier). Written again only when the face, the controls or the blocks changed (cache/prompts/Common.key) */
 /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): the ocarina's notes drawn as it plays them, A and
-   the right stick's arrows (texture_runs). Apart from BINDS (game.h's count): the textures alone follow it */
+   the right stick's arrows (texture_runs), the hint's icons spaced for those (hint_shift) and the hint's icons in texts
+   (game-core prompts.rs note_box). Apart from BINDS (game.h's count) */
 static int ocarina_n64(void) { return HOS_SETTING(ocarina_controls, 0) == 1; }
 
 /* the runs of a face's textures.bin (t, tn bytes) that the controls (bind: each Switch button's pad input or key) choose, in the
@@ -382,6 +383,15 @@ static void live_textures_start(const void *base, const Run *runs, size_t nruns)
 static void part_served(int p, int face, const int *bind);
 enum { PART_TEXTURES, PART_LAYOUTS, PART_FONT, PARTS };
 static int tex_n64_part, tex_n64_served;   /* (the Ocarina controls row the textures show, and their file as served) */
+/* (the font written live: from then on the game side rewrites the texts, the ocarina's note line among them (game-core
+   prompts.rs note_box), so the line follows the Ocarina controls row both ways without another write. 1 written (for any
+   face or controls); -1 its write for the row's N64 / GameCube failed, tried again once the row has been back on Switch
+   2, or at the next change of face or controls) */
+static int font_n64_live;
+/* (the hint spaced for N64 / GameCube's icons: only once the texts show them, font_n64_live, so a font never written live
+   leaves the hint spaced for the buttons the texts still show) */
+static int lay_n64_part;
+static int hint_n64(void) { return ocarina_n64() && font_n64_live > 0; }
 
 /* what the build kept of a game file (prompts/<name>.base: game/mods/prompts/src/base.rs) into *b, read once: 1 when it is there and made
    from the RomFS's file (rel, its size unpacked the same; its bytes are checked as it streams); else the game's own file
@@ -586,7 +596,7 @@ typedef struct {
     uint64_t h;   /* (what chose them: the file's key) */
     uint8_t *ring, *hint;
     float *xs;
-    int place[4], spread;
+    int place[4], spread, n64;   /* (n64: the Ocarina controls row the hint is spaced for) */
 } Layout;
 static int layout_runs(const char *dir, int face, const int *bind, Layout *o);
 static void layout_free(Layout *o) {
@@ -811,6 +821,7 @@ void hos_prompts_live(void) {
             tex_n64_part = tex_n64_served;
         }
         const int n64 = ocarina_n64();   /* (the textures follow the Ocarina controls row too) */
+        if (!n64 && font_n64_live < 0) font_n64_live = 0;
         const int found[PARTS] = {pool, game_prompts_layouts_at() != 0, game_prompts_font_at() != 0};
         char dir[MAX_PATH];
         int start, ready = -1;
@@ -818,15 +829,21 @@ void hos_prompts_live(void) {
                      tex_n64_part != n64) &&
             (ready = setup(dir, sizeof dir, &start)))
             texture_bin(dir, face);   /* (read before the mod's writes take its lock) */
-        for (int p = 0; p < PARTS; p++) {
+        /* (the font before the layouts: the hint spaced for N64 / GameCube's icons in the pass the texts take them, hint_n64) */
+        static const int order[PARTS] = {PART_TEXTURES, PART_FONT, PART_LAYOUTS};
+        for (int o = 0; o < PARTS; o++) {
+            const int p = order[o];
             const int here = found[p];   /* (the textures' pool finalized since: the mod writes nothing, live_textures 0) */
             const size_t follows = (p == PART_FONT ? BINDS : BUTTON_BINDS) * sizeof *bind;   /* (the movement keys: the font alone) */
-            if (here && (part_face[p] != face || memcmp(part_bind[p], bind, follows) || (p == PART_TEXTURES && tex_n64_part != n64))) {
+            if (here && (part_face[p] != face || memcmp(part_bind[p], bind, follows) || (p == PART_TEXTURES && tex_n64_part != n64) ||
+                         (p == PART_LAYOUTS && lay_n64_part != hint_n64()) || (p == PART_FONT && n64 && !font_n64_live))) {
                 if (ready < 0) ready = setup(dir, sizeof dir, &start);
+                if (p == PART_FONT && n64 && !font_n64_live) font_n64_live = -1;   /* (written below, or failed: as part_face) */
                 if (ready && p == PART_TEXTURES) live_textures(dir, face, bind, n64);
                 if (p == PART_TEXTURES) tex_n64_part = n64;
                 if (ready && p == PART_LAYOUTS) live_layouts(dir, face, bind);
-                if (ready && p == PART_FONT) live_font(dir, face, bind);
+                if (p == PART_LAYOUTS) lay_n64_part = hint_n64();
+                if (ready && p == PART_FONT && live_font(dir, face, bind)) font_n64_live = 1;
                 part_face[p] = face;   /* (also when it failed: not tried again until the next change) */
                 memcpy(part_bind[p], bind, sizeof part_bind[p]);
             }
@@ -945,7 +962,7 @@ static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     if (guide) free(write_runs);
     hos_log("prompts: the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s%s", o.place[0], o.place[1],
             o.place[2], o.place[3], o.spread ? "spread" : "as is", ok ? "" : ": could not be written");
-    if (ok) part_served(PART_LAYOUTS, face, bind);
+    if (ok) part_served(PART_LAYOUTS, face, bind), lay_n64_part = o.n64;
     if (ok && headed) {   /* (for find_layouts: the file, and the runs served) */
         lay_src = lay_base;
         lay_start = o;
@@ -999,10 +1016,32 @@ static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
     return ready;
 }
 
+/* the ocarina hint's panes moved (shift: its five icons', then its text's) so that each icon has room for the one before
+   (hint: a face's hint.bin, hn bytes: each pad input's (keyboard: key's) icon's extra width), for these controls and the
+   Ocarina controls row (n64): each note's icon the pad input on its Switch button, or with N64 / GameCube the low D's on
+   the A button and the others the right stick's ways, the game's own icons, none wider than it spaces for */
+static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, int n64, float shift[6]) {
+    /* the hint's notes, in its order (Switch L R Y X A: the low D, F, B, the high D, A) */
+    static const int notes[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_Y, HOS_SW_X, HOS_SW_A};
+    const uint32_t npads = hn >= 8 ? rd32le(hint + 4) : 0;
+    const size_t panes_at = 8 + 4 * (size_t)npads;
+    float extra[5];
+    for (int i = 0; i < 5; i++) {
+        const int b = !n64 ? notes[i] : i == 0 ? HOS_SW_A : -1;
+        const int p = b < 0 ? -1 : face == HOS_PROMPT_KEYBOARD ? bind[HOS_SW_N + b] : bind[b];   /* (keyboard: by key) */
+        extra[i] = 0;
+        if (p >= 0 && (uint32_t)p < npads && panes_at <= (size_t)hn) memcpy(&extra[i], hint + 8 + 4 * p, 4);
+    }
+    shift[4] = 0;
+    for (int i = 3; i >= 0; i--) shift[i] = shift[i + 1] - extra[i];   /* (an icon is drawn from its pane's left) */
+    shift[5] = shift[0];   /* (the text with the first icon) */
+}
+
 /* the runs over the game's Common.blarc for this face and these controls (o: freed with layout_free); 0 without the file */
 static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     char path[MAX_PATH];
     memset(o, 0, sizeof *o);
+    o->n64 = hint_n64();
     snprintf(path, sizeof path, "%sprompts/Common.blarc.base", dir);
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return 0;
     int pads[HOS_SW_N];   /* (the keyboard face: no pad input, the Switch's places) */
@@ -1032,21 +1071,13 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
         }
         o->h = fnv(o->h, t, (size_t)tn);
     }
-    /* the hint's notes, in its order (Switch L R Y X A: up, down, left, right, A) */
-    static const int notes[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_Y, HOS_SW_X, HOS_SW_A};
     snprintf(path, sizeof path, "%sprompts/%s/hint.bin", dir, faces[face]);
     uint8_t *hint = o->hint = read_all(path, "HPHN", &hn);
     if (hint) {
         const uint32_t npads = rd32le(hint + 4);
         const size_t panes_at = 8 + 4 * (size_t)npads;
-        float extra[5], shift[6] = {0};
-        for (int i = 0; i < 5; i++) {
-            const int p = face == HOS_PROMPT_KEYBOARD ? bind[HOS_SW_N + notes[i]] : bind[notes[i]];   /* (keyboard: by key) */
-            extra[i] = 0;
-            if (p >= 0 && (uint32_t)p < npads && panes_at <= (size_t)hn) memcpy(&extra[i], hint + 8 + 4 * p, 4);
-        }
-        for (int i = 3; i >= 0; i--) shift[i] = shift[i + 1] - extra[i];   /* (an icon is drawn from its pane's left) */
-        shift[5] = shift[0];   /* (the text with the first icon) */
+        float shift[6];
+        hint_shift(hint, hn, face, bind, o->n64, shift);
         o->spread = shift[0] != 0;
         const uint32_t count = panes_at + 4 <= (size_t)hn ? rd32le(hint + panes_at) : 0;
         if (o->spread && count <= ((size_t)hn - panes_at - 4) / 12) {
