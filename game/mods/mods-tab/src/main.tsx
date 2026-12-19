@@ -341,13 +341,14 @@ const goPart = (key: string) => (to: number) =>
 function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHostSetting }) {
   // (the game's own rows in the menu's language: a mod's own come in it already)
   const s = hostWords(row);
+  const label = fitLabel(s.label);
   const set = (value: unknown) => edit("setting", { id: modId, key: s.id, value });
   // (a choice's labels read for its row alone, while it is shown: the tab holds none of them)
   const options = useHost(() => s.type === "choice" ? host.options(modId, s.id) : [],
     [host.stateChanged, host.profileChanged], [modId, s.id, s.type]) ?? [];
   // (Delete on it: its default)
   // (its help, then the line of help of the option shown, then why it is locked, as the Insert menu's help card says them)
-  const props = { label: s.label, ...focusOf(cx, `@setting:${s.id}`, settingHelp(s.help ?? "", s.hint, s.locked)),
+  const props = { label, ...focusOf(cx, `@setting:${s.id}`, settingHelp(s.help ?? "", s.hint, s.locked)),
     disabled: !s.editable || !cx.writable,
     onReset: () => set(null) };
   switch (s.type) {
@@ -355,21 +356,21 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
       return <Checkbox {...props} value={s.value === true} onChange={set} />;
     case "choice":
       return (
-        <Field label={s.label}>
+        <Field label={label}>
           <Choice {...props} options={options} value={typeof s.value === "number" ? s.value : 0}
             onChange={set} />
         </Field>
       );
     case "slider":
       return (
-        <Field label={s.label}>
+        <Field label={label}>
           <Slider {...props} value={typeof s.value === "number" ? s.value : s.min ?? 0} min={s.min ?? 0}
             max={s.max ?? 1} step={s.step ?? 1} unit={s.unit ?? undefined} onChange={set} />
         </Field>
       );
     case "number":
       return (
-        <Field label={s.label}>
+        <Field label={label}>
           <TextInput {...props} value={s.value === null ? "" : String(s.value)}
             onSubmit={(t) => { const n = Number(t.trim()); if (t.trim() !== "" && Number.isFinite(n)) set(n); }} />
         </Field>
@@ -377,7 +378,7 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
     case "color":
     case "text":
       return (
-        <Field label={s.label}>
+        <Field label={label}>
           <TextInput {...props} value={s.secret ? "" : typeof s.value === "string" ? s.value : ""}
             maxLength={s.maxLength === null ? undefined : Math.min(Math.max(s.maxLength, 1), 4096)} onSubmit={set} />
         </Field>

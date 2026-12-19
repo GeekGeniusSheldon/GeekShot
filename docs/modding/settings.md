@@ -418,7 +418,8 @@ part, then English), and shown as written when no file has it. So a mod may writ
 each translation by it (`fr.json`: `{ "Tell me": "Préviens-moi" }`), or write a key there and give its English in
 `en.json`. The Keybinds page shows a keybind setting's label so too; the game's own rows (Sound volume, Open debug
 page) are in the menu's language whatever the mod's files say. A setting's row in the Insert menu (`place`) is not
-looked up so: it shows its words as written.
+looked up so: it shows its words as written. A translation longer than its row holds is shown cut, ended with "…": in
+the Mods tab a label past 256 bytes and an option past 128, on the Keybinds page a label past 128.
 
 ## What needs the game to check
 

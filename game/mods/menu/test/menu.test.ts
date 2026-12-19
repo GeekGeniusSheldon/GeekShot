@@ -1658,8 +1658,10 @@ export default {
     const name = "Findme " + "Ж".repeat(57) + " Tails", label = "Findme " + "L".repeat(121);
     const translated = `${label} Wordy`;
     const folder = "Findme " + "Ж".repeat(150), cheat = "Findme " + "Ч".repeat(150);
+    const far = "Findme " + "Ш".repeat(130) + " Faraway";
     game.addMod("../mods-tab");
-    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label }] } },
+    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label },
+      { kind: "toggle", key: "far", label: "Far", translated: { label: far } }] } },
       { id: "local/files", folder, cheatsFolder: "codes", page: null }],
       cheats: [{ name: cheat, folder: "codes", kind: 1 }],
       keybinds: [{ modId: id, action, label: translated, key: "J", pad: null, clashes: [], setting: true }] });
@@ -1682,6 +1684,9 @@ export default {
     // (by the last word of its label, past the 128 bytes a manifest's label takes)
     const byLabel = (await find("wordy")).labels;
     assert.ok(byLabel.some((l) => l.endsWith(`: ${translated}`)), `the keybind by its whole label: ${byLabel}`);
+    // (by the last word of a setting's label as its mod's strings translate it, past the 256 bytes the result draws)
+    const byFar = (await find("faraway")).labels;
+    assert.ok(byFar.some((l) => /^Findme Ш+…$/.test(l)), `the setting by its whole label: ${byFar}`);
     const { results, labels } = await find("findme");
     assert.ok(labels.includes(name), `the mod by its name: ${labels}`);
     assert.ok(labels.some((l) => /^Findme Ж+…$/.test(l)), `the folder's mod, its name cut: ${labels}`);

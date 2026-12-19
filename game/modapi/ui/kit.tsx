@@ -1239,11 +1239,18 @@ function foldedItem(item: { readonly label: string; readonly keywords?: string; 
  *  items as good keep their order */
 export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
   query: string, items: readonly T[]): T[] {
+  return searchRanks(query, items).flat();
+}
+
+/** What searchItems finds, by rank: the four lists it joins, in its order (label starting with it, label, label and
+ *  `keywords`, with `help`) */
+export function searchRanks<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
+  query: string, items: readonly T[]): T[][] {
+  const ranks: T[][] = [[], [], [], []];
   const whole = folded(query).trim();
   const words = whole.split(/\s+/).filter((w) => w !== "");
   if (!words.length)
-    return [];
-  const ranks: T[][] = [[], [], [], []];
+    return ranks;
   const has = (text: string) => {
     for (const w of words)
       if (!text.includes(w))
@@ -1256,7 +1263,7 @@ export function searchItems<T extends { readonly label: string; readonly keyword
     if (has(all))
       ranks[label.startsWith(whole) ? 0 : has(label) ? 1 : has(named) ? 2 : 3]!.push(item);
   }
-  return ranks.flat();
+  return ranks;
 }
 
 // (a handle's six dots)

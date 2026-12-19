@@ -696,6 +696,24 @@ export default {
     assert.deepEqual(shown(), ["@setting:c"]);
   },
 
+  "a setting's label and options as its mod's strings translate them, past the UI's bytes, are drawn cut: none refused":
+    async (game: Game, assert: Assert) => {
+    // (a translation is not held to a manifest's 128 bytes: a label past 256 bytes or an option past 128 made the UI
+    //  refuse the page)
+    const label = "Ж".repeat(200), option = "Д".repeat(100);
+    await start(game, { mods: [{ id: "local/words", name: "Words", page: { settings: [
+      { kind: "choice", key: "style", label: "Style", choices: ["Dot", "Ring"],
+        translated: { label, options: [option, "Кольцо"] } },
+      { kind: "toggle", key: "show", label: "Show", translated: { label } }] } }] });
+    await press(game, "local/words");
+    assert.deepEqual(game.faults, [], "the page drawn, no fault");
+    const style = key(game, "@setting:style");
+    assert.match(style.props.label, /^Ж+…$/, "its label cut");
+    assert.match(style.props.options[0], /^Д+…$/, "its option cut");
+    assert.equal(style.props.options[1], "Кольцо", "an option that fits, whole");
+    assert.match(key(game, "@setting:show").props.label, /^Ж+…$/);
+  },
+
   "mods that did not load are told once, in one notice of ten seconds, as play begins": async (game: Game, assert: Assert) => {
     const said = ["3 mods did not load. See why in the Mods tab."];
     game.modsTab.put({});

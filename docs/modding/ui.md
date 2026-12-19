@@ -316,7 +316,7 @@ across the row, from the labels' start to the controls' end; `behind`: what is d
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
 the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scrolling in the room left; `page`: its name, its place kept by it), `Pages` (pages shown one at a time, each whole from its first frame), `SubPage` (a page a link opened: a small Back button before its title, then its rows), `Note` (a line of plain text: `tone` muted or danger, `small`) and `Fact` (a label and its value), both from where the rows' labels start, and
 `PickList` (one value of a few, each a row of its own under headings, the current one checked and focused:
-a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
+a picker page), `SearchField`, `ScreenKeyboard`, `searchItems` and `searchRanks` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
 `Choice`; [below](#picker-pages-and-checklists)),
 `ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
 `HintBar` (a window's controller bar at its foot, as the Insert menu's own looks: each hint's key cap or button glyph, by the input the player uses, and its label; a hint's `also`, a second glyph for the same label),
@@ -435,11 +435,12 @@ function Camp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => vo
 A long menu wants a search. `SearchField` is its text field, with a button (**ABC**) that shows a `ScreenKeyboard`
 under it, so a controller types too; `searchItems(query, items)` gives the items it finds, the best first: by `label`,
 then with `keywords` (put English names there, so they are found in any language), then with `help`, case, accents and
-hyphens aside. A field whose `focusKey` starts `@search` (the default) is not where a page's focus starts, and Down from a tab
-bar passes it: Up from the first row reaches it. Put it first in the page's `PageBody`, so it scrolls away with the
-rows, and draw the results under it in the same `PageBody` (hide the rows, `display: "none"`): the field stays the same
-control, so it keeps the focus and the typing as the results come. Show the results as rows, and give the one the player
-picks `autoFocus` where it is; a `Section` with `reveal` opens if shut.
+hyphens aside; `searchRanks(query, items)` gives the same, as four lists (a rank each), to merge results found
+elsewhere by the same rule in their place. A field whose `focusKey` starts `@search` (the default) is not where a page's
+focus starts, and Down from a tab bar passes it: Up from the first row reaches it. Put it first in the page's
+`PageBody`, so it scrolls away with the rows, and draw the results under it in the same `PageBody` (hide the rows,
+`display: "none"`): the field stays the same control, so it keeps the focus and the typing as the results come. Show the
+results as rows, and give the one the player picks `autoFocus` where it is; a `Section` with `reveal` opens if shut.
 
 ```tsx
 import { useState } from "longshot/ui";

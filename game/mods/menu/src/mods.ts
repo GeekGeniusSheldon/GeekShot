@@ -42,6 +42,8 @@ export interface ModsEntry {
   readonly row?: string;
   /** One of Longshot's own mods' settings: most are rows of the menu, so listed only once every page is searched. */
   readonly late?: boolean;
+  /** A setting the game's search found: its rank there, as searchRanks ranks (it read the whole label and help). */
+  readonly rank?: number;
 }
 
 type Say = (english: string, vars?: Record<string, string>) => string;
@@ -72,9 +74,9 @@ export function settingEntries(tab: ModsHostTab, query: string, most: number, sk
     const to: ModsPlace = { page: { kind: "mod", id: f.id }, focus: `@setting:${f.setting}` };
     if (f.keybind && keys.has(row))
       return { id: `@mods:keybind:${row}`, label: namedLabel(owner, `: ${f.label}`), help: f.help,
-        keywords: `${owner} ${words(f.setting)}`, path: `${mods} › ${owner}`, to, row, late: f.system };
+        keywords: `${owner} ${words(f.setting)}`, path: `${mods} › ${owner}`, to, row, late: f.system, rank: f.rank };
     return { id: `@mods:setting:${f.id}:${f.setting}`, label: f.label, help: f.help, keywords: words(f.setting),
-      path: `${mods} › ${owner}`, to, row, late: f.system };
+      path: `${mods} › ${owner}`, to, row, late: f.system, rank: f.rank };
   });
   return { entries, more };
 }

@@ -881,8 +881,8 @@ impl NodeProps {
             match k {
                 "style" => self.style = given(!off, || style_list(v))?,
                 "disabled" => self.disabled = flag(INPUTS)?,
-                "help" => self.help = text_of(INPUTS, 1024)?,
-                "label" => self.label = text_of(INPUTS, 256)?,
+                "help" => self.help = text_of(INPUTS, caps::HELP_BYTES)?,
+                "label" => self.label = text_of(INPUTS, caps::LABEL_BYTES)?,
                 "focusKey" => self.focus_key = text_of(INPUTS, 128)?,
                 "autoFocus" => self.auto_focus = flag(INPUTS)?,
                 "hints" => self.hints = given(!off, || hints(v, k))?,

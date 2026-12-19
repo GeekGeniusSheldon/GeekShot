@@ -766,7 +766,9 @@ fn status_of(name: &str) -> PageStatus {
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place),
 /// `prompt: { modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
 /// asks) and `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
-/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
+/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless
+/// false, its words as declared unless `translated: { label?, options? }` gives them as the mod's strings translate
+/// them.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
     let b = |v: &J, k: &str| v.get(k).and_then(J::as_bool);
@@ -978,7 +980,20 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
     for d in page.get("settings").and_then(J::as_array).into_iter().flatten() {
         let mut x = setting_of(d)?;
         x.as_object_mut().map(|o| o.remove("place"));
-        let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        let mut spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        // (`translated`: its label and options as the mod's strings give them in the menu's language, which nothing
+        // caps as the manifest does)
+        if let Some(t) = d.get("translated") {
+            if let Some(l) = t.get("label").and_then(J::as_str) {
+                spec.label = l.to_owned();
+            }
+            if let api::manifest::SettingType::Choice { options } = &mut spec.kind {
+                let words = t.get("options").and_then(J::as_array).into_iter().flatten().filter_map(J::as_str);
+                for (o, w) in options.iter_mut().zip(words) {
+                    *o = w.to_owned();
+                }
+            }
+        }
         // (`hint`, `locked`: what the row says beside its help, as the settings service gives them; a locked row is
         // not editable)
         let locked = said(d, "locked");

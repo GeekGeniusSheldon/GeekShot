@@ -5655,7 +5655,7 @@ A part of a mod's settings, by its row id: what `tab()` leaves out (its page has
 | `id` | `string`: The mod's row id (`ModsHostMod.id`). |
 | `part` | `int`: The part, from 0. |
 | `setting` | `string`: A setting's id whose part to give, or `""`. |
-| Returns | [`value`](#values): `{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`), which part it is of how many, its first setting's place in the page and the page's settings in all. |
+| Returns | [`value`](#values): `{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`; a label at most 256 bytes and a help at most 1,024, a longer translation cut and ended with "…"), which part it is of how many, its first setting's place in the page and the page's settings in all. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### find()
@@ -5676,7 +5676,7 @@ The settings of every mod's page a search finds, searched by the game so the scr
 | `most` | `int`: The most to give, 0 to 64. |
 | `skip` | [`value`](#values): The settings not to give, each `<page>:<setting>` (a row the menu finds itself), or null. |
 | `system` | `bool`: Whether Longshot's own mods' settings are given too. |
-| Returns | [`value`](#values): `{ found: [{ id, page, setting, label, help, system, keybind }], more }`: each its mod's row id, page id, the setting's id, label and help, whether the mod is Longshot's and whether the setting is a keybind (rebound on the Keybinds page). |
+| Returns | [`value`](#values): `{ found: [{ id, page, setting, label, help, system, keybind, rank }], more }`: each its mod's row id, page id, the setting's id, label and help (cut as `settings()` cuts them; the search reads them whole), whether the mod is Longshot's, whether the setting is a keybind (rebound on the Keybinds page), and its rank in that order (0 to 3, as the UI kit's `searchRanks` ranks), so a search of its own merges it in its place. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### options()
@@ -5695,7 +5695,7 @@ A choice setting's options, by its mod's row id and the setting's id: what `tab(
 | Feature | `modsHost.options` |
 | `id` | `string`: The mod's row id (`ModsHostMod.id`). |
 | `setting` | `string`: The setting's id. |
-| Returns | [`value`](#values): Its options, in order (`string[]`). |
+| Returns | [`value`](#values): Its options, in order (`string[]`), in the menu's language: each at most 128 bytes, a longer translation cut and ended with "…". |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### startupFailed()

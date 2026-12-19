@@ -101,22 +101,42 @@ pub fn setting_json(r: &SettingRow) -> J {
     // (a secret's value never leaves: the page shows it empty)
     let value = if secret { J::String(String::new()) } else { value };
     // (a choice's labels are never in it: `options()` reads them for the rows shown)
+    let help = s.help.as_deref().map(|h| fit(h, game_ui::caps::HELP_BYTES));
     json!({
-        "id": s.id, "label": s.label, "help": s.help, "type": ty, "options": [], "optionCount": count, "min": min,
+        "id": s.id, "label": fit(&s.label, game_ui::caps::LABEL_BYTES), "help": help, "type": ty, "options": [], "optionCount": count, "min": min,
         "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
         "isDefault": r.is_default, "editable": r.editable, "hint": r.hint, "locked": r.locked,
     })
 }
 
-/// The options of choice `setting` of the mod of row `id` in `snap` (`options()`), `None` for none.
+/// The options of choice `setting` of the mod of row `id` in `snap` (`options()`), `None` for none: each as the tab's
+/// Choice takes it ([`fit`]).
 fn choice_options(snap: &TabSnapshot, id: &str, setting: &str) -> Option<Vec<String>> {
     let page = snap.rows.iter().find(|m| m.id == id)?.page.as_ref()?;
     let row = page_rows(page).find(|r| r.spec.id == setting)?;
     match &row.spec.kind {
-        SettingType::Choice { options } => Some(options.clone()),
+        SettingType::Choice { options } => Some(options.iter().map(|o| fit(o, game_ui::caps::OPTION_BYTES)).collect()),
         _ => None,
     }
+}
+
+/// `text` in `max` bytes, the most the UI takes of a Choice's option, an input's label or its help (the mod's strings
+/// may translate them to more): whole when it fits, else cut at a character (at a space when one is in its second
+/// half) and ended with "…", as the tab cuts a label. Cut here, where a string's bytes are known at once: counted in the
+/// tab's script, a choice's 1,024 options would cost it milliseconds at each read, and a page's labels and help, as
+/// long as a translation makes them, could fill its heap before it cut them.
+fn fit(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut at = max - '…'.len_utf8();
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let cut = &text[..at];
+    let cut = cut.rfind(char::is_whitespace).filter(|&i| i > cut.len() / 2).map_or(cut, |i| &cut[..i]);
+    format!("{}…", cut.trim_end())
 }
 
 /// A mod page's settings shown at once, at most (a part: `settings()`).
@@ -252,8 +272,8 @@ fn id_words(id: &str) -> String {
 /// `find()`'s answer: the settings of every mod's page whose label, id or help has every word of `query` (the UI
 /// kit's searchItems' rule and order: label starting with it, label, label and id, then with help), but those `skip`
 /// names (`<page>:<setting>`: a row of the menu's) and, unless `system`, Longshot's own mods'; the first `most` (at most
-/// FOUND_MAX) and how many more of them. Searched here, so the script never holds every mod's settings; only the rows
-/// given are made into objects.
+/// FOUND_MAX) and how many more of them, each with its rank in that order (0 to 3). Searched here, so the script never
+/// holds every mod's settings; only the rows given are made into objects.
 #[must_use]
 pub fn find_json(
     snap: &TabSnapshot,
@@ -306,12 +326,13 @@ pub fn find_json(
     }
     let found: Vec<J> = ranks
         .iter()
-        .flatten()
+        .enumerate()
+        .flat_map(|(rank, list)| list.iter().map(move |f| (rank, f)))
         .take(most)
-        .map(|(r, p, s)| {
-            json!({ "id": r.id, "page": p.id, "setting": s.spec.id, "label": s.spec.label,
-                "help": s.spec.help.as_deref().unwrap_or(""), "system": r.system,
-                "keybind": matches!(s.spec.kind, SettingType::Keybind) })
+        .map(|(rank, (r, p, s))| {
+            json!({ "id": r.id, "page": p.id, "setting": s.spec.id, "label": fit(&s.spec.label, game_ui::caps::LABEL_BYTES),
+                "help": fit(s.spec.help.as_deref().unwrap_or(""), game_ui::caps::HELP_BYTES), "system": r.system,
+                "keybind": matches!(s.spec.kind, SettingType::Keybind), "rank": rank })
         })
         .collect();
     let more = matched - found.len();
@@ -385,8 +406,8 @@ pub fn tab_json(s: &TabSnapshot, builder: bool, safe_start: u8, sandbox: &str, c
         .keybinds
         .iter()
         .map(|k| {
-            json!({ "modId": k.mod_id, "action": k.action, "label": k.label, "key": k.key, "pad": k.pad,
-                "setting": k.setting, "clashes": k.clashes })
+            json!({ "modId": k.mod_id, "action": k.action, "label": fit(&k.label, game_ui::caps::LABEL_BYTES),
+                "key": k.key, "pad": k.pad, "setting": k.setting, "clashes": k.clashes })
         })
         .collect();
     let commands: Vec<J> = s
@@ -925,6 +946,36 @@ mod tests {
         };
         let (a, b, c) = (big("a"), big("b"), big("c"));
         assert_eq!(part_starts(&[&a, &b, &c]), [0, 1, 2], "a choice of 1,024 options of 128 bytes is a part");
+    }
+
+    /// #4300 F1: a setting's label and help as its mod's strings translate them, past what the UI takes, are answered
+    /// cut, so a page's translations never reach the tab's script whole (48 rows of them could fill its heap).
+    #[test]
+    fn a_settings_translated_label_and_help_are_answered_cut() {
+        let mut r = row(json!({"id": "t", "type": "toggle", "label": "T"}));
+        (r.spec.label, r.spec.help) = ("é".repeat(1 << 20), Some("word ".repeat(1 << 20)));
+        let j = setting_json(&r);
+        let (label, help) = (j["label"].as_str().unwrap_or(""), j["help"].as_str().unwrap_or(""));
+        assert!(label.len() <= game_ui::caps::LABEL_BYTES && label.ends_with('…'), "the label: {} bytes", label.len());
+        assert!(help.len() <= game_ui::caps::HELP_BYTES && help.ends_with("word…"), "the help: {} bytes", help.len());
+        // (a keybind setting's, as the tab's bindings give it)
+        let mut snap = TabSnapshot::default();
+        snap.shared.keybinds.push(crate::services::shared::KeyBinding {
+            mod_id: "local/keys".into(),
+            action: "go".into(),
+            label: "é".repeat(1 << 20),
+            key: Some("F6".into()),
+            pad: None,
+            setting: true,
+            clashes: Vec::new(),
+        });
+        let j = tab_json(&snap, false, 0, "", &[]);
+        let label = j["keybinds"][0]["label"].as_str().unwrap_or("");
+        assert!(
+            label.len() <= game_ui::caps::LABEL_BYTES && label.ends_with('…'),
+            "the keybind: {} bytes",
+            label.len()
+        );
     }
 
     #[test]

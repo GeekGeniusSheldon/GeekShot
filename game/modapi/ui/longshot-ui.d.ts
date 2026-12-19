@@ -853,6 +853,10 @@ declare module "longshot/ui/kit" {
    *  hyphens aside, every word of the query. An empty query finds nothing. */
   export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
     query: string, items: readonly T[]): T[];
+  /** What searchItems finds, by rank: its four lists, in its order (by the label's start, by the label, with
+   *  `keywords`, with `help`), so results found elsewhere by the same rule are merged in their place. */
+  export function searchRanks<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
+    query: string, items: readonly T[]): T[][];
   /** One value of a few, each a row of its own that is pressed whole, under headings (each before the option whose value is
    *  its `first`): the one whose value is `value` checked and focused as the list opens; A or a click calls onPick.
    *  focusKey: each button's is `<focusKey>:<value>`. */

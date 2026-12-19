@@ -160,6 +160,8 @@ export interface ModsHostTab {
   readonly sandbox: string;
   /** `later`: a file the game had loaded changed since, which may need a restart to show (said, nothing to press). */
   readonly reload: { readonly later: boolean };
+  /** Every running mod's bindings: a keybind setting's label in the menu's language, at most 256 bytes (a longer
+   *  translation cut and ended with "…"). */
   readonly keybinds: readonly { readonly modId: string; readonly action: string; readonly label: string;
     readonly key: string | null; readonly pad: string | null; readonly setting: boolean; readonly clashes: readonly number[] }[];
   readonly commands: readonly { readonly modId: string; readonly id: string; readonly label: string; readonly help: string;
@@ -208,7 +210,7 @@ params = [
   { name = "part", type = "int", doc = "The part, from 0." },
   { name = "setting", type = "string", doc = "A setting's id whose part to give, or `\"\"`." },
 ]
-returns = { type = "value", doc = "`{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`), which part it is of how many, its first setting's place in the page and the page's settings in all." }
+returns = { type = "value", doc = "`{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`; a label at most 256 bytes and a help at most 1,024, a longer translation cut and ended with \"…\"), which part it is of how many, its first setting's place in the page and the page's settings in all." }
 ts = "settings(id: string, part: number, setting: string): { readonly settings: readonly ModsHostSetting[]; readonly part: number; readonly parts: number; readonly from: number; readonly count: number }"
 
 [[function]]
@@ -228,8 +230,8 @@ params = [
   { name = "skip", type = "value", doc = "The settings not to give, each `<page>:<setting>` (a row the menu finds itself), or null." },
   { name = "system", type = "bool", doc = "Whether Longshot's own mods' settings are given too." },
 ]
-returns = { type = "value", doc = "`{ found: [{ id, page, setting, label, help, system, keybind }], more }`: each its mod's row id, page id, the setting's id, label and help, whether the mod is Longshot's and whether the setting is a keybind (rebound on the Keybinds page)." }
-ts = "find(query: string, most: number, skip: readonly string[] | null, system: boolean): { readonly found: readonly { readonly id: string; readonly page: string; readonly setting: string; readonly label: string; readonly help: string; readonly system: boolean; readonly keybind: boolean }[]; readonly more: number }"
+returns = { type = "value", doc = "`{ found: [{ id, page, setting, label, help, system, keybind, rank }], more }`: each its mod's row id, page id, the setting's id, label and help (cut as `settings()` cuts them; the search reads them whole), whether the mod is Longshot's, whether the setting is a keybind (rebound on the Keybinds page), and its rank in that order (0 to 3, as the UI kit's `searchRanks` ranks), so a search of its own merges it in its place." }
+ts = "find(query: string, most: number, skip: readonly string[] | null, system: boolean): { readonly found: readonly { readonly id: string; readonly page: string; readonly setting: string; readonly label: string; readonly help: string; readonly system: boolean; readonly keybind: boolean; readonly rank: number }[]; readonly more: number }"
 
 [[function]]
 name = "options"
@@ -244,7 +246,8 @@ params = [
   { name = "id", type = "string", doc = "The mod's row id (`ModsHostMod.id`)." },
   { name = "setting", type = "string", doc = "The setting's id." },
 ]
-returns = { type = "value", doc = "Its options, in order (`string[]`)." }
+returns = { type = "value", doc = """Its options, in order (`string[]`), in the menu's language: each at most 128 \
+bytes, a longer translation cut and ended with "…".""" }
 ts = "options(id: string, setting: string): readonly string[]"
 
 [[function]]
