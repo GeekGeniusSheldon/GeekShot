@@ -1,6 +1,9 @@
 //! The objects a mod holds by handle (an action, an override, a rule, a sound): a table of slots, each with the mod
 //! that owns it and a generation, so a handle of a slot used again, or another mod's, is stale.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use crate::bindings::HandleType;
 use crate::call::ModId;
 use crate::value::Handle;
@@ -15,6 +18,9 @@ struct Slot<T> {
 pub(crate) struct Slots<T> {
     ty: HandleType,
     items: Vec<Option<Slot<T>>>,
+    /// The empty slots below `items.len()`, the lowest on top: an insert takes the lowest, as a walk from the first
+    /// would, with no walk (a mod's thousands of world shapes, each added in a frame).
+    free: BinaryHeap<Reverse<usize>>,
     generation: u32,
     cap: usize,
 }
@@ -22,13 +28,13 @@ pub(crate) struct Slots<T> {
 impl<T> Slots<T> {
     /// A table of at most `cap` objects at once, of handle type `ty`.
     pub(crate) fn new(ty: HandleType, cap: usize) -> Self {
-        Self { ty, items: Vec::new(), generation: 0, cap }
+        Self { ty, items: Vec::new(), free: BinaryHeap::new(), generation: 0, cap }
     }
 
     /// An object put in a free slot for `owner`: its handle, `None` when every slot is taken.
     pub(crate) fn insert(&mut self, owner: &ModId, value: T) -> Option<Handle> {
-        let i = match self.items.iter().position(Option::is_none) {
-            Some(i) => i,
+        let i = match self.free.pop() {
+            Some(Reverse(i)) => i,
             None if self.items.len() < self.cap => {
                 self.items.push(None);
                 self.items.len() - 1
@@ -65,6 +71,7 @@ impl<T> Slots<T> {
     pub(crate) fn remove(&mut self, owner: &ModId, h: Handle) -> Option<T> {
         let i = self.index(h)?;
         if self.items[i].as_ref().is_some_and(|s| &s.owner == owner) {
+            self.free.push(Reverse(i));
             self.items[i].take().map(|s| s.value)
         } else {
             None
@@ -79,6 +86,7 @@ impl<T> Slots<T> {
             if slot.as_ref().is_some_and(|s| &s.owner == owner)
                 && let Some(s) = slot.take()
             {
+                self.free.push(Reverse(i));
                 let id = u32::try_from(i + 1).unwrap_or(u32::MAX);
                 out.push((Handle { ty, id, generation: s.generation }, s.value));
             }
@@ -88,9 +96,10 @@ impl<T> Slots<T> {
 
     /// Every object `keep` refuses taken out (whoever holds it).
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
-        for slot in &mut self.items {
+        for (i, slot) in self.items.iter_mut().enumerate() {
             if slot.as_ref().is_some_and(|s| !keep(&s.value)) {
                 *slot = None;
+                self.free.push(Reverse(i));
             }
         }
     }
@@ -152,6 +161,21 @@ mod tests {
         assert_eq!(h3.id, h1.id);
         assert_eq!(s.get(&a, h1), None, "stale: the slot was used again");
         assert_eq!(s.remove_owner(&b).len(), 1);
+        assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn an_insert_takes_the_lowest_empty_slot() {
+        let a = ModId::new("a/x");
+        let mut s: Slots<u32> = Slots::new(HandleType::Action, 8);
+        let h: Vec<Handle> = (0..6).map(|v| s.insert(&a, v).unwrap()).collect();
+        assert_eq!(s.remove(&a, h[4]), Some(4));
+        assert_eq!(s.remove(&a, h[1]), Some(1));
+        s.retain(|v| *v != 3);
+        assert_eq!([0, 1, 2, 3].map(|_| s.insert(&a, 9).unwrap().id), [2, 4, 5, 7], "slots 1, 3, 4, then a new one");
+        assert_eq!(s.remove(&a, h[4]), None, "stale");
+        assert_eq!(s.remove_owner(&a).len(), 7);
+        assert_eq!(s.insert(&a, 1).unwrap().id, 1, "the first again");
         assert_eq!(s.len(), 1);
     }
 }

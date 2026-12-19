@@ -31,7 +31,7 @@ typedef struct MkwVkUiImage {
 
 /* The caps, the host's (gfx_world.c refuses past them with a LimitError) and the renderer's (it draws no more) */
 enum {
-    MKWVK_WORLD_SHAPES_PER_MOD = 2000,    /* (spec 10.1: 2,000 objects a mod) */
+    MKWVK_WORLD_SHAPES_PER_MOD = 16384,   /* (spec 10.1 had 2,000 objects a mod; a cap of its own: an empty text is none) */
     MKWVK_WORLD_ITEMS_PER_MOD = 16384,    /* primitives a mod's shapes come to: a line 1, a box 12, a circle its segments, a
                                              billboard 1, a text 1 a byte (its letters) and 1 for its background */
     MKWVK_WORLD_ITEMS = 65536,            /* every mod's together: the renderer's quads a frame at most */

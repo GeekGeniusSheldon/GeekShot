@@ -9,7 +9,7 @@
 //! (docs/modding/gfx.md), checked by the renderer's template ([`PostSink::check`]) and held to the source it was
 //! compiled from; its params are set by name into its block.
 //!
-//! **The world layer.** A mod's shapes (lines, boxes, circles, billboards), checked and capped (2,000 shapes and 16,384
+//! **The world layer.** A mod's shapes (lines, boxes, circles, billboards), checked and capped (16,384 shapes and 16,384
 //! primitives a mod; its billboards' images, each decoded once, [`WORLD_IMAGE_BYTES`]), published whole through [`WorldSink`] at the frame's end when any changed; a shape that follows
 //! an actor is drawn at the actor's position each frame.
 //!
@@ -53,8 +53,10 @@ pub const FX_PER_MOD: usize = 8;
 pub const FX_MAX: usize = 64;
 /// A shape's point, at most this far from the world's origin on each axis.
 pub const WORLD_FAR_ORIGIN: f64 = 100_000.0;
-/// Shapes a mod has at once.
-pub const WORLD_SHAPES_PER_MOD: usize = 2000;
+/// Shapes a mod has at once: as many as the primitives it may have (a map's worth of markers is a few thousand
+/// billboards and lines; 2,000 until 2026-12). A cap of its own: a text billboard with no text and no background is a
+/// shape of no primitive.
+pub const WORLD_SHAPES_PER_MOD: usize = 16_384;
 /// Primitives a mod's shapes come to at most (a line 1, a box 12, a circle its segments, a text a byte).
 pub const WORLD_ITEMS_PER_MOD: usize = 16_384;
 /// A circle's segments.
@@ -187,6 +189,11 @@ impl Shape {
         self.mesh.as_ref().map_or(0, |m| m.model.triangles())
     }
 
+    /// What it counts toward its mod's caps: one shape, its primitives, its triangles.
+    fn totals(&self) -> WorldTotals {
+        WorldTotals { shapes: 1, items: self.cost(), triangles: self.triangles() }
+    }
+
     fn cost(&self) -> usize {
         match self.kind {
             Kind::Line | Kind::Model => 1,
@@ -197,12 +204,37 @@ impl Shape {
     }
 }
 
+/// A mod's world shapes counted together (`world_totals`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WorldTotals {
+    shapes: usize,
+    items: usize,
+    triangles: usize,
+}
+
+impl WorldTotals {
+    fn add(&mut self, t: Self) {
+        self.shapes += t.shapes;
+        self.items += t.items;
+        self.triangles += t.triangles;
+    }
+
+    fn take(&mut self, t: Self) {
+        self.shapes = self.shapes.saturating_sub(t.shapes);
+        self.items = self.items.saturating_sub(t.items);
+        self.triangles = self.triangles.saturating_sub(t.triangles);
+    }
+}
+
 /// The gfx service's state.
 pub(crate) struct GfxService {
     effects: Slots<Effect>,
     made: u64,
     dirty: bool,
     shapes: Slots<Shape>,
+    /// Each mod's shapes together, kept as they are added, changed and dropped: an add checks the caps with no walk
+    /// over the mod's others.
+    world_totals: BTreeMap<ModId, WorldTotals>,
     world_dirty: bool,
     world_published: bool,
     pub(crate) roots: BTreeMap<ModId, std::path::PathBuf>,
@@ -286,6 +318,7 @@ impl Default for GfxService {
             made: 0,
             dirty: false,
             shapes: Slots::new(HandleType::WorldShape, 1 << 20),
+            world_totals: BTreeMap::new(),
             world_dirty: false,
             world_published: false,
             roots: BTreeMap::new(),
@@ -843,6 +876,12 @@ impl Services {
     fn shape_drop(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
         let mut g = self.gfx.borrow_mut();
         let s = g.shapes.remove(id, h)?;
+        if let Some(t) = g.world_totals.get_mut(id) {
+            t.take(s.totals());
+            if t.shapes == 0 {
+                g.world_totals.remove(id);
+            }
+        }
         g.world_dirty = true;
         if let Some(img) = &s.image {
             Self::world_image_shown(&mut g, id, img, -1);
@@ -856,28 +895,30 @@ impl Services {
         let live = self.live_key();
         let h = {
             let mut g = self.gfx.borrow_mut();
-            let mine: Vec<&Shape> = g.shapes.iter().filter(|(_, o, _)| *o == &id).map(|(_, _, s)| s).collect();
-            if mine.len() >= WORLD_SHAPES_PER_MOD {
+            let mine = g.world_totals.get(&id).copied().unwrap_or_default();
+            if mine.shapes >= WORLD_SHAPES_PER_MOD {
                 return Err(ApiError::limit(format!(
                     "the mod has {} world shapes already: release one first",
-                    mine.len()
+                    mine.shapes
                 )));
             }
-            let triangles: usize = mine.iter().map(|s| s.triangles()).sum::<usize>() + s.triangles();
+            let triangles = mine.triangles + s.triangles();
             if triangles > WORLD_MODEL_TRIANGLES {
                 return Err(ApiError::limit(format!(
                     "the mod's models would draw {triangles} triangles, over the {WORLD_MODEL_TRIANGLES} a mod may have"
                 )));
             }
-            let items: usize = mine.iter().map(|s| s.cost()).sum::<usize>() + s.cost();
+            let items = mine.items + s.cost();
             if items > WORLD_ITEMS_PER_MOD {
                 return Err(ApiError::limit(format!(
                     "the mod's world shapes would come to {items} primitives, over the {WORLD_ITEMS_PER_MOD} a mod may have (a line is 1, a box 12, a circle {WORLD_CIRCLE_SEGMENTS}, a text 1 a byte)"
                 )));
             }
             let img = s.image.clone();
+            let counts = s.totals();
             let h =
                 g.shapes.insert(&id, Shape { live, ..s }).ok_or_else(|| ApiError::limit("the world layer is full"))?;
+            g.world_totals.entry(id.clone()).or_default().add(counts);
             g.world_dirty = true;
             if let Some(img) = &img {
                 Self::world_image_shown(&mut g, &id, img, 1);
@@ -896,7 +937,14 @@ impl Services {
         let s = g.shapes.get_mut(cx.mod_id, h).ok_or_else(|| ApiError::stale("world shape"))?;
         let mut t = s.clone();
         f(&mut t)?;
+        let (was, now) = (s.totals(), t.totals());
         *s = t;
+        if was != now
+            && let Some(m) = g.world_totals.get_mut(cx.mod_id)
+        {
+            m.take(was);
+            m.add(now);
+        }
         g.world_dirty = true;
         Ok(())
     }
@@ -984,9 +1032,9 @@ impl Services {
             return;
         }
         g.world_dirty = false;
-        let shapes: Vec<(Handle, Shape)> = g.shapes.iter().map(|(h, _, s)| (h, s.clone())).collect();
+        // (the shapes read where they are: no copy of each a frame, thousands of them while one moves)
         let mut out = Vec::new();
-        for (h, s) in shapes {
+        for (h, _, s) in g.shapes.iter() {
             if !s.visible {
                 continue;
             }
@@ -1813,8 +1861,7 @@ impl WorldShapeApi for Services {
             if s.kind != Kind::Billboard || s.text.is_none() {
                 return Err(ApiError::argument("setText is a text billboard's"));
             }
-            let mine: usize =
-                g.shapes.iter().filter(|(h, o, _)| *o == &id && *h != this).map(|(_, _, s)| s.cost()).sum();
+            let mine = g.world_totals.get(&id).map_or(0, |t| t.items).saturating_sub(s.cost());
             if mine + text.len() + usize::from(s.background.is_some()) > WORLD_ITEMS_PER_MOD {
                 return Err(ApiError::limit(format!(
                     "the mod's world shapes would come to more than {WORLD_ITEMS_PER_MOD} primitives"
@@ -2444,5 +2491,104 @@ mod tests {
         assert!(g.world_images.is_empty() && g.world_image_names.is_empty(), "a stopped mod's images forgotten");
         assert!(g.world_image_files.is_empty());
         assert_eq!(Arc::strong_count(&pixels), 1, "and their pixels held by nothing of the service's");
+    }
+
+    /// A mod's shapes are counted as they are added, changed and dropped (no walk over them at each add), the count
+    /// always the walk's, up to the primitives' cap, and none left once the mod stops.
+    #[test]
+    fn a_mods_shapes_are_counted_as_they_come_change_and_go() {
+        use crate::call::ModId;
+        use crate::disk::MemDisk;
+        use crate::manifest::{Reader, parse};
+        use crate::perms::Grants;
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()) as Arc<dyn crate::disk::Disk>);
+        let id = ModId::new("some/markers");
+        let json = br#"{"id":"some/markers","name":"X","version":"1.0.0","permissions":["gfx.capture"]}"#;
+        let m = Arc::new(parse(json, Reader::Player).unwrap());
+        s.mod_starting(&main, &id, &m, &Grants::from_names(["gfx.capture"]), true);
+        let kept = |s: &Services| s.gfx.borrow().world_totals.get(&id).copied().unwrap_or_default();
+        let walked = |s: &Services| {
+            let g = s.gfx.borrow();
+            let mut t = WorldTotals::default();
+            for (_, _, sh) in g.shapes.iter().filter(|(_, o, _)| **o == id) {
+                t.add(sh.totals());
+            }
+            t
+        };
+        let mut h = crate::call::Unasked;
+        let mut cx = CallCx::on_main(&main, &id, &mut h);
+        let line = s.shape_add(&cx, Shape::new(Kind::Line)).unwrap();
+        let mut text = Shape::new(Kind::Billboard);
+        text.text = Some("ab".into());
+        let label = s.shape_add(&cx, text).unwrap();
+        assert_eq!(kept(&s), WorldTotals { shapes: 2, items: 3, triangles: 0 });
+        WorldShapeApi::set_text(&s, &mut cx, label, "abcde").unwrap();
+        assert_eq!(kept(&s), WorldTotals { shapes: 2, items: 6, triangles: 0 }, "the text's bytes");
+        assert!(s.shape_drop(&id, line).is_some());
+        assert_eq!(kept(&s), WorldTotals { shapes: 1, items: 5, triangles: 0 });
+        // (lines to the primitives' cap: more shapes than the old 2,000, then a LimitError)
+        let more = WORLD_ITEMS_PER_MOD - 5;
+        for _ in 0..more {
+            s.shape_add(&cx, Shape::new(Kind::Line)).unwrap();
+        }
+        assert_eq!(kept(&s), WorldTotals { shapes: more + 1, items: WORLD_ITEMS_PER_MOD, triangles: 0 });
+        assert_eq!(kept(&s), walked(&s));
+        let past = s.shape_add(&cx, Shape::new(Kind::Line)).unwrap_err();
+        assert_eq!(past.class, crate::error::ErrorClass::Limit);
+        // (a text grown past the cap by setText: refused, the text and the count as they were)
+        let full = WorldTotals { shapes: more + 1, items: WORLD_ITEMS_PER_MOD, triangles: 0 };
+        let grown = WorldShapeApi::set_text(&s, &mut cx, label, "abcdef").unwrap_err();
+        assert_eq!(grown.class, crate::error::ErrorClass::Limit);
+        assert_eq!(kept(&s), full, "the refused edit leaves the count as it was");
+        assert_eq!(kept(&s), walked(&s));
+        let text = |s: &Services| s.gfx.borrow().shapes.get(&id, label).and_then(|sh| sh.text.clone());
+        assert_eq!(text(&s).as_deref(), Some("abcde"));
+        WorldShapeApi::set_text(&s, &mut cx, label, "abcd").unwrap();
+        assert_eq!(text(&s).as_deref(), Some("abcd"), "a shorter one fits");
+        assert_eq!(kept(&s), walked(&s));
+        s.mod_stopped(&main, &id);
+        assert_eq!(s.gfx.borrow().world_totals.get(&id), None, "none once the mod stops");
+    }
+
+    /// A measurement, not a check (`--ignored --nocapture`): the frame's world list built again (one shape moved a
+    /// frame) for a mod's markers, half lines and half one-dot text billboards, at the old cap and near the new.
+    #[test]
+    #[ignore = "a measurement"]
+    fn the_world_list_of_many_shapes_built_a_frame() {
+        use crate::call::ModId;
+        use crate::disk::MemDisk;
+        use crate::manifest::{Reader, parse};
+        use crate::perms::Grants;
+        let main = MainThread::for_tests();
+        let id = ModId::new("some/markers");
+        let json = br#"{"id":"some/markers","name":"X","version":"1.0.0","permissions":["gfx.capture"]}"#;
+        let m = Arc::new(parse(json, Reader::Player).unwrap());
+        for want in [2000usize, 10_000] {
+            // (each size from no shapes: the adds timed are all of its shapes)
+            let mut s = Services::for_tests(Arc::new(MemDisk::new()) as Arc<dyn crate::disk::Disk>);
+            s.mod_starting(&main, &id, &m, &Grants::from_names(["gfx.capture"]), true);
+            let mut made = 0;
+            let mut h = crate::call::Unasked;
+            let cx = CallCx::on_main(&main, &id, &mut h);
+            let adding = std::time::Instant::now();
+            while made < want {
+                let mut sh = Shape::new(if made % 2 == 0 { Kind::Line } else { Kind::Billboard });
+                if sh.kind == Kind::Billboard {
+                    sh.text = Some("\u{b7}".into());
+                }
+                sh.a = [made as f64 * 0.01, 1.0, 2.0];
+                s.shape_add(&cx, sh).unwrap();
+                made += 1;
+            }
+            let added = adding.elapsed();
+            let frames = 200u32;
+            let t = std::time::Instant::now();
+            for _ in 0..frames {
+                s.gfx.get_mut().world_dirty = true;
+                s.gfx_step(&main);
+            }
+            eprintln!("{want} shapes: {:?} a build; the adds {added:?}", t.elapsed() / frames);
+        }
     }
 }

@@ -10,7 +10,7 @@ since = "0.1"
 doc = """The world layer: simple shapes and the mod's own glTF models the renderer draws inside the 3D scene, hidden (or \
 dimmed) where the scene is in front of them, under the game's HUD. Each shape is a handle the mod moves, restyles or releases; nothing is sent again \
 unless it changes, and a shape that follows an actor is moved by the game each frame with no script running. They are \
-drawn as overlay objects in their own colours, not lit by the game. Limits: 2,000 shapes a mod, 16,384 primitives \
+drawn as overlay objects in their own colours, not lit by the game. Limits: 16,384 shapes a mod, 16,384 primitives \
 (a line is 1, a box 12, a circle 48, a billboard 1, a text 1 a byte and 1 for its background, a model 1), and 200,000 \
 triangles of models."""
 

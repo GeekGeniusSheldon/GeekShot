@@ -1000,7 +1000,7 @@ the shapes, the mods' glTF models (rule 8).
    list names it; texts use the bundled Libertinus Sans Bold baked once by `stb_truetype` (`third_party/stb`, private to
    the file) into one R8 atlas, at the first list with a text. No shader of a mod's runs: the pipeline is the renderer's,
    one per picture format, blended where the format can be (`COLOR_ATTACHMENT_BLEND`, else not drawn, said once).
-6. **Caps.** 2,000 shapes and 16,384 primitives a mod (the game side's `LimitError`), 65,536 primitives a frame for every
+6. **Caps.** 16,384 shapes and 16,384 primitives a mod (the game side's `LimitError`), 65,536 primitives a frame for every
    mod together and 64 images a list (`world_list.h`; the rest left out), a text 128 bytes.
 7. **World roots drawn in the scene (`occlude="depth"`) are the UI's drawing in the world layer's pass, never a wait.** The
    thread that presents lays such a root out as any World root and draws it with the painter into its cell of one atlas

@@ -161,7 +161,7 @@ To look like part of the game, a thing has to be a game actor.
 
 | Limit | Value | Past it |
 |---|---|---|
-| Shapes a mod | 2,000 | `LimitError` |
+| Shapes a mod | 16,384, empty text billboards included (they draw nothing: no primitive) | `LimitError` |
 | Primitives a mod | 16,384 (the table above; a model 1) | `LimitError` |
 | A mod's billboard images, decoded (4 bytes a pixel, each image once) | 256 MB, while a billboard shows them | `LimitError` |
 | Primitives of every mod together, a frame | 65,536 | the rest not drawn, the log says so |
