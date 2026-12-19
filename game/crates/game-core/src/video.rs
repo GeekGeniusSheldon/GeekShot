@@ -821,10 +821,11 @@ impl NoteWait {
 pub const KIND_SONG_LESSON: i32 = 2;
 
 /// Whether an input kind's wait is for the note buttons: 1 and 3 the field ocarina, 2 a song lesson, 7 the Lost Woods
-/// skull kids' songs, 10 the scarecrow's recording, 11 its recall; 13, a dialogue's, stays the game's.
+/// skull kids' songs, 9 the Zora's River frogs' note game (the game handles it as it does 1), 10 the scarecrow's
+/// recording, 11 its recall; 13, a dialogue's, stays the game's.
 #[must_use]
 pub fn kind_uses_buttons(kind: i32) -> bool {
-    matches!(kind, 1 | 2 | 3 | 7 | 10 | 11)
+    matches!(kind, 1 | 2 | 3 | 7 | 9 | 10 | 11)
 }
 
 /// Whether the note controls only add to the game's note buttons in a wait of `kind` (the song lesson), rather than
@@ -1577,7 +1578,7 @@ mod tests {
 
     #[test]
     fn note_kinds_say_which_waits_are_the_buttons() {
-        for k in [1, 2, 3, 7, 10, 11] {
+        for k in [1, 2, 3, 7, 9, 10, 11] {
             assert!(kind_uses_buttons(k), "{k}");
         }
         for k in [0, 4, 13] {

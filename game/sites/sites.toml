@@ -1948,10 +1948,11 @@ args = ["w1:u32:kind"]
 # e0f3ccfa: The ocarina's note controls (host/nn_hid.c: the five notes swapped for the host's own controls while the game waits
 # for notes). The note-wait action (ExecuteWaitOcarinaInputCommon: its start f_828a9190, its tick f_828a9280) tells the
 # host: the start decides from the input kind (1 and 3 the field ocarina, 2 a song lesson, 7 the Lost Woods skull kids'
-# songs, 10 the scarecrow's recording, 11 its recall: the note buttons; 13 a dialogue's, which stays the game's), every
-# running tick re-arms it (the input resets between note windows end one wait without ending the action) and stamps the
-# beat; the not-running branch, the tick's three gates when they refuse (the mode check, the input context, the wait's
-# owner: say a dialogue took the buttons), the done store and the input reset clear it.
+# songs, 9 the Zora's River frogs' note game, 10 the scarecrow's recording, 11 its recall: the note buttons; 13 a
+# dialogue's, which stays the game's), every running tick re-arms it (the input resets between note windows end one wait
+# without ending the action) and stamps the beat; the not-running branch, the tick's three gates when they refuse (the
+# mode check, the input context, the wait's owner: say a dialogue took the buttons), the done store and the input reset
+# clear it.
 signature_offset = 0x48
 signature = "b9402261 aa0003f4 94000000/fc000000 f9401a68"   # (ldr w1, [x19, #0x20]; mov x20, x0; bl *; ldr x8, [x19, #0x30])
 builds.e0f3ccfa = { fn = "f_828a9190", offset = 0x48 }
