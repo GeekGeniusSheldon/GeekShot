@@ -5236,6 +5236,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
 } // namespace
 
 thread_local uint64_t work_epoch = 0;   // (vk_work.h: the recording thread's own)
+thread_local bool dispatch_barrier_owed = false;   // (vk_work.h)
 thread_local bool other_work_since_barrier = true;   // (vk_work.h; true at the start: nothing known)
 namespace {
 thread_local uint64_t last_barrier_epoch = 0;
@@ -5268,6 +5269,47 @@ void full_barrier(VkCommandBuffer cmd, const char* why) {
     vkCmdPipelineBarrier2(cmd, &d);
     last_barrier_cmd = cmd, last_barrier_epoch = work_epoch;
     other_work_since_barrier = false;
+}
+
+// (longshot) A dispatch of the game's after dispatches of the game's: NVN orders neither after the other without
+// nvnCommandBufferBarrier, and the game puts one where a dispatch reads what an earlier one wrote (replayed as a full barrier).
+// With nothing but the game's dispatches recorded since the last full barrier, a dispatch therefore needs no barrier of ours,
+// and the GPU runs them side by side, as the console does. Any other command in between (a draw pass, a copy, an image's
+// transition, a dispatch of the renderer's own) counts in work_epoch and keeps the full barrier
+namespace {
+thread_local uint64_t game_dispatch_epoch = UINT64_MAX;   // (the work count right after the last dispatch of such a run)
+thread_local VkCommandBuffer owed_cmd = VK_NULL_HANDLE;   // (dispatch_barrier_owed's command buffer)
+std::atomic<int64_t> st_barriers_owed{0};
+bool only_game_dispatches(VkCommandBuffer cmd) {
+    return cmd == last_barrier_cmd && (work_epoch == last_barrier_epoch || work_epoch == game_dispatch_epoch);
+}
+} // namespace
+void dispatch_start_barrier(VkCommandBuffer cmd) {
+    static const int env = env_int("RX_VK_DISPATCH_WAIT", 0);
+    const bool wait = (host && host->ab_value ? host->ab_value("RX_VK_DISPATCH_WAIT", env) : env) != 0;
+    dispatch_barrier_owed = false;
+    // (after dispatches of the game's alone. Nothing at all since the last full barrier is full_barrier's own case, with
+    // its diagnostics: RX_VK_BARRIER_DEDUPE_OFF, the bench's dedupe_off arm)
+    if (!wait && work_epoch != last_barrier_epoch && only_game_dispatches(cmd)) {
+        st_barriers_left_out.fetch_add(1, std::memory_order_relaxed);
+        // (the run's dispatches are unordered before whatever is recorded now: owed until the game's dispatch itself is)
+        dispatch_barrier_owed = true, owed_cmd = cmd;
+        return;
+    }
+    full_barrier(cmd, "barrier (dispatch)");
+}
+void dispatch_owed_barrier() {
+    dispatch_barrier_owed = false;
+    st_barriers_owed.fetch_add(1, std::memory_order_relaxed);
+    full_barrier(owed_cmd, "barrier (dispatch, owed to the renderer's own work before it)");
+}
+int64_t dispatch_barriers_owed() { return st_barriers_owed.load(std::memory_order_relaxed); }
+DispatchOwedEnd::~DispatchOwedEnd() { dispatch_barrier_owed = false; }
+DispatchArgsRead::DispatchArgsRead() : owed(dispatch_barrier_owed) { dispatch_barrier_owed = false; }
+DispatchArgsRead::~DispatchArgsRead() { dispatch_barrier_owed = owed; }
+GameDispatch::GameDispatch(VkCommandBuffer cmd) : run(only_game_dispatches(cmd)) { dispatch_barrier_owed = false; }
+GameDispatch::~GameDispatch() {
+    if (run) game_dispatch_epoch = work_epoch;
 }
 
 namespace {

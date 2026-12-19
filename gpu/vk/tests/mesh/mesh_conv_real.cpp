@@ -79,6 +79,7 @@ int mesh_mode = 2;
 std::atomic<bool> mesh_ring_filled{true};
 std::atomic<uint64_t> mesh_ring_pos{0};
 mesh_conv::Batch mesh_batch;
+bool mesh_carried_holds(const mesh_conv::Entry&) { return true; }   // (no part's end here: every count holds)
 enum { kMcOne, kMcBatched, kMcStale, kMcFallback, kMcNoMesh, kMcCount };
 std::atomic<int64_t> st_mc[kMcCount];
 bool mesh_args_rewrite() { return false; }

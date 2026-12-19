@@ -12408,7 +12408,24 @@ std::atomic<bool> mesh_ring_filled{false};
 thread_local VkBuffer mesh_conv_buf = VK_NULL_HANDLE;   // (the converted records for the draw in progress)
 thread_local uint64_t mesh_conv_off = 0;
 thread_local int mesh_mode = 0;   // (this recording's RX_VK_MESH_CONV: mesh_conv_begin_recording)
+thread_local bool mesh_batch_lost = true;   // (the last scan's draws no longer all have their slots: the next barrier scans again)
 thread_local mesh_conv::Batch mesh_batch;   // (RX_VK_MESH_CONV=2: the draws converted at the last barrier of the game's)
+// (RX_VK_MESH_CONV=3) the batch came over a part's end: only there can a part's start copy over the counts between the
+// copy and the draw (mesh_carried_holds)
+thread_local bool mesh_batch_carried = false;
+// (counts of a batch converted at their draw again: a uniform update of a part's end wrote them; a part's start copies
+// over them, or their mirror is another)
+std::atomic<int64_t> st_mesh_carry[2]{};
+/// A count of the batch still is what its draw would read now. One that came over a part's end: only while its mirror is the
+/// same and nothing of the part's start copies over it (vk_memory.cpp memory_part_copies); else counted, and converted again
+bool mesh_carried_holds(const mesh_conv::Entry& e) {
+    if (!mesh_batch_carried) return true;
+    uint64_t mirror = 0;
+    const bool copies = memory_part_copies(e.lo, e.hi - e.lo, &mirror);
+    if (!copies && mirror == e.from) return true;
+    st_mesh_carry[1].fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
 // (the counts behind the log's "indirect mesh draws' arguments" line: mesh_conv_stats)
 enum { kMcOne, kMcBatched, kMcBatches, kMcBatchItems, kMcDropped, kMcStale, kMcFallback, kMcCount };
 std::atomic<int64_t> st_mc[kMcCount];
@@ -12513,12 +12530,14 @@ bool mesh_indirect_convert(VkCommandBuffer cmd, const DrawArgs& d) {
     // drawn without their colour. No batch there (mesh_conv_batching): each converts here, one by one, as mode 1 does
     if (mode >= 2 && mesh_ring_filled.load(std::memory_order_acquire)) {   // (converted at the barrier before it: mesh_conv_batch)
         if (const mesh_conv::Entry* e = mesh_batch.take(cmd, d.op)) {
-            if (mesh_conv::still_holds(mesh_ring_pos.load(std::memory_order_relaxed), e->start, kMeshRing)) {
+            const bool ring = mesh_conv::still_holds(mesh_ring_pos.load(std::memory_order_relaxed), e->start, kMeshRing);
+            if (ring && mesh_carried_holds(*e)) {
                 st_mc[kMcBatched].fetch_add(1, std::memory_order_relaxed);
                 mesh_conv_buf = mesh_ring, mesh_conv_off = e->off;
                 return true;
             }
-            st_mc[kMcStale].fetch_add(1, std::memory_order_relaxed);   // (the ring came round onto it: converted again below)
+            // (the ring came round onto it, or a part's start copies over its count (counted there): converted again below)
+            if (!ring) st_mc[kMcStale].fetch_add(1, std::memory_order_relaxed);
         }
     }
     // (longshot) the records an indirect mesh draw reads (the resolver's mesh bytes too): none where it does not run
@@ -12602,6 +12621,7 @@ void mesh_batch_drop() {
     if (!mesh_batch.live()) return;
     st_mc[kMcDropped].fetch_add((int64_t)(mesh_batch.e.size() - mesh_batch.next), std::memory_order_relaxed);
     mesh_batch.clear();
+    mesh_batch_lost = true;
 }
 }
 bool fallback_overlap_able();
@@ -12611,11 +12631,13 @@ namespace {
 // (the draws this recording's batches take, a power of two from 2 to 16, or 0: mesh_conv_begin_recording)
 thread_local uint32_t fallback_overlap_n = 0;
 void mesh_conv_begin_recording() {
-    static const int env = std::clamp(env_int("RX_VK_MESH_CONV", 2), 0, 2);
+    static const int env = std::clamp(env_int("RX_VK_MESH_CONV", 3), 0, 3);
     // (HOS_AB=RX_VK_MESH_CONV=<v>: each recording converts one way whole)
     const int v = host && host->ab_value ? host->ab_value("RX_VK_MESH_CONV", env) : env;
-    mesh_mode = std::clamp(v, 0, 2);
+    mesh_mode = std::clamp(v, 0, 3);
     mesh_batch.clear();
+    mesh_batch_lost = true;
+    mesh_batch_carried = false;
     // (RX_VK_FALLBACK_OVERLAP for this recording: HOS_AB flips it between recordings, as hos_ab_value("RX_VK_FALLBACK_OVERLAP",
     // ...) through the host's ab_value; a batch is drawn before its recording ends, so each recording batches or not, whole)
     // (the size asked, or HOS_AB's: 4 against 8, or 8 where the default is 0, are each measured within one run)
@@ -12631,11 +12653,42 @@ bool mesh_conv_batching() {
 }
 /// this recording's RX_VK_MESH_CONV (the recording thread's)
 int mesh_conv_mode() { return mesh_mode; }
+bool mesh_conv_batch_lost() { return mesh_batch_lost; }
+/// (vk_replay.cpp split_part) RX_VK_MESH_CONV=3: the batch goes on in the submission's next part. Its copies and their barrier are
+/// in an earlier command buffer of the same queue, which orders the draws of the later ones after them too
+namespace {
+thread_local mesh_conv::Batch mesh_part_batch;   // (the batch while the next part's recording is begun, which lets mesh_batch go)
+thread_local bool mesh_part_kept = false;
+} // namespace
+void mesh_conv_part_end() {
+    mesh_part_kept = mesh_mode >= 3 && !mesh_batch_lost;
+    if (mesh_part_kept) std::swap(mesh_part_batch, mesh_batch);
+}
+void mesh_conv_part_begin(VkCommandBuffer cmd) {
+    if (!mesh_part_kept || mesh_mode < 3) return;
+    std::swap(mesh_batch, mesh_part_batch);
+    mesh_batch.cmd = cmd, mesh_batch_lost = false;
+    mesh_batch_carried = true;   // (from here a part's start lies between each count's copy and its draw: mesh_carried_holds)
+}
+/// (vk_replay.cpp split_part) Bytes of the game's memory a part's end writes that the scan did not see as a write: the
+/// stream's uniform updates, written there. A draw of the batch whose arguments they touch converts at its draw again
+void mesh_conv_written(uint64_t gpu, uint64_t bytes) {
+    if (!bytes || !mesh_batch.live()) return;
+    const size_t n = mesh_batch.written(gpu, gpu + bytes);
+    if (n) st_mesh_carry[0].fetch_add((int64_t)n, std::memory_order_relaxed), st_mc[kMcDropped].fetch_add((int64_t)n, std::memory_order_relaxed);
+}
+/// out[2]: counts of a batch converted at their draw again since the last call: a uniform update of a part's end wrote them;
+/// a part's start copies over them
+void mesh_conv_carry_stats(int64_t* out) {
+    for (int i = 0; i < 2; i++) out[i] = st_mesh_carry[i].exchange(0, std::memory_order_relaxed);
+}
 /// (vk_replay.cpp, right after a barrier of the game's: the pass ended, a full barrier recorded) The indirect mesh draws up to
 /// the next barrier converted here at once (mesh_conv.h scan found them): their copies, then one full barrier. draw() takes
 /// each one's slot; any it cannot (mesh_batch.take) converts as before. With none, the last batch is let go
 void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n) {
     mesh_batch.clear();
+    mesh_batch_lost = false;
+    mesh_batch_carried = false;
     if (!n || !mesh_conv_batching()) return;
     {
         std::lock_guard lk(mesh_ring_mu);
@@ -12649,14 +12702,16 @@ void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n
         uint32_t n, stride;
         uint64_t off, start;
         const void* op;
+        uint64_t gpu, bytes;   // (its arguments in the game's memory)
     };
     thread_local std::vector<Copy> copies;
     copies.clear();
     for (size_t i = 0; i < n; i++) {   // (bound first: a binding's own work, if it records any, is ordered by the barrier below)
         const uint32_t k = (uint32_t)std::clamp(items[i].max, 1, (int)mesh_conv::kMaxRecords);
         const uint32_t stride = items[i].stride > 0 ? (uint32_t)items[i].stride : 8;
-        const BufferRef args = gpu_buffer_bind(items[i].indirect, (uint64_t)(k - 1) * stride + 4 * (word + 1), false);
-        if (args) copies.push_back({args, k, stride, 0, 0, items[i].op});   // (one not bound: its draw tries again, as before)
+        const uint64_t bytes = (uint64_t)(k - 1) * stride + 4 * (word + 1);
+        const BufferRef args = gpu_buffer_bind(items[i].indirect, bytes, false);
+        if (args) copies.push_back({args, k, stride, 0, 0, items[i].op, items[i].indirect, bytes});   // (one not bound: its draw tries again, as before)
     }
     if (copies.empty()) return;
     {
@@ -12673,7 +12728,9 @@ void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n
         for (uint32_t i = 0; i < c.n; i++)
             regions[i] = {c.args.offset + (uint64_t)i * c.stride + 4 * word, c.off + (uint64_t)i * mesh_conv::kRecord, 4};
         vkCmdCopyBuffer(cmd, c.args.buffer, mesh_ring, c.n, regions.data());
-        mesh_batch.e.push_back({c.op, c.off, c.start});
+        uint64_t mirror = 0;
+        memory_part_copies(c.gpu, c.bytes, &mirror);
+        mesh_batch.e.push_back({c.op, c.off, c.start, c.gpu, c.gpu + c.bytes, mirror});
     }
     stage_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                   VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
@@ -21462,9 +21519,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
         logf("%s", line);
     }
-    // (dispatches after other work wait for it: the WebGPU renderer's dispatches were ordered the same way by
-    // wgpu's own tracking, and MKW's compute chains read what the one before wrote)
-    if (work_since_barrier) full_barrier(cmd, "barrier (dispatch)");
+    // (dispatches after other work wait for it; after dispatches of the game's alone, the game's own barriers order them)
+    if (work_since_barrier) dispatch_start_barrier(cmd);
+    const DispatchOwedEnd owed_end;   // (a barrier left out is owed to the renderer's own work from here to the game's dispatch)
     work_since_barrier = true;
     uint32_t actor_budget = 0;
     TurfPopulation population;
@@ -21587,8 +21644,10 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
                                       : gpu_buffer_bind(indirect, 12, false);
             if (!args) SKIP_DISPATCH(p.key, "its indirect grid's buffer was not bound");
-            if (grid_patch_at != UINT64_MAX) {   // the grid as the GPU has it, into the program's c0 (the full barrier
-                // above: the pass that wrote the arguments is done)
+            if (grid_patch_at != UINT64_MAX) {   // the grid as the GPU has it, into the program's c0. It reads what the
+                // dispatch reads: a pass that wrote the arguments is done at the full barrier above, and where that one was left
+                // out none of the run's dispatches wrote them (the game's barrier would stand here: dispatch_start_barrier)
+                const DispatchArgsRead args_read;
                 const VkBufferCopy gc{args.offset, grid_patch_at, 12};
                 vkCmdCopyBuffer(cmd, args.buffer, grid_patch_buf, 1, &gc);
                 VkMemoryBarrier2 gb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -21607,9 +21666,11 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                 dump_buffer(cmd, args.buffer, args.offset, 12, what);
             }
             if (perf_timeline_on()) [[unlikely]] perf_dispatch_span(cmd, p);
+            const GameDispatch game(cmd);
             vkCmdDispatchIndirect(cmd, args.buffer, args.offset);
         } else {
             if (perf_timeline_on()) [[unlikely]] perf_dispatch_span(cmd, p);
+            const GameDispatch game(cmd);
             vkCmdDispatch(cmd, x, y, z);
         }
     }

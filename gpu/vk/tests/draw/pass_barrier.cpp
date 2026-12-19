@@ -1,5 +1,6 @@
 // A draw pass's start barrier and the game's fragment-only barriers (vk_texture.cpp, cut, with vk_work.h's counts): full
 // after other work or on another command buffer, else fragment-side; RX_VK_PASS_BARRIER=full, RX_VK_GAME_BARRIER_FRAG=0.
+// And a dispatch's: full, but after nothing except dispatches of the game's since the last full one (RX_VK_DISPATCH_WAIT).
 // And the sources: every vkCmd* is counted by vk_work.h or known to need no count, every library recording as other work.
 #define VK_NO_PROTOTYPES
 #include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
@@ -11,6 +12,20 @@
 #include <regex>
 namespace mkwvk {
 bool env_on(const char*) { return false; }
+int env_int(const char*, int d) { return d; }
+int wait_always = 0;   // (RX_VK_DISPATCH_WAIT, as HOS_AB gives it)
+struct Host { int (*ab_value)(const char*, int); } host_{[](const char*, int) { return wait_always; }}, *host = &host_;
+struct GameDispatch {   // (vk_texture.h)
+    const bool run;
+    explicit GameDispatch(VkCommandBuffer cmd);
+    ~GameDispatch();
+};
+struct DispatchOwedEnd { ~DispatchOwedEnd(); };   // (vk_texture.h)
+struct DispatchArgsRead {
+    const bool owed;
+    DispatchArgsRead();
+    ~DispatchArgsRead();
+};
 void logf(const char*, ...) {}
 struct GprofSpan { GprofSpan(VkCommandBuffer, const char*) {} };
 struct Recorded { VkCommandBuffer cmd; bool full; };
@@ -134,6 +149,90 @@ static int run_case(const std::string& mode) {   // ("default", "full": RX_VK_PA
     expect(A, false, '-', "a pass after the full one");
     expect(B, false, F, "a pass on another command buffer");
     game(A, 0x12, false, 'F', "back on the first");
+    // (the game's dispatches: vk_draw.cpp dispatch())
+    const auto dispatch = [&](VkCommandBuffer cmd, char want, const char* what) {
+        const size_t before = recorded.size();
+        dispatch_start_barrier(cmd);
+        if (last(before) != want) std::printf("FAIL: a dispatch %s: '%c', expected '%c'\n", what, last(before), want), fails++;
+        const GameDispatch g(cmd);
+        vkCmdDispatch(cmd, 1, 1, 1);
+    };
+    dispatch(A, '-', "right after a full barrier");
+    dispatch(A, '-', "after a dispatch");
+    dispatch(A, '-', "after two");
+    game(A, 0x28, false, 'F', "between dispatches: recorded");
+    dispatch(A, '-', "after the game's barrier");
+    expect(A, false, F, "a pass after dispatches");
+    dispatch(A, 'F', "after a pass");
+    dispatch(A, '-', "after that dispatch");
+    vkCmdCopyBuffer(A, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, nullptr);
+    dispatch(A, 'F', "after a copy");
+    vkCmdDispatch(A, 1, 1, 1);   // (one of the renderer's own)
+    dispatch(A, 'F', "after a dispatch of the renderer's own");
+    dispatch(A, '-', "after the game's again");
+    note_other_work();
+    dispatch(A, 'F', "after a library's work");
+    {
+        dispatch_start_barrier(A);
+        vkCmdCopyBuffer(A, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, nullptr);   // (what a dispatch needs, copied after its barrier)
+        const GameDispatch g(A);
+        vkCmdDispatch(A, 1, 1, 1);
+    }
+    dispatch(A, 'F', "after one with a copy of its own");
+    dispatch(B, 'F', "on another command buffer");
+    dispatch(A, 'F', "back on the first");
+    last_barrier_cmd = VK_NULL_HANDLE;
+    dispatch(A, 'F', "in a new recording");
+    wait_always = 1;
+    dispatch(A, 'F', "after a dispatch, RX_VK_DISPATCH_WAIT=1");
+    wait_always = 0;
+    dispatch(A, '-', "after a dispatch, the switch off again");
+    // (the renderer's own work between a left-out barrier and the game's dispatch: vk_work.h dispatch_barrier_owed)
+    {
+        const size_t before = recorded.size();
+        dispatch_start_barrier(A);
+        const DispatchOwedEnd end;
+        if (recorded.size() != before) std::printf("FAIL: a dispatch after a dispatch, before work of the renderer's own: a barrier at once\n"), fails++;
+        vkCmdCopyBuffer(A, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, nullptr);   // (a stand-in's, an effect's)
+        if (recorded.size() != before + 1 || !recorded.back().full || recorded.back().cmd != A)
+            std::printf("FAIL: the renderer's own copy after a left-out dispatch barrier is not behind a full one\n"), fails++;
+        vkCmdFillBuffer(A, VK_NULL_HANDLE, 0, 0, 0);
+        const GameDispatch g(A);
+        vkCmdDispatch(A, 1, 1, 1);
+        if (recorded.size() != before + 1) std::printf("FAIL: the owed barrier recorded more than once\n"), fails++;
+    }
+    dispatch(A, 'F', "after one whose barrier was owed");
+    dispatch(A, '-', "after that dispatch");
+    {
+        const size_t before = recorded.size();
+        dispatch_start_barrier(A);
+        const DispatchOwedEnd end;
+        {
+            const DispatchArgsRead args;   // (the copy of the dispatch's own grid: it reads what the dispatch reads)
+            vkCmdCopyBuffer(A, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, nullptr);
+        }
+        const GameDispatch g(A);
+        vkCmdDispatch(A, 1, 1, 1);
+        if (recorded.size() != before) std::printf("FAIL: a barrier for the copy of the dispatch's own grid, or for the game's dispatch\n"), fails++;
+    }
+    dispatch(A, 'F', "after one with its grid copied");
+    dispatch(A, '-', "after that dispatch");
+    {
+        const size_t before = recorded.size();
+        dispatch_start_barrier(A);
+        {
+            const DispatchOwedEnd end;   // (a dispatch left out: no pipeline, a stand-in that recorded nothing)
+        }
+        note_work();
+        if (recorded.size() != before) std::printf("FAIL: a barrier owed past the dispatch's way out\n"), fails++;
+    }
+    dispatch(A, 'F', "after a dispatch that was left out and work after it");
+    // (a dispatch with nothing recorded since the last full barrier is full_barrier's to leave out: its diagnostics decide)
+    full_barrier(A, "barrier (test)");
+    std::strcpy(perf_lines::g_bench_ab, "dedupe_off"), perf_lines::g_bench_b = true;
+    dispatch(A, 'F', "right after a full barrier, the bench's dedupe_off arm");
+    perf_lines::g_bench_b = false;
+    dispatch(A, '-', "after that dispatch, the arm off");
     return fails ? 1 : 0;
 }
 

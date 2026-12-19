@@ -6908,6 +6908,26 @@ void memory_note_readback(uint64_t guest, uint64_t size) {
     std::lock_guard lk(pools_mu);
     for (uint64_t pg = guest >> kPageShift; pg <= (guest + size - 1) >> kPageShift; pg++) rb_pages[(uint32_t)pg] = mirror_epoch;
 }
+/// (vk_draw.cpp, RX_VK_MESH_CONV=3) Whether a part's start copies over these bytes of a pool's mirror, or its first bind would,
+/// with no op of the game's stream: a page the sync takes for dirty (mirror_sync's own test), a page the game reads back
+/// (memory_rb_refresh). Bytes in no pool: yes. *mirror: the mirror they are in now; 0: none, the memory is read in place and
+/// nothing is copied
+bool memory_part_copies(uint64_t gpu, uint64_t size, uint64_t* mirror) {
+    if (mirror) *mirror = 0;
+    const uint64_t guest = gpu < (1ull << 40) ? gpu : host->gpu_guest(gpu);
+    if (!guest || !size) return true;
+    std::lock_guard lk(pools_mu);
+    auto pit = imported.upper_bound(guest);
+    if (pit == imported.begin()) return true;
+    --pit;
+    const Pool& p = pit->second;
+    if (guest < p.lo || guest + size > p.hi) return true;
+    if (p.mstate != Pool::MIRROR_ON || !p.mirror) return false;
+    if (mirror) *mirror = (uint64_t)p.mirror;
+    for (uint64_t pg = guest >> kPageShift; pg <= (guest + size - 1) >> kPageShift; pg++)
+        if (page_gen(pg) > p.synced_gen || rb_pages.count((uint32_t)pg)) return true;
+    return false;
+}
 void memory_note_gpu_write(uint64_t gpu, uint64_t size) {
     if (!size) return;
     uint64_t guest = gpu;

@@ -266,6 +266,30 @@ replace = [
 ]
 
 [[pb_barriers.mutant]]
+name = "a dispatch after any work taken for one of the game's run"
+replace = [["    if (run) game_dispatch_epoch = work_epoch;", "    game_dispatch_epoch = work_epoch;"]]
+
+[[pb_barriers.mutant]]
+name = "the renderer's own work on a left-out dispatch barrier"
+replace = [["        dispatch_barrier_owed = true, owed_cmd = cmd;\n", ""]]
+
+[[pb_barriers.mutant]]
+name = "a dispatch right after a full barrier past full_barrier's diagnostics"
+replace = [["    if (!wait && work_epoch != last_barrier_epoch && only_game_dispatches(cmd)) {", "    if (!wait && only_game_dispatches(cmd)) {"]]
+
+[[pb_barriers.mutant]]
+name = "a barrier owed to the game's own dispatch"
+replace = [["run(only_game_dispatches(cmd)) { dispatch_barrier_owed = false; }", "run(only_game_dispatches(cmd)) {}"]]
+
+[[pb_barriers.mutant]]
+name = "a barrier owed past the dispatch's way out"
+replace = [["DispatchOwedEnd::~DispatchOwedEnd() { dispatch_barrier_owed = false; }", "DispatchOwedEnd::~DispatchOwedEnd() {}"]]
+
+[[pb_barriers.mutant]]
+name = "a dispatch on another command buffer not waiting"
+replace = [["return cmd == last_barrier_cmd && (work_epoch == last_barrier_epoch", "return (work_epoch == last_barrier_epoch"]]
+
+[[pb_barriers.mutant]]
 name = "another command buffer trusted"
 replace = [
   ["other_work_since_barrier || cmd != last_barrier_cmd ||", "other_work_since_barrier ||"],

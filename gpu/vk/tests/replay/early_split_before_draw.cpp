@@ -59,6 +59,9 @@ static void fallback_batch_flush(VkCommandBuffer&) {}
 static void flush_ub_updates(VkCommandBuffer&) {}
 static void memory_end_submission(VkCommandBuffer&, uint64_t) {}
 static void memory_begin_submission() {}
+static void mesh_conv_part_end() {}   // (RX_VK_MESH_CONV=3: the batch handed over the part's end)
+static void mesh_conv_part_begin(VkCommandBuffer) {}
+static void ub_tell_mesh_batch() {}   // (the part's uniform updates, told to the plants' batch before they are written)
 static void full_barrier(VkCommandBuffer&, const char*) {}
 static void occ_copy_part(VkCommandBuffer&) {}
 static void submit_recording(Recording&, bool) {}

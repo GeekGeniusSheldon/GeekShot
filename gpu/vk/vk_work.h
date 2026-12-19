@@ -19,8 +19,19 @@ extern thread_local uint64_t work_epoch;   // (vk_texture.cpp)
 /// copy, a fill or update, a blit or resolve, a clear of a whole image, a query pool's results copied. Draws, the passes'
 /// begins and ends, their attachments' clears and queries are the draw passes' own
 extern thread_local bool other_work_since_barrier;
-inline void note_work() { work_epoch++; }
-inline void note_other_work() { work_epoch++, other_work_since_barrier = true; }
+/// (vk_texture.cpp dispatch_start_barrier) A dispatch of the game's whose barrier was left out, its own command not recorded yet.
+/// The game's barriers speak for the game's dispatches only: whatever the renderer records of its own before that command (a
+/// stand-in, an effect, a fill of its own buffers) gets the barrier first, here, before the command that counts
+extern thread_local bool dispatch_barrier_owed;
+void dispatch_owed_barrier();
+inline void note_work() {
+    if (dispatch_barrier_owed) dispatch_owed_barrier();
+    work_epoch++;
+}
+inline void note_other_work() {
+    if (dispatch_barrier_owed) dispatch_owed_barrier();
+    work_epoch++, other_work_since_barrier = true;
+}
 /// (vk_gprof.cpp, RX_VK_PASS_TIMING=3: diag) A command recorded outside every named span of the GPU profile is timed as a
 /// span of its own, "glue: <command>", from its recording to the end of the statement: what the profile's spans leave out
 /// (the time between them) by what was recorded there. Nothing when the level is lower: one load of a static

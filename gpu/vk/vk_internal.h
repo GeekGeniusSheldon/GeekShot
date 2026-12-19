@@ -688,6 +688,7 @@ VkResult memory_sparse_bind(const VkBindSparseInfo& si, bool idle, uint64_t* sig
 void memory_sparse_done(uint64_t value);   // (vk_memory.cpp: the CPU waits until the binds' timeline reaches it)
 uint64_t memory_capture_view();          // (bumped when a capture is published or any page is stamped)
 uint64_t memory_page_stamp(uint64_t gpu); // (that address's page only)
+bool memory_part_copies(uint64_t gpu, uint64_t size, uint64_t* mirror);   // (what a part's start copies over a mirror's bytes: vk_memory.cpp)
 uint64_t gpu_pool_end(uint64_t gpu);   // (longshot) where the memory pool holding that address ends, 0: in none (vk_memory.cpp)
 uint64_t gpu_pool_start(uint64_t gpu); // (EvilOOT) and where it begins
 uint64_t gpu_pool_piece(uint64_t gpu, uint64_t n, bool& in_pool);   // (longshot) how much of a range from gpu one import can hold (vk_memory.cpp)

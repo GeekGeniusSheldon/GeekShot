@@ -91,6 +91,8 @@ size_t ub_first_of_recording = 0;
 #include "cut/inline_work_note.inc"
 thread_local uint64_t work_epoch = 0;
 thread_local bool other_work_since_barrier = true;
+thread_local bool dispatch_barrier_owed = false;   // (no dispatch of the game's here: never owed)
+void dispatch_owed_barrier() {}
 bool gprof_glue_on() { return false; }
 GprofGlue::GprofGlue(VkCommandBuffer c, const char* l) : cmd(c), label(l) {}
 GprofGlue::~GprofGlue() {}

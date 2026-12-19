@@ -17,8 +17,9 @@ namespace {
 // (the must-fail variants, MUTANTS in tests.cmake)
 const std::string variant = LS_MUTANT == 1 ? "align16" : LS_MUTANT == 2 ? "no_drop" : LS_MUTANT == 3 ? "clearbuf_passes"
                           : LS_MUTANT == 4 ? "no_hold" : LS_MUTANT == 5 ? "rescan_before" : LS_MUTANT == 6 ? "table_shift"
-                          : LS_MUTANT == 7 ? "past_pass" : "";
-struct Replay {   // (the replay's list of the ops a scan steps over, and the Ops it makes of it)
+                          : LS_MUTANT == 7 ? "past_pass" : LS_MUTANT == 8 ? "known_blind"
+                          : LS_MUTANT == 9 ? "part_write_blind" : LS_MUTANT == 10 ? "copy_source" : "";
+struct Replay {   // (the replay's lists of the ops a scan steps over and of those that name what they write, and the Ops it makes of them)
 #include "cut/mesh_pass_ops.inc"
 };
 
@@ -33,6 +34,17 @@ struct Stream {
         const uint32_t h[2] = {code, size};
         std::memcpy(&b[at], h, 8);
         std::memcpy(&b[at + 8], &payload, sizeof(T));
+    }
+    /// (a uniform update: its payload, then the bytes it writes)
+    template <class T>
+    void op_data(uint32_t code, const T& payload, const std::vector<uint32_t>& words) {
+        const uint32_t size = (uint32_t)((8 + sizeof(T) + words.size() * 4 + 7) & ~7u);
+        const size_t at = b.size();
+        b.resize(at + size);
+        const uint32_t h[2] = {code, size};
+        std::memcpy(&b[at], h, 8);
+        std::memcpy(&b[at + 8], &payload, sizeof(T));
+        if (!words.empty()) std::memcpy(&b[at + 8 + sizeof(T)], words.data(), words.size() * 4);
     }
     void bare(uint32_t code) {
         const uint32_t h[2] = {code, 8};
@@ -59,8 +71,12 @@ Stream make_stream(std::mt19937& rng, int ops) {
             s.op(NOP_DISPATCH, Write{(uint32_t)pick(kBuffers), (uint32_t)pick(kWords - 64), (uint32_t)(1 + pick(64)), (uint32_t)rng()});
         } else if (r < 21) {   // (an event's wait: what the CPU wrote taken at it)
             s.op(NOP_WAIT_EVENT, Write{(uint32_t)pick(kBuffers), (uint32_t)pick(kWords - 64), (uint32_t)(1 + pick(64)), (uint32_t)rng()});
-        } else if (r < 23) {
-            s.op(NOP_CLEAR_BUF, Write{(uint32_t)pick(kBuffers), (uint32_t)pick(kWords - 64), (uint32_t)(1 + pick(64)), (uint32_t)rng()});
+        } else if (r < 23) {   // (the ops that name the range they write, as the game records them: half into the arguments)
+            const auto where = [&] { return pick(2) ? kBase + (uint64_t)pick(kBuffers) * kSpan + 4ull * (uint64_t)pick(kWords - 64) : 0x6000ull + 4ull * (uint64_t)pick(64); };
+            const int w = pick(3);
+            if (w == 0) s.op(NOP_CLEAR_BUF, nvn_p_clear_buf{where(), 4ull * (uint64_t)(1 + pick(64)), (uint32_t)rng(), 0});
+            else if (w == 1) s.op(NOP_COPY_B2B, nvn_p_copy_bb{where(), where(), 4ull * (uint64_t)(1 + pick(64))});
+            else s.op(NOP_SIGNAL_EVENT, nvn_p_signal{where(), 0, (uint32_t)rng()});
         } else if (r < 55) {   // (an indirect mesh draw; now and then a direct one, or one of 4096 records)
             nvn_p_draw_mesh d{};
             d.kind = 2;
@@ -73,11 +89,18 @@ Stream make_stream(std::mt19937& rng, int ops) {
             s.op(NOP_DRAW, Write{stores ? (uint32_t)pick(kBuffers) : 0xFFFFFFFFu, (uint32_t)pick(kWords - 64), (uint32_t)(1 + pick(64)),
                                  (uint32_t)rng()});
         } else if (r < 70) {
-            s.op(NOP_UPDATE_UB, nvn_p_update_ub{0x5000, 0});
+            if (pick(3)) {
+                s.op(NOP_UPDATE_UB, nvn_p_update_ub{0x5000, 0});
+            } else {   // (one that writes where the draws' arguments are: the first 4 KB of a buffer)
+                std::vector<uint32_t> words((size_t)(1 + pick(64)));
+                for (uint32_t& x : words) x = rng();
+                s.op_data(NOP_UPDATE_UB, nvn_p_update_ub{kBase + (uint64_t)pick(kBuffers) * kSpan + 4ull * (uint64_t)pick(1024), words.size() * 4}, words);
+            }
         } else if (r < 74) {
             s.op(NOP_RENDER_ENABLE, nvn_p_flag{pick(5) ? 1 : 0, 0});
         } else if (r < 76) {
-            s.op(NOP_REPORT_COUNTER, nvn_p_counter{0, 0x6000});
+            // (a counter's report: half of them into the arguments)
+            s.op(NOP_REPORT_COUNTER, nvn_p_counter{rng(), pick(2) ? 0x6000 : kBase + (uint64_t)pick(kBuffers) * kSpan + 8ull * (uint64_t)pick(600)});
         } else if (r < 78) {
             s.op(NOP_RESET_COUNTER, nvn_p_counter{0, 0x6000});
         } else {
@@ -121,6 +144,36 @@ struct Model {
         if (w.buffer >= kBuffers) return;
         for (uint32_t i = 0; i < w.n; i++) args[w.buffer][w.first + i] = w.value + i;
     }
+    /// the word at a GPU address, or null: not in the arguments' buffers
+    uint32_t* word_at(uint64_t gpu) {
+        if (gpu < kBase || gpu >= kBase + kBuffers * kSpan || (gpu - kBase) % kSpan / 4 >= kWords) return nullptr;
+        return &args[(size_t)((gpu - kBase) / kSpan)][(size_t)((gpu - kBase) % kSpan / 4)];
+    }
+    void fill(uint64_t dst, uint64_t size, uint32_t value) {   // (a buffer clear, an event's signal)
+        for (uint64_t i = 0; i < size; i += 4)
+            if (uint32_t* w = word_at(dst + i)) *w = value;
+    }
+    void copy(uint64_t src, uint64_t dst, uint64_t size) {   // (a buffer copy: words from outside the buffers read as their address)
+        std::vector<uint32_t> v((size_t)(size / 4));
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t* w = word_at(src + i * 4);
+            v[i] = w ? *w : (uint32_t)(src + i * 4);
+        }
+        for (size_t i = 0; i < v.size(); i++)
+            if (uint32_t* w = word_at(dst + i * 4)) *w = v[i];
+    }
+    // (vk_replay.cpp ub_updates: a uniform update is written at a flush, a part's end's or its recording's end)
+    struct Update { uint64_t dst; std::vector<uint32_t> words; };
+    std::vector<Update> updates;
+    /// tell: the batch hears what is written first (vk_replay.cpp split_part, mesh_conv_written)
+    void flush(bool tell) {
+        for (const Update& u : updates) {
+            if (tell) dropped += (long)batch.written(u.dst, u.dst + u.words.size() * 4);
+            for (size_t i = 0; i < u.words.size(); i++)
+                if (uint32_t* w = word_at(u.dst + i * 4)) *w = u.words[i];
+        }
+        updates.clear();
+    }
     uint32_t arg_word(uint64_t indirect, uint64_t byte) const {
         const uint64_t a = indirect - kBase + byte;
         return args[(size_t)(a / kSpan)][(size_t)(a % kSpan / 4)];
@@ -142,25 +195,41 @@ struct Model {
     }
     void drop() {
         if (batch.live()) dropped += (long)(batch.e.size() - batch.next);
+        if (batch.live()) lost = true;
         batch.clear();
     }
     const uint8_t* rescan = nullptr;   // (vk_replay.cpp mesh_rescan_at)
+    const uint8_t *from = nullptr, *to = nullptr;   // (vk_replay.cpp mesh_scan_from, mesh_scan_to)
+    bool lost = true;   // (vk_draw.cpp mesh_batch_lost)
+    long kept = 0;
     /// right after a barrier of the game's, or right after the op the last scan ended at (vk_replay.cpp mesh_conv_at_barrier)
-    void at_barrier(const uint8_t* next, const mesh_conv::Ops& ops) {
-        batch.clear();
-        rescan = nullptr;
+    void at_barrier(const uint8_t* next, const mesh_conv::Ops& ops, bool after_op = false) {
+        if (mode >= 3 && !after_op && from && next > from && next <= to && !lost) {
+            kept++;
+            return;
+        }
+        batch.clear(), lost = false;
+        rescan = from = to = nullptr;
         if (mode < 2) return;
         std::vector<mesh_conv::Item> items;
         uint32_t stop = 0;
         const uint8_t* at = nullptr;
-        if (mesh_conv::scan(ops, next, nullptr, items, ring_bytes / 4, 256, &stop, &at) == mesh_conv::kStopOp) rescan = at;
+        std::vector<mesh_conv::Known> k(std::begin(Replay::known), std::end(Replay::known));
+        if (variant == "known_blind")
+            for (auto& x : k) x.addr = 0;   // (a counter's type taken for its address)
+        if (variant == "copy_source")
+            for (auto& x : k)
+                if (x.op == NOP_COPY_B2B) x.addr = offsetof(nvn_p_copy_bb, src);   // (what a copy reads taken for what it writes)
+        if (mesh_conv::scan(ops, next, nullptr, items, ring_bytes / 4, 256, &stop, &at, mode >= 3 ? k.data() : nullptr, mode >= 3 ? k.size() : 0) == mesh_conv::kStopOp) rescan = at;
+        from = next, to = at;
         for (const auto& it : items) {
             nvn_p_draw_mesh d{};
             d.max = it.max, d.stride = it.stride, d.indirect = it.indirect;
             uint64_t start = 0;
             const uint64_t off = take((uint32_t)std::clamp(it.max, 1, 4096), &start);
             convert(d, off, false);
-            batch.e.push_back({it.op, off, start});
+            const uint64_t records = (uint64_t)std::clamp(it.max, 1, 4096), stride = it.stride > 0 ? (uint64_t)it.stride : 8;
+            batch.e.push_back({it.op, off, start, it.indirect, it.indirect + (records - 1) * stride + 4});
         }
         batch.cmd = (const void*)cmd;
     }
@@ -208,8 +277,12 @@ int run_one(uint32_t seed, uint64_t ring, const mesh_conv::Ops& ops, Model& m) {
     const uint8_t* p = s.b.data();
     bool enabled = true;
     for (;;) {
-        if (rng() % 97 == 0) m.mode = (int)(rng() % 3), m.batch.clear(), m.cmd++;   // (a new recording: HOS_AB's value read)
-        else if (rng() % 151 == 0) m.cmd++;                                       // (a part's end: a new command buffer)
+        if (rng() % 97 == 0) m.flush(false), m.mode = (int)(rng() % 4), m.batch.clear(), m.lost = true, m.cmd++;   // (a new recording: HOS_AB's value read)
+        else if (rng() % 151 == 0) {   // (a part's end: a new command buffer; mode 3 takes the batch along)
+            if (rng() % 2) m.flush(variant != "part_write_blind");   // (split_ub_flush: the part's uniform updates written here)
+            m.cmd++;
+            if (m.mode >= 3) m.batch.cmd = (const void*)m.cmd;
+        }
         if (rng() % 7 == 0) m.foreign(rng);   // (another segment's thread converting a draw of its own into the shared ring)
         uint32_t h[2];
         std::memcpy(h, p, 8);
@@ -220,11 +293,39 @@ int run_one(uint32_t seed, uint64_t ring, const mesh_conv::Ops& ops, Model& m) {
         switch (h[0]) {
         case NOP_BARRIER: m.at_barrier(p + h[1], ops); break;
         case NOP_WAIT_EVENT:   // (met: the CPU's data taken for what follows it, vk_replay.cpp resume_queue's capture)
-        case NOP_DISPATCH: case NOP_CLEAR_BUF: {   // (the GPU writes the buffer; a dispatch drops the batch, vk_draw.cpp dispatch())
+        case NOP_DISPATCH: {   // (the GPU writes the buffer; a dispatch drops the batch, vk_draw.cpp dispatch())
             Write w;
             std::memcpy(&w, a, sizeof w);
             if (h[0] == NOP_DISPATCH) m.drop();
             m.write(w);
+            break;
+        }
+        case NOP_CLEAR_BUF: {   // (the ops that name the range they write: the GPU writes it in stream order)
+            nvn_p_clear_buf c;
+            std::memcpy(&c, a, sizeof c);
+            m.fill(c.dst, c.size, c.value);
+            break;
+        }
+        case NOP_COPY_B2B: {
+            nvn_p_copy_bb c;
+            std::memcpy(&c, a, sizeof c);
+            m.copy(c.src, c.dst, c.size);
+            break;
+        }
+        case NOP_SIGNAL_EVENT: {
+            nvn_p_signal e;
+            std::memcpy(&e, a, sizeof e);
+            m.fill(e.gpu, 4, e.value);
+            break;
+        }
+        case NOP_UPDATE_UB: {   // (queued: written at a flush, not here)
+            nvn_p_update_ub u;
+            std::memcpy(&u, a, sizeof u);
+            if (u.size && u.size <= h[1] - 8 - sizeof u) {
+                Model::Update q{u.dst, std::vector<uint32_t>((size_t)(u.size / 4))};
+                std::memcpy(q.words.data(), a + sizeof u, q.words.size() * 4);
+                m.updates.push_back(std::move(q));
+            }
             break;
         }
         case NOP_DRAW: {   // (vk_draw.cpp draw(): a program that writes memory drops the batch, then the draw writes)
@@ -233,6 +334,12 @@ int run_one(uint32_t seed, uint64_t ring, const mesh_conv::Ops& ops, Model& m) {
             if (!enabled) break;
             if (w.buffer < kBuffers && variant != "no_drop") m.drop();
             m.write(w);
+            break;
+        }
+        case NOP_REPORT_COUNTER: {   // (16 bytes at its address: no drop, vk_replay.cpp's report knows nothing of the batch)
+            nvn_p_counter c;
+            std::memcpy(&c, a, sizeof c);
+            if (c.addr >= kBase) m.write({(uint32_t)((c.addr - kBase) / kSpan), (uint32_t)((c.addr - kBase) % kSpan / 4), 4, (uint32_t)c.type});
             break;
         }
         case NOP_RENDER_ENABLE: {
@@ -249,7 +356,7 @@ int run_one(uint32_t seed, uint64_t ring, const mesh_conv::Ops& ops, Model& m) {
         }
         default: break;
         }
-        if (variant != "rescan_before" && p == m.rescan) m.at_barrier(p + h[1], ops);   // (replay(): after the op)
+        if (variant != "rescan_before" && p == m.rescan) m.at_barrier(p + h[1], ops, true);   // (replay(): after the op)
         p += h[1];
     }
     (void)ring;
@@ -328,17 +435,17 @@ TEST_CASE("RX_VK_MESH_CONV: every indirect mesh draw reads its arguments' count 
             CHECK((off % 48 == 0 && off + mesh_conv::slot_bytes(n % 4097 ? n % 4097 : 1) <= (1u << 20) && start % (1 << 20) == off));
         }
     }
-    long draws = 0, batched = 0, single = 0, stale = 0, dropped = 0, wrong = 0;
+    long draws = 0, batched = 0, single = 0, stale = 0, dropped = 0, wrong = 0, kept = 0;
     std::string first;
     for (uint32_t seed = 1; seed <= 60; seed++) {
         const uint64_t ring = seed % 3 == 0 ? (64u << 10) : seed % 3 == 1 ? (256u << 10) : (4u << 20);
         Model m(ring);
-        m.mode = (int)(seed % 3);
+        m.mode = (int)(seed % 4);
         run_one(seed, ring, ops, m);
-        draws += m.draws, batched += m.batched, single += m.single, stale += m.stale, dropped += m.dropped, wrong += m.wrong;
+        draws += m.draws, batched += m.batched, single += m.single, stale += m.stale, dropped += m.dropped, wrong += m.wrong, kept += m.kept;
         if (m.wrong && first.empty()) first = "seed " + std::to_string(seed) + ": " + m.first_wrong;
     }
     CHECK_MESSAGE(wrong == 0, wrong, " draws read records other than their arguments' (", first, ")");
-    // (the model reaches every path: batched, stale, dropped)
-    CHECK((batched >= draws / 10 && stale && dropped));
+    // (the model reaches every path: batched, stale, dropped, a batch kept over a barrier)
+    CHECK((batched >= draws / 10 && stale && dropped && kept));
 }

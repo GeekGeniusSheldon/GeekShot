@@ -99,6 +99,12 @@ void clear_stats(int64_t* clears, int64_t* masked, int64_t* load_op = nullptr);
 /// after it (none: the last batch let go); and the counts since the last call (vk_draw.cpp mesh_conv_stats)
 bool mesh_conv_batching();
 int mesh_conv_mode();
+/// (RX_VK_MESH_CONV=3) The last batch was let go before its draws were drawn; and the batch handed over a part's end
+bool mesh_conv_batch_lost();
+void mesh_conv_part_end();
+void mesh_conv_part_begin(VkCommandBuffer cmd);
+void mesh_conv_written(uint64_t gpu, uint64_t bytes);
+void mesh_conv_carry_stats(int64_t* out);
 void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n);
 void mesh_conv_stats(int64_t out[7]);
 struct TurfActorSnapshot {

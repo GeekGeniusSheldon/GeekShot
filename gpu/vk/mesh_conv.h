@@ -10,6 +10,10 @@
 //   2  as 1, and at each barrier of the game's (already a full one, with the pass ended), the indirect mesh draws up to the next
 //      barrier are converted there at once, one full barrier after their copies: those draws no longer end their passes.
 //      A draw the batch could not see (after an op that may write memory, a part's end) converts as in 1.
+//   3  as 2, and the batch goes on over the game's next barriers, over an op that writes a range it names itself (a counter's
+//      report, an event's signal, a buffer's copy or clear) clear of the arguments, and over a part's end: the arguments are
+//      copied again only where something may have written them. The Market: 24 batches a frame, 20 of the 34 draws in them
+//      after a counter's report
 #pragma once
 
 #include <cstddef>
@@ -84,6 +88,15 @@ constexpr Ops make_ops(uint32_t end, uint32_t barrier, uint32_t draw_mesh, const
 inline OpKind kind_of(const Ops& ops, uint32_t op) { return op < kOpTable ? ops.kind[op] : OpKind::Stop; }
 
 /// Why a scan ended (the replay's counts of them, a log line every 120 frames)
+/// An op that writes one range of buffer memory its payload names: the address at byte addr of the payload, the size at byte
+/// size_at, or bytes where that is kFixed
+struct Known {
+    uint32_t op;
+    uint32_t addr, size_at, bytes;
+};
+constexpr uint32_t kFixed = ~0u;
+constexpr uint64_t kVirtual = 1ull << 40;   // (from here on two addresses may be the same memory: not told apart)
+
 enum Stop { kStopEnd, kStopBarrier, kStopOp, kStopFull, kStops };
 
 /// The stream from p (the op after a barrier of the game's) on: the indirect mesh draws before the next barrier, the first op
@@ -92,21 +105,48 @@ enum Stop { kStopEnd, kStopBarrier, kStopOp, kStopFull, kStops };
 /// a NOP_DRAW_MESH's payload is {x, y, z, max, stride, kind; u64 indirect, count_addr}. *stop_op: the op it stopped at
 /// (kStopOp); *at: where it stopped
 inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vector<Item>& out, uint64_t most_bytes,
-                 size_t most, uint32_t* stop_op, const uint8_t** at = nullptr) {
+                 size_t most, uint32_t* stop_op, const uint8_t** at = nullptr, const Known* known = nullptr, size_t nknown = 0) {
     out.clear();
     uint64_t bytes = 0;
+    struct Wrote { uint64_t lo, hi; const uint8_t* op; uint32_t code; size_t items; };
+    thread_local std::vector<Wrote> wrote;
+    wrote.clear();
+    const auto args_end = [](const Item& i) {
+        const uint64_t n = (uint64_t)(i.max < 1 ? 1 : i.max > (int32_t)kMaxRecords ? kMaxRecords : i.max);
+        return i.indirect + n * (uint64_t)(i.stride > 0 ? i.stride : 8) + 16;
+    };
     for (;;) {
         if (at) *at = p;
         if (p == end) return kStopEnd;
         uint32_t h[2];
         std::memcpy(h, p, sizeof h);
         if (h[0] == ops.end) return kStopEnd;
-        if (h[0] == ops.barrier) return kStopBarrier;
+        if (h[0] == ops.barrier && !known) return kStopBarrier;
         if (h[1] < 8) return kStopEnd;   // (a broken record: nothing after it is read)
+        if (h[0] == ops.barrier) {   // (3: it writes nothing)
+            p += h[1];
+            continue;
+        }
         switch (kind_of(ops, h[0])) {
-        case OpKind::Stop:
-            if (stop_op) *stop_op = h[0];
-            return kStopOp;
+        case OpKind::Stop: {
+            const Known* k = nullptr;
+            for (size_t i = 0; i < nknown && !k; i++)
+                if (known[i].op == h[0]) k = &known[i];
+            uint64_t lo = 0, size = k ? k->bytes : 0;
+            bool clear = k && h[1] - 8 >= k->addr + 8 && (k->size_at == kFixed || h[1] - 8 >= k->size_at + 8) && wrote.size() < 1024;
+            if (clear) {
+                std::memcpy(&lo, p + 8 + k->addr, 8);
+                if (k->size_at != kFixed) std::memcpy(&size, p + 8 + k->size_at, 8);
+                clear = lo < kVirtual && size < kVirtual;
+                for (size_t i = 0; i < out.size() && clear; i++) clear = out[i].indirect >= lo + size || args_end(out[i]) <= lo;
+            }
+            if (!clear) {
+                if (stop_op) *stop_op = h[0];
+                return kStopOp;
+            }
+            wrote.push_back({lo, lo + size, p, h[0], out.size()});
+            break;
+        }
         case OpKind::Draw: {
             struct {
                 int32_t x, y, z, max, stride, kind;
@@ -115,9 +155,18 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
             std::memcpy(&d, p + 8, h[1] - 8 < sizeof d ? h[1] - 8 : sizeof d);
             if (!d.indirect) break;   // (a direct mesh draw: nothing to convert)
             const uint32_t n = (uint32_t)(d.max < 1 ? 1 : d.max > (int32_t)kMaxRecords ? kMaxRecords : d.max);
+            const Item item{p, d.indirect, d.max, d.stride};
+            // (its arguments written by an op passed over: the stretch ends at that op, scanned again once it is recorded)
+            for (size_t i = wrote.size(); i-- > 0;)
+                if (d.indirect >= kVirtual || (d.indirect < wrote[i].hi && args_end(item) > wrote[i].lo)) {
+                    if (at) *at = wrote[i].op;
+                    if (stop_op) *stop_op = wrote[i].code;
+                    out.resize(wrote[i].items);
+                    return kStopOp;
+                }
             if (out.size() >= most || bytes + slot_bytes(n) > most_bytes) return kStopFull;
             bytes += slot_bytes(n);
-            out.push_back({p, d.indirect, d.max, d.stride});
+            out.push_back(item);
             break;
         }
         case OpKind::Pass: break;
@@ -130,6 +179,8 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
 struct Entry {
     const void* op = nullptr;
     uint64_t off = 0, start = 0;   // (the slot: its ring offset, its start on the ring's count)
+    uint64_t lo = 0, hi = 0;       // (its arguments in the game's memory, [lo, hi): Batch::written)
+    uint64_t from = 0;             // (the renderer's name for the buffer they were copied from: asked again at the draw)
 };
 struct Batch {
     const void* cmd = nullptr;   // (the command buffer the copies went into: a draw recorded into another one cannot use them)
@@ -137,6 +188,15 @@ struct Batch {
     size_t next = 0;
     void clear() { cmd = nullptr, e.clear(), next = 0; }
     bool live() const { return cmd && next < e.size(); }
+    /// Bytes [lo, hi) of the game's memory written by work the scan does not see (the uniform updates a part's end writes):
+    /// the draws not yet drawn whose arguments lie there, or cannot be told apart from there (kVirtual), are no longer in
+    /// the batch and convert at their draw, as one it never held. Returns how many
+    size_t written(uint64_t lo, uint64_t hi) {
+        size_t n = 0;
+        for (size_t i = next; i < e.size(); i++)
+            if (e[i].op && (hi > kVirtual || e[i].hi > kVirtual || (lo < e[i].hi && e[i].lo < hi))) e[i].op = nullptr, n++;
+        return n;
+    }
     /// The slot of the draw at op recorded into cmd_now, or null: not in the batch, or the batch was dropped. Entries before it
     /// are passed over (draws the replay did not draw: render disabled, rasterizer discard)
     const Entry* take(const void* cmd_now, const void* op) {
