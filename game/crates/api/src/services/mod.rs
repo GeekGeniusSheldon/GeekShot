@@ -459,6 +459,7 @@ impl Services {
         self.actors_gone(id);
         self.map_gone(id);
         self.world_gone(main, id);
+        self.world_images_gone(id);
         self.nav_gone(main, id);
         self.reshade_split_drop(id);
         self.memory_gone(id);

@@ -126,8 +126,19 @@ A billboard's `options` (`BillboardOptions`) have `color`, `occlude`, `maxDistan
 | `pixels` | Its height on the screen instead, pixels at 1080 lines (4 to 540), at any distance | |
 
 A billboard has an image or a text, not both (make two), and a size or pixels, not both. With neither image nor text it is
-a square of its colour: a marker. An image is read and decoded off the game's thread (as the UI's images are): the
-billboard is drawn once it is ready.
+a square of its colour: a marker. An image is read and decoded the first time one of the mod's billboards names its
+file; the mod's other billboards of that file share it: one texture, one of the 64 images a frame draws, however many
+billboards show it. Another name that opens the same file (`pin.png` for `Pin.png` where the disk ignores case, on
+any system) is that image, found by the file's bytes; so is another file of the same bytes, since its pixels are the
+same. An image remembers the first 8 names it was given: a billboard under one of them reads nothing, one under
+another name reads the file again each time (to find it by its bytes; it is not decoded again), so keep to one name a
+file. Released with the last billboard that shows it, the image no longer counts against the mod's 256 MB (its pixels
+are freed once the frames the renderer still draws let them go), and it is forgotten when the mod stops or starts
+again, so a file changed before a reload is read again. The billboard is drawn once the renderer has its texture.
+
+Shapes that overlap are not drawn in the order they were made: the renderer draws them grouped by texture (lines and
+plain shapes, then texts, then each image's billboards together), each blended over what is under it. Where the order
+of two overlapping shapes matters, keep them apart, or make them one image.
 
 Shapes are drawn in their own colours, as overlay objects: **the game does not light them** and they cast no shadow.
 To look like part of the game, a thing has to be a game actor.
@@ -152,6 +163,7 @@ To look like part of the game, a thing has to be a game actor.
 |---|---|---|
 | Shapes a mod | 2,000 | `LimitError` |
 | Primitives a mod | 16,384 (the table above; a model 1) | `LimitError` |
+| A mod's billboard images, decoded (4 bytes a pixel, each image once) | 256 MB, while a billboard shows them | `LimitError` |
 | Primitives of every mod together, a frame | 65,536 | the rest not drawn, the log says so |
 | A model's file and the files it names | 64 MB | `ArgumentError` |
 | A model | 200,000 triangles, 600,000 vertices, 16 textures of at most 2048 pixels a side, 1,024 parts, 4,096 nodes | `ArgumentError` |
