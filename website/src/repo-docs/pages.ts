@@ -1,5 +1,5 @@
 // Turns the repository's own documents (content-pages.ts) into site pages: their links rewritten for the site, then
-// the page's own presentation (install cards, issue cards, graphics settings).
+// the page's own presentation (install cards, issue cards, graphics settings, the mods page's card).
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { repositoryAssets } from './assets.ts';
 import { formatInstallHub } from './format-install.ts';
 import { formatGraphicsSettings, readManifests } from './graphics-settings.ts';
 import { formatCommonIssues } from './format-common-issues.ts';
+import { formatModsGuide } from './format-mods.ts';
 
 // Astro runs from website/; the documents are in the repository around it.
 export const repoRoot = path.resolve('..');
@@ -59,6 +60,7 @@ export async function renderPage(slug: string): Promise<RepoPage> {
   text = rewriteRepoLinks(text, source);
   if (source === 'docs/user/getting-started.md') text = formatInstallHub(text);
   if (source === 'docs/user/common-issues.md') text = formatCommonIssues(text);
+  if (source === 'docs/user/using-mods.md') text = formatModsGuide(text);
   if (source === 'docs/user/updates-and-saves.md') text = '\n<div class="save-transfer-guide">\n\n' + text.trim() + '\n\n</div>\n';
   if (source === 'docs/user/graphics-and-controls.md') {
     const manifests = readManifests(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));

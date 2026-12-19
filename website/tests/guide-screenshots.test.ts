@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoAssets, repositoryAssets } from '../src/repo-docs/assets.ts';
 import { renderPage } from '../src/repo-docs/pages.ts';
+import { modsUrl } from '../src/site.ts';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
 import { rehypeKeyboardScroll } from '../src/repo-docs/keyboard-scroll.ts';
 
@@ -76,4 +77,19 @@ test('the Mods guide leads to the local pack walkthrough and both index actions'
   assert.ok(mods.markdown.includes('](/mod-packs/)'));
   assert.ok(packs.markdown.includes('](https://longshot-mods.magicbean.dev/packs/)'));
   assert.ok(packs.markdown.includes('](https://longshot-mods.magicbean.dev/packs/submit/)'));
+});
+
+test('the Mods guide opens with its card to Longshot Mods, outside the contents and search', async () => {
+  const { markdown } = await renderPage('mods');
+  const { code } = await (await createMarkdownProcessor()).render(markdown);
+  const card = code.match(/<section class="mods-site\b[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(card, 'the card is there');
+  // (a blank line in it would end Markdown's HTML block: the rest comes back wrapped in a <p> of Markdown's own,
+  // which takes the button out of the card's grid; each of the card's own paragraphs has a class)
+  assert.doesNotMatch(card, /<p>/, 'the card is one whole block');
+  assert.ok(code.trimStart().startsWith(card), 'the card comes before the guide');
+  assert.ok(card.includes(`href="${modsUrl}"`));
+  assert.match(card, /^<section\b[^>]*\sdata-pagefind-ignore\b/);
+  // (its title is no heading, so the page's table of contents stays the guide's)
+  assert.doesNotMatch(card, /<h[1-6]\b/);
 });

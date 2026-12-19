@@ -6,9 +6,10 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 // Each tab and the paths in its part of the site (astro.config.ts's sidebar groups): the current one is marked as the
 // launcher marks its page, with a mustard bar under it.
 const links: [string, string, string[]][] = [
-  ['Get started', '/install/', ['/install/', '/requirements/', '/settings/', '/saves/', '/mods/', '/download/']],
+  ['Get started', '/install/', ['/install/', '/requirements/', '/settings/', '/saves/', '/download/']],
   ['News', '/news/', ['/news/']],
   ['Help', '/help/', ['/help/']],
+  ['Mods', '/mods/', ['/mods/', '/mod-packs/']],
   ['Contributing', '/contributing/', ['/contributing/', '/saves/scrub/']],
   ['About', '/about/', ['/about/', '/privacy/']],
 ];

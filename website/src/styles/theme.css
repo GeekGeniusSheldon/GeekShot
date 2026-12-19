@@ -173,6 +173,28 @@ header.header::before { content: ''; position: absolute; inset: 0 0 auto; height
 html .striped[class] { padding-bottom: calc(2rem + 6px); }
 .striped::after { content: ''; position: absolute; inset: auto 0 0; height: 6px; background: var(--stripe); }
 
+/* The mods page's card to Longshot Mods (repo-docs/format-mods.ts), laid out as the front page's download card. */
+.mods-site {
+  display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 1.8rem; align-items: center; margin: 0 0 2.5rem; padding: 2rem;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+  img { display: block; width: 88px; height: auto; }
+  p { margin: 0; }
+  .mods-site-title { margin: .4rem 0 .5rem; font-family: var(--heading-font); font-weight: 900; font-size: var(--text-heading);
+    letter-spacing: -.025em; line-height: 1.15; color: var(--sl-color-white); }
+  .mods-site-lead { font-size: var(--text-lg); color: var(--ink-text); }
+}
+/* (the guide's column is narrower than the front page's: the button goes under the text below 88rem, not 62rem) */
+@media (max-width: 88rem) {
+  .mods-site { grid-template-columns: 64px minmax(0, 1fr); }
+  .mods-site img { width: 64px; }
+  .mods-site .button { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 38rem) {
+  .mods-site { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1.5rem; }
+  .mods-site img { width: 56px; }
+  .mods-site .button { grid-column: 1; justify-self: stretch; }
+}
+
 /* A Discord invitation (the install guide's end, the contributing page), in Discord's own colours so it reads as
    Discord at a glance. */
 :root { --discord-line: #747de8; --discord-bg: #25294b; --discord-icon: #adb3ff; --discord-text: #dfe2ff; }
