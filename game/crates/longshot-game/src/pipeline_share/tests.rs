@@ -63,10 +63,10 @@ fn ultrawide_on_follows_the_started_picture_under_the_handheld_profile() {
 
 #[test]
 fn the_upscaler_line() {
-    assert_eq!(upscaler_text(2, 12, (3840, 2160)), "NVIDIA DLSS, Native (DLAA, 3840x2160)");
+    assert_eq!(upscaler_text(1, 12, (3840, 2160)), "NVIDIA DLSS, Native (DLAA, 3840x2160)");
     assert_eq!(upscaler_text(1, 8, (2560, 1440)), "NVIDIA DLSS, Quality 67% (2560x1440)");
     assert_eq!(upscaler_text(1, 0, (0, 0)), "NVIDIA DLSS, Auto (dynamic)");
-    assert_eq!(upscaler_text(6, 12, (1920, 1080)), "Off (no upscaling), 100% (1920x1080)");
+    assert_eq!(upscaler_text(7, 12, (1920, 1080)), "Off (no upscaling), 100% (1920x1080)");
 }
 
 #[test]

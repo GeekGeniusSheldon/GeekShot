@@ -49,6 +49,7 @@ build-core.workspace = true
 
 [dev-dependencies]
 game-files = { workspace = true, features = ["testkit"] }
+host-sys.workspace = true
 release = { workspace = true, features = ["testkit"] }
 ruzstd.workspace = true
 

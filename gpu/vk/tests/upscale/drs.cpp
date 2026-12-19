@@ -61,29 +61,18 @@ static void test_stop_tables_and_bounds() {
     EXPECT(on == 7);
     EXPECT(ur::percent(stops[0]) == 50 && ur::percent(stops[6]) == 100);
 
-    // DLSS / FSR 4 / XeSS: 50%..92% (6 stops; 100% is separate Native AA mode; never 33%)
+    // DLSS / FSR 4 / XeSS: 50%..100% (7 stops; DRS starts at 100% / 12/12; never 33%)
     for (int u : {(int)ur::DLSS, (int)ur::FSR4, (int)ur::XESS}) {
         const int n = drs::stops_for(u, stops);
-        EXPECT(n == 6);
-        EXPECT(ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 92);
+        EXPECT(n == 7);
+        EXPECT(ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
 
-    // Native AA modes: 0 stops (DRS inactive)
-    for (int u : {(int)ur::DLAA, (int)ur::FSR4_AA, (int)ur::XESS_AA}) {
-        EXPECT(drs::stops_for(u, stops) == 0);
-        EXPECT(drs::initial_stop(u, true) == 0);
-        EXPECT(drs::initial_stop(u, false) == 0);
+    // Initial stop: highest applicable stop (100% / 12/12) on all 8 engines on both integrated and discrete GPUs
+    for (int u = 0; u < ur::kUpscalers; u++) {
+        EXPECT(ur::percent(drs::initial_stop(u, true)) == 100);
+        EXPECT(ur::percent(drs::initial_stop(u, false)) == 100);
     }
-
-    // Initial stop: highest applicable stop on both integrated and discrete GPUs
-    EXPECT(ur::percent(drs::initial_stop(ur::FSR3, true)) == 100);
-    EXPECT(ur::percent(drs::initial_stop(ur::FSR3, false)) == 100);
-    EXPECT(ur::percent(drs::initial_stop(ur::GAME, true)) == 100);
-    EXPECT(ur::percent(drs::initial_stop(ur::GAME, false)) == 100);
-    EXPECT(ur::percent(drs::initial_stop(ur::DLSS, true)) == 92);
-    EXPECT(ur::percent(drs::initial_stop(ur::DLSS, false)) == 92);
-    EXPECT(ur::percent(drs::initial_stop(ur::FSR4, true)) == 92);
-    EXPECT(ur::percent(drs::initial_stop(ur::XESS, true)) == 92);
 }
 
 static void test_target_budgets_and_framegen() {
@@ -441,7 +430,7 @@ static void test_drs_min_scale_floors() {
     }
     for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
         const int n = drs::stops_for(u, stops, 5);
-        EXPECT(n == 7 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
+        EXPECT(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::OFF, stops, 5);
@@ -453,7 +442,7 @@ static void test_drs_min_scale_floors() {
     }
     {
         const int n = drs::stops_for(ur::DLSS, stops, 5);
-        EXPECT(n == 6 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 92);
+        EXPECT(n == 7 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::GAME, stops, 5);
@@ -468,11 +457,11 @@ static void test_drs_min_scale_floors() {
     }
     for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
         const int n = drs::stops_for(u, stops, 4);
-        EXPECT(n == 8 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 92);
+        EXPECT(n == 9 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::DLSS, stops, 4);
-        EXPECT(n == 7 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
+        EXPECT(n == 8 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::OFF, stops, 4);

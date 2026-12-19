@@ -78,7 +78,7 @@ block = "struct State {"
 
 [temporal_chain]
 source = "gpu/vk/vk_temporal.cpp"
-between = ["namespace {\nint env_dlss()", "bool temporal_full_scale()"]
+between = ["namespace {\nint env_dlss()", "\nnamespace {\n/// (longshot) DLAA before the game's bloom"]
 
 [hl_fg_skip]
 source = "gpu/vk/vk_dlss.h"

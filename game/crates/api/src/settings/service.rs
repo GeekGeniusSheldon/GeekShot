@@ -442,7 +442,7 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
             }
             J::from(twelfth.checked_sub(n.first)?)
         }
-        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
+        Codec::Int | Codec::Mic | Codec::Gpu | Codec::Upscaler if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
         // (the game's language by its code, its place in the row's list: 0, Auto, none chosen or one no mod on adds)
@@ -575,7 +575,7 @@ fn options_lines(
         Codec::Resolution if choice => {
             vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
         }
-        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
+        Codec::Int | Codec::Mic | Codec::Gpu | Codec::Upscaler if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
             // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
             let caps = || sampled.cloned().or_else(host_sys::settings_link::capabilities);
@@ -787,9 +787,12 @@ pub fn hide_rows_behind_hidden(rows: &mut [MenuRow], shown_if: &[Option<String>]
     }
 }
 
-/// A menu edit queued for the game's thread: the mod, the setting's key, its value, and the capabilities that supplied its
-/// displayed device choices.
-type MenuEdit = (String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+/// A menu edit queued for the game's thread: either a single setting edit or a coupled legacy upscaler ID (`0..=10`)
+/// whose accompanying `resolution` change resolves against the effective state at application time.
+enum MenuEdit {
+    Set(String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>),
+    LegacyUpscaler { mod_id: String, key: String, legacy_id: i64 },
+}
 
 #[derive(Default)]
 struct MenuShared {
@@ -814,12 +817,34 @@ impl MenuHandle {
     #[must_use]
     pub fn pending(&self, mod_id: &str, key: &str) -> Option<Option<SettingValue>> {
         let edits = self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        edits.iter().rev().find(|(m, k, ..)| m == mod_id && k == key).map(|e| e.2.clone())
+        edits.iter().rev().find_map(|e| match e {
+            MenuEdit::Set(m, k, v, _) if m == mod_id && k == key => Some(v.clone()),
+            MenuEdit::LegacyUpscaler { mod_id: m, key: k, legacy_id } if m == mod_id && k == key => {
+                let (engine, _) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(*legacy_id);
+                Some(Some(SettingValue::Int(i64::from(engine as u8))))
+            }
+            MenuEdit::LegacyUpscaler { mod_id: m, legacy_id, .. } if m == mod_id && key == "resolution" => {
+                let (_, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(*legacy_id);
+                let max_idx = i64::from(host_sys::scale_twelfth::MAX_TWELFTH - host_sys::scale_twelfth::MIN_TWELFTH);
+                is_aa.then_some(Some(SettingValue::Int(max_idx)))
+            }
+            _ => None,
+        })
     }
 
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
         self.set_sampled(mod_id, key, Some(value), None);
+    }
+
+    /// Queue a legacy upscaler ID (`0..=10`) as one coupled edit so its accompanying `resolution` change resolves
+    /// against the effective resolution at application time. Any thread.
+    pub fn set_legacy_upscaler(&self, mod_id: &str, key: &str, legacy_id: i64) {
+        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MenuEdit::LegacyUpscaler {
+            mod_id: mod_id.to_owned(),
+            key: key.to_owned(),
+            legacy_id,
+        });
     }
 
     /// Remove a player mod override (or reset a `Codec::Resolution` setting to Dynamic `0`).
@@ -836,7 +861,7 @@ impl MenuHandle {
         value: Option<SettingValue>,
         caps: Option<Arc<host_sys::settings_link::LsCapabilities>>,
     ) {
-        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((
+        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MenuEdit::Set(
             mod_id.to_owned(),
             key.to_owned(),
             value,
@@ -907,6 +932,9 @@ pub struct Settings {
     /// The native mods switched off: their settings stay declared (their values kept, other mods' `shownIf` read
     /// them) but are no rows of the menu.
     hidden: BTreeSet<String>,
+    /// Last observed encoded legacy upscaler ID (`0..=10`) for each `Codec::Upscaler` options setting, so changes from
+    /// coupled resolution updates (including the host's Dynamic resolution toggle) emit `settings.readChanged`.
+    legacy_upscaler: Vec<(String, String, i64)>,
 }
 
 fn row_spec(m: &ModManifest, key: &str) -> Option<SettingSpec> {
@@ -960,6 +988,7 @@ impl Settings {
             hints_now: BTreeMap::new(),
             locked_now: BTreeMap::new(),
             hidden: BTreeSet::new(),
+            legacy_upscaler: Vec::new(),
         }
     }
 
@@ -974,11 +1003,16 @@ impl Settings {
         let specs = decls.iter().map(spec_of).collect();
         self.native.insert(id.to_owned(), Native { decls: decls.to_vec(), specs, ver, script: false });
         self.menu_dirty = true;
+        self.legacy_upscaler.retain(|(m, _, _)| m != id);
         // (a setting the run sets over the file: shown locked, the player's value kept for the next start)
         for d in decls {
             let line = d.native.codec.binding_line(&d.key).unwrap_or_else(|| d.key.to_string());
             if d.store == Store::Options && self.options.set_by_run(&line) {
                 let _ = self.set_locked(id, &d.key, Some(super::options::SET_BY_RUN));
+            }
+            if d.store == Store::Options && d.native.codec == Codec::Upscaler {
+                let encoded = self.encoded_legacy_upscaler(id, &d.key);
+                self.legacy_upscaler.push((id.to_owned(), d.key.to_string(), encoded));
             }
         }
     }
@@ -1079,12 +1113,28 @@ impl Settings {
         {
             return v;
         }
+        if kept == Kept::Options
+            && s.native.codec == Codec::Upscaler
+            && let Some(raw) = self.options.line(&s.id).and_then(|t| leading_int(&t))
+        {
+            let v = J::from(host_sys::upscaler_legacy_codec::upscaler_from_runtime(raw) as u8);
+            if setting::value_ok(s, &v).is_ok() {
+                return v;
+            }
+        }
         if let Some(sw) = (self.setting_switch)(id, &s.id) {
             if s.native.codec == Codec::Resolution {
                 if let Ok(twelfth) = host_sys::upscaler_legacy_codec::parse_resolution_override(&sw)
                     && let Some(v) = Self::resolution_choice_of(s, i64::from(twelfth))
                 {
                     return v;
+                }
+            } else if s.native.codec == Codec::Upscaler {
+                if let Ok((u, _)) = host_sys::upscaler_legacy_codec::parse_upscaler_override(&sw) {
+                    let v = J::from(u as u8);
+                    if setting::value_ok(s, &v).is_ok() {
+                        return v;
+                    }
                 }
             } else if let Some(v) = line_value(s, &sw) {
                 return v;
@@ -1255,13 +1305,43 @@ impl Settings {
         Ok(setting::json_of(s, &self.run_value(storage, id, m.version, s, Kept::of(s.store))))
     }
 
+    /// Effective canonical dense upscaler engine (`0..=7`) and Native AA flag for a `Codec::Upscaler` setting,
+    /// preferring the canonical options line (`--settings` / player edit / saved) over a raw `setting_switch` override.
+    fn upscaler_engine(&self, id: &str, key: &str) -> (host_sys::upscaler_spec::Upscaler, bool) {
+        if let Some(raw) = self.options.line(key).and_then(|t| leading_int(&t)) {
+            return (host_sys::upscaler_legacy_codec::upscaler_from_runtime(raw), false);
+        }
+        if let Some(sw) = (self.setting_switch)(id, key)
+            && let Ok(pair) = host_sys::upscaler_legacy_codec::parse_upscaler_override(&sw)
+        {
+            return pair;
+        }
+        (host_sys::upscaler_legacy_codec::upscaler_from_runtime(0), false)
+    }
+
+    /// Encoded legacy upscaler ID (`0..=10`) for a `Codec::Upscaler` options setting paired with `resolution`.
+    fn encoded_legacy_upscaler(&self, id: &str, key: &str) -> i64 {
+        let (engine, forced_aa) = self.upscaler_engine(id, key);
+        let twelfth = if forced_aa {
+            host_sys::scale_twelfth::MAX_TWELFTH
+        } else {
+            u8::try_from(self.resolution_twelfth(id, "resolution").unwrap_or(0)).unwrap_or(0)
+        };
+        host_sys::upscaler_legacy_codec::encode_legacy_pair(engine, twelfth).0
+    }
+
     /// Value as external mods see it (`settings.get("<mod>:<id>")`, `settings.readChanged`):
     /// translates `Codec::Resolution` from canonical twelfths (`0` Dynamic, `4..=12`) to legacy resolution IDs
-    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) so mods keep full compatibility with `main`.
+    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) and `Codec::Upscaler` from dense engine IDs (`0..=7`) paired with
+    /// `resolution` back to legacy upscaler IDs (`0..=10`, including `2`/`5`/`8` Native AA at 100%) so mods keep full
+    /// compatibility with `main`.
     fn mod_api_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
         if kept == Kept::Options && s.native.codec == Codec::Resolution {
             let twelfth = self.resolution_twelfth(id, &s.id).unwrap_or(0);
             return J::from(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(twelfth));
+        }
+        if kept == Kept::Options && s.native.codec == Codec::Upscaler {
+            return J::from(self.encoded_legacy_upscaler(id, &s.id));
         }
         self.run_value(storage, id, ver, s, kept)
     }
@@ -1818,6 +1898,86 @@ impl Settings {
         }
     }
 
+    fn apply_set_edit(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        key: &str,
+        v: Option<&SettingValue>,
+        sampled: Option<&host_sys::settings_link::LsCapabilities>,
+    ) {
+        let Some((i, n)) = self.native_spec(id, key) else { return };
+        // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
+        // or its "lockedBy")
+        if self.locked_now.contains_key(&(id.to_owned(), key.to_owned()))
+            || self.declared_lock(storage, id, &n.decls[i]).is_some()
+        {
+            return;
+        }
+        // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
+        // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
+        // monitor's shape before it is compared or written, the one already shown too; a value past the list is
+        // left for the codec to refuse)
+        let clamped = SettingValue::Int(1);
+        let v = match v {
+            Some(&SettingValue::Int(shape))
+                if id == "system/graphics"
+                    && key == "ultrawide"
+                    && self.handheld_saved()
+                    && (2..=aspect_last(sampled)).contains(&shape) =>
+            {
+                Some(&clamped)
+            }
+            v => v,
+        };
+        let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
+        let edit = v.map(to_json);
+        match self.put_sampled(storage, id, ver, &s, kept, edit.as_ref(), true, sampled) {
+            // (a button has no value to change: each press is told to its mod)
+            Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
+                self.queue(id, key, Source::Player);
+                self.menu_dirty = true;
+                if changed && matches!(key, "ultrawide" | "output_res" | "custom_output_size") {
+                    self.pair_follows(storage, id, key);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                host_sys::log::warn(&format!("mods: {id}: the menu's value of {key} was not kept: {}", e.message))
+            }
+        }
+    }
+
+    fn apply_legacy_upscaler_edit(&mut self, storage: &mut Storage, id: &str, key: &str, legacy_id: i64) {
+        let Some((i, n)) = self.native_spec(id, key) else { return };
+        if self.locked_now.contains_key(&(id.to_owned(), key.to_owned()))
+            || self.declared_lock(storage, id, &n.decls[i]).is_some()
+        {
+            return;
+        }
+        let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(legacy_id);
+        let val = SettingValue::Int(i64::from(engine as u8));
+        self.apply_set_edit(storage, id, key, Some(&val), None);
+        let max_t = i64::from(host_sys::scale_twelfth::MAX_TWELFTH);
+        let default_t = i64::from(host_sys::scale_twelfth::DEFAULT_FIXED_TWELFTH);
+        let target_t = if is_aa {
+            Some(max_t)
+        } else if host_sys::upscaler_spec::spec_of(engine).native_aa_label.is_some()
+            && self.resolution_twelfth(id, "resolution") == Some(max_t)
+        {
+            Some(default_t)
+        } else {
+            None
+        };
+        if let Some(twelfth) = target_t
+            && let Some((ri, rn)) = self.native_spec(id, "resolution")
+            && let Some(idx) = twelfth.checked_sub(rn.decls[ri].native.first)
+        {
+            let res_val = SettingValue::Int(idx);
+            self.apply_set_edit(storage, id, "resolution", Some(&res_val), None);
+        }
+    }
+
     /// [`Settings::fire`], `running` asked for only when there is something to tell (a save's change, a change
     /// queued): a frame with nothing to tell makes no list.
     pub fn fire_with(
@@ -1828,45 +1988,28 @@ impl Settings {
     ) -> Vec<(String, &'static str, Value)> {
         let edits =
             std::mem::take(&mut *self.menu.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, key, v, sampled) in edits {
-            let Some((i, n)) = self.native_spec(&id, &key) else { continue };
-            // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
-            // or its "lockedBy")
-            if self.locked_now.contains_key(&(id.clone(), key.clone()))
-                || self.declared_lock(storage, &id, &n.decls[i]).is_some()
-            {
-                continue;
+        for edit in edits {
+            match edit {
+                MenuEdit::Set(id, key, v, sampled) => {
+                    self.apply_set_edit(storage, &id, &key, v.as_ref(), sampled.as_deref());
+                }
+                MenuEdit::LegacyUpscaler { mod_id, key, legacy_id } => {
+                    self.apply_legacy_upscaler_edit(storage, &mod_id, &key, legacy_id);
+                }
             }
-            // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
-            // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
-            // monitor's shape before it is compared or written, the one already shown too; a value past the list is
-            // left for the codec to refuse)
-            let v = match v {
-                Some(SettingValue::Int(shape))
-                    if id == "system/graphics"
-                        && key == "ultrawide"
-                        && self.handheld_saved()
-                        && (2..=aspect_last(sampled.as_deref())).contains(&shape) =>
-                {
-                    Some(SettingValue::Int(1))
-                }
-                v => v,
-            };
-            let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
-            let edit = v.as_ref().map(to_json);
-            match self.put_sampled(storage, &id, ver, &s, kept, edit.as_ref(), true, sampled.as_deref()) {
-                // (a button has no value to change: each press is told to its mod)
-                Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
-                    self.queue(&id, &key, Source::Player);
-                    self.menu_dirty = true;
-                    if changed && matches!(key.as_str(), "ultrawide" | "output_res" | "custom_output_size") {
-                        self.pair_follows(storage, &id, &key);
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    host_sys::log::warn(&format!("mods: {id}: the menu's value of {key} was not kept: {}", e.message))
-                }
+        }
+        let mut upscaler_changed = Vec::new();
+        for idx in 0..self.legacy_upscaler.len() {
+            let (id, key, was) = &self.legacy_upscaler[idx];
+            let now = self.encoded_legacy_upscaler(id, key);
+            if now != *was {
+                upscaler_changed.push((id.clone(), key.clone()));
+                self.legacy_upscaler[idx].2 = now;
+            }
+        }
+        for (id, key) in upscaler_changed {
+            if !self.changes.iter().any(|(ci, ck, _)| ci == &id && ck == &key) {
+                self.queue(&id, &key, Source::Player);
             }
         }
         let serial = storage.save_serial();
@@ -3127,5 +3270,196 @@ mod tests {
         );
         s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
         assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(2));
+    }
+
+    #[test]
+    fn run_value_decodes_upscaler_overrides_via_codec() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+
+        for (raw, want_idx) in [("off-no-upscaling", 7), ("nvidia-dlaa", 1), ("6", 7), ("4", 3), ("2", 1)] {
+            let opts = Arc::new(MemOptions::default());
+            let raw_owned = raw.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "dlss").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(
+                s.native_get(&main, &st, "system/graphics", "dlss").unwrap(),
+                SettingValue::Int(want_idx),
+                "upscaler override {raw:?} -> runtime index {want_idx}"
+            );
+        }
+
+        // Invalid override falls back to the stored file value (Sgsr2 -> 5).
+        let opts = Arc::new(MemOptions::with(&[("dlss", "5")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "dlss").then(|| "not-an-upscaler".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "dlss").unwrap(), SettingValue::Int(5));
+
+        // Shadowed Native AA override: effective canonical options line (--settings Off) wins over raw LONGSHOT_SET DLAA.
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        for raw_aa in ["2", "nvidia-dlaa"] {
+            let opts = Arc::new(MemOptions::with(&[("dlss", "7"), ("resolution", "8")]));
+            let raw_owned = raw_aa.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "dlss").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(s.native_get(&main, &st, "system/graphics", "dlss").unwrap(), SettingValue::Int(7));
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(),
+                Some("6"),
+                "shadowed {raw_aa:?} must not mask effective Off (6)"
+            );
+        }
+
+        // Player edit replacing a run override updates both other_value and settings.readChanged.
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:dlss"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+        let running = vec![("local/reader".to_owned(), reader)];
+        let opts = Arc::new(MemOptions::with(&[("dlss", "1"), ("resolution", "12")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "dlss").then(|| "2".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let mut st = st;
+        s.fire(&main, &mut st, &running);
+        s.menu().set("system/graphics", "dlss", SettingValue::Int(7));
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(), Some("6"));
+        let want_off = Value::Json(Json::parse("6").unwrap());
+        assert!(
+            evs.iter().any(|(_, ev, payload)| {
+                *ev == "settings.readChanged"
+                    && matches!(
+                        payload,
+                        Value::Record(fields)
+                            if fields.iter().any(|(k, v)| k == "id" && *v == Value::String("dlss".into()))
+                                && fields.iter().any(|(k, v)| k == "value" && *v == want_off)
+                    )
+            }),
+            "player edit replacing run override must emit legacy 6 (Off): {evs:?}"
+        );
+    }
+
+    #[test]
+    fn upscaler_mod_api_translates_between_dense_engines_and_legacy_ids() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:dlss"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let running = vec![("local/reader".to_owned(), Arc::clone(&reader))];
+        s.fire(&main, &mut st, &running);
+
+        // Every dense engine + resolution pair maps back to main's legacy upscaler ID 0..=10.
+        for (dense, res, want_legacy) in [
+            ("0", "0", "0"),
+            ("1", "8", "1"),
+            ("1", "12", "2"),
+            ("2", "12", "3"),
+            ("3", "8", "4"),
+            ("3", "12", "5"),
+            ("7", "8", "6"),
+            ("4", "8", "7"),
+            ("4", "12", "8"),
+            ("5", "8", "9"),
+            ("6", "8", "10"),
+        ] {
+            opts.set_line("dlss", dense);
+            opts.set_line("resolution", res);
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(),
+                Some(want_legacy),
+                "dense {dense} + res {res} -> legacy {want_legacy}"
+            );
+        }
+
+        let has_dlss_event = |evs: &[(String, &str, Value)], want: &str| {
+            let want_json = Value::Json(Json::parse(want).unwrap());
+            evs.iter().any(|(target, ev, payload)| {
+                if target != "local/reader" || *ev != "settings.readChanged" {
+                    return false;
+                }
+                let Value::Record(fields) = payload else { return false };
+                let is_dlss = fields.iter().any(|(k, v)| k == "id" && *v == Value::String("dlss".into()));
+                let is_val = fields.iter().any(|(k, v)| k == "value" && *v == want_json);
+                is_dlss && is_val
+            })
+        };
+
+        // Switching resolution 67% -> 100% under DLSS notifies dlss readers with legacy 2 (DLAA),
+        // and back to 67% notifies with legacy 1 (DLSS).
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "8");
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(8));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "2"), "DLSS 67% -> 100% must fire dlss readChanged with legacy 2 (DLAA): {evs:?}");
+
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(4));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "1"), "DLSS 100% -> 67% must fire dlss readChanged with legacy 1 (DLSS): {evs:?}");
+
+        // Queuing DLAA (2) then scaled DLSS (1) in the same settings phase resolves against post-DLAA state,
+        // leaving scaled DLSS at 67% instead of sticking on DLAA (100%).
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "8");
+        s.fire(&main, &mut st, &running);
+        s.menu().set_legacy_upscaler("system/graphics", "dlss", 2);
+        s.menu().set_legacy_upscaler("system/graphics", "dlss", 1);
+        s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("dlss").as_deref(), Some("1"));
+        assert_eq!(opts.line("resolution").as_deref(), Some("8"));
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(), Some("1"));
+
+        // Toggling Dynamic resolution directly through the host from fixed Native AA (100% -> 0 -> 100%)
+        // notifies dlss readers of the 2 -> 1 -> 2 legacy ID transition.
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "12");
+        s.fire(&main, &mut st, &running);
+        opts.set_line("resolution", "0");
+        s.menu().set("system/graphics", "dynamic_resolution", SettingValue::Bool(true));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "1"), "Dynamic res on from DLAA must fire legacy 1 (DLSS): {evs:?}");
+
+        opts.set_line("resolution", "12");
+        s.menu().set("system/graphics", "dynamic_resolution", SettingValue::Bool(false));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "2"), "Dynamic res off back to DLAA must fire legacy 2 (DLAA): {evs:?}");
     }
 }

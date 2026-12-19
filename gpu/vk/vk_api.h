@@ -41,7 +41,9 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
    says so in a comment here, which makes it a new version too. It is a hash: compare it with == and != only, never in
    order (tests/repo/tests/mkwvk_api_version.rs). Without the builder (the game-free checks) it is 0 on both sides. */
 /* Semantic contract: LsSettings.resolution and LsCapabilities.auto_resolution carry monotonic twelfths (0, 4..=12);
-   LsRendererStatus.render_size[0] is output picture dimensions in pixels, and running_upscaler is active upscaler ID + 1 (0 unknown). */
+   LsSettings.dlss, LsCapabilities.auto_upscaler, and LsRendererStatus.running_upscaler use dense Upscaler enum 0..=7
+   with 100% Native AA unified on resolution=12; LsRendererStatus.picture_size[2] replaces render_size[10][2], and
+   running_upscaler is active upscaler ID + 1 (0 unknown). */
 #ifndef MKWVK_API_VERSION
 #define MKWVK_API_VERSION 0u
 #endif

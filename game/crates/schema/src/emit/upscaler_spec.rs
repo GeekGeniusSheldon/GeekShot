@@ -831,20 +831,8 @@ pub fn rust(table: &UpscalerTable) -> String {
 pub fn typescript(table: &UpscalerTable) -> String {
     let mut s = header_comment(&table.hash);
     s.push_str("\nexport const UPSCALER = {\n");
-    let mut legacy_entries: Vec<(u8, String)> = Vec::new();
-    for sp in &table.specs {
-        legacy_entries.push((sp.legacy_ini_id, upper_snake_case(&sp.id)));
-        if let Some(aa_id) = sp.legacy_native_aa_ini_id {
-            let aa_key = match sp.id.as_str() {
-                "dlss" => "DLAA".to_owned(),
-                other => format!("{}_AA", upper_snake_case(other)),
-            };
-            legacy_entries.push((aa_id, aa_key));
-        }
-    }
-    legacy_entries.sort_by_key(|(id, _)| *id);
-    for (id, key) in &legacy_entries {
-        let _ = writeln!(s, "  {key}: {id},");
+    for (idx, sp) in table.specs.iter().enumerate() {
+        let _ = writeln!(s, "  {}: {idx},", upper_snake_case(&sp.id));
     }
     s.push_str("} as const;\n\n");
 
@@ -907,12 +895,8 @@ pub fn typescript(table: &UpscalerTable) -> String {
          \x20 }\n\
          \x20 return out;\n\
          }\n\n\
-         export function upscalerSpec(legacyId: number): UpscalerSpec {\n\
-         \x20 for (const sp of UPSCALER_SPECS) {\n\
-         \x20   if (sp.legacyIniId === legacyId || sp.legacyNativeAaIniId === legacyId)\n\
-         \x20     return sp;\n\
-         \x20 }\n\
-         \x20 return UPSCALER_SPECS[0]!;\n\
+         export function upscalerSpec(upscaler: number): UpscalerSpec {\n\
+         \x20 return UPSCALER_SPECS[upscaler] ?? UPSCALER_SPECS[0]!;\n\
          }\n\n\
          export function percentOfTwelfth(twelfth: number): number {\n\
          \x20 return twelfth >= 4 && twelfth <= 12 ? Math.floor((twelfth * 100 + 6) / 12) : 0;\n\

@@ -25,6 +25,7 @@ FsrWhy fsr = FSR_OK;
 XessWhy xess = XESS_OK;
 bool built = true;                  // (DLSS, FSR 4 and XeSS in the build)
 int running = -1;                   // (the upscaler that runs: -1 the Upscaler row's value, opts.dlss)
+bool fixed_native_aa = false;       // (effective_fixed_native_aa)
 unsigned available = 0;             // (upscalers_available)
 uint64_t vram = 0;                  // (device_vram_bytes)
 bool start = false;                 // (settings_reg::starting: the start pass)
@@ -34,7 +35,7 @@ std::vector<std::pair<std::string, int>> game_sets;   // (game_setting_store's c
 
 void reset() {
     opts = Options{};
-    dlss = DLSS_OK, fsr = FSR_OK, xess = XESS_OK, built = true, running = -1;
+    dlss = DLSS_OK, fsr = FSR_OK, xess = XESS_OK, built = true, running = -1, fixed_native_aa = false;
     available = (1u << ur::kUpscalers) - 1, vram = 12ull << 30, start = false;
     drs_resets = sampler_changes = failures_reset = snapshots = 0;
     fsr4_model = FSR4_MODEL_AUTO;
@@ -50,6 +51,7 @@ bool fsr4_built() { return hooks::built; }
 bool xess_built() { return hooks::built; }
 int upscaler() { return hooks::running >= 0 ? hooks::running : opts.dlss; }
 int upscaler_row() { return upscaler(); }
+bool effective_fixed_native_aa() { return hooks::fixed_native_aa; }
 unsigned upscalers_available() { return hooks::available; }
 uint64_t device_vram_bytes() { return hooks::vram; }
 void drs_reset() { hooks::drs_resets++; }
@@ -121,8 +123,11 @@ void check_locks() {
              "lock_dlss_model is not ur::model_fixed(upscaler(), RX_VK_DLSS_PRESET)");
         need(!model || !std::strcmp(model, "not_dlss"), "lock_dlss_model: not its reason code");
         need((lock_fsr4_model() != nullptr) == ur::fsr4_model_fixed(u), "lock_fsr4_model is not ur::fsr4_model_fixed(upscaler())");
-        need((lock_dlss_pre_bloom() != nullptr) == ur::pre_bloom_fixed(u),
-             "lock_dlss_pre_bloom is not ur::pre_bloom_fixed(upscaler())");
+        for (bool aa : {false, true}) {
+            hooks::fixed_native_aa = aa;
+            need((lock_dlss_pre_bloom() != nullptr) == ur::pre_bloom_fixed(u, aa),
+                 "lock_dlss_pre_bloom is not ur::pre_bloom_fixed(upscaler(), effective_fixed_native_aa())");
+        }
     }
 }
 

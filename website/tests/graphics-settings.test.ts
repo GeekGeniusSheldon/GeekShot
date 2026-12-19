@@ -53,7 +53,7 @@ test('Dynamic res. min. has a badge and still requires its documented condition'
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'Dynamic res. min.');
   assert(setting.badges.includes('While Dynamic resolution is On'));
-  const undocumented = page.replace('shown while Dynamic resolution is On; ', '');
+  const undocumented = page.replace(/(\| \| Dynamic res\. min\. \|[^\n]*)\(shown while Dynamic resolution is On\)/, '$1');
   assert.notEqual(undocumented, page);
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Dynamic res\. min\./);
 });

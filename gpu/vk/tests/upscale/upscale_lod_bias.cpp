@@ -32,15 +32,13 @@ TEST_CASE("DLSS, FSR 3.1, FSR 4 and SGSR: log2(render / output) + offset, never 
 }
 
 TEST_CASE("Native AA at full scale; XeSS without the offset; Game and Off none") {
-    for (int up : {ur::DLAA, ur::FSR4_AA})
-        for (int share : {0, 6667}) {
-            CHECK(bias(up, share, -1.0f) == doctest::Approx(expected(1.0f, -1.0f)));
-            CHECK(bias(up, share, 0.0f) == 0.0f);
-        }
+    for (int up : {ur::DLSS, ur::FSR4}) {
+        CHECK(bias(up, 10000, -1.0f) == doctest::Approx(expected(1.0f, -1.0f)));
+        CHECK(bias(up, 10000, 0.0f) == 0.0f);
+    }
     CHECK(bias(ur::XESS, 5000, -1.0f) == doctest::Approx(std::log2(5000.0f / 7500.0f)));
     CHECK(bias(ur::XESS, 0, -1.0f) == 0.0f);
     CHECK(bias(ur::XESS, 10000, -1.0f) == 0.0f);
-    CHECK(bias(ur::XESS_AA, 0, -1.0f) == 0.0f);
     for (int up : {ur::GAME, ur::OFF})
         for (int share : {0, 5000, 6667}) CHECK(bias(up, share, -1.0f) == 0.0f);
 }

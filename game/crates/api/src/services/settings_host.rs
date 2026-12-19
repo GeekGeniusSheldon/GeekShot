@@ -1100,9 +1100,9 @@ fn service_state_json_in(
     // (an upscaler's choice this PC does not run: why, as the renderer says it)
     if let (Some(c), Some(need)) = (caps, usize::try_from(index).ok().and_then(|i| r.native.choice_needs.get(i))) {
         let vendor = match need.as_str() {
-            "dlss" | "dlaa" => Some(0),
-            "fsr3" | "fsr4" | "fsr4Aa" => Some(1),
-            "xess" | "xessAa" => Some(2),
+            "dlss" => Some(0),
+            "fsr3" | "fsr4" => Some(1),
+            "xess" => Some(2),
             _ => None,
         };
         if !need.is_empty()
@@ -1225,6 +1225,7 @@ pub fn status_json(s: Option<&host_sys::settings_link::LsRendererStatus>) -> J {
             "levels": s.map_or([0, 0], |s| [s.mic_levels[0].clamp(0, 1000), s.mic_levels[1].clamp(0, 1000)]),
         },
         "upscaler": s.and_then(|s| upscaler_id(s.upscaler)),
+        "runningUpscaler": s.and_then(|s| (s.running_upscaler > 0).then(|| s.running_upscaler - 1)),
         "menuOpen": host_sys::settings_link::menu_open(),
         // (the Command palette keybind's presses that opened the menu: at a new one it shows the palette)
         "palette": super::menu_input::palette_opened(),
@@ -3077,13 +3078,13 @@ mod tests {
 
     #[test]
     fn a_choice_this_pc_cannot_run_is_listed_only_while_it_is_the_value() {
-        let mut r = choice("dlss", &["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1"], None, 0);
-        r.native.choice_needs = vec![String::new(), "dlss".into(), "dlaa".into(), "fsr3".into()];
+        let mut r = choice("dlss", &["Game's own", "NVIDIA DLSS", "AMD FSR 4", "AMD FSR 3.1"], None, 0);
+        r.native.choice_needs = vec![String::new(), "dlss".into(), "fsr4".into(), "fsr3".into()];
         r.native.shown_order = vec![0, 3, 2, 1];
         let at = |c: &str| host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == c).unwrap();
         let caps = LsCapabilities { has: 1 << at("fsr3"), ..LsCapabilities::default() };
         let d = service_decl_json(&r, Some(&caps));
-        assert_eq!(d["notPickable"], json!([1, 2]), "DLSS and DLAA do not run here: not offered");
+        assert_eq!(d["notPickable"], json!([1, 2]), "DLSS and FSR 4 do not run here: not offered");
         assert_eq!(d["choices"].as_array().map(Vec::len), Some(4), "the values keep their numbers");
         assert_eq!(d["shownOrder"], json!([0, 3, 2, 1]), "its list's order, by value");
         assert_eq!(service_decl_json(&r, None)["notPickable"], json!([]), "no capabilities yet: every one offered");
@@ -3194,7 +3195,7 @@ mod tests {
         let mut r = choice("nvidia_reflex", &["Off", "On"], None, 0);
         r.native.needs = Some("reflex".into());
         assert_eq!(service_state_json(&r, None, false)["shown"], false);
-        let caps = LsCapabilities { has: 1 << 12, ..LsCapabilities::default() };
+        let caps = LsCapabilities { has: 1 << 9, ..LsCapabilities::default() };
         assert_eq!(service_state_json(&r, Some(&caps), false)["shown"], true, "Reflex here");
     }
 

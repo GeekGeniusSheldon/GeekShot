@@ -24,6 +24,7 @@ struct Sample {
     Route route = Route::Network;
     int engine = upscaler_rows::GAME;   // (Route::Engine: the upscaler that drew, upscaler_rows' numbering)
     bool fxaa = false;                  // (Route::StandIn: FXAA on its input)
+    bool native_aa = false;             // (Route::Engine: fixed 100% Native AA mode vs scaled feature at 100%)
     uint32_t in_w = 0, in_h = 0, out_w = 0, out_h = 0;
 };
 
@@ -48,9 +49,9 @@ bool latest(Sample* out, int64_t max_age_ns);
 // only where the method does not imply it (the fallbacks, Off). upscaler and resolution are the Upscaler and Render resolution
 // rows as set: the record says what drew, these only what was asked for (an engine that did not draw, Auto). English on
 // purpose: screenshots and bug reports use the same words in every language
-inline const char* engine_name(int u) {
-    const auto& sp = upscaler_spec::spec_of_legacy(u);
-    if (u == upscaler_rows::DLAA && sp.native_aa_label) return sp.native_aa_label;
+inline const char* engine_name(int u, bool native_aa = false) {
+    const auto& sp = upscaler_rows::spec_for(u);
+    if (native_aa && sp.native_aa_label) return sp.native_aa_label;
     return sp.short_name;
 }
 
@@ -60,7 +61,7 @@ inline const char* stop_name(int engine, int share) {
     for (int twelfth = scale_twelfth::kMinTwelfth; twelfth < scale_twelfth::kMaxTwelfth; twelfth++) {
         const int p = scale_twelfth::percent_of_twelfth(twelfth);
         if (share < p - 1 || share > p + 1) continue;
-        return ur::is_xess(engine) ? ur::xess_mode_name(twelfth) : ur::dlss_mode_name(twelfth);
+        return engine == ur::XESS ? ur::xess_mode_name(twelfth) : ur::dlss_mode_name(twelfth);
     }
     return nullptr;
 }
@@ -106,7 +107,7 @@ inline void footer_lines(const Sample* s, int upscaler, int resolution, std::str
         break;
     }
     if (native) {
-        out[1] = label + engine_name(s->engine);
+        out[1] = label + engine_name(s->engine, s->native_aa);
         return;
     }
     const char* stop = stop_name(s->engine, share);

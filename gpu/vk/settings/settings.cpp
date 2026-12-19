@@ -10,9 +10,12 @@ Options opts;
 
 /// One bit per upscaler that runs here (upscaler_rows.h bit). Each backend caches its own answer, so this costs nothing
 unsigned upscalers_available() {
-    return ur::bit(ur::GAME) | ur::bit(ur::OFF) | ur::bit(ur::MAKO) | ur::dlss_bits(dlss_why() == DLSS_OK) |
-           (fsr3::supported() ? ur::bit(ur::FSR3) : 0u) | ur::fsr4_bits(fsr4_why() == FSR_OK) |
-           ur::xess_bits(xess_why() == XESS_OK) | (sgsr2_supported() ? ur::bit(ur::SGSR2) : 0u);
+    return ur::bit(ur::GAME) | ur::bit(ur::OFF) | ur::bit(ur::MAKO) |
+           (dlss_why() == DLSS_OK ? ur::bit(ur::DLSS) : 0u) |
+           (fsr3::supported() ? ur::bit(ur::FSR3) : 0u) |
+           (fsr4_why() == FSR_OK ? ur::bit(ur::FSR4) : 0u) |
+           (xess_why() == XESS_OK ? ur::bit(ur::XESS) : 0u) |
+           (sgsr2_supported() ? ur::bit(ur::SGSR2) : 0u);
 }
 /// (FSR 3.1 has inputs of its own; DLSS, FSR 4 and XeSS run on the frame chain they share, temporal_mode; Off and MAKO Scaler are neither)
 int upscaler() { return fsr3_wanted() ? (int)ur::FSR3 : temporal_spatial() ? temporal_row() : temporal_mode(); }

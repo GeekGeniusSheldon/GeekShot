@@ -56,6 +56,12 @@ using PFun_slPCLSetMarker = sl::Result(sl::PCLMarker marker, const sl::FrameToke
 using PFun_slShutdown = sl::Result();
 namespace fx {
 namespace dlssg_rules = ::mkwvk::dlssg_rules;
+namespace upscaler_spec = ::mkwvk::upscaler_spec;
+struct ActiveUpscaler {
+    upscaler_spec::Upscaler engine = upscaler_spec::Upscaler::Game;
+    bool force_native_aa = false;
+    bool operator==(const ActiveUpscaler&) const = default;
+};
 #include "cut/dlssg_marker_enum.inc"
 ;
 std::chrono::milliseconds kExitWait{5000};
@@ -131,7 +137,7 @@ struct {
 bool device_idle_for_probe_locked() { note("idle"); return true; }
 void present_probe_retire() {}
 // (the rows, the Insert menu (vk_ui.h's ui_modal, #3208), the FPS counter and the temporal chain's engine: vk_temporal.h)
-struct { int framegen = 0, framegen_by = 0, dlss = 0, reflex = 0; } opts;
+struct { int framegen = 0, framegen_by = 0, dlss = 0, resolution = 0, reflex = 0; } opts;
 // (the game's settings snapshot, settings_apply.h: the DLSS FG through setting as rows_now reads it)
 struct { int dlss_fg_through = 0; } settings_snapshot;
 const auto& settings_now() { return settings_snapshot; }
@@ -141,6 +147,7 @@ void note_shown_frame(bool, int) {}
 // (the temporal chain's engines on an NVIDIA RTX GPU: DLSS and DLAA while engine_runs, AMD FSR 3.1 and Intel XeSS, not FSR 4.
 // vk_temporal.cpp's temporal_mode and vk_fsr3.cpp's choice of FSR 3.1 are their own, cut below)
 namespace upscaler_rows = ::mkwvk::upscaler_rows;
+namespace scale_twelfth = ::mkwvk::scale_twelfth;
 namespace ur = upscaler_rows;
 namespace xess_rules = ::mkwvk::xess_rules;
 enum DlssWhy { DLSS_OK, DLSS_NO_RUNTIME };
@@ -345,22 +352,19 @@ static int run_case(const char* name) {
            changed in the game. Streamline starts with DLSS or DLAA alone (dlssg_rules.h): another Upscaler waits for the
            restart, and DLSS goes on until then. With FSR 4 it ran at once: no engine on this GPU, Streamline gave up and its
            DLSS-G plugin still presented every frame */
-        s.start.framegen = 2, s.start.framegen_by = 0, s.start.upscaler = ur::DLAA;
-        opts.framegen = 2, opts.framegen_by = 0, opts.dlss = ur::DLAA;
+        s.start.framegen = 2, s.start.framegen_by = 0, s.start.upscaler = ur::DLSS;
+        opts.framegen = 2, opts.framegen_by = 0, opts.dlss = ur::DLSS;
         s.frames_max = 1, s.inputs_frame = 0;
         for (int i = 0; i < 3; i++) dlssg_before_present(true);
-        FX_CHECK(s.active && s.mode == sl::DLSSGMode::eOn && temporal_mode() == ur::DLAA);
-        opts.dlss = ur::DLSS;   /* DLSS: Streamline starts with it too, at once */
-        dlssg_before_present(true);
-        FX_CHECK(temporal_mode() == ur::DLSS && s.active && s.mode == sl::DLSSGMode::eOn);
-        for (int to : {ur::FSR4, ur::FSR3, ur::FSR4_AA, ur::XESS, ur::XESS_AA, ur::GAME, ur::OFF}) {
+        FX_CHECK(s.active && s.mode == sl::DLSSGMode::eOn && temporal_mode() == ur::DLSS);
+        for (int to : {ur::FSR4, ur::FSR3, ur::XESS, ur::SGSR2, ur::MAKO, ur::GAME, ur::OFF}) {
             opts.dlss = to;
             dlssg_before_present(true);   /* a game frame, the menu closed */
             FX_CHECK(temporal_mode() == ur::DLSS && temporal_wanted() && !temporal_spatial() && !fsr3_chosen() && !fsr3_wanted());
             FX_CHECK(s.active && s.mode == sl::DLSSGMode::eOn && s.frames == 1);   /* DLSS-G on, at 2x */
         }
-        opts.dlss = ur::DLAA;   /* back to DLAA: at once */
-        FX_CHECK(temporal_mode() == ur::DLAA);
+        opts.dlss = ur::DLSS;   /* back to DLSS: at once */
+        FX_CHECK(temporal_mode() == ur::DLSS);
         /* without Streamline's loader every change runs at once, as before */
         s.loaded = false, s.active = false;
         opts.dlss = ur::XESS;

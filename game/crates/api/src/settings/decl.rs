@@ -152,6 +152,10 @@ pub enum Codec {
     /// Render resolution: canonical twelfth (`0` Dynamic or `4..=12` = `33%..=100%`) in memory and snapshot, serialized
     /// as legacy disk integer `1..=9` in `settings.toml` while accepting both `0..=9` and `"auto"` / `"33%"`..`"100%"`.
     Resolution,
+    /// Upscaler: canonical dense engine (`0..=7` in `game/upscalers.toml` order) in memory and snapshot, coupled with
+    /// `resolution` at external load/save boundaries so legacy `2/5/8` and `"nvidia-dlaa"` / `"amd-fsr-4-native-aa"` /
+    /// `"intel-xess-native-aa"` round-trip losslessly.
+    Upscaler,
 }
 
 named_enum::named_enum!(Codec {
@@ -169,6 +173,7 @@ named_enum::named_enum!(Codec {
     Binding => "binding",
     Preset => "preset",
     Resolution => "resolution",
+    Upscaler => "upscaler",
 });
 
 impl Codec {
@@ -193,12 +198,9 @@ impl Codec {
 /// PC (`LsCapabilities`, game/settings_abi.h), and the host's.
 pub const CAPABILITIES: &[&str] = &[
     "dlss",
-    "dlaa",
     "fsr3",
     "fsr4",
-    "fsr4Aa",
     "xess",
-    "xessAa",
     "dlssFg",
     "builtinFg",
     "fsr3Fg",

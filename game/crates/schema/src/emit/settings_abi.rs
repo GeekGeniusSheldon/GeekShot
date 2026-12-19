@@ -211,7 +211,7 @@ pub fn header(fields: &[Field]) -> String {
         &mut o,
         "Every setting held as its whole number",
         "LS_SETTINGS_INTS",
-        &["int", "aspect", "preset", "theme", "resolution"],
+        &["int", "aspect", "preset", "theme", "resolution", "upscaler"],
     );
     list(&mut o, "Every size, its fields <name>_w and <name>_h", "LS_SETTINGS_SIZES", &["size"]);
     list(
@@ -439,6 +439,11 @@ mod tests {
             layout_hash(&[field("resolution", "int")]),
             layout_hash(&[field("resolution", "resolution")]),
             "resolution wire-encoding change must invalidate LS_SETTINGS_LAYOUT"
+        );
+        assert_ne!(
+            layout_hash(&[field("dlss", "int")]),
+            layout_hash(&[field("dlss", "upscaler")]),
+            "upscaler wire-encoding change must invalidate LS_SETTINGS_LAYOUT"
         );
         let h = header(&[size, gpu, field("vsync", "int"), keybind]);
         assert!(h.contains("int32_t menu_shortcut_pad;"));

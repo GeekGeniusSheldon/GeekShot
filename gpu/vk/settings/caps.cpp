@@ -69,9 +69,9 @@ int fill_capabilities(LsCapabilities* out) {
     probe_upscalers_first();
     const unsigned up = upscalers_available();
     const auto has = [&](int upscaler, uint32_t bit) { return (up & ur::bit(upscaler)) ? bit : 0u; };
-    uint32_t bits = has(ur::DLSS, LS_CAP_DLSS) | has(ur::DLAA, LS_CAP_DLAA) | has(ur::FSR3, LS_CAP_FSR3) |
-                    has(ur::FSR4, LS_CAP_FSR4) | has(ur::FSR4_AA, LS_CAP_FSR4_AA) | has(ur::XESS, LS_CAP_XESS) |
-                    has(ur::XESS_AA, LS_CAP_XESS_AA) | has(ur::SGSR2, LS_CAP_SGSR2);
+    uint32_t bits = has(ur::DLSS, LS_CAP_DLSS) | has(ur::FSR3, LS_CAP_FSR3) |
+                    has(ur::FSR4, LS_CAP_FSR4) | has(ur::XESS, LS_CAP_XESS) |
+                    has(ur::SGSR2, LS_CAP_SGSR2);
     if (framegen_by_dlss_offered()) bits |= LS_CAP_DLSS_FG;
     bits |= LS_CAP_BUILTIN_FG | LS_CAP_FSR3_FG | LS_CAP_FRAMEGEN | LS_CAP_PRESENT_QUEUE | LS_CAP_MICROPHONE;
     if (dev.hdr || (dev.hdr_sdr_why != hdr_sdr_no_extension && dev.hdr_sdr_why != hdr_sdr_driver)) bits |= LS_CAP_HDR;
@@ -182,12 +182,12 @@ int fill_renderer_status(LsRendererStatus* out) {
     // (what Auto (this PC) measured in play, for the game's tuning: auto_tune_measure)
     out->auto_load = auto_load.load(std::memory_order_relaxed);
     out->auto_load_serial = auto_load_serial.load(std::memory_order_acquire);
-    // (slot 0 holds the picture's whole output size; Rust facts.rs computes fixed twelfth and DRS floor sizes from it)
+    // (picture_size holds the picture's whole output size; Rust facts.rs computes fixed twelfth and DRS floor sizes from it)
     {
         uint32_t w = 0, h = 0;
         game_size(1.0f, w, h);
-        out->render_size[0][0] = (uint16_t)std::min(w, 65535u);
-        out->render_size[0][1] = (uint16_t)std::min(h, 65535u);
+        out->picture_size[0] = (uint16_t)std::min(w, 65535u);
+        out->picture_size[1] = (uint16_t)std::min(h, 65535u);
     }
     return 1;
 }

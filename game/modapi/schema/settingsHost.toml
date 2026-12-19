@@ -109,6 +109,8 @@ export interface SettingsHostStatus {
    *  heard, 16 clipping) and its incoming and adjusted levels, 0 to 1000. */
   readonly mic: { readonly state: number; readonly levels: readonly [number, number] };
   readonly upscaler: SettingsHostUpscaler | null;
+  /** The exact dense Upscaler ID (`0..=7`) currently running in the renderer, or `null` when not yet known. */
+  readonly runningUpscaler: number | null;
   readonly menuOpen: boolean;
   /** A mod's permission prompt waits for the player: the menu shows the Mods tab, which draws it (the renderer opens the
    *  menu for it once; a close the player makes stands). */

@@ -248,11 +248,21 @@ fn default_saved(d: &SettingDecl) -> Saved {
     }
 }
 
-/// Translate legacy `.ini` `resolution=0..9` into canonical twelfths (`0` or `4..=12`) in place.
-/// Called strictly once on legacy `.ini` ingestion (`DocOptions::from_text`).
+/// Translate legacy `.ini` `(dlss=0..10, resolution=0..9)` into canonical dense engines (`0..=7`) and monotonic
+/// twelfths (`0` or `4..=12`) in place. Called strictly once on legacy `.ini` ingestion (`DocOptions::from_text`).
 pub fn canonicalize_legacy_ini(doc: &mut OptionsDoc) {
-    if let Some(t) = doc.value_text("resolution") {
-        let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(atoi(t));
+    let raw_dlss = doc.value_text("dlss").map(atoi);
+    let raw_res = doc.value_text("resolution").map(atoi);
+    if let Some(d) = raw_dlss {
+        let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(d);
+        doc.set("dlss", &(engine as u8).to_string());
+        if is_aa {
+            doc.set("resolution", &host_sys::scale_twelfth::MAX_TWELFTH.to_string());
+            return;
+        }
+    }
+    if let Some(r) = raw_res {
+        let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(r);
         doc.set("resolution", &twelfth.to_string());
     }
 }

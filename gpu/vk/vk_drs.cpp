@@ -39,11 +39,12 @@ void drs_publish_snapshot() {
     std::lock_guard lk(settings_mu);
     drs_probe_dirty.exchange(false, std::memory_order_acq_rel);
     const int u = upscaler();
+    const int effective_saved = temporal_force_native_aa() ? (int)scale_twelfth::kMaxTwelfth : opts.resolution;
     // Publish stays read-only on drs_state so settings_init() (before pick_device() fills dev.props) cannot latch
     // a discrete-GPU initial stop onto an iGPU before auto_for_gpu() / drs_tick() observe real props.
     drs::State tmp = drs_state;
-    const int res = drs::effective_resolution(tmp, opts.resolution, u, drs_integrated_gpu(), drs_enabled());
-    const bool drs_active = drs_enabled() && opts.resolution == 0 && !ur::full_scale(u) && res != 0;
+    const int res = drs::effective_resolution(tmp, effective_saved, u, drs_integrated_gpu(), drs_enabled());
+    const bool drs_active = drs_enabled() && effective_saved == 0 && res != 0;
     drs_snapshot.store(drs_pack_snapshot(u, res, drs_active), std::memory_order_release);
 }
 void drs_reset() {
@@ -52,6 +53,7 @@ void drs_reset() {
     drs_publish_snapshot();
 }
 bool drs_allowed() { return drs_enabled(); }
+bool drs_active_now() { return (drs_load_snapshot() & kDrsSnapActive) != 0; }
 bool render_resolution_auto() {
     std::lock_guard lk(settings_mu);
     return opts.resolution == 0;
@@ -105,8 +107,9 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
                    (!dev.swapchain && vsync_row() == 1);
     const int fg_m = framegen_now();
     s.fg_fixed_mult = fg_m >= 2 ? fg_m : 0;
+    const int effective_saved = temporal_force_native_aa() ? (int)scale_twelfth::kMaxTwelfth : opts.resolution;
     s.upscaler = u;
-    s.saved_twelfth = opts.resolution;
+    s.saved_twelfth = effective_saved;
     s.min_twelfth = scale_twelfth::drs_min_twelfth_from_option(opts.drs_min_scale);
     s.target_fps = drs::target_fps_for_option(opts.drs_target_fps);
     s.integrated_gpu = drs_integrated_gpu();
@@ -119,8 +122,8 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
     static int windows = 0;
     char line[192];
     if (r.action == drs::Action::Inactive) {
-        std::snprintf(line, sizeof line, "off (Render resolution %d, upscaler %d%s)", opts.resolution, u,
-                      ur::full_scale(u) ? ": it draws at full size" : opts.resolution != 0 ? ": a fixed size" : "");
+        std::snprintf(line, sizeof line, "off (Render resolution %d, upscaler %d%s)", effective_saved, u,
+                      effective_saved != 0 ? ": a fixed size" : "");
     } else {
         int stops[drs::kMaxStops];
         const int n = drs::stops_for(u, stops, s.min_twelfth);

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use host_sys::settings_link::{LsPipelineList, c_text};
-use host_sys::upscaler_spec::{ModeNaming, spec_of_legacy};
+use host_sys::upscaler_spec::{ModeNaming, UPSCALER_SPECS};
 
 mod platform;
 
@@ -171,15 +171,16 @@ fn ultrawide_on(
 /// The upscaler and the 3D's size, in the report's English.
 fn upscaler_text(upscaler: i32, resolution: i32, render: (u32, u32)) -> String {
     let (up, (w, h)) = (upscaler, render);
-    let spec = spec_of_legacy(i64::from(up));
+    let spec = usize::try_from(up).ok().and_then(|i| UPSCALER_SPECS.get(i)).unwrap_or(&UPSCALER_SPECS[0]);
     let name = spec.label;
-    if spec.legacy_native_aa_ini_id.is_some_and(|id| i32::from(id) == up) {
-        let native = if up == 2 { "DLAA" } else { spec.short_name };
-        return format!("{name}, Native ({native}, {w}x{h})");
-    }
     let v = crate::engine_rules::snap_render(i64::from(up), i64::from(resolution));
     if w == 0 || h == 0 {
         return format!("{name}, Auto (dynamic)");
+    }
+    if v == i64::from(host_sys::scale_twelfth::MAX_TWELFTH)
+        && let Some(aa_label) = spec.native_aa_label
+    {
+        return format!("{name}, Native ({aa_label}, {w}x{h})");
     }
     let percent = u32::try_from(host_sys::scale_twelfth::percent_of_twelfth(v)).unwrap_or(0);
     // (the vendors' mode names: Intel XeSS's, and Standard for temporal upscalers that scale by mode)

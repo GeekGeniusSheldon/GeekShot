@@ -28,11 +28,11 @@ TEST_CASE("the video-memory text, the warning past the allowance (once, again af
     bool unknown = false;
     CHECK((!sl::crossed(unknown, 9 * GB, 0) && !unknown));
 
-    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 2);
+    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 1, true);
     CHECK(std::string(b) == std::string("vk: over the driver's video-memory allowance (8.3 of 8.0 GB): DLAA may stutter here; "
                                             "Quality or Balanced uses less"));
-    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 1);
+    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 1, false);
     CHECK(std::strstr(b, ": DLSS may stutter here; a lower Render resolution mode uses less"));
-    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 0);
+    sl::over_text(b, sizeof b, 8 * GB + 3 * GB / 10, 8 * GB, 0, false);
     CHECK(std::string(b) == std::string("vk: over the driver's video-memory allowance (8.3 of 8.0 GB)"));
 }

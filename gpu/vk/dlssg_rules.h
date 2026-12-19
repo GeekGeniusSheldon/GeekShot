@@ -37,7 +37,7 @@ struct Start {
                                    // temporal_mode's order: RX_VK_FSR=1, then RX_VK_DLSS, RX_VK_FSR4, RX_VK_XESS)
     int framegen = 0;              // the Frame generation row: 0 Off, 1 Auto, 2 to 8 a fixed multiplier
     int framegen_by = 0;           // the Frame generation by row: 0 DLSS FG, 1 Built-in FG, 2 FSR 3.1 FG
-    int upscaler = 0;              // the Upscaler row (upscaler_rows.h): 0 the game's own, 6 Off, the others temporal
+    int upscaler = 0;              // the Upscaler row (upscaler_rows.h): 0 the game's own, 6 MAKO, 7 Off, 1..5 temporal
     int through = 0;               // the DLSS FG through row (dlss_fg_through, the graphics mod's): 0 NVIDIA Streamline, 1 NVIDIA's NGX (as
                                    // RX_VK_DLSSG=0 for the run, but the player's, and saved)
 };
@@ -56,11 +56,13 @@ inline int upscaler(const Start& s) { return s.upscaler_switch >= 0 ? s.upscaler
 /// Whether the Upscaler names a temporal Upscaler: DLSS-G makes its frames from one's depth and motion, and without one the
 /// renderer's own frame generation makes them, as without Streamline. The row alone, not whether its engine runs on this
 /// GPU: that is not known before Vulkan
-inline bool temporal(const Start& s) { return upscaler_spec::spec_of_legacy(upscaler(s)).temporal; }
+inline bool temporal(const Start& s) {
+    return upscaler_spec::spec_of(static_cast<upscaler_spec::Upscaler>(upscaler(s))).temporal;
+}
 
 /// Whether Streamline is started with the active Upscaler (from game/upscalers.toml).
 inline bool streamline_upscaler(const Start& s) {
-    return upscaler_spec::spec_of_legacy(upscaler(s)).supports_streamline_fg;
+    return upscaler_spec::spec_of(static_cast<upscaler_spec::Upscaler>(upscaler(s))).supports_streamline_fg;
 }
 
 /// Whether the Upscaler row at row, the run's switches and other rows as at the start (s), waits for the restart while

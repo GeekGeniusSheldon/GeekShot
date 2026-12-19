@@ -27,20 +27,15 @@ TEST_CASE("the game's share and the builder's agree, with the menu's names") {
     // the builder's PERCENT stays in the legacy disk order, which the codec's legacy-ID-to-twelfth table decodes)
     CHECK(src_has(mine, "upscaler_spec::"));
     CHECK(src_has(mine, "scale_twelfth::percent_of_twelfth"));
+    CHECK(src_has(theirs, "include_str!(\"../../../../game/upscalers.toml\")"));
     const std::string codec = read_repo_file("game/crates/host-sys/src/upscaler_legacy_codec.rs");
-    const auto percent = numbers(rust_const(theirs, "PERCENT"));
+    const auto builder_twelfths = numbers(rust_const(theirs, "LEGACY_RES_TO_TWELFTH"));
     std::smatch cm;
     REQUIRE_MESSAGE(std::regex_search(codec, cm, std::regex("LEGACY_RESOLUTION_TO_TWELFTH: \\[u8;[^\\]]*\\]\\s*=\\s*\\[([^\\]]*)\\]")),
                     "upscaler_legacy_codec.rs has no LEGACY_RESOLUTION_TO_TWELFTH");
-    std::vector<std::string> legacy_percent;   // (each legacy ID's twelfth as its share: percent_of_twelfth, 0 for Auto)
-    for (const auto& n : numbers(cm[1])) {
-        const int k = std::stoi(n);
-        legacy_percent.push_back(std::to_string(4 <= k && k <= 12 ? (k * 100 + 6) / 12 : 0));
-    }
-    CHECK_MESSAGE(legacy_percent == percent, "the Render resolution's legacy shares differ");
+    CHECK_MESSAGE(numbers(cm[1]) == builder_twelfths, "the Render resolution's legacy shares differ");
     CHECK(src_has(read_repo_file("gpu/vk/scale_twelfth.h"), "percent_of_twelfth"));
     const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("game/mods/hdr/mod.toml");
-    CHECK(toml_options(mod_setting(graphics, "dlss")) == toml_strings(rust_const(theirs, "UPSCALERS")));
     std::vector<std::string> fg = toml_options(mod_setting(graphics, "frame_generation"));
     const std::string mult = mod_setting(graphics, "frame_generation_multiplier");
     REQUIRE(fg.size() == 3);

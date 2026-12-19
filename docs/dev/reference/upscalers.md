@@ -10,28 +10,35 @@ are paced and presented is in [architecture](architecture.md#frame-generations-p
 
 The declarative upscaler table lives in [`game/upscalers.toml`](../../../game/upscalers.toml), and `schema-gen` generates the
 runtime C++, Rust, and TypeScript tables (`gpu/vk/upscaler_spec.h`, `game/crates/host-sys/src/upscaler_spec.rs`, and
-`game/mods/menu/src/upscaler_spec.ts`). The Upscaler row's legacy IDs are in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h)
-and never change meaning, so new engines are added at the end.
+`game/mods/menu/src/upscaler_spec.ts`). Runtime code and settings use the dense `0..=7` `Upscaler` enum (`Game = 0` .. `Off = 7`),
+while [`upscaler_legacy_codec.rs`](../../../game/crates/host-sys/src/upscaler_legacy_codec.rs) maps legacy disk/INI IDs
+(`0..=10` in [`upscaler_rows.h`](../../../gpu/vk/upscaler_rows.h), where `2`, `5`, `8` were separate Native AA entries)
+to dense `(engine, resolution = 12)` pairs on load and round-trips them on save.
 
 In memory and across the host–renderer contract ([`vk_api.h`](../../../gpu/vk/vk_api.h)), render resolution is
 represented in monotonic twelfths (`0` = Dynamic/Auto, `4..=12` = `33%..=100%`; see `gpu/vk/scale_twelfth.h` and
 `game/crates/host-sys/src/scale_twelfth.rs`). `LsSettings.resolution` and `LsCapabilities.auto_resolution` carry twelfths,
-`LsRendererStatus.render_size[0]` carries the output picture size, and `LsRendererStatus.running_upscaler` carries the exact
-active upscaler (`upscaler() + 1`, `0` when unknown) so menu size notes match renderer snapping and fallback. On disk,
-[`upscaler_legacy_codec.rs`](../../../game/crates/host-sys/src/upscaler_legacy_codec.rs) keeps legacy `0..=9` integers: the
-migration reads them from `longshot_options.ini` and `launcher.ini` into twelfths, and the settings writer encodes twelfths back
-to them in `settings.toml`, so a downgrade still reads the file.
+`LsRendererStatus.picture_size` (`uint16_t picture_size[2]`, replacing the removed `render_size` array) carries the output
+picture size, and `LsRendererStatus.running_upscaler` carries the exact active upscaler (`upscaler() + 1`, `0` when unknown)
+so Rust `facts.rs` derives fixed and `drs_min_scale` sizes and menu size notes matching renderer snapping and fallback.
+The control bridge (`option_get drs_min_scale`) intentionally reports the saved preference (`0..=5`, e.g. `"42%"`) so
+switching upscalers and scripted save/restore stay lossless, while `DrsMinRow` and `effective_drs_min_twelfth` display
+and run the clamped floor (`50%`) with the clamp hint.
+On disk, [`upscaler_legacy_codec.rs`](../../../game/crates/host-sys/src/upscaler_legacy_codec.rs) keeps legacy `0..=9` resolution
+integers and legacy `0..=10` upscaler IDs (writing `"game-s-own"` and accepting `"games-own"` as an alias): the migration
+reads them from `longshot_options.ini` and `launcher.ini` into twelfths + dense engine, and the settings writer encodes them
+back in `settings.toml` so a downgrade still reads the file.
 
-| Value | Upscaler | Code | Needs |
-|---|---|---|---|
-| 0 | The game's own network | — | Nothing. The TAAU stand-in replaces it where the network would run on software multiplies (`RX_VK_TAAU_KEYS`). Where a fixed share's network is left out, [its fallback](#where-a-fixed-shares-network-is-left-out) draws |
-| 1, 2 | NVIDIA DLSS, DLAA | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | A build with NVIDIA's NGX SDK (`LONGSHOT_NGX`), an RTX GPU, NGX's runtime |
-| 3 | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
-| 4, 5 | AMD FSR 4, its native AA | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
-| 6 | Off | `temporal_spatial` in [`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp) | Nothing. The network is skipped and its input is stretched with a linear filter |
-| 9 | Snapdragon GSR 2 | [`vk_sgsr2.cpp`](../../../gpu/vk/vk_sgsr2.cpp) | Push descriptors. Built into every build |
-| 7, 8 | Intel XeSS, its Native AA | [`vk_xess.cpp`](../../../gpu/vk/vk_xess.cpp) | Windows, and Intel's `libxess.dll` beside the game |
-| 10 | MAKO Scaler | [`mako_scale.comp`](../../../gpu/vk/shaders/mako_scale.comp), `temporal_spatial` | Nothing. Built into every build |
+| Value (`Upscaler`) | Legacy INI ID(s) | Upscaler | Code | Needs |
+|---|---|---|---|---|
+| `0` (`Game`) | `0` | The game's own network | — | Nothing. The TAAU stand-in replaces it where the network would run on software multiplies (`RX_VK_TAAU_KEYS`). Where a fixed share's network is left out, [its fallback](#where-a-fixed-shares-network-is-left-out) draws |
+| `1` (`Dlss`) | `1`, `2` (DLAA at `100%`) | NVIDIA DLSS | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | A build with NVIDIA's NGX SDK (`LONGSHOT_NGX`), an RTX GPU, NGX's runtime |
+| `2` (`Fsr3`) | `3` | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
+| `3` (`Fsr4`) | `4`, `5` (Native AA at `100%`) | AMD FSR 4 | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
+| `4` (`Xess`) | `7`, `8` (Native AA at `100%`) | Intel XeSS | [`vk_xess.cpp`](../../../gpu/vk/vk_xess.cpp) | Windows, and Intel's `libxess.dll` beside the game |
+| `5` (`Sgsr2`) | `9` | Snapdragon GSR 2 | [`vk_sgsr2.cpp`](../../../gpu/vk/vk_sgsr2.cpp) | Push descriptors. Built into every build |
+| `6` (`Mako`) | `10` | MAKO Scaler | [`mako_scale.comp`](../../../gpu/vk/shaders/mako_scale.comp), `temporal_spatial` | Nothing. Built into every build |
+| `7` (`Off`) | `6` | Off | `temporal_spatial` in [`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp) | Nothing. The network is skipped and its input is stretched with a linear filter |
 
 No vendor library ships with Longshot. Each engine reports why it cannot run (`dlss_why`, `fsr4_why`, `xess_why`), and
 the menu offers only the engines that can.
@@ -191,8 +198,12 @@ is smaller. DLAA creates at the output size. A render size that no mode takes is
 
 Quality's range holds Balanced's and Performance's sizes, so a fixed Render resolution asks for its own mode first
 (`mode_wanted` in [`dlss_checks.h`](../../../gpu/vk/dlss_checks.h): 33% Ultra Performance, 50% Performance, 58% Balanced,
-67% and up Quality). A change to another mode makes the feature again once the row has held it for 30 frames. At Auto
-(dynamic resolution) the feature is kept while its range holds the size.
+67%–92% Quality, 100% DLAA). A change to another mode makes the feature again once the row has held it for 30 frames. At Auto
+(dynamic resolution, [`drs.h`](../../../gpu/vk/drs.h)) DRS starts at `100%` (`12/12`) on all 8 engines and forces scaled
+`MaxQuality` (`drs_active_now()` sets `prefer_scaled`), keeping the feature across `100% -> 92% -> 83% -> 100%` without
+recreating for DLAA; switching between fixed `100%` DLAA (`effective_fixed_native_aa()`) and DRS/scaled `100%` recreates
+the feature once. `vk_dlss.cpp` tracks the requested DLAA mode (`feature_want_aa`) separately from the actual NGX mode
+(`feature_aa`), so an NGX full-size `MaxQuality -> DLAA` fallback is reused across frames without thrashing.
 
 ### DLSS models
 
@@ -381,7 +392,7 @@ drawing from another share adds to the samplers the game biases below 0 (`upscal
 |---|---|
 | DLSS, DLAA, FSR 3.1, FSR 4, FSR 4 Native AA, GSR 2 | `log2(share / 0.75) + offset`, offset -1: NVIDIA's DLSS guide and AMD's FSR 3.1 / FSR 4 specification, the output's detail and one mip step finer, resolved over frames (Quality -1.17, Performance -1.58, Native AA / 100% -0.58, Auto -1) |
 | XeSS | `log2(share / 0.75)` below 75%; 0 at Auto and above |
-| The game's own, Off, XeSS Native AA | 0 |
+| The game's own, Off, XeSS at `100%` (XeSS Native AA) | 0 |
 
 The bias is part of every sampler's key: the Upscaler, Render resolution and Quality preset rows make the samplers
 again. `RX_VK_UPSCALE_LOD_BIAS=0` adds none; `RX_VK_DLSS_LOD_OFFSET=<steps>` sets the DLSS / FSR offset for a run (clamped to
@@ -575,8 +586,8 @@ renderer's (Running or Gave up), the Upscaler row's change to another Upscaler t
 too: DLSS goes on until then
 (`dlssg_upscaler`, which `temporal_row` asks in place of the row for `temporal_mode`, `temporal_off`, `fsr3_chosen`,
 the preview and the report), and the row says After restart (`upscaler_waits` is its restart value). Changed to FSR 4
-at once, Streamline gave up and its DLSS-G plugin still presented every frame. A change between DLSS and DLAA, or any
-change without Streamline, is at once.
+at once, Streamline gave up and its DLSS-G plugin still presented every frame. A change between scaled DLSS and fixed
+`100%` DLAA (changing Render resolution under DLSS), or any change without Streamline, is at once.
 
 **The DLSS FG through row** (the graphics mod's `dlss_fg_through` in
 [`game/mods/graphics/mod.toml`](../../../game/mods/graphics/mod.toml): `dlssg_through_row`, `dlssg_rules::through_row`,

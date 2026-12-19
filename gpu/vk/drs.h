@@ -124,11 +124,8 @@ struct State {
 };
 
 /// Ordered ascending render-resolution twelfths for `upscaler` clamped to [`min_twelfth`, max_twelfth].
-/// Returns 0 for full-scale Native AA modes (DLAA, FSR 4 Native AA, XeSS Native AA) where DRS does not apply.
 inline int stops_for(int upscaler, int out[kMaxStops], int min_twelfth = kDefaultMinTwelfth) {
-    namespace ur = upscaler_rows;
-    if (ur::full_scale(upscaler)) return 0;
-    const auto& sp = upscaler_spec::spec_of_legacy(upscaler);
+    const auto& sp = upscaler_rows::spec_for(upscaler);
     const int floor_k = std::clamp(min_twelfth, (int)sp.drs_min_twelfth, (int)scale_twelfth::kMaxTwelfth);
     int n = 0;
     for (int k = floor_k; k <= (int)scale_twelfth::kMaxTwelfth && n < kMaxStops; k++) {
@@ -137,8 +134,7 @@ inline int stops_for(int upscaler, int out[kMaxStops], int min_twelfth = kDefaul
     return n;
 }
 
-/// Starting DRS stop for `upscaler`: highest applicable stop on all GPUs (100% for Game's own / FSR 3.1 / Off,
-/// 92% for DLSS / FSR 4 / XeSS; 0 for Native AA). Reduced only after sustained measured GPU overload.
+/// Starting DRS stop for `upscaler`: 100% (12/12) on all 8 engines. Reduced only after sustained measured GPU overload.
 inline int initial_stop(int upscaler, bool = false) {
     int stops[kMaxStops];
     const int n = stops_for(upscaler, stops);
@@ -168,9 +164,9 @@ inline float target_budget_ms(int cap_fps, int display_hz, bool framegen_active,
 }
 
 /// Resolve the runtime render-resolution twelfth without mutating `saved_twelfth`.
-/// Resets `st` cleanly whenever DRS is disabled, `saved_twelfth != 0`, or the upscaler is full-scale Native AA.
+/// Resets `st` cleanly whenever DRS is disabled or `saved_twelfth != 0`.
 inline int effective_resolution(State& st, int saved_twelfth, int upscaler, bool integrated_gpu, bool enabled) {
-    if (!enabled || saved_twelfth != 0 || upscaler_rows::full_scale(upscaler)) {
+    if (!enabled || saved_twelfth != 0) {
         st.reset();
         return saved_twelfth;
     }
@@ -185,7 +181,7 @@ inline int effective_resolution(State& st, int saved_twelfth, int upscaler, bool
 /// Feed one ~1 s native-present measurement window and return whether DRS held, stepped down, or stepped up.
 inline Result update(State& st, const Sample& s) {
     namespace ur = upscaler_rows;
-    if (!s.enabled || s.saved_twelfth != 0 || ur::full_scale(s.upscaler)) {
+    if (!s.enabled || s.saved_twelfth != 0) {
         st.reset();
         return {Action::Inactive, s.saved_twelfth, s.saved_twelfth,
                 ur::percent(s.saved_twelfth), ur::percent(s.saved_twelfth), 0.0f};

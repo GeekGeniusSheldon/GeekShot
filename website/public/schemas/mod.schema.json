@@ -1897,12 +1897,9 @@
               "enum": [
                 "",
                 "dlss",
-                "dlaa",
                 "fsr3",
                 "fsr4",
-                "fsr4Aa",
                 "xess",
-                "xessAa",
                 "dlssFg",
                 "builtinFg",
                 "fsr3Fg",
@@ -1969,7 +1966,8 @@
               "outputText",
               "preset",
               "theme",
-              "resolution"
+              "resolution",
+              "upscaler"
             ]
           },
           "commitOnRelease": {
@@ -2229,12 +2227,9 @@
             "description": "(Longshot's own area mods only) a capability of this PC its row needs to be shown at all",
             "enum": [
               "dlss",
-              "dlaa",
               "fsr3",
               "fsr4",
-              "fsr4Aa",
               "xess",
-              "xessAa",
               "dlssFg",
               "builtinFg",
               "fsr3Fg",

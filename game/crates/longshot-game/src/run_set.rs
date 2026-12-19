@@ -92,7 +92,7 @@ fn preset_size(preset: &str) -> Option<&'static str> {
 fn benchmark_builder_own(preset: &str) -> BTreeMap<(String, String), String> {
     let mut own = benchmark_every_run();
     let mut preset_own: Vec<(&str, &str, String)> = vec![
-        ("system/graphics", "dlss", "6".into()),
+        ("system/graphics", "dlss", "off-no-upscaling".into()),
         ("system/graphics", "dynamic_resolution", "0".into()),
         ("system/graphics", "resolution", "1".into()),
         ("system/graphics", "frame_generation", "0".into()),
@@ -515,7 +515,7 @@ mod tests {
             [(k("system/crt", "crt_filter"), "0".to_owned()), (k("system/graphics", "hdr"), "0".to_owned())].into();
         let builder = "system/skip-title:skip_opening=1,system/graphics:vsync=2,system/graphics:frame_rate_cap=8,\
             system/developer:autosave:=0,system/fps-counter:fps_counter=5,system/controls:mouse_camera=2,\
-            system/developer:skip_cinematics=1,system/graphics:output_res=1920x1080,system/graphics:dlss=6,\
+            system/developer:skip_cinematics=1,system/graphics:output_res=1920x1080,system/graphics:dlss=off-no-upscaling,\
             system/graphics:dynamic_resolution=0,system/graphics:resolution=1,system/graphics:frame_generation=0";
         let (set, bad) = parse(builder);
         assert!(bad.is_empty(), "{bad:?}");

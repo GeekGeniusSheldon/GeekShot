@@ -33,24 +33,36 @@ pub const FIELDS: [&str; 8] = [
     "Where you played (areas, dungeons, age, night/rain, ...)",
     "Pipelines",
 ];
-const UPSCALERS: [&str; 11] = [
-    "Game's own",
-    "NVIDIA DLSS",
-    "NVIDIA DLAA",
-    "AMD FSR 3.1",
-    "AMD FSR 4",
-    "AMD FSR 4 Native AA",
-    "Off (no upscaling)",
-    "Intel XeSS",
-    "Intel XeSS Native AA",
-    "Snapdragon GSR 2",
-    "MAKO Scaler",
-];
-const PERCENT: [u32; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
+const UPSCALERS_TOML: &str = include_str!("../../../../game/upscalers.toml");
+const LEGACY_RES_TO_TWELFTH: [u32; 10] = [0, 12, 9, 8, 6, 7, 4, 5, 10, 11];
 const FRAMEGEN: [&str; 9] = ["Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];
 const HDR: [&str; 3] = ["Off", "Expanded", "Native (the game's)"];
 const OUTPUTS: [(u32, u32); 6] = [(2048, 1152), (2560, 1440), (3840, 2160), (1920, 1080), (5120, 1440), (5120, 2880)];
 const HANDHELD: (u32, u32) = (1536, 864);
+
+#[derive(serde::Deserialize)]
+struct UpscalersFile {
+    upscaler: Vec<UpscalerEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct UpscalerEntry {
+    label: String,
+    mode_naming: String,
+    temporal: bool,
+    legacy_ini_id: i64,
+    legacy_toml_name: String,
+    #[serde(default)]
+    legacy_native_aa_ini_id: Option<i64>,
+    #[serde(default)]
+    legacy_native_aa_toml_name: Option<String>,
+    #[serde(default)]
+    native_aa_label: Option<String>,
+}
+
+fn upscaler_entries() -> Vec<UpscalerEntry> {
+    toml::from_str::<UpscalersFile>(UPSCALERS_TOML).expect("bundled game/upscalers.toml must parse").upscaler
+}
 
 /// Why there is nothing to share, said to the player as it is.
 fn share_error(text: String) -> Error {
@@ -119,8 +131,24 @@ fn name_of(label: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// Setting `key`'s choice `name` as its line's number (its `first` plus its place), from [`MANIFESTS`].
+/// Setting `key`'s choice `name` as its line's number (its `first` plus its place), from [`MANIFESTS`] or
+/// `game/upscalers.toml` for `dlss` (which recognizes all 11 historical TOML names).
 fn choice_number(key: &str, name: &str) -> Option<i64> {
+    if key == "dlss" {
+        let slug = name_of(name);
+        if slug == "games-own" {
+            return Some(0);
+        }
+        for entry in upscaler_entries() {
+            if entry.legacy_toml_name == slug {
+                return Some(entry.legacy_ini_id);
+            }
+            if entry.legacy_native_aa_toml_name.as_deref() == Some(slug.as_str()) {
+                return entry.legacy_native_aa_ini_id;
+            }
+        }
+        return None;
+    }
     for m in MANIFESTS {
         let Ok(t) = m.parse::<toml::Table>() else { continue };
         let Some(settings) = t.get("settings").and_then(toml::Value::as_array) else { continue };
@@ -221,30 +249,73 @@ fn output_text(values: &BTreeMap<String, String>) -> String {
     if extra.is_empty() { format!("{w}x{h}") } else { format!("{w}x{h} ({})", extra.join(", ")) }
 }
 
+fn parse_resolution_twelfth(raw: Option<&str>) -> u32 {
+    let Some(t) = raw.map(str::trim) else { return 0 };
+    if let Ok(n) = t.parse::<i64>() {
+        return usize::try_from(n).ok().and_then(|i| LEGACY_RES_TO_TWELFTH.get(i).copied()).unwrap_or(0);
+    }
+    match t.to_ascii_lowercase().as_str() {
+        "auto" => 0,
+        "33%" => 4,
+        "42%" => 5,
+        "50%" => 6,
+        "58%" => 7,
+        "67%" => 8,
+        "75%" => 9,
+        "83%" => 10,
+        "92%" => 11,
+        "100%" => 12,
+        _ => 0,
+    }
+}
+
 fn upscaler_text(values: &BTreeMap<String, String>) -> String {
+    let entries = upscaler_entries();
     let up = int(values, "dlss");
-    let up = if (0..UPSCALERS.len() as i64).contains(&up) { up as usize } else { 0 };
-    let name = UPSCALERS[up];
-    if up == 2 || up == 5 {
-        return format!("{name}, Native");
+    let (entry, is_legacy_aa) = entries
+        .iter()
+        .find_map(|e| {
+            if e.legacy_ini_id == up {
+                Some((e, false))
+            } else if e.legacy_native_aa_ini_id == Some(up) {
+                Some((e, true))
+            } else {
+                None
+            }
+        })
+        .unwrap_or((&entries[0], false));
+    let twelfth = parse_resolution_twelfth(values.get("resolution").map(String::as_str));
+    if is_legacy_aa || (twelfth == 12 && entry.native_aa_label.is_some()) {
+        let native_name = if let Some(aa_slug) = entry.legacy_native_aa_toml_name.as_deref() {
+            match aa_slug {
+                "nvidia-dlaa" => "NVIDIA DLAA",
+                "amd-fsr-4-native-aa" => "AMD FSR 4 Native AA",
+                "intel-xess-native-aa" => "Intel XeSS Native AA",
+                _ => entry.native_aa_label.as_deref().unwrap_or(&entry.label),
+            }
+        } else {
+            entry.label.as_str()
+        };
+        return format!("{native_name}, Native");
     }
-    let v = int(values, "resolution");
-    let p = if v > 0 && (v as usize) < PERCENT.len() { PERCENT[v as usize] } else { 0 };
-    if p == 0 {
-        return format!("{name}, Auto (dynamic)");
+    if twelfth == 0 {
+        return format!("{}, Auto (dynamic)", entry.label);
     }
+    let p = (twelfth * 100 + 6) / 12;
     let (w, h, _) = output_size(values);
-    let k = ((f64::from(p) / 100.0 * 12.0 + 0.5) as u32).clamp(1, 12); // (a twelfth of the output: gpu/vk/upscaler_rows.h share_size)
-    let size = format!("{}x{}", (w * k).div_ceil(12), h * k / 12);
-    let mode = match p {
-        67 => Some("Quality"),
-        58 => Some("Balanced"),
-        50 => Some("Performance"),
-        33 => Some("Ultra Performance"),
+    let size = format!("{}x{}", (w * twelfth).div_ceil(12), (h * twelfth).div_ceil(12));
+    let mode = match (entry.mode_naming.as_str(), entry.temporal, p) {
+        ("xess", _, 92 | 83) => Some("Ultra Quality Plus"),
+        ("xess", _, 75 | 67) => Some("Ultra Quality"),
+        ("xess", _, 58 | 50) => Some("Balanced"),
+        ("xess", _, 42 | 33) => Some("Ultra Performance"),
+        ("standard", true, 67) => Some("Quality"),
+        ("standard", true, 58) => Some("Balanced"),
+        ("standard", true, 50) => Some("Performance"),
+        ("standard", true, 33) => Some("Ultra Performance"),
         _ => None,
-    }
-    .filter(|_| [1, 3, 4].contains(&up));
-    format!("{name}, {}{p}% ({size})", mode.map(|m| format!("{m} ")).unwrap_or_default())
+    };
+    format!("{}, {}{p}% ({size})", entry.label, mode.map(|m| format!("{m} ")).unwrap_or_default())
 }
 
 fn pick<'a>(list: &[&'a str], v: i64) -> &'a str {
@@ -583,6 +654,17 @@ mod tests {
             "NVIDIA DLSS, Quality 67% (2560x1440)"
         );
         assert_eq!(upscaler_text(&ini(&[("dlss", "2")])), "NVIDIA DLAA, Native");
+        assert_eq!(upscaler_text(&ini(&[("dlss", "8")])), "Intel XeSS Native AA, Native");
+        let xess_toml = toml_lines("[\"system/graphics\"]\ndlss = \"intel-xess-native-aa\"\n").expect("TOML");
+        assert_eq!(upscaler_text(&xess_toml), "Intel XeSS Native AA, Native");
+        let pct_toml = toml_lines(
+            "[\"system/graphics\"]\ndlss = \"nvidia-dlss\"\nresolution = \"67%\"\noutput_res = \"3840x2160\"\n",
+        )
+        .expect("TOML");
+        assert_eq!(upscaler_text(&pct_toml), "NVIDIA DLSS, Quality 67% (2560x1440)");
+        let native_pct_toml =
+            toml_lines("[\"system/graphics\"]\ndlss = \"nvidia-dlss\"\nresolution = \"100%\"\n").expect("TOML");
+        assert_eq!(upscaler_text(&native_pct_toml), "NVIDIA DLAA, Native");
         assert_eq!(upscaler_text(&ini(&[])), "Game's own, Auto (dynamic)");
         assert_eq!(framegen_hdr_text(&ini(&[("frame_generation", "2"), ("hdr", "9")])), "2x / Off");
     }
@@ -599,6 +681,23 @@ mod tests {
         assert_eq!(version_text(Path::new("/nowhere"), &log), "v3.1.0 (source 1a2b3c)");
         assert_eq!(gpu_text(&log), "NVIDIA GeForce RTX 3090, driver 620.40.0");
         assert_eq!(template(&["a".into(), String::new()]), "- Longshot version: a\n- OS, GPU and driver:\n");
+    }
+
+    #[test]
+    fn upscaler_tables_match_host_sys() {
+        let legacy: Vec<u32> =
+            host_sys::upscaler_legacy_codec::LEGACY_RESOLUTION_TO_TWELFTH.iter().map(|&t| u32::from(t)).collect();
+        assert_eq!(LEGACY_RES_TO_TWELFTH.as_slice(), legacy.as_slice());
+        let entries = upscaler_entries();
+        assert_eq!(entries.len(), host_sys::upscaler_spec::UPSCALER_SPECS.len());
+        for (entry, spec) in entries.iter().zip(host_sys::upscaler_spec::UPSCALER_SPECS.iter()) {
+            assert_eq!(entry.label, spec.label);
+            assert_eq!(entry.legacy_ini_id, i64::from(spec.legacy_ini_id));
+            assert_eq!(entry.legacy_toml_name, spec.legacy_toml_name);
+            assert_eq!(entry.legacy_native_aa_ini_id, spec.legacy_native_aa_ini_id.map(i64::from));
+            assert_eq!(entry.legacy_native_aa_toml_name.as_deref(), spec.legacy_native_aa_toml_name);
+            assert_eq!(entry.native_aa_label.as_deref(), spec.native_aa_label);
+        }
     }
 
     #[test]

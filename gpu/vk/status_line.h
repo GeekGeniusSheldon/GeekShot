@@ -29,17 +29,17 @@ inline bool crossed(bool& over, uint64_t used, uint64_t allowed) {
     return tell;
 }
 
-/// What the warning adds for the upscaler drawing (upscaler_rows.h: 1 DLSS, 2 DLAA, 4 FSR 4, 5 its native AA; 0 none: nothing)
-inline const char* over_advice(int dlss_mode) {
-    if (dlss_mode == 2) return ": DLAA may stutter here; Quality or Balanced uses less";
-    if (dlss_mode == 1) return ": DLSS may stutter here; a lower Render resolution mode uses less";
-    if (dlss_mode == 5) return ": FSR 4's native AA may stutter here; FSR 4's Quality or Balanced uses less";
-    if (dlss_mode == 4) return ": FSR 4 may stutter here; a lower Render resolution mode uses less";
+/// What the warning adds for the upscaler drawing (upscaler_rows.h dense enum: DLSS, FSR4; fixed_native_aa when 100% Native AA)
+inline const char* over_advice(int upscaler, bool fixed_native_aa = false) {
+    if (upscaler == 1 && fixed_native_aa) return ": DLAA may stutter here; Quality or Balanced uses less";
+    if (upscaler == 1) return ": DLSS may stutter here; a lower Render resolution mode uses less";
+    if (upscaler == 3 && fixed_native_aa) return ": FSR 4's native AA may stutter here; FSR 4's Quality or Balanced uses less";
+    if (upscaler == 3) return ": FSR 4 may stutter here; a lower Render resolution mode uses less";
     return "";
 }
-inline int over_text(char* b, size_t n, uint64_t used, uint64_t allowed, int dlss_mode) {
+inline int over_text(char* b, size_t n, uint64_t used, uint64_t allowed, int upscaler, bool fixed_native_aa = false) {
     return snprintf(b, n, "vk: over the driver's video-memory allowance (%.1f of %.1f GB)%s", gb(used), gb(allowed),
-                    over_advice(dlss_mode));
+                    over_advice(upscaler, fixed_native_aa));
 }
 
 } // namespace mkwvk::status_line

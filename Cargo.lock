@@ -3314,6 +3314,7 @@ dependencies = [
  "flate2",
  "game-files",
  "gen-shaders",
+ "host-sys",
  "image 0.1.0",
  "launcher-profile",
  "lift",

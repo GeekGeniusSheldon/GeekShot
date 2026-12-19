@@ -23,14 +23,14 @@ const MAX_PASSES: u32 = 10;
 const PRESETS: [(&str, &str); 4] =
     [("720p", "1280x720"), ("1080p", "1920x1080"), ("1440p", "2560x1440"), ("4k", "3840x2160")];
 
-/// A preset's LONGSHOT_SET entries (system/graphics's mod.toml; a choice by its index in its `options`): the
-/// output size through `output_res` (the host reads its line, a size as `WxH`, host/nn_applet.c; `custom_output_size` is
-/// the menu's text box alone), `dlss` 6 "Off (no upscaling)", and the legacy `resolution` ID 1 for 100%.
-/// V-Sync and the cap: [`EVERY_RUN`].
+/// A preset's LONGSHOT_SET entries (system/graphics's mod.toml; a choice by its index in its `options`, or its codec's
+/// value for `dlss`/`resolution`): the output size through `output_res` (the host reads its line, a size as `WxH`,
+/// host/nn_applet.c; `custom_output_size` is the menu's text box alone), `dlss` "off-no-upscaling" ("Off (no upscaling)"),
+/// and the legacy `resolution` ID 1 for 100% (decoded by `Codec::Resolution`). V-Sync and the cap: [`EVERY_RUN`].
 fn preset_entries(size: &str) -> Vec<String> {
     [
         format!("output_res={size}"),
-        "dlss=6".into(),
+        "dlss=off-no-upscaling".into(),
         "dynamic_resolution=0".into(),
         "resolution=1".into(),
         "frame_generation=0".into(),
@@ -708,13 +708,33 @@ mod tests {
             let m = api::manifest::parse_toml(&text, api::manifest::Reader::System).unwrap();
             let s = m.settings.iter().find(|s| s.id == key).unwrap_or_else(|| panic!("{id}:{key}"));
             let api::manifest::setting::SettingType::Choice { options } = &s.kind else { panic!("{key}: a choice") };
-            let n: usize = set[&(id.to_string(), key.to_string())].parse().unwrap();
-            assert_eq!(options.get(n).map(String::as_str), Some(label), "{id}:{key}={n}");
+            let raw = &set[&(id.to_string(), key.to_string())];
+            let got = match s.native.codec {
+                api::settings::Codec::Upscaler => {
+                    let (u, _) = host_sys::upscaler_legacy_codec::parse_upscaler_override(raw)
+                        .unwrap_or_else(|e| panic!("{id}:{key}={raw}: {e}"));
+                    options.get(usize::from(u as u8)).map(String::as_str)
+                }
+                api::settings::Codec::Resolution => {
+                    let twelfth = host_sys::upscaler_legacy_codec::parse_resolution_override(raw)
+                        .unwrap_or_else(|e| panic!("{id}:{key}={raw}: {e}"));
+                    usize::try_from(i64::from(twelfth) - s.native.first)
+                        .ok()
+                        .and_then(|n| options.get(n).map(String::as_str))
+                }
+                _ => {
+                    let n: usize = raw.parse().unwrap();
+                    options.get(n).map(String::as_str)
+                }
+            };
+            assert_eq!(got, Some(label), "{id}:{key}={raw}");
         }
         // Resolution overrides use the legacy wire ID, not the index in the graphics manifest.
         assert_eq!(set.get(&("system/graphics".to_owned(), "resolution".to_owned())).map(String::as_str), Some("1"));
         // (the Fast-forward keybind: none, its key's and its chord's)
         assert_eq!(set[&("system/gameplay".to_owned(), "fast_forward_trigger".to_owned())], "");
+        // F17: sanity-check production resolution codec on legacy ID 5 (58% = 7/12, not 33%).
+        assert_eq!(host_sys::upscaler_legacy_codec::parse_resolution_override("5"), Ok(7));
         // (the toggles: on or off as meant)
         for (id, key, on) in [
             ("system/skip-title", "skip_opening", "1"),

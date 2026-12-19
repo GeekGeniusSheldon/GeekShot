@@ -96,7 +96,7 @@ static std::atomic<int> fg_skip{FG_SKIP_NONE};
 static bool fsr3_wanted() { return !g_fsr3_on_chain && opts.dlss == ur::FSR3; }
 static int temporal_mode() {
     if (opts.dlss == ur::FSR3) return g_fsr3_on_chain ? ur::FSR3 : ur::GAME;
-    if (ur::is_dlss(opts.dlss) || ur::is_fsr4(opts.dlss) || ur::is_xess(opts.dlss) || opts.dlss == ur::SGSR2)
+    if (opts.dlss == ur::DLSS || opts.dlss == ur::FSR4 || opts.dlss == ur::XESS || opts.dlss == ur::SGSR2)
         return opts.dlss;
     return ur::GAME;
 }

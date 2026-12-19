@@ -815,7 +815,7 @@ mod tests {
                 "vsync" => Some("2"),
                 "output_res" => Some("1920x1080"),
                 "resolution" => Some("12"),
-                "dlss" => Some("6"),
+                "dlss" => Some("7"),
                 "upscaling" => Some("0"),
                 "frame_generation" => Some("0"),
                 _ => None,

@@ -163,9 +163,10 @@ TEST_CASE("the FPS counter's levels, its ring, averages, 1% low, graph, and the 
         namespace route = mkwvk::upscale_route;
         std::string l[2];
         const auto lines = [&](route::Route r, int engine, unsigned iw, unsigned ih, unsigned ow, unsigned oh, int upscaler,
-                               int resolution, bool fxaa = false) {
+                               int resolution, bool fxaa = false, bool native_aa = false) {
             route::Sample smp;
-            smp.route = r, smp.engine = engine, smp.fxaa = fxaa, smp.in_w = iw, smp.in_h = ih, smp.out_w = ow, smp.out_h = oh;
+            smp.route = r, smp.engine = engine, smp.fxaa = fxaa, smp.native_aa = native_aa;
+            smp.in_w = iw, smp.in_h = ih, smp.out_w = ow, smp.out_h = oh;
             route::footer_lines(&smp, upscaler, resolution, l);
         };
         route::footer_lines(nullptr, ur::GAME, 0, l);
@@ -191,9 +192,11 @@ TEST_CASE("the FPS counter's levels, its ring, averages, 1% low, graph, and the 
         lines(route::Route::Engine, ur::FSR3, 2560, 1440, 2560, 1440, ur::FSR3, 0);
         EXPECT("FSR 3.1 at Auto drawing at full size: native", l[0] == "Resolution 2560x1440 (100%)" &&
                                                                l[1] == "AA: FSR 3.1");
-        lines(route::Route::Engine, ur::DLAA, 2560, 1440, 2560, 1440, ur::DLAA, 12);
+        lines(route::Route::Engine, ur::DLSS, 2560, 1440, 2560, 1440, ur::DLSS, 12, false, true);
         EXPECT("DLAA", l[1] == "AA: DLAA");
-        lines(route::Route::Engine, ur::DLSS, 1707, 960, 2560, 1440, ur::DLAA, 12);
+        lines(route::Route::Engine, ur::DLSS, 2560, 1440, 2560, 1440, ur::DLSS, 0, false, false);
+        EXPECT("Dynamic 100% DLSS (scaled MaxQuality) is distinct from DLAA", l[1] == "AA: DLSS");
+        lines(route::Route::Engine, ur::DLSS, 1707, 960, 2560, 1440, ur::DLSS, 12);
         EXPECT("switching to DLAA: a queued DLSS frame says DLSS", l[1] == "Upscaling: DLSS Quality");
         lines(route::Route::Engine, ur::XESS, 1280, 720, 2560, 1440, ur::XESS, 6);
         EXPECT("XeSS's own preset names", l[1] == "Upscaling: XeSS Balanced");
@@ -207,8 +210,8 @@ TEST_CASE("the FPS counter's levels, its ring, averages, 1% low, graph, and the 
         EXPECT("XeSS Ultra Performance at 4K fits", l[0].size() <= 40 && l[1].size() <= 40);
         lines(route::Route::Network, ur::GAME, 2560, 1440, 2560, 1440, ur::GAME, 12);
         EXPECT("the built-in pass at 100%: anti-aliasing only", l[0] == "Resolution 2560x1440 (100%)" && l[1] == "AA: Built-in");
-        lines(route::Route::Engine, ur::FSR4_AA, 2560, 1440, 2560, 1440, ur::FSR4_AA, 12);
-        EXPECT("FSR 4 Native AA", l[1] == "AA: FSR 4");
+        lines(route::Route::Engine, ur::FSR4, 2560, 1440, 2560, 1440, ur::FSR4, 12, false, true);
+        EXPECT("FSR 4 Native AA", l[1] == "AA: FSR 4 Native AA");
     }
 }
 #include <regex>

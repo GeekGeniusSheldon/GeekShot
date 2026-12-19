@@ -6,63 +6,50 @@
 //!
 //! Values here are the options file's (a choice's `first` plus its index), as [`crate::options_store`] reads them.
 
-/// The Upscaler row's values (`upscaler_rows.h`): the game's own network, DLSS, DLAA, FSR 3.1, FSR 4, its native AA, Off,
-/// XeSS and its Native AA, Snapdragon GSR 2, MAKO Scaler.
+/// The Upscaler row's canonical dense values (`game/upscalers.toml` order): Game's own, DLSS, FSR 3.1, FSR 4,
+/// XeSS, Snapdragon GSR 2, MAKO Scaler, Off. Native AA at 100% is `{engine, twelfth = 12}`.
 pub mod up {
+    use host_sys::upscaler_spec::{UPSCALER_COUNT, Upscaler};
+
     /// The game's own network.
-    pub const GAME: i64 = 0;
+    pub const GAME: i64 = Upscaler::Game as i64;
     /// NVIDIA DLSS.
-    pub const DLSS: i64 = 1;
-    /// NVIDIA DLAA.
-    pub const DLAA: i64 = 2;
+    pub const DLSS: i64 = Upscaler::Dlss as i64;
     /// AMD FSR 3.1.
-    pub const FSR3: i64 = 3;
+    pub const FSR3: i64 = Upscaler::Fsr3 as i64;
     /// AMD FSR 4.
-    pub const FSR4: i64 = 4;
-    /// AMD FSR 4's native AA.
-    pub const FSR4_AA: i64 = 5;
-    /// No upscaler.
-    pub const OFF: i64 = 6;
+    pub const FSR4: i64 = Upscaler::Fsr4 as i64;
     /// Intel XeSS.
-    pub const XESS: i64 = 7;
-    /// Intel XeSS's Native AA.
-    pub const XESS_AA: i64 = 8;
+    pub const XESS: i64 = Upscaler::Xess as i64;
     /// Snapdragon GSR 2.
-    pub const SGSR2: i64 = 9;
+    pub const SGSR2: i64 = Upscaler::Sgsr2 as i64;
     /// MAKO's spatial upscaler.
-    pub const MAKO: i64 = 10;
+    pub const MAKO: i64 = Upscaler::Mako as i64;
+    /// No upscaler.
+    pub const OFF: i64 = Upscaler::Off as i64;
     /// How many.
-    pub const COUNT: i64 = 11;
+    pub const COUNT: i64 = UPSCALER_COUNT as i64;
+}
+
+fn spec_for(u: i64) -> &'static host_sys::upscaler_spec::UpscalerSpec {
+    usize::try_from(u)
+        .ok()
+        .and_then(|i| host_sys::upscaler_spec::UPSCALER_SPECS.get(i))
+        .unwrap_or(&host_sys::upscaler_spec::UPSCALER_SPECS[0])
 }
 
 fn percent(twelfth: i64) -> i64 {
     host_sys::scale_twelfth::percent_of_twelfth(twelfth)
 }
 
-fn full_scale(u: i64) -> bool {
-    let spec = host_sys::upscaler_spec::spec_of_legacy(u);
-    spec.legacy_native_aa_ini_id.is_some_and(|id| i64::from(id) == u)
-}
-
-fn engine(u: i64) -> i64 {
-    i64::from(host_sys::upscaler_spec::spec_of_legacy(u).legacy_ini_id)
-}
-
 /// `snap_render`: the Render resolution `v` on the stops the upscaler `u` takes.
 #[must_use]
 pub fn snap_render(u: i64, v: i64) -> i64 {
-    i64::from(host_sys::upscaler_spec::snap_twelfth(host_sys::upscaler_spec::spec_of_legacy(u).manual_twelfths, v))
+    i64::from(host_sys::upscaler_spec::snap_twelfth(spec_for(u).manual_twelfths, v))
 }
 
-/// A Render resolution stop that is the engine's Native (full scale), not a percentage (`kNativeStop`).
-pub const NATIVE_STOP: i64 = -1;
 /// The Render resolution Dynamic resolution's Off falls back to with none remembered: 8/12 (67 %).
 pub const DEFAULT_FIXED_TWELFTH: i64 = host_sys::scale_twelfth::DEFAULT_FIXED_TWELFTH as i64;
-
-/// The engine's full-scale Native (`native_of`): DLAA, FSR 4's AA, XeSS's AA; `None` for one with none.
-fn native_of(engine: i64) -> Option<i64> {
-    host_sys::upscaler_spec::spec_of_legacy(engine).legacy_native_aa_ini_id.map(i64::from)
-}
 
 /// Whether a Render resolution value is a fixed stop (a percentage), not Auto.
 #[must_use]
@@ -70,49 +57,31 @@ pub fn fixed_stop(v: i64) -> bool {
     percent(v) != 0
 }
 
-/// `dynamic_resolution_on`: Dynamic resolution as its row shows it, from the Upscaler and the Render resolution: on
-/// for Auto (0) where the upscaler does not run at full scale.
+/// `dynamic_resolution_on`: Dynamic resolution as its row shows it: on while Render resolution is Auto (0).
 #[must_use]
-pub fn dynamic_resolution_on(u: i64, res: i64) -> bool {
-    !full_scale(u) && percent(res) == 0
+pub fn dynamic_resolution_on(res: i64) -> bool {
+    percent(res) == 0
 }
 
-/// `toggle_dynamic_resolution`: Dynamic resolution turned on or off, as `(resolution, upscaler)` lines, keeping the
-/// last fixed stop in `last_fixed` across the toggles (Quality 67 % with none; Native when it left one). On: Auto (0),
-/// and a full-scale upscaler goes to its engine. Off: the last fixed stop on the engine's steps, or its Native again.
+/// `toggle_dynamic_resolution`: Dynamic resolution turned on or off, returning the new canonical Render resolution
+/// twelfth (`0` = Auto when enabled; last fixed stop snapped to `u`'s manual stops when disabled), keeping the last
+/// fixed stop in `last_fixed` across toggles (Quality 67 % with none). Never mutates `dlss`.
 #[must_use]
-pub fn toggle_dynamic_resolution(u: i64, res: i64, enable: bool, last_fixed: &mut i64) -> (i64, i64) {
-    let e = engine(u);
+pub fn toggle_dynamic_resolution(u: i64, res: i64, enable: bool, last_fixed: &mut i64) -> i64 {
     if enable {
-        if full_scale(u) && native_of(e).is_some() {
-            *last_fixed = NATIVE_STOP;
-        } else if percent(res) != 0 {
+        if percent(res) != 0 {
             *last_fixed = res;
         }
-        return (0, e);
-    }
-    if *last_fixed == NATIVE_STOP
-        && let Some(native) = native_of(e)
-    {
-        return (res, native);
+        return 0;
     }
     let pick = if percent(*last_fixed) != 0 { *last_fixed } else { DEFAULT_FIXED_TWELFTH };
-    let snapped = snap_render(e, pick);
-    (if percent(snapped) != 0 { snapped } else { DEFAULT_FIXED_TWELFTH }, e)
+    let snapped = snap_render(u, pick);
+    if percent(snapped) != 0 { snapped } else { DEFAULT_FIXED_TWELFTH }
 }
 
 /// The capability that lets an Upscaler value run (`LsCapabilities.has`), `None` for those that always run.
 fn upscaler_cap(u: i64) -> Option<&'static str> {
-    let spec = host_sys::upscaler_spec::spec_of_legacy(u);
-    if spec.legacy_native_aa_ini_id.is_some_and(|id| i64::from(id) == u) {
-        return match u {
-            up::DLAA => Some("dlaa"),
-            up::FSR4_AA => Some("fsr4Aa"),
-            up::XESS_AA => Some("xessAa"),
-            _ => spec.cap,
-        };
-    }
-    spec.cap
+    spec_for(u).cap
 }
 
 /// The upscaler that runs for the Upscaler row's `u` on this PC: `u` when it can run here (`has` the capability's), else
@@ -130,6 +99,9 @@ pub fn running_upscaler(u: i64, has: impl Fn(&str) -> bool) -> i64 {
 
 /// The Quality preset's tiers' rows, Minimum to Ultra: Render resolution, Window scaling
 /// filter, Sharpness, Frame pacing, Game speed and Profile.
+/// Balanced, High, and Ultra ask for `12` (100%): on engines where 100% is full-scale Native AA (DLSS, FSR 4, XeSS),
+/// [`preset_resolution_for`] caps `12` to `11` (92%) to match `main` and avoid 8 GB VRAM exhaustion with DLAA;
+/// `Auto (this PC)` overrides resolution with `auto.resolution` / `best_step` (67% on temporal engines).
 pub const PRESETS: [[i64; 6]; 5] = [
     [6, 2, 30, 1, 1, 1],  // Minimum (4GB VRAM / iGPU: 50%)
     [9, 2, 30, 1, 1, 0],  // Low (6GB VRAM: 75%)
@@ -153,6 +125,13 @@ pub struct AutoChoice {
     pub upscaler: i64,
     /// Its Render resolution row value, 0 the tier's.
     pub resolution: i64,
+}
+
+/// Render resolution a preset tier's target maps to on `running`: caps `12` (100%) to `11` (92%) on engines whose
+/// `100%` stop is full-scale Native AA (DLSS, FSR 4, XeSS), preserving `main`'s 92% ceiling on Balanced/High/Ultra.
+fn preset_resolution_for(running: i64, target: i64) -> i64 {
+    let capped = if target == 12 && spec_for(running).native_aa_label.is_some() { 11 } else { target };
+    snap_render(running, capped)
 }
 
 /// The lines a Quality preset `p` sets, given the Upscaler row's value now and whether
@@ -187,7 +166,7 @@ pub fn preset_lines(p: i64, dlss: i64, has: impl Fn(&str) -> bool, auto: AutoCho
     let mut out = Vec::new();
     if let Some(row) = usize::try_from(p - 1).ok().and_then(|i| PRESETS.get(i)) {
         out.extend(PRESET_KEYS.iter().zip(row).map(|(k, v)| (*k, *v)));
-        let res = snap_render(running_upscaler(dlss, &has), row[0]);
+        let res = preset_resolution_for(running_upscaler(dlss, &has), row[0]);
         out[0].1 = res;
     }
     out.push(("memory_budget", p.clamp(0, 5)));
@@ -235,15 +214,14 @@ pub fn auto_resolution_for(auto: AutoChoice, running: i64, res: i64) -> Option<i
     }
     let own = usize::try_from(auto.tier - 1).ok().and_then(|i| PRESETS.get(i)).map_or(0, |r| r[0]);
     let chosen = snap_render(auto.upscaler, auto.resolution);
-    let e = engine(running);
-    let to = if e != auto.upscaler && res == chosen && own != chosen {
+    let to = if running != auto.upscaler && res == chosen && own != chosen {
         own
-    } else if e == auto.upscaler && res == own && own != chosen {
+    } else if running == auto.upscaler && res == own && own != chosen {
         auto.resolution
     } else {
         return None;
     };
-    let to = snap_render(running, to);
+    let to = preset_resolution_for(running, to);
     (to != res).then_some(to)
 }
 
@@ -323,16 +301,13 @@ pub enum Tuned {
 /// for spatial engines; never a full-scale Native, whose larger images 8 GB cards ran out of memory with.
 #[must_use]
 pub fn best_step(u: i64) -> i64 {
-    i64::from(host_sys::upscaler_spec::spec_of_legacy(u).auto_tune_max_twelfth)
+    i64::from(spec_for(u).auto_tune_max_twelfth)
 }
 
 /// `step`: the upscaler `u`'s Render resolution step after `v` (`dir` > 0: the next, smaller one) or before it.
 #[must_use]
 pub fn step(u: i64, v: i64, dir: i64) -> i64 {
-    if full_scale(u) {
-        return v;
-    }
-    i64::from(host_sys::upscaler_spec::step_twelfth(host_sys::upscaler_spec::spec_of_legacy(u).manual_twelfths, v, dir))
+    i64::from(host_sys::upscaler_spec::step_twelfth(spec_for(u).manual_twelfths, v, dir))
 }
 
 /// `tune_step`: Auto (this PC)'s in-play tuning step after `v` (`dir` > 0: lighter, `dir` < 0: heavier).
@@ -341,23 +316,16 @@ pub fn step(u: i64, v: i64, dir: i64) -> i64 {
 /// (Quality 67% -> Balanced 58% -> Performance 50% -> Ultra Performance 33%).
 #[must_use]
 pub fn tune_step(u: i64, v: i64, dir: i64) -> i64 {
-    if full_scale(u) {
-        return v;
-    }
-    i64::from(host_sys::upscaler_spec::step_twelfth(
-        host_sys::upscaler_spec::spec_of_legacy(u).auto_tune_twelfths,
-        v,
-        dir,
-    ))
+    i64::from(host_sys::upscaler_spec::step_twelfth(spec_for(u).auto_tune_twelfths, v, dir))
 }
 
 /// Auto (this PC)'s tuning in play (the renderer's `auto_settings.h` rules, the game's now): `u` the upscaler that runs,
 /// `res` the Render resolution. One step smaller where frames are missed and the GPU is why; one larger, up to
 /// [`best_step`], with room to spare and no step down before; at most [`AUTO_MAX_STEPS`]; else settled. `None`: no steps
-/// to move along (Native, or Auto's dynamic share): nothing done.
+/// to move along (Auto's dynamic share): nothing done.
 #[must_use]
 pub fn auto_tune(load: Load, u: i64, res: i64, t: &mut Tuning) -> Option<Tuned> {
-    if full_scale(u) || percent(res) == 0 {
+    if percent(res) == 0 {
         return None;
     }
     let (lighter, heavier) = (tune_step(u, res, 1), tune_step(u, res, -1));
@@ -384,18 +352,18 @@ mod tests {
     fn dynamic_resolution_toggles_as_the_renderers_row_did() {
         let mut last = DEFAULT_FIXED_TWELFTH;
         // (on from a fixed stop: Auto, the stop kept; off again: the stop back)
-        assert_eq!(toggle_dynamic_resolution(up::DLSS, 7, true, &mut last), (0, up::DLSS));
+        assert_eq!(toggle_dynamic_resolution(up::DLSS, 7, true, &mut last), 0);
         assert_eq!(last, 7);
-        assert!(dynamic_resolution_on(up::DLSS, 0) && !dynamic_resolution_on(up::DLSS, 7));
-        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut last), (7, up::DLSS));
-        // (on from DLAA: its engine, Native kept; off: DLAA again)
-        assert_eq!(toggle_dynamic_resolution(up::DLAA, 0, true, &mut last), (0, up::DLSS));
-        assert_eq!(last, NATIVE_STOP);
-        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut last), (0, up::DLAA));
-        assert!(!dynamic_resolution_on(up::DLAA, 0), "a full-scale upscaler is never dynamic");
+        assert!(dynamic_resolution_on(0) && !dynamic_resolution_on(7));
+        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut last), 7);
+        // (on from fixed 100% Native AA: Auto, 12 kept; off: 12 again without touching dlss)
+        assert_eq!(toggle_dynamic_resolution(up::DLSS, 12, true, &mut last), 0);
+        assert_eq!(last, 12);
+        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut last), 12);
+        assert!(!dynamic_resolution_on(12));
         // (none remembered: 8/12 = 67%)
         let mut none = 0;
-        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut none), (DEFAULT_FIXED_TWELFTH, up::DLSS));
+        assert_eq!(toggle_dynamic_resolution(up::DLSS, 0, false, &mut none), DEFAULT_FIXED_TWELFTH);
     }
 
     use super::*;
@@ -416,8 +384,8 @@ mod tests {
 
     #[test]
     fn upscaler_spec_drives_render_resolution_stops() {
-        use host_sys::upscaler_spec::{Upscaler, has_twelfth, spec_of, spec_of_legacy};
-        assert_eq!(spec_of(Upscaler::Game).manual_twelfths, spec_of_legacy(up::GAME).manual_twelfths);
+        use host_sys::upscaler_spec::{UPSCALER_SPECS, Upscaler, has_twelfth, spec_of};
+        assert_eq!(spec_of(Upscaler::Game).manual_twelfths, UPSCALER_SPECS[up::GAME as usize].manual_twelfths);
         assert!(
             has_twelfth(spec_of(Upscaler::Game).manual_twelfths, 10),
             "Game's own manual stops include 83% (10/12)"
@@ -426,9 +394,8 @@ mod tests {
             !has_twelfth(spec_of(Upscaler::Game).auto_tune_twelfths, 10),
             "Game's own Auto tuning omits 83% so two steps from 100% reach 67%"
         );
-        assert_eq!(spec_of(Upscaler::Dlss).manual_twelfths, spec_of_legacy(up::DLSS).manual_twelfths);
-        assert_eq!(spec_of(Upscaler::Dlss).manual_twelfths, spec_of_legacy(up::DLAA).manual_twelfths);
-        assert_eq!(spec_of(Upscaler::Fsr3).manual_twelfths, spec_of_legacy(up::FSR3).manual_twelfths);
+        assert_eq!(spec_of(Upscaler::Dlss).manual_twelfths, UPSCALER_SPECS[up::DLSS as usize].manual_twelfths);
+        assert_eq!(spec_of(Upscaler::Fsr3).manual_twelfths, UPSCALER_SPECS[up::FSR3 as usize].manual_twelfths);
         assert_eq!(spec_of(Upscaler::Off).manual_twelfths, spec_of(Upscaler::Fsr3).manual_twelfths);
         assert_eq!(best_step(up::DLSS), 8);
         assert_eq!(best_step(up::XESS), 8);
@@ -519,7 +486,6 @@ mod tests {
         );
         assert_eq!(t.steps, 0);
         assert_eq!(auto_tune(Load::Over, up::GAME, 6, &mut t), Some(Tuned::Settled), "no lighter step left: kept");
-        assert_eq!(auto_tune(Load::Over, up::DLAA, 12, &mut t), None, "Native: no steps");
         assert_eq!(auto_tune(Load::Over, up::DLSS, 0, &mut t), None, "Auto's dynamic share: no steps");
         // (DLSS / FSR 4 / XeSS keep their 4-step Auto tuning ladder separate from the manual 92/83/75% stops:
         // an overload verdict from a saved 92% (11/12) moves straight to Quality 67% (8/12))
@@ -552,9 +518,12 @@ mod tests {
     fn a_preset_snaps_its_resolution_to_the_upscaler() {
         let all = |_: &str| true;
         let none = |_: &str| false;
-        // (Minimum's 50 % (6/12) is on DLSS's slider; Balanced's 100 % (12/12) is not: its nearest stop, 92 % (11/12))
+        // (Minimum's 50% (6/12) snaps directly; Balanced/High/Ultra cap 100% -> 92% (11/12) on Native-AA engines to match main)
         assert_eq!(preset_lines(1, up::DLSS, all, AutoChoice::default())[0], ("resolution", 6));
         assert_eq!(preset_lines(3, up::DLSS, all, AutoChoice::default())[0], ("resolution", 11));
+        assert_eq!(preset_lines(3, up::FSR4, all, AutoChoice::default())[0], ("resolution", 11));
+        assert_eq!(preset_lines(3, up::XESS, all, AutoChoice::default())[0], ("resolution", 11));
+        assert_eq!(preset_lines(3, up::FSR3, all, AutoChoice::default())[0], ("resolution", 12));
         assert_eq!(preset_lines(3, up::GAME, all, AutoChoice::default())[0], ("resolution", 12));
         assert_eq!(preset_lines(3, up::DLSS, none, AutoChoice::default())[0], ("resolution", 12), "DLSS not here");
         assert_eq!(preset_lines(0, 0, all, AutoChoice::default()), [("memory_budget", 0)]);

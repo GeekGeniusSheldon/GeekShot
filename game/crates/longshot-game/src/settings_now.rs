@@ -349,17 +349,53 @@ impl DocOptions {
         // (the record an older Longshot made holds the old choice's key and index: the same value as the slider's)
         options_store::migrate_legacy_pairs(&mut before, &self.decls);
         let (mut read, mut set) = (Vec::new(), Vec::new());
+        let mut launcher_forced_aa = false;
+        let mut launcher_left_aa = false;
+        // Pre-check whether launcher.ini keeps a legacy Native AA choice that is still active in doc, so a
+        // resolution-only change in launcher.ini is recorded as its fallback without displacing Native AA.
+        let max_legacy_u = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_UPSCALER_COUNT - 1).unwrap_or(10);
+        let launcher_keeps_aa = launcher.value_text("dlss").is_some_and(|t| {
+            let raw = options_store::atoi(t.trim()).clamp(0, max_legacy_u);
+            let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(raw);
+            let max_twelfth = host_sys::scale_twelfth::MAX_TWELFTH.to_string();
+            is_aa
+                && doc.value_text("dlss") == Some((engine as u8).to_string().as_str())
+                && doc.value_text("resolution") == Some(max_twelfth.as_str())
+        });
         for key in launcher.keys() {
             let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
+            if d.native.codec == api::settings::Codec::Upscaler {
+                let raw = options_store::atoi(t.trim()).clamp(0, max_legacy_u);
+                let raw_text = raw.to_string();
+                let was_raw = before.get(key).map(|s| options_store::atoi(s.trim()).clamp(0, max_legacy_u));
+                let was = was_raw.map(|n| n.to_string());
+                if was.as_ref() != Some(&raw_text) {
+                    let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(raw);
+                    doc.set(key, &(engine as u8).to_string());
+                    set.push(key.to_owned());
+                    if is_aa {
+                        launcher_forced_aa = true;
+                        if !set.iter().any(|k| k == "resolution") {
+                            set.push("resolution".to_owned());
+                        }
+                    } else if was_raw.is_some_and(|w| host_sys::upscaler_legacy_codec::decode_legacy_upscaler(w).1) {
+                        launcher_left_aa = true;
+                    }
+                }
+                read.push(format!("{key}={raw_text}"));
+                continue;
+            }
             if d.native.codec == api::settings::Codec::Resolution {
                 let max_legacy = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT - 1).unwrap_or(9);
                 let raw = options_store::atoi(t.trim()).clamp(0, max_legacy);
                 let raw_text = raw.to_string();
                 let was = before.get(key).map(|s| options_store::atoi(s.trim()).clamp(0, max_legacy).to_string());
-                if was.as_ref() != Some(&raw_text) {
+                if was.as_ref() != Some(&raw_text) && !launcher_keeps_aa {
                     let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(raw);
                     doc.set(key, &twelfth.to_string());
-                    set.push(key.to_owned());
+                    if !set.iter().any(|k| k == key) {
+                        set.push(key.to_owned());
+                    }
                 }
                 read.push(format!("{key}={raw_text}"));
                 continue;
@@ -371,6 +407,18 @@ impl DocOptions {
                 set.push(key.to_owned());
             }
             read.push(format!("{key}={text}"));
+        }
+        if launcher_forced_aa {
+            doc.set("resolution", &host_sys::scale_twelfth::MAX_TWELFTH.to_string());
+        } else if launcher_left_aa && !set.iter().any(|k| k == "resolution") {
+            let twelfth = launcher.value_text("resolution").map_or(host_sys::scale_twelfth::TWELFTH_DYNAMIC, |r| {
+                let max_res = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT - 1).unwrap_or(9);
+                host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(
+                    options_store::atoi(r.trim()).clamp(0, max_res),
+                )
+            });
+            doc.set("resolution", &twelfth.to_string());
+            set.push("resolution".to_owned());
         }
         let record = read.join(";");
         if doc.value_text(settings_file::LAUNCHER_READ).unwrap_or_default() != record {
@@ -957,24 +1005,20 @@ impl DocOptions {
         self.changed();
     }
 
-    /// Dynamic resolution as its row shows it: on while the Render resolution is Auto and the upscaler runs below
-    /// full scale.
+    /// Dynamic resolution as its row shows it: on while the Render resolution is Auto.
     #[must_use]
     pub fn dynamic_resolution(&self) -> bool {
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
-        engine_rules::dynamic_resolution_on(int("dlss"), int("resolution"))
+        engine_rules::dynamic_resolution_on(int("resolution"))
     }
 
-    /// Dynamic resolution turned on or off, as the renderer's row did it (#2434, the game's now): the Render
-    /// resolution's and the Upscaler's lines set ([`engine_rules::toggle_dynamic_resolution`]), the last fixed stop kept.
+    /// Dynamic resolution turned on or off, as the renderer's row did it (#2434, the game's now): sets the Render
+    /// resolution line ([`engine_rules::toggle_dynamic_resolution`]) without mutating `dlss`, keeping the last fixed stop.
     pub fn set_dynamic_resolution(&self, on: bool) {
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
         let mut last = self.last_fixed.load(Ordering::Relaxed);
-        let (res, upscaler) = engine_rules::toggle_dynamic_resolution(int("dlss"), int("resolution"), on, &mut last);
+        let res = engine_rules::toggle_dynamic_resolution(int("dlss"), int("resolution"), on, &mut last);
         self.last_fixed.store(last, Ordering::Relaxed);
-        if upscaler != int("dlss") {
-            self.set_line("dlss", &upscaler.to_string());
-        }
         self.set_line("resolution", &res.to_string());
     }
 
@@ -2834,6 +2878,39 @@ fog_sky_scattering_percent = 150
         let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
         assert_eq!(d.line("game_language").as_deref(), Some("it"));
         assert_eq!(d.snapshot().game_language, 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_leaving_legacy_native_aa_restores_resolution_when_resolution_line_is_unchanged() {
+        let dir = scratch("launcher-leave-aa");
+        let file = dir.join("settings.toml");
+        let launcher = dir.join(settings_file::LAUNCHER_FILE);
+        std::fs::write(&launcher, "dlss=2\nresolution=3\n").expect("launcher DLAA + 67%");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "legacy DLAA -> dense Dlss");
+        assert_eq!(d.snapshot().resolution, 12, "legacy DLAA forces 100% (twelfth 12)");
+        assert!(d.flush());
+        drop(d);
+
+        // F5: Changing only launcher resolution (3 -> 4 = 50%) while launcher stays on DLAA (2) must keep DLAA (12)
+        // active and record the new scale as its fallback for when leaving Native AA.
+        std::fs::write(&launcher, "dlss=2\nresolution=4\n").expect("launcher DLAA + 50%");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "still dense Dlss");
+        assert_eq!(d.snapshot().resolution, 12, "inactive launcher resolution change must keep DLAA (12)");
+        assert!(d.flush());
+        drop(d);
+
+        // Switch launcher from DLAA (2) back to DLSS (1) while leaving resolution=4 unchanged.
+        std::fs::write(&launcher, "dlss=1\nresolution=4\n").expect("launcher DLSS + 50%");
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "still dense Dlss");
+        assert_eq!(
+            d.snapshot().resolution,
+            6,
+            "leaving legacy Native AA restores latest launcher resolution=4 -> 50% (6)"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

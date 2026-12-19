@@ -10,21 +10,34 @@
 #include <vector>
 
 #include "vk_internal.h"
+#include "upscaler_spec.h"
 
 namespace mkwvk {
 
 struct Texture;
 
+/// Active temporal engine resolved from opts.dlss + RX_VK_DLSS/FSR4/XESS env switches.
+struct ActiveUpscaler {
+    upscaler_spec::Upscaler engine = upscaler_spec::Upscaler::Game;
+    bool force_native_aa = false;
+    bool operator==(const ActiveUpscaler&) const = default;
+};
+
 /// (longshot) The Upscaler row's value as the renderer runs it: the row's (opts.dlss), or under Streamline, while a change of
-/// it to another Upscaler than DLSS or DLAA waits for the restart, the one before (vk_dlssg.h dlssg_upscaler). What the
+/// it to another Upscaler than DLSS waits for the restart, the one before (vk_dlssg.h dlssg_upscaler). What the
 /// engines, FSR 3.1's choice, the output preview and the perf report read; the row, the options file and the restart read
 /// the setting
 int temporal_row();
-/// What the Upscaler row runs now on this chain (upscaler_rows.h: GAME, DLSS, DLAA, FSR3, FSR4, FSR4_AA): the row's choice
-/// as it runs (temporal_row), or RX_VK_DLSS=1 / 2 or RX_VK_FSR4=1 / 2 over it; GAME when the chosen engine cannot run here. AMD FSR 3.1
-/// (RX_VK_FSR=1, or the row's FSR 3.1 with neither switch above set) is FSR3 here, an engine of this chain with the skinned
-/// draws' motion (vk_fsr3.h fsr3_on_chain); with RX_VK_FSR3_CHAIN=0 it upscales with its own inputs and this is GAME then
+/// Active temporal upscaler engine and whether RX_VK_DLSS/FSR4/XESS >= 2 forced fixed 100% Native AA.
+ActiveUpscaler temporal_active();
+/// What the Upscaler row runs now on this chain (upscaler_rows.h: GAME, DLSS, FSR3, FSR4, XESS, SGSR2): the row's choice
+/// as it runs (temporal_row), or RX_VK_DLSS=1 / 2, RX_VK_FSR4=1 / 2 or RX_VK_XESS=1 / 2 over it; GAME when the chosen
+/// engine cannot run here. AMD FSR 3.1 (RX_VK_FSR=1, or the row's FSR 3.1 with neither switch above set) is FSR3 here.
 int temporal_mode();
+/// True iff RX_VK_DLSS >= 2, RX_VK_FSR4 >= 2, or RX_VK_XESS >= 2 forces fixed 100% Native AA on the active engine.
+bool temporal_force_native_aa();
+/// True iff fixed 100% Native AA is active (either forced by RX_VK_* >= 2 or fixed opts.resolution == 12).
+bool effective_fixed_native_aa();
 /// RX_VK_DLSS=1 / 2 or RX_VK_FSR4=1 / 2 set for this run, and that engine runs here: over the row, its FSR 3.1 too
 /// (vk_fsr3.cpp fsr3_wanted). Where it cannot run, a saved FSR 3.1 stays
 bool temporal_env_chosen();
@@ -49,9 +62,7 @@ int temporal_row();
 /// Whether MAKO Scaler wrote `picture` in this frame, asked once: it sharpens by the Sharpness row itself, so the picture
 /// is not sharpened again (vk_draw.cpp finish_upscale_picture)
 bool temporal_mako_drew(const Texture* picture);
-/// DLAA or FSR's native anti-aliasing: the 3D drawn at full scale, whatever the Render resolution row says
-bool temporal_full_scale();
-/// NVIDIA DLSS or DLAA is the Upscaler and drew the game's upscale in this frame or the one or two before: not while it
+/// NVIDIA DLSS is the Upscaler and drew the game's upscale in this frame or the one or two before: not while it
 /// is refused or failing, when the game's network draws, nor DLAA before the bloom. Any thread
 bool temporal_dlss_drawing();
 

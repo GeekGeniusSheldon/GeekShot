@@ -106,7 +106,8 @@ TEST_CASE("DLAA before the bloom: where in the frame it runs") {
     // scene smaller than DLSS's picture) ----
     {
         namespace ur = mkwvk::upscaler_rows;
-        CHECK_MESSAGE((!ur::pre_bloom_fixed(ur::DLAA)), "changeable: DLAA");
-        CHECK_MESSAGE((ur::pre_bloom_fixed(ur::DLSS)), "fixed: DLSS below Native");
+        CHECK_MESSAGE((!ur::pre_bloom_fixed(ur::DLSS, true)), "changeable: fixed 100% DLSS (DLAA)");
+        CHECK_MESSAGE((ur::pre_bloom_fixed(ur::DLSS, false)), "fixed: DLSS below Native");
+        CHECK_MESSAGE((ur::pre_bloom_fixed(ur::FSR4, true)), "fixed: non-DLSS at 100%");
     }
 }

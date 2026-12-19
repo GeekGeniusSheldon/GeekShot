@@ -104,8 +104,9 @@ TEST_CASE("the scene gates: every engine, format pair and Native HDR") {
                 }
             }
         }
-    for (const int m : {ur::DLSS, ur::DLAA, ur::FSR4, ur::FSR4_AA, ur::FSR3, ur::SGSR2}) CHECK(ur::takes_rgba16f_scene(m));
+    for (const int m : {ur::DLSS, ur::FSR4, ur::FSR3, ur::XESS, ur::SGSR2}) CHECK(ur::takes_rgba16f_scene(m));
     CHECK_FALSE(ur::takes_rgba16f_scene(ur::GAME));
+    CHECK_FALSE(ur::takes_rgba16f_scene(ur::MAKO));
     CHECK_FALSE(ur::takes_rgba16f_scene(ur::OFF));
     CHECK((kChainEngine.hdr && kChainEngine.fsr_depth && kChainEngine.retry));
 }
@@ -189,7 +190,7 @@ TEST_CASE("a change of the scene's route starts a new history, and says so") {
     CHECK(s.last_frame == 90);
     transition(s, true, 122);
     CHECK((s.last_frame == 0 && s.history_input == 122 && route == "packed" && engine_name == "DLSS"));
-    mode = ur::FSR4_AA, s.last_frame = 95, transition(s, true, 97);
+    mode = ur::FSR4, s.last_frame = 95, transition(s, true, 97);
     CHECK((s.last_frame == 0 && route == "RGBA16F linear" && engine_name == "FSR 4"));
     mode = ur::FSR3, s.last_frame = 100, transition(s, false, 122), s.last_frame = 101, transition(s, true, 97);
     CHECK((s.last_frame == 0 && route == "RGBA16F linear" && engine_name == "FSR 3.1"));

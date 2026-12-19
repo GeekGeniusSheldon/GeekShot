@@ -48,7 +48,7 @@ struct State {
     unsigned feature_ow = 0, feature_oh = 0, feature_rw = 0, feature_rh = 0, min_rw = 0, min_rh = 0;
     unsigned feature_preset = 0;
     unsigned feature_model = 0;
-    bool feature_hdr = false, feature_aa = false;
+    bool feature_hdr = false, feature_aa = false, feature_want_aa = false;
     uint64_t features_made = 0;
     dlss_checks::retry::Refusal refusal;
     void* caps = nullptr;
@@ -80,6 +80,8 @@ int resolution_scale() { return share; }
 // (vk_drs.cpp upscale_input_largest: a fixed step's size; under Auto the host dynamic resolution's top (drs_top, 1/10000),
 // or 0x0 for the game's own dynamic size (drs_top 0); the output's at full scale)
 int drs_top = 0;
+bool effective_resolution_auto() { return share == 0 && drs_top == 0; }
+bool drs_active_now() { return drs_top > 0; }
 void upscale_input_largest(unsigned ow, unsigned oh, bool full, unsigned& w, unsigned& h) {
     const int scale = full ? 10000 : share > 0 ? share : drs_top;
     w = ow, h = oh;
@@ -165,13 +167,41 @@ TEST_CASE("the DLSS feature's size, mode, preset and retries") {
         CHECK((recreated == 1));   // (the second feature is counted as made again)
     }
     for (bool on : {true, false}) {
-        // DLSS (not native AA) at a full-size frame: with RX_VK_DLSS_PREWARM the scaled mode whose range holds it, else DLAA's.
-        reset(); prewarm = on;
+        // Under host DRS (drs_top = 10000), effective_resolution_auto() is false and drs_active_now() is true;
+        // a full-size non-native-AA frame always selects MaxQuality even with prewarm off, and stepping
+        // 100% -> 92% -> 83% -> 100% reuses the single feature without recreation.
+        reset(); prewarm = on; share = 0; drs_top = 10000;
+        CHECK((!effective_resolution_auto() && drs_active_now()));
         unsigned iw = 0, ih = 0;
-        CHECK((call(3440, 1440, iw, ih) == 2 && recreated == 0));
-        CHECK((captured.Feature.InPerfQualityValue ==
-               (on ? NVSDK_NGX_PerfQuality_Value_MaxQuality : NVSDK_NGX_PerfQuality_Value_DLAA)));
-        CHECK((state.feature_aa == !on));
+        CHECK((call(3440, 1440, iw, ih) == 2 && creations == 1 && recreated == 0));
+        CHECK((captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxQuality));
+        CHECK((!state.feature_aa && !state.feature_want_aa));
+        CHECK((call(3154, 1320, iw, ih) == 1 && creations == 1 && recreated == 0));
+        CHECK((call(2867, 1200, iw, ih) == 1 && creations == 1 && recreated == 0));
+        CHECK((call(3440, 1440, iw, ih) == 1 && creations == 1 && recreated == 0));
+    }
+    {
+        // Leaving fixed 100% DLAA for Auto/DRS 100% must miss the DLAA cache and create MaxQuality (1 recreation).
+        reset(); prewarm = false; share = 10000;
+        unsigned iw = 0, ih = 0;
+        CHECK((call(3440, 1440, iw, ih, true) == 2 && state.feature_aa && state.feature_want_aa));
+        share = 0; drs_top = 10000;
+        CHECK((!effective_resolution_auto() && drs_active_now()));
+        CHECK((call(3440, 1440, iw, ih, false) == 2 && !state.feature_aa && !state.feature_want_aa));
+        CHECK((captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxQuality));
+        CHECK((recreated == 1));
+    }
+    {
+        // F2: If NGX exposes no scaled range accepting the full output size, Dynamic 100% falls back to DLAA and
+        // must reuse that fallback feature on consecutive full-size frames without thrashing.
+        reset(); prewarm = false; share = 0; drs_top = 10000;
+        for (int m : {0, 1, 2, 3}) settings[m].max_w = 2867, settings[m].max_h = 1200;
+        unsigned iw = 0, ih = 0;
+        CHECK((call(3440, 1440, iw, ih, false) == 2 && creations == 1 && recreated == 0));
+        CHECK((captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_DLAA));
+        CHECK((state.feature_aa && !state.feature_want_aa));
+        CHECK((call(3440, 1440, iw, ih, false) == 1 && creations == 1 && recreated == 0));
+        CHECK((call(3440, 1440, iw, ih, false) == 1 && creations == 1 && recreated == 0));
     }
     reset(); preset = 11;
     settings[2].fails = true;  // Skipped entries must not shift the selected optimal dimensions.

@@ -499,7 +499,7 @@ typedef struct LsSettings {
     "memory_budget int32_t 0\n" \
     "reshade_preset int32_t 0\n" \
     "reshade_user_pick int32_t 0\n" \
-    "dlss int32_t 0\n" \
+    "dlss int32_t 0 upscaler\n" \
     "dlss_model int32_t 0\n" \
     "fsr4_model int32_t 0\n" \
     "dlss_pre_bloom int32_t 0\n" \

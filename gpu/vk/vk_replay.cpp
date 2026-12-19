@@ -7083,7 +7083,7 @@ void status_tick() {
     if (known && sl::crossed(over, used, allowed)) {
         if (over) perf_event(perf_report::kVramOverBudget);
         char w[200];
-        sl::over_text(w, sizeof w, used, allowed, mode);
+        sl::over_text(w, sizeof w, used, allowed, mode, effective_fixed_native_aa());
         logf("%s", w);
     }
     if (!line) return;
@@ -12180,8 +12180,8 @@ void fill_replay_table(MkwVkRenderer& t) {
         if (!fill_renderer_status(out)) return 0;
         out->input_held = ui_modal() || ui_captures_input();
         out->hdr_native = dev.hdr && opts.hdr == 2;
-        out->dynres = effective_resolution_auto() && !temporal_full_scale();
-        out->dynres_scale = temporal_full_scale() ? 10000 : effective_resolution_scale();
+        out->dynres = effective_resolution_auto();
+        out->dynres_scale = effective_resolution_scale();
         out->native_zstd = (uint8_t)std::clamp(native_zstd_default.load(std::memory_order_acquire), 0, 255);
         out->render_state = (uint8_t)((dev.hdr ? HOS_RENDER_HDR : 0) |
                                       (present_native_pq.load(std::memory_order_relaxed) ? HOS_RENDER_NATIVE_HDR : 0) |

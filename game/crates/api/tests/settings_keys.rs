@@ -680,7 +680,7 @@ const BINDINGS: [&str; 32] = [
     "toggle_hud",
     "sprint",
 ];
-const CODECS: [&str; 13] = [
+const CODECS: [&str; 14] = [
     "int",
     "size",
     "device",
@@ -694,6 +694,7 @@ const CODECS: [&str; 13] = [
     "preset",
     "theme",
     "resolution",
+    "upscaler",
 ];
 /// (keys of FROZEN that are views of another row's value, never a line of their own: kept as the run's)
 const VIEWS: [&str; 1] = ["dynamic_resolution"]; // (frame_generation_multiplier is a line of its own since OPTIONS_VERSION 9)

@@ -1,7 +1,7 @@
 //! The Quality preset row says what its presets set (game/mods/graphics/mod.toml against
 //! game/crates/longshot-game/src/engine_rules.rs): each tier's hint names the Render resolution it asks for, and the
-//! other one DLSS, FSR 4 and XeSS get where their slider has no such stop; the help says Auto (this PC) picks the
-//! Upscaler too and the other presets keep a chosen DLAA. Every translation names the same shares.
+//! 92% ceiling DLSS, FSR 4 and XeSS get on Balanced/High/Ultra; the help says Auto (this PC) picks the Upscaler too
+//! and presets set Render resolution, replacing a chosen DLAA or native AA. Every translation names the same shares.
 mod common;
 use regex::Regex;
 use serde_json::Value;
@@ -38,19 +38,29 @@ fn shares() -> Vec<(usize, (i64, i64))> {
     let source = common::read(RULES);
     // (the slider of DLSS, FSR 4 and XeSS: DLSS's manual stops in game/upscalers.toml)
     let spec = common::read("game/upscalers.toml");
-    let manual = &Regex::new(r#"(?s)id = "dlss".*?manual_twelfths = \[([\d\s,]+)\]"#)
+    let dlss_block = &Regex::new(r#"(?s)\[\[upscaler\]\]\s*id = "dlss".*?(?:\n\[\[upscaler\]\]|\z)"#)
         .unwrap()
-        .captures(&spec)
-        .expect("dlss in upscalers.toml")[1];
+        .find(&spec)
+        .expect("dlss in upscalers.toml")
+        .as_str();
+    let has_native_aa = dlss_block.contains("native_aa_label");
+    let manual = &Regex::new(r#"(?s)manual_twelfths = \[([\d\s,]+)\]"#)
+        .unwrap()
+        .captures(dlss_block)
+        .expect("dlss manual_twelfths")[1];
     let slider: Vec<i64> =
         manual.split(',').filter(|v| !v.trim().is_empty()).map(|v| percent(v.trim().parse().unwrap())).collect();
+    // Matches `engine_rules::preset_resolution_for`: Balanced/High/Ultra cap 12 -> 11 (92%) on Native AA engines.
+    let caps_preset_to_92 = source.contains("target == 12 && spec_for(running).native_aa_label.is_some()");
     table(&source, "PRESETS")
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let asked = percent(r[0]);
+            let capped = if caps_preset_to_92 && has_native_aa && r[0] == 12 { 11 } else { r[0] };
+            let target = percent(capped);
             // (Python's min: the first of the nearest)
-            let slid = *slider.iter().min_by_key(|s| (*s - asked).abs()).unwrap();
+            let slid = *slider.iter().min_by_key(|s| (*s - target).abs()).unwrap();
             (i + 1, (asked, slid))
         })
         .collect()
@@ -100,16 +110,21 @@ fn the_help_says_auto_picks_the_upscaler() {
 }
 
 #[test]
-fn the_help_says_native_aa_stays_at_full_size() {
-    // (no preset changes a chosen DLAA or native AA, and those draw at the full size whatever Render resolution holds)
-    assert!(common::read("gpu/vk/upscaler_rows.h").contains("full_scale(upscaler) ? (int)scale_twelfth::kMaxTwelfth"));
+fn the_help_says_presets_replace_native_aa() {
+    // Native AA is {engine, 12}; `preset_resolution_for` caps Balanced/High/Ultra 12 -> 11 on DLSS/FSR 4/XeSS,
+    // so choosing a preset replaces a chosen DLAA or native AA with that tier's Render resolution.
+    assert!(
+        common::read(RULES).contains("target == 12 && spec_for(running).native_aa_label.is_some()"),
+        "preset_resolution_for caps Balanced/High/Ultra to 92% on Native AA engines"
+    );
     let row = row();
     let help = s(&row["help"]);
     assert!(help.contains("DLAA"));
-    // (Auto (this PC) sets the Upscaler, so it does replace a chosen DLAA: the promise is the other presets' alone)
-    assert!(help.contains("The other presets keep a chosen DLAA"));
+    assert!(help.contains("92%"));
+    assert!(help.contains("replacing a chosen DLAA"), "{help}");
+    assert!(!help.contains("keep a chosen DLAA"), "{help}");
     for (lang, t) in common::strings("game/mods/menu/strings", false) {
-        assert!(t.get(help).is_some_and(|x| x.contains("DLAA")), "{lang}");
+        assert!(t.get(help).is_some_and(|x| x.contains("DLAA") && x.contains("92")), "{lang}");
     }
 }
 

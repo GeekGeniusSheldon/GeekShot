@@ -196,7 +196,7 @@ TEST_CASE("Auto (this PC) chooses by the card") {
            "the tiers' own Render resolution: 50%, 75%, then 100%");
     // Every tier resolution and every dedicated/Deck choose() pair is supported by its upscaler spec.
     for (int t = 1; t <= 5; t++) {
-        expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(GAME).supported_twelfths, kTierResolution[t]),
+        expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(GAME).supported_twelfths, kTierResolution[t]),
                "kTierResolution is supported by Game's own");
     }
     for (uint32_t vram : {4096u, 6144u, 8192u, 12288u, 16384u}) {
@@ -204,13 +204,13 @@ TEST_CASE("Auto (this PC) chooses by the card") {
         rtx_hw.vendor = NVIDIA, rtx_hw.rtx = true, rtx_hw.dlss_built = true, rtx_hw.vram_mb = vram;
         const Choice rc = choose(rtx_hw);
         if (rc.resolution != 0)
-            expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(rc.upscaler).supported_twelfths, rc.resolution),
+            expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(rc.upscaler).supported_twelfths, rc.resolution),
                    "RTX choose() resolution is supported by its upscaler spec");
         Hardware amd_hw;
         amd_hw.vendor = AMD, amd_hw.rdna4 = true, amd_hw.fsr4_built = true, amd_hw.vram_mb = vram;
         const Choice ac = choose(amd_hw);
         if (ac.resolution != 0)
-            expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(ac.upscaler).supported_twelfths, ac.resolution),
+            expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(ac.upscaler).supported_twelfths, ac.resolution),
                    "RDNA 4 choose() resolution is supported by its upscaler spec");
     }
 

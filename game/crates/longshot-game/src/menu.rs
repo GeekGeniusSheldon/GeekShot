@@ -53,6 +53,32 @@ fn legacy_resolution_choices() -> &'static [String] {
     })
 }
 
+/// Legacy upscaler choice labels in legacy ID order (`0..=10`), built from `upscaler_spec::UPSCALER_SPECS` so they
+/// cannot drift from the generated spec table. Exposed at the control bridge, `game_setting_*`, input movie, and
+/// bug-report boundaries for `main` compatibility.
+fn legacy_upscaler_choices() -> &'static [String] {
+    static CHOICES: OnceLock<Vec<String>> = OnceLock::new();
+    CHOICES.get_or_init(|| {
+        let mut out = vec![String::new(); host_sys::upscaler_legacy_codec::LEGACY_UPSCALER_COUNT];
+        for sp in host_sys::upscaler_spec::UPSCALER_SPECS {
+            if let Some(slot) = out.get_mut(usize::from(sp.legacy_ini_id)) {
+                *slot = sp.label.to_owned();
+            }
+            if let (Some(aa_id), Some(aa_label)) = (sp.legacy_native_aa_ini_id, sp.native_aa_label)
+                && let Some(slot) = out.get_mut(usize::from(aa_id))
+            {
+                *slot = match sp.family {
+                    host_sys::upscaler_spec::VendorFamily::Dlss => format!("NVIDIA {aa_label}"),
+                    host_sys::upscaler_spec::VendorFamily::Fsr => format!("AMD {aa_label}"),
+                    host_sys::upscaler_spec::VendorFamily::Xess => format!("Intel {aa_label}"),
+                    host_sys::upscaler_spec::VendorFamily::None => aa_label.to_owned(),
+                };
+            }
+        }
+        out
+    })
+}
+
 /// `GameSettingRow` of `game.h`.
 #[repr(C)]
 #[derive(Debug)]
@@ -229,10 +255,17 @@ fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
     // settings by key, game_setting_value)
     for r in from.iter().filter(|r| every || !api::settings::AREA_MODS.contains(&r.mod_id.as_str())) {
         let is_resolution = r.native.codec == api::settings::Codec::Resolution;
+        let is_upscaler = r.native.codec == api::settings::Codec::Upscaler;
         let (k, lo, mut hi, step) = kind_of(r);
         let (choice_ptrs, n) = match &r.kind {
             SettingKind::Choice { .. } if is_resolution => {
                 let v: Vec<*const c_char> = legacy_resolution_choices().iter().map(|s| text(s)).collect();
+                hi = c_int::try_from(v.len()).unwrap_or(c_int::MAX).saturating_sub(1).max(0);
+                let n = c_int::try_from(v.len()).unwrap_or(0);
+                (v, n)
+            }
+            SettingKind::Choice { .. } if is_upscaler => {
+                let v: Vec<*const c_char> = legacy_upscaler_choices().iter().map(|s| text(s)).collect();
                 hi = c_int::try_from(v.len()).unwrap_or(c_int::MAX).saturating_sub(1).max(0);
                 let n = c_int::try_from(v.len()).unwrap_or(0);
                 (v, n)
@@ -271,7 +304,7 @@ fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
             preset_exempt: c_int::from(r.preset_exempt),
             shown: c_int::from(r.shown),
             mod_id: text(&r.mod_id),
-            default_value: if is_resolution { 0 } else { int_of(r, &r.default) },
+            default_value: if is_resolution || is_upscaler { 0 } else { int_of(r, &r.default) },
             unit: match &r.kind {
                 SettingKind::Slider { .. } if r.format.default_text.is_none() => text(&r.format.unit),
                 _ => core::ptr::null(),
@@ -366,9 +399,37 @@ fn resolution_legacy_value(r: &MenuRow) -> i32 {
     resolution_legacy_from(api::settings::service::resolution_twelfth_now(&r.key), &*early, r)
 }
 
-/// A row's value as the C/control-bridge int reads it, translating `Codec::Resolution` to legacy `0..=9`.
+/// Current legacy upscaler ID (`0..=10`) for a `Codec::Upscaler` row, pairing dense engine with `resolution` twelfth.
+fn upscaler_legacy_from(engine_raw: i64, twelfth_now: Option<i64>, early: &dyn api::settings::OptionsFile) -> i32 {
+    let engine = host_sys::upscaler_legacy_codec::upscaler_from_runtime(engine_raw);
+    let twelfth = twelfth_now.unwrap_or_else(|| api::settings::service::resolution_twelfth_from(early, "resolution"));
+    let (legacy_dlss, _) =
+        host_sys::upscaler_legacy_codec::encode_legacy_pair(engine, u8::try_from(twelfth).unwrap_or(0));
+    i32::try_from(legacy_dlss).unwrap_or(0)
+}
+
+/// Current legacy upscaler ID (`0..=10`) for a `Codec::Upscaler` row.
+fn upscaler_legacy_value(r: &MenuRow) -> i32 {
+    let early = crate::options::early_doc();
+    upscaler_legacy_from(
+        i64::from(int_of(r, &r.value)),
+        api::settings::service::resolution_twelfth_now("resolution"),
+        &*early,
+    )
+}
+
+/// A row's value as the C/control-bridge int reads it, translating `Codec::Resolution` to legacy `0..=9` and
+/// `Codec::Upscaler` to legacy `0..=10` (pairing dense engines with `resolution == 12` for Native AA IDs `2`/`5`/`8`).
+///
+/// Saved settings that the menu/renderer clamp per running upscaler (such as `drs_min_scale` saved at `42%` while
+/// DLSS runs at `50%`) intentionally report their saved preference here so disk state and bridge round-trips stay
+/// lossless; the Insert menu (`DrsMinRow`) and renderer (`effective_drs_min_twelfth`) apply per-engine clamping.
 fn row_int(r: &MenuRow) -> i32 {
-    if r.native.codec == api::settings::Codec::Resolution { resolution_legacy_value(r) } else { int_of(r, &r.value) }
+    match r.native.codec {
+        api::settings::Codec::Resolution => resolution_legacy_value(r),
+        api::settings::Codec::Upscaler => upscaler_legacy_value(r),
+        _ => int_of(r, &r.value),
+    }
 }
 
 /// Sets the game's setting `key` from the C's int (the menu, an input movie): `false` for no such row, or a kind an
@@ -388,6 +449,13 @@ pub fn set(key: &str, v: i32) -> bool {
         }
         let Some(idx) = twelfth.checked_sub(r.native.first) else { return false };
         h.set(&r.mod_id, key, SettingValue::Int(idx));
+        return true;
+    }
+    if r.native.codec == api::settings::Codec::Upscaler {
+        if !(0..i32::try_from(host_sys::upscaler_legacy_codec::LEGACY_UPSCALER_COUNT).unwrap_or(0)).contains(&v) {
+            return false;
+        }
+        h.set_legacy_upscaler(&r.mod_id, key, i64::from(v));
         return true;
     }
     let Some(value) = value_of(r, v) else { return false };
@@ -463,6 +531,11 @@ fn text_of(r: &MenuRow, value: i32) -> String {
         SettingKind::Choice { .. } if r.native.codec == api::settings::Codec::Resolution => usize::try_from(value)
             .ok()
             .and_then(|i| legacy_resolution_choices().get(i))
+            .map_or("", String::as_str)
+            .to_owned(),
+        SettingKind::Choice { .. } if r.native.codec == api::settings::Codec::Upscaler => usize::try_from(value)
+            .ok()
+            .and_then(|i| legacy_upscaler_choices().get(i))
             .map_or("", String::as_str)
             .to_owned(),
         SettingKind::Choice { choices, .. } => {
@@ -822,5 +895,54 @@ mod tests {
                 "legacy ini resolution={ini_id} -> bridge {want_legacy}"
             );
         }
+    }
+
+    #[test]
+    fn upscaler_bridge_row_exposes_legacy_choices_and_native_aa_pairs() {
+        let dense_choices: &'static [&'static str] = &[
+            "Game's own",
+            "NVIDIA DLSS",
+            "AMD FSR 3.1",
+            "AMD FSR 4",
+            "Intel XeSS",
+            "Snapdragon GSR 2",
+            "MAKO Scaler",
+            "Off (no upscaling)",
+        ];
+        let mut u = row(
+            "dlss",
+            SettingKind::Choice { choices: dense_choices.into(), hints: (&[] as &[&str]).into() },
+            SettingValue::Int(0),
+        );
+        u.label = "Upscaler".into();
+        u.default = SettingValue::Int(0);
+        u.native.codec = api::settings::Codec::Upscaler;
+
+        let b = build(Arc::new(vec![u.clone()]), true);
+        assert_eq!(b.rows.len(), 1);
+        assert_eq!((b.rows[0].lo, b.rows[0].hi, b.rows[0].nchoices, b.rows[0].default_value), (0, 10, 11, 0));
+        let label = |i: usize| {
+            // SAFETY: test: `b` owns the built choice C strings.
+            unsafe { core::ffi::CStr::from_ptr(*b.rows[0].choices.add(i)) }.to_str().unwrap().to_owned()
+        };
+        assert_eq!(label(0), "Game's own");
+        assert_eq!(label(1), "NVIDIA DLSS");
+        assert_eq!(label(2), "NVIDIA DLAA");
+        assert_eq!(label(3), "AMD FSR 3.1");
+        assert_eq!(label(5), "AMD FSR 4 Native AA");
+        assert_eq!(label(6), "Off (no upscaling)");
+        assert_eq!(label(8), "Intel XeSS Native AA");
+        assert_eq!(label(10), "MAKO Scaler");
+        assert_eq!(text_of(&u, 2), "NVIDIA DLAA");
+        assert_eq!(text_of(&u, 6), "Off (no upscaling)");
+        assert_eq!(text_of(&u, 11), "");
+
+        let early_unset = api::settings::options::MemOptions::default();
+        assert_eq!(upscaler_legacy_from(1, Some(8), &early_unset), 1, "DLSS + 67% -> legacy 1");
+        assert_eq!(upscaler_legacy_from(1, Some(12), &early_unset), 2, "DLSS + 100% -> legacy 2 (DLAA)");
+        assert_eq!(upscaler_legacy_from(3, Some(12), &early_unset), 5, "FSR 4 + 100% -> legacy 5 (FSR 4 Native AA)");
+        assert_eq!(upscaler_legacy_from(4, Some(12), &early_unset), 8, "XeSS + 100% -> legacy 8 (XeSS Native AA)");
+        assert_eq!(upscaler_legacy_from(7, Some(12), &early_unset), 6, "Off + 100% -> legacy 6");
+        assert_eq!(upscaler_legacy_from(6, Some(8), &early_unset), 10, "MAKO -> legacy 10");
     }
 }

@@ -40,7 +40,7 @@ static const char* lock_fsr4_model() {
     return "not_fsr4";   // (reason code)
 }
 static const char* lock_dlss_pre_bloom() {
-    if (!ur::pre_bloom_fixed(upscaler())) return nullptr;
+    if (!ur::pre_bloom_fixed(upscaler(), effective_fixed_native_aa())) return nullptr;
     return "not_dlaa";   // (reason code)
 }
 
@@ -48,7 +48,9 @@ static const char* lock_dlss_pre_bloom() {
 // for the Upscaler and the Render resolution the samplers' LOD bias made again and the temporal upscaler's failure
 // forgotten)
 ON_SETTINGS(upscaler, "dlss", "dlss_model", "fsr4_model", "resolution") {
+    bool upscaler_or_res = false;
     if (take_setting(opts.dlss, now.dlss)) {
+        upscaler_or_res = true;
         drs_reset();
         samplers_changed();
         temporal_reset_failure();
@@ -57,9 +59,13 @@ ON_SETTINGS(upscaler, "dlss", "dlss_model", "fsr4_model", "resolution") {
     if (take_setting(opts.fsr4_model, now.fsr4_model, lock_fsr4_model))
         fsr4_set_model(opts.fsr4_model ? FSR4_MODEL_LITE : FSR4_MODEL_AUTO);
     if (take_setting(opts.resolution, now.resolution)) {
+        upscaler_or_res = true;
         drs_reset();
         samplers_changed();
         temporal_reset_failure();
+    }
+    if (upscaler_or_res) {
+        take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, lock_dlss_pre_bloom);
     }
 }
 
