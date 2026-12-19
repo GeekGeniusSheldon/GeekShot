@@ -1,0 +1,155 @@
+---
+title: Longshot 4.2
+description: Longshot 4.2 runs up to 17% faster on Steam Deck, shows you what's left on your save, and adds a built-in benchmark, VR controllers and, with Launcher 2.2, mod packs.
+date: 2026-12-18
+---
+
+[Install Longshot 4.2](/install/) · Release notes: [Longshot 4.2](https://git.magicbean.dev/MagicBeanDev/Longshot/releases/tag/v4.2.0), [Launcher 2.2](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases/tag/v2.2.0)
+
+Longshot 4.2 makes the Steam Deck 7 to 17% faster in every area we measured. It also adds two things players have been asking for: a Progress window that shows what's left to find on your save, and a benchmark built into the game.
+
+Longshot Launcher 2.2 comes out with it, and so does [Longshot Mods](#longshot-mods), a website of mods you can install right from the launcher.
+
+![The Longshot v4.2 card: the Progress window, bug fixes, controls, options and the benchmark, and frame rates against 4.1 on a Steam Deck, an RX 580, an RTX 5080 and an RTX 3090 with DLSS.](../../../assets/news/longshot-v4.2.0.png)
+
+## See what you have left
+
+**Progress** reads the save you're playing and lists what's done and what's left, area by area: chests, Pieces of Heart, Gold Skulltulas, quests and the story. You can open it two ways:
+
+- **In the Select menu:** set **Gameplay → Progress → In Select menu** to **Full** first (it's off by default). Then press **Select** and go to the **Progress** tab, next to the Map.
+- **In its own window:** click both sticks in at once, or press **F2**, at any time while you play.
+
+![The Progress tab in the Select menu: totals at the top, every area with its own progress bar on the left, and what is left to do in Kokiri Forest on the right, with a hint for each line.](../../../assets/news/longshot-v4.2.0-progress.png)
+
+In both:
+
+- The **Map** tab shows where things with a known place are. Mark one, and it's marked while you play too.
+- Pin the lines you want to do next.
+
+You can also resize the window, or move it to a second screen.
+
+Two more helpers are in **Gameplay → Progress**, both off until you turn them on. The **Side panel** shows what you can get in the area you're in, and the story's next step. **Labels over chests and Skulltulas** points out the ones near you.
+
+## Benchmark your PC
+
+**Graphics → Run benchmark** measures how fast Longshot runs on your PC, the same way every time. In about three minutes it visits the Market, Hyrule Field and Zora's Domain, then shows your average fps, 1% and 0.1% lows, and the number of hitches.
+
+Use **Your settings** to see what a setting costs you, or a preset from 720p to 4K to compare with someone else's PC. **Copy** puts the whole result on your clipboard.
+
+You can also start it from the launcher: open the menu beside **Play** and choose **Run benchmark**.
+
+If you start it in the game, save first: the game restarts for the benchmark, and again when it's done. The benchmark plays in a game of its own and never opens your saves.
+
+## Performance
+
+v4.1.0 against 4.2, with no frame rate cap. Each number is the median of three runs, and the table has the top three of the four areas we measured for each setup. Everything is at native resolution with no upscaler, except the 4K set, which uses DLSS from 1080p:
+
+| Setup | Area | Average fps | 1% low |
+|---|---|---|---|
+| Steam Deck, 1280×800 (SteamOS) | Goron City | 36.2 → 42.5 (+17%) | 27.1 → 35.7 (+32%) |
+| | Zora's River | 29.9 → 34.4 (+15%) | 18.7 → 29.8 (+59%) |
+| | Market | 29.4 → 32.9 (+12%) | 24.6 → 27.0 (+10%) |
+| RX 580, 1080p (Linux) | Zora's River | 49 → 53 (+8%) | 45 → 50 (+11%) |
+| | Goron City | 64 → 68 (+8%) | 57 → 63 (+10%) |
+| | Hyrule Field | 56 → 59 (+6%) | 53 → 56 (+5%) |
+| RTX 5080, 1080p (Windows) | Goron City | 186 → 228 (+23%) | 153 → 187 (+22%) |
+| | Market | 144 → 164 (+13%) | 109 → 124 (+14%) |
+| | Zora's River | 184 → 198 (+8%) | 147 → 163 (+11%) |
+| RTX 3090, 4K with DLSS (Linux) | Goron City | 125 → 138 (+11%) | 111 → 121 (+10%) |
+| | Hyrule Field | 116 → 128 (+10%) | 105 → 116 (+11%) |
+| | Zora's River | 109 → 118 (+8%) | 98 → 108 (+11%) |
+| RTX 3090, 1440p (Linux) | Goron City | 143 → 150 (+5%) | 122 → 133 (+9%) |
+| | Hyrule Field | 135 → 136 (+1%) | 123 → 122 (0%) |
+| | Zora's River | 130 → 129 (−1%) | 117 → 119 (+2%) |
+
+The area left out was faster too, except on the RTX 3090 at 1440p, where the Market was 2% slower (123 → 121).
+
+The RX 580 is paired with a Core i7-9700K, the RTX 5080 with a Ryzen 9 9900X3D and the RTX 3090 with a Ryzen 9 7900X. The two Linux PCs run CachyOS, and the RTX 5080 PC runs Windows 11. The RTX 5080 was measured separately, with each version's default settings. On the Steam Deck, 4.1's 1% lows in Zora's River varied a lot between runs, so take that +59% loosely.
+
+The game also asks less of your processor: 10 to 15% less processor time per frame on the Steam Deck, 10 to 12% less on the RX 580 PC, 9 to 13% less on the RTX 5080 PC, and 15 to 22% less on the RTX 3090 PC.
+
+Also new:
+
+- With an NVIDIA card, **DLSS** can now work alongside the next frame instead of holding it up. That's not the case while frame generation, ReShade or some mods' screen effects are on.
+- The game Longshot builds is smaller on disk: its main file went from 746 to 455 MB here.
+- Linux: the first start after Longshot prepares its shaders no longer builds them all a second time. On an RTX 3090, the first picture came after 5 seconds instead of 200.
+- **Dynamic resolution** now drops sooner when your graphics card can't keep up with the target, and you can choose that target.
+- With DLSS, FSR or frame generation, Link's arms, legs and hair, the grass around him and the water in Zora's River smear less.
+
+## Controls
+
+- **Gyro aiming** can now work like a mouse. In **Controls → Motion**, set **Motion style** to **Custom**: the camera follows your controller directly, all the time or only while you aim. It has its own sensitivity, dead zone and smoothing, and touching the touchpad on a DualSense or DualShock 4 pauses it. The original motion aiming is still the default.
+- If your aim drifts in either style, use **Recalibrate gyro** on the same page.
+- **VR controllers** work as a gamepad, with rumble, when you play with **VR Headset** on. You can aim with either hand, and you no longer need to install an OpenXR loader yourself.
+- **Steam Deck** rumble now plays the game's own vibration on both trackpads, instead of Steam's weaker version of it.
+- **Controls → Bindings** puts every key, button and shortcut on one page, your mods' included. Chords work too.
+- The stick reaches a full tilt at 95%, for controllers that never quite report 100%. You can change it back with **Stick range**.
+
+## Display and options
+
+- A new **Display** tab holds the screen, output and frame generation settings. **Aspect ratio** and **Output resolution** now change together, so the menu shows what the game really draws.
+- **Picture adjustment** has brightness, contrast, saturation and gamma sliders.
+- **Disable low health warning** stops the beep and the red flash. The hearts still glow.
+- **Minimap button** lets you hold D-pad down to hide or show the minimap.
+- **View Distance & Vegetation** collects how far scenery, trees, grass and shadows reach.
+- On Steam Deck, choosing the **Auto** quality preset now draws at the Deck's full 1280×800.
+
+## Launcher 2.2
+
+- **Mod packs** are sets of mods, each with its own saves, mod settings and approvals. Pick one on Home to play it, or **None** to go back to your usual mods and saves. You can find packs on Longshot Mods, open one a friend sent you, or make your own. The [Mod packs guide](/mod-packs/) has the details.
+- **The menu beside Play** has **Run benchmark**, **Start in VR** and **Start with profiler**.
+- **Saves** shows what's done and what's left in each save, the same list as the game's Progress window.
+- **Mods**: pick which version of a mod you want, get its betas, and add mods of any size from your own disk. New mods show up without pressing Refresh.
+- You can uninstall the launcher from its Settings, on Windows and Linux, and choose where versions are installed.
+- Builds use more of your processor by default: 90% of its threads, up from 75%.
+- Home tells you when your graphics card runs without Resizable BAR, and you can see and clear Longshot's shader caches in one place.
+- Steam shortcuts have their icons back and say which version they start, and a wired console Pro Controller no longer moves around the launcher on its own on Windows.
+
+The launcher updates itself. GameBanana mods in Launcher 2.2 need Longshot 4.2 or newer, so update both.
+
+## Bug fixes
+
+- Above 60 fps, the camera swings back behind Link as fast as it does at 60.
+- Starting from the launcher, the game no longer freezes for a second or more the first time you open the menu.
+- The "corrupt recording at submit" crash is fixed. It hit hardest on fast graphics cards with a frame rate cap.
+- Playing in a headset no longer freezes for 5 seconds at a time.
+- Grass no longer turns white on graphics cards without mesh shaders, and moss and tufts no longer blink when you swing your sword.
+- Fast-forwarding for a long time above 60 fps no longer leaves Link silent.
+- The light around the Master Sword no longer flickers with DLSS, FSR or XeSS.
+- Windows with an AMD card and 16 GB of RAM: Longshot compiles fewer shaders at once when memory is short, which should stop the whole PC from freezing at the start. If yours still does, please tell us.
+- Linux with an R9 390 or another older AMD card: the picture is no longer black.
+- Linux with NVIDIA: hiding the window for a while with V-Sync on no longer ends the game.
+- Clicking on the Save screen no longer presses the pause menu's buttons underneath it.
+
+## Longshot Mods
+
+We're launching [Longshot Mods](https://longshot-mods.magicbean.dev/), the home for mods made for Longshot. Browse them on the website, then install them straight from the launcher: open **Mods**, then **Add mods**. Updates show up there too.
+
+There are mods to play today:
+
+- **Ride Child Epona**: young Link rides young Epona, and calls her with her song.
+- **Alek's Photo Mode**: a free camera with filters, depth of field, poses and PNG photos.
+- **Achievements**: 159 of them to track from the pause menu, with medal times to beat.
+- **Hyrule HUD Suite**: swap gear and masks from the D-pad without pausing, with a clock and a rupee counter.
+- **Bunny Hood Dash**, **F4 Cheat Menu** and **Speedrun Timer**.
+
+**Mod packs** put a set of mods together with its own saves and settings, so you can try something new without touching your main adventure. The site lists packs as well. There are none yet, so yours could be the first.
+
+For mod authors, 4.2 adds a lot of new APIs. Mods can now:
+
+- add pages and actions to the pause menu, in the game's own style;
+- draw on the game's map and minimap;
+- read what's done and what's left on a save;
+- grant items with the game's own pickup window, and change what chests and events give;
+- play an actor's own sounds, and choose or block what Link locks on to;
+- ship only their changes to a game file, instead of the whole file.
+
+Start with the [modding docs](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/README.md), and [publish your mod](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/publishing.md) when it's ready. If you run your own mod index, the `mod publish` command is gone and that guide shows the new way; indexes you already published keep working.
+
+Mods are still experimental: the APIs can change between versions, and a mod may need an update after one. If a mod you turned on doesn't load, the game now tells you as you start playing.
+
+## Thank you
+
+365 pull requests went into this release, 335 in Longshot and 30 in the launcher, from about 30 people. Thank you, all of you, and everyone who played the nightlies and told us what broke.
+
+To get started, read the [Install guide](/install/) and the [Mods guide](/mods/). If something goes wrong, see [Common problems](/help/).
