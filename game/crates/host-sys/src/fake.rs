@@ -570,6 +570,8 @@ struct PadHost {
     rumbles: Vec<(f64, i32)>,
     motion: Option<crate::input::Motion>,
     device: i32,
+    /// How `hos_pad_device` answers instead of [`Self::device`] ([`set_pad_device_read`]).
+    device_read: Option<fn() -> i32>,
 }
 
 /// Sets the player's controller as the game last read it (`hos_pad_last`'s record: the HID's bits, sticks of
@@ -617,6 +619,13 @@ pub fn set_pad_motion(motion: Option<crate::input::Motion>) {
 /// until set).
 pub fn set_pad_device(device: i32) {
     with(|h| h.pad.device = device);
+}
+
+/// Has `hos_pad_device` answer by `read`, called at each ask outside the stand-in's own state (so it may ask the host
+/// or the game anything, as the real host's does: since #4182 its answer with no pad read reads the start's Headset
+/// row, host/headset_pad.c hos_headset_gamepad).
+pub fn set_pad_device_read(read: fn() -> i32) {
+    with(|h| h.pad.device_read = Some(read));
 }
 
 /// Makes every read of the last record torn (`hos_pad_last`'s -1), or not.

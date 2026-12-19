@@ -728,7 +728,8 @@ pub(crate) unsafe fn hos_sdl_gyro_status() -> c_int {
 }
 
 pub(crate) unsafe fn hos_pad_device() -> c_int {
-    with(|h| h.pad.device)
+    let (device, read) = with(|h| (h.pad.device, h.pad.device_read));
+    read.map_or(device, |read| read())
 }
 
 // ---- input recordings ----

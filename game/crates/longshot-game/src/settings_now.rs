@@ -1362,11 +1362,34 @@ static BEFORE_WRITE: Mutex<Option<BeforeWrite>> = Mutex::new(None);
 /// The game's options file for the run, once [`open`] made it.
 static DOC: OnceLock<Arc<DocOptions>> = OnceLock::new();
 
+thread_local! {
+    /// This thread is in [`open`]'s first call, making the start's settings: a host function it calls that reads the
+    /// start ([`game_settings_at_start`]) must not open them again, as that would wait on this open.
+    static OPENING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// [`OPENING`] for as long as it lives, a panic too.
+struct Opening;
+
+impl Opening {
+    fn enter() -> Self {
+        OPENING.set(true);
+        Self
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.set(false);
+    }
+}
+
 /// Opens the options file as the game's own and makes its first snapshot, the start's. Once, at `game_init`, before
 /// the settings service starts and before the renderer loads (the host hands it the snapshot then); later calls give
 /// the same.
 pub fn open() -> Arc<DocOptions> {
     Arc::clone(DOC.get_or_init(|| {
+        let _opening = Opening::enter();
         let schema = settings_file::Schema::native();
         let mut bad = Vec::new();
         let (files, cli, env) = (crate::modtool::run_settings().1, crate::run_set::cli(), crate::run_set::env());
@@ -1725,11 +1748,17 @@ pub extern "C" fn game_settings() -> *const LsSettings {
 
 /// The settings as this run started with them (a setting that applies at the next start is read from it): the host's
 /// start-time reads, and the renderer's with [`game_settings`] when the host loads it. The settings file is read now
-/// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run.
-/// Valid for the run. Any thread.
+/// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run,
+/// but from inside that first read itself: a host function [`open`] calls on its way (the controller the Auto layout
+/// asks for, `hos_pad_device`, reads the start's Headset row while no pad has been read yet, as at the open) gets the
+/// start's settings where they are made already, else NULL, each setting its default, instead of waiting on the open it
+/// is part of. Valid for the run. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_settings_at_start() -> *const LsSettings {
-    let _ = open();
+    // (once the file is read, a load: no open asked)
+    if DOC.get().is_none() && !OPENING.get() {
+        let _ = open();
+    }
     at_start().map_or(core::ptr::null(), core::ptr::from_ref)
 }
 

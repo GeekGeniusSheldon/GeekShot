@@ -1651,8 +1651,11 @@ const LsSettings *game_settings(void);
 
 // The settings as this run started with them (a setting that applies at the next start is read from it): the host's
 // start-time reads, and the renderer's with [`game_settings`] when the host loads it. The settings file is read now
-// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run.
-// Valid for the run. Any thread.
+// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run,
+// but from inside that first read itself: a host function [`open`] calls on its way (the controller the Auto layout
+// asks for, `hos_pad_device`, reads the start's Headset row while no pad has been read yet, as at the open) gets the
+// start's settings where they are made already, else NULL, each setting its default, instead of waiting on the open it
+// is part of. Valid for the run. Any thread.
 const LsSettings *game_settings_at_start(void);
 
 // First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.

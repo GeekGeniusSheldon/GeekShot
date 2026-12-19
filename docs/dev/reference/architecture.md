@@ -1096,14 +1096,15 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
 - **The game hands its values over as a typed snapshot** (`LsSettings`, [`game/settings_abi.h`](../../../game/settings_abi.h),
   generated from the declarations; a keybind is two fields, its key's virtual-key code `<name>` and its controller chord
   `<name>_pad`, a bit `1 << HOS_PAD_*` each of the controller's own inputs, the chord's `a`, `b`, `x` and `y` where the
-  game's faces are bound). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
-  `host/game_settings.h`; `HOS_SETTING_START` for one read once for the run). The renderer reads them where they are
-  used: `settings_now().<field>`, or `settings_start().<field>` for one that takes a restart or is read once for the run
-  (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/` registers an applier (`ON_SETTINGS`) only for an
-  effect run when a value moves, or a value the renderer holds itself (`take_setting`, into `settings/options.h`'s
-  `Options`: a preview in trial, a lock); `apply_settings_snapshot` (`MkwVkRenderer.settings_apply`) runs them, and
-  `settings_init` runs every applier once first, taking the values with no effect (the start pass,
-  `settings_reg::starting()`).
+  game's faces are bound). The host reads a field per use (`HOS_SETTING(field, otherwise)`, `host/game_settings.h`;
+  `HOS_SETTING_START` for one read once for the run, which reads the settings file at its first ask and gives
+  `otherwise` to a host function the game calls on its way through that first read, the Auto layout's `hos_pad_device`).
+  The renderer reads them where they are used: `settings_now().<field>`, or `settings_start().<field>` for one that
+  takes a restart or is read once for the run (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/`
+  registers an applier (`ON_SETTINGS`) only for an effect run when a value moves, or a value the renderer holds itself
+  (`take_setting`, into `settings/options.h`'s `Options`: a preview in trial, a lock); `apply_settings_snapshot`
+  (`MkwVkRenderer.settings_apply`) runs them, and `settings_init` runs every applier once first, taking the values with
+  no effect (the start pass, `settings_reg::starting()`).
 - **Settings flow one way.** The game makes every rule (`longshot-game` `engine_rules.rs`: the Quality presets, Custom,
   Auto (this PC)'s choice at a start, its Render resolution for the upscaler that runs and its tuning in play, a
   low-spec first start, a new install's Output resolution) and keeps every line of the file, the

@@ -25,8 +25,9 @@ static inline int hos_input_held(void) {
     })
 
 /* The setting `field` as this run started with it (game.h game_settings_at_start: the settings file read at the first ask,
-   so from the very start of main on), else `otherwise` with no game (a test's host): what is read once, at the start, or
-   takes a restart */
+   so from the very start of main on), else `otherwise` with no game (a test's host) or when the game itself is in that
+   first read and calls the host (the Auto layout's hos_pad_device): what is read once, at the start, or takes a
+   restart */
 #define HOS_SETTING_START(field, otherwise)                                                                         \
     __extension__({                                                                                                 \
         const LsSettings *hos_s0_ = game_settings_at_start();                                                       \
