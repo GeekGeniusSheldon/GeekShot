@@ -684,11 +684,13 @@ build (`game.builds`), and its release when the version folder has no `longshot_
 Each result is a document with `"format": 1`; within a format, keys are only ever added. `game` is `{"profile",
 "version_dir", "folder", "stamp", "built"}`, or `null` while the profile is not set up: its `profile.json` names no game
 files yet (no `"game"`). The commands answer all the same, for what they can without the game: `installed` lists the
-profile's mods and Longshot's built-in ones, `resolve` the load order of those. While no game folder is built for the
-profile's next start, each built-in mod (from the build's own table: no folder of the game is read) is `installed`'s
-state `not-built` ("not built yet": it comes with the game's build at the next Play), with no `load_order`; a built-in
-script mod's `version` and `manifest` are then `null`. Only `build-state` needs the game: on a profile not set up it
-fails with the code `no_game` (exit status 1).
+profile's mods and Longshot's built-in ones, `resolve` the load order of those (the script built-in mods are read from
+the program, as the game reads them: no folder of the game holds them). While no game folder is built for the
+profile's next start, each built-in mod is `installed`'s state `not-built` ("not built yet": it comes with the game's
+build at the next Play), with no `load_order`; a built-in script mod the next start would not read (one that loads
+only with a mod of the player's, when the profile has none) is then listed from the build's own table, its `version`
+and `manifest` `null`. Only `build-state` needs the game: on a profile not set up it fails with the code `no_game`
+(exit status 1).
 
 - `installed`: `{"format", "game", "list", "skipped", "mods": [...]}` (the mod operations' `installed` too: the
   game's Mods tab, `serve` and the command line read the same document), `mods` in the list's order (the system mods

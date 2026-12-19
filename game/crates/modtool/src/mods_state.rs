@@ -5,9 +5,10 @@
 //! [`read`] runs [`api::loader::Loader::offline`]'s scan, the game's start's finding part, over:
 //!
 //! - the files as the game reads them: the system's, with the builder's mod store laid over them
-//!   ([`api::store_disk::StoreDisk`]), behind a disk that writes nothing ([`ReadOnly`]);
+//!   ([`api::store_disk::StoreDisk`]) and the script built-in mods the program embeds over `<game>/system_mods`
+//!   ([`api::system_disk::SystemDisk`]), behind a disk that writes nothing ([`ReadOnly`]);
 //! - the game folder the profile's next start plays ([`Places`]): `builds/<stamp>` of the version folder for the
-//!   profile's code mods' stamp (`game_files::code_mods::mods_stamp`, the builder's play's own rule), else `builds/default`; its `system_mods/`,
+//!   profile's code mods' stamp (`game_files::code_mods::mods_stamp`, the builder's play's own rule), else `builds/default`; its
 //!   `mod_sites.txt`, `exefs_patches.txt` and `exefs_modules.txt` are what the last build of that folder left;
 //! - the profile (`--profile`): its `profile.json`, `mods/` and `trust.json`, and its `settings/settings.toml` (the
 //!   player's settings file, which a setting kept in the options store is a line of);
@@ -211,7 +212,14 @@ fn read_dev(
 ) -> ModsState {
     let places = Places::of(cx, profile);
     let os: Arc<dyn Disk> = Arc::new(OsDisk);
-    let mut base: Arc<dyn Disk> = Arc::new(api::store_disk::StoreDisk::new(os, &places.store));
+    let store: Arc<dyn Disk> = Arc::new(api::store_disk::StoreDisk::new(os, &places.store));
+    // (the script built-in mods as the game reads them: embedded in the program, over `<game>/system_mods`, which is
+    // in no disk)
+    let mut base: Arc<dyn Disk> = Arc::new(api::system_disk::SystemDisk::new(
+        store,
+        &api::system::embedded_dir(&places.game_dir),
+        api::system_disk::built(),
+    ));
     if let (Some(p), Some(bytes)) = (places.profile.as_deref(), list) {
         base = Arc::new(Overlay { inner: base, path: p.join(profile_mods::FILE), bytes });
     }

@@ -158,6 +158,36 @@ fn installed_shows_every_mod_as_the_game_reads_it() {
     }
 }
 
+/// A built profile lists Longshot's script built-in mods too (Progress, Menu, FPS counter...), as the game reads them:
+/// from the program, with no `system_mods/` in the game folder. Each once, with its manifest, neither `missing` nor
+/// `not-built`: a launcher's Mods page shows what `installed` lists. (The fixture has mods of the player's, so every
+/// one of the table's is read, `mod-inspector`'s "with-mods" too.)
+#[test]
+fn installed_on_a_built_profile_lists_the_script_built_in_mods() {
+    let (_s, b) = fixture("state-installed-script-systems");
+    let r = result(&b, &["installed"]);
+    assert_eq!(r["game"]["built"], true, "builds/default is there");
+    let mods = r["mods"].as_array().unwrap();
+    let table = api::system::table();
+    assert!(table.mods.iter().any(|e| e.name.as_ref() == "progress"), "the player's report: Progress");
+    for e in table.mods.iter() {
+        let id = format!("system/{}", e.name);
+        let rows: Vec<&Value> = mods.iter().filter(|m| m["id"] == id.as_str()).collect();
+        assert_eq!(rows.len(), 1, "{id} is listed once, not {} times", rows.len());
+        let m = rows[0];
+        assert_eq!(
+            (m["kind"].as_str(), m["system"].as_bool(), m["native"].as_bool()),
+            (Some("system"), Some(true), Some(false)),
+            "{m}"
+        );
+        assert_eq!(m["manifest"]["id"], id.as_str(), "its mod.toml, read from the program: {m}");
+        assert!(m["version"].is_string(), "{m}");
+        assert!(!matches!(m["state"].as_str(), Some("missing" | "not-built" | "broken")), "{m}");
+        assert_eq!(m["required"], e.required, "{m}");
+        assert_eq!(m["in_profile"], false, "the fixture's profile.json names no system mod");
+    }
+}
+
 #[test]
 fn installed_says_an_observe_only_mod_asks_nothing_and_has_no_warning() {
     let (s, b) = fixture("state-observe");

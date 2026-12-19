@@ -336,9 +336,9 @@ fn not_built(v: &mut Value) {
     v["load_order"] = Value::Null;
 }
 
-/// The build's script system mods ([`api::system::table`]) the loader did not find, as `installed` entries
-/// `not-built`: their folders come with the game folder's build. `on` is the profile's switch (`entries`), else the
-/// mod's default; their manifests are read only from the build's folders (`null` here).
+/// The build's script system mods ([`api::system::table`]) the loader did not read (one that loads only with a mod of
+/// the player's, when the profile has none), as `installed` entries `not-built`. `on` is the profile's switch
+/// (`entries`), else the mod's default; their manifests are not read (`null` here).
 fn unbuilt_script_mods(st: &ModsState, entries: &[Value]) -> Vec<Value> {
     api::system::table()
         .mods
