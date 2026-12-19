@@ -34,6 +34,7 @@ came. It runs:
 No GPU or game. python -I -B tests/test_precompile_handoff.py --headers <Vulkan-Headers/include> [--cxx clang++] [--arch x86_64]
 """
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -432,7 +433,7 @@ def check_source(fails):
     for needle in ("if (!pre->behind->go_on()) return;", "pre->behind->leave()", "const size_t item = pre->order[i];",
                    "if (!p.compute_state.compare_exchange_strong(none, 1)) {",
                    "p.compute_state.store(made ? 2 : 0, std::memory_order_release);",
-                   "behind = pre->abandoned;", "if (behind && made) pipeline_keep_ready(n.key, made);",
+                   "behind = pre->abandoned;",
                    "pre->slots->begin(slot, item, steady_ns());", "pre->slots->end(slot, steady_ns(), &straggler)",
                    "fallback_compute_pipelines(p)", "const Tagged tagged(graphics_tag(*p));",
                    "quick = precompile_compute_quick(ci);", "if (quick) p.optimize_owed.store(true, std::memory_order_release);",
@@ -449,6 +450,17 @@ def check_source(fails):
                    "                                compile_qos_apply);"):
         if needle not in behind:
             fails.append("precompile_run's behind_worker lacks: " + needle)
+    graphics = part(behind, "if (behind && made) {")
+    graphics = re.sub(r"/\*.*?\*/|//[^\n]*", "", graphics, flags=re.S)
+    if not re.match(r"if \(behind && made\) \{\s*bool\s+let_go\s*=\s*false\s*;", graphics):
+        fails.append("behind_worker must keep eligible graphics pipelines by default after the hand-off")
+    undrawn = part(graphics, "if (pre->drawn_only && !pre->drawn.count(n.key)) {")
+    if "pipeline_let_go(n.key);" not in undrawn or "let_go = true;" not in undrawn:
+        fails.append("behind_worker does not let go of undrawn graphics pipelines in drawn-only mode")
+    disposition = ("if (let_go) vkDestroyPipeline(dev.device, made, nullptr); "
+                   "else pipeline_keep_ready(n.key, made);")
+    if disposition not in " ".join(graphics.split()):
+        fails.append("behind_worker does not keep eligible graphics pipelines ready after the hand-off")
     if "worker_caches::claim(" in behind:
         fails.append("behind_worker claims past the end (worker_caches::claim): a worker waiting for a deferred giant would count "
                      "as one that ran out")

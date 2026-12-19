@@ -12,9 +12,9 @@ each compiler service compiling giants reached 12.7-15.1 GB, the Mac went to cri
   said once each; no more in flight than fit beside the game; play's own giant waits while critical only, still ahead of the
   precompile's; every item built once by workers while the memory comes and goes; system_memory.h's decoding and (macOS) this
   Mac's memory;
-- a fixture cut from vk_replay.cpp's own wait_rec_seq and vk_timeline_wait with a wait that comes back VK_ERROR_DEVICE_LOST: on
-  the Mac said as a lost device, not as a wait that timed out (done 0), and ended there (device_lost); every other platform's
-  lines as they were; a timeout said as before;
+- a fixture cut from vk_replay.cpp's own wait_rec_seq and vk_timeline_wait with a wait that comes back VK_ERROR_DEVICE_LOST:
+  every platform reports the lost device without a timeout line, and only the Mac calls device_lost in the wait;
+  an actual timeout is still reported;
 - a fixture cut from vk_replay.cpp's own device_lost: on the Mac the system memory said and 200 ms given before the end;
 - the source's wiring: the gate on at the hand-off and only under compiler_service, play's wait on the board, the deferral's
   reason, the slow submit and slow frame lines' system memory on the Mac only, and every other platform's text of the waits,
@@ -104,9 +104,8 @@ def check_source(fails):
         fails.append("log_slow_frame: the slow frame line has no system memory on the Mac, or other platforms' line changed")
     if replay.count("system_memory_suffix(") != 2 or replay.count("system_memory_read(") != 1:
         fails.append("vk_replay.cpp: the system memory read somewhere else than the two slow lines and device_lost")
-    # (every other platform compiles the waits, device_lost and the header list as they were: the lost wait's line is the Mac's.
-    # The non-Apple branches are the ones main had before this commit: the spent-time wait, the result kept in wait_rec_result,
-    # and device_lost's report and message)
+    # (only the Mac's wait ends the process; the other waits still use their remaining timeout. Keep the recording result
+    # for vk_timeline_wait and the Mac-only memory report in device_lost.)
     for needle, what in (
             ('#if defined(__APPLE__)\n#include "system_memory.h"', "system_memory.h included off the Mac"),
             ("#else\n    const VkResult res = vkWaitSemaphores(dev.device, &wi, spent < 250000000ull ? 250000000ull - spent : 0);",
@@ -165,6 +164,7 @@ namespace rec { struct Settled { ~Settled() {} }; }
 static bool wait_seq_submitted(uint64_t, uint64_t) { return true; }
 static bool by_recording = true;
 namespace {
+/* TIME_LEFT */
 /* PIECES */
 }
 static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok);
@@ -186,18 +186,16 @@ static void lost_case(bool recording) {
     logs.clear(), lost_calls = 0, by_recording = recording, wait_gives = VK_ERROR_DEVICE_LOST;
     try { vk_timeline_wait(9646); } catch (const Lost&) {}
     const char* where = recording ? "a wait for recording 9646" : "a capture's wait for write-back 9646";
-#if defined(__APPLE__)
-    // (the Mac: said as a lost device and ended there)
     std::string line = std::string(where) + " came back VK_ERROR_DEVICE_LOST";
     if (!said(line.c_str())) std::printf("FAIL: %s: not said as a lost device\n", where), fails++;
     if (said("timed out")) std::printf("FAIL: %s: a lost device said as a wait that timed out (done 0)\n", where), fails++;
-    if (lost_calls != 1) std::printf("FAIL: %s: device_lost ran %d times (expected 1)\n", where, lost_calls), fails++;
+#if defined(__APPLE__)
+    const int expected_lost_calls = 1;
 #else
-    // (every other platform: the waits as they were; a recording's lost wait still reads as one that timed out there)
-    if (said("came back VK_ERROR_DEVICE_LOST") || lost_calls)
-        std::printf("FAIL: %s: the lost wait's line or end off the Mac (device_lost %d)\n", where, lost_calls), fails++;
-    if (recording != said("timed out (done 0)")) std::printf("FAIL: %s: not as before off the Mac\n", where), fails++;
+    const int expected_lost_calls = 0;
 #endif
+    if (lost_calls != expected_lost_calls)
+        std::printf("FAIL: %s: device_lost ran %d times (expected %d)\n", where, lost_calls, expected_lost_calls), fails++;
     for (const auto& l : logs) std::printf("  %s\n", l.c_str());
 }
 int main() {
@@ -293,7 +291,9 @@ def main():
         end = replay.find("} // namespace\nuint64_t vk_timeline_completed()")
         pieces = replay[start:end] if 0 <= start < end else ""
         try:
-            waits = FIXTURE_WAITS.replace("/* PIECES */", pieces) \
+            time_left = block(replay, "uint64_t time_left(uint64_t timeout_ns, uint64_t spent) {")
+            waits = FIXTURE_WAITS.replace("/* TIME_LEFT */", time_left) \
+                .replace("/* PIECES */", pieces) \
                 .replace("/* TIMELINE_WAIT */", block(replay, "void vk_timeline_wait(uint64_t v) {")) \
                 .replace("/* REC_SEQ */", block(replay, "static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {"))
         except ValueError as e:
@@ -316,9 +316,8 @@ def main():
     if fails:
         raise SystemExit("FAIL:\n" + "\n".join(fails))
     print("PASS: behind the game no giant compile starts while the system's memory is short, none is dropped, play's waits only at "
-          "critical pressure; on the Mac a lost device's wait said as one and ended there, the memory said and MoltenVK's line "
-          "given time; "
-          "every other driver and platform as before")
+          "critical pressure; lost waits are reported without a timeout, with the Mac ending the wait there and giving MoltenVK's "
+          "line time")
 
 
 if __name__ == "__main__":

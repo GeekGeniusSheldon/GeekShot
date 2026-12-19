@@ -136,8 +136,8 @@ static void check_all_built(Run& r, const char* what) {
 }
 
 /// (6) The giant compiles (Giants): vk_draw.cpp behind_worker's loop, before the game and behind it, with the real claim_below and
-/// Giants. A giant item (more words than the gate's) waits on the gate until the test opens it and then runs 20 ms (50 ms when it
-/// starts behind the game); every other item takes a millisecond, but `stuck`, which waits for unstick. in_flight counts the
+/// Giants. A giant item waits on the gate until the test opens it, then runs 20 ms (50 ms behind the game) or waits for
+/// the requested small-item overlap. Other items take a millisecond except the one waiting for unstick. in_flight counts the
 /// giants being built as the fake create sees them, whatever the gate counts; behind_in_flight those begun behind the game
 struct GiantRun {
     GiantRun(size_t total, unsigned workers, std::set<size_t> giants, unsigned cap)
@@ -160,7 +160,9 @@ struct GiantRun {
     size_t stuck = ~size_t(0);
     Gate unstick;
     std::atomic<size_t> small_beside_giants{0};   // (small items built behind the game while a giant begun there was in flight)
+    size_t minimum_small_overlap = 0;
     std::mutex mu;
+    std::condition_variable small_progress;
     std::vector<std::pair<size_t, size_t>> deferrals;   // (item, the count its line says)
     const std::vector<uint32_t> runs;                   // (one item at a time, as the compute programs are taken)
     // (the hold behind the game, as behind_worker asks it before each claim: the frames the game has shown, those it waits for and
@@ -228,7 +230,14 @@ struct GiantRun {
                     }
                 }
                 open.wait();
-                std::this_thread::sleep_for(std::chrono::milliseconds(after ? 50 : 20));
+                if (after && minimum_small_overlap) {
+                    std::unique_lock lk(mu);
+                    small_progress.wait_for(lk, std::chrono::seconds(5), [&] {
+                        return small_beside_giants.load() >= minimum_small_overlap;
+                    });
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(after ? 50 : 20));
+                }
                 if (after) behind_in_flight--;
                 in_flight--;
                 if (fail_once.count(i)) {   // (its compile failed: its place given back, then once more alone)
@@ -246,8 +255,11 @@ struct GiantRun {
             } else {
                 if (i == stuck) unstick.wait();
                 if (gate.waiting()) small_while_deferred++;
-                if (handed.load() && behind_in_flight.load() > 0) small_beside_giants++;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (handed.load() && behind_in_flight.load() > 0 && ++small_beside_giants == minimum_small_overlap) {
+                    std::lock_guard lk(mu);
+                    small_progress.notify_all();
+                }
             }
             {   // (the class it is built at: behind the game every run, before it a giant's alone, lowered; the rest the thread's own)
                 const bool giant_item = giants.count(i) != 0;
@@ -344,6 +356,8 @@ static void giants_keep_a_worker() {
     for (size_t g = 40; g < 48; g++) giants.insert(g);
     GiantRun r(200, 4, giants, 4);
     r.stuck = 48;
+    // Wait for measured progress beside a giant, independent of the host timer's granularity.
+    r.minimum_small_overlap = 21;
     CHECK(r.gate.limit() == 3, "keep a worker: %u giants at once among 4 workers, expected 3", r.gate.limit());
     std::vector<std::thread> pool;
     for (unsigned w = 0; w < r.workers; w++) pool.emplace_back([&r] { r.worker(); });
@@ -371,8 +385,8 @@ static void giants_keep_a_worker() {
     r.check("keep a worker", 3);
     CHECK(r.behind_peak.load() == 1, "keep a worker: %d giants at once behind the game on a share of 2 workers (1 expected: one "
           "worker stays on the small items)", r.behind_peak.load());
-    CHECK(r.small_beside_giants.load() > 20, "keep a worker: %zu small items built behind the game beside a giant, expected most of "
-          "the 151 left", r.small_beside_giants.load());
+    CHECK(r.small_beside_giants.load() >= r.minimum_small_overlap, "keep a worker: %zu small items built behind the game beside a "
+          "giant, expected at least %zu", r.small_beside_giants.load(), r.minimum_small_overlap);
     CHECK(r.took_behind.load() <= 2, "keep a worker: %u workers took items behind the game, its share is 2", r.took_behind.load());
     CHECK(r.last_out.load(), "keep a worker: the last worker out behind the game did not say so");
 }
