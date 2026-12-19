@@ -541,6 +541,19 @@ void hos_vk_note_bridge_key_press(unsigned key) {
     if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_BRIDGE, __ATOMIC_RELAXED);
     if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
 }
+/* (the wheel turned in play, not over the UI: each notch (120, as Windows counts it; a touchpad's fractions added up,
+   a turn back starting again) a press of the game's latch alone, under the codes key_names gives the wheel's two ways
+   (WheelUp 0x0E, WheelDown 0x0F, unassigned by Windows): a mod's action may be bound to one. Never the menu's latch:
+   the Insert menu has the wheel as itself. Several notches between two frames are one press. The window's thread only) */
+void hos_vk_note_wheel(int delta) {
+    static int rest;
+    if ((rest > 0 && delta < 0) || (rest < 0 && delta > 0)) rest = 0;
+    rest += delta;
+    if (rest >= 120 || rest <= -120) {
+        __atomic_store_n(&game_key_press[rest > 0 ? 0x0E : 0x0F], 1, __ATOMIC_RELAXED);
+        rest %= 120;
+    }
+}
 void hos_key_take_presses(uint8_t out[32]) {
     memset(out, 0, 32);
     for (unsigned vk = 1; vk < sizeof game_key_press; vk++)

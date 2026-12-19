@@ -67,6 +67,11 @@ if (turbo.held()) { /* ... */ }
 - It needs no permission: it tells the mod only whether its own key or chord is down, a key the player sees and
   rebinds on the mod's page and the **Keybinds** page, and never while the Insert menu or a window has the input (a key
   typed into a text field is the field's). Only `consume` needs `input.write`.
+- The key may be a notch of the wheel, `WheelUp` or `WheelDown` (a depth nudged a notch at a time, a list stepped
+  through): it is never held, so a notch taps an action that is not held, `pressed` and `released` in the same frame.
+  Notches the same way between two frames are one tap, and while the action is held already (its controller chord down)
+  a notch adds nothing. The wheel reaches an action in play only: not while the Insert menu, a game menu or the item
+  wheel takes it, nor while a window of a mod has the pointer over it.
 - `action("turbo", { consume: true })` (needs `input.write`) keeps from the game the buttons the chord's buttons
   press (by the player's bindings) while the chord holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's
   own bindings come first, so pick a key the game's controls do not use.

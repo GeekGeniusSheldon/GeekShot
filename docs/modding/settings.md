@@ -254,9 +254,14 @@ A native (Rust) system mod does the same with `cx.settings().set_locked(key, why
 **Keys** are named as the menu names them: `A` to `Z`, `0` to `9`, `F1` to `F24`, `Num0` to `Num9`, and `Space`,
 `Enter`, `Tab`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Up`, `Right`, `Down`, `Shift`,
 `Ctrl`, `Alt`, `CapsLock`, `LShift`, `RShift`, `LCtrl`, `RCtrl`, `LAlt`, `RAlt`, `Num*`, `Num+`, `Num-`, `Num.`, `Num/`,
-`; = , - . / ` [ \ ] '`, and the mouse's buttons `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5` (one
-table, the `key-names` crate). A `Keybind` listening takes the next key or mouse button pressed (Shift, Ctrl, Alt and
-Caps Lock too); Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: The controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them (the
+`; = , - . / ` [ \ ] '`, the mouse's buttons `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5`, and the
+wheel's notches `WheelUp`, `WheelDown` (one table, the `key-names` crate). A wheel's notch is never held, only pressed:
+an action bound to one that is not held fires `pressed` then `released` in the same frame, a notch a press (several
+the same way between two frames are one), and only while the game has the input (in play; a menu's wheel is the
+menu's). The game's own controls, the engine's keys and Open debug page read keys held or from the menu's queue and
+refuse a wheel name. A `Keybind` listening takes the next key or mouse button
+pressed (Shift, Ctrl, Alt and Caps Lock too), and with `wheel` (a mod's keybind's, in the Mods tab and on the Bindings
+page) a notch of the wheel; Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: The controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them (the
 `binds::chord` crate module, one reader); `Up`, `Down`, `Left`, `Right`, `LStick` and `RStick` are read as the D-pad's and
 the sticks' presses too. The game does not act on a keybind by itself: the mod reads it, or turns it into an action
 with `input.action(id)` of `longshot/input`, which is held while its key or its buttons are down ([Input](input.md)).

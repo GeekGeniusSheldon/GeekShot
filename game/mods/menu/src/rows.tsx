@@ -434,6 +434,10 @@ const editModKey = (tab: ModsHostTab, modId: string, action: string, key: string
 /** A manifest id's row id in the Mods tab's list (what an edit names), system/mods-tab's view.ts rowIdOf. */
 const modRowIdOf = (tab: ModsHostTab, id: string) => tab.mods.find((m) => m.page?.id === id)?.id ?? id;
 
+/** Whether a mod's keybind may be a notch of the wheel: a mod's own action's (it reads presses), never Open debug page's
+ *  (`$debugKey`: read from the renderer's key queue, which the wheel never reaches). */
+const takesWheel = (action: string) => action !== "$debugKey";
+
 /** A keybind's label: one the game gives a mod (its action `$debugKey`: Open debug page) in the menu's language, a
  *  mod's own as the mod wrote or translated it (system/mods-tab's view.ts hostWord), cut to its manifest's 128 bytes
  *  ({@link modLabel}). */
@@ -475,7 +479,7 @@ function ModBindings({ go, skip }: { go: Go; skip: ReadonlySet<string> }) {
         const focus = fitKey(at, ":more");
         return k.setting ? (
           <KitBindingRow key={at} label={label} focusKey={focus} help={help} disabled={!writable}
-            keyValue={k.key ?? ""} padValue={k.pad ?? ""}
+            wheel={takesWheel(k.action)} keyValue={k.key ?? ""} padValue={k.pad ?? ""}
             onKey={(key) => editModKey(tab, k.modId, k.action, key === "" ? null : key, k.pad)}
             onPad={(pad) => editModKey(tab, k.modId, k.action, k.key, pad === "" ? null : pad)}
             onMore={() => go(bindingPage(at, label))} moreLabel={`${label}${more}`} />
@@ -510,7 +514,8 @@ function ModBindingPage({ modId, action }: { modId: string; action: string; go: 
   return (
     <>
       <Field label={t("Key")}>
-        <Keybind label={`${keybindLabel(k)}: ${t("Key")}`} focusKey={`${at}:key`} autoFocus disabled={!writable} value={k.key ?? ""}
+        <Keybind label={`${keybindLabel(k)}: ${t("Key")}`} focusKey={`${at}:key`} autoFocus wheel={takesWheel(action)}
+          disabled={!writable} value={k.key ?? ""}
           onChange={(key) => editModKey(tab, modId, action, key === "" ? null : key, k.pad)} />
       </Field>
       <Field label={t("Button")}>

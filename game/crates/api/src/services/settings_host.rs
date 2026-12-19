@@ -965,6 +965,10 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
             let vk = host_sys::input::key_vk(&name)
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))?;
+            // (the game reads its controls' keys held: the wheel's notches are only pressed, a mod's action's alone)
+            if key_names::press_only(vk) {
+                return Err(ApiError::argument(format!("{name:?}: a control's key is held, and the wheel never is")));
+            }
             Some(vk)
         }
         // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl")
@@ -1628,9 +1632,8 @@ impl Services {
         let Some(row) = self.service_row(key) else { return false };
         let value = match (&row.kind, &row.value) {
             (SettingKind::Text { .. }, _) => SettingValue::Text(text.to_owned()),
-            (SettingKind::Keybind, SettingValue::Keybind { pad, .. })
-                if text.is_empty() || key_names::is_name(text) =>
-            {
+            // (the engine's own keys are read held: never the wheel, which only a mod's action can take)
+            (SettingKind::Keybind, SettingValue::Keybind { pad, .. }) if key_names::is_held_name(text) => {
                 SettingValue::Keybind { key: (!text.is_empty()).then(|| text.to_owned()), pad: pad.clone() }
             }
             _ => return false,
@@ -1652,8 +1655,9 @@ impl Services {
     /// second's would put the first's field back.)
     fn put_service_keybind(&self, key: &str, name: &str, pad: &str) -> bool {
         let Some(row) = self.service_row(key) else { return false };
+        // (the engine's own keys are read held: never the wheel, as put_service)
         if !matches!((&row.kind, &row.value), (SettingKind::Keybind, SettingValue::Keybind { .. }))
-            || !(name.is_empty() || key_names::is_name(name))
+            || !key_names::is_held_name(name)
         {
             return false;
         }
@@ -2473,6 +2477,10 @@ mod tests {
         assert_eq!(options.line("menu_shortcut").as_deref(), Some("F6+home"));
         assert!(!services.put_service_keybind("menu_shortcut", "Nope", ""), "no key by that name");
         assert!(!services.put_service_keybind("menu_shortcut", "", "q"), "no button by that name");
+        // (the engine's keys are read held: the wheel's notches are a mod's action's alone, by every write)
+        assert!(!services.put_service_keybind("menu_shortcut", "WheelUp", ""), "putKeybind: no wheel");
+        assert!(!services.put_service("menu_shortcut", "WheelDown"), "putText: no wheel");
+        assert_eq!(options.line("menu_shortcut").as_deref(), Some("F6+home"), "as it was");
     }
 
     #[test]
@@ -2694,6 +2702,10 @@ mod tests {
         assert!(input_code(0, &j("\"F7\"")).is_err(), "a pad's input by its code");
         assert!(input_code(5, &j("1")).is_err(), "no slot 5");
         assert!(input_code(0, &j("65535")).is_err(), "the clear code is null's");
+        // (a control's key is read held: the wheel's notches, only pressed, are a mod's action's alone)
+        assert_eq!(input_code(2, &j("\"MouseMiddle\"")).expect("a mouse button"), (2, Some(0x04)));
+        assert!(input_code(2, &j("\"WheelUp\"")).is_err(), "the wheel is no control's key");
+        assert!(input_code(3, &j("\"WheelDown\"")).is_err(), "the wheel is no control's key");
     }
 
     /// A choice of the graphics area's, as the settings service gives its row.

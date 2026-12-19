@@ -449,6 +449,8 @@ pub struct NodeProps {
     /// A pad Keybind of one input (`pad: "one"`): its first input pressed is its value, named by its place on the
     /// controller (`south`, `l`, never a face letter): a game control's input.
     pub pad_one: bool,
+    /// A Keybind that takes the wheel's notches too (`WheelUp`, `WheelDown`): a mod's action's, which reads presses.
+    pub wheel: bool,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
@@ -1030,6 +1032,7 @@ impl NodeProps {
                     self.pad =
                         self.pad_one || (on && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
                 }
+                "wheel" => self.wheel = flag(&[K::Keybind])?,
                 "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
                 "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
                 "multiline" => self.multiline = flag(&[K::TextInput])?,

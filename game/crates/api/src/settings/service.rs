@@ -1430,6 +1430,17 @@ impl Settings {
             Some(Ok(v)) => Some(v),
             Some(Err(_)) => return false,
         };
+        // (the debug page's key is read from the renderer's key queue, which the wheel never reaches: a notch of it
+        //  would be a key that opens nothing; a mod's own action reads the game's presses and may take one)
+        if key == DEBUG_KEY
+            && v.as_ref()
+                .and_then(|v| v.get("key"))
+                .and_then(J::as_str)
+                .and_then(key_names::vk)
+                .is_some_and(key_names::press_only)
+        {
+            return false;
+        }
         match self.put(storage, id, m.version, &s, Kept::of(s.store), v.as_ref(), true) {
             Err(e) => {
                 host_sys::log::warn(&format!("mods: {id}: the setting {key} was not changed: {}", e.message));
@@ -2375,6 +2386,29 @@ mod tests {
         assert!(s.player_set(&mut st, "system/x", &m, SOUND_VOLUME, Some("50"), true));
         assert!((s.sound_volume(&st, "system/x", m.version) - 0.25).abs() < 1e-9);
         assert!(s.fire(&main, &mut st, &[("system/x".into(), m)]).is_empty(), "the host's rows tell nothing");
+    }
+
+    /// The "Open debug page" key is read from the renderer's key queue, which the wheel never reaches: a wheel's notch
+    /// is refused there, as a key a mod's own keybind may take.
+    #[test]
+    fn the_debug_pages_key_is_never_the_wheel() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"some/x","name":"X","version":"1.0.0","permissions":["ui.settings"],"settings":[
+                    {"id":"step","type":"keybind","label":"Step"}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "some/x", &m);
+        let wheel = Some(r#"{"key":"WheelUp","pad":null}"#);
+        assert!(!s.player_set(&mut st, "some/x", &m, DEBUG_KEY, wheel, true), "the debug page's: no wheel");
+        assert!(s.player_set(&mut st, "some/x", &m, DEBUG_KEY, Some(r#"{"key":"F9","pad":null}"#), true));
+        assert!(s.player_set(&mut st, "some/x", &m, "step", wheel, true), "a mod's own keybind: the wheel too");
     }
 
     #[test]

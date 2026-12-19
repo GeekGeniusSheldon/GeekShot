@@ -384,9 +384,11 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
       );
     case "keybind": {
       const v = s.value as { key?: string | null; pad?: string | null } | null;
-      // (its key, and its controller's button or chord: the Bindings page's line, the same value)
+      // (its key (the wheel's notches too: an action reads presses; never Open debug page's, `$debugKey`, which the
+      //  renderer's key queue reads and the wheel never reaches), and its controller's button or chord: the Bindings
+      //  page's line, the same value)
       return (
-        <BindingRow {...props} focusKey={props.focusKey ?? `@setting:${s.id}`} keyValue={v?.key ?? ""}
+        <BindingRow {...props} wheel={s.id !== "$debugKey"} focusKey={props.focusKey ?? `@setting:${s.id}`} keyValue={v?.key ?? ""}
           padValue={v?.pad ?? ""} onKey={(key) => set({ key: key === "" ? null : key, pad: v?.pad ?? null })}
           onPad={(pad) => set({ key: v?.key ?? null, pad: pad === "" ? null : pad })} />
       );

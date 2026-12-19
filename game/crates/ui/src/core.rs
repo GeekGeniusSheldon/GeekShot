@@ -5322,7 +5322,8 @@ impl Core {
         self.pointer_at = p;
         // (a Keybind that listened before this tick takes a mouse button pressed now as its key, and the click does
         //  nothing else; the click that started it is never its key: it began in an earlier tick's pointer. A pad
-        //  Keybind takes no mouse button: the click stops it and is a click)
+        //  Keybind takes no mouse button: the click stops it and is a click. With wheel (a mod's action's), a notch of
+        //  the wheel is its key too, and scrolls nothing)
         if let Some(k) = self.widgets.listening
             // During playback any live clicks left by pause_controls belong to independent windows.
             && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
@@ -5334,8 +5335,19 @@ impl Core {
         } else if let Some(k) = self.widgets.listening
             // During playback any live clicks left by pause_controls belong to independent windows.
             && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
-            && let Some(name) =
-                key_names::MOUSE.iter().find(|(b, _)| inp.pressed & b != 0).and_then(|(_, code)| key_name(*code))
+            && let Some(name) = key_names::MOUSE
+                .iter()
+                .find(|(b, _)| inp.pressed & b != 0)
+                .map(|(_, code)| *code)
+                .or_else(|| {
+                    let wheel = self.listening_node().is_some_and(|n| n.props.wheel && !n.props.pad);
+                    (wheel && inp.wheel[1] != 0.0).then_some(if inp.wheel[1] > 0.0 {
+                        key_names::WHEEL_UP
+                    } else {
+                        key_names::WHEEL_DOWN
+                    })
+                })
+                .and_then(key_name)
         {
             self.set_listening(None);
             self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(name));

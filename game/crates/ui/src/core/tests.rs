@@ -4640,6 +4640,56 @@ fn a_listening_keybind_takes_the_mouse_side_buttons() {
     }
 }
 
+/// A Keybind with wheel (a mod's action's) listening takes a notch of the wheel as WheelUp or WheelDown; one without
+/// (the game's controls, read held) lets the wheel by and keeps listening.
+#[test]
+fn a_listening_keybind_with_wheel_takes_a_notch_and_one_without_does_not() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 120}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "wheel": true}],
+        ["create", 3, "Keybind", {"style": 91, "onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let changes = |u: &mut Ui, node: u32| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == node && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    for (turn, name) in [(1.0, "WheelUp"), (-1.0, "WheelDown")] {
+        u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+        assert_ne!(u.core.output().flags & out::LISTENS, 0, "listening");
+        changes(&mut u, 2);
+        u.tick(&Input { wheel: [0.0, turn], ..Input::default() });
+        assert_eq!(changes(&mut u, 2), [Payload::Text(name.into())], "{name}");
+        assert_eq!(u.core.output().flags & out::LISTENS, 0, "{name}: it has its key");
+    }
+    // (the one without wheel: the notch is no key, and it still listens for one)
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    assert_eq!(u.core.focused().1, Some((1, 3)), "the second Keybind");
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    changes(&mut u, 3);
+    u.tick(&Input { wheel: [0.0, 1.0], ..Input::default() });
+    assert!(changes(&mut u, 3).is_empty(), "no wheel key without wheel");
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "still listening");
+}
+
+/// A pad Keybind listens for the controller's inputs: given wheel too, a notch of the wheel is no input of its own, and
+/// it keeps listening (the caller wants a controller's button, never WheelUp).
+#[test]
+fn a_pad_keybind_with_wheel_lets_the_wheel_by() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 120}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": true, "wheel": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "listening");
+    u.core.take_events();
+    u.tick(&Input { wheel: [0.0, 1.0], ..Input::default() });
+    let changes: Vec<Payload> =
+        u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).map(|e| e.payload).collect();
+    assert!(changes.is_empty(), "no WheelUp for a controller's input: {changes:?}");
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "still listening");
+}
+
 /// A pad Keybind (`pad`: a keybind setting's second field in the Mods tab) takes the controller's buttons, never a key
 /// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The inputs pressed while it
 /// listens are its chord, named by `binds::chord::name` once all are let go; the button held as it began (the A that

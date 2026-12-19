@@ -97,5 +97,30 @@ int main(void) {
     /* Alt itself is a press (a Fast-forward key may be it), its own modifier set as SDL sends it; not its repeat */
     key_down(226, 0, 0x100), key_down(230, 0, 0x200), key_down(226, 1, 0x100);
     CHECK(ff_alt == 2);
+    /* the wheel in play (hos_vk_note_wheel, the windows' wheel case): a notch (120) a press of the game's latch under
+       WheelUp (0x0E: byte 1, bit 6) or WheelDown (0x0F: bit 7), read once (hos_key_take_presses); never the menu's
+       queue (the Insert menu has the wheel as itself) */
+    uint8_t got[32];
+    hos_key_take_presses(got);
+    hos_vk_note_wheel(60);
+    hos_key_take_presses(got);
+    CHECK(!(got[1] & 0xC0));                    /* half a notch: no press yet */
+    hos_vk_note_wheel(60);
+    hos_key_take_presses(got);
+    CHECK(got[1] == 0x40);                      /* the rest of it: WheelUp */
+    hos_key_take_presses(got);
+    CHECK(!(got[1] & 0xC0));                    /* taken once */
+    hos_vk_note_wheel(120), hos_vk_note_wheel(120), hos_vk_note_wheel(120);
+    hos_key_take_presses(got);
+    CHECK(got[1] == 0x40);                      /* several notches between two reads: one press */
+    hos_key_take_presses(got);
+    CHECK(!(got[1] & 0xC0));
+    hos_vk_note_wheel(60), hos_vk_note_wheel(-40), hos_vk_note_wheel(-40);
+    hos_key_take_presses(got);
+    CHECK(!(got[1] & 0xC0));                    /* a turn back starts again: 80 of the 120 down */
+    hos_vk_note_wheel(-40);
+    hos_key_take_presses(got);
+    CHECK(got[1] == 0x80);                      /* WheelDown */
+    CHECK(!take(0x0E) && !take(0x0F));          /* the menu's queue: nothing */
     return 0;
 }

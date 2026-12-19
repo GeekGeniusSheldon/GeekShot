@@ -534,6 +534,8 @@
  "Right Shift": "右Shift",
  "Right button": "右ボタン",
  "Right click": "右クリック",
+ "Wheel up": "ホイール上",
+ "Wheel down": "ホイール下",
  "Right stick press": "右スティック押し込み",
  "Robust buffers": "ロバストバッファー",
  "Runs the game as the console docked or handheld. Applies after a restart.": "本体のTVモードまたは携帯モードとしてゲームを動かします。再起動後に反映されます。",

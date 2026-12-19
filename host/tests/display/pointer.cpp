@@ -134,6 +134,7 @@ static LONG game_menu_mouse;   // (a game menu has the mouse, the Insert menu cl
 [[maybe_unused]] static LONG64 gm_mouse_ns;   // (the idle delay restarts when the capture is let go, host/display.c)
 static LONG play_wheel;
 static LONG64 play_wheel_ns;
+int wheel_notes;void hos_vk_note_wheel(int d){wheel_notes+=d;}   // (host/rx_backend.c: the wheel in play, a press of a mod's action)
 static int captured_before_menu, esc_had_capture;   // (Esc's note: host/display.c)
 // (the builder's clip_cursor, asked when the window's own ClipCursor is refused: clip() here never is; host/display.c)
 [[maybe_unused]] static int builder_clip;
@@ -231,6 +232,7 @@ LRESULT left_event(HWND w, LPARAM lp) { switch((int)WM_LBUTTONDOWN) {
 }
 
 namespace sdl {
+int wheel_notes;void hos_vk_note_wheel(int d){wheel_notes+=d;}   // (host/rx_backend.c: the wheel in play, a press of a mod's action)
 [[maybe_unused]] static HosPointer pointer = HOS_POINTER_INIT;
 [[maybe_unused]] static int mouse_captured, ptr_in = 1, hos_posix_window[4] = {1, 0, 0, 0};
 [[maybe_unused]] static uint32_t ptr_held;
@@ -430,10 +432,11 @@ int main() {
     CHECK(!win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel) && !pressed);
     win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
     CHECK(win::hos_mouse_pointer(&out) && out.wheel==1);
+    CHECK(win::wheel_notes==0);   // (over the UI: the menu's wheel, no key's)
     win::menus_mouse(win::hwnd,0,0);win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
-    CHECK(win::play_wheel==120);
+    CHECK(win::play_wheel==120 && win::wheel_notes==0);   // (the item carousel reads it: its notch alone, no action's)
     win::play_wheel_ns=-1000000000;win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
-    CHECK(win::play_wheel==120);
+    CHECK(win::play_wheel==120 && win::wheel_notes==120);   // (in play, no screen reading it: a mod's action's)
     win::menus_mouse(win::hwnd,0,1);win::game_menu_press(MAKELPARAM(10,20),HOS_MOUSE_LEFT);
     win::mouse_capture(win::hwnd,1);
     CHECK(!win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel) && !pressed && !wheel);
@@ -693,9 +696,19 @@ int main() {
     // (the wheel at the point the window's events had reached as it turned, not the cursor's now: SDL2's wheel event
     //  carries none)
     sdl::ptr_ev_x=40;sdl::ptr_ev_y=50;sdl::x=400;sdl::y=300;sdl::wheel_ev(1);
-    CHECK(sdl::hos_mouse_pointer(&out) && out.wheel==1);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.wheel==1 && sdl::wheel_notes==0);
     sdl::ptr_ev_x=400;sdl::ptr_ev_y=300;sdl::x=40;sdl::y=50;sdl::wheel_ev(1);   // (turned off the window: not the UI's)
-    CHECK(!sdl::hos_mouse_pointer(&out) || !out.wheel);
+    CHECK((!sdl::hos_mouse_pointer(&out) || !out.wheel) && sdl::wheel_notes==120);   // (in play: a notch for a mod's action)
+    // (a game menu open, the pointer off the UI: never a mod's action; SDL3's fractions of a notch add up to one)
+    sdl::game_menu_open=1;sdl::wheel_ev(1);
+    CHECK(sdl::wheel_notes==120);
+    sdl::game_menu_open=0;for(int i=0;i<7;i++) sdl::wheel_ev(0.143f);
+    CHECK(sdl::wheel_notes==240);
+    // (a turn back drops the rest: 119.5 units up gives 119 and keeps a half, a whole notch down after it is -120)
+    sdl::wheel_notes=0;sdl::wheel_ev(119.5f/120);
+    CHECK(sdl::wheel_notes==119);
+    sdl::wheel_ev(-1);
+    CHECK(sdl::wheel_notes==119-120);
     // (an event with its own point (SDL3, SDL2 2.26+): that point, the events' one before it and the cursor's now
     //  elsewhere; and a move published before the read: the notch keeps it)
     sdl::x=400;sdl::y=300;sdl::wheel_ev_at(1,40,50);
