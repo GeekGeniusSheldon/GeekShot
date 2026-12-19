@@ -122,6 +122,23 @@ void hos_mem_init(uint64_t image_end) {
 #endif
 }
 
+/* (longshot, #4278) A render-target pool past 900 MB (outputs above 4K, widened 4K, or HOS_RT_POOL_MB) grows the game's
+   Graphics child heap inside ModuleSystem byte for byte; under the 9809 MB default total, 1000+ MB left ModuleSystem
+   short of save-slots' caption reserve at boot. Grow the automatic total by the excess, rounded up to AllocateMemoryBlock's
+   2 MB alignment so odd-MB pools (1373 MB at 7680x2160, 915 MB at 5120x2160) never leave ModuleSystem 1 MB tighter. */
+void hos_mem_fit_rt_pool(uint64_t pool) {
+#ifndef A64_MEM_ZERO
+    const uint64_t cap = 900ULL << 20;
+    const uint64_t top = HOS_SPACE_END < 0x3000000000ULL ? HOS_SPACE_END : 0x3000000000ULL;   /* below VAMM (hos_svc.c) */
+    const uint64_t max_total = top > HOS_HEAP_BASE ? top - HOS_HEAP_BASE : 0;
+    if (HOS_SETTING_START(memory_mb, 0) <= 0 && pool > cap && hos_total_memory + 0x1FFFFFULL < max_total &&
+        pool - cap <= max_total - hos_total_memory - 0x1FFFFFULL)
+        hos_total_memory += ((pool - cap) + 0x1FFFFFULL) & ~0x1FFFFFULL;
+#else
+    (void)pool;
+#endif
+}
+
 uint64_t hos_region_floor(void) { return region_floor; }
 
 /* (longshot, the control bridge: host/control.c) Whether [addr, addr + size) is wholly inside memory the runtime has

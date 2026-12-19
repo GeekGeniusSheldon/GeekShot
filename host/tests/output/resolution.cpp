@@ -57,7 +57,7 @@ static int run_case(const std::string& name) {   // "mode w h pool saves"
     auto need = [&](bool ok, int line) { if (!ok) printf("FAIL %d\n", line), bad = 1; };
     need(output_mode() == (mode != 0), __LINE__);
     need(hos_output_size(0) == w && hos_output_size(1) == h, __LINE__);
-    const bool sixteen = pool + 84 <= 900;   // (512 MB at least, 900 above 4K; Highest's 4096 sun shadows' 84 MB within 900)
+    const bool sixteen = pool + 84 <= 900;   // (512 MB at least, scaled past 4K; Highest's 4096 sun shadows' 84 MB within 900)
     need(hos_rt_pool_size(305ull << 20) == ((uint64_t)(sixteen ? pool + 84 : pool) << 20), __LINE__);
     if (w == 5120 && h == 1440) {
         need(hos_shadow_res_granted == (sixteen ? 4096u : 0u), __LINE__);
@@ -82,7 +82,7 @@ TEST_CASE("the output size from the options file and the run") {
         {"2", 0, nullptr, 3, 3840, 2160, 687, "3840x2160"},
         {"3", 0, nullptr, 1, 1920, 1080, 512, "1920x1080"},
         {"4", 0, nullptr, 4, 5120, 1440, 610, "5120x1440"},
-        {"5", 0, nullptr, 5, 5120, 2880, 900, "5120x2880"},   // (#1670's 5K)
+        {"5", 0, nullptr, 5, 5120, 2880, 1220, "5120x2880"},   // (#1670's 5K, #4278: scaled past 900 MB)
         {"6", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},
         {"1", 0, "3", 1, 1920, 1080, 512, "1920x1080"},
         {"3", 1, "3", 0, 2560, 1440, 512, "2048x1152"},   // (handheld: the game's own)
@@ -91,21 +91,21 @@ TEST_CASE("the output size from the options file and the run") {
         {"1920x1080", 0, nullptr, 1, 1920, 1080, 512, "1920x1080"},
         {"3840x2160", 0, nullptr, 3, 3840, 2160, 687, "3840x2160"},
         {"5120X1440", 0, nullptr, 4, 5120, 1440, 610, "5120x1440"},
-        {"5120x2880", 0, nullptr, 5, 5120, 2880, 900, "5120x2880"},
+        {"5120x2880", 0, nullptr, 5, 5120, 2880, 1220, "5120x2880"},
         {"3440x1440", 0, nullptr, 6, 3440, 1440, 512, "3440x1440"},   // (the player's own)
         {"1366x768", 0, nullptr, 6, 1360, 768, 512, "1360x768"},   // (a multiple of 8, down)
-        {"5120x2160", 0, nullptr, 6, 5120, 2160, 900, "5120x2160"},
-        {"0", 0, "5120x2880", 5, 5120, 2880, 900, "5120x2880"},
+        {"5120x2160", 0, nullptr, 6, 5120, 2160, 915, "5120x2160"},
+        {"0", 0, "5120x2880", 5, 5120, 2880, 1220, "5120x2880"},
         {"2560x1080", 0, nullptr, 6, 2560, 1080, 512, "2560x1080"},
         {"2560x1600", 0, nullptr, 6, 2560, 1600, 512, "2560x1600"},
         {"320x200", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (out of range: the game's own)
         {"9999x9999", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},
         {"7680x4320", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (more than 7680x2160's pixels)
-        {"6144x2560", 0, nullptr, 6, 6144, 2560, 900, "6144x2560"},
-        {"7680x2160", 0, nullptr, 6, 7680, 2160, 900, "7680x2160"},
+        {"6144x2560", 0, nullptr, 6, 6144, 2560, 1302, "6144x2560"},
+        {"7680x2160", 0, nullptr, 6, 7680, 2160, 1373, "7680x2160"},
         {"640x4320", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (narrower than 5:4)
         {"5760x1080", 0, nullptr, 6, 5760, 1080, 515, "5760x1080"},
-        {"7680x1440", 0, nullptr, 6, 7680, 1440, 900, "7680x1440"},
+        {"7680x1440", 0, nullptr, 6, 7680, 1440, 915, "7680x1440"},
         {"7688x1440", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (wider than 48:9)
         {"3840 x 2160", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (not a size)
         {"abc", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},

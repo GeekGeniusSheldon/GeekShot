@@ -95,10 +95,42 @@ between = ["static int commit_wait(void *p, SIZE_T size)", "/* A crash nothing h
 source = "host/mkw_glue.c"
 between = ["    AddVectoredExceptionHandler(1, commit_on_touch);", "    AddVectoredExceptionHandler(0, report_fatal);"]
 
-# (batch 33-34: the render-target pool's size)
+# (batch 33-34: the render-target pool's size, and the console total grown past 900 MB, #4278)
 [memory_rt_pool]
 source = "host/nn_applet.c"
-block = "uint64_t hos_rt_pool_size(uint64_t game)"
+between = ["volatile uint32_t hos_shadow_res_granted;", "HLE(_ZN2nn2oe16GetOperationModeEv)"]
+
+[[memory_rt_pool.mutant]]
+name = "render-target pool capped at 900 MB above 4K"
+replace = [["unclamped > ceiling ? ceiling : unclamped", "unclamped > most ? most : unclamped"]]
+
+[[memory_rt_pool.mutant]]
+name = "explicit memory_mb leaves automatic pool unclamped"
+replace = [["mem_mb > 0 ? most + (room > extra ? room - extra : 0) : UINT64_MAX", "UINT64_MAX"]]
+
+[[memory_rt_pool.mutant]]
+name = "forced sun shadow room added on top of fixed memory_mb ceiling"
+replace = [["room > extra ? room - extra : 0", "room"]]
+
+[memory_hos_mem_init]
+source = "host/hos_mem.c"
+between = ["void hos_mem_init(uint64_t image_end) {", "uint64_t hos_region_floor(void)"]
+
+[[memory_hos_mem_init.mutant]]
+name = "console total left at 9809 MB past 900 MB"
+replace = [["HOS_SETTING_START(memory_mb, 0) <= 0 && pool > cap", "0"]]
+
+[[memory_hos_mem_init.mutant]]
+name = "odd-MB pool excess not rounded up to 2 MB"
+replace = [["((pool - cap) + 0x1FFFFFULL) & ~0x1FFFFFULL", "pool - cap"]]
+
+[memory_boot_total]
+source = "host/hos_main.c"
+between = ["            hos_aspect_ratio = hos_wide_ratio;\n        }\n    }\n", "    if (hos_game_module_path())"]
+
+[[memory_boot_total.mutant]]
+name = "boot skips growing console total for render-target pool"
+replace = [["if (!hos_game_is_mkw())", "if (0)"]]
 
 # (udmabuf: hos_main.c's /dev/udmabuf start-up check, issue 1135)
 [udmabuf_check]

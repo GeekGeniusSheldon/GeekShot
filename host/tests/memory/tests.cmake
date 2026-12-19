@@ -27,8 +27,9 @@ ls_test(posix_thread_oom SOURCES thread_oom.c NO_DOCTEST CUTS alloc_thread_oom a
 # that refuses a commit limit (some CI runners, Wine) can't make one)
 ls_test(stack_commit SOURCES stack_commit.cpp stack_commit.c NO_DOCTEST CUTS stack_commit stack_commit_handlers
         LIBS user32 FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -O1 -Wno-unused-function NEEDS windows LABELS may_skip TIMEOUT 300)
-# (batch 33-34: the render-target pool's size)
-ls_test(rt_pool SOURCES rt_pool.c NO_DOCTEST CUTS memory_rt_pool LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -std=c11 -O2)
+# (batch 33-34: the render-target pool's size, and the console total grown past 900 MB, #4278)
+ls_test(rt_pool SOURCES rt_pool.c NO_DOCTEST CUTS memory_rt_pool memory_hos_mem_init memory_boot_total
+        LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -std=c11 -O2 WARN)
 # (batch 35-36: /dev/udmabuf at start-up: the memfd window without size_limit_mb, issue 1135; the permission warning once)
 foreach(c limit 0 1 2 3 4)
   ls_test(udmabuf_${c} SOURCES udmabuf.c NO_DOCTEST CUTS udmabuf_check ARGS ${c} FLAGS -std=c11 -Wno-unused-function WARN NEEDS linux)

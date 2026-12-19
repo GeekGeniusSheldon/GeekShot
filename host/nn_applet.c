@@ -167,7 +167,7 @@ static int handheld(void) {
 }
 /* (longshot) The Insert menu's Output resolution (output_res=, the run's LONGSHOT_SET over it), docked only: a size, "<width>x<height>",
    each side a multiple of 8 (rounded down to one), at least 640 x 360, at most 7680 x 2160's pixels (a 32:9 monitor's native
-   size; the render targets' pool, hos_rt_pool_size, stays at 900 MB above 3840 x 2160's pixels) and between 5:4 and 48:9 in
+   size; hos_rt_pool_size scales the render targets' pool with it and hos_mem_fit_rt_pool grows the console's total past 900 MB) and between 5:4 and 48:9 in
    shape (host/hos_main.c's screen shapes); anything
    else is the game's own size, said in the log. The menu offers 2048x1152 and the screen's display modes (game/crates/api/src/services/output.rs;
    where they are not known 1920x1080, 2560x1440, 3840x2160, 5120x1440 and 5120x2880), and any other size as its own choice. The numbers it saved before are read as their sizes: 0 the game's
@@ -235,14 +235,15 @@ uint32_t hos_output_size(int height) {
    hos_wide_out, the output's height at the screen's shape, within the widening budget: 7680 x 2160 for a 32:9 screen at the 4K output, twice the pixels the pool
    was scaled for, or the game crashes as Kokiri Forest loads, a null pointer or "texture handle ids -1");
    Castle Town's guard-house conversation/camera crashes with 305 MB at 2560 x 1440 and passes with 512 MB.
-   Keep at least 512 MB by default; larger scaled pools and an explicit HOS_RT_POOL_MB=<MB> still win. An output with more pixels
-   than 3840 x 2160 (a size of the player's own, up to 7680 x 2160's pixels: hos_output_parse) keeps its pool to 900 MB:
-   5120 x 2880 scales to 1220 MB and 7680 x 2160 to about 1373 MB, and 1220 and 1000 MB both failed the game's own reservation
-   at boot; at 900 MB 5120 x 2880 boots and plays with the 3D at the full size. 7680 x 2160 uses that same 900 MB. */
+   Keep at least 512 MB by default; larger scaled pools and an explicit HOS_RT_POOL_MB=<MB> still win. Above 900 MB
+   (5120 x 2880 scales to 1220 MB, where a 900 MB cap ran out of render-target memory in the Kokiri Forest exit cutscene,
+   #4278, and 7680 x 2160 scales to 1373 MB), hos_mem_fit_rt_pool grows automatic Game memory (9809 MB) by the excess
+   over 900 MB so Graphics does not starve ModuleSystem at boot; when Game memory (memory_mb / HOS_MEMORY_MB) is fixed,
+   the automatic pool stays within what that total accommodates over 9809 MB (900 MB at <= 9809 MB). */
 /* (issue 2274) The sun's shadow size past 3072 the pool has room for (game/mods/shadows, host/shadow_res.h): Highest's
    for the picture's shape (none at 16:9 and narrower, the game's 3072; 4512 at 21:9, 5120 at 32:9), or HOS_SHADOW_RES's; 0 none. Set with the pool's size. */
 volatile uint32_t hos_shadow_res_granted;
-uint64_t hos_rt_pool_size(uint64_t game) {
+static uint64_t rt_pool_bytes(uint64_t game, uint32_t *granted_out, uint64_t *extra_out) {
     const char *e = getenv("HOS_RT_POOL_MB");
     extern volatile uint64_t hos_wide_out;
     const uint64_t wide = hos_wide_out, wide_px = (wide >> 32) * (wide & 0xffffffffULL);
@@ -250,16 +251,31 @@ uint64_t hos_rt_pool_size(uint64_t game) {
     if (wide_px > px) px = wide_px;
     const uint64_t scaled = px > 2560 * 1440 ? (game * px / (2560 * 1440) + 0xfffff) & ~0xfffffULL : game;
     const uint64_t minimum = 512ULL << 20, most = 900ULL << 20;
-    const int big = (uint64_t)hos_output_size(0) * hos_output_size(1) > 3840ULL * 2160;
-    const uint64_t pool = e ? strtoull(e, NULL, 0) << 20 : scaled < minimum ? minimum : big && scaled > most ? most : scaled;
+    const uint64_t unclamped = scaled < minimum ? minimum : scaled;
     /* (issue 2274) Room for the sun's larger shadow map: HOS_SHADOW_RES's size, or Highest's for the picture's shape; an
-       explicit HOS_RT_POOL_MB is taken as it is, and the wide size only while the pool stays within the 900 MB most */
+       explicit HOS_RT_POOL_MB is taken as it is, and the wide size only while the pool stays within 900 MB */
     const int forced = game_shadow_res_switch(getenv("HOS_SHADOW_RES"));
     uint32_t sun = forced > 0 ? (uint32_t)forced : forced < 0 ? 0 : game_shadow_res_wide((uint32_t)wide, (uint32_t)(wide >> 32));
     uint64_t extra = e || !sun ? 0 : hos_shadow_res_extra(sun);
-    if (forced == 0 && (e || (extra && pool + extra > most))) sun = 0, extra = 0;
-    hos_shadow_res_granted = sun > HOS_SHADOW_RES_GAME ? sun : 0;
-    const uint64_t v = pool + extra;
+    if (forced == 0 && (e || (extra && unclamped + extra > most))) sun = 0, extra = 0;
+    const int mem_mb = HOS_SETTING_START(memory_mb, 0);
+#ifdef A64_MEM_ZERO
+    const uint64_t ceiling = most;
+#else
+    const uint64_t room = mem_mb > 9809 ? ((uint64_t)(mem_mb - 9809) << 20) & ~0x1FFFFFULL : 0;
+    const uint64_t ceiling = mem_mb > 0 ? most + (room > extra ? room - extra : 0) : UINT64_MAX;
+#endif
+    const uint64_t pool = e ? strtoull(e, NULL, 0) << 20 : unclamped > ceiling ? ceiling : unclamped;
+    if (granted_out) *granted_out = sun > HOS_SHADOW_RES_GAME ? sun : 0;
+    if (extra_out) *extra_out = extra;
+    return pool + extra;
+}
+uint64_t hos_rt_pool_planned(uint64_t game) { return rt_pool_bytes(game, NULL, NULL); }
+uint64_t hos_rt_pool_size(uint64_t game) {
+    uint32_t granted = 0;
+    uint64_t extra = 0;
+    const uint64_t v = rt_pool_bytes(game, &granted, &extra);
+    hos_shadow_res_granted = granted;
     static int logged;
     if (!logged++ && extra)
         hos_log("applet: render target pool %llu MB (the game's %llu MB; %llu MB for the sun's %u shadows)", (unsigned long long)(v >> 20),

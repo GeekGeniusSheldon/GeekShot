@@ -978,6 +978,9 @@ static int game_main(int argc, char **argv) {
             hos_aspect_ratio = hos_wide_ratio;
         }
     }
+#ifndef A64_MEM_ZERO
+    if (!hos_game_is_mkw()) hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));
+#endif
     hos_log("boot: image %zu MB at %#llx, %llu MB of memory for the game", n >> 20, IMAGE_BASE,
             (unsigned long long)(hos_total_memory >> 20));
     if (hos_game_module_path()) hos_log("boot: the game module %s", hos_game_module_path());
