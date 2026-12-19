@@ -16,7 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use api::services::map::MapGame;
 use game_core::map::{
     CursorEvent, GameIcon, GameIconKind, IconSelector, LayerKey, MapKind, MapView, Marker, MarkerState, Override,
-    Picture, Placement, Rect, Screen, ScreenChange, Show, Spot, Target,
+    Picture, Placement, Rect, Screen, ScreenChange, Show, Spot, Target, same_target,
 };
 use serde_json::{Value as J, json};
 
@@ -88,6 +88,9 @@ impl State {
                 .find(|k| self.shown(*k).is_some_and(|s| s.screen.page == page && (s.screen.open || !open_only)))
         };
         let screen = showing(true).or_else(|| showing(false)).unwrap_or(MapKind::Pause);
+        // (drawn by an open screen on an area page, on its floor)
+        let drawing = showing(true).and_then(|k| self.shown(k)).filter(|s| s.screen.view == MapView::Area);
+        let floor = drawing.and_then(|s| s.screen.floor);
         let on = |o: &&Override| o.on.is_none_or(|k| k == screen);
         icons
             .iter()
@@ -116,6 +119,9 @@ impl State {
                 // (the game draws a tick only once it is taken, whatever an override says)
                 if matches!(i.kind, GameIconKind::Skull | GameIconKind::Heart) && !i.done {
                     i.shown = false;
+                }
+                if !i.shown || drawing.is_none() || i.spot.floor.zip(floor).is_some_and(|(a, b)| a != b) {
+                    i.drawn = None;
                 }
                 i
             })
@@ -153,8 +159,9 @@ impl State {
                 take(d(&m.spot), Target::Marker { layer: k.clone(), id: m.id.clone() });
             }
         }
-        for i in self.icons(&s.screen.page).into_iter().filter(|i| i.shown) {
-            let dist = d(&i.spot);
+        for i in self.icons(&s.screen.page) {
+            let Some(xz) = i.drawn else { continue };
+            let dist = d(&Spot { xz, ..i.spot.clone() });
             take(dist, Target::Game(i));
         }
         best.map(|b| b.1)
@@ -237,19 +244,26 @@ impl FakeMap {
                 "other" => GameIconKind::Other,
                 k => return Err(format!("map.page: no icon kind {k:?}")),
             };
-            let xz = i.get("xz").and_then(J::as_array).ok_or("map.page: an icon's xz is [x, z]")?;
-            let n =
-                |k: usize| xz.get(k).and_then(J::as_f64).map(|v| v as f32).ok_or("map.page: an icon's xz is [x, z]");
+            let pair = |key: &str| -> Result<Option<[f32; 2]>, String> {
+                let Some(v) = i.get(key) else { return Ok(None) };
+                let n = |k: usize| v.get(k).and_then(J::as_f64).map(|v| v as f32);
+                match (n(0), n(1)) {
+                    (Some(x), Some(z)) => Ok(Some([x, z])),
+                    _ => Err(format!("map.page: an icon's {key} is [x, z]")),
+                }
+            };
+            let xz = pair("xz")?.ok_or("map.page: an icon's xz is [x, z]")?;
             icons.push(GameIcon {
                 kind,
                 placement: i.get("placement").and_then(J::as_str).map(str::to_ascii_lowercase),
                 spot: Spot {
                     page: page.clone(),
-                    xz: [n(0)?, n(1)?],
+                    xz,
                     floor: i.get("floor").and_then(J::as_i64).and_then(|f| i32::try_from(f).ok()),
                 },
                 shown: i.get("shown").and_then(J::as_bool).unwrap_or(true),
                 done: i.get("done").and_then(J::as_bool).unwrap_or(false),
+                drawn: Some(pair("drawn")?.unwrap_or(xz)),
             });
         }
         self.lock().pages.insert(page, (floors, icons));
@@ -348,8 +362,13 @@ impl FakeMap {
         ];
         st.cursor = Some(p);
         let t = st.target(p, 24.0);
-        if t != st.focused {
-            st.focused.clone_from(&t);
+        // (as the game's cursor: the same target moved or changed is not focused again)
+        let moved_on = match (&t, &st.focused) {
+            (Some(a), Some(b)) => !same_target(a, b),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        st.focused.clone_from(&t);
+        if moved_on {
             st.events.push(CursorEvent::Focused(t));
         }
         Ok(J::Null)

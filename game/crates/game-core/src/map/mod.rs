@@ -175,6 +175,10 @@ pub struct GameIcon {
     pub shown: bool,
     /// The game draws it as done (ticked, opened).
     pub done: bool,
+    /// Where the screen showing its page draws it now, on the page as `spot.xz`: its picture's middle, which is off its
+    /// spot for the boss room (its face beside its door), the Water Temple's tablets and the Magic Bean seller. `None`
+    /// while no screen draws it.
+    pub drawn: Option<[f32; 2]>,
 }
 
 /// How an override shows an icon.

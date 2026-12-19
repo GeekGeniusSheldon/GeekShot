@@ -533,6 +533,8 @@ fn an_override_the_game_cannot_draw_is_refused() {
             assert!(e.message.contains("chest: show and done"), "{}", e.message);
         }
     }
+    // (a place shown always, found or not)
+    MapApi::r#override(&s, &mut cx, &j(json!("facility")), &opts(MapShow::Always, None)).unwrap();
     // (a placement's icon by its kind, once a page the game loaded has it: a tablet's by its kind only)
     stand.seen().icons = vec![gm::GameIcon {
         kind: gm::GameIconKind::Tablet,
@@ -540,6 +542,7 @@ fn an_override_the_game_cannot_draw_is_refused() {
         spot: Spot { page: "Field".into(), xz: [0.0, 0.0], floor: None },
         shown: true,
         done: false,
+        drawn: None,
     }];
     let tablet = j(json!({ "placement": "00000000000000a1" }));
     let unseen = j(json!({ "placement": "00000000000000b2" }));

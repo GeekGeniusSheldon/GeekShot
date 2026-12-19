@@ -13,7 +13,8 @@
 # the model LOD coefficient's readers (lod.modelCoefRead1-8, #3929) in place of its stores (lod.modelStartCoefDocked and
 # lod.modelStartCoefHandheld), 2026-12-12; the map screens' map.* sites and navi.voiceTick (game_core::map) after
 # pauseButtons.gone, 2026-12-13; hud.lockOnHidden (a mod's lock-on hide) after hud.dpadIcon, 2026-12-15;
-# player.lockOnPick (Link's preferred lock-on target) after actors.lights, 2026-12-15.
+# player.lockOnPick (Link's preferred lock-on target) after actors.lights, 2026-12-15; map.placeShown (a place an
+# override shows always) after map.minimapTicks, 2026-12-18.
 
 text.letterStep	system/text
 opening.request	core
@@ -60,6 +61,7 @@ map.chestDone	core
 map.bossShown	core
 map.tabletsShown	core
 map.minimapTicks	core
+map.placeShown	core
 map.totals	core
 map.totalsOther	core
 map.totalsThird	core

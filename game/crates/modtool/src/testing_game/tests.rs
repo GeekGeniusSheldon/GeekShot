@@ -3897,16 +3897,20 @@ mount(jsx(MapSide, { children: jsx(Text, { children: "side" }) }), { surface: "m
 }
 
 /// `gameIcons` answers as the open screen draws the page, as the game's: the minimap before a pause map closed on it,
-/// and the minimap draws none of the game's Skulltulas and hearts but those an override shows always.
+/// and the minimap draws none of the game's Skulltulas and hearts but those an override shows always. An icon is drawn
+/// at its `drawn` point, where `markerAt` and the cursor find it, and the cursor stays on it as it moves.
 #[test]
 fn game_icons_answer_as_the_open_screen_draws_them() {
     let s = a_mod(
         "game-icons-screen",
-        r#"import { override } from "longshot/map";
+        r#"import { cursor, focused, override } from "longshot/map";
+import log from "longshot/log";
+cursor.enable();
+focused.on((t) => log.info(`focused ${t.target}`));
 override("skull", { show: "always", screen: "minimap" });
 override({ placement: "00000000000000a1" }, { show: "never" });
 override({ placement: "00000000000000a1" }, { show: "game", screen: "minimap" });"#,
-        r#"import { gameIcons } from "longshot/map";
+        r#"import { gameIcons, markerAt } from "longshot/map";
 export default {
   "as the open screen": async (game, assert) => {
     game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0], done: true },
@@ -3929,6 +3933,22 @@ export default {
     assert.deepEqual(gameIcons("Lake").map((i) => i.shown), [false, true],
       "its placement's rule (the game's on the minimap: no tick) over its kind's always; the other the kind's");
   },
+  "where it is drawn": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "chest", xz: [0, 0], drawn: [10, 0] },
+      { kind: "chest", xz: [40, 0], shown: false }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => i.drawnAt?.xz ?? null), [[10, 0], null], "the one not shown: none");
+    assert.equal(markerAt({ x: 650, y: 360 })?.target, "game", "at its drawn point (640 + 10)");
+    assert.notEqual(markerAt({ x: 640, y: 360 }, { radius: 4 })?.target, "game", "not at its spot");
+    assert.notEqual(markerAt({ x: 680, y: 360 }, { radius: 4 })?.target, "game", "nor the one not drawn");
+    game.map.moveCursor({ x: 650, y: 360 });
+    await game.frames(1);
+    game.map.page("Field", { icons: [{ kind: "chest", xz: [0, 0], drawn: [11, 0] }] });
+    game.map.moveCursor({ x: 651, y: 360 });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["focused game"], "the same icon, moved: focused once");
+  },
 };"#,
     );
     // (an override needs map.draw and the claim)
@@ -3937,6 +3957,7 @@ export default {
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "as the open screen").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "a placement's rule over its kind's").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "where it is drawn").status, Status::Passed, "{r:#?}");
 }
 
 /// The game draws a Skulltula's or a heart's tick only once it is taken (`done`): the fake's `gameIcons` gives one not
@@ -3964,6 +3985,31 @@ export default {
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "only once taken").status, Status::Passed, "{r:#?}");
+}
+
+/// The game draws a place only once it is found, and one an override shows always found or not: the fake's
+/// `gameIcons` gives a place not found (`shown: false`) shown once a mod shows the places always.
+#[test]
+fn game_icons_show_a_place_not_found_once_shown_always() {
+    let s = a_mod(
+        "game-icons-places",
+        r#"import { override } from "longshot/map";
+override("facility", { show: "always" });"#,
+        r#"import { gameIcons } from "longshot/map";
+export default {
+  "shown always": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "facility", xz: [0, 0] },
+      { kind: "facility", xz: [4, 0], shown: false }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => i.shown), [true, true], "the place not found too");
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud\"]", r#"map.draw"], "claims": ["map.game-icons"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "shown always").status, Status::Passed, "{r:#?}");
 }
 
 /// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the

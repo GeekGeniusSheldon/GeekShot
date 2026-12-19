@@ -97,6 +97,12 @@ pub fn pane_table(screen: u64) -> Option<u64> {
     lm::LAYOUT_TABLE.read_ptr(lm::SCREEN_LAYOUT.read_ptr(screen)?)
 }
 
+/// A screen's layout's root pane, the one every pane it draws hangs under.
+#[must_use]
+pub fn root_pane(screen: u64) -> Option<u64> {
+    lm::TABLE_FIRST_PANE.read_ptr(pane_table(screen)?)
+}
+
 /// A pane table's panes by name.
 #[must_use]
 pub fn panes(table: u64) -> HashMap<String, u64> {
@@ -151,11 +157,16 @@ pub struct RawIcon {
     pub floor: Option<i32>,
     /// Its entry's address (a tick's, written by the overrides).
     pub at: u64,
+    /// Its entry's index in its kind's list: the slot the game draws it in ([`drawn`]).
+    pub index: u64,
     /// A tick the game hides (a heart's, in a box).
     pub game_hidden: bool,
     /// The save's flag that says a tick is taken; `None` for an icon of another kind, and for a tick the game never
     /// draws (a Skulltula of no id, a heart with no actor or no name).
     pub taken_by: Option<TickFlag>,
+    /// The save's flags that say a place is found; `None` for an icon of another kind, and for a place of no name,
+    /// which the game draws always.
+    pub found_by: Option<PlaceFlag>,
 }
 
 /// The save's flag a tick is taken by, which the ticks' update reads each frame: the game draws a tick only once it is
@@ -176,15 +187,36 @@ fn heart_flag(at: u64) -> Option<TickFlag> {
         lm::TAKEN_BY_ACTOR => lm::TICK_ACTOR.read(at).filter(|&id| id != 0).map(TickFlag::Placement),
         lm::TAKEN_BY_CHEST => lm::TICK_ACTOR.read(at).map(TickFlag::Chest),
         // (a Bool's: the game looks in the BoolArray and the BoolExp flags too, which hold none of these names)
-        _ => {
-            let mut name = [0u8; lm::TICK_NAME_ROOM as usize - 1];
-            if !mem::read_bytes(lm::TICK_NAME.read(at)?, 0, &mut name) {
-                return None;
-            }
-            let name = name.split(|&b| b == 0).next().unwrap_or_default();
-            (!name.is_empty()).then(|| TickFlag::Bool(crate::flags::hash(name)))
-        }
+        _ => name_hash::<{ lm::TICK_NAME_ROOM as usize - 1 }>(lm::TICK_NAME.read(at)?).map(TickFlag::Bool),
     }
+}
+
+/// The save's flags a place is found by, which the place update reads each frame: the game draws a place only once it
+/// is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceFlag {
+    /// The Bool its name names, by the name's hash.
+    pub name: u32,
+    /// One of the carpenters' places ([`lm::CARPENTER_TYPES`]): found only while [`lm::CARPENTERS_LEFT`] is not 0 too.
+    pub carpenter: bool,
+}
+
+/// The flags a place at `at` is found by, from its name and its type.
+fn place_flag(at: u64) -> Option<PlaceFlag> {
+    let name = name_hash::<{ lm::PLACE_NAME_ROOM as usize - 1 }>(lm::PLACE_NAME.read(at)?)?;
+    let carpenter = lm::PLACE_TYPE.read(at).is_some_and(|t| lm::CARPENTER_TYPES.contains(&t));
+    Some(PlaceFlag { name, carpenter })
+}
+
+/// The hash of a name an entry keeps (its string at `ptr`, at most `LEN` bytes); `None` for an empty name, or one not
+/// read.
+fn name_hash<const LEN: usize>(ptr: u64) -> Option<u32> {
+    let mut name = [0u8; LEN];
+    if !mem::read_bytes(ptr, 0, &mut name) {
+        return None;
+    }
+    let name = name.split(|&b| b == 0).next().unwrap_or_default();
+    (!name.is_empty()).then(|| crate::flags::hash(name))
 }
 
 fn spot(at: u64) -> Option<(u64, [f32; 2])> {
@@ -222,8 +254,10 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
                 xz,
                 floor: fl(lm::SPOT_FLOOR.read(at)),
                 at,
+                index: i,
                 game_hidden: false,
                 taken_by: None,
+                found_by: None,
             });
         }
     }
@@ -243,7 +277,17 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
             GameIconKind::Heart => heart_flag(at),
             _ => None,
         };
-        out.push(RawIcon { kind, id, xz, floor: fl(lm::TICK_FLOOR.read(at)), at, game_hidden, taken_by });
+        out.push(RawIcon {
+            kind,
+            id,
+            xz,
+            floor: fl(lm::TICK_FLOOR.read(at)),
+            at,
+            index: i,
+            game_hidden,
+            taken_by,
+            found_by: None,
+        });
     }
     let (a, n) = list(icons, lm::ICONS_TABLET_COUNT, lm::ICONS_TABLET_CAP, lm::ICONS_TABLETS);
     for i in 0..n {
@@ -255,8 +299,10 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
                 xz,
                 floor: fl(lm::SPOT_FLOOR.read(at)),
                 at,
+                index: i,
                 game_hidden: false,
                 taken_by: None,
+                found_by: None,
             });
         }
     }
@@ -270,8 +316,10 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
             xz,
             floor,
             at: icons + lm::ICONS_BOSS,
+            index: 0,
             game_hidden: false,
             taken_by: None,
+            found_by: None,
         });
     }
     if let Some(a) = lm::ICONS_PLACES.read_ptr(icons) {
@@ -285,13 +333,141 @@ pub fn read_icons(icons: u64, places: u64) -> Vec<RawIcon> {
                     xz,
                     floor,
                     at,
+                    index: i,
                     game_hidden: false,
                     taken_by: None,
+                    found_by: place_flag(at),
                 });
             }
         }
     }
     out
+}
+
+/// What [`drawn`] reads once and keeps: each pane's index in its layout by the layout's resource and the pane's name
+/// (every slot of a kind is made from one resource), and in one call the panes above whose drawn chain is known (the
+/// same for every icon of a kind).
+#[derive(Debug, Default)]
+pub struct DrawnReads {
+    index: HashMap<(u64, &'static str), u64>,
+    above: HashMap<u64, bool>,
+}
+
+impl DrawnReads {
+    /// The pane indices kept at most (a few a resource).
+    const INDICES_MAX: usize = 256;
+
+    /// A new call: the panes above are read again (they change from frame to frame).
+    pub fn start(&mut self) {
+        self.above.clear();
+    }
+
+    /// The pane named `name` in the layout's table `table`: its index as kept while its name there is still `name`.
+    fn pane(&mut self, table: u64, name: &'static str) -> Option<u64> {
+        let res = lm::TABLE_RES.read_ptr(table)?;
+        let first = lm::TABLE_FIRST_PANE.read_ptr(table)?;
+        let count = u64::from(lm::TABLE_COUNT.read(table)?.min(lm::PANES_MAX));
+        let names = lm::RES_PANE_NAMES.read_ptr(res)?;
+        let named = |i: u64| {
+            i < count && mem::read_ptr(names, 8 * i).and_then(|p| string(p, lm::PANE_NAME_MAX)).as_deref() == Some(name)
+        };
+        let i = match self.index.get(&(res, name)) {
+            Some(&i) if named(i) => i,
+            _ => {
+                let i = (0..count).find(|&i| named(i))?;
+                if self.index.len() >= Self::INDICES_MAX {
+                    self.index.clear();
+                }
+                self.index.insert((res, name), i);
+                i
+            }
+        };
+        first.checked_add(lm::PANE_STRIDE * i)
+    }
+}
+
+/// Where the game draws one of its icons now, in the layout's space: the middle of its picture, drawn at a pane of the
+/// part of its kind's slot `index` (an entry of a list is drawn in the slot of its index), under the screen's root pane
+/// `top`. `None` while no such pane is drawn ([`drawn_now`]).
+#[must_use]
+pub fn drawn(icons: u64, top: u64, kind: GameIconKind, index: u64, reads: &mut DrawnReads) -> Option<[f32; 2]> {
+    let (slot, names) = match kind {
+        GameIconKind::Boss => (lm::ICONS_BOSS_SLOT.read_ptr(icons)?, lm::BOSS_PANES),
+        GameIconKind::Chest => {
+            (slot(icons, lm::ICONS_CHEST_SLOT_COUNT, lm::ICONS_CHEST_SLOTS, index)?, lm::CHEST_PANES)
+        }
+        GameIconKind::Tablet => {
+            (slot(icons, lm::ICONS_TABLET_SLOT_COUNT, lm::ICONS_TABLET_SLOTS, index)?, lm::TABLET_PANES)
+        }
+        GameIconKind::Facility => {
+            (slot(icons, lm::ICONS_PLACE_SLOT_COUNT, lm::ICONS_PLACE_SLOTS, index)?, lm::PLACE_PANES)
+        }
+        GameIconKind::Skull | GameIconKind::Heart | GameIconKind::Other => {
+            (slot(icons, lm::ICONS_TICK_SLOT_COUNT, lm::ICONS_TICK_SLOTS, index)?, lm::TICK_PANES)
+        }
+    };
+    let table = lm::LAYOUT_TABLE.read_ptr(lm::SLOT_PART.read_ptr(slot)?)?;
+    for name in names {
+        if let Some(at) = reads.pane(table, name)
+            && drawn_now(at, top, &mut reads.above)
+        {
+            let m = Affine::from_pane(&pane(at)?.m);
+            return Some([m.tx, m.ty]);
+        }
+    }
+    None
+}
+
+/// Whether the layouts draw `pane` now, and so made its transform this time: it has [`lm::PANE_DRAWN`], and every pane
+/// above it, up through the layouts it hangs in to the screen's root pane `top`, bit 0 of [`lm::PANE_FLAGS`]. `above`
+/// keeps what was found of each pane above walked, for the icons after.
+fn drawn_now(pane: u64, top: u64, above: &mut HashMap<u64, bool>) -> bool {
+    let has = |p: u64, bits: u8| lm::PANE_FLAGS.read(p).is_some_and(|f| f & bits == bits);
+    if !has(pane, lm::PANE_DRAWN) {
+        return false;
+    }
+    let mut walked = Vec::new();
+    let mut at = pane;
+    let shown = loop {
+        let Some(p) = parent(at).filter(|&p| p != 0) else { break false };
+        if let Some(&known) = above.get(&p) {
+            break known;
+        }
+        walked.push(p);
+        if !has(p, 1) || walked.len() > lm::PANE_DEPTH_MAX {
+            break false;
+        }
+        if p == top {
+            break true;
+        }
+        at = p;
+    };
+    for p in walked {
+        above.insert(p, shown);
+    }
+    shown
+}
+
+/// The pane `pane` hangs under: its parent in its layout's table, or for the table's root the pane its layout hangs
+/// under in the layout above (0 for the top layout's root).
+fn parent(pane: u64) -> Option<u64> {
+    let table = lm::PANE_TABLE.read_ptr(pane)?;
+    let first = lm::TABLE_FIRST_PANE.read_ptr(table)?;
+    let offset = pane.checked_sub(first)?;
+    let index = offset / lm::PANE_STRIDE;
+    if offset % lm::PANE_STRIDE != 0 || index >= u64::from(lm::TABLE_COUNT.read(table)?) {
+        return None;
+    }
+    if index == 0 {
+        return lm::TABLE_PARENT_PANE.read(table);
+    }
+    let up = lm::TREE_PARENT.read(lm::TABLE_TREE.read_ptr(table)?.checked_add(index * lm::TREE_STRIDE)?)?;
+    (u64::from(up) < index).then(|| first.checked_add(u64::from(up) * lm::PANE_STRIDE)).flatten()
+}
+
+/// The `index`th slot of a kind's slots (count, array).
+fn slot(icons: u64, count: crate::mem::Field<u32>, array: crate::mem::Field<u64>, index: u64) -> Option<u64> {
+    (index < u64::from(count.read(icons)?)).then(|| mem::read_ptr(array.read_ptr(icons)?, 8 * index)).flatten()
 }
 
 /// How many place entries and slots the icons have room for.

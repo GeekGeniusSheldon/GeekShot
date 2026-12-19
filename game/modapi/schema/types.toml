@@ -3305,6 +3305,7 @@ fields = [
   { name = "floor", type = "int?", doc = "Its floor, for a page with floors; null for one without, or an icon of every floor." },
   { name = "shown", type = "bool", doc = "The game shows it now (after the overrides)." },
   { name = "done", type = "bool", doc = "The game draws it as done (a chest opened, a Piece of Heart taken)." },
+  { name = "drawnAt", type = "MapAt?", doc = "Where the game draws it now: the middle of its picture, as the map screen showing its page draws it. Off `at` for the boss room (its face beside its door, further while the door is locked), two of the Water Temple's tablets and the Magic Bean seller; on `at`, to rounding, for the others. Null while no map screen draws it (not shown, on another floor, its page not known yet, or no open screen showing its area page)." },
 ]
 
 [[enum]]

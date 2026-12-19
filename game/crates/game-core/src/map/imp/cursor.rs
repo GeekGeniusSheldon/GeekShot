@@ -302,6 +302,7 @@ mod tests {
                 spot: Spot { page: "P".into(), xz: [0.0, 0.0], floor: None },
                 shown: true,
                 done,
+                drawn: None,
             })
         };
         let mut c = Cursor::default();

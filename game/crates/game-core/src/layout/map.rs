@@ -60,6 +60,19 @@ pub const TABLE_RES: Field<u64> = Field::new(0xf8);
 pub const TABLE_FIRST_PANE: Field<u64> = Field::new(0x100);
 /// The table's pane count.
 pub const TABLE_COUNT: Field<u16> = Field::new(0x13c);
+/// The pane the table's layout hangs under in the layout above it (0: none, the top layout's), the parent of its root
+/// (its first pane).
+pub const TABLE_PARENT_PANE: Field<u64> = Field::new(0x108);
+/// The table's tree: one entry of [`TREE_STRIDE`] a pane, in the panes' order.
+pub const TABLE_TREE: Field<u64> = Field::new(0x110);
+/// One pane's entry in the tree.
+pub const TREE_STRIDE: u64 = 8;
+/// ... its parent's index in the table (the root's: [`TABLE_PARENT_PANE`] instead).
+pub const TREE_PARENT: Field<u16> = Field::new(2);
+/// A pane's table (a pointer).
+pub const PANE_TABLE: Field<u64> = Field::new(0x18);
+/// The most panes walked up from one: the layouts' panes nest far fewer deep.
+pub const PANE_DEPTH_MAX: usize = 64;
 /// The resource's pane names: one string pointer a pane, in the panes' order.
 pub const RES_PANE_NAMES: Field<u64> = Field::new(0x20);
 /// One pane's size in the array.
@@ -144,6 +157,10 @@ pub const PAUSE_TOP: [&str; 0] = [];
 pub const PAUSE_BOTTOM: [&str; 1] = [panes::GUIDE];
 /// A pane's flags: bit 0 drawn (f_8022aea0 sets it).
 pub const PANE_FLAGS: Field<u8> = Field::new(0xa8);
+/// The flags a pane is drawn with (f_81559dc0), each pane above it, up through the layouts it hangs in, with bit 0. A
+/// layout's calculation (f_815461e0) skips a pane whose bit 0 is clear and every pane under it, in its layout and the
+/// layouts hung under them: their transforms stay as they were.
+pub const PANE_DRAWN: u8 = 0b11;
 
 // ---- the icons object ----
 
@@ -159,6 +176,12 @@ pub const ICONS_CHEST_SLOTS: Field<u64> = Field::new(0x80);
 pub const ICONS_TICK_SLOT_COUNT: Field<u32> = Field::new(0xb8);
 /// ... the array.
 pub const ICONS_TICK_SLOTS: Field<u64> = Field::new(0xc0);
+/// The tablets' slots: count, array.
+pub const ICONS_TABLET_SLOT_COUNT: Field<u32> = Field::new(0xc8);
+/// ... the array.
+pub const ICONS_TABLET_SLOTS: Field<u64> = Field::new(0xd0);
+/// The boss room's slot (a pointer).
+pub const ICONS_BOSS_SLOT: Field<u64> = Field::new(0xb0);
 /// The pane the place icons are drawn in (a pointer: the icon update adds each slot's part to its children, +0x18).
 pub const ICONS_PLACE_PARENT: Field<u64> = Field::new(0x58);
 /// The names of the place slots the constructor clones (one fewer than the slots): count, array of [`NAME_STRIDE`].
@@ -270,7 +293,9 @@ pub const TICK_HEART: u32 = 6;
 pub const TICK_SKULL: u32 = 7;
 /// A place's type (the map's icon picture, `Facility`'s `IconType`).
 pub const PLACE_TYPE: Field<i32> = Field::new(0x18);
-/// A place's name (a pointer to its string, kept in the entry: [`PLACE_NAME_INLINE`]). An empty name is always drawn.
+/// A place's name (a pointer to its string, kept in the entry: [`PLACE_NAME_INLINE`]). An empty name is always drawn;
+/// another only once its place is found: the Bool it names set (and [`CARPENTERS_LEFT`] not 0, for
+/// [`CARPENTER_TYPES`]).
 pub const PLACE_NAME: Field<u64> = Field::new(0x20);
 /// ... its room.
 pub const PLACE_NAME_CAP: Field<u32> = Field::new(0x28);
@@ -282,6 +307,11 @@ pub const PLACE_NAME_ROOM: u32 = 0x80;
 pub const PLACE_NAME_END: u64 = 0xab;
 /// The entry's last two words (cleared by the page load's fill).
 pub const PLACE_TAIL: u64 = 0xb0;
+/// The place types of Gerudo's Fortress' carpenters, drawn only while [`CARPENTERS_LEFT`] is not 0 too.
+pub const CARPENTER_TYPES: std::ops::RangeInclusive<i32> = 35..=38;
+/// The Int `GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped_02` (MurmurHash3 of its name, as the game names it):
+/// the carpenters not helped yet, 4 down to 0.
+pub const CARPENTERS_LEFT: u32 = 0x6a46_6d6b;
 
 /// A slot: its part (a layout part, a pointer).
 pub const SLOT_PART: Field<u64> = Field::new(0x20);
@@ -291,6 +321,16 @@ pub const SLOT_SHOWN: Field<u8> = Field::new(0x2a);
 pub const PLACE_PART_PANE: u64 = 0xe00;
 /// A part's layout, whose root pane `map.paneRoot` gives (the part + this).
 pub const PART_LAYOUT: u64 = 0x40;
+/// The pane a chest's pictures are drawn at, in its slot's part: its picture's middle is that pane's origin.
+pub const CHEST_PANES: &[&str] = &["N_Treasure_00"];
+/// ... a tick's.
+pub const TICK_PANES: &[&str] = &["N_Collect_00"];
+/// ... a place's (moved off its spot for the Magic Bean seller's type).
+pub const PLACE_PANES: &[&str] = &["N_IsMiniMap_00"];
+/// ... a tablet's (moved off its spot by its water level).
+pub const TABLET_PANES: &[&str] = &["N_Icon_00"];
+/// ... the boss room's: its face beside its door, the open door's or the locked one's, the one drawn.
+pub const BOSS_PANES: &[&str] = &["N_OpenDoor_00", "N_LockDoor_00"];
 /// The place icon's picture pane, in its part.
 pub const ICON_PICTURE_PANE: &str = "P_Icon_01";
 /// ... its shadow's pane.
@@ -381,6 +421,11 @@ pub const TABLETS_COMPASS_REG: usize = 8;
 pub const MINIMAP_TICKS_ICONS_REG: usize = 19;
 /// ... the pause byte.
 pub const MINIMAP_TICKS_REG: usize = 8;
+/// `map.placeShown` (before the found test of a place of a name; a non-zero answer jumps to the drawn path, as a name
+/// whose first byte is 0 does): the icons (x19) and the place's index (x24).
+pub const PLACE_SHOWN_ICONS_REG: usize = 19;
+/// ... the place's index.
+pub const PLACE_SHOWN_INDEX_REG: usize = 24;
 /// `map.placeBadges` (the `bl` setting a place slot's badge animation, `[slot + 0x58]`, to s0: the count of the
 /// place's prize hearts, `HeartPieceHash0/1` at [`PLACE_TAIL`], that are ticks collected): the icons (x19) and the
 /// place's index (x24).
@@ -440,5 +485,10 @@ mod tests {
         assert_eq!(NAME_INLINE + u64::from(NAME_ROOM) - 1, NAME_END);
         const { assert!(NAME_END < NAME_STRIDE) };
         assert!(PANE_TRANSFORM + 4 * PANE_TRANSFORM_FLOATS as u64 <= PANE_SIZE);
+    }
+
+    #[test]
+    fn the_names_hash_as_the_game_names_them() {
+        assert_eq!(crate::flags::hash(b"GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped_02"), CARPENTERS_LEFT);
     }
 }

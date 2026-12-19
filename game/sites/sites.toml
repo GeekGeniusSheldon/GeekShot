@@ -573,6 +573,25 @@ signature = "39517268 34000008/ff00001f b941c268 f940e669"   # (ldrb w8, [x19, #
 builds.e0f3ccfa = { fn = "f_80229040", offset = 0x68 }
 
 [[site]]
+name = "map.placeShown"
+engine = "hos_site_map_place_shown"
+doc = "A map's place icon of a name is about to be tested for its flag (x19 the icons, x24 its index): non-zero draws it as one of no name, its flag not read"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:icons", "x24:u64:index"]
+# e0f3ccfa: f_80222cf0, the place icons' update, each place in turn: a name whose first byte is 0 draws the place at
+# once (cbz w8 to the drawn path); a place of a name is drawn only once found, the Bool its name names set (and, for
+# the carpenters' types, an Int). The site is that test's first instruction; its jump goes where the cbz goes, the
+# drawn path, whose start the guard checks.
+signature_offset = 0xb0
+signature = "381ff13f f9401108 39400108 34000008/ff00001f b941e268 f940f669 2a1f03e1 6b18011f"   # (sturb wzr, [x9, #-1]; ldr x8, [x8, #0x20]; ldrb w8, [x8]; cbz w8, *; ldr w8, [x19, #0x1e0]; ldr x9, [x19, #0x1e8]; mov w1, wzr; cmp w8, w24)
+guards = [
+    { offset = 0x548, signature = "b940e268 f9407669 eb08031f 9a9f3308 f8687920 f9402e61 52801817 94000000/fc000000" },   # (ldr w8, [x19, #0xe0]; ldr x9, [x19, #0xe8]; cmp x24, x8; csel x8, x24, xzr, lo; ldr x0, [x9, x8, lsl #3]; ldr x1, [x19, #0x58]; mov w23, #0xc0; bl *: the slot attached to the icons' pane)
+]
+builds.e0f3ccfa = { fn = "f_80222cf0", offset = 0xc0, to = 0x548 }   # (ldr w8, [x19, #0x1e0], after the cbz) # (the drawn path)
+
+[[site]]
 name = "map.placeBadges"
 engine = "hos_site_map_place_badges"
 doc = "A map's place icon's heart badges are about to be set (bl to the animation's frame: x0 the badges' animation, s0 the count of its prize hearts collected, x24 the place's index)"

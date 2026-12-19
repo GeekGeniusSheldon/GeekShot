@@ -156,10 +156,15 @@ override("counters", { totals: true });                        // the area's cou
 ```
 
 - `gameIcons(page)` is the game's icons on a page, as the page was last loaded into a map screen: `{ kind, placement,
-  at, floor, shown, done }`. `kind` is `chest`, `skull` (a Gold Skulltula's sign), `heart`, `boss`, `tablet`,
+  at, floor, shown, done, drawnAt }`. `kind` is `chest`, `skull` (a Gold Skulltula's sign), `heart`, `boss`, `tablet`,
   `facility` or `other`; `placement` the placement's id (16 hex digits, as `content.read.placements` and
   `items.checked` give it) when the icon is of one; `shown` whether the game shows it now, after the overrides;
-  `done` whether it is drawn as done. Empty for a page not loaded yet this session.
+  `done` whether it is drawn as done; `drawnAt` where the map screen showing the page draws its picture's middle now,
+  or null while no screen draws it. Empty for a page not loaded yet this session.
+- `at` is the icon's own spot; the game draws a few icons off it, and `drawnAt` is where: the boss room's face beside
+  its door, towards the boss room (further while the door is locked), the Water Temple's tablets, and the Magic Bean
+  seller on Zora's River. To put the mod's own UI on an icon, take `drawnAt` to `toScreen`; the cursor and `markerAt`
+  find an icon there.
 - `override(select, options)` shows or hides the game's icons, or forces their done look, whatever the game would do:
   every icon of a kind, or one placement's (which stands over its kind's). `show` is `"always"`, `"never"` or
   `"game"` (as the game decides); `done` forces the done look on or off. `show: "game"` with no `done` lets the
@@ -172,8 +177,11 @@ override("counters", { totals: true });                        // the area's cou
   the page, the pause map's before the minimap's; a page neither shows, by the pause map's rules): the minimap draws
   none of the game's `skull` and `heart` icons but those an override shows `"always"`. The game draws a `skull` or
   `heart` only once it is taken, and as done: one not taken is neither `shown` nor `done`, whatever an override says.
-  `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals there are beside
-  those found. Overrides stand until the mod changes them or stops.
+  It draws a `facility` only once it is found (the save's flag its place names; the Gerudo carpenters' four only while
+  one is left to help): one not found is not `shown` unless an override shows it `"always"`. A place of no name, or
+  whose name names no flag the save has, it draws at once, found or not. `override("counters", { totals })` makes the
+  area's chest and Gold Skulltula counters show the totals there are beside those found. Overrides stand until the mod
+  changes them or stops.
 
 | Kind | `show` by kind | `show` by placement | `done` |
 |---|---|---|---|
@@ -181,7 +189,7 @@ override("counters", { totals: true });                        // the area's cou
 | `skull`, `heart` | yes, once taken | yes, once taken | no: their tick is the game's done mark itself |
 | `boss` | yes | yes | no |
 | `tablet` | yes | no: the game shows a page's tablets all or none | no |
-| `facility` | `"never"` (or `"game"`): the game draws every place it has | the same | no |
+| `facility` | yes | yes | no |
 | `other` | no | no | no |
 
 A placement's override is checked by its icon's kind when a page the game loaded this session has that icon; one not

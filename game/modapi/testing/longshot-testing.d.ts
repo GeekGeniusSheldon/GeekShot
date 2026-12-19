@@ -1513,11 +1513,12 @@ declare module "longshot/testing" {
     close(): this;
     /** The minimap shows a page; `null`: it is hidden. */
     minimap(page: string | null, options?: { floor?: number; origin?: readonly [number, number]; scale?: number }): this;
-    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said; a skull or
-     *  heart not done is not shown (the game draws none not taken). */
+    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said (a facility
+     *  not found yet, `shown: false`); a skull or heart not done is not shown (the game draws none not taken). Each
+     *  is drawn at `drawn` (`GameIcon.drawnAt`, the cursor's target) while an open screen shows it; left out, `xz`. */
     page(page: string, options?: { floors?: readonly number[]; icons?: readonly { readonly kind: string;
       readonly xz: readonly [number, number]; readonly placement?: string; readonly floor?: number;
-      readonly shown?: boolean; readonly done?: boolean }[] }): this;
+      readonly shown?: boolean; readonly done?: boolean; readonly drawn?: readonly [number, number] }[] }): this;
     /** What `map.pageAt` answers, by the map asked (`"*"`: any map); null for one not given. */
     places(places: { readonly [map: string]: { readonly page: string; readonly floor?: number } }): this;
     /** Every marker the mods' layers handed the game (at the end of each frame), by layer. */

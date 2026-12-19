@@ -6298,7 +6298,7 @@ Adds one marker to a layer, or changes the one of that `id` (whose handle this r
 gameIcons(page: string) -> list<GameIcon>
 ```
 
-The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and facilities, with their placements, where they are, and whether the game shows them now and draws them done. As the page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or walk into its area).
+The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and facilities, with their placements, where they are, and whether the game shows them now (a facility only once found; one of no name, or whose name names no flag the save has, at once) and draws them done. As the page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or walk into its area).
 
 | | |
 |---|---|
@@ -6316,7 +6316,7 @@ The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss
 override(select: value, options: MapOverrideOptions) -> void
 ```
 
-Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the game draws none not taken. Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
+Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a facility's show; a tablet's show by its kind only; nothing of another icon's (a placement's checked by its icon's kind once a page the game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the game draws none not taken. A facility shown always is drawn found or not. Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
 
 | | |
 |---|---|
@@ -10227,6 +10227,7 @@ A record. One of the game's own icons on a map page, as the page was last loaded
 | `floor` | `int`? | Its floor, for a page with floors; null for one without, or an icon of every floor. |  |
 | `shown` | `bool` | The game shows it now (after the overrides). |  |
 | `done` | `bool` | The game draws it as done (a chest opened, a Piece of Heart taken). |  |
+| `drawnAt` | [MapAt](#mapat-record)? | Where the game draws it now: the middle of its picture, as the map screen showing its page draws it. Off `at` for the boss room (its face beside its door, further while the door is locked), two of the Water Temple's tablets and the Magic Bean seller; on `at`, to rounding, for the others. Null while no map screen draws it (not shown, on another floor, its page not known yet, or no open screen showing its area page). |  |
 
 ### MapOverrideOptions (record)
 

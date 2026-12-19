@@ -125,9 +125,10 @@ since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
 doc = """The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and \
-facilities, with their placements, where they are, and whether the game shows them now and draws them done. As the \
-page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or \
-walk into its area)."""
+facilities, with their placements, where they are, and whether the game shows them now (a facility only once \
+found; one of no name, or whose name names no flag the save has, at once) and draws them done. As the page was last \
+loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or walk into its \
+area)."""
 params = [{ name = "page", type = "string", doc = "The page, as `MapScreen.page` names it." }]
 returns = { type = "list<GameIcon>", doc = "Its icons, in the game's order." }
 
@@ -140,12 +141,12 @@ doc = """Shows or hides the game's own icons, or forces their done look, whateve
 kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, \
 whether the area's counters show the totals there are. An override stands until the mod changes it (`show: \
 "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an \
-ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by \
-its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the \
+ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a facility's show; a \
+tablet's show by its kind only; nothing of another icon's (a placement's checked by its icon's kind once a page the \
 game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the \
-game draws none not taken. Only one mod changes the game's \
-icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another \
-mod holds it). Reading them (`gameIcons`) needs no claim."""
+game draws none not taken. A facility shown always is drawn found or not. Only one mod changes the game's icons: \
+the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod \
+holds it). Reading them (`gameIcons`) needs no claim."""
 ts = "override(select: MapOverrideSelect, options: MapOverrideOptions): void"
 params = [
   { name = "select", type = "value", doc = "A `GameIconKind`, `{ placement }`, or `\"counters\"`." },
