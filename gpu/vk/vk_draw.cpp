@@ -6528,7 +6528,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         const uint64_t n = std::min<uint64_t>(std::min<uint64_t>(want, u.size ? std::max<uint64_t>(u.size, 16) : want),
                                               dev.props.limits.maxUniformBufferRange);
         // (longshot) the mods' constant hooks (gfx.programs.scaleConstant; program_hooks.h): the copy the GPU reads, never the
-        // game's memory (the grass system mod's Grass distance: game/mods/grass)
+        // game's memory
         if (const program_hooks::Table* hooks = ub_prog_key ? program_hooks_now() : nullptr;
             hooks && hooks->has_constants(ub_prog_key) && stream_reserve(n, align)) {
             uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align);
@@ -7926,7 +7926,10 @@ void update_ubo_descriptors(const NvnState& s, const Program& p, std::vector<uin
     const uint64_t cur_cap_view = fast ? memory_capture_view() : 0;
     uint64_t cur_bind_stamp = fast ? gpu_bind_stamp() : 0;
     for (DescWriter::UboEntry& e : wr.ubo_entries) {
-        // Slot 3 can depend on the live Grass distance when the recording cache is off.
+        // Slot 3 bypasses the descriptor skip when RX_VK_UBO_SSBO_FAST is off or check (its descriptor is worked out
+        // again, and written only if it changed): kept from #2952, when the renderer's Grass distance row read the live
+        // reach for the blades' c3 (uniform_range) in those modes. The mods' constant hooks are not why: they patch any
+        // slot from 3 to 18, in every mode.
         if (fast && !(e.slot == 3 && ubo_ssbo_fast_mode != 1) && e.slot >= 3 && e.slot < 3 + 16) {
             const nvn_p_bind_buf& u = s.ubo[e.nvn_stage][e.slot - 3];
             if (e.addr == u.addr && e.size == u.size && e.ub_gen == cur_ub_gen &&
@@ -17017,7 +17020,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         PROF_HOT(PROF_DESC);
         FINE_N(FC_BUILDS, 1);
         trace_tex_hit = nullptr, trace_tex_mask = 0;
-        ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
+        ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
         build_descriptors(s, p);   // (textures first used here are uploaded by the recording's upload command buffer)
         ub_prog_key = 0;
         if (kMacPaths && seg_build().lost) SKIP_HERE();   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
@@ -22027,7 +22030,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     grid_patch_want = indirect, grid_patch_at = UINT64_MAX;
     sim_turf_bound().clear();
     program_hooks_drawn(p.key);   // (longshot: a watched program's last dispatch, gfx.programs.seen)
-    ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
+    ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
     build_descriptors(s, p);
     ub_prog_key = 0;
     for (const auto& ds : dw().depth_samples)

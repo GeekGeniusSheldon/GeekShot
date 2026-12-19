@@ -1,7 +1,7 @@
 // (longshot) The mods' program hooks (game/game.h's GameProgramHookList, MkwVkHost version 72, HISTORY 73; gfx.programs on the game
 // side), taken into the renderer's own copy and matched against the draws. Game-free and Vulkan-free: the renderer knows
-// a program only by its key, and nothing of what it draws; the mod that names a key does (a system mod's feature: the
-// grass's reach, the shadows' bias and mask history, a tone map's curve). gpu/vk/vk_program_hooks.cpp keeps the current table
+// a program only by its key, and nothing of what it draws; the mod that names a key does (a mod's feature: a constant
+// scaled, the shadows' bias and mask history, a tone map's curve). gpu/vk/vk_program_hooks.cpp keeps the current table
 // (refreshed once a present when the list's generation moved) and reports the watched programs; vk_draw.cpp asks it at
 // each draw. tests/program_hooks_test.cpp runs the matching and the patch. The rules:
 // docs/dev/reference/architecture.md#program-hooks

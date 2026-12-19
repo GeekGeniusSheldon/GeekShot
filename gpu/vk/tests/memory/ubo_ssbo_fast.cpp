@@ -426,9 +426,7 @@ TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the enve
     std::string ur = src_block(draw, "VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {");
     src_has_all(ur, {"ub_prog_key ? program_hooks_now() : nullptr", "fast_read_bind(u.addr, n)"});
     CHECK(ur.find("ub_active_may_overlap(") < ur.rfind("ub_overlay("));
-    const std::string mod_note = "the grass system mod's Grass distance: game/mods/grass";
-    if (ur.find(mod_note) != std::string::npos) ur.erase(ur.find(mod_note), mod_note.size());
-    CHECK(!src_has(ur, "grass"));   // (Grass distance from the mods' constant hooks alone)
+    CHECK(!src_has(ur, "grass"));   // (no mod's feature of its own here: the mods' constant hooks alone)
     src_has_all(src_block(draw, "void build_descriptors(const NvnState& s, const Program& p) {"), {"storage_binding(s, st, d, k, salign, have_cached_addr_size ? cached_words : nullptr)", "fast_read_bind(base, n)"});
     CHECK(!src_has(src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {"), "fast_read_bind("));
 }
