@@ -54,6 +54,16 @@ long fx_readers_over(void);
 uint64_t fx_inline_hw(void);
 const uint8_t *fx_draws(int copy, uint64_t *direct, uint64_t *inlined, uint64_t first, uint64_t second);
 const uint8_t *fx_pause_stack(uint64_t page);
+uint64_t fx_big(size_t bytes, int prog, uint8_t **seg, size_t *cap, size_t *n, int *calls, uint8_t *snap, size_t snap_cap);
+uint8_t *fx_seg(size_t *cap);
+size_t fx_handle_bytes(uint64_t h);
+unsigned fx_handle_progs(uint64_t h, uint64_t *first);
+int fx_handle_class(uint64_t h);
+uint64_t fx_handle_serial(uint64_t h, unsigned i);
+uint64_t fx_tail(int k, uint8_t **seg, size_t *cap, size_t *n, size_t *left, uint8_t *snap, size_t snap_cap);
+uint64_t fx_small_taken(void);
+extern void *fx_last_put;
+size_t fx_prefix(void);
 extern uint64_t fx_pushed, fx_replayed;
 extern int fx_frees;
 }
@@ -147,8 +157,118 @@ static void own(const State &s, uint64_t k, const char *which) {   // (the handl
           (unsigned long long)(0x10000 * k + 0x100), (unsigned long long)(0x80 * k));
 }
 
+// (HOS_NVN_REC_HANDOVER) A finished recording's records as the replay walks them: BEGIN, `calls` deferred binds of the two kinds
+// in turn (after a program bind when prog), END, n bytes in all
+static bool walk_big(const uint8_t *p, size_t n, int calls, bool prog) {
+    nvn_op_hdr h;
+    size_t at = 0;
+    int k = 0, binds = 0;
+    for (;; k++) {
+        if (at + sizeof h > n) return false;
+        std::memcpy(&h, p + at, sizeof h);
+        const uint32_t want = k == 0 ? NOP_BEGIN : (prog && k == 1) ? NOP_BIND_PROGRAM : h.op == NOP_END ? NOP_END
+                              : (binds % 2 == 0 ? NOP_BIND_TEX : NOP_BIND_BUFS);
+        if (h.op != want || h.size < 8 || (h.size & 7)) return false;
+        at += h.size;
+        if (h.op == NOP_END) return at == n && binds == calls;
+        if (h.op == NOP_BIND_TEX || h.op == NOP_BIND_BUFS) binds++;
+    }
+}
+static int handover_case(const char *k) {
+    const bool on = env_on_or("HOS_NVN_REC_HANDOVER", 1);
+    static uint8_t snap[1 << 18], snap2[1 << 18];
+    if (!std::strcmp(k, "handover-small")) {   // (a recording that fills little of its block: copied, the block kept)
+        const uint64_t a = fx_small_taken();
+        size_t cap0 = 0;
+        uint8_t *seg0 = fx_seg(&cap0);
+        const uint64_t b = fx_small_taken();
+        size_t cap1 = 0;
+        CHECK(a != reinterpret_cast<uint64_t>(seg0) && b != reinterpret_cast<uint64_t>(seg0) && fx_seg(&cap1) == seg0 && cap1 == cap0,
+              "FAIL: a small recording was handed over (the command buffer's block changed)");
+        if (!fails) std::printf("log: copied\n");
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "handover-tail")) {   // (no room after the records for the serials: copied, the block kept)
+        nvn_prog *p = fx_prog();
+        p->magic = 0x474f5250, p->nstage = 2, p->sd[0] = {0x7000, 0x8000}, p->sd[1] = {0x7100, 0x8100};
+        uint8_t *seg = nullptr;
+        size_t cap = 0, n = 0, left = 0;
+        const uint64_t h = fx_tail(8, &seg, &cap, &n, &left, snap, sizeof snap);
+        CHECK(cap == 65536u && left < 8 * 8 && n > cap / 4, "FAIL: the setup: %zu bytes in a block of %zu, %zu left", n, cap, left);
+        const bool handed = h == reinterpret_cast<uint64_t>(seg);
+        std::printf("log: %s\n", handed ? "handed over" : "copied");
+        CHECK(!handed, "FAIL: a recording with %zu bytes left after it for 64 bytes of serials was handed over", left);
+        CHECK(fx_handle_bytes(h) == n && !std::memcmp(reinterpret_cast<const uint8_t *>(h), snap, n),
+              "FAIL: the copy's %zu bytes are not the recording's %zu", fx_handle_bytes(h), n);
+        uint64_t first = 0;
+        const unsigned np = fx_handle_progs(h, &first);
+        CHECK(np == 8, "FAIL: the copy lists %u program serials, not 8", np);
+        for (unsigned i = 0; i < np && i < 8; i++)
+            CHECK(fx_handle_serial(h, i) == 0x101 + i, "FAIL: the copy's serial %u is %#llx", i,
+                  (unsigned long long)fx_handle_serial(h, i));
+        size_t cap1 = 0;
+        CHECK(fx_seg(&cap1) == seg && cap1 == cap, "FAIL: the command buffer's block changed at the end");
+        const int frees0 = fx_frees;
+        fx_release(h);
+        fx_free_dead();
+        CHECK(fx_frees == frees0 + 1 && fx_last_put == static_cast<void *>(reinterpret_cast<uint8_t *>(h) - fx_prefix()),
+              "FAIL: %d blocks given back after the release, the last %p, the copy's block %p", fx_frees - frees0, fx_last_put,
+              static_cast<void *>(reinterpret_cast<uint8_t *>(h) - fx_prefix()));
+        if (!fails) std::printf("PASS: %s\n", k);
+        return fails ? 1 : 0;
+    }
+    const bool grow = !std::strcmp(k, "handover-grow"), prog = !std::strcmp(k, "handover-progs"), quarter = !std::strcmp(k, "handover-quarter");
+    if (prog) {
+        nvn_prog *p = fx_prog();
+        p->magic = 0x474f5250, p->nstage = 2, p->serial = 0x11, p->sd[0] = {0x7000, 0x8000}, p->sd[1] = {0x7100, 0x8100};
+    }
+    fx_arrays(1);
+    uint8_t *seg = nullptr;
+    size_t cap = 0, n = 0;
+    int calls = 0;
+    // (40 KB in the first 64 KB block: more than half; 20 KB: a quarter to a half; 100 KB: the block grows once, to 128 KB, while
+    // it records)
+    const uint64_t h = fx_big(grow ? 100000 : quarter ? 20000 : 40000, prog, &seg, &cap, &n, &calls, snap, sizeof snap);
+    const bool handed = h == reinterpret_cast<uint64_t>(seg);
+    std::printf("log: %s\n", handed ? "handed over" : "copied");
+    CHECK(handed == on, "FAIL: a recording of %zu bytes in a block of %zu was %s", n, cap, handed ? "handed over" : "copied");
+    CHECK(cap == (grow ? 131072u : 65536u), "FAIL: the recording's block is %zu bytes", cap);
+    CHECK(fx_handle_bytes(h) == n && !std::memcmp(reinterpret_cast<const uint8_t *>(h), snap, n),
+          "FAIL: the handle's %zu bytes are not the recording's %zu", fx_handle_bytes(h), n);
+    CHECK(walk_big(reinterpret_cast<const uint8_t *>(h), n, calls, prog), "FAIL: the handle's records are not the recording's");
+    if (handed) CHECK(fx_handle_class(h) == (grow ? 17 : 16), "FAIL: the handle gives its block back as class %d", fx_handle_class(h));
+    uint64_t first = 0;
+    const unsigned np = fx_handle_progs(h, &first);
+    CHECK(np == (prog ? 1u : 0u) && first == (prog ? 0x11u : 0u), "FAIL: the handle lists %u program serials (first %#llx)", np,
+          (unsigned long long)first);
+    size_t cap1 = 0;
+    uint8_t *seg1 = fx_seg(&cap1);
+    CHECK(cap1 == cap && (!handed || seg1 != seg), "FAIL: the command buffer's block after the end: %zu bytes, %s", cap1,
+          seg1 == seg ? "the handle's" : "its own");
+    // (the command buffer records again, other arrays: the first handle keeps its bytes)
+    fx_arrays(2);
+    uint8_t *seg2 = nullptr;
+    size_t cap2 = 0, n2 = 0;
+    int calls2 = 0;
+    const uint64_t h2 = fx_big(30000, 0, &seg2, &cap2, &n2, &calls2, snap2, sizeof snap2);
+    CHECK(!std::memcmp(reinterpret_cast<const uint8_t *>(h), snap, n) && walk_big(reinterpret_cast<const uint8_t *>(h2), n2, calls2, false),
+          "FAIL: own: the command buffer's next recording wrote over the handed-over one");
+    // (submitted, replayed with the arrays of its submit, released: its block goes back to the pool once the replay passed it)
+    fx_submit(h);
+    own(replay_job(0), 2, "the handed-over recording");
+    const int frees0 = fx_frees;
+    fx_release(h);
+    fx_free_dead();
+    CHECK(fx_frees == frees0 + 1 && fx_last_put == static_cast<void *>(reinterpret_cast<uint8_t *>(h) - fx_prefix()),
+          "FAIL: %d blocks given back after the release, the last %p, the handle's block %p", fx_frees - frees0, fx_last_put,
+          static_cast<void *>(reinterpret_cast<uint8_t *>(h) - fx_prefix()));
+    if (!fails) std::printf("PASS: %s\n", k);
+    return fails ? 1 : 0;
+}
+
 int submit_own_case(const char *k) {
     fx_open();
+    if (!std::strncmp(k, "handover", 8)) return handover_case(k);
     if (!std::strcmp(k, "draws")) {
         constexpr uint64_t pages[] = {0x100000011ULL, 0, 0x200000011ULL, 0};
         for (int copy : {0, 1}) {
@@ -214,9 +334,15 @@ int submit_own_case(const char *k) {
         fx_submit(r);
         own(replay_job(0), 1, "the first submission");
         fx_arrays(2);   // (the replay passed it: the next submit resolves the recording in place)
-        std::thread writer([] { fx_pause_next_read(); fx_submit(r); });
-        for (int t = 0; t < 20000 && !fx_paused_now(); t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        CHECK(fx_paused_now(), "FAIL: the writer's submit did not reach its resolve's buffer read");
+        static std::atomic<bool> writer_done{false};
+        std::thread writer([] { fx_pause_next_read(); fx_submit(r); writer_done = true; });
+        for (int t = 0; t < 20000 && !fx_paused_now() && !writer_done; t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!fx_paused_now()) {   // (its submit never read the buffer array: nothing to wait for)
+            std::printf("FAIL: the writer's submit did not reach its resolve's buffer read\n");
+            fx_go_on();
+            writer.join();
+            return 1;
+        }
         std::thread other([] { fx_submit(r); other_done = true; });
         for (int t = 0; t < 20000 && !other_done && !fx_lock_waits(); t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         CHECK(!other_done, "FAIL: own: the other thread's submit read the recording's deferred binds while the first wrote them in "
@@ -268,9 +394,15 @@ int submit_own_case(const char *k) {
         fx_submit(r);
         own(replay_job(0), 1, "the first submission");
         fx_bufs(2);   // (the buffers alone: the resubmit's look at the arrays reads them, before its token)
-        std::thread writer([] { fx_pause_next_read(); fx_submit(r); });
-        for (int t = 0; t < 20000 && !fx_paused_now(); t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        CHECK(fx_paused_now(), "FAIL: the resubmit did not reach its look at the buffer array");
+        static std::atomic<bool> writer_done{false};
+        std::thread writer([] { fx_pause_next_read(); fx_submit(r); writer_done = true; });
+        for (int t = 0; t < 20000 && !fx_paused_now() && !writer_done; t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!fx_paused_now()) {   // (its submit never read the buffer array: nothing to wait for)
+            std::printf("FAIL: the resubmit did not reach its look at the buffer array\n");
+            fx_go_on();
+            writer.join();
+            return 1;
+        }
         fx_release(r);   // (another thread's AddControlMemory over it, and a walk: the replay passed its last submission)
         fx_free_dead();
         const int early = fx_frees;
@@ -567,11 +699,11 @@ int submit_own_case(const char *k) {
         fx_arrays(1);
         const uint64_t r = fx_recording();
         fx_submit(r);
-        unsigned char *pre = reinterpret_cast<unsigned char *>(r) - 32, zero[32] = {};   // (copy_prefix, before the handle)
-        std::memset(pre, 0, sizeof zero);   // (released and gone on since the submit: a mark raised by the flush would show)
+        unsigned char *pre = reinterpret_cast<unsigned char *>(r) - fx_prefix(), zero[64] = {};   // (copy_prefix, before the handle)
+        std::memset(pre, 0, fx_prefix());   // (released and gone on since the submit: a mark raised by the flush would show)
         fx_flush();
         own(replay_job(0), 1, "the submission");
-        CHECK(!std::memcmp(zero, pre, sizeof zero),
+        CHECK(!std::memcmp(zero, pre, fx_prefix()),
               "FAIL: own: the flush wrote the game's recording, which the game may have released since its submit");
         if (!fails) std::printf("PASS: %s: the flush leaves the game's recording alone\n", k);
         return fails ? 1 : 0;

@@ -1718,6 +1718,11 @@ static void pool_put(void *b, unsigned cls) {
    that is not the object's own is not used: the object gets a new slot, as an object never initialized does. Slots are
    in chunks that are never freed, so a lookup needs no lock (a command buffer records on one thread at a time). */
 typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; uint64_t *progs; uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;   /* (progs, plock: rec_prog) */
+/* (longshot) A segment's block keeps SEG_PFX bytes free before the recording (seg): room for a recording copy's prefix, so a
+   finished recording can become its handle in place (rec_hand_over). end - seg_block is the block's size */
+#define SEG_PFX 32
+static uint8_t *seg_block(const cmd_rec *r) { return r->seg - SEG_PFX; }
+static size_t seg_cap(const cmd_rec *r) { return (size_t)(r->end - seg_block(r)); }
 #define PSEEN 64   /* (rec_prog's filter: PSEEN words before progs, in its allocation; none while nothing is listed) */
 #define CMD_CHUNK_BITS 10
 #define CMD_CHUNKS 4096u                     /* (4M command buffers at once) */
@@ -1765,9 +1770,9 @@ static void cmd_release(nvn_cmd *o) {   /* the object's slot and recording buffe
     rec_progs_let_go(r);
     if (r->progs) free(r->progs - PSEEN);
     if (r->seg) {
-        InterlockedAdd64(&seg_bytes, -(LONG64)(r->end - r->seg));
+        InterlockedAdd64(&seg_bytes, -(LONG64)seg_cap(r));
         InterlockedDecrement64(&seg_count);
-        pool_put(r->seg, pool_off() ? POOL_MAX + 1 : pool_class((size_t)(r->end - r->seg)));
+        pool_put(seg_block(r), pool_off() ? POOL_MAX + 1 : pool_class(seg_cap(r)));
     }
     AcquireSRWLockExclusive(&cmd_lock);
     memset(r, 0, sizeof *r);
@@ -1806,20 +1811,20 @@ static void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { nvn_op_hdr h = {op
 static void cmd_reserve_rec(cmd_rec *o, size_t need) {
     if (o->seg && need + OP_RESERVE <= (size_t)(o->end - o->cur)) return;
     const size_t used = o->seg ? (size_t)(o->cur - o->seg) : 0;
-    size_t cap = o->seg ? (size_t)(o->end - o->seg) : 0;
+    size_t cap = o->seg ? seg_cap(o) : 0;
     if (!cap) cap = 64 << 10;
-    while (used + need + OP_RESERVE > cap) cap *= 2;
+    while (SEG_PFX + used + need + OP_RESERVE > cap) cap *= 2;
     unsigned cls;
     uint8_t *b = (uint8_t *)pool_get(cap, &cls, "native NVN: recording buffer");
     if (o->seg) {
-        memcpy(b, o->seg, used);
-        InterlockedAdd64(&seg_bytes, -(LONG64)(o->end - o->seg));
-        pool_put(o->seg, pool_off() ? POOL_MAX + 1 : pool_class((size_t)(o->end - o->seg)));
+        memcpy(b + SEG_PFX, o->seg, used);
+        InterlockedAdd64(&seg_bytes, -(LONG64)seg_cap(o));
+        pool_put(seg_block(o), pool_off() ? POOL_MAX + 1 : pool_class(seg_cap(o)));
     } else {
         InterlockedIncrement64(&seg_count);
     }
     InterlockedAdd64(&seg_bytes, (LONG64)cap);
-    o->seg = b, o->cur = b + used, o->end = b + cap;
+    o->seg = b + SEG_PFX, o->cur = o->seg + used, o->end = b + cap;
 }
 static uint8_t *cmd_alloc(nvn_cmd *o, uint32_t size) {
     size = (size + 7) & ~7u;
@@ -1865,6 +1870,7 @@ static volatile LONG64 copy_bytes;
    held (HOS_NVN_HOLD), HELD_MARK | the number of the flush that pushes it; from a submission's resolve to its mark, its token
    (SUBMIT_MARK | n): submit_handle, submitted) */
 typedef struct { uint64_t magic, bytes; uint32_t cls, nprogs; uint64_t queued; } copy_prefix;   /* (nprogs: flatten's) */
+_Static_assert(sizeof(copy_prefix) == SEG_PFX, "a segment keeps room for a copy's prefix");
 /* (HOS_NVN_PROG_KEEP) the serials of the programs a copy binds, nprogs of them, after its records (flatten) */
 static const uint64_t *copy_progs(const copy_prefix *p) { return (const uint64_t *)((const uint8_t *)p + p->bytes); }
 /* released copies wait until the replay passed every submit made before their release (the replay runs behind) */
@@ -2363,9 +2369,40 @@ static uint8_t *flatten(const uint8_t *p, size_t n, const uint64_t *progs, size_
     InterlockedAdd64(&copy_bytes, (LONG64)(pre->bytes + nprogs * 8));
     return out + sizeof(copy_prefix);
 }
+/* (longshot) A recording that fills more than a quarter of its segment's block becomes its handle in place: the prefix goes in
+   the room kept before it (SEG_PFX), the program serials after its records, as flatten puts them, and the command buffer gets a
+   fresh block of the same size. Nothing reads the block as a segment again (cmd_reserve_rec, cmd_release, BeginRecording take
+   r's new one). A copy of it would take a block of the same pool class (more than half filled) or of the class below (a
+   quarter to a half: a command buffer kept from frame to frame keeps the block of its largest recording, as the game's main
+   one does), so the handle holds at most twice the memory of a pooled copy. A copy the pool doesn't serve (NVN_NO_POOL=1, or
+   past POOL_MAX) takes its own size, and the handle holds up to four times that. The copy was EndRecording's largest cost on
+   the game's main thread (its recordings carry the called ones). NULL: copy it (a smaller recording, or no room after it for
+   the serials). HOS_NVN_REC_HANDOVER=0: always copied */
+static uint8_t *rec_hand_over(cmd_rec *r) {
+    static int on = -1;   /* (two recording threads may read it first together: the same value) */
+    int v = __atomic_load_n(&on, __ATOMIC_RELAXED);
+    if (v < 0) __atomic_store_n(&on, v = env_on_or("HOS_NVN_REC_HANDOVER", 1), __ATOMIC_RELAXED);
+    const size_t n = (size_t)(r->cur - r->seg), tail = (size_t)r->nprogs * 8, cap = seg_cap(r);
+    if (!v || SEG_PFX + n + tail <= cap / 4 || (size_t)(r->end - r->cur) < tail) return NULL;
+    if (tail) memcpy(r->cur, r->progs, tail);   /* (copy_progs: n is whole records, 8-byte aligned) */
+    copy_prefix *pre = (copy_prefix *)seg_block(r);
+    pre->nprogs = r->nprogs;
+    pre->cls = pool_off() ? POOL_MAX + 1 : pool_class(cap);   /* (the block's, as cmd_release would give it back) */
+    pre->magic = COPY_MAGIC;
+    pre->bytes = SEG_PFX + n;
+    pre->queued = 0;
+    InterlockedAdd64(&copy_bytes, (LONG64)(pre->bytes + tail));
+    InterlockedAdd64(&seg_bytes, -(LONG64)cap);
+    InterlockedDecrement64(&seg_count);
+    uint8_t *copy = r->seg;
+    r->seg = r->cur = r->end = NULL;
+    cmd_reserve_rec(r, cap - SEG_PFX - OP_RESERVE);   /* (a fresh block of the same size: no growing again) */
+    return copy;
+}
 static uint8_t *recording_copy(cmd_rec *r) {   /* (EndRecording's: its serials, counted now, are the copy's) */
     progs_count(r->progs, r->nprogs, 1);   /* (before the list empties: the list or the count has each serial throughout) */
-    uint8_t *copy = flatten(r->seg, (size_t)(r->cur - r->seg), r->progs, r->nprogs);
+    uint8_t *copy = rec_hand_over(r);
+    if (!copy) copy = flatten(r->seg, (size_t)(r->cur - r->seg), r->progs, r->nprogs);
     if (r->nprogs) memset(r->progs - PSEEN, 0, PSEEN * sizeof *r->progs);   /* (rec_prog's: the next recording counts its own) */
     AcquireSRWLockExclusive(&r->plock);
     r->nprogs = 0;

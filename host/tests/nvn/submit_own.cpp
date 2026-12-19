@@ -55,10 +55,23 @@ TEST_CASE("each submission replays its own binds") {
         {"inline", {}, true, nullptr, nullptr},
         {"inline", {{"HOS_NVN_PROG_COPY", "0"}}, true, nullptr, nullptr},
         {"draws", {}, true, nullptr, nullptr},
+        {"handover", {}, true, "handed over", nullptr},
+        {"handover", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
+        {"handover-grow", {}, true, "handed over", nullptr},
+        {"handover-grow", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
+        {"handover-progs", {}, true, "handed over", nullptr},
+        {"handover-progs", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
+        {"handover-quarter", {}, true, "handed over", nullptr},
+        {"handover-quarter", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
+        {"handover-small", {}, true, "copied", nullptr},
+        {"handover-tail", {}, true, "copied", "handed over"},
+        {"handover-tail", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
     };
     for (const Case& c : cases) {
         std::vector<std::unique_ptr<ScopedEnv>> env;
-        for (const char* s : {"HOS_NVN_DEFER_COPY", "HOS_NVN_HOLD", "HOS_NVN_PROG_COPY"}) env.push_back(std::make_unique<ScopedEnv>(s, nullptr));
+        for (const char* s : {"HOS_NVN_DEFER_COPY", "HOS_NVN_HOLD", "HOS_NVN_PROG_COPY", "HOS_NVN_PROG_KEEP",
+                              "HOS_NVN_REC_HANDOVER"})
+            env.push_back(std::make_unique<ScopedEnv>(s, nullptr));
         for (const auto& [k, v] : c.env) env.push_back(std::make_unique<ScopedEnv>(k, v));
         const SelfRun r = run_self(c.name);
         CAPTURE(c.name);

@@ -114,20 +114,44 @@ static int hos_vcore_away(void) {   /* (two threads' submits may come here at on
 static void hos_vcore_back(void) {}
 void hos_renderer_wait(void) {}
 
-/* ---- the pool: malloc'd blocks, frees counted (not freed: a block a broken build lets go early stays readable) ---- */
+/* ---- the pool: malloc'd blocks of their class's size, each in a ledger; a block given back must be one the pool gave, by
+   its own class. Frees counted (not freed: a block a broken build lets go early stays readable) ---- */
+#define POOL_MIN 6
 #define POOL_MAX 26
 int fx_frees;
 static volatile LONG64 seg_bytes, seg_count;
 static int pool_off(void) { return 0; }
-static unsigned pool_class(size_t n) { (void)n; return 0; }
+static unsigned pool_class(size_t n) {
+    unsigned c = POOL_MIN;
+    while (c <= POOL_MAX && ((size_t)1 << c) < n) c++;
+    return c;
+}
+static struct { void *b; unsigned cls; } fx_ledger[4096];
+static volatile LONG fx_nledger;
 static void *pool_get(size_t n, unsigned *cls, const char *what) {
     (void)what;
-    *cls = 0;
-    void *b = malloc(n);
-    if (!b) exit(4);
+    *cls = pool_class(n);
+    const size_t bytes = *cls > POOL_MAX ? n : (size_t)1 << *cls;
+    void *b = malloc(bytes);
+    if (b) memset(b, 0xa5, bytes);   /* (no byte a check wants by chance: a field left unwritten reads as 0xa5..) */
+    const LONG i = __atomic_fetch_add(&fx_nledger, 1, __ATOMIC_SEQ_CST);
+    if (!b || i >= 4096) exit(4);
+    fx_ledger[i].b = b, fx_ledger[i].cls = *cls;
     return b;
 }
-static void pool_put(void *b, unsigned cls) { (void)b, (void)cls; fx_frees++; }
+void *fx_last_put;
+static void pool_put(void *b, unsigned cls) {
+    const LONG n = __atomic_load_n(&fx_nledger, __ATOMIC_SEQ_CST);
+    LONG i = 0;
+    while (i < n && fx_ledger[i].b != b) i++;
+    if (i == n || fx_ledger[i].cls != cls) {
+        printf("FAIL: own pool: block %p given back as class %u, the pool gave it as %s %u\n", b, cls, i == n ? "no block, class" : "class",
+               i == n ? 0u : fx_ledger[i].cls);
+        exit(1);
+    }
+    fx_last_put = b;
+    fx_frees++;
+}
 static uint64_t held_count(void);   /* (the held submits come after the copies in this file) */
 #include "cut/nvn_own_types.inc"
 static cmd_rec host_rec;
@@ -176,6 +200,75 @@ static uint64_t fx_end(nvn_cmd *o) {   /* (EndRecording's END and copy; the live
     o->recording = 0;
     return (uint64_t)(uintptr_t)flatten(host_rec.seg, (size_t)(host_rec.cur - host_rec.seg), NULL, 0);
 }
+/* (HOS_NVN_REC_HANDOVER) EndRecording's END and take: the recording handed over as its handle, or copied (recording_copy) */
+static uint64_t fx_end_taken(nvn_cmd *o) {
+    put_hdr(cmd_alloc(o, 8), NOP_END, 8);
+    o->hw_used -= 8;
+    o->recording = 0;
+    return (uint64_t)(uintptr_t)recording_copy(&host_rec);
+}
+/* A recording of the game's deferred binds (fx_recording's two records, again and again) of at least `bytes` bytes, after a
+   program bind when prog; *seg and *cap: its segment and the block's size right before its end, *n its bytes, BEGIN to END,
+   *calls the deferred binds recorded. Its records copied to `snap` (the bytes a copy would carry) */
+uint64_t fx_big(size_t bytes, int prog, uint8_t **seg, size_t *cap, size_t *n, int *calls, uint8_t *snap, size_t snap_cap) {
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    nvn_cmd *o = (nvn_cmd *)(fx_mem + CMD_G);
+    c.x[0] = CMD_G;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    if (prog) {
+        c.x[1] = PROG_G, c.x[2] = 0x1f;
+        n_nvnCommandBufferBindProgram(&c, NULL);
+    }
+    *calls = 0;
+    while ((size_t)(host_rec.cur - host_rec.seg) + 8 < bytes) {
+        c.x[1] = 1, c.x[2] = 0, c.x[3] = 2, c.x[4] = TEX_G;
+        n_nvnCommandBufferBindSeparateTexturesDeferred(&c, NULL);
+        c.x[4] = BUFS_G;
+        n_nvnCommandBufferBindUniformBuffersDeferred(&c, NULL);
+        *calls += 2;
+    }
+    put_hdr(cmd_alloc(o, 8), NOP_END, 8);
+    o->hw_used -= 8;
+    o->recording = 0;
+    *seg = host_rec.seg, *cap = seg_cap(&host_rec), *n = (size_t)(host_rec.cur - host_rec.seg);
+    if (*n <= snap_cap) memcpy(snap, host_rec.seg, *n);
+    return (uint64_t)(uintptr_t)recording_copy(&host_rec);
+}
+/* A recording that binds k programs of distinct serials (0x101 on), then one padding record that fills its first block to 40
+   bytes short of its end, so its END leaves *left bytes, fewer than its serials need (8 each); the rest as fx_big's */
+uint64_t fx_tail(int k, uint8_t **seg, size_t *cap, size_t *n, size_t *left, uint8_t *snap, size_t snap_cap) {
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    nvn_cmd *o = (nvn_cmd *)(fx_mem + CMD_G);
+    nvn_prog *p = fx_prog();
+    c.x[0] = CMD_G;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    for (int i = 0; i < k; i++) {
+        p->serial = 0x101 + (uint64_t)i;
+        c.x[1] = PROG_G, c.x[2] = 0x1f;
+        n_nvnCommandBufferBindProgram(&c, NULL);
+    }
+    const uint32_t pad = (uint32_t)(((size_t)(host_rec.end - host_rec.cur) - 40) & ~(size_t)7);
+    put_hdr(cmd_alloc(o, pad), NOP_BIND_STATE, pad);   /* (its payload is never read: nothing replays this recording) */
+    put_hdr(cmd_alloc(o, 8), NOP_END, 8);
+    o->hw_used -= 8;
+    o->recording = 0;
+    *seg = host_rec.seg, *cap = seg_cap(&host_rec), *n = (size_t)(host_rec.cur - host_rec.seg);
+    *left = (size_t)(host_rec.end - host_rec.cur);
+    if (*n <= snap_cap) memcpy(snap, host_rec.seg, *n);
+    return (uint64_t)(uintptr_t)recording_copy(&host_rec);
+}
+size_t fx_prefix(void) { return sizeof(copy_prefix); }
+uint8_t *fx_seg(size_t *cap) { *cap = host_rec.seg ? seg_cap(&host_rec) : 0; return host_rec.seg; }
+size_t fx_handle_bytes(uint64_t h) { return (size_t)((const copy_prefix *)(uintptr_t)h - 1)->bytes - sizeof(copy_prefix); }
+unsigned fx_handle_progs(uint64_t h, uint64_t *first) {
+    const copy_prefix *p = (const copy_prefix *)(uintptr_t)h - 1;
+    *first = p->nprogs ? copy_progs(p)[0] : 0;
+    return p->nprogs;
+}
+uint64_t fx_handle_serial(uint64_t h, unsigned i) { return copy_progs((const copy_prefix *)(uintptr_t)h - 1)[i]; }
+int fx_handle_class(uint64_t h) { return (int)((const copy_prefix *)(uintptr_t)h - 1)->cls; }
 uint64_t fx_recording(void) {   /* (the game's: deferred texture binds of stage 1 and deferred uniform buffers of stage 1, two each) */
     Ctx c;
     memset(&c, 0, sizeof c);
@@ -186,6 +279,15 @@ uint64_t fx_recording(void) {   /* (the game's: deferred texture binds of stage 
     c.x[4] = BUFS_G;
     n_nvnCommandBufferBindUniformBuffersDeferred(&c, NULL);
     return fx_end((nvn_cmd *)(fx_mem + CMD_G));
+}
+uint64_t fx_small_taken(void) {   /* (fx_recording's, taken as EndRecording takes it) */
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = CMD_G;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    c.x[1] = 1, c.x[2] = 0, c.x[3] = 2, c.x[4] = TEX_G;
+    n_nvnCommandBufferBindSeparateTexturesDeferred(&c, NULL);
+    return fx_end_taken((nvn_cmd *)(fx_mem + CMD_G));
 }
 void fx_present(void) { const uint64_t none = 0; rx_nvn_submit(&none, 0); }
 uint64_t fx_inline_hw(void) {   /* (a recording with a program bind, called by another: what the call adds to GetCommandMemoryUsed) */

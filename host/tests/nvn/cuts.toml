@@ -20,6 +20,8 @@ parts = [
   {block = "static uint8_t *cmd_alloc("},
   {block = "static void hw_fix("},
   {block = "static uint8_t *flatten("},
+  {block = "static uint8_t *rec_hand_over("},
+  {block = "static uint8_t *recording_copy("},
   {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
   {block = "NV(nvnCommandBufferBeginRecording) {"},
   {block = "static void inline_recording(nvn_cmd *o, uint64_t h) {"},
@@ -103,6 +105,34 @@ replace = [["if (!first) continue;", "(void)first;"]]
 [[nvn_own_host.mutant]]
 name = "breaks unheld-twice: first &= made[j] || own[j] != own[i];"
 replace = [["first &= made[j] || own[j] != own[i];", "first &= made[j] == 1 || own[j] != own[i];"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover: the command buffer records on in the handed-over block"
+replace = [["    r->seg = r->cur = r->end = NULL;\n    cmd_reserve_rec(r, cap - SEG_PFX - OP_RESERVE);", "    r->cur = r->seg;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover: the handle gives its block back by another class"
+replace = [["    pre->cls = pool_off() ? POOL_MAX + 1 : pool_class(cap);", "    pre->cls = pool_off() ? POOL_MAX + 1 : pool_class(cap / 2);"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-progs: the serials are not written after the records"
+replace = [["    if (tail) memcpy(r->cur, r->progs, tail);", "    (void)tail;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-grow: a grown block loses the prefix's room"
+replace = [["        memcpy(b + SEG_PFX, o->seg, used);", "        memcpy(b, o->seg, used);"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-small: any recording is handed over"
+replace = [["    if (!v || SEG_PFX + n + tail <= cap / 4 || (size_t)(r->end - r->cur) < tail) return NULL;", "    if (!v || (size_t)(r->end - r->cur) < tail) return NULL;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-tail: a recording is handed over with no room after it for its serials"
+replace = [["    if (!v || SEG_PFX + n + tail <= cap / 4 || (size_t)(r->end - r->cur) < tail) return NULL;", "    if (!v || SEG_PFX + n + tail <= cap / 4) return NULL;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-quarter: a recording of a quarter to a half of its block is copied"
+replace = [["    if (!v || SEG_PFX + n + tail <= cap / 4 || (size_t)(r->end - r->cur) < tail) return NULL;", "    if (!v || SEG_PFX + n + tail <= cap / 2 || (size_t)(r->end - r->cur) < tail) return NULL;"]]
 
 [[nvn_own_host.mutant]]
 name = "breaks unheld: *made = 2;"
@@ -241,6 +271,7 @@ parts = [
   {block = "static uint8_t *cmd_alloc("},
   {block = "static void hw_fix("},
   {block = "static uint8_t *flatten("},
+  {block = "static uint8_t *rec_hand_over("},
   {block = "static uint8_t *recording_copy("},
   {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
   {block = "NV(nvnCommandBufferBeginRecording) {"},
@@ -555,7 +586,7 @@ block = "static inline void *hos_guest_range(uint64_t a, uint64_t n) {"
 
 [bs_types]
 source = "host/nvn_native.c"
-parts = [{between = ["#define OP_RESERVE", "\n"]}, {between = ["typedef struct { uint64_t owner;", "\n"]}]
+parts = [{between = ["#define OP_RESERVE", "\n"]}, {between = ["typedef struct { uint64_t owner;", "\n#define CMD_CHUNK_BITS"]}]
 
 [bs_nvn]
 source = "host/nvn_native.c"
