@@ -510,6 +510,7 @@ class Port:
         self.wrote = {}  # (kind, name) -> what its new entry had to restate for that build
         self.checks_dropped = []  # (kind, name) -> a guard that build's code does not leave
         self.point_faults = []  # (kind, name, why) -> an entry whose point is not the kind its form hooks
+        self.instruction_bad = set()  # (kind, name) -> an entry naming an instruction nothing connects to a row
         self.point_hold_faults = []  # (kind, name, why) -> an entry whose point is no longer the old build's
         # instruction there: its checks are left alone, because a check read off the candidate proves nothing
         self.taken_back = []  # (kind, name) -> an entry removed because its checks could not be restated there
@@ -2410,21 +2411,75 @@ class Port:
 
     # -- the report --
 
+    def check_instruction_rows(self):
+        """An entry that names one instruction inside a function says nothing by itself about why that instruction. Two
+        things can justify it: the instruction is another row's place in the same function, so it is a hook and the place
+        it returns to; or it follows a call into a function another row names, or into one that itself calls a named
+        function, so it is where the game's own code points while it is asking for something the table knows about.
+        Anything else is an instruction number nobody can check, which is how the out-of-memory retry went deaf on a second
+        build once."""
+        named, places, calls = {}, {}, {}
+        for r in self.rows:
+            for build, e in r["builds"].items():
+                fn = self.entry_fn(e)
+                if fn is None:
+                    continue
+                named.setdefault(build, set()).add(fn)
+                places.setdefault(build, {}).setdefault((fn, e.get("offset", 0)), set()).add(r["name"])
+        out = {}
+        for build, ix in ((self.old_build, self.old), (self.new_build, self.new)):
+            edges = [(c, pc, t) for c, pc, t in ix._rows("calls")]
+            calls[build] = {pc: t for _, pc, t in edges}
+            out[build] = {}
+            for c, _, t in edges:
+                out[build].setdefault(c, set()).add(t)
+        for r in self.rows:
+            if r["kind"] != "location":
+                continue        # a site's own offset is its hook place; only a location points at a bare instruction
+            for build, e in sorted(r["builds"].items()):
+                fn, off = self.entry_fn(e), (e or {}).get("offset", 0)
+                if fn is None or not off:
+                    continue
+                others = places.get(build, {}).get((fn, off), set()) | places.get(build, {}).get((fn, off - 4), set())
+                if others - {r["name"]}:
+                    continue                                  # another row sits here, or one after it
+                tgt = calls.get(build, {}).get(fn + off - 4)
+                if tgt is not None and (tgt in named.get(build, ())
+                                        or out.get(build, {}).get(tgt, set()) & named.get(build, set())):
+                    continue   # the place a call into a named routine returns to, or into one that reaches a named one
+                self.instruction_bad.add((r["kind"], r["name"]))
+                self.point_faults.append(
+                    (r["kind"], r["name"],
+                     f"{build}: +{off:#x} in f_{fn:x} is no other row's place and no call into a row's function returns here"))
+
+    @staticmethod
+    def entry_fn(entry):
+        """The function an entry sits in, or None for an entry that names no function."""
+        if isinstance(entry, dict) and isinstance(entry.get("fn"), str):
+            m = Port.FN_NAME.fullmatch(entry["fn"])
+            if m:
+                return int(m.group(1), 16)
+        return None
+
     def report(self, path):
         lines = [
             f"from {self.old_build} to {self.new_build}",
             f"rows: {len(self.rows)}  sites and locations across {len({r['file'] for r in self.rows})} tables",
             "",
         ]
+        self.check_instruction_rows()
         tally = Counter()
         for r in self.rows:
             old_addr, old_off, _ = point_of(r, self.old_build)
             new_addr, new_off, _ = point_of(r, self.new_build)
             got = self.data_map.get(old_addr) if self.is_data(r) else self.fn_map.get(old_addr)
+            fault = (r["kind"], r["name"]) in self.instruction_bad
             if old_addr is None:
                 state = "no entry for the old build"
             elif got is not None:
                 state = self.why_addr.get(old_addr, "placed")
+            elif fault:
+                state = "its instruction is not justified"
             else:
                 state = "unplaced"
             tally[state.split(",")[0].split(" at ")[0].split(" from ")[0]] += 1

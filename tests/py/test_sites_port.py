@@ -1219,9 +1219,11 @@ class PlacesInsideAFunction(unittest.TestCase):
             self.assertIn((ident, name), listed, f"game/crates/game-core/src/locations.rs has no {ident} = \"{name}\"")
 
     def test_every_such_entry_follows_some_site_of_the_same_table(self):
-        """Nothing else may name an instruction inside a function off its own: each one has to be some site's
-        instruction, or the one after it, in the same file."""
+        """Each of the retry's places is its hook site's instruction or the one after, in the same function. A site that
+        gets moved and leaves its return address behind makes the retry deaf again, which is what happened here once."""
         for loc in sorted(self.locations.values(), key=lambda r: r["name"]):
+            if not loc["name"].startswith("heap."):
+                continue
             for build, entry in sorted(loc["builds"].items()):
                 if "offset" not in entry:
                     continue

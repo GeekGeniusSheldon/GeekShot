@@ -5453,6 +5453,35 @@ name = "saves.request"            # (an autosave asked of the save manager: (man
 builds.e0f3ccfa = { fn = "f_80bc7730" }
 builds.b2881798 = { fn = "f_80aac160" }
 
+# Where the Transition autosave's requests come from, which the save trace (game_core::session) uses to decide whether a
+# request is that autosave: one the setting may drop. It matches the request's live link register against
+# `saves.queueCaller`, and the origin the queueing routine kept on its stack against the three sites below, each with the
+# reason it asks for (w1). Each entry names the instruction one on from a call, which is where the link register points
+# while that call's callee runs: `saves.queueCaller` follows a call to `save.request` made inside the function
+# `saves.request` names; the sites for reasons 6 and 2 follow calls into `saves.request` itself, and those two routines are
+# the same slot, 312, of two class tables that pair across these builds; the site for reason 1 follows a call to a wrapper
+# that calls `saves.request` at the same +0x48 inside it in both builds. Resolved from the calls, the class slots and the
+# bodies, each build back to the other (work/session-points/).
+[[location]]
+name = "saves.queueCaller"
+builds.e0f3ccfa = { fn = "f_80bc7730", offset = 0x34 }
+builds.b2881798 = { fn = "f_80aac160", offset = 0x34 }
+
+[[location]]
+name = "saves.transitionSiteReason6"
+builds.e0f3ccfa = { fn = "f_80bc76b0", offset = 0x60 }
+builds.b2881798 = { fn = "f_80aac0e0", offset = 0x60 }
+
+[[location]]
+name = "saves.transitionSiteReason2"
+builds.e0f3ccfa = { fn = "f_80bc7820", offset = 0x44 }
+builds.b2881798 = { fn = "f_80aac250", offset = 0x44 }
+
+[[location]]
+name = "saves.transitionSiteReason1"
+builds.e0f3ccfa = { fn = "f_832a7c20", offset = 0x1b44 }
+builds.b2881798 = { fn = "f_83277e30", offset = 0x1b4c }
+
 [[location]]
 name = "minimap.find"  # Screen manager lookup by name hash
 builds.e0f3ccfa = { fn = "f_80b45cd0" }

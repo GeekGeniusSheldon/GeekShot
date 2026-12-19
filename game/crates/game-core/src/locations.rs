@@ -589,6 +589,14 @@ locations! {
     saves_managerOf = "saves.managerOf",
     /// An autosave asked of the save manager.
     saves_request = "saves.request",
+    /// Where the queueing call into the save manager returns to: the save trace's first check.
+    saves_queueCaller = "saves.queueCaller",
+    /// A Transition autosave asked from the routine just before the queueing one (its reason is 6).
+    saves_transitionSiteReason6 = "saves.transitionSiteReason6",
+    /// A Transition autosave asked from the routine just after it (its reason is 2).
+    saves_transitionSiteReason2 = "saves.transitionSiteReason2",
+    /// A Transition autosave asked from the scene sequence (its reason is 1).
+    saves_transitionSiteReason1 = "saves.transitionSiteReason1",
     // ---- the menus' screens (crate::menus, and the widescreen mod's) ----
     /// Key Items' page screen (its vtable, compared to a screen's first word).
     menu_keyItemsVtable = "menu.keyItemsVtable",

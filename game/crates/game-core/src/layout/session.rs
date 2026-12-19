@@ -6,13 +6,34 @@ use crate::mem::Field;
 
 // ---- the save manager's request (save.request) ----
 
-/// The return address (LR) of the save manager's queueing call the Transition autosave comes through.
-pub const SAVE_QUEUE_CALLER: u64 = 0x80bc_7764;
+/// The return address (LR) of the save manager's queueing call the Transition autosave comes through, named in the table
+/// as `saves.queueCaller`. A build that names none reads as 0, and nothing matches it: see `is_transition_autosave`.
+#[must_use]
+pub fn save_queue_caller() -> u64 {
+    crate::locations::Location::saves_queueCaller.addr()
+}
+
 /// From the stack pointer at the site: where that caller keeps the address it was asked from.
 pub const SAVE_PARENT: Field<u64> = Field::new(24);
-/// The Transition autosave's request sites, each with its reason (x1). A crossing can queue both arrival requests as
-/// well as the transition's.
-pub const TRANSITION_SITES: [(u64, u32); 3] = [(0x80bc_7710, 6), (0x80bc_7864, 2), (0x832a_9764, 1)];
+
+/// The Transition autosave's request sites, each with its reason (x1): the three `saves.transitionSite*` rows. A crossing
+/// can queue both arrival requests as well as the transition's. A site a build does not name reads as 0 and is left out of
+/// `transition_sites` rather than kept as a place no build has.
+pub const TRANSITION_REASONS: [(crate::locations::Location, u32); 3] = [
+    (crate::locations::Location::saves_transitionSiteReason6, 6),
+    (crate::locations::Location::saves_transitionSiteReason2, 2),
+    (crate::locations::Location::saves_transitionSiteReason1, 1),
+];
+
+/// Those places for this build, each with its reason: the ones its table names.
+#[must_use]
+pub fn transition_sites() -> [(u64, u32); 3] {
+    let mut out = [(0, 0); 3];
+    for (i, (loc, reason)) in TRANSITION_REASONS.into_iter().enumerate() {
+        out[i] = (loc.addr(), reason);
+    }
+    out
+}
 
 // ---- Link ----
 

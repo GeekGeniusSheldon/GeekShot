@@ -299,7 +299,10 @@ fn trace_saves() -> bool {
 /// reason (w1), and mode 0 (w2).
 #[must_use]
 pub fn is_transition_autosave(caller: u64, parent: u64, reason: u32, mode: u32) -> bool {
-    caller == layout::SAVE_QUEUE_CALLER && mode == 0 && layout::TRANSITION_SITES.contains(&(parent, reason))
+    caller != 0
+        && caller == layout::save_queue_caller()
+        && mode == 0
+        && layout::transition_sites().iter().any(|&(site, r)| site != 0 && site == parent && r == reason)
 }
 
 /// Who is told of a save request that goes on, beside the item service and the game watch: the script mods'
@@ -316,7 +319,11 @@ pub(crate) fn wire(w: crate::engine::Wiring) {
 /// the game watch and the API's storage.
 pub fn trace_save(g: &mut GuestCtx<'_>) -> bool {
     let caller = g.lr();
-    let parent = if caller == layout::SAVE_QUEUE_CALLER { layout::SAVE_PARENT.read(g.sp()).unwrap_or(0) } else { 0 };
+    let parent = if caller != 0 && caller == layout::save_queue_caller() {
+        layout::SAVE_PARENT.read(g.sp()).unwrap_or(0)
+    } else {
+        0
+    };
     let trace = trace_saves();
     if trace {
         log::info(&format!(
@@ -408,12 +415,32 @@ mod tests {
 
     #[test]
     fn only_the_transition_autosave_is_dropped() {
-        assert!(is_transition_autosave(0x80bc_7764, 0x80bc_7710, 6, 0));
-        assert!(is_transition_autosave(0x80bc_7764, 0x80bc_7864, 2, 0));
-        assert!(is_transition_autosave(0x80bc_7764, 0x832a_9764, 1, 0));
-        assert!(!is_transition_autosave(0x80bc_7764, 0x80bc_7710, 2, 0), "another reason from that site");
-        assert!(!is_transition_autosave(0x80bc_7764, 0x80bc_7710, 6, 1), "a mode other than 0");
-        assert!(!is_transition_autosave(0x8000_0000, 0x80bc_7710, 6, 0), "through another caller");
+        // (one build's places, named in its table and set here as the game's start sets them)
+        use crate::locations::Location;
+        const QUEUE: u64 = 0x80bc_7764;
+        const FROM_BEFORE: u64 = 0x80bc_7710;
+        const FROM_AFTER: u64 = 0x80bc_7864;
+        const FROM_SEQUENCE: u64 = 0x832a_9764;
+        crate::locations::fake::set(Location::saves_queueCaller, QUEUE);
+        crate::locations::fake::set(Location::saves_transitionSiteReason6, FROM_BEFORE);
+        crate::locations::fake::set(Location::saves_transitionSiteReason2, FROM_AFTER);
+        crate::locations::fake::set(Location::saves_transitionSiteReason1, FROM_SEQUENCE);
+        assert!(is_transition_autosave(QUEUE, FROM_BEFORE, 6, 0));
+        assert!(is_transition_autosave(QUEUE, FROM_AFTER, 2, 0));
+        assert!(is_transition_autosave(QUEUE, FROM_SEQUENCE, 1, 0));
+        assert!(!is_transition_autosave(QUEUE, FROM_BEFORE, 2, 0), "another reason from that site");
+        assert!(!is_transition_autosave(QUEUE, FROM_BEFORE, 6, 1), "a mode other than 0");
+        assert!(!is_transition_autosave(0x8000_0000, FROM_BEFORE, 6, 0), "through another caller");
+    }
+
+    #[test]
+    fn a_build_naming_none_of_those_places_matches_no_request() {
+        // (a build whose table names none reads every one as 0: two missing places must not match each other, and a
+        // request seen through some other caller must not be read as one of them either)
+        crate::locations::fake::reset();
+        assert!(!is_transition_autosave(0, 0, 6, 0));
+        assert!(!is_transition_autosave(0x8000_0000, 0, 6, 0));
+        assert!(!is_transition_autosave(0, 0x8000_0000, 6, 0));
     }
 
     #[test]

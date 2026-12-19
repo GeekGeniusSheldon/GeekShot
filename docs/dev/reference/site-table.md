@@ -67,10 +67,14 @@ build with no entry for a row is a build the program does not claim, which is co
 
 A location's entry names its value one of three ways: the function it is, the piece of data it is, or one instruction
 inside a function the tool has already found (`{ fn = "f_…", offset = 0x250 }`). The last one is for places the harness
-recognises by where a call went back to. When the game's allocator refuses memory, Longshot's retry is told the address
-the call returned to, and it looks that up in the table to work out which allocation refused. Written as an instruction
-inside the function rather than as a bare number, that place moves with the function; a check in the table's own tests
-keeps each one exactly one instruction after the hook it belongs to, so the two cannot drift apart.
+recognises by where a call went back to. When the game's allocator refuses memory, Longshot's retry is told the address the
+call returned to, and it looks that up in the table to work out which allocation refused; when the save trace decides
+whether a save request is the transition's autosave, it matches the request's link register, and the origin the queueing
+routine kept on its stack, against places of exactly this kind. Written as an instruction inside the function rather than as
+a bare number, the place moves with the function. Two checks keep such an entry honest: the table's own test keeps each of
+the retry's places exactly one instruction after the hook it belongs to, and the porting tool refuses an instruction entry
+that is neither another row's place in that function nor the place a recorded call into a function the table names (or into
+one that itself calls a named function) returns to.
 
 ## 4. How a number is found, and how it is checked
 
@@ -191,17 +195,19 @@ Measured on this branch with a line-by-line count that separates real uses from 
 
 | what it is | count | wants a row |
 |---|---|---|
-| numbers the shipped program uses, the game's own code | 27 | yes |
+| numbers the shipped program uses, the game's own code | 21 | yes |
 | numbers inside the builder's and the game's own test files | 64 | no: fixtures, not lookups |
 | numbers that appear only in comments describing a fix | 61 | no: documentation |
 | bit patterns that are not addresses at all | 3 | no: a float's sign bit |
 
 It was 83 when this work started. The groups already moved into the table are the lock-on feature, the menu pages, the
 world clock, the save list and teleport entries, the pause menu's buttons, the widescreen mod's screens and its two
-drawing calls, and the out-of-memory retry's seven places. What is left, by file: the cloth code (7, waiting on a decision
-about that path), the title code (6), the walk-and-sprint mod (4), the save queue's transitions (4), the travel code (2),
-the shadows mod (2), and 2 in the cloth kernels' data file that turn out to be float sign bits rather than places. They are
-listed as work items in the pull request's own description, one area per commit.
+drawing calls, the out-of-memory retry's places, and the save trace's four. What is left, by file: the cloth code (7,
+waiting on a decision about that path), the title code (6), the walk-and-sprint mod (4), the travel code (2) and the shadows
+mod (2). Two things the count used to hold are not places at all: two 64-bit content hashes in the content vectors' data
+file, whose leading half read like an address, and the address main loads at, which is the same in both builds. The count
+now refuses a number that runs past eight digits, so the hashes are not mistaken for places again. They are listed as work
+items in the pull request's own description, one area per commit.
 
 Two checks stop the list growing: one that refuses a number written into the source unless that module reads the table or
 names both builds, and one that puts a second supported build among the repository's own tests, so the coverage is
