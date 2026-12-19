@@ -913,7 +913,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
 ## Program hooks
 
 What the mods ask of the renderer's handling of the game's own programs (`gfx.programs`, #2434: the game features that
-were the renderer's, such as the grass's reach, the shadows' bias, the menus' sides, move into system mods on these).
+were the renderer's, such as the shadows' bias, the menus' sides, move into system mods on these).
 The game side keeps the hooks (`api::services::gfx_programs`) and publishes them whole as `game_program_hooks`
 (`longshot-game::programs`, MkwVkHost version 72; the history blend 73; the world's composite 101); the renderer takes them into `gpu/vk/program_hooks.h`'s table
 (plain C++, no Vulkan, `tests/program_hooks_test.cpp`) once a present in `program_hooks_poll`, and the draw path asks it.
@@ -938,7 +938,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    renderer adds no shadow bias of its own (the Shadows system mod's are
    hooks by shape: the characters' maps, square and depth only up to 768; the sun's past 4096, or past 768 when set). A
    *constant* hook: one float word of a program's uniform buffer (3 to 18) scaled in the stream copy the GPU reads
-   (`uniform_range`, as the Grass distance row's), only where it is positive and finite. An *after-draw* effect is a
+   (`uniform_range`), only where it is positive and finite. An *after-draw* effect is a
    screen effect at `GAME_PASS_AFTER_DRAW` with its program (`GamePass.program`): at the end of each of that program's
    draws, the pass is ended and `fx_run_after` runs it on the draw's first colour target (level 0, layer 0), with the
    effects' own images (`img[2]`) and budget. A *history* hook: at the end of each of its program's draws, the draw's

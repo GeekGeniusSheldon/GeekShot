@@ -108,12 +108,12 @@ it and a design for the trust prompt that grants it, so they stay closed until b
 | The manifest's `system` (how it starts: `always`, `required`) | read for a system mod only |
 | A setting's `legacyId`, a `"button"`, a binding's `toggle` column, and the native-use fields (`abi`, `needs`, `shownIn`, `wraps`, ...) | the manifest reader refuses them in a player's mod |
 | Another system mod's settings read from a system mod | `check_other` (`api::services`) |
-| Handlers on the game's hook sites, run in place on the hit, worker sites included, and engine callbacks that answer an outcome site | [built-in Rust mods](#built-in-rust-mods) only (`ModApi::site_handler`); a script's worker-site listener is told at the next frame and never answers ([hook sites](unsafe.md)) |
+| Handlers on the game's hook sites, run in place on the hit, worker sites included, and engine callbacks that answer an outcome site | [built-in Rust mods](#built-in-rust-mods) only (`ModApi::site_handler`: Grass, Shadows, ...); a script's worker-site listener is told at the next frame and never answers ([hook sites](unsafe.md)) |
 | A synchronous pad filter on the input thread, and mod-declared input actions over it | built-in Rust mods only (Sprint and walk); a script's [filter](input.md#changing-what-the-game-reads-a-filter) runs once a frame |
 | A per-present tick on the presenting thread | built-in Rust mods only (Scene, Widescreen UI) |
 | Calling and wrapping the game's functions, and the start-time picture size | built-in Rust mods only (Widescreen UI) |
 | Memory written and read at once, the memory's bases, the raw pad (`pad_hid`), other mods' cheats files | `ModApi::system_only` (`api::services::native`; the Cheats mod) |
-| Named game locations and in-place writes of a game resource, a host event per memory pool and GPU writes | built-in Rust mods only (Grass, Prompts) |
+| Named game locations and in-place writes of a game resource, a host event per memory pool and GPU writes | built-in Rust mods only (Prompts) |
 | Prebuilt SPIR-V for its screen effects | read for a system mod only (`longshot/gfx`); a player's mod's shaders are compiled at the start |
 
 A field-of-view factor is not one of them: `camera.setFovScale` is any mod's, with `camera.write`. What would move each

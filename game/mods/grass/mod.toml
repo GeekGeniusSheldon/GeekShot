@@ -6,8 +6,9 @@ description = "How far the short grass blades reach."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
-permissions = ["gfx.constants"]
+permissions = ["hooks.unsafe"]
 system = { enabled = "always" }
+sites = ["foliage.grassReach"]
 
 [[settings]]
 id = "grass_distance"

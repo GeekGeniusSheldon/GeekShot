@@ -14,7 +14,8 @@
 # lod.modelStartCoefHandheld), 2026-12-12; the map screens' map.* sites and navi.voiceTick (game_core::map) after
 # pauseButtons.gone, 2026-12-13; hud.lockOnHidden (a mod's lock-on hide) after hud.dpadIcon, 2026-12-15;
 # player.lockOnPick (Link's preferred lock-on target) after actors.lights, 2026-12-15; map.placeShown (a place an
-# override shows always) after map.minimapTicks, 2026-12-18.
+# override shows always) after map.minimapTicks, 2026-12-18; foliage.grassReach (Grass distance where the foliage view
+# makes the short blades' reach) after foliage.groundDetail, 2026-12-19.
 
 text.letterStep	system/text
 opening.request	core
@@ -226,6 +227,7 @@ lod.modelCoefRead8	system/detail
 foliage.lodDistances	system/detail
 foliage.undergrowthDistances	system/detail
 foliage.groundDetail	system/detail
+foliage.grassReach	system/grass
 bloom.resolutionScale	system/detail
 volumeFog.resScale	system/detail
 jitter.viewRows	core

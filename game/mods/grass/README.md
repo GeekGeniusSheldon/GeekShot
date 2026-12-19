@@ -11,41 +11,36 @@ sets double distance for one run.
 
 ## API and permissions
 
-A Rust system mod. Grass distance holds seven `gfx.programs.scaleConstant` hooks (**`gfx.constants`**), word 75 of the
-compute programs `383a566958350efe`'s, `b612216258832b9c`'s and `72de3bd84b077cc1`'s `c3` (the radius: the patch
-picker's 22 m and, where that one doesn't run, the game's GPU culling's, 30 m in Zora's Domain and 22 m by Hyrule
-Field's walls; `72de3bd84b077cc1` is a variant of that culling the game runs in its place on the 4 frames a sword
-swing starts) and words 46 and 47 of `43ec86f35fd937b9`'s and
-`8a8304edb7bdf4bf`'s (the fades, each a reciprocal: `reciprocal`), on the copy the GPU reads; at Game's it holds none,
-so the renderer copies nothing. A change sets their factor (`setFactor`).
+A Rust system mod with a hook site of its own (`sites.toml`), so it holds **`hooks.unsafe`**.
+
+The game's foliage view makes the short blades' radius (22 m, 30 m in Zora's Domain) and their two fades for each
+view every frame, in a block it then copies to the view's constants: the radius is word 75 there, the fades'
+reciprocals words 46 and 47. The site `foliage.grassReach` is just before that copy: at n times the reach the radius is
+n times as large and both fades n times as far. At Game's it changes nothing.
+
+Every program of the blades reads the words from that copy: the patch picker and the game's GPU culling (8 variants
+each, which the game switches between, such as on a sword swing's first frames), 4 small cell-culling programs, and
+the 24 programs that draw the blades. The mod once scaled each program's copy (`gfx.programs.scaleConstant`); a
+variant it didn't name kept the game's radius on the frames it ran, and the blades past it flashed out (#4186 in
+Hyrule Field, then the Lost Woods, Kokiri Forest, the Sacred Forest Meadow and Zora's River).
+
+The site is checked by its guards: the stores of the three words where the handler finds them (`sp+0x204`, `sp+0x190`,
+`sp+0x194`), the fade pair's `stp` and `ldp` and the radius's `ldr`. If a build moves them, the site doesn't place and
+the mod is held back, the grass at the game's reach. The radius's `fmov #22, #30` is not a guard, so that a code patch
+that changes the radius still applies (its radius is scaled like the game's).
 
 ## Tests
 
-`cargo test -p sysmod-grass` (the hooks' options as the renderer takes them, the row), and
-`python -I scripts/dev.py game-tests game/mods/grass` (the hooks' factor following the setting in the game).
+`cargo test -p sysmod-grass` (the reach, the words the site scales, its guards, the row), and
+`test/grass.test.ts` (the setting followed in the game, kept in the options file). It needs the real game: the fake
+game skips it, and `dev.py game-tests` can't run it yet, since the game's test mode loads its target as a local mod and
+refuses a `system/` id.
 
 ## In the game
 
-Grass distance at Game's, 2x and 4x in a field (Hyrule Field, Kokiri Forest's tufts): the blades reach that much
-further, and the log says `vk: program hooks: program 383a566958350efe c3 word 75 22 -> 88` at 4x.
+At the first view the log says `grass: the foliage view's radius 22, fades 0.002634859 0.0014420771; the radius made
+88` at 4x (the game's words, 30 in Zora's Domain, then the radius the site made). Grass distance at Game's, 2x and 4x
+in a field (Hyrule Field, Kokiri Forest's tufts): the blades reach that much further.
 
-A sword swing (#4186): at 4x by a mossy stone wall in Hyrule Field, swing a few times. The moss and tufts past the
-game's 22 m stay through every swing, and the log says `program 72de3bd84b077cc1 c3 word 75 22 -> 88` at the first.
-Without that hook they dropped out for the 4 frames each swing starts (69 patch groups drawn instead of 237).
-
-## Programs not hooked
-
-A culling program the radius hooks don't name keeps the game's radius on the frames it runs, so whatever is past it
-drops out: the sword swing's flash above was one. Seen and left out:
-
-- `a54f19e927d8faef`: it reads the same scene buffer words as `b612216258832b9c` and `72de3bd84b077cc1` (word 75 among
-  them; their SPIR-V's `c3` reads are the same 161 words) and wrote the blades' patches (their indirect arguments)
-  once, early in a run that started at the Hyrule Field wall, before any swing. Nothing was seen on screen from it, so
-  it is not hooked (2026-12-16).
-
-If short grass flashes or pops at the game's reach again, find the program that culls it then. Take `RX_VK_DRAW_STATS`
-on a frame the grass is gone (`draw_stats.now`): the `args` line of the blades' `43ec86f35fd937b9` lists the programs
-bound over their indirect arguments. Each `W:` is only a candidate (a writable binding, perhaps to another copy of the
-buffer): keep those whose `vk <buffer>+<offset>` is the draw's `read from`. `RX_VK_WATCH_ADDRS=<the args address>`
-confirms it: its list after each dispatch names the program that changed them. Then add that program's word 75 to
-`PROGRAMS`, the way #4186 added `72de3bd84b077cc1`.
+A sword swing at 4x, by a mossy stone wall in Hyrule Field or in the Lost Woods, Kokiri Forest, the Sacred Forest
+Meadow or Zora's River: swing a few times. The moss and tufts past the game's reach stay through every swing.

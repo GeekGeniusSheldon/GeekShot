@@ -332,8 +332,8 @@ frame. A mod has at most 256 hooks.
 
 ```ts
 import gfx from "longshot/gfx";
-// (the program and the word are the mod's to know: here, a compute program's radius, 4 times as far)
-const radius = gfx.programs.scaleConstant("383a566958350efe", { buffer: 3, word: 75, factor: 4 });
+// (the program and the word are the mod's to know: here, a made-up compute program's radius, 4 times as far)
+const radius = gfx.programs.scaleConstant("0123456789abcdef", { buffer: 3, word: 75, factor: 4 });
 radius.setFactor(2);
 ```
 

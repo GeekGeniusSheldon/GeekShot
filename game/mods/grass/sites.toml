@@ -1,0 +1,33 @@
+format = 1
+
+# Grass distance (mods/grass): the short blades' radius and fades, where the foliage view has made them for a view.
+# e0f3ccfa: f_80587c80, per view per frame (system/detail's foliage.* sites are in it too), picks the radius, 22 or 30 m
+# (fmov #22, #30: ResFoliageScene's MossBoost; not guarded, so that a code patch that changes the radius still applies
+# and is scaled like the game's), and the fade pair by one flag, and stores them in the 1072-byte block at sp+360 that
+# it then copies to the view's constants (the memcpy, or a strided copy where the destination's stride is not 4): the
+# radius at sp+0x204 (word 75 of the programs' c3), the fades' reciprocals at sp+0x190 and sp+0x194 (words 46 and 47).
+# The block lands 144 bytes into c3 (its word 0 is c3's word 36), so the word at sp+360+4n is c3 word 36+n: block words
+# 39, 10 and 11 are c3 words 75, 46 and 47, and the words read here at a view (22, 0.002634859, 0.0014420771 in Hyrule
+# Field) are the ones the renderer's program hooks read at those c3 words. Every program of the blades reads them from
+# there: the patch picker's and the GPU culling's 16 variants, which the game switches between (a sword swing's first
+# frames), 4 small cell-culling programs, and the 24 drawing programs. The site is the test of the stride, the one way
+# to both copies.
+[[site]]
+name = "foliage.grassReach"
+doc = "The foliage view has made the short blades' radius (sp+0x204) and the reciprocals of their fades (sp+0x190, sp+0x194) in the block at sp+360, before it copies it to the view's constants"
+at = "before"
+shape = "data"
+thread = "worker"
+args = []
+signature_offset = 0x2090
+signature = "f100115f 54000001/ff00001f 9105a3e1 52808602 94000000/fc000000"
+# (subs xzr, x10, #4; b.ne *; add x1, sp, #360; mov w2, #1072; bl *)
+guards = [
+    { offset = 0x8b0, signature = "2d1207e0" },            # (stp s0, s1, [sp, #144]: the fade pair)
+    { offset = 0x10b4, signature = "2d5217e4" },           # (ldp s4, s5, [sp, #144])
+    { offset = 0x1134, signature = "bd0193f4" },           # (str s20, [sp, #0x190]: word 46)
+    { offset = 0x113c, signature = "bd0197f5" },           # (str s21, [sp, #0x194]: word 47)
+    { offset = 0x1200, signature = "bd40efe0" },           # (ldr s0, [sp, #236]: the radius picked)
+    { offset = 0x1224, signature = "bd0207e0" },           # (str s0, [sp, #0x204]: word 75)
+]
+builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x2090 }

@@ -1,16 +1,16 @@
 //! Grass, a system mod: how far the short grass blades reach (#2434: it was the renderer's, `gpu/vk/grass_distance.h`).
 //!
 //! **Grass distance** (`grass_distance`: Game's, 2x, 3x, 4x). The game draws the short decorative blades (Kokiri
-//! Forest's tufts, the moss on its stones) from patches a compute program picks around Link, whose scene buffer's word
-//! 75 is the radius (22 m), or where that one doesn't run (Zora's Domain, Hyrule Field by its walls) from the game's
-//! GPU culling, which hands them out within the same word 75 (30 m in Zora's Domain, 22 m in Hyrule Field), or, on the
-//! 4 frames a sword swing starts, from that culling's variant in its place: all three are scaled, or the fades moved
-//! past a radius left alone and whole patches popped in at its edge (#4186: for a swing's first frames). Each blade
-//! then goes through a random cut by its distance in both programs that draw it, words 46 and 47 of their scene
-//! buffer giving a fade from 12 to 22 m. At n times the reach the radius is n times as large and both fades n times as
-//! far: [`PROGRAMS`], each word a `gfx.programs.scaleConstant` hook on the copy the
-//! GPU reads (never the game's memory), `reciprocal` on the fades' words, which hold a reciprocal. At Game's the mod
-//! holds no hook, so the renderer copies nothing.
+//! Forest's tufts, the moss on its stones) from patches that compute programs hand out around Link within a radius (22
+//! m, 30 m in Zora's Domain), and fades each blade out by its distance in the programs that draw it (12 to 22 m). The
+//! foliage view makes the three for each view every frame, in the block it then copies to the view's constants (the
+//! radius their word 75, the fades' reciprocals words 46 and 47): the mod's site [`SITE`] is just before that copy
+//! (`sites.toml`), where [`scale_view`] makes the radius n times as large and both fades n times as far. Every program
+//! the game picks reads them from there: the patch picker's and the GPU culling's 16 variants, which it switches
+//! between (a sword swing's first frames, for one), 4 small cell-culling programs, and the 24 programs that draw the
+//! blades. Before, a hook on each program's copy of the words missed the variants it didn't name, and the blades past
+//! the game's reach flashed out on the frames one ran (#4186, then the Lost Woods, Kokiri Forest, the Sacred Forest
+//! Meadow and Zora's River). At Game's the site changes nothing.
 //!
 //! The simulated turf around Link (#2772: its renderer, preset, density, reach and fade) is the renderer's, its rows
 //! system/graphics' settings (`gpu/vk/settings/sim_turf.cpp`); the per-area turf profiles this mod tuned before are gone
@@ -18,7 +18,12 @@
 
 use api::mods::{Mod, ModCx, ModError};
 use api::settings::Publish;
-use api::value::Handle;
+use game_core::mem;
+use game_sites::SiteCx;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
 
 /// The mod's id.
 pub const ID: &str = "system/grass";
@@ -26,55 +31,47 @@ pub const ID: &str = "system/grass";
 /// Grass distance's key.
 pub const GRASS_DISTANCE: &str = "grass_distance";
 
-/// A word of a program's scene buffer (its `c3`) that Grass distance scales.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProgramWord {
-    /// The program's key, as the renderer's log names it.
-    pub program: &'static str,
-    /// The word in `c3`.
-    pub word: u32,
-    /// The word holds a reciprocal (a fade's): divided by the reach.
-    pub reciprocal: bool,
-}
+/// The mod's site, where the foliage view has made the radius and the fades for a view (its `sites.toml`).
+pub const SITE: &str = "foliage.grassReach";
 
-/// The scene buffer the words are in (`c3`).
-pub const BUFFER: u32 = 3;
+/// Where the radius is on the foliage view's stack at [`SITE`] (word 75 of the view's constants).
+pub const RADIUS: u64 = 0x204;
 
-/// The short blades' words: the radius in the patch picker, in the game's GPU culling and in that culling's variant,
-/// which runs in its place on the frames a sword swing starts (72de3bd84b077cc1, the same word 75 of the same scene
-/// buffer: unscaled, the blades past the game's reach flashed out for those frames, #4186), and both drawing programs'
-/// two fades.
-pub const PROGRAMS: [ProgramWord; 7] = [
-    ProgramWord { program: "383a566958350efe", word: 75, reciprocal: false },
-    ProgramWord { program: "b612216258832b9c", word: 75, reciprocal: false },
-    ProgramWord { program: "72de3bd84b077cc1", word: 75, reciprocal: false },
-    ProgramWord { program: "43ec86f35fd937b9", word: 46, reciprocal: true },
-    ProgramWord { program: "43ec86f35fd937b9", word: 47, reciprocal: true },
-    ProgramWord { program: "8a8304edb7bdf4bf", word: 46, reciprocal: true },
-    ProgramWord { program: "8a8304edb7bdf4bf", word: 47, reciprocal: true },
-];
+/// Where the fades' reciprocals are on its stack (words 46 and 47).
+pub const FADES: [u64; 2] = [0x190, 0x194];
 
 /// The reach Grass distance's choice gives: 1 (Game's), 2, 3 or 4 times the game's; anything else the game's.
 #[must_use]
-pub fn reach(choice: i64) -> f64 {
+pub fn reach(choice: i64) -> f32 {
     match choice {
-        1..=3 => (choice + 1) as f64,
+        1..=3 => (choice + 1) as f32,
         _ => 1.0,
     }
 }
 
-/// A hook's options for `scaleConstant`.
-#[must_use]
-pub fn hook_options(w: &ProgramWord, factor: f64) -> serde_json::Value {
-    serde_json::json!({ "buffer": BUFFER, "word": w.word, "factor": factor, "reciprocal": w.reciprocal })
+/// The view's words on the foliage view's stack (`sp`) at [`SITE`] made `reach` times as far: the radius times it,
+/// the fades' reciprocals divided by it. A word that is not a positive number is left as it is, as is every word at
+/// the game's reach. The view makes them again from the game's own values each time, so nothing compounds.
+pub fn scale_view(sp: u64, reach: f32) {
+    if reach == 1.0 || !reach.is_finite() || reach <= 0.0 {
+        return;
+    }
+    let scale = |offset: u64, by: f32| {
+        if let Some(v) = mem::read::<f32>(sp, offset).filter(|v| v.is_finite() && *v > 0.0) {
+            let _ = mem::write(sp, offset, v * by);
+        }
+    };
+    scale(RADIUS, reach);
+    for fade in FADES {
+        scale(fade, 1.0 / reach);
+    }
 }
 
-/// The mod: the Grass distance hooks (none at Game's).
+/// The mod: the reach its site scales by, which the foliage view's worker reads.
 #[derive(Debug, Default)]
 pub struct Grass {
     revision: usize,
-    hooks: Vec<Handle>,
-    reach: f64,
+    reach: Arc<AtomicU32>,
 }
 
 fn int(cx: &mut ModCx<'_>, key: &str) -> i64 {
@@ -82,7 +79,7 @@ fn int(cx: &mut ModCx<'_>, key: &str) -> i64 {
 }
 
 impl Grass {
-    /// The hooks made to follow the reach: released at Game's, made at the first other, their factor set after.
+    /// The reach made to follow the setting (and the view distance preset, for Auto).
     fn follow_reach(&mut self, cx: &mut ModCx<'_>) {
         self.revision = api::settings::view_distance::revision();
         let reach = reach(api::settings::view_distance::resolve(
@@ -90,39 +87,37 @@ impl Grass {
             int(cx, GRASS_DISTANCE),
             api::settings::view_distance::current(),
         ));
-        if reach == self.reach && (reach == 1.0 || !self.hooks.is_empty()) {
-            return;
+        if self.reach.swap(reach.to_bits(), Ordering::Relaxed) != reach.to_bits() {
+            host_sys::log::info(&format!("grass: Grass distance {reach}x"));
         }
-        self.reach = reach;
-        let mut gfx = cx.api.gfx();
-        if reach == 1.0 {
-            for h in self.hooks.drain(..) {
-                gfx.release_hook(h);
-            }
-            return;
-        }
-        if self.hooks.is_empty() {
-            for w in &PROGRAMS {
-                match gfx.scale_constant(w.program, &hook_options(w, reach)) {
-                    Ok(h) => self.hooks.push(h),
-                    Err(e) => host_sys::log::warn(&format!("grass: program {} word {}: {e}", w.program, w.word)),
-                }
-            }
-        } else {
-            for &h in &self.hooks {
-                if let Err(e) = gfx.set_factor(h, reach) {
-                    host_sys::log::warn(&format!("grass: a hook's factor: {e}"));
-                }
-            }
-        }
-        host_sys::log::info(&format!("grass: Grass distance {reach}x"));
     }
 }
 
 impl Mod for Grass {
     fn start(&mut self, cx: &mut ModCx<'_>) -> Result<(), ModError> {
-        self.reach = 1.0;
+        cx.api.require(api::bindings::Permission::HooksUnsafe)?;
+        self.reach.store(1.0_f32.to_bits(), Ordering::Relaxed);
         self.follow_reach(cx);
+        let reach = self.reach.clone();
+        let seen = AtomicBool::new(false);
+        let handler = move |scx: &mut SiteCx<'_, '_>| {
+            let answer = scx.next();
+            let sp = scx.guest().sp();
+            let word = |o| mem::read::<f32>(sp, o).unwrap_or(f32::NAN);
+            // (once: the game's words where the site reads them and the radius made, to check a build's site against;
+            // a load first, so that the hits after the first write nothing shared)
+            let first = !seen.load(Ordering::Relaxed) && !seen.swap(true, Ordering::Relaxed);
+            let game = first.then(|| [word(RADIUS), word(FADES[0]), word(FADES[1])]);
+            scale_view(sp, f32::from_bits(reach.load(Ordering::Relaxed)));
+            if let Some([r, a, b]) = game {
+                host_sys::log::info(&format!(
+                    "grass: the foliage view's radius {r}, fades {a} {b}; the radius made {}",
+                    word(RADIUS)
+                ));
+            }
+            answer
+        };
+        let _ = cx.api.site_handler(SITE, 0, Arc::new(handler))?;
         Ok(())
     }
 

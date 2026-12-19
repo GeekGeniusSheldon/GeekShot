@@ -6699,8 +6699,8 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "game-sites",
  "host-sys",
- "serde_json",
 ]
 
 [[package]]
