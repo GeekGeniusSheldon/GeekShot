@@ -950,6 +950,16 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
 }
 
 #[test]
+fn the_boss_rush_says_to_start_it_from_the_gold_statue() {
+    // (Npc_Dream_BossRush_Cleared is set only at the end of the run the gold statue starts: a player who beat each boss on
+    // its own didn't get the line, its detail saying only to face them one after another)
+    for (lang, statue) in [("en", "gold statue"), ("fr", "statue dorée"), ("es", "estatua dorada")] {
+        let detail = text(lang, "quest.boss_rush.facing_all_the_bosses.detail").unwrap();
+        assert!(detail.contains(statue), "{lang}: the Boss Rush names the {statue}: {detail}");
+    }
+}
+
+#[test]
 fn the_repaired_bridge_and_the_thawed_king_zora_open_their_trades() {
     let c = shipped();
     let with = |f: &[&[u8]]| Save::read(&save(&f.iter().map(|n| (hash(n), 1)).collect::<Vec<_>>(), &[], &[])).unwrap();
