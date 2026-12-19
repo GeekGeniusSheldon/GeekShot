@@ -88,6 +88,7 @@ use host_sys::paths::switch_on_or;
 use crate::call::fixes as call;
 use crate::fixes::high_fps::hex;
 use crate::layout::fixes::heap as layout;
+use crate::locations::Location;
 use crate::lock;
 use crate::mem;
 
@@ -102,12 +103,14 @@ pub enum Kind {
     Other = 2,
 }
 
-/// A CPU allocation tried again: the call's return address, what the log calls it, its name in the counts, and which
+/// A CPU allocation tried again: where its call returns to, what the log calls it, its name in the counts, and which
 /// of `HOS_GPU_ALLOC_TEST_FAIL`'s numbers refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuSite {
-    /// The return address of the tryAlloc call.
-    pub lr: u64,
+    /// Where the tryAlloc call returns to in its caller, named in the table as its hook site's row one instruction
+    /// on. A build that names none has 0 for it, which no live link register matches (0 is never a return address
+    /// here), so its allocations are simply not tried again there.
+    pub ret: Location,
     /// What the log calls it.
     pub what: &'static str,
     /// Its name in the counts.
@@ -120,22 +123,43 @@ pub struct CpuSite {
 /// heap.cpuAllocOther, heap.objectAlloc, heap.objectBuffer, heap.objectBufferOther, heap.blockBuffer, heap.blockObject.
 pub const CPU_SITES: [CpuSite; 7] = [
     // (f_804566e0: its MatBlock's +200, and +168)
-    CpuSite { lr: 0x8045_6910, what: "model buffer", name: "model buffer (0x8045690c)", kind: Kind::Cpu },
-    CpuSite { lr: layout::CPU_SECOND_LR, what: "model buffer", name: "model buffer (0x80456da0)", kind: Kind::Cpu },
+    CpuSite { ret: Location::heap_cpuAllocReturn, what: "model buffer", name: "heap.cpuAlloc", kind: Kind::Cpu },
+    CpuSite {
+        ret: Location::heap_cpuAllocOtherReturn,
+        what: "model buffer",
+        name: "heap.cpuAllocOther",
+        kind: Kind::Cpu,
+    },
     // (f_8044f420: the 0x238-byte object)
-    CpuSite { lr: 0x8044_f670, what: "model object", name: "model object (0x8044f66c)", kind: Kind::Other },
+    CpuSite {
+        ret: Location::heap_objectAllocReturn,
+        what: "model object",
+        name: "heap.objectAlloc",
+        kind: Kind::Other,
+    },
     // (f_8044ed60: its two buffers)
-    CpuSite { lr: 0x8044_efc8, what: "object buffer", name: "object buffer (0x8044efc4)", kind: Kind::Other },
-    CpuSite { lr: 0x8044_f074, what: "object buffer", name: "object buffer (0x8044f070)", kind: Kind::Other },
+    CpuSite {
+        ret: Location::heap_objectBufferReturn,
+        what: "object buffer",
+        name: "heap.objectBuffer",
+        kind: Kind::Other,
+    },
+    CpuSite {
+        ret: Location::heap_objectBufferOtherReturn,
+        what: "object buffer",
+        name: "heap.objectBufferOther",
+        kind: Kind::Other,
+    },
     // (f_80443000: its buffer, and its 0x310-byte object)
-    CpuSite { lr: 0x8044_3200, what: "model block", name: "model block (0x804431fc)", kind: Kind::Other },
-    CpuSite { lr: 0x8044_3e30, what: "model block", name: "model block (0x80443e2c)", kind: Kind::Other },
+    CpuSite { ret: Location::heap_blockBufferReturn, what: "model block", name: "heap.blockBuffer", kind: Kind::Other },
+    CpuSite { ret: Location::heap_blockObjectReturn, what: "model block", name: "heap.blockObject", kind: Kind::Other },
 ];
 
-/// The CPU site whose tryAlloc returns to `lr`, by its index in [`CPU_SITES`].
+/// The CPU site whose tryAlloc returns to `lr`, by its index in [`CPU_SITES`]. A build naming none of them has 0 for
+/// every place, and a live link register of 0 matches nothing: no allocation of that build is tried again.
 #[must_use]
 pub fn cpu_site(lr: u64) -> Option<usize> {
-    CPU_SITES.iter().position(|s| s.lr == lr)
+    (lr != 0).then(|| CPU_SITES.iter().position(|s| s.ret.addr() == lr)).flatten()
 }
 
 /// `HOS_GPU_ALLOC_RETRY`: on unless set off.
@@ -189,17 +213,18 @@ pub fn test_fail_counts(value: Option<&str>) -> [i64; 3] {
 }
 
 /// `HOS_GPU_ALLOC_TEST_FILL`'s count and place (the call's return address): `<n>[,<place>]`, the place in hex, left
-/// out the 0x238-byte object's (0x8044f66c).
+/// out the model object's call, which the table names (`heap.objectAllocCall`).
 #[must_use]
 pub fn test_fill_spec(value: Option<&str>) -> (i64, u64) {
     let Some(e) = value else { return (0, 0) };
-    let place = e.find(',').map_or(layout::FILL_DEFAULT_PLACE, |at| {
+    let place = e.find(',').map_or(Location::heap_objectAllocCall.addr(), |at| {
         let t = e[at + 1..].trim_start();
         let t = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
         let end = t.find(|ch: char| !ch.is_ascii_hexdigit()).unwrap_or(t.len());
         u64::from_str_radix(&t[..end], 16).unwrap_or(0)
     });
-    (atol(e).max(0), place.wrapping_add(4))
+    // (a build that names no such call gets no place: the knob is asked, and fills nothing)
+    (atol(e).max(0), if place == 0 { 0 } else { place.wrapping_add(4) })
 }
 
 /// Whether this kind's allocation is refused by `HOS_GPU_ALLOC_TEST_FAIL` (its first n of each kind).
@@ -857,20 +882,43 @@ mod tests {
 
     #[test]
     fn the_fill_switch_names_a_count_and_a_place() {
+        crate::locations::fake::set(Location::heap_objectAllocCall, 0x8044_f66c);
         assert_eq!(test_fill_spec(None), (0, 0));
-        assert_eq!(test_fill_spec(Some("2")), (2, 0x8044_f670), "the 0x238-byte object's call, its return address");
+        assert_eq!(test_fill_spec(Some("2")), (2, 0x8044_f670), "the table's call, one instruction on");
         assert_eq!(test_fill_spec(Some("1,804431fc")), (1, 0x8044_3200));
         assert_eq!(test_fill_spec(Some("1,0x80443e2c")), (1, 0x8044_3e30));
-        assert_eq!(test_fill_spec(Some("-3")), (0, 0x8044_f670));
+        assert_eq!(test_fill_spec(Some("-3")), (0, 0x8044_f670), "a count alone names the table's call");
+        crate::locations::fake::reset();
+        assert_eq!(test_fill_spec(Some("-3")).1, 0, "a build naming no such call gets no place");
+    }
+
+    /// The CPU sites' return addresses as one build's table names them, put in the table a test reads.
+    fn name_cpu_sites() {
+        for (at, place) in [
+            (Location::heap_cpuAllocReturn, 0x8045_6910),
+            (Location::heap_cpuAllocOtherReturn, 0x8045_6da4),
+            (Location::heap_objectAllocReturn, 0x8044_f670),
+            (Location::heap_objectBufferReturn, 0x8044_efc8),
+            (Location::heap_objectBufferOtherReturn, 0x8044_f074),
+            (Location::heap_blockBufferReturn, 0x8044_3200),
+            (Location::heap_blockObjectReturn, 0x8044_3e30),
+        ] {
+            crate::locations::fake::set(at, place);
+        }
     }
 
     #[test]
     fn every_cpu_site_is_known_by_its_return_address() {
+        name_cpu_sites();
         assert_eq!(cpu_site(0x8045_6910), Some(0));
-        assert_eq!(cpu_site(layout::CPU_SECOND_LR), Some(1));
+        assert_eq!(cpu_site(0x8045_6da4), Some(1));
         assert_eq!(cpu_site(0x8044_f670).map(|k| CPU_SITES[k].kind), Some(Kind::Other));
         assert_eq!(cpu_site(0x8044_3e30), Some(6));
         assert_eq!(cpu_site(0x1234), None);
+        crate::locations::fake::reset();
+        // (a build naming none: nothing matches, and a live link register of 0 matches nothing either)
+        assert_eq!(cpu_site(0x8045_6910), None);
+        assert_eq!(cpu_site(0), None);
         let kinds: Vec<Kind> = CPU_SITES.iter().map(|s| s.kind).collect();
         assert_eq!(kinds[..2], [Kind::Cpu, Kind::Cpu], "the two buffers; the rest are the other allocations");
         assert!(kinds[2..].iter().all(|&k| k == Kind::Other));

@@ -65,6 +65,13 @@ Two things are doing the work here. The **row** is the claim: this is the place,
 **entry** (`builds.<build id>`) is the answer for one build: which function it is in, and how far into that function. A
 build with no entry for a row is a build the program does not claim, which is covered in section 7.
 
+A location's entry names its value one of three ways: the function it is, the piece of data it is, or one instruction
+inside a function the tool has already found (`{ fn = "f_…", offset = 0x250 }`). The last one is for places the harness
+recognises by where a call went back to. When the game's allocator refuses memory, Longshot's retry is told the address
+the call returned to, and it looks that up in the table to work out which allocation refused. Written as an instruction
+inside the function rather than as a bare number, that place moves with the function; a check in the table's own tests
+keeps each one exactly one instruction after the hook it belongs to, so the two cannot drift apart.
+
 ## 4. How a number is found, and how it is checked
 
 A row can be placed by any of these, and each is checked before a build is allowed to use it:
@@ -184,14 +191,17 @@ Measured on this branch with a line-by-line count that separates real uses from 
 
 | what it is | count | wants a row |
 |---|---|---|
-| numbers the shipped program uses | 83 | yes |
+| numbers the shipped program uses, the game's own code | 27 | yes |
 | numbers inside the builder's and the game's own test files | 64 | no: fixtures, not lookups |
 | numbers that appear only in comments describing a fix | 61 | no: documentation |
 | bit patterns that are not addresses at all | 3 | no: a float's sign bit |
 
-The 83 are grouped: the widescreen mod's layout (26), the out-of-memory retry fix (5), the save queue (4), the
-walk-and-sprint mod (4), the shadows mod (2), the cloth code (7, waiting on a decision about that path), and about 35
-stragglers. They are listed as work items in the pull request's own description, one area per commit.
+It was 83 when this work started. The groups already moved into the table are the lock-on feature, the menu pages, the
+world clock, the save list and teleport entries, the pause menu's buttons, the widescreen mod's screens and its two
+drawing calls, and the out-of-memory retry's seven places. What is left, by file: the cloth code (7, waiting on a decision
+about that path), the title code (6), the walk-and-sprint mod (4), the save queue's transitions (4), the travel code (2),
+the shadows mod (2), and 2 in the cloth kernels' data file that turn out to be float sign bits rather than places. They are
+listed as work items in the pull request's own description, one area per commit.
 
 Two checks stop the list growing: one that refuses a number written into the source unless that module reads the table or
 names both builds, and one that puts a second supported build among the repository's own tests, so the coverage is

@@ -775,16 +775,26 @@ builds.e0f3ccfa = { fn = "f_8xxxxxxx" }
 [[location]]
 name = "flags.manager"       # (a datum: the lift checks it lies in main's data, outside its code)
 builds.e0f3ccfa = { data = 0x8xxxxxxx }
+
+[[location]]
+name = "heap.objectAllocReturn"   # (an instruction inside a function the lift found: its byte offset into it)
+builds.e0f3ccfa = { fn = "f_8xxxxxxx", offset = 0x250 }
 ```
 
 | Key | What |
 |---|---|
 | `name` | dot-separated words, as a site's; its line in `game/crates/game-core/src/locations.rs`'s `locations!` list is `<ident> = "<name>"` (the ident is the name with dots made underscores) |
-| `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text` |
+| `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text`, or `{ fn = "f_<address>", offset = <bytes> }`, an instruction `offset` bytes into a function the lift found (its offset is a whole number of instructions above 0) |
 
-The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func()`). The lift checks every location the build
-has (`builder/crates/sites` `named`): one the game's list does not have, a function the lift did not find or a datum in
-main's code stops it, naming each, as a signature not found does; the addresses go into `gen/locations.c`
+The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func()`). An entry of the third kind is what the game side matches a live link
+register against: where a call returns to, so a fix knows which call was made. Its place travels with the function the
+lift found, which is why it is written as an offset into that function and not as a bare address, and a checker keeps such
+a row with the hook site it follows (`tests/py/test_sites_port.py`).
+
+The lift checks every location the build
+has (`builder/crates/sites` `named`): one the game's list does not have, a function the lift did not find, an instruction
+outside the function it names or outside main's code, or a datum in main's code stops it, naming each, as a signature not
+found does; the addresses go into `gen/locations.c`
 (`hos_locations_resolved`, the game module's `a64_locations_resolved` through its table, written for every build: none, NULL). A build a location has no entry for has 0 for it, so
 what needs it is off there. Struct offsets are not locations: they stay in `game_core::layout`, beside what reads them.
 

@@ -26,7 +26,7 @@ mod resolve;
 pub mod vslot;
 
 pub use code::{Function, InsnKind, Lift, Space};
-pub use named::{Named, NamedKind, check_named, game_list, locations_c, main_data, parse_named};
+pub use named::{Named, NamedKind, check_named, game_list, locations_c, main_data, main_text, parse_named};
 pub use place::{Hook, Placed, Placement, Point, place, summary};
 pub use resolve::{Found, Location, locate, resolve, string_addresses};
 pub use site_table::table::{
@@ -89,7 +89,8 @@ pub enum ResolveError {
     DoNotFit(Vec<String>),
     /// Named locations that do not fit the image, the lift or the game's list (a line each).
     #[error(
-        "hooks: {} named location(s) do not fit the image:\n{}\nA location names a function or a datum of one build: \
+        "hooks: {} named location(s) do not fit the image:\n{}\nA location names a function, an instruction inside one, \
+         or a datum of one build: \
          this game's differ there, or the table is wrong (docs/dev/reference/hooks.md)",
         .0.len(),
         .0.join("\n")
@@ -242,7 +243,8 @@ pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, 
     }
     let list_path = tables.game_list();
     let list = if list_path.is_file() { Some(game_list(&tables.read(&list_path)?)) } else { None };
-    let bad = check_named(&locs, &|a| plan.functions.contains_key(&a), &main_data(image), list.as_ref());
+    let bad =
+        check_named(&locs, &|a| plan.functions.contains_key(&a), &main_data(image), &main_text(image), list.as_ref());
     if !bad.is_empty() {
         return Err(ResolveError::Named(bad));
     }

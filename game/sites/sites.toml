@@ -1972,6 +1972,52 @@ signature = "f94003e8 f9400500 b4000000/ff00001f f9400008 52806201 52800102 f940
 builds.e0f3ccfa = { fn = "f_80443000", offset = 0xe2c }
 builds.b2881798 = { fn = "f_803b7ce0", offset = 0xe30, signature = "b4002d53", signature_offset = 0xe10 }
 
+# Where each CPU allocation above returns to in its caller, one instruction on: the fix that tries those allocations
+# again (game_core::fixes::heap_retry) runs on the allocation's failure and matches the live link register against these,
+# so the fix knows which allocation refused and which count refused it. Each is its site's function, at that site's offset
+# plus one instruction; the pairing is checked (tests/py/test_sites_port.py: each of these is its site's place + 4), so a
+# site that moves takes its return address with it. `heap.objectAllocCall` is that site's own instruction: the place the
+# fill knob names when a crash report names none.
+[[location]]
+name = "heap.cpuAllocReturn"
+builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x230 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x25c }
+
+[[location]]
+name = "heap.cpuAllocOtherReturn"
+builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x6c4 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x6fc }
+
+[[location]]
+name = "heap.objectAllocCall"
+builds.e0f3ccfa = { fn = "f_8044f420", offset = 0x24c }
+builds.b2881798 = { fn = "f_803be1a0", offset = 0x24c }
+
+[[location]]
+name = "heap.objectAllocReturn"
+builds.e0f3ccfa = { fn = "f_8044f420", offset = 0x250 }
+builds.b2881798 = { fn = "f_803be1a0", offset = 0x250 }
+
+[[location]]
+name = "heap.objectBufferReturn"
+builds.e0f3ccfa = { fn = "f_8044ed60", offset = 0x268 }
+builds.b2881798 = { fn = "f_803bdae0", offset = 0x268 }
+
+[[location]]
+name = "heap.objectBufferOtherReturn"
+builds.e0f3ccfa = { fn = "f_8044ed60", offset = 0x314 }
+builds.b2881798 = { fn = "f_803bdae0", offset = 0x318 }
+
+[[location]]
+name = "heap.blockBufferReturn"
+builds.e0f3ccfa = { fn = "f_80443000", offset = 0x200 }
+builds.b2881798 = { fn = "f_803b7ce0", offset = 0x200 }
+
+[[location]]
+name = "heap.blockObjectReturn"
+builds.e0f3ccfa = { fn = "f_80443000", offset = 0xe30 }
+builds.b2881798 = { fn = "f_803b7ce0", offset = 0xe34 }
+
 # f_804566e0's two reads of its heap's free size (the memory the build took): a build handed to a parent reads its own heap
 # both times, and the second puts it back in the holder.
 [[site]]

@@ -626,6 +626,27 @@ locations! {
     hud_heartGaugeSync = "hud.heartGaugeSync",
     /// The enter's second call.
     hud_heartGaugeShow = "hud.heartGaugeShow",
+
+    // ---- the out-of-memory retry (crate::fixes::heap_retry) ----
+    // (each is the instruction after its hook site above: the site's function, at the site's offset plus one
+    // instruction; the retry matches the live link register against these, and a checker keeps the pairing)
+    /// Where the first model buffer's tryAlloc returns to (`heap.cpuAlloc`, one instruction on).
+    heap_cpuAllocReturn = "heap.cpuAllocReturn",
+    /// ... the second model buffer's (`heap.cpuAllocOther`).
+    heap_cpuAllocOtherReturn = "heap.cpuAllocOtherReturn",
+    /// The model object's tryAlloc call itself, the place the fill knob names when a crash report names none
+    /// (`heap.objectAlloc`).
+    heap_objectAllocCall = "heap.objectAllocCall",
+    /// Where that tryAlloc returns to (`heap.objectAlloc`, one instruction on).
+    heap_objectAllocReturn = "heap.objectAllocReturn",
+    /// ... the first object buffer's (`heap.objectBuffer`).
+    heap_objectBufferReturn = "heap.objectBufferReturn",
+    /// ... the second object buffer's (`heap.objectBufferOther`).
+    heap_objectBufferOtherReturn = "heap.objectBufferOtherReturn",
+    /// ... the model block's buffer (`heap.blockBuffer`).
+    heap_blockBufferReturn = "heap.blockBufferReturn",
+    /// ... the model block's object (`heap.blockObject`).
+    heap_blockObjectReturn = "heap.blockObjectReturn",
 }
 
 /// How many named locations there are.

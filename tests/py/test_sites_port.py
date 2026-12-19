@@ -1163,5 +1163,81 @@ class ClassTableNames(unittest.TestCase):
         self.assertIn("ahead of 0 others", why or "")
 
 
+class PlacesInsideAFunction(unittest.TestCase):
+    """A `[[location]]` entry that names an instruction inside a function (`{ fn = ..., offset = ... }`) has to stay
+    with the hook site it belongs to: the out-of-memory retry matches a live link register against those places, so a
+    site that moves and a return place that does not leaves the retry knowing no allocation at all."""
+
+    # (the retry's own seven, in `CPU_SITES`' order, plus the call its fill knob names by default)
+    PAIRS = [
+        ("heap.cpuAlloc", "heap.cpuAllocReturn", 4),
+        ("heap.cpuAllocOther", "heap.cpuAllocOtherReturn", 4),
+        ("heap.objectAlloc", "heap.objectAllocCall", 0),
+        ("heap.objectAlloc", "heap.objectAllocReturn", 4),
+        ("heap.objectBuffer", "heap.objectBufferReturn", 4),
+        ("heap.objectBufferOther", "heap.objectBufferOtherReturn", 4),
+        ("heap.blockBuffer", "heap.blockBufferReturn", 4),
+        ("heap.blockObject", "heap.blockObjectReturn", 4),
+    ]
+
+    def setUp(self):
+        with open(SITES, "rb") as handle:
+            doc = tomllib.load(handle)
+        self.sites = {r["name"]: r for r in doc.get("site", [])}
+        self.locations = {r["name"]: r for r in doc.get("location", [])}
+
+    def test_the_retry_names_a_site_of_each_of_its_places(self):
+        for site_name, location_name, _ in self.PAIRS:
+            self.assertIn(site_name, self.sites, f"no hook site {site_name} for {location_name}")
+            self.assertIn(location_name, self.locations, f"no named location {location_name}")
+
+    def test_each_place_is_its_sites_instruction_or_the_one_after(self):
+        for site_name, location_name, after in self.PAIRS:
+            site, loc = self.sites[site_name], self.locations[location_name]
+            for build, entry in sorted(loc["builds"].items()):
+                self.assertIn(build, site["builds"], f"{location_name}: {build} has no {site_name} site to follow")
+                held = site["builds"][build]
+                self.assertEqual(entry["fn"], held["fn"], f"{location_name}: {build} sits in another function")
+                self.assertEqual(
+                    entry["offset"],
+                    held.get("offset", 0) + after,
+                    f"{location_name}: {build} is not {site_name}'s instruction + {after}",
+                )
+
+    def test_every_location_has_its_line_in_the_games_list(self):
+        """`named` refuses a row the game's Rust has no line for; this catches it without an image: the ident is the
+        name with its dots made underscores."""
+        with open(os.path.join(ROOT, "game", "crates", "game-core", "src", "locations.rs")) as handle:
+            listed = set()
+            for line in handle:
+                line = line.split("//")[0].strip()
+                if " = \"" in line:
+                    ident, _, name = line.partition(" = \"")
+                    listed.add((ident.strip(), name.strip().rstrip('",')))
+        for name in sorted(self.locations):
+            ident = name.replace(".", "_")
+            self.assertIn((ident, name), listed, f"game/crates/game-core/src/locations.rs has no {ident} = \"{name}\"")
+
+    def test_every_such_entry_follows_some_site_of_the_same_table(self):
+        """Nothing else may name an instruction inside a function off its own: each one has to be some site's
+        instruction, or the one after it, in the same file."""
+        for loc in sorted(self.locations.values(), key=lambda r: r["name"]):
+            for build, entry in sorted(loc["builds"].items()):
+                if "offset" not in entry:
+                    continue
+                want = {entry["offset"], entry["offset"] - 4}
+                near = [
+                    s["name"]
+                    for s in self.sites.values()
+                    if build in s["builds"]
+                    and s["builds"][build].get("fn") == entry["fn"]
+                    and s["builds"][build].get("offset", 0) in want
+                ]
+                self.assertTrue(
+                    near,
+                    f"{loc['name']}: {build} +{entry['offset']:#x} is no site's place in {entry['fn']}",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

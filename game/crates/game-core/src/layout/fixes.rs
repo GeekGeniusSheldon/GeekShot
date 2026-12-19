@@ -37,10 +37,6 @@ pub mod heap {
     /// The address past the last the retry reads at: the guest space less a little room.
     pub const READABLE_TO: u64 = (1 << 39) - 0x100;
 
-    /// The return address of the second CPU buffer's tryAlloc (at 0x80456da0, stored at the MatBlock's +168); the
-    /// first's (at 0x8045690c) is 0x80456910.
-    pub const CPU_SECOND_LR: u64 = 0x8045_6da4;
-
     /// The heaps' holder (four words of f_804558a0's on its stack, handed down to the build): the CPU heap the build's
     /// allocations name.
     pub const HOLDER_CPU_HEAP: u64 = 8;
@@ -53,8 +49,8 @@ pub mod heap {
     /// heap.objectBuffer*'s register holding the holder (f_8044ed60).
     pub const BUFFER_HOLDER_REG: usize = 22;
 
-    /// `HOS_GPU_ALLOC_TEST_FILL`'s place when it names none: the 0x238-byte object's call (f_8044f420).
-    pub const FILL_DEFAULT_PLACE: u64 = 0x8044_f66c;
+    /// `HOS_GPU_ALLOC_TEST_FILL`'s place when it names none is the model object's call, which the table names
+    /// (`heap.objectAllocCall`): game_core::fixes::heap_retry reads it there.
     /// The largest heap `HOS_GPU_ALLOC_TEST_FILL` fills (a model's own, not a parent).
     pub const FILL_MAX_HEAP: u64 = 4 << 20;
 
