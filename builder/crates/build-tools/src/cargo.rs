@@ -340,6 +340,7 @@ pub fn keep(fs: &Path, commit: &str, archive: &str, key: &str, program: &Path) -
 mod tests {
     use super::*;
     use crate::archive::tests::scratch;
+    use std::ffi::OsStr;
 
     /// A toolchain of made-up tools, and the folder they are in.
     fn toolchain(d: &Path) -> Toolchain {
@@ -372,20 +373,24 @@ mod tests {
         let d = scratch("toolchain it's");
         let t = toolchain(&d);
         let c = t.cargo(Path::new("/src"), &["-C".into(), "x y".into()]);
-        let env: std::collections::HashMap<String, Option<String>> = c
-            .get_envs()
-            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
-            .collect();
+        // Windows can retain the inherited spelling when the command replaces an environment value.
+        let env = |name: &str| {
+            let name = OsStr::new(name);
+            c.get_envs()
+                .find(|(key, _)| *key == name || (cfg!(windows) && key.eq_ignore_ascii_case(name)))
+                .unwrap_or_else(|| panic!("missing cargo environment key {name:?}"))
+                .1
+        };
         let under = TRIPLE.replace('-', "_");
-        let is = |k: &str, v: &Path| assert_eq!(env[k].as_deref().map(Path::new), Some(v), "{k}");
+        let is = |k: &str, v: &Path| assert_eq!(env(k).map(Path::new), Some(v), "{k}");
         is(&format!("CARGO_TARGET_{}_LINKER", under.to_uppercase()), &t.cc);
         is(&format!("AR_{under}"), &t.ar);
         is(&format!("CXX_{under}"), &t.cxx);
         is("SHADERC_LIB_DIR", &d.join("shaderc/lib"));
         is("CARGO_HOME", &d.join("fs/cargo"));
-        assert_eq!(env["CARGO_ENCODED_RUSTFLAGS"].as_deref(), Some("-C\x1fx y"));
-        assert_eq!(env[&format!("CXXSTDLIB_{under}")].as_deref(), Some(""));
-        let first = std::env::split_paths(env["PATH"].as_deref().unwrap()).next().unwrap();
+        assert_eq!(env("CARGO_ENCODED_RUSTFLAGS"), Some(OsStr::new("-C\x1fx y")));
+        assert_eq!(env(&format!("CXXSTDLIB_{under}")), Some(OsStr::new("")));
+        let first = std::env::split_paths(env("PATH").unwrap()).next().unwrap();
         assert_eq!(first, d.join("rust/bin"));
         for k in ["RUSTFLAGS", "CARGO_BUILD_TARGET", "CC", "HOST_CC", "CFLAGS_x", "SHADERC_LIB_DIR", "RUSTUP_TOOLCHAIN"]
         {

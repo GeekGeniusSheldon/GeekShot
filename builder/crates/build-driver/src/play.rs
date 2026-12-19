@@ -2195,10 +2195,11 @@ mod tests {
         // (a source whose save lock is held is left for the next start)
         let other = d.join("other");
         std::fs::create_dir_all(&other).unwrap();
-        let _held = SaveLock::take(&former).unwrap().unwrap();
+        let held = SaveLock::take(&former).unwrap().unwrap();
         let busy = carry_saves(&other, &from).unwrap_err();
         assert_eq!(busy.kind(), std::io::ErrorKind::WouldBlock);
         assert!(!saves(&other).exists());
+        drop(held);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
