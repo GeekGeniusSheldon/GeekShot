@@ -16,8 +16,9 @@ ts_types = """
 export type MapMarkerAt =
   | { readonly page: string; readonly pos: Vec3 }
   | { readonly page: string; readonly xz: readonly [number, number] };
-/** A marker's picture: one of the game's map icons by its texture's name (`{ game: "MapIconTreasure_00" }`, as
- *  `<Icon mapIcon>` names one), or a PNG of the mod's folder (`{ file: "icons/note.png" }`: a larger one made smaller
+/** A marker's picture: one of the game's common UI textures by its name, any of them (`{ game: "MapIconTreasure_00" }`,
+ *  one of the map's icons, or `{ game: "OcarinaMelodyIcon_00" }`, a picture of its menus), drawn as its file holds it
+ *  in the place icon's square; or a PNG of the mod's folder (`{ file: "icons/note.png" }`: a larger one made smaller
  *  to fit 256 pixels a side, centred on a square, its shadow drawn from its outline). */
 export type MapIcon = { readonly game: string } | { readonly file: string };
 /** One marker of a layer. */

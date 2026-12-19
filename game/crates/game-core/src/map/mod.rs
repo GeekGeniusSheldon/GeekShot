@@ -58,8 +58,9 @@ pub struct ScreenChange {
 /// A marker's picture.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Picture {
-    /// A game texture by name, as `<Icon mapIcon>` resolves it (`"MapIconTreasure_00"`); its shadow is `<name>Sh`
-    /// when the game has one.
+    /// One of the game's common UI textures by its name (`"MapIconTreasure_00"`, `"OcarinaMelodyIcon_00"`), at most
+    /// [`MAX_PICTURE_NAME`] bytes; its shadow is its name with `Sh` before its number (`MapIconTreasureSh_00`) when
+    /// the game has one.
     Game(String),
     /// A mod's PNG, by the host texture key the UI's image loader gave it (loaded at run time, no restart).
     Texture(u64),
@@ -121,6 +122,10 @@ pub struct Badge {
 
 /// The badges a marker has at most: a place entry's prize hearts (`HeartPieceHash0`, `HeartPieceHash1`).
 pub const MAX_BADGES: usize = 2;
+
+/// The longest name of a marker's game picture, bytes ([`Picture::Game`]): the icon update binds none longer, and the
+/// API refuses one.
+pub const MAX_PICTURE_NAME: usize = 55;
 
 /// A layer's key: the owning mod's index and the layer's name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]

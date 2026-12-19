@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use guest::{CallOpts, GameFn, GuestCtx};
 
-use super::super::{MarkerState, Picture};
+use super::super::{MAX_PICTURE_NAME, MarkerState, Picture};
 use super::layers::Placed;
 use crate::layout::map as lm;
 use crate::locations::Location;
@@ -104,7 +104,9 @@ pub fn jobs(from: u64, list: &[&Placed]) -> Vec<Job> {
         .enumerate()
         .filter_map(|(n, p)| {
             let m = &p.marker;
-            let ok = |name: &String| !name.is_empty() && name.len() < 56 && name.bytes().all(|b| b.is_ascii_graphic());
+            let ok = |name: &String| {
+                !name.is_empty() && name.len() <= MAX_PICTURE_NAME && name.bytes().all(|b| b.is_ascii_graphic())
+            };
             let mut looks = match (&m.state, &m.done_picture, &m.picture) {
                 (MarkerState::Done, Some(Picture::Game(d)), _) if ok(d) => vec![look(d)],
                 (MarkerState::Done, None, Picture::Game(name)) if ok(name) => done_looks(name),

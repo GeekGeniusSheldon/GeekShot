@@ -319,11 +319,16 @@ fn a_layers_markers_are_checked_kept_and_handed_over_at_the_frames_end() {
     // (a set leaving a marker out lets its handle go)
     MapLayerApi::set(&s, &mut cx, l, &j(json!([note("a", 1.0)]))).unwrap();
     assert_eq!(MapMarkerApi::set(&s, &mut cx, m, &j(json!({}))).unwrap_err().class, ErrorClass::StaleHandle);
+    // (any of the game's UI textures, not its map icons alone: a song's note)
+    let song = json!([marker("song", json!({ "icon": { "game": "OcarinaMelodyIcon_00" } }))]);
+    MapLayerApi::set(&s, &mut cx, l, &j(song)).unwrap();
     // (each refused whole, nothing changed)
     let nowhere = json!({ "at": { "page": "Nowhere", "pos": { "x": 0, "y": 0, "z": 0 } } });
     for (bad, why) in [
         (json!([note("a", 1.0), note("a", 2.0)]), "a duplicate id"),
-        (json!([marker("x", json!({ "icon": { "game": "Treasure" } }))]), "no MapIcon"),
+        (json!([marker("x", json!({ "icon": { "game": "MapIcon Treasure" } }))]), "a space in a texture's name"),
+        (json!([marker("x", json!({ "icon": { "game": "MapIconA/MapIconB" } }))]), "an Icon's frame"),
+        (json!([marker("x", json!({ "icon": { "game": "A".repeat(56) } }))]), "56 bytes, more than the map binds"),
         (json!([marker("x", json!({ "at": { "page": "Field", "xz": [0] } }))]), "xz short"),
         (json!([marker("x", nowhere)]), "no map of the page"),
         (json!([marker("x", json!({ "icon": { "file": "../x.png" } }))]), "outside the folder"),

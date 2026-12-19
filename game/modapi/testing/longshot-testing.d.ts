@@ -1488,7 +1488,8 @@ declare module "longshot/testing" {
     readonly page: string;
     readonly xz: readonly [number, number];
     readonly floor: number | null;
-    /** `{ game }`, one of the game's map icons; `{ texture }`, a mod's PNG by its UI image's key. */
+    /** `{ game }`, one of the game's common UI textures by its name; `{ texture }`, a mod's PNG by its UI image's
+     *  key. */
     readonly icon: { readonly game: string } | { readonly texture: number };
     readonly done: { readonly game: string } | { readonly texture: number } | null;
     readonly state: "todo" | "done" | "hidden";

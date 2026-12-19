@@ -257,7 +257,7 @@ impl MapGame for GameMap {
 /// A marker's picture as the mod gave it.
 #[derive(Debug, Clone, PartialEq)]
 enum Pic {
-    /// One of the game's map icons, by its texture's name.
+    /// One of the game's common UI textures, by its name.
     Game(String),
     /// A PNG of the mod's folder.
     File(String),
@@ -481,6 +481,20 @@ fn page_ok(page: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// A marker's game picture: the name of one of the game's common UI textures, 1 to [`gm::MAX_PICTURE_NAME`] letters,
+/// digits and `_`.
+fn texture_ok(name: &str) -> ApiResult<()> {
+    let max = gm::MAX_PICTURE_NAME;
+    if name.is_empty() || name.len() > max || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        let shown: String = name.chars().take(40).collect();
+        return Err(arg(format!(
+            "\"{shown}\" is not a texture's name (letters, digits and _, 1 to {max} bytes: MapIconTreasure_00, \
+             OcarinaMelodyIcon_00)"
+        )));
+    }
+    Ok(())
+}
+
 fn finite(v: &serde_json::Value, what: &str) -> ApiResult<f64> {
     v.as_f64().filter(|f| f.is_finite()).ok_or_else(|| arg(format!("{what} is a finite number")))
 }
@@ -529,14 +543,14 @@ fn pic_of(v: &serde_json::Value, what: &str) -> ApiResult<Pic> {
         v.as_object().filter(|o| o.len() == 1).ok_or_else(|| arg(format!("`{what}` is {{ game }} or {{ file }}")))?;
     match (o.get("game").and_then(serde_json::Value::as_str), o.get("file").and_then(serde_json::Value::as_str)) {
         (Some(g), _) => {
-            super::images::map_icon_ok(g).map_err(arg)?;
+            texture_ok(g)?;
             Ok(Pic::Game(g.to_owned()))
         }
         (_, Some(f)) => {
             super::images::path_ok(f).map_err(arg)?;
             Ok(Pic::File(f.to_owned()))
         }
-        _ => Err(arg(format!("`{what}` is {{ game: \"MapIcon...\" }} or {{ file: \"icons/x.png\" }}"))),
+        _ => Err(arg(format!("`{what}` is {{ game: \"MapIconTreasure_00\" }} or {{ file: \"icons/x.png\" }}"))),
     }
 }
 
