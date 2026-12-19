@@ -1858,10 +1858,7 @@ mod tests {
             Some(&Node::Int(1))
         );
         let nothing = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent-from Nope Obj_B p.json\n";
-        assert!(matches!(
-            make(&base, nothing, &mut reader(files)).unwrap_err(),
-            PackError::NoDonorComponent { .. }
-        ));
+        assert!(matches!(make(&base, nothing, &mut reader(files)).unwrap_err(), PackError::NoDonorComponent { .. }));
     }
 
     /// The donor Obj_B's pack of the two tests below: a Hold component whose `Params` is the file the copied actor's
