@@ -2418,7 +2418,8 @@ class Port:
         ]
         tally = Counter()
         for r in self.rows:
-            old_addr, _, _ = point_of(r, self.old_build)
+            old_addr, old_off, _ = point_of(r, self.old_build)
+            new_addr, new_off, _ = point_of(r, self.new_build)
             got = self.data_map.get(old_addr) if self.is_data(r) else self.fn_map.get(old_addr)
             if old_addr is None:
                 state = "no entry for the old build"
@@ -2428,9 +2429,15 @@ class Port:
                 state = "unplaced"
             tally[state.split(",")[0].split(" at ")[0].split(" from ")[0]] += 1
             note = self.near_miss.get(old_addr, "") if got is None else ""
+            pair = ""
+            if old_addr and got:
+                # An entry may name an instruction inside its function rather than its first one, and two rows in the
+                # same function then print alike. Where the entry says how far in, the report says it too.
+                pair = "%08x -> %08x" % (old_addr, got)
+                if old_off or (new_off and new_addr):
+                    pair += f"  (+{old_off:#x} -> +{new_off:#x})"
             lines.append(
-                f"{state:44s} {r['kind']:8s} {r['name']:44s} "
-                + (f"{'0x%08x -> 0x%08x' % (old_addr, got) if old_addr and got else ''} {note}")
+                f"{state:44s} {r['kind']:8s} {r['name']:44s} {pair} {note}"
             )
         lines += ["", "tally:"]
         for k, n in tally.most_common():
