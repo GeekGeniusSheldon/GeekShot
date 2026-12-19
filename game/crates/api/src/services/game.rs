@@ -252,7 +252,7 @@ fn watch_list(subs: &[(ModId, Option<Value>)], n_singles: usize) -> (Vec<(String
 fn no_game_data_list() -> ApiError {
     ApiError::new(
         ErrorClass::UnknownName,
-        "the game's GameDataList could not be read: no BoolExp or Enum flag is known",
+        "the game's GameDataList could not be read: no BoolExp, Enum or EnumArray flag is known",
     )
 }
 
@@ -692,20 +692,28 @@ impl GameFlagsApi for Services {
     }
 
     fn kind(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<GameFlagKind>> {
-        use game_core::flags::FlagKind as K;
+        use game_core::flags::{ArrayKind as A, FlagKind as K};
         let Some(name) = flag_name(cx.mod_id, name) else { return Ok(None) };
         let hash = flag_hash(&name);
-        if let Some(mgr) = game_core::flags::GameData::current()
-            && let Some(k) = K::ALL.into_iter().find(|k| mgr.entry(*k, hash).is_some())
-        {
-            return Ok(Some(match k {
-                K::Bool => GameFlagKind::Boolean,
-                K::Int => GameFlagKind::Integer,
-                K::UInt => GameFlagKind::Natural,
-                K::Enum => GameFlagKind::Enumeration,
-                K::Float => GameFlagKind::FloatingPoint,
-                K::Text => GameFlagKind::Text,
-            }));
+        if let Some(mgr) = game_core::flags::GameData::current() {
+            if let Some(k) = K::ALL.into_iter().find(|k| mgr.entry(*k, hash).is_some()) {
+                return Ok(Some(match k {
+                    K::Bool => GameFlagKind::Boolean,
+                    K::Int => GameFlagKind::Integer,
+                    K::UInt => GameFlagKind::Natural,
+                    K::Enum => GameFlagKind::Enumeration,
+                    K::Float => GameFlagKind::FloatingPoint,
+                    K::Text => GameFlagKind::Text,
+                }));
+            }
+            if let Some(k) = mgr.array_kind(hash) {
+                return Ok(Some(match k {
+                    A::Bool => GameFlagKind::BooleanArray,
+                    A::Int => GameFlagKind::IntegerArray,
+                    A::UInt => GameFlagKind::NaturalArray,
+                    A::Enum => GameFlagKind::EnumerationArray,
+                }));
+            }
         }
         // (a BoolExp is the list's, never stored: known once the list is read)
         let exp = matches!(super::flag_exps::table(), super::flag_exps::Lookup::Ready(t) if t.has_exp(hash));
@@ -739,6 +747,12 @@ impl GameFlagsApi for Services {
             Lookup::Missing => return Err(no_game_data_list()),
         };
         let hash = flag_hash(name);
+        if table.is_enum_array(hash) {
+            return Err(ApiError::new(
+                ErrorClass::UnknownName,
+                format!("{name:?} is an EnumArray flag, not an Enum one: `flags.enumArray` reads it"),
+            ));
+        }
         if table.enum_values(hash).is_none() {
             return Err(no_enum(name));
         }
@@ -765,6 +779,43 @@ impl GameFlagsApi for Services {
             ApiError::new(ErrorClass::UnknownName, format!("no float flag named {name:?} in this game build"))
         })?;
         Ok(value.map(f64::from))
+    }
+
+    fn get_array(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<Vec<i64>>> {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let Some(mgr) = game_core::flags::GameData::current() else { return Ok(None) };
+        let (_, values) = mgr.array_found(flag_hash(name)).ok_or_else(|| {
+            ApiError::new(ErrorClass::UnknownName, format!("no array flag named {name:?} in this game build"))
+        })?;
+        Ok(values)
+    }
+
+    fn enum_array(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Json> {
+        use super::flag_exps::Lookup;
+        let table = match super::flag_exps::table() {
+            Lookup::Ready(t) => t,
+            Lookup::Loading => return Json::tree(serde_json::Value::Null),
+            Lookup::Missing => return Err(no_game_data_list()),
+        };
+        let hash = flag_hash(name);
+        if !table.is_enum_array(hash) {
+            return Err(ApiError::new(
+                ErrorClass::UnknownName,
+                format!("no EnumArray flag named {name:?} in this game (its GameDataList)"),
+            ));
+        }
+        let values = game_core::flags::GameData::current().and_then(|mgr| mgr.array_found(hash)?.1);
+        let named = values.map(|v| {
+            v.into_iter()
+                .map(|v| {
+                    u32::try_from(v)
+                        .ok()
+                        .and_then(|v| table.enum_name(hash, v))
+                        .map_or(serde_json::Value::Null, serde_json::Value::from)
+                })
+                .collect()
+        });
+        Json::tree(named.map_or(serde_json::Value::Null, serde_json::Value::Array))
     }
 
     fn text(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
@@ -1090,7 +1141,7 @@ mod tests {
 
     /// Text and float reads return null before GameDataMgr exists. A malformed content name still fails.
     #[test]
-    fn text_and_float_flags_before_the_games_flags_are_made_are_null() {
+    fn text_float_and_array_flags_before_the_games_flags_are_made_are_null() {
         let main = MainThread::for_tests();
         let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
         let services = Services::for_tests(disk as std::sync::Arc<dyn crate::disk::Disk>);
@@ -1103,6 +1154,9 @@ mod tests {
         let refused = GameFlagsApi::get_float(&services, &mut cx, ":9Seen").err().map(|e| e.class);
         assert_eq!(refused, Some(ErrorClass::UnknownName));
         let refused = GameFlagsApi::text(&services, &mut cx, ":9Seen").err().map(|e| e.class);
+        assert_eq!(refused, Some(ErrorClass::UnknownName));
+        assert_eq!(GameFlagsApi::get_array(&services, &mut cx, "PoeBigInfoData.FenceId").ok(), Some(None));
+        let refused = GameFlagsApi::get_array(&services, &mut cx, ":9Seen").err().map(|e| e.class);
         assert_eq!(refused, Some(ErrorClass::UnknownName));
     }
 

@@ -30,15 +30,17 @@ One flag a line, tab-separated, sorted by name; lines starting with `#` are note
 | `boolexp` | `flags.evaluate` | a rule over other flags that the game works out when asked; `get` and `has` do not find it |
 | `string` | `flags.text` | a text, such as an equipped item's name |
 | `float` | `flags.getFloat` | a floating-point number in the game's own units |
-| `struct` | — | a group: its members are the names below it (`DungeonInfo.<dungeon>.IsGetMap`) |
-| the others (arrays, `vector3`...) | — | kept by the game, not read by the API yet |
+| `boolarray`, `intarray`, `uintarray`, `enumarray` | `flags.getArray`; an `enumarray`'s names `flags.enumArray`, their order `flags.enumValues` | a list of switches (0 or 1), numbers or an enum's values, its length fixed for the run |
+| `struct` | — | a group: its members are the names below it (`DungeonInfo.<dungeon>.IsGetMap`); an array of structs keeps each member as an array, slot `i` of each the same record (`PoeBigInfoData.FenceId`, `.IsCompleted`) |
+| the others (float arrays, `vector3`...) | — | kept by the game, not read by the API yet |
 
 A name the player's game does not have (another build, or a line that is wrong) is refused with `UnknownNameError`.
-`flags.has(name)` checks the kinds `get` reads (bool, int, uint, enum). It returns false for floats, strings and
-BoolExps. `flags.exists(name)` checks for any supported kind. `flags.kind(name)` returns `boolean`, `integer`,
-`natural` (uint), `enumeration`, `floatingPoint`, `text` (string) or `boolExp`. For a missing flag or an unsupported
-kind such as an array, `exists` returns false and `kind` returns null. The same applies before the game makes its
-flags, except that a BoolExp is known once the game's list is read.
+`flags.has(name)` checks the kinds `get` reads (bool, int, uint, enum). It returns false for floats, strings, BoolExps
+and arrays. `flags.exists(name)` checks for any supported kind. `flags.kind(name)` returns `boolean`, `integer`,
+`natural` (uint), `enumeration`, `floatingPoint`, `text` (string), `boolExp`, `booleanArray`, `integerArray`,
+`naturalArray` or `enumerationArray`. For a missing flag or an unsupported kind such as a float array, `exists` returns
+false and `kind` returns null. The same applies before the game makes its flags, except that a BoolExp is known once the
+game's list is read.
 
 `getFloat` returns the game's raw value. In [one reported boss rush](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/4017),
 `DreamWorld_BossRushBestTime` held 216000 for 30 minutes, consistent with 120 units per second. The conversion

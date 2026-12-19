@@ -79,7 +79,8 @@ declare module "longshot/testing" {
     readonly result: "ok" | "later" | ErrorName;
   }
 
-  export type FlagKind = "bool" | "int" | "enum" | "uint" | "float" | "text";
+  export type ArrayFlagKind = "boolarray" | "intarray" | "enumarray" | "uintarray";
+  export type FlagKind = "bool" | "int" | "enum" | "uint" | "float" | "text" | ArrayFlagKind;
 
   /** mod.toml as the fake game read it (spec 5.2; docs/modding/manifest.md has every field). */
   export interface Manifest {
@@ -1147,21 +1148,26 @@ declare module "longshot/testing" {
     toTitle(): this;
     /** A flag of the game's set (made when new, of `kind` or of the value's type): `flagChanged` tells it at the next
      *  frame to a listener that named it, and `flagsChanged` to a listener whose list names it, the flags set in one
-     *  frame in one call. */
-    setFlag(name: string | number, value: number, options?: { kind?: FlagKind }): this;
-    /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag. */
+     *  frame in one call. An array flag (`kind` one of the four arrays, never told by those events) takes its values
+     *  as a list, at most 64: switches, numbers, an enum array's values by name. */
+    setFlag(name: string | number, value: number, options?: { kind?: Exclude<FlagKind, ArrayFlagKind> }): this;
+    setFlag(name: string | number, value: readonly (number | boolean | string)[],
+      options: { kind: ArrayFlagKind }): this;
+    /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag or it is an array
+     *  flag (read those with flags.getArray or flags.enumArray). */
     flag(name: string | number): number | undefined;
     /** The ocarina recognises a song, played on the note buttons (the default) or heard on the microphone: the running
      *  mods' content flags bound to "ocarina.sung" are set at once (true heard, false on the buttons), and songPlayed is
      *  told at the next frame, as in the game. */
     playSong(song: Song, options?: { source?: SongSource }): this;
-    /** The player's GameDataList, as flags.evaluate, enumValue and enumValues read it: Enum flags by name with their
-     *  values' names in order, and BoolExp flags by name as the game's rules (postfix steps `[opcode, operand]`, a name
-     *  for a flag or an enum value, a number for a number: 0 a Bool flag, 1 / 11 / 12 an Enum flag ==, before, at or
-     *  after the value in the next step `[2, value]`, 15 / 18 / 19 an Int flag ==, <, != the number in the next step
-     *  `[16, n]`, 10 another BoolExp, 3 and, 4 or, 5 not). Set an Enum flag's value by name:
-     *  `setFlag(name, "Step01", { kind: "enum" })`. */
-    setGameDataList(list: { enums?: Record<string, string[]>; boolExps?: Record<string, (string | number)[][]> }): this;
+    /** The player's GameDataList, as flags.evaluate, enumValue, enumValues and enumArray read it: Enum flags and
+     *  EnumArray flags (`enumArrays`) by name with their values' names in order, and BoolExp flags by name as the
+     *  game's rules (postfix steps `[opcode, operand]`, a name for a flag or an enum value, a number for a number: 0 a
+     *  Bool flag, 1 / 11 / 12 an Enum flag ==, before, at or after the value in the next step `[2, value]`, 15 / 18 /
+     *  19 an Int flag ==, <, != the number in the next step `[16, n]`, 10 another BoolExp, 3 and, 4 or, 5 not). Set an
+     *  Enum flag's value by name: `setFlag(name, "Step01", { kind: "enum" })`. */
+    setGameDataList(list: { enums?: Record<string, string[]>; enumArrays?: Record<string, string[]>;
+      boolExps?: Record<string, (string | number)[][]> }): this;
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its
      *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values, or its
      *  row locked (lockedBy while that setting is on, setLocked): throws, as the Mods tab takes no such change. Given

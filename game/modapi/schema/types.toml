@@ -3453,6 +3453,10 @@ values = [
   { name = "floatingPoint", doc = "A floating-point number (`float`). Read it with `flags.getFloat`." },
   { name = "text", doc = "A text (`string`): `text` reads it." },
   { name = "boolExp", doc = "A rule over other flags that the game never stores (`boolexp`): `evaluate` works it out." },
+  { name = "booleanArray", doc = "Switches (`boolarray`): `getArray` reads each 0 or 1." },
+  { name = "integerArray", doc = "Signed 32-bit numbers (`intarray`): `getArray` reads them." },
+  { name = "naturalArray", doc = "Unsigned 32-bit numbers (`uintarray`): `getArray` reads them." },
+  { name = "enumerationArray", doc = "Names of a list (`enumarray`): `getArray` reads each value's hash, `enumArray` its name." },
 ]
 
 [[record]]

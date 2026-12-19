@@ -441,6 +441,34 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "setFlag" => {
             let name = &flag_name(g, str_of(&a["name"], "setFlag(name, value): the name")?, "setFlag")?;
             let v = &a["value"];
+            let array = match a["kind"].as_str() {
+                Some("boolarray") => Some(game_core::flags::ArrayKind::Bool),
+                Some("intarray") => Some(game_core::flags::ArrayKind::Int),
+                Some("enumarray") => Some(game_core::flags::ArrayKind::Enum),
+                Some("uintarray") => Some(game_core::flags::ArrayKind::UInt),
+                _ => None,
+            };
+            if let Some(kind) = array {
+                // (each value as the game stores it: a switch 0 or 1, a number, an enum value's name hashed)
+                let values = v
+                    .as_array()
+                    .ok_or("setFlag(name, values, { kind }): an array flag's values are a list")?
+                    .iter()
+                    .map(|x| match x {
+                        J::Bool(b) => i64::from(*b),
+                        J::String(s) => i64::from(game_core::flags::hash(s.as_bytes())),
+                        _ => x.as_f64().unwrap_or(0.0) as i64,
+                    })
+                    .collect::<Vec<_>>();
+                if !g.world.set_array(name, kind, &values) {
+                    return Err(format!(
+                        "setFlag(\"{name}\"): the fake game holds {} flags of a kind, {} values an array",
+                        super::world::FLAGS,
+                        super::world::ARRAY_VALUES
+                    ));
+                }
+                return Ok(J::Null);
+            }
             let n = v.as_f64();
             let value = match (a["kind"].as_str(), v) {
                 // (a kind named: the container the flag is in, as the game's flag list has it)
@@ -1235,8 +1263,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "setGameDataList" => {
-            // (the player's GameDataList as flags.evaluate and the enums' reads take it: enums by name with their
-            // values' names, BoolExp rules as [opcode, operand] with an operand's name hashed as the game does)
+            // (the player's GameDataList as flags.evaluate and the enums' reads take it: enums and enum arrays by name
+            // with their values' names, BoolExp rules as [opcode, operand] with an operand's name hashed as the game
+            // does)
             use content::byml::{Dict, Document, Node};
             let hash = |v: &J| match v {
                 J::String(s) => Ok(game_core::flags::hash(s.as_bytes())),
@@ -1250,18 +1279,19 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 }
                 Node::Dict(d)
             };
-            let mut enums = Vec::new();
-            for (name, values) in a["enums"].as_object().into_iter().flatten() {
-                let names: Vec<&str> = values.as_array().into_iter().flatten().filter_map(J::as_str).collect();
-                enums.push(dict(vec![
-                    ("Hash", Node::UInt(game_core::flags::hash(name.as_bytes()))),
-                    ("RawValues", Node::Array(names.iter().map(|n| Node::String(n.as_bytes().to_vec())).collect())),
-                    (
-                        "Values",
-                        Node::Array(names.iter().map(|n| Node::UInt(game_core::flags::hash(n.as_bytes()))).collect()),
-                    ),
-                ]));
-            }
+            let enums_of = |key: &str| {
+                let mut enums = Vec::new();
+                for (name, values) in a[key].as_object().into_iter().flatten() {
+                    let names: Vec<&str> = values.as_array().into_iter().flatten().filter_map(J::as_str).collect();
+                    let hashes = names.iter().map(|n| Node::UInt(game_core::flags::hash(n.as_bytes()))).collect();
+                    enums.push(dict(vec![
+                        ("Hash", Node::UInt(game_core::flags::hash(name.as_bytes()))),
+                        ("RawValues", Node::Array(names.iter().map(|n| Node::String(n.as_bytes().to_vec())).collect())),
+                        ("Values", Node::Array(hashes)),
+                    ]));
+                }
+                enums
+            };
             let mut exps = Vec::new();
             for (name, ops) in a["boolExps"].as_object().into_iter().flatten() {
                 let mut list = Vec::new();
@@ -1279,7 +1309,14 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     ("Values", Node::Array(list)),
                 ]));
             }
-            let root = dict(vec![("Data", dict(vec![("BoolExp", Node::Array(exps)), ("Enum", Node::Array(enums))]))]);
+            let root = dict(vec![(
+                "Data",
+                dict(vec![
+                    ("BoolExp", Node::Array(exps)),
+                    ("Enum", Node::Array(enums_of("enums"))),
+                    ("EnumArray", Node::Array(enums_of("enumArrays"))),
+                ]),
+            )]);
             let bytes =
                 Document { big_endian: false, version: 7, root: Some(root) }.write().map_err(|e| e.to_string())?;
             // (the fake RomFS keeps a .zs file decoded)

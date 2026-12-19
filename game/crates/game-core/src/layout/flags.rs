@@ -5,12 +5,15 @@
 //! and a `{u32 hash, u32 entry}` table at +24, probed from `hash % size` (the size at +36) and walked on, a hash of 0
 //! ending it. The game's own Bool getter (`f_8022d9c0`) reads the Bool entries exactly so (+24 the entries, +16 their
 //! count, +32 the table, +44 its size, from the manager: the container is at +8), and the String64 getter hands back
-//! the entry's text pointer (+0x68).
+//! the entry's text pointer (+0x68). An array flag's entry holds its value count (fixed for the run: its list's
+//! `TotalSize`) at +0x20 and a pointer to the values at +0x28; the game's IntArray getter (`f_83766540`) reads element
+//! `i` at `[[entry + 0x28] + 4 * i]` once `i` is below the count, and its BoolArray getter (`f_83764460`) bit `i % 32`
+//! of the `i / 32`th word.
 
 use crate::mem::Field;
 
 /// A container of GameDataMgr: where it is in the manager, the size of its entries, and where an entry keeps its
-/// value (a String64's: a pointer to its text).
+/// value (a String64's: a pointer to its text; an array's: a pointer to its values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Container {
     /// The container's offset in GameDataMgr.
@@ -33,6 +36,19 @@ pub const ENUM: Container = Container { at: 0x248, stride: 0x38, value: 0x1c };
 pub const TEXT: Container = Container { at: 0x608, stride: 0x108, value: 0x68 };
 /// The UInt container (a `u32` each).
 pub const UINT: Container = Container { at: 0x788, stride: 0x28, value: 0x1c };
+
+/// The BoolArray container (a bit each, 32 to a `u32`; its `value`, as every array's, the pointer to them).
+pub const BOOL_ARRAY: Container = Container { at: 0x068, stride: 0x40, value: 0x28 };
+/// The IntArray container (an `s32` each).
+pub const INT_ARRAY: Container = Container { at: 0x128, stride: 0x40, value: 0x28 };
+/// The EnumArray container (a `u32` each: its value's name hashed, as an Enum's).
+pub const ENUM_ARRAY: Container = Container { at: 0x2a8, stride: 0x50, value: 0x28 };
+/// The UIntArray container (a `u32` each).
+pub const UINT_ARRAY: Container = Container { at: 0x7e8, stride: 0x40, value: 0x28 };
+/// An array entry's value count.
+pub const ARRAY_LENGTH: Field<u32> = Field::new(0x20);
+/// An array of more values than this is no array entry: a wrong layout (the game's longest has 936).
+pub const ARRAY_MAX: u32 = 4096;
 
 /// In a container's header (from the container's offset): the entry count.
 pub const HEADER_COUNT: Field<u32> = Field::new(8);
@@ -78,9 +94,10 @@ mod tests {
 
     #[test]
     fn each_value_is_inside_its_entry() {
-        for c in [BOOL, INT, FLOAT, ENUM, TEXT, UINT] {
+        for c in [BOOL, INT, FLOAT, ENUM, TEXT, UINT, BOOL_ARRAY, INT_ARRAY, ENUM_ARRAY, UINT_ARRAY] {
             assert!(c.value < c.stride, "{c:?}");
         }
+        assert!(ARRAY_LENGTH.offset() + 4 <= BOOL_ARRAY.value);
         assert_eq!(HEADER_SPAN.0 + HEADER_SPAN.1 as u64, HEADER_SIZE.offset() + 4);
     }
 }

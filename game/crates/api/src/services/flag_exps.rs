@@ -1,6 +1,7 @@
-//! `game.flags.evaluate`, `enumValue` and `enumValues`: the game's BoolExp flags and its enums' value names, from the
-//! player's `GameDataList` (its last `GameData/GameDataList.Product.<n>.byml.zs`, as the loader finds it), read once and
-//! kept. The rules are worked out by [`game_core::flag_exp`]; the flags' values are read as `flags.get` reads them.
+//! `game.flags.evaluate`, `enumValue`, `enumValues` and `enumArray`: the game's BoolExp flags and its enums' value
+//! names, from the player's `GameDataList` (its last `GameData/GameDataList.Product.<n>.byml.zs`, as the loader finds
+//! it), read once and kept. The rules are worked out by [`game_core::flag_exp`]; the flags' values are read as
+//! `flags.get` reads them.
 //!
 //! **Read off the frame.** Decoding the list takes about 11 ms (1.4 MB), more than a mod's frame budget, so the game
 //! reads it on a thread of its own, started by [`warm`] at the first frames (long before play): until it is in, the
@@ -124,8 +125,8 @@ pub(crate) fn table() -> Lookup {
     })
 }
 
-/// The tables of a `GameDataList` document: `Data.BoolExp` (`{ Hash, Values: [[op, operand, index?]...] }`) and
-/// `Data.Enum` (`{ Hash, Values: [hash...], RawValues: [name...] }`).
+/// The tables of a `GameDataList` document: `Data.BoolExp` (`{ Hash, Values: [[op, operand, index?]...] }`), and
+/// `Data.Enum` and `Data.EnumArray` (`{ Hash, Values: [hash...], RawValues: [name...] }`).
 pub(crate) fn read_table(root: &Node) -> Option<Table> {
     let data = root.get("Data")?;
     let mut t = Table::default();
@@ -145,22 +146,28 @@ pub(crate) fn read_table(root: &Node) -> Option<Table> {
             t.add_exp(hash, ops);
         }
     }
-    for e in data.get("Enum").and_then(Node::as_array).map_or(&[][..], Vec::as_slice) {
-        let Some(hash) = e.get("Hash").and_then(word) else { continue };
-        let (Some(values), Some(names)) =
-            (e.get("Values").and_then(Node::as_array), e.get("RawValues").and_then(Node::as_array))
-        else {
-            continue;
-        };
-        let pairs = values
-            .iter()
-            .zip(names)
-            .filter_map(|(v, n)| match n {
-                Node::String(s) => Some((word(v)?, String::from_utf8_lossy(s).into_owned())),
-                _ => None,
-            })
-            .collect();
-        t.add_enum(hash, pairs);
+    for (key, array) in [("Enum", false), ("EnumArray", true)] {
+        for e in data.get(key).and_then(Node::as_array).map_or(&[][..], Vec::as_slice) {
+            let Some(hash) = e.get("Hash").and_then(word) else { continue };
+            let (Some(values), Some(names)) =
+                (e.get("Values").and_then(Node::as_array), e.get("RawValues").and_then(Node::as_array))
+            else {
+                continue;
+            };
+            let pairs = values
+                .iter()
+                .zip(names)
+                .filter_map(|(v, n)| match n {
+                    Node::String(s) => Some((word(v)?, String::from_utf8_lossy(s).into_owned())),
+                    _ => None,
+                })
+                .collect();
+            if array {
+                t.add_enum_array(hash, pairs);
+            } else {
+                t.add_enum(hash, pairs);
+            }
+        }
     }
     Some(t)
 }

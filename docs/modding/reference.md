@@ -398,7 +398,7 @@ Whether `get` can read this switch, counter or enum. Use `exists` to check other
 flags.exists(name: string) -> bool
 ```
 
-Whether the name identifies a supported flag. See `kind` for the supported kinds. False for missing names and unsupported kinds such as arrays. Before the game's flags are made, only a BoolExp can return true.
+Whether the name identifies a supported flag. See `kind` for the supported kinds. False for missing names and unsupported kinds such as a float array. Before the game's flags are made, only a BoolExp can return true.
 
 | | |
 |---|---|
@@ -416,7 +416,7 @@ Whether the name identifies a supported flag. See `kind` for the supported kinds
 flags.kind(name: string) -> GameFlagKind?
 ```
 
-What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, and `floatingPoint` is `getFloat`'s. Null for a missing name, an unsupported kind or before the game's flags are made. A BoolExp is known once the game's list is read.
+What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, `floatingPoint` is `getFloat`'s, and the arrays (`booleanArray`, `integerArray`, `naturalArray` and `enumerationArray`) are `getArray`'s (an enum array's names are `enumArray`'s). Null for a missing name, an unsupported kind or before the game's flags are made. A BoolExp is known once the game's list is read.
 
 | | |
 |---|---|
@@ -434,7 +434,7 @@ What kind of flag the game keeps under a name, and so which read takes it: `bool
 flags.evaluate(name: string) -> bool?
 ```
 
-One of the game's BoolExp flags, worked out now: a flag the game never stores, a rule over other flags that the game's checks ask (`SageOfForest_IsCompleted_Exp` is "`Step_SageOfForest` is `Complete`"; the event flows ask them with `GameDataActor`'s `EventQueryIsGameDataBoolExp`). `get` reads only stored flags, so it does not find these. The rules come from the player's own game (its `GameDataList`). Null when it cannot be answered now: in the game's first frames, while the list is read; a flag it reads is not there yet (before the title screen); or it reads a kind Longshot does not (a BoolArray). Read-only.
+One of the game's BoolExp flags, worked out now: a flag the game never stores, a rule over other flags that the game's checks ask (`SageOfForest_IsCompleted_Exp` is "`Step_SageOfForest` is `Complete`"; the event flows ask them with `GameDataActor`'s `EventQueryIsGameDataBoolExp`). `get` reads only stored flags, so it does not find these. The rules come from the player's own game (its `GameDataList`). Null when it cannot be answered now: in the game's first frames, while the list is read; a flag it reads is not there yet (before the title screen); or it reads an element of a BoolArray, which `evaluate` does not read (`getArray` reads the whole array). Read-only.
 
 | | |
 |---|---|
@@ -452,7 +452,7 @@ One of the game's BoolExp flags, worked out now: a flag the game never stores, a
 flags.enumValue(name: string) -> string?
 ```
 
-An Enum flag's value by its name in the game's list: a challenge's step (`Step_SageOfForest` reads `"Complete"`), a quest's state. `get` gives the same value as the name's hash. Null when the game's flags are not made yet (or the list is still being read, in the game's first frames) or the value is none of the enum's.
+An Enum flag's value by its name in the game's list: a challenge's step (`Step_SageOfForest` reads `"Complete"`), a quest's state. `get` gives the same value as the name's hash. Null when the game's flags are not made yet (or the list is still being read, in the game's first frames) or the value is none of the enum's. An EnumArray's values are `enumArray`'s.
 
 | | |
 |---|---|
@@ -470,7 +470,7 @@ An Enum flag's value by its name in the game's list: a challenge's step (`Step_S
 flags.enumValues(name: string) -> list<string>
 ```
 
-An Enum flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read.
+An Enum or EnumArray flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read.
 
 | | |
 |---|---|
@@ -478,8 +478,44 @@ An Enum flag's values' names, in the game's order: a challenge's steps from firs
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `game.flags.enumValues` |
-| `name` | `string`: The Enum flag's name (`"Step_SageOfForest"`). |
+| `name` | `string`: The Enum or EnumArray flag's name (`"Step_SageOfForest"`). |
 | Returns | list<`string`>: Its values' names, in order. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
+
+### flags.getArray()
+
+```
+flags.getArray(name: string) -> list<int>?
+```
+
+An array flag's values (a BoolArray, IntArray, UIntArray or EnumArray in the game's list), each as `get` reads one of its kind: a switch 0 or 1, a number, an enum value's hash (`enumArray` gives their names). The game keeps some records as arrays side by side, one element a slot: `PoeBigInfoData.FenceId[i]` is the Hyrule Field Big Poe spot (1 to 10) of slot `i`, -1 for none yet, and `PoeBigInfoData.IsCompleted[i]` whether that Big Poe was sold ([flag-names.md](flag-names.md) lists them). An array's length is fixed for the run. Read at the call, all at once. Null when the game's flags are not made yet (before the title screen) or the values cannot be read now. Read-only.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.flags.getArray` |
+| `name` | `string`: The array flag's name (`"PoeBigInfoData.FenceId"`). |
+| Returns | list<`int`>?: Its values, in order; null when not known. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
+
+### flags.enumArray()
+
+```
+flags.enumArray(name: string) -> value
+```
+
+An EnumArray flag's values by their names in the game's list, as `enumValue` names an Enum's (`PoeBigInfoData.BottleType[i]` is the bottle holding slot `i`'s Big Poe, `"Empty"` when none). Null when the game's flags are not made yet, the list is still being read (in the game's first frames) or the values cannot be read now, and an element null when its value is none of the enum's.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.flags.enumArray` |
+| `name` | `string`: The EnumArray flag's name (`"PoeBigInfoData.BottleType"`). |
+| Returns | [`value`](#values): Its values' names, in order (a string each, or null); null when not known. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
 
 ### flags.getFloat()
@@ -8566,6 +8602,10 @@ An enum: one of these strings. What kind of flag the game keeps under a name (`g
 | `floatingPoint` | A floating-point number (`float`). Read it with `flags.getFloat`. |
 | `text` | A text (`string`): `text` reads it. |
 | `boolExp` | A rule over other flags that the game never stores (`boolexp`): `evaluate` works it out. |
+| `booleanArray` | Switches (`boolarray`): `getArray` reads each 0 or 1. |
+| `integerArray` | Signed 32-bit numbers (`intarray`): `getArray` reads them. |
+| `naturalArray` | Unsigned 32-bit numbers (`uintarray`): `getArray` reads them. |
+| `enumerationArray` | Names of a list (`enumarray`): `getArray` reads each value's hash, `enumArray` its name. |
 
 ### SaveStart (record)
 
@@ -10473,11 +10513,13 @@ A field's feature is the path of the function returning its record, then the fie
 | `game.after` | function |
 | `game.flagChanged` | event |
 | `game.flags` | namespace |
+| `game.flags.enumArray` | function |
 | `game.flags.enumValue` | function |
 | `game.flags.enumValues` | function |
 | `game.flags.evaluate` | function |
 | `game.flags.exists` | function |
 | `game.flags.get` | function |
+| `game.flags.getArray` | function |
 | `game.flags.getFloat` | function |
 | `game.flags.getMany` | function |
 | `game.flags.has` | function |

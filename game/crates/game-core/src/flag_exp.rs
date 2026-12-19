@@ -15,7 +15,7 @@
 //! | 15, 18, 19 | an Int flag; then opcode 16 with a number | the flag `==`, `<`, `!=` that number |
 //! | 3, 4 | (two answers) | and, or |
 //! | 5 | (one answer) | not |
-//! | 8 | a BoolArray flag and an index | (not readable: no answer) |
+//! | 8 | a BoolArray flag and an index | (not read here: no answer) |
 //!
 //! Opcodes the table never uses (6, 7, 9, 13, 14, 17) and BoolArray reads make the rule unanswered (`None`), as does a
 //! flag that cannot be read: an answer is never a guess.
@@ -46,6 +46,8 @@ pub struct Table {
     exps: HashMap<u32, Vec<Op>>,
     /// An Enum flag's values' hashes and names, in the game's order.
     enums: HashMap<u32, Vec<(u32, String)>>,
+    /// An EnumArray flag's, as an Enum's (`flags.enumArray`; no rule reads them).
+    enum_arrays: HashMap<u32, Vec<(u32, String)>>,
 }
 
 impl Table {
@@ -59,22 +61,38 @@ impl Table {
         self.enums.insert(hash, values);
     }
 
+    /// An EnumArray flag's values (their hashes and names, in the game's order).
+    pub fn add_enum_array(&mut self, hash: u32, values: Vec<(u32, String)>) {
+        self.enum_arrays.insert(hash, values);
+    }
+
+    /// Whether an EnumArray flag has that hash.
+    #[must_use]
+    pub fn is_enum_array(&self, hash: u32) -> bool {
+        self.enum_arrays.contains_key(&hash)
+    }
+
+    fn values_of(&self, hash: u32) -> Option<&Vec<(u32, String)>> {
+        self.enums.get(&hash).or_else(|| self.enum_arrays.get(&hash))
+    }
+
     /// Whether a BoolExp has that hash.
     #[must_use]
     pub fn has_exp(&self, hash: u32) -> bool {
         self.exps.contains_key(&hash)
     }
 
-    /// An Enum flag's values' names in the game's order, `None` when no Enum flag has that hash.
+    /// An Enum or EnumArray flag's values' names in the game's order, `None` when no such flag has that hash.
     #[must_use]
     pub fn enum_values(&self, hash: u32) -> Option<impl Iterator<Item = &str>> {
-        self.enums.get(&hash).map(|v| v.iter().map(|(_, n)| n.as_str()))
+        self.values_of(hash).map(|v| v.iter().map(|(_, n)| n.as_str()))
     }
 
-    /// The name of an Enum flag's value (as the game stores it: the name's hash), `None` when it is not one of its.
+    /// The name of an Enum or EnumArray flag's value (as the game stores it: the name's hash), `None` when it is not
+    /// one of its.
     #[must_use]
     pub fn enum_name(&self, hash: u32, value: u32) -> Option<&str> {
-        self.enums.get(&hash)?.iter().find(|(h, _)| *h == value).map(|(_, n)| n.as_str())
+        self.values_of(hash)?.iter().find(|(h, _)| *h == value).map(|(_, n)| n.as_str())
     }
 
     /// The BoolExp's answer now: `read` gives a flag's value (a Bool 0 or 1, an Int, an Enum its value's hash).

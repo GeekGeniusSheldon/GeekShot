@@ -384,6 +384,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         | "game.flags.enumValue"
         | "game.flags.enumValues"
         | "game.flags.getFloat"
+        | "game.flags.getArray"
+        | "game.flags.enumArray"
         | "game.flags.text"
         | "game.flags.exists"
         | "game.flags.kind"

@@ -1132,7 +1132,8 @@
         return self();
       },
       setGameDataList(list) {
-        call("setGameDataList", { enums: list?.enums ?? {}, boolExps: list?.boolExps ?? {} });
+        call("setGameDataList", { enums: list?.enums ?? {}, enumArrays: list?.enumArrays ?? {},
+          boolExps: list?.boolExps ?? {} });
         return self();
       },
       revoke(...permissions) {

@@ -9,7 +9,9 @@
 # Columns, one flag a line, sorted by name:
 #   name      the flag's name, as game.flags takes it
 #   kind      what the game keeps: bool, int, uint and enum are read by flags.get (enum also by enumValue), boolexp by
-#             flags.evaluate, string by flags.text; the other kinds (struct, float, arrays...) are not read by the API
+#             flags.evaluate, string by flags.text, float by flags.getFloat, boolarray, intarray, uintarray and
+#             enumarray by flags.getArray (enumarray also by enumArray); the other kinds (struct, vector3...) are not
+#             read by the API
 #   category  what it is about, for finding flags: quest, minigame, record, chest, skulltula, enemy, dungeon, item,
 #             place, player, event, system, world
 #   meaning   what is known of it, in a few words: read from its name unless it says more; empty when the name is all
@@ -8160,16 +8162,16 @@ HyruleField_ArriveEntrance	bool	world
 HyruleField_Cave_IsEntered_00	bool	world	
 HyruleField_Cave_IsEntered_01	bool	world	
 HyruleField_ChangeENV	bool	world	
-HyruleField_Defeat_BigPoe_01	bool	world	
-HyruleField_Defeat_BigPoe_02	bool	world	
-HyruleField_Defeat_BigPoe_03	bool	world	
-HyruleField_Defeat_BigPoe_04	bool	world	
-HyruleField_Defeat_BigPoe_05	bool	world	
-HyruleField_Defeat_BigPoe_06	bool	world	
-HyruleField_Defeat_BigPoe_07	bool	world	
-HyruleField_Defeat_BigPoe_08	bool	world	
-HyruleField_Defeat_BigPoe_09	bool	world	
-HyruleField_Defeat_BigPoe_10	bool	world	
+HyruleField_Defeat_BigPoe_01	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_02	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_03	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_04	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_05	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_06	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_07	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_08	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_09	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
+HyruleField_Defeat_BigPoe_10	bool	world	never set by the game: its Big Poes are PoeBigInfoData's
 HyruleField_Enemy_Scrub_Business_HeartPiece_01	bool	world	
 HyruleField_GetOcarinaOfTime_Area	bool	world	
 IceCavern_Room00_RedIce_01	bool	dungeon	
@@ -10284,6 +10286,11 @@ PlayerStatus.WeaponSwordGiantLife	int	player
 PlayerWeaponBeforeForceEquipMasterSword	string	world	
 Player_Pos_For_Map	vector3	player	
 Player_Rot_For_Map	float	player	
+PoeBigInfoData	struct	world	the ten Hyrule Field Big Poes, a slot each: slot i of each member is the same Big Poe
+PoeBigInfoData.BottleType	enumarray	world	the bottle holding slot i's Big Poe (BottleA to BottleE), Empty when none
+PoeBigInfoData.CanAppear	boolarray	world	whether slot i's Big Poe can appear (again once its bottle is emptied unsold)
+PoeBigInfoData.FenceId	intarray	world	slot i's spot (its placement's PoeBig_FenceID, 1 to 10), -1 for none yet
+PoeBigInfoData.IsCompleted	boolarray	world	whether slot i's Big Poe was sold to the Poe Collector
 PouchContentMaxNum	struct	item	
 PouchContentMaxNum.Arrow	int	item	
 PouchContentMaxNum.Bomb	int	item	

@@ -1,11 +1,11 @@
 //! The fake game's world: the game's own records in the stand-in host's guest memory, laid out as `game-core` reads them
 //! (`game_core::layout`), so the API's services read the game through the same code they do in the game.
 //!
-//! What is there: GameDataMgr's flag containers (Bool, Int, Float and String64, hashed as the game hashes a flag's
-//! name), which hold the map, Link's age, a map's load, Link's life, rupees and facing and every flag a test sets;
-//! Link's actor (his class, his movement pointing back at him, his position), updated each frame of play as his own
-//! update tells `game_core::player::seen`; the world's clock (the time of day); the event manager (a cutscene). The host's
-//! clock moves on a frame at a time.
+//! What is there: GameDataMgr's flag containers (Bool, Int, Float, Enum, String64, UInt and the four arrays, hashed as
+//! the game hashes a flag's name), which hold the map, Link's age, a map's load, Link's life, rupees and facing and
+//! every flag a test sets; Link's actor (his class, his movement pointing back at him, his position), updated each
+//! frame of play as his own update tells `game_core::player::seen`; the world's clock (the time of day); the event
+//! manager (a cutscene). The host's clock moves on a frame at a time.
 //!
 //! Every address here is the fake game's own; nothing comes from the game.
 
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use host_sys::call::CallResult;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use game_core::flags::{FlagKind, hash};
+use game_core::flags::{ArrayKind, FlagKind, hash};
 use game_core::layout::{actors as la, flags as lf, player as lp, state as ls};
 use game_core::locations::{Location, fake as locations};
 use serde_json::{Value as J, json};
@@ -31,6 +31,8 @@ const SLOTS: u32 = 2 * FLAGS;
 const BOOL64: u32 = 256;
 /// A String64 flag's text: 63 bytes and its NUL.
 const TEXT: u64 = 64;
+/// The values an array flag of the fake game holds at most.
+pub const ARRAY_VALUES: usize = 64;
 /// Nanoseconds of one frame of the fake game (60 a second).
 pub const FRAME_NS: i64 = 16_666_667;
 /// A fake vtable's methods, at most (a method the services compare is one of its slots).
@@ -123,15 +125,33 @@ thread_local! {
     static INT_ADDS: std::cell::RefCell<Vec<(u32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Which of GameDataMgr's containers: a single value's or an array's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Flag(FlagKind),
+    Array(ArrayKind),
+}
+
+impl Kind {
+    fn layout(self) -> lf::Container {
+        match self {
+            Kind::Flag(k) => k.container(),
+            Kind::Array(k) => k.container(),
+        }
+    }
+}
+
 /// One of GameDataMgr's containers, as the fake game made it.
 #[derive(Debug, Clone)]
 struct Container {
-    kind: FlagKind,
+    kind: Kind,
     head: u64,
     entries: u64,
     table: u64,
     /// A String64's texts: [`TEXT`] bytes each, by entry.
     texts: u64,
+    /// An array's values: [`ARRAY_VALUES`] words each, by entry.
+    values: u64,
     count: u32,
     /// Each flag's entry, by its hash.
     index: HashMap<u32, u32>,
@@ -629,17 +649,21 @@ impl World {
         host_sys::fake::write_u64(holder, mgr);
         self.global(Location::flags_manager, holder);
         self.make_bool64(mgr);
-        for kind in [FlagKind::Bool, FlagKind::Int, FlagKind::Float, FlagKind::Enum, FlagKind::Text, FlagKind::UInt] {
-            let c = kind.container();
+        let kinds = FlagKind::ALL.map(Kind::Flag).into_iter().chain(ArrayKind::ALL.map(Kind::Array));
+        for kind in kinds {
+            let c = kind.layout();
             let entries = self.alloc(u64::from(FLAGS) * c.stride);
             let table = self.alloc(u64::from(SLOTS) * lf::SLOT_SIZE);
-            let texts = if kind == FlagKind::Text { self.alloc(u64::from(FLAGS) * TEXT) } else { 0 };
+            let texts = if kind == Kind::Flag(FlagKind::Text) { self.alloc(u64::from(FLAGS) * TEXT) } else { 0 };
+            let values =
+                if let Kind::Array(_) = kind { self.alloc(u64::from(FLAGS) * ARRAY_VALUES as u64 * 4) } else { 0 };
             let head = mgr + c.at;
             host_sys::fake::write_u64(head + lf::HEADER_ENTRIES.offset(), entries);
             host_sys::fake::write_u64(head + lf::HEADER_TABLE.offset(), table);
             host_sys::fake::write_u32(head + lf::HEADER_SIZE.offset(), SLOTS);
             host_sys::fake::write_u32(head + lf::HEADER_COUNT.offset(), 0);
-            self.containers.push(Container { kind, head, entries, table, texts, count: 0, index: HashMap::new() });
+            let index = HashMap::new();
+            self.containers.push(Container { kind, head, entries, table, texts, values, count: 0, index });
         }
     }
 
@@ -1758,14 +1782,19 @@ impl World {
         });
     }
 
-    fn container(&mut self, kind: FlagKind) -> Option<&mut Container> {
+    fn container(&mut self, kind: Kind) -> Option<&mut Container> {
         self.containers.iter_mut().find(|c| c.kind == kind)
     }
 
     /// The entry of flag `hash` in its kind's container, made when it is not there: `None` when the container is full.
     fn entry(&mut self, kind: FlagKind, hash: u32) -> Option<(u64, &mut Container)> {
+        self.entry_in(Kind::Flag(kind), hash)
+    }
+
+    fn entry_in(&mut self, kind: Kind, hash: u32) -> Option<(u64, &mut Container)> {
         let c = self.container(kind)?;
-        let stride = kind.container().stride;
+        let lay = kind.layout();
+        let stride = lay.stride;
         if let Some(&i) = c.index.get(&hash) {
             return Some((c.entries + u64::from(i) * stride, c));
         }
@@ -1787,11 +1816,37 @@ impl World {
         c.count += 1;
         c.index.insert(hash, i);
         host_sys::fake::write_u32(c.head + lf::HEADER_COUNT.offset(), c.count);
-        if kind == FlagKind::Text {
-            let text = c.texts + u64::from(i) * TEXT;
-            host_sys::fake::write_u64(c.entries + u64::from(i) * stride + kind.container().value, text);
+        let own = match kind {
+            Kind::Flag(FlagKind::Text) => c.texts + u64::from(i) * TEXT,
+            Kind::Array(_) => c.values + u64::from(i) * ARRAY_VALUES as u64 * 4,
+            Kind::Flag(_) => 0,
+        };
+        if own != 0 {
+            host_sys::fake::write_u64(c.entries + u64::from(i) * stride + lay.value, own);
         }
         Some((c.entries + u64::from(i) * stride, c))
+    }
+
+    /// An array flag set by its name (made when it is not there), each value as `flags.getArray` reads it: `false`
+    /// when its kind's container is full or it has more than [`ARRAY_VALUES`] values.
+    pub fn set_array(&mut self, name: &str, kind: ArrayKind, values: &[i64]) -> bool {
+        if values.len() > ARRAY_VALUES {
+            return false;
+        }
+        let Some((entry, _)) = self.entry_in(Kind::Array(kind), hash(name.as_bytes())) else { return false };
+        let mut words = vec![0u32; if kind == ArrayKind::Bool { values.len().div_ceil(32) } else { values.len() }];
+        for (i, &v) in values.iter().enumerate() {
+            match kind {
+                ArrayKind::Bool => words[i / 32] |= u32::from(v != 0) << (i % 32),
+                _ => words[i] = v as u32,
+            }
+        }
+        let at = host_sys::fake::read(entry + kind.container().value, 8);
+        let at = u64::from_le_bytes(at.try_into().unwrap_or_default());
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        host_sys::fake::write(at, &bytes);
+        host_sys::fake::write_u32(entry + lf::ARRAY_LENGTH.offset(), values.len() as u32);
+        true
     }
 
     /// A flag set by its hash (made when it is not there): `false` when its kind's container is full.
@@ -1847,10 +1902,11 @@ impl World {
 
     fn flag_of(&self, h: u32) -> Option<FlagValue> {
         for c in &self.containers {
+            let Kind::Flag(kind) = c.kind else { continue };
             let Some(&i) = c.index.get(&h) else { continue };
-            let lay = c.kind.container();
+            let lay = kind.container();
             let at = c.entries + u64::from(i) * lay.stride + lay.value;
-            return Some(match c.kind {
+            return Some(match kind {
                 FlagKind::Bool => FlagValue::Bool(host_sys::fake::read(at, 1)[0] & 1 != 0),
                 FlagKind::Float => {
                     let b = host_sys::fake::read(at, 4);
@@ -1864,7 +1920,7 @@ impl World {
                 FlagKind::Enum | FlagKind::UInt => {
                     let b = host_sys::fake::read(at, 4);
                     let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-                    if c.kind == FlagKind::Enum { FlagValue::Enum(n) } else { FlagValue::UInt(n) }
+                    if kind == FlagKind::Enum { FlagValue::Enum(n) } else { FlagValue::UInt(n) }
                 }
                 FlagKind::Int => {
                     let b = host_sys::fake::read(at, 4);
@@ -1882,12 +1938,15 @@ impl World {
     fn saved(&self) -> Saved {
         let mut ranges = Vec::new();
         for c in &self.containers {
-            let stride = c.kind.container().stride;
+            let stride = c.kind.layout().stride;
             ranges.push((c.entries, u64::from(FLAGS) * stride));
             ranges.push((c.table, u64::from(SLOTS) * lf::SLOT_SIZE));
             ranges.push((c.head + lf::HEADER_COUNT.offset(), 4));
             if c.texts != 0 {
                 ranges.push((c.texts, u64::from(FLAGS) * TEXT));
+            }
+            if c.values != 0 {
+                ranges.push((c.values, u64::from(FLAGS) * ARRAY_VALUES as u64 * 4));
             }
         }
         ranges.push((self.bool64, u64::from(BOOL64) * lf::BOOL64_STRIDE));
@@ -2050,7 +2109,7 @@ impl World {
 
     /// One of Link's numbers as the game holds it now.
     pub fn number(&self, flag: u32) -> Option<i64> {
-        let c = self.containers.iter().find(|c| c.kind == FlagKind::Int)?;
+        let c = self.containers.iter().find(|c| c.kind == Kind::Flag(FlagKind::Int))?;
         let &i = c.index.get(&flag)?;
         let lay = FlagKind::Int.container();
         let b = host_sys::fake::read(c.entries + u64::from(i) * lay.stride + lay.value, 4);

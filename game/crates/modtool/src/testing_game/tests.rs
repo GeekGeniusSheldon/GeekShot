@@ -2345,6 +2345,53 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
 }
 
 #[test]
+fn array_flags_by_name() {
+    let s = a_mod(
+        "arrays",
+        "",
+        r#"import { has } from "longshot";
+import { flags } from "longshot/game";
+export default {
+  "arrays": async (game, assert) => {
+    const spots = "PoeBigInfoData.FenceId", sold = "PoeBigInfoData.IsCompleted", bottles = "PoeBigInfoData.BottleType";
+    // (40 switches: past a word of the game's 32)
+    const many = Array.from({ length: 40 }, (_, i) => i % 3 === 0);
+    game.setGameDataList({ enumArrays: { [bottles]: ["Empty", "BottleA", "BottleB"] } });
+    game.enterMap("test-field")
+      .setFlag(spots, [1, 6, -1], { kind: "intarray" })
+      .setFlag(sold, many, { kind: "boolarray" })
+      .setFlag(bottles, ["Empty", "BottleB", "Gone"], { kind: "enumarray" })
+      .setFlag("Counts", [7, 4294967295], { kind: "uintarray" })
+      .setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    assert.ok(has("game.flags.getArray") && has("game.flags.enumArray"));
+    assert.deepEqual(flags.getArray(spots), [1, 6, -1]);
+    assert.deepEqual(flags.getArray(sold), many.map(Number));
+    assert.deepEqual(flags.getArray("Counts"), [7, 4294967295]);
+    assert.deepEqual(flags.enumArray(bottles), ["Empty", "BottleB", null]);
+    assert.deepEqual(flags.enumValues(bottles), ["Empty", "BottleA", "BottleB"]);
+    assert.deepEqual([spots, sold, "Counts", bottles].map((n) => flags.kind(n)),
+      ["integerArray", "booleanArray", "naturalArray", "enumerationArray"]);
+    assert.ok(flags.exists(spots));
+    assert.equal(flags.has(spots), false);
+    assert.deepEqual(flags.getMany([spots]), [null]);
+    assert.throws(() => flags.get(spots), { name: "UnknownNameError" });
+    for (const name of ["PlayerStatus.Life", "MissingArray"]) {
+      assert.throws(() => flags.getArray(name), { name: "UnknownNameError", list: "flags", value: name });
+    }
+    assert.throws(() => flags.enumArray(spots), { name: "UnknownNameError", list: "flags", value: spots });
+    assert.throws(() => flags.enumValue(bottles), { name: "UnknownNameError", list: "flags", value: bottles });
+    game.setFlag(spots, [1, 6, 5], { kind: "intarray" });
+    await game.frames(1);
+    assert.deepEqual(flags.getArray(spots), [1, 6, 5]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "arrays").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn float_flags_by_name() {
     let s = a_mod(
         "float",
