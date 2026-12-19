@@ -95,6 +95,15 @@ fn key_slot_of(slots: &mut Vec<(u8, u8)>, b: usize, k: i32) -> Option<u32> {
 }
 
 #[test]
+fn a_pad_faces_dpad_icons_are_its_fixed_ones_of_its_two_ways() {
+    // (way 1 up and down, 2 left and right: the builder's dpad_vertical_outline and dpad_horizontal_outline)
+    assert_eq!(dpad_icon(1, 1), char::from_u32(0xF700 + 32 + 25));
+    assert_eq!(dpad_icon(3, 2), char::from_u32(0xF700 + 3 * 32 + 26));
+    assert_eq!(dpad_icon(KEYBOARD, 1), None, "the keys have no D-pad");
+    assert_eq!(dpad_icon(0, 3), None);
+}
+
+#[test]
 fn each_code_shows_what_the_c_showed() {
     let Some(o) = Oracle::build() else { return };
     let given = [(3u8, 0x51u8), (SW_N as u8 + 2, 0x41), (0, 0x45)];

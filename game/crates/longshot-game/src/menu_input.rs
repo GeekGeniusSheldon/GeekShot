@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use api::services::menu_input::{self as menu, Begin, Input as MenuInput, Present, Shell};
 use game_core::menus::pause_pages::{self, Canvas, FooterAction, HostedPage, OverlayState};
 use game_ui::core::Host;
-use game_ui::input::{Input, Output, flag, nav, out};
+use game_ui::input::{Input, Output, PromptIcons, flag, nav, out};
 use game_ui::pause_footer::{Action, GuideStyle, GuideText, Hint, Spec};
 use host_sys::bindings::{self, Set};
 use host_sys::devices as host;
@@ -181,6 +181,7 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
     inp.pad_lost = p.pad_lost;
     let (a, b) = pad.game;
     inp.set_playstation_action_buttons(a, b, menu::compact_button(false, a, b));
+    inp.prompt_icons = prompt_icons(host::prompts_face());
     let size = apply(inp, &p, width, height, settings.map_or(0, |s| s.menu_size));
     let letterbox = crate::sysmods::pause_letterbox();
     let overlay = if inp.host.is_some() || p.menu_open {
@@ -289,6 +290,35 @@ fn guide_font() -> Option<game_ui::parley::FontData> {
     let bytes = game_core::prompts::guide_font()?;
     let font = game_ui::parley::FontData::new(game_ui::parley::fontique::Blob::from(bytes), 0);
     Some(FONT.get_or_init(|| font).clone())
+}
+
+/// The game's icons of the controls for the UI's `gameIcon` prompts: its icon font, each pad input's and the D-pad's
+/// icons on `face` and each key's, made again when the face changes. None until the game has drawn from its font.
+fn prompt_icons(face: i32) -> Option<Arc<PromptIcons>> {
+    use game_core::prompts::{KEYBOARD, PAD_ART_N, dpad_icon, font_at, guide_icon};
+    thread_local! {
+        static ICONS: RefCell<Option<(i32, Arc<PromptIcons>)>> = const { RefCell::new(None) };
+    }
+    ICONS.with_borrow_mut(|kept| {
+        if let Some((at, icons)) = kept.as_ref()
+            && *at == face
+        {
+            return Some(Arc::clone(icons));
+        }
+        // (its place is found as the game first draws one of its glyphs: none of guide_font's locks until then)
+        if font_at() == 0 {
+            return None;
+        }
+        let icons = Arc::new(PromptIcons {
+            font: guide_font()?,
+            // (the keyboard's face has no pad: its codes there are keys')
+            pad: (0..PAD_ART_N).map(|input| guide_icon(face, input).filter(|_| face != KEYBOARD)).collect(),
+            dpad: [1, 2].map(|way| dpad_icon(face, way)),
+            keys: (0..256).map(|vk| guide_icon(KEYBOARD, vk)).collect(),
+        });
+        *kept = Some((face, Arc::clone(&icons)));
+        Some(icons)
+    })
 }
 
 fn footer_caption(action: &FooterAction, face: i32, switch2_pro: bool) -> Option<Action> {

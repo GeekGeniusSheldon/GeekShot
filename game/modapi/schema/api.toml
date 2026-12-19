@@ -54,7 +54,7 @@ name = "longshot/ui"
 js = "modapi/ui/runtime.js"
 types = "modapi/ui/longshot-ui.d.ts"
 guide = "ui.md"
-features = ["ui.surface.map", "ui.surface.minimap", "ui.hud.lockOn"]
+features = ["ui.surface.map", "ui.surface.minimap", "ui.hud.lockOn", "ui.buttonPrompt.gameIcon"]
 doc = """Custom UI (spec 11) includes components and hooks over the game's primitives (Box, Text, Pressable, List, \
 Slider, Window, World, Slot ...), interned styles with state blocks and the player's theme tokens. Use \
 `createPausePage(options, placement?)` to register a tab, then `page.mount(element)` for its body. Declare actions \

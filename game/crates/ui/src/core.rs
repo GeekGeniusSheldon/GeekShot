@@ -491,6 +491,8 @@ pub struct Core {
     glyphs: u32,
     /// The corresponding glyphs for roots outside Insert.
     gameplay_glyphs: u32,
+    /// The game's icons of the controls the `gameIcon` ButtonPrompts show and are laid out for (`Input::prompt_icons`).
+    prompt_icons: Option<Arc<crate::input::PromptIcons>>,
     last: Input,
     caret_t: f32,
     out: Output,
@@ -861,6 +863,7 @@ impl Core {
             clicked_at: f64::NEG_INFINITY,
             glyphs: 0,
             gameplay_glyphs: 0,
+            prompt_icons: None,
             last: Input::default(),
             caret_t: 0.0,
             out: Output::default(),
@@ -2005,10 +2008,16 @@ impl Core {
             }
         }
         let gameplay_glyphs = input.gameplay_glyphs.unwrap_or(input.glyphs & 0xff);
-        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs {
-            // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose)
+        let same_icons = match (&input.prompt_icons, &self.prompt_icons) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            (None, None) => true,
+            _ => false,
+        };
+        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs || !same_icons {
+            // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose, or as the game's icons it shows)
             self.glyphs = input.glyphs;
             self.gameplay_glyphs = gameplay_glyphs;
+            self.prompt_icons.clone_from(&input.prompt_icons);
             for d in self.mods.values_mut() {
                 d.all_dirty = true;
             }
@@ -4187,6 +4196,7 @@ impl Core {
             bar_tabs,
             sizing: &sizing,
             glyphs,
+            prompt_icons: self.prompt_icons.as_deref(),
             pending: &pending,
             resized,
             root_size,
@@ -4356,6 +4366,7 @@ impl Core {
             editor,
             caret_on,
             glyphs,
+            prompt_icons: self.prompt_icons.as_deref(),
             title,
             popout,
             bar,

@@ -780,8 +780,26 @@ pub(crate) fn glyph_quad(
     color: [f32; 4],
     clip: u32,
 ) {
+    if let Some((q, page)) = glyph_quad_of(atlas, font, coords, bold, size, id, pen, color, clip) {
+        out.quad(q, page);
+    }
+}
+
+/// [`glyph_quad`]'s quad and the page it samples, not drawn yet.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn glyph_quad_of(
+    atlas: &mut Atlas,
+    font: &parley::FontData,
+    coords: &[i16],
+    bold: bool,
+    size: f32,
+    id: u32,
+    pen: [f32; 2],
+    color: [f32; 4],
+    clip: u32,
+) -> Option<(Quad, Texture)> {
     let x0 = pen[0].floor();
-    let Some(g) = atlas.glyph(font, coords, bold, id, size, pen[0] - x0) else { return };
+    let g = atlas.glyph(font, coords, bold, id, size, pen[0] - x0)?;
     let x = x0 + g.offset[0];
     let y = pen[1].round() + g.offset[1];
     let q = Quad {
@@ -792,7 +810,7 @@ pub(crate) fn glyph_quad(
         clip,
         ..Quad::default()
     };
-    out.quad(q, Texture::Page(g.page));
+    Some((q, Texture::Page(g.page)))
 }
 
 /// What a layout cut to its lines draws instead: the ellipsis's layout, the lines kept, and each cut line's (index,

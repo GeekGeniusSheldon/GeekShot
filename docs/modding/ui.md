@@ -71,7 +71,7 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 | `TextInputBase` | a text field: the engine types into it (the IME's composition too) and draws its text, caret and selection; its box is its style's |
 | `Scroll` | its children scrolled (`axis`: `"block"`, `"inline"`, `"both"`; `follow: "end"` for a log) |
 | `Canvas` | free drawing, `onDraw(d)` as [below](#free-drawing-canvas), its colours tokens too (`"$accent"`) |
-| `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`) |
+| `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`, `gameIcon`: [below](#button-prompts)) |
 | `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `titleBar`, `popOut`, `popOutOnTop`, `onClose`, `onMove`, `onResize` |
 | `TabsBase` | the kit's `Tabs`, for now drawn by the engine: use the kit's |
 | `World` | a label over a point of the world: `at` (a point, or an actor the game follows), `offset`, `maxDistance`, `fade`, `occlude` (`"hide"`, `"fade"`, `"none"`, `"depth"`: drawn in the scene), `metres`; display only |
@@ -568,7 +568,8 @@ What each part gives, and where it lives:
   scroll takes that room). These are the host's, drawn by the engine around whatever page it hosts: a mod gets them by
   giving its controls a `label` and a `help`, and by being hosted. A page adds its own hints to the bar with
   `hints` on any node (`Page` takes it too): `[{ action: "confirm", label: "Change" }, { action: "key", keyName: "R",
-  label: "Reset all" }]`, the focused control's nearest `hints` winning. They show first, with the right glyphs or
+  label: "Reset all" }]` (a `keyName` on `confirm`, `back` or `compact` is the key it shows with the keys, as a
+  [ButtonPrompt's](#button-prompts)), the focused control's nearest `hints` winning. They show first, with the right glyphs or
   key caps for the input's mode; the bar's own hints of other actions follow. `game.ui.hints()` reads them in a test. A floating `Window` has no card, help card or bar: a `HelpLine` in it shows its controls' help.
   The player's Compact menu key (Right Shift unless they bind another) or a pad's Y makes the menu **compact** (a setting, the Gameplay tab's Compact menu; it stays so the next time): the page in a card a
   quarter of the screen wide and half as high at the bottom left, everything in it at a density of 0.625. A page needs nothing for it: on a
@@ -680,6 +681,26 @@ break the order, which is the layout's.
   touchpad's or a high-resolution wheel's fine deltas move it 1:1, then it glides. It never goes past an end: a
   glide stops there at once. Each step is the motion's exact solution over the present's real time, the same at 30 and 240 fps.
   The tunables are named constants in game/crates/ui/src/scroll.rs; there is no reduced-motion setting yet.
+
+### Button prompts
+
+`<ButtonPrompt action>` names the control for an action as the player uses it now: the controller's button, or with the
+keys and the mouse a key's cap. `keyName` is the key of `action="key"`, and the key `"confirm"`, `"back"` and
+`"compact"` show with the keys in place of their own (Enter, Esc, Right Shift): a cap shows it as it is written, and
+`gameIcon` finds its icon by a Keybind's name (`"Space"`, `"MouseLeft"`).
+
+`gameIcon` draws **the game's own icon** of the button or key its cap names, from the icons of the player's Button
+prompts, with no cap: the controller's face buttons, shoulders and D-pad, the keys and the mouse's buttons (two icons
+for `"tabs"`, and for `"updown"` and `"leftright"` with the keys). The icons' ink is as tall as the prompt's box (1.5 em
+unless its style sizes it), less where the box is too narrow for them; the prompt is as wide as the icons, and the
+text's colour tints them. Where the game has no icon for it (a key with none; until the game has drawn one of its
+button icons, soon after its start; in `mod test`, whose fake game has no font of the game's) the prompt is its cap.
+Feature `ui.buttonPrompt.gameIcon` (a build without it refuses the prop):
+
+```tsx
+// Confirm's button on a controller, the left mouse button with the keys and the mouse
+<ButtonPrompt action="confirm" keyName="MouseLeft" gameIcon />
+```
 
 ## Testing it: game.ui
 

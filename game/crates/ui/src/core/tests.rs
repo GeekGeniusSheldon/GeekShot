@@ -4961,6 +4961,177 @@ fn playstation_tabs_name_the_shoulders() {
 }
 
 #[test]
+fn a_game_icon_prompt_names_the_games_icon_of_the_control_in_use() {
+    use crate::ops::Action::{Back, Compact, Confirm, Key, LeftRight, Tabs, UpDown};
+    let icons = crate::input::PromptIcons {
+        font: parley::FontData::new(parley::fontique::Blob::from(Vec::new()), 0),
+        pad: (0..17).map(|input| char::from_u32(0xF700 + input)).collect(),
+        dpad: [Some('\u{F719}'), Some('\u{F71A}')],
+        keys: (0..256).map(|vk| char::from_u32(0xF800 + vk)).collect(),
+    };
+    let pad = |input: u32| char::from_u32(0xF700 + input);
+    let key = |vk: u8| char::from_u32(0xF800 + u32::from(vk));
+    let icon = |a, name, glyphs| paint::game_icons(a, name, glyphs, &icons);
+    // (a controller: the face button the glyphs put the action on, else the family's own; a pair's two inputs)
+    assert_eq!(icon(Confirm, Some("MouseLeft"), 2), Some((pad(0).unwrap(), None)), "the cross, south");
+    assert_eq!(icon(Back, None, 2), Some((pad(1).unwrap(), None)), "the circle, east");
+    assert_eq!(icon(Confirm, None, 3), Some((pad(1).unwrap(), None)), "the Switch's A, east");
+    assert_eq!(icon(Back, None, 3), Some((pad(0).unwrap(), None)), "the Switch's B, south");
+    assert_eq!(icon(Compact, None, 3), Some((pad(2).unwrap(), None)), "the Switch's Y, west");
+    assert_eq!(icon(Compact, None, 2 | 3 << 16), Some((pad(2).unwrap(), None)), "the square, where Compact is");
+    assert_eq!(icon(Tabs, None, 1), Some((pad(9).unwrap(), pad(10))), "the shoulders");
+    assert_eq!(icon(UpDown, None, 1), Some(('\u{F719}', None)), "the D-pad's icon of up and down");
+    assert_eq!(icon(LeftRight, None, 1), Some(('\u{F71A}', None)), "the D-pad's icon of left and right");
+    // (the keys: Enter and Esc, or the key the prompt names; the tab keys and the arrows)
+    assert_eq!(icon(Confirm, None, 0), Some((key(0x0D).unwrap(), None)));
+    assert_eq!(icon(Confirm, Some("MouseLeft"), 0), Some((key(0x01).unwrap(), None)));
+    assert_eq!(icon(Back, None, 0), Some((key(0x1B).unwrap(), None)));
+    assert_eq!(icon(Compact, None, 0), Some((key(0xA1).unwrap(), None)), "Right Shift");
+    assert_eq!(icon(Tabs, None, 0), Some((key(b'Q').unwrap(), key(b'R'))));
+    assert_eq!(icon(LeftRight, None, 0), Some((key(0x25).unwrap(), key(0x27))));
+    assert_eq!(icon(Key, Some("F"), 2), Some((key(b'F').unwrap(), None)), "a key is a key with a controller too");
+    // (none where the game has no icon: a name that is no key's, an icon missing)
+    assert_eq!(icon(Key, Some("Hold E"), 0), None);
+    let no_q = crate::input::PromptIcons {
+        keys: (0..=255).map(|vk| key(vk).filter(|_| vk != b'Q')).collect(),
+        ..icons.clone()
+    };
+    assert_eq!(paint::game_icons(Tabs, None, 0, &no_q), None, "one of the pair has none");
+    // (the cap names the key too, for the keys alone)
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 0), "MouseLeft");
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 1), "A");
+    // (the game's icon font is a CFF font: its ink is read from the outline)
+    let cff = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!("../../../../../third_party/kenney_input/kenney_input_playstation_series.otf").to_vec(),
+        ),
+        0,
+    );
+    let ((first, _), wide) = paint::game_icon_row(&cff, ('\u{E000}', None)).expect("a CFF icon's ink");
+    assert!(first.em > 1.0 && wide > 0.5, "{first:?}, {wide} wide");
+}
+
+#[test]
+fn a_game_icon_prompt_shows_the_games_own_icon_and_no_cap() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    // (a stand-in for the game's icons: letters of another shape for the pad's south, the left button, Enter)
+    let (mut pad, mut keys) = (vec![None; 17], vec![None; 256]);
+    pad[0] = Some('A');
+    keys[0x01] = Some('W');
+    keys[0x0D] = Some('I');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font: font.clone(), pad, dpad: [None; 2], keys }));
+    let mut u = Ui::new();
+    u.commit(
+        json!([["style", 1, {"flexDirection": "row", "gap": 8}], ["style", 2, {"fontSize": 16, "color": "#ffffff"}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true, "keyName": "MouseLeft"}],
+        ["create", 3, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0],
+        ["mount", 1, "hud", null]]),
+    );
+    let w = |u: &Ui, id: u32| u.core.layout_of(1, id).unwrap()[2];
+    // (as wide as the icon whose ink is the prompt's 1.5 em high)
+    let wide = |c: char| paint::game_icon_row(&font, (c, None)).unwrap().1 * 24.0;
+    u.tick(&Input { glyphs: 2, ..Input::default() });
+    assert_eq!(w(&u, 2), 16.0, "before the game's font is read: the cross's cap");
+    let f = u.tick(&Input { glyphs: 2, prompt_icons: icons.clone(), ..Input::default() }).expect("the icons drawn");
+    let (scale, _) = screen_for(1920, 1080);
+    for id in [2, 3] {
+        assert!((w(&u, id) - wide('A')).abs() < 1.0, "node {id}: the pad's south, {} wide", w(&u, id));
+        let [x, y, w, h] = u.core.layout_of(1, id).unwrap().map(|v| v * scale);
+        let inside: Vec<_> = f
+            .list
+            .quads
+            .iter()
+            .filter(|q| {
+                q.rect[0] >= x - 2.0 && q.rect[2] <= x + w + 2.0 && q.rect[1] >= y - 2.0 && q.rect[3] <= y + h + 2.0
+            })
+            .collect();
+        assert!(
+            inside.len() == 1 && inside[0].kind == crate::draw::quad::MASK,
+            "node {id}: one glyph, no cap: {inside:?}"
+        );
+        let [_, top, _, bottom] = inside[0].rect;
+        assert!(((top + bottom) * 0.5 - (y + h * 0.5)).abs() <= 1.0, "node {id}: the icon centred");
+        assert!((bottom - top - h).abs() <= 2.0, "node {id}: the icon's ink as tall as the prompt");
+    }
+    u.tick(&Input { prompt_icons: icons, ..Input::default() });
+    assert!((w(&u, 2) - wide('W')).abs() < 1.0, "the keys: the left button it names, {} wide", w(&u, 2));
+    assert!((w(&u, 3) - wide('I')).abs() < 1.0, "the keys: Enter, {} wide", w(&u, 3));
+}
+
+#[test]
+fn a_game_icon_past_the_atlas_s_largest_glyph_is_still_drawn_as_tall_as_its_prompt() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    let mut pad = vec![None; 17];
+    pad[0] = Some('A');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font, pad, dpad: [None; 2], keys: vec![None; 256] }));
+    let mut u = Ui::new();
+    // (a prompt the mod sizes: 360 virtual px high, 720 px of ink at 4K, past the atlas's 512)
+    u.commit(json!([["style", 1, {"color": "#ffffff", "size": {"width": 600, "height": 360}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "ButtonPrompt", {"style": 1, "action": "confirm", "gameIcon": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "hud", null]]));
+    let input = Input { glyphs: 2, prompt_icons: icons, ..Input::default() };
+    let f = u.core.tick(&input, 3840, 2160).expect("the icon drawn");
+    let (scale, _) = screen_for(3840, 2160);
+    let [_, y, _, h] = u.core.layout_of(1, 2).unwrap().map(|v| v * scale);
+    assert!(h > 512.0, "{h} px high: past the atlas's largest glyph");
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK).collect();
+    assert_eq!(glyphs.len(), 1, "the icon, not nothing");
+    let [_, top, _, bottom] = glyphs[0].rect;
+    assert!((bottom - top - h).abs() <= 4.0, "as tall as the prompt: {} of {h}", bottom - top);
+    assert!(((top + bottom) * 0.5 - (y + h * 0.5)).abs() <= 2.0, "centred on it");
+}
+
+#[test]
+fn a_large_game_icon_scrolled_half_out_of_view_still_shows_its_part_in_view() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    let mut pad = vec![None; 17];
+    pad[0] = Some('A');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font, pad, dpad: [None; 2], keys: vec![None; 256] }));
+    let mut u = Ui::new();
+    // (a 360 virtual px prompt in a Scroll that shows its top 60: at 4K its icon is rasterised smaller than it is
+    //  drawn, and the smaller one would lie wholly below the view)
+    u.commit(json!([["style", 1, {"size": {"width": 600, "height": 60}}],
+        ["style", 2, {"color": "#ffffff", "size": {"width": 600, "height": 360}, "flexShrink": 0}],
+        ["create", 1, "Box", null], ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true}],
+        ["insert", 2, 3, 0], ["insert", 1, 2, 0], ["mount", 1, "hud", null]]));
+    let input = Input { glyphs: 2, prompt_icons: icons, ..Input::default() };
+    let f = u.core.tick(&input, 3840, 2160).expect("drawn");
+    let (scale, _) = screen_for(3840, 2160);
+    let [_, top, _, h] = u.core.layout_of(1, 3).unwrap().map(|v| v * scale);
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK).collect();
+    assert_eq!(glyphs.len(), 1, "the icon's top, in view");
+    assert!((glyphs[0].rect[1] - top).abs() <= 4.0 && (glyphs[0].rect[3] - glyphs[0].rect[1] - h).abs() <= 4.0);
+}
+
+#[test]
 fn each_button_prompt_is_as_wide_as_the_cap_it_shows_for_the_keys_and_the_pads_glyphs() {
     // (the menu's hint bar's caps: 16 px bold, 30 px high, at least square, 6 px either side)
     let mut u = Ui::new();

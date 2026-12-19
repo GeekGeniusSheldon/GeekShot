@@ -279,8 +279,9 @@ declare module "longshot/ui" {
 
   /** What every primitive takes. */
   /** A hint for the host's controller bar: what the player presses (its glyph or key cap by the input's mode) and
-   *  what it does; "key" names its key (keyName: "F", "Space"); "grab" is a reorderable list's, shown as Ctrl+Space,
-   *  or with the controller as its Y. */
+   *  what it does; "key" names its key (keyName: "F", "Space"), and keyName the key "confirm", "back" and "compact"
+   *  show with the keys (else Enter, Esc, Right Shift); "grab" is a reorderable list's, shown as Ctrl+Space, or with
+   *  the controller as its Y. */
   export interface Hint {
     action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact" | "grab";
     label: string;
@@ -447,9 +448,13 @@ declare module "longshot/ui" {
   export function useCanvas(): CanvasHandle;
   /** The same handle made outside a component (a module's own drawing). */
   export function createCanvas(): CanvasHandle;
+  /** The control for an action as the player uses it now: the controller's button, or with the keys a key's cap.
+   *  keyName: the key of "key", and the key "confirm", "back" and "compact" show with the keys (else Enter, Esc, Right
+   *  Shift), by a Keybind's name ("MouseLeft"). gameIcon: the game's own icon of the button or key its cap names, no
+   *  cap; its cap where the game has none (feature `ui.buttonPrompt.gameIcon`). */
   export function ButtonPrompt(props: NodeProps & {
     action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact";
-    keyName?: string }): UiNode;
+    keyName?: string; gameIcon?: boolean }): UiNode;
   /** A window: a window's and a debug page's root. The player drags it by its title bar; dock puts it at an edge;
    *  W, A, S and D are the arrows there and Space is Enter, as in the Insert menu; passInput leaves the game its keys and
    *  controller while it has the focus. */

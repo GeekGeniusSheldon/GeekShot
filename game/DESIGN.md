@@ -487,7 +487,7 @@ primitives are Rust's; the kit (`Button`, `Toggle`, `Row`, `Card` ...) is TypeSc
 | `TextInput` | `value`, `placeholder`, `maxLength`, `multiline`, the input props, `onChange`, `onSubmit` | none |
 | `Scroll` | `axis` (`"block"`, `"inline"`, `"both"`), `follow` (`"none"`, `"end"`) | any |
 | `Canvas` | `onPointer` (its commands by `draw`) | none |
-| `ButtonPrompt` | `action` (`"confirm"`, `"back"`, `"updown"`, `"leftright"`, `"tabs"`, `"key"`), `keyName` | none |
+| `ButtonPrompt` | `action` (`"confirm"`, `"back"`, `"updown"`, `"leftright"`, `"tabs"`, `"key"`), `keyName`, `gameIcon` | none |
 | `Window` | `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `onClose`, `onMove`, `onResize` | any |
 | `Tabs` | `titles` (texts), `selected`, `onChange` | its panels, one shown |
 | `World` | `at` (`{x, y, z}` or `{actor: {id, generation}}`), `offset`, `maxDistance`, `fade`, `occlude`, `metres` | any |

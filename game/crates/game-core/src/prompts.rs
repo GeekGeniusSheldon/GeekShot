@@ -580,6 +580,15 @@ pub fn guide_icon(face: i32, input: i32) -> Option<char> {
     char::from_u32(code)
 }
 
+/// The glyph of one of a pad face's fixed D-pad icons in the native prompt face: `way` 0 the whole D-pad, 1 its up and
+/// down, 2 its left and right (`STATIC_CODE`'s order).
+pub fn dpad_icon(face: i32, way: u32) -> Option<char> {
+    if !(0..KEYBOARD).contains(&face) || way >= STATIC_CODE.len() as u32 {
+        return None;
+    }
+    char::from_u32(PAD_BASE + FACE_CODES * u32::try_from(face).ok()? + STATIC_AT + way)
+}
+
 /// The guest bytes at `a` copied out, `None` when any may not be read.
 fn guest_read(a: u64, n: usize) -> Option<Vec<u8>> {
     let mut v = vec![0u8; n];

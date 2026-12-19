@@ -56,7 +56,7 @@ pub const R8_PAGES: usize = 4;
 /// RGBA8 pages at most, by default.
 pub const RGBA_PAGES: usize = 2;
 /// The largest glyph rasterised, pixels a side (a larger one is skipped: no shelf could take it).
-const GLYPH_MAX: u32 = 512;
+pub(crate) const GLYPH_MAX: u32 = 512;
 /// UI ticks a repack waits after a full repack whose own frame had no room either.
 pub(crate) const REPACK_GAP: u64 = 60;
 /// A repack that cannot give the shown lists all the glyphs they lack is due when glyphs not drawn hold one in this

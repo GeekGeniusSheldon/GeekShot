@@ -107,6 +107,8 @@ pub struct LayoutCx<'a> {
     pub sizing: &'a dyn Fn(u32) -> Option<[Option<f32>; 2]>,
     /// The controller's glyphs the ButtonPrompts show (`paint::prompt_text`).
     pub glyphs: u32,
+    /// The game's icons of the controls, for the `gameIcon` ButtonPrompts (`paint::game_icons`; none yet: their caps).
+    pub prompt_icons: Option<&'a crate::input::PromptIcons>,
     /// A Slider's value while it is dragged and not yet the mod's (`commitOnRelease`, or a frame ahead of the mod).
     pub pending: &'a dyn Fn(u32) -> Option<f64>,
     /// The root window's size as the player left it by its grip (width, body's height), virtual px: over its own.
@@ -358,8 +360,15 @@ impl Build<'_, '_, '_, '_> {
             Kind::ButtonPrompt => {
                 // (as wide as the cap's text it shows now (the keys' or the pad's glyphs, a key's name), bold at its size
                 //  as a filled cap draws it, and half an em of room; a glyph's cap at least an em, square with the
-                //  style's padding and min size. 1.5 em high)
-                let w = if crate::paint::playstation_button(p.action, self.cx.glyphs).is_some() {
+                //  style's padding and min size; the game's own icons as wide as they are with their ink as high as
+                //  the prompt. 1.5 em high)
+                let game = p.game_icon.then_some(self.cx.prompt_icons).flatten().and_then(|icons| {
+                    let shown = crate::paint::game_icons(p.action, p.key_name.as_deref(), self.cx.glyphs, icons)?;
+                    crate::paint::game_icon_row(&icons.font, shown)
+                });
+                let w = if let Some((_, width)) = game {
+                    width * mine.font_size * 1.5
+                } else if crate::paint::playstation_button(p.action, self.cx.glyphs).is_some() {
                     mine.font_size
                 } else {
                     let t = crate::paint::prompt_text(p.action, p.key_name.as_deref(), self.cx.glyphs);

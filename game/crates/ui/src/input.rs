@@ -547,6 +547,19 @@ impl PadTrail {
     }
 }
 
+/// The game's own icons of the controls, as its texts and hints draw them: what a `gameIcon` ButtonPrompt shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PromptIcons {
+    /// The game's icon font, as the game loaded it.
+    pub font: parley::FontData,
+    /// Each pad input's icon on the controller face the prompts show, by its `HOS_PAD_*` (`None`: the font has none).
+    pub pad: Vec<Option<char>>,
+    /// That face's D-pad icons of up and down, and of left and right, as its texts show them.
+    pub dpad: [Option<char>; 2],
+    /// Each key's icon, by its virtual-key code (`None`: the font has none).
+    pub keys: Vec<Option<char>>,
+}
+
 /// One present's input, as the UI reads it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Input {
@@ -585,6 +598,9 @@ pub struct Input {
     pub pad_lost: bool,
     /// PlayStation positions from the gameplay bindings for prompts outside Insert.
     pub gameplay_glyphs: Option<u32>,
+    /// The game's icons of the controls (`None`: none yet; a `gameIcon` ButtonPrompt shows its cap). Not the
+    /// renderer's: the game fills it (`longshot-game` `menu_input.rs`).
+    pub prompt_icons: Option<Arc<PromptIcons>>,
     /// Keys pressed, virtual-key codes.
     pub keys: Vec<u16>,
     /// Pop-out navigation repeats, kept apart from keys that a Keybind or text editor can take.

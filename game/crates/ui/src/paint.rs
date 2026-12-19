@@ -12,6 +12,7 @@ use crate::atlas::Atlas;
 use crate::canvas::CanvasCache;
 use crate::doc::ModDoc;
 use crate::draw::{DrawList, Quad, Texture, Transform, quad};
+use crate::input::PromptIcons;
 use crate::layout::{Laid, RootLayout, TAB_STRIP, TITLE_BAR, TextCache};
 use crate::ops::{Action, Fit, Kind, NodeProps, want};
 use crate::scroll::ScrollMotion;
@@ -182,6 +183,8 @@ pub struct PaintCx<'a> {
     pub caret_on: bool,
     /// The controller's glyphs (`MkwUiInput.glyphs`).
     pub glyphs: u32,
+    /// The game's icons of the controls, for the `gameIcon` ButtonPrompts ([`game_icons`]; none yet: their caps).
+    pub prompt_icons: Option<&'a PromptIcons>,
     /// The window's title (its mod's name with the window's), when the root is a window.
     pub title: Option<String>,
     /// The window's box left of its close box, while its host can pop windows out ([`crate::input::flag::POPOUTS`]):
@@ -1049,9 +1052,13 @@ impl P<'_, '_> {
                 }
             }
             Kind::ButtonPrompt => {
+                let game = props.game_icon.then_some(self.cx.prompt_icons).flatten().and_then(|icons| {
+                    let shown = game_icons(props.action, props.key_name.as_deref(), self.cx.glyphs, icons)?;
+                    Some((&icons.font, game_icon_row(&icons.font, shown)?))
+                });
                 // (its style's cap when it gives a fill (drawn above with its box), its text in its ink at its size; else a
-                //  light cap of its own: a sunken fill and a fine edge)
-                let size = if fill[3] > 0.0 {
+                //  light cap of its own: a sunken fill and a fine edge; none under the game's own icons)
+                let size = if fill[3] > 0.0 || game.is_some() {
                     inh.font_size
                 } else {
                     let cap = col(ColorToken::SurfaceSunken);
@@ -1059,7 +1066,26 @@ impl P<'_, '_> {
                     self.shape(r, cap, [(r[3] - r[1]) * 0.25; 4], ([1.0f32.max(s); 4], edge), clip);
                     inh.font_size * 0.8
                 };
-                if let Some(button) = playstation_button(props.action, self.cx.glyphs) {
+                if let Some((font, ((first, second), width))) = game {
+                    // (their ink as tall as the prompt, or less where its width is too narrow for them)
+                    let h = (r[3] - r[1]).min((r[2] - r[0]) / width);
+                    let left = (r[0] + r[2] - width * h) * 0.5;
+                    let middle = (r[1] + r[3]) * 0.5;
+                    for icon in std::iter::once(first).chain(second) {
+                        let pen = [left + icon.x * h, middle + icon.baseline * h];
+                        // (the atlas keeps no glyph over GLYPH_MAX a side: a larger icon is drawn from a smaller one,
+                        //  its quad scaled up about the pen before the list culls it by its clip)
+                        let fit = (GAME_ICON_RASTER / (h * icon.wide.max(1.0))).min(1.0);
+                        let size = icon.em * h * fit;
+                        let drawn = text::glyph_quad_of(self.cx.atlas, font, &[], false, size, icon.id, pen, ink, clip);
+                        if let Some((mut q, page)) = drawn {
+                            let [x0, y0, x1, y1] = q.rect;
+                            let grow = |v: f32, p: f32| p + (v - p) / fit;
+                            q.rect = [grow(x0, pen[0]), grow(y0, pen[1]), grow(x1, pen[0]), grow(y1, pen[1])];
+                            self.out.list.quad(q, page);
+                        }
+                    }
+                } else if let Some(button) = playstation_button(props.action, self.cx.glyphs) {
                     let side = (size * 1.3 * s).min(r[2] - r[0]).min(r[3] - r[1]);
                     let x = (r[0] + r[2] - side) * 0.5;
                     let y = (r[1] + r[3] - side) * 0.5;
@@ -1450,24 +1476,32 @@ pub fn slider_text(p: &NodeProps, value: f64) -> Option<String> {
     Some(if unit.is_empty() { n } else { format!("{n} {unit}") })
 }
 
+/// Where an action's face button is, as its `HOS_PAD_*` (south, east, west or north): the position the glyphs select,
+/// else the family's own (the Switch's A east, B south and Y west; the others' A south, B east and Y north). None for
+/// an action of no face button.
+fn face_position(a: Action, glyphs: u32) -> Option<usize> {
+    let switch = glyphs & 0xff == 3;
+    let (shift, default) = match a {
+        Action::Confirm => (8, usize::from(switch)),
+        Action::Back => (12, usize::from(!switch)),
+        Action::Compact => (16, if switch { 2 } else { 3 }),
+        _ => return None,
+    };
+    let chosen = ((glyphs >> shift) & 0xf).wrapping_sub(1) as usize;
+    Some(if chosen < 4 { chosen } else { default })
+}
+
 /// A face symbol uses the same selected position as the displayed prompt. Its shape comes from the built-in icons.
 pub(crate) fn playstation_button(a: Action, glyphs: u32) -> Option<crate::icons::PlayStationButton> {
     use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
     if glyphs & 0xff != 2 {
         return None;
     }
-    let (shift, default) = match a {
-        Action::Confirm => (8, Cross),
-        Action::Back => (12, Circle),
-        Action::Compact => (16, Triangle),
-        _ => return None,
-    };
-    Some(match (glyphs >> shift) & 0xf {
-        1 => Cross,
-        2 => Circle,
-        3 => Square,
-        4 => Triangle,
-        _ => default,
+    Some(match face_position(a, glyphs)? {
+        0 => Cross,
+        1 => Circle,
+        2 => Square,
+        _ => Triangle,
     })
 }
 
@@ -1493,24 +1527,120 @@ pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
         };
     }
     let family = glyphs & 0xff;
-    let pad = family != 0;
-    let cap = |shift: u32, fallback: usize| {
-        let positions = if family == 3 { ["B", "A", "Y", "X"] } else { ["A", "B", "X", "Y"] };
-        let choice = ((glyphs >> shift) & 0xf).wrapping_sub(1);
-        positions.get(choice as usize).copied().unwrap_or(positions[fallback])
-    };
+    if family != 0
+        && let Some(p) = face_position(a, glyphs)
+    {
+        return if family == 3 { ["B", "A", "Y", "X"] } else { ["A", "B", "X", "Y"] }[p];
+    }
     match a {
-        Action::Confirm if pad => cap(8, usize::from(family == 3)),
-        Action::Back if pad => cap(12, usize::from(family != 3)),
-        Action::Compact if pad => cap(16, if family == 3 { 2 } else { 3 }),
-        Action::Confirm => "Enter",
-        Action::Back => "Esc",
+        Action::Confirm => key.unwrap_or("Enter"),
+        Action::Back => key.unwrap_or("Esc"),
         Action::UpDown => "\u{2195}",
         Action::LeftRight => "\u{2194}",
         Action::Tabs => tab_keys(glyphs).1,
         Action::Compact => key.unwrap_or("Right Shift"),
         Action::Key => key.unwrap_or("?"),
     }
+}
+
+/// The shoulders' pad inputs (`HOS_PAD_*`): the tabs' pair of the game's icons.
+const PAD_SHOULDERS: [usize; 2] = [9, 10];
+
+/// The room between a pair of the game's icons, a part of the prompt's height.
+const GAME_ICON_GAP: f32 = 0.15;
+
+/// The largest ink side a game's icon is rasterised at, pixels: under the atlas's [`crate::atlas::GLYPH_MAX`] with
+/// room for the antialiased edge.
+#[allow(clippy::cast_precision_loss, reason = "a small whole number")]
+const GAME_ICON_RASTER: f32 = (crate::atlas::GLYPH_MAX - 4) as f32;
+
+/// The game's own icons a `gameIcon` ButtonPrompt shows for the controls the glyphs say are in use, as [`prompt_text`]
+/// names them: one, or two for a pair (the tab keys or the shoulders, the arrow keys of two ways). None where the game
+/// has no icon for one of them.
+pub(crate) fn game_icons(
+    a: Action,
+    key: Option<&str>,
+    glyphs: u32,
+    icons: &PromptIcons,
+) -> Option<(char, Option<char>)> {
+    use crate::input::vk;
+    let pad = |input: usize| icons.pad.get(input).copied().flatten();
+    let code = |vk: u16| icons.keys.get(usize::from(vk)).copied().flatten();
+    let named = |name: &str| key_names::vk(name).and_then(code);
+    let pair = |[first, second]: [Option<char>; 2]| Some((first?, Some(second?)));
+    if a == Action::Key {
+        return Some((named(key?)?, None));
+    }
+    if glyphs & 0xff != 0 {
+        return match a {
+            Action::Tabs => pair(PAD_SHOULDERS.map(pad)),
+            Action::UpDown => Some((icons.dpad[0]?, None)),
+            Action::LeftRight => Some((icons.dpad[1]?, None)),
+            _ => Some((pad(face_position(a, glyphs)?)?, None)),
+        };
+    }
+    let one = |default: Option<char>| Some((key.map_or(default, named)?, None));
+    match a {
+        Action::Confirm => one(code(vk::RETURN)),
+        Action::Back => one(code(vk::ESCAPE)),
+        Action::Compact => one(named("RShift")),
+        Action::Tabs => pair(tab_keys(glyphs).0.map(named)),
+        Action::UpDown => pair([vk::UP, vk::DOWN].map(code)),
+        Action::LeftRight => pair([vk::LEFT, vk::RIGHT].map(code)),
+        Action::Key => None,
+    }
+}
+
+/// One of the game's icons laid out in a prompt one unit tall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlacedIcon {
+    /// Its glyph in the game's font.
+    pub id: u32,
+    /// Its size (the font's em): its ink as tall as the prompt.
+    pub em: f32,
+    /// Its pen's place from the left of the icons.
+    pub x: f32,
+    /// Its baseline below the prompt's middle: its ink centred.
+    pub baseline: f32,
+    /// Its ink's width over its height.
+    pub wide: f32,
+}
+
+/// `icons` in the game's font laid out in a prompt one unit tall, side by side [`GAME_ICON_GAP`] apart, and how wide
+/// they are together. None where the font has no ink for one of them.
+pub(crate) fn game_icon_row(
+    font: &parley::FontData,
+    icons: (char, Option<char>),
+) -> Option<((PlacedIcon, Option<PlacedIcon>), f32)> {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::{LocationRef, Size};
+    let f = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
+    let (charmap, metrics) = (f.charmap(), f.glyph_metrics(Size::unscaled(), LocationRef::default()));
+    let units = f32::from(f.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
+    let mut x = 0.0;
+    let mut place = |c: char| {
+        let id = charmap.map(c)?;
+        let ink = metrics.bounds(id)?;
+        let tall = ink.y_max - ink.y_min;
+        if tall <= 0.0 {
+            return None;
+        }
+        let icon = PlacedIcon {
+            id: id.to_u32(),
+            em: units / tall,
+            x,
+            baseline: (ink.y_min + ink.y_max) * 0.5 / tall,
+            wide: (ink.x_max - ink.x_min) / tall,
+        };
+        x += metrics.advance_width(id)? / tall + GAME_ICON_GAP;
+        Some(icon)
+    };
+    let first = place(icons.0)?;
+    let second = match icons.1 {
+        Some(c) => Some(place(c)?),
+        None => None,
+    };
+    Some(((first, second), x - GAME_ICON_GAP))
 }
 
 /// Fade only the visible ink of a cut title, from its inner end to the prompt.

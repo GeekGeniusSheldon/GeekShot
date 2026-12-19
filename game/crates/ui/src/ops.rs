@@ -467,6 +467,8 @@ pub struct NodeProps {
     pub fullscreen: bool,
     pub action: Action,
     pub key_name: Option<Arc<str>>,
+    /// A ButtonPrompt's (`gameIcon`): the game's own icon of the button or key, no cap, where the game has one.
+    pub game_icon: bool,
     pub title: Option<Arc<str>>,
     pub x: Option<f32>,
     pub y: Option<f32>,
@@ -1052,6 +1054,7 @@ impl NodeProps {
                     self.action = given(on(&[K::ButtonPrompt])?, || pick(v, k, &ACTIONS[..7]))?.unwrap_or_default()
                 }
                 "keyName" => self.key_name = text_of(&[K::ButtonPrompt], 32)?,
+                "gameIcon" => self.game_icon = flag(&[K::ButtonPrompt])?,
                 "title" => self.title = text_of(&[K::Window], 256)?,
                 "x" => self.x = f32_of(&[K::Window], 0.0, 8192.0)?,
                 "y" => self.y = f32_of(&[K::Window], 0.0, 8192.0)?,
