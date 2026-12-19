@@ -169,6 +169,45 @@ static void *reserve_large(SIZE_T size) {
 #if !defined(_WIN32) && !defined(A64_MEM_ZERO)
 extern int hos_guest_memfd;   /* (below) */
 #endif
+#if !defined(_WIN32) && !defined(A64_MEM_ZERO) && !defined(__APPLE__)
+/* (linux) Whether /dev/udmabuf opens, asked once at the start (reserve_guest). asked: the guest_memfd row (0 Auto, 1 Off,
+   2 On). Permission denied warns once. Under Auto a device that does not open is said with errno's reason, and a missing
+   one (ENOENT: the kernel module not loaded, or a container that hides the device) with what loads it: without the
+   device every pool is a host-pointer import, 15-45 ms a submission on amdgpu (reserve_guest's comment) */
+static int udmabuf_usable(int asked) {
+    int usable = 0;
+    const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+    const int err = u < 0 ? errno : 0;
+    if (u < 0 && (err == EACCES || err == EPERM)) {
+        static int warned;
+        if (!warned) {
+            warned = 1;
+            const char *warning = "WARNING: /dev/udmabuf permission denied; GPU imports may be slower, especially on AMD/RADV. "
+                "Ask your administrator for access via its device group or a device-specific udev rule "
+                "(see https://longshot.magicbean.dev/settings/advanced/, udmabuf). Do not run the game as root.";
+            hos_log("%s (%s)", warning, strerror(err));
+        }
+    }
+    if (u >= 0) {
+        close(u);
+        /* usable whatever size_limit_mb says: the renderer reads the limit itself and takes udmabuf's
+           default, 64 MB, when it can't (gpu/vk/vk_memory.cpp import_dma_buf), and a limit too small only makes more
+           dma-bufs. A Flatpak's or Steam's container shows /dev/udmabuf but not /sys/module */
+        FILE *f = fopen("/sys/module/udmabuf/parameters/size_limit_mb", "r");
+        if (f)
+            fclose(f);
+        else
+            hos_log("mem: udmabuf's size_limit_mb cannot be read (in a container?): its default, 64 MB, assumed");
+        usable = 1;
+    }
+    if (!usable && !asked)
+        hos_log("mem: guest memory stays host-pointer imports for the GPU (slow submissions on AMD): "
+                "/dev/udmabuf cannot be opened (%s)%s", strerror(err),
+                err == ENOENT ? "; `sudo modprobe udmabuf` loads the device where the kernel has it as a module (see "
+                                "https://longshot.magicbean.dev/settings/advanced/, udmabuf)" : "");
+    return usable;
+}
+#endif
 /* The guest window lives at the constant A64_HOST_BASE (rt/a64.h), so lifted code never loads its base. */
 static int reserve_guest(void) {
 #if defined(A64_MEM_ZERO)
@@ -212,36 +251,7 @@ static int reserve_guest(void) {
            size_limit_mb (64 MB unless raised) is imported as several dma-bufs bound into one sparse buffer, so no setting is
            needed. system/memory-settings:guest_memfd On (HOS_GUEST_MEMFD=1): the memfd all the same; Off (=0): anonymous) */
         const int asked = HOS_SETTING_START(guest_memfd, 0);   /* (0 Auto, 1 Off, 2 On) */
-        int usable = 0;
-        {
-            const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
-            if (u < 0 && (errno == EACCES || errno == EPERM)) {
-                const int err = errno;
-                static int warned;
-                if (!warned) {
-                    warned = 1;
-                    const char *warning = "WARNING: /dev/udmabuf permission denied; GPU imports may be slower, especially on AMD/RADV. "
-                        "Ask your administrator for access via its device group or a device-specific udev rule "
-                        "(see https://longshot.magicbean.dev/settings/advanced/, udmabuf). Do not run the game as root.";
-                    hos_log("%s (%s)", warning, strerror(err));
-                }
-            }
-            if (u >= 0) {
-                close(u);
-                /* usable whatever size_limit_mb says: the renderer reads the limit itself and takes udmabuf's
-                   default, 64 MB, when it can't (gpu/vk/vk_memory.cpp import_dma_buf), and a limit too small only makes more
-                   dma-bufs. A Flatpak's or Steam's container shows /dev/udmabuf but not /sys/module */
-                FILE *f = fopen("/sys/module/udmabuf/parameters/size_limit_mb", "r");
-                if (f)
-                    fclose(f);
-                else
-                    hos_log("mem: udmabuf's size_limit_mb cannot be read (in a container?): its default, 64 MB, assumed");
-                usable = 1;
-            }
-            if (!usable && !asked)
-                hos_log("mem: guest memory stays host-pointer imports for the GPU (slow submissions on AMD): "
-                        "/dev/udmabuf cannot be opened");
-        }
+        const int usable = udmabuf_usable(asked);
         if (asked ? asked == 2 : usable) {
             const int fd = (int)syscall(SYS_memfd_create, "longshot-guest", 1u /* MFD_CLOEXEC */ | 2u /* MFD_ALLOW_SEALING */);
             if (fd >= 0 && ftruncate(fd, (off_t)GUEST_SPACE) == 0) {

@@ -103,16 +103,28 @@ block = "uint64_t hos_rt_pool_size(uint64_t game)"
 # (udmabuf: hos_main.c's /dev/udmabuf start-up check, issue 1135)
 [udmabuf_check]
 source = "host/hos_main.c"
-between = ['const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);', "            if (!usable && !asked)"]
+block = "static int udmabuf_usable(int asked) {"
 replace = [['open("/dev/udmabuf", O_RDWR | O_CLOEXEC)', "fake_open()"]]
 
 [[udmabuf_check.mutant]]
 name = "the limit file must be read for a memfd window"
-replace = [["                usable = 1;\n", "                usable = f != NULL;\n"]]
+replace = [["        usable = 1;\n", "        usable = f != NULL;\n"]]
 
 [[udmabuf_check.mutant]]
 name = "the permission warning every time"
 replace = [["if (!warned) {", "if (1) {"]]
+
+[[udmabuf_check.mutant]]
+name = "a missing device is said without what loads it"
+replace = [["err == ENOENT ? ", "0 ? "]]
+
+[[udmabuf_check.mutant]]
+name = "the device that does not open is said without errno's reason"
+replace = [["cannot be opened (%s)%s\", strerror(err),", "cannot be opened%.0s%s\", strerror(err),"]]
+
+[[udmabuf_check.mutant]]
+name = "the line also when the row is On or Off"
+replace = [["if (!usable && !asked)", "if (!usable)"]]
 
 # (batch 33-34: svcQueryMemory, host/hos_svc.c)
 [memory_query]
