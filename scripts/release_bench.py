@@ -28,6 +28,13 @@ def say(text):
 
 
 def run(a, out, pinned, side, k):
+    """One game session (measure), its game ended with this script when it is stopped (Ctrl+C, SIGTERM, a closed terminal)"""
+    import longshot_bridge
+    return longshot_bridge.ends_with_caller(os.path.join(out, "%s%d" % (side, k), "game"),
+                                            lambda: measure(a, out, pinned, side, k))
+
+
+def measure(a, out, pinned, side, k):
     label, rt = (a.label_a, a.a) if side == "A" else (a.label_b, a.b)
     import longshot_bridge
     from tours import drive, route

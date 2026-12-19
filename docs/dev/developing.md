@@ -623,6 +623,10 @@ python -I scripts/dev.py ab --scenes                           # the named scene
 python -I scripts/dev.py ab --env RX_VK_ASYNC=0 --dry-run      # the plan, nothing run
 ```
 
+Ctrl+C stops it and ends the run's game with it; on Linux and macOS so do SIGTERM and closing the terminal. Killed outright
+(SIGKILL; on Windows also a closed console or an ended process) it can't: `dev.py queue cancel ab-<side><n>` ends the game
+it left.
+
 | Step | What `dev.py ab` does |
 |---|---|
 | Build | A change: `dev.py base` when missing, then `rt` and `rt --empty` when they are not current (each is kept while its base, the checkout's commit and sources and the build switches are the ones it was made from: `dev_packs.json`'s `head`; else refreshed in place, only what changed builds). A switch: no build, `rt-<checkout>` (else `rt-base`, or `--runtime`) |

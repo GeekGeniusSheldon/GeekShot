@@ -672,6 +672,14 @@ class Session:
             time.sleep(POLL)
 
     @session_call
+    def cancel(self):
+        """End the game for a caller that is stopped itself: its supervisor terminates it, or never starts it, whatever the
+        run was doing. Returns once the game and its queue job are gone"""
+        (self.folder / "cancel").touch()
+        pending = self.info().get("stop_request") or {}
+        wait_owners(self, 20 + pending.get("timeout", 0))   # (a stop in progress may first wait for the game's reply)
+
+    @session_call
     def log(self, lines=100, since=None, limit=65536):
         """A byte cursor into this run's append-only UTF-8 log; every read and returned text is bounded"""
         if not 1 <= limit <= LOG_LIMIT or not 0 <= lines <= 10000 or (since is not None and since < 0):
@@ -805,7 +813,8 @@ def wait_ready(session, level, timeout, process, present_timeout=None, log_start
         time.sleep(min(POLL, max(0, deadline - time.monotonic())))
 
 
-def stop_child(process, info, timeout, terminate):
+def stop_child(process, info, timeout, terminate, cancelled=None):
+    """The game asked to quit, terminated at the timeout (with terminate) or as soon as cancelled() says so"""
     deadline, method, error = time.monotonic() + timeout, "quit", None
     b = None
     try:
@@ -816,14 +825,21 @@ def stop_child(process, info, timeout, terminate):
     finally:
         if b:
             b.close()
-    try:
-        process.wait(timeout=max(0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        if process.poll() is None:   # (wait can lose the race to an exit at its deadline)
-            if not terminate:
-                return {"method": "quit-timeout", "process_exited": False, "forced": False,
-                        "save_drain": "unsupported", "error": error}
-            method = terminate_child(process)
+    stopped = cancelled or (lambda: False)
+    while True:
+        left = max(0, deadline - time.monotonic())
+        try:
+            process.wait(timeout=min(left, 0.1) if cancelled else left)
+            break
+        except subprocess.TimeoutExpired:
+            if cancelled and time.monotonic() < deadline and not stopped():
+                continue
+            if process.poll() is None:   # (wait can lose the race to an exit at its deadline)
+                if not terminate and not stopped():
+                    return {"method": "quit-timeout", "process_exited": False, "forced": False,
+                            "save_drain": "unsupported", "error": error}
+                method = terminate_child(process)
+            break
     return {"method": method, "process_exited": True, "forced": method in ("terminate", "kill"), "exit_code": process.returncode,
             "save_drain": "unsupported", "error": error}
 
@@ -896,7 +912,8 @@ def supervise(folder):
                     result = {"method": "refused", "process_exited": False, "error": "process identity changed"}
                 else:
                     session.update(state="stopping")
-                    result = stop_child(process, info, request["timeout"], request["terminate"])
+                    result = stop_child(process, info, request["timeout"], request["terminate"],
+                                        (session.folder / "cancel").exists)
                 method = result["method"]
                 session.update(stop_result=dict(result, id=request["id"]), stop_request=None,
                                state="stopping" if result["process_exited"] else "running")
@@ -1302,6 +1319,41 @@ def socket_listens(path):
         s.close()
 
 
+def exit_on_signals():
+    """SIGTERM, and SIGHUP where there is one (a closed terminal), end this script as an exception, as Ctrl+C does. One that
+    is ignored (nohup) stays so"""
+    import signal
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)   # (Windows has no SIGHUP)
+        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+            with contextlib.suppress(ValueError):   # (not the main thread: a test's)
+                signal.signal(number, lambda n, _frame: sys.exit(128 + n))
+
+
+def let_go(stopped):
+    """Before a stopped script cleans up: the interrupted calls are dropped, and a run_lock one of them was just leaving is
+    released with them. Held on, it would keep this process and the game's supervisor waiting for each other"""
+    if not isinstance(stopped, Exception):   # (Ctrl+C or a signal; an error keeps its traceback)
+        stopped.__traceback__ = None
+
+
+def ends_with_caller(run, play):
+    """play(), and the game it started in the folder run ended when it raises, a stopped script's exception included: the
+    game's supervisor is in a session of its own, gets none of the script's signals and would play on"""
+    exit_on_signals()
+    try:
+        return play()
+    except BaseException as stopped:   # (a function, not a context manager: contextlib holds on to the traceback)
+        let_go(stopped)
+        session = Session(run)
+        if session.manifest.exists():
+            try:
+                session.cancel()
+            except Failed as e:
+                print("longshot_bridge: the game of %s may still run (%s): dev.py queue status" % (run, e), file=sys.stderr)
+        raise
+
+
 @session_call
 def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=None, user=None, cwd=None, data=None,
                   save=None, slot=None, profile="default", headless=False, sock=None, env=None, ready="bridge",
@@ -1430,6 +1482,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
             "process_exited": False, "artifacts": [], "ready": ready, "ready_timeout": timeout, "wrapper": wrapper or []}
     write_json(session.manifest, info)
     command = (wrapper or []) + [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "supervise", str(folder)]
+    import threading
     # (Windows: the owner gets a console of its own with no window, apart from the caller's, and the game inherits it. With
     # no console at all (DETACHED_PROCESS) Windows opened a new console window for the game, one each launch)
     flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if WINDOWS \
@@ -1442,10 +1495,12 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         remove_socket_dir(session.update(state="failed", error=str(e), error_code=2, ended_at=utc_now(),
                                          process_exited=True))
         raise
-    session.update(launcher={"pid": owner.pid, "birth": process_start(owner.pid)})
-    import threading
-    threading.Thread(target=owner.wait, daemon=True).start()   # (reap it if this caller outlives the supervisor)
+    except BaseException:   # (stopped while it is launched: what did start reads this before it starts the game)
+        (folder / "cancel").touch()
+        raise
     try:
+        session.update(launcher={"pid": owner.pid, "birth": process_start(owner.pid)})
+        threading.Thread(target=owner.wait, daemon=True).start()   # (reap it if this caller outlives the supervisor)
         while True:
             info = session.info()
             if info["state"] == "running":
@@ -1459,8 +1514,12 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
                                ended_at=utc_now())
                 raise Failed(error, 2)
             time.sleep(POLL)
-    except BaseException:
+    except BaseException as stopped:
+        let_go(stopped)
         (folder / "cancel").touch()   # (also checked after a queued admission: no game may start later)
+        if wrapper and session.info()["state"] == "queued":   # (the queue's job alone, no game behind it: its ticket goes too)
+            owner.terminate()
+        threading.Thread(target=owner.wait, daemon=True).start()   # (stopped before the one above: reaped, or it looks alive)
         raise
 
 

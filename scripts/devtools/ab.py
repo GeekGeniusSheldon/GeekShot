@@ -702,6 +702,13 @@ def timing_text(t):
 
 
 def run_one(plan, side, k, pinned):
+    """One game run (measure_one), its game ended with this script when it is stopped (Ctrl+C, SIGTERM, a closed terminal)"""
+    import longshot_bridge
+    return longshot_bridge.ends_with_caller(os.path.join(plan["folder"], "%s%d" % (side, k), "game"),
+                                            lambda: measure_one(plan, side, k, pinned))
+
+
+def measure_one(plan, side, k, pinned):
     """One game run: queued in timing mode, started once, driven to the scene, warmed up, measured, stopped"""
     import longshot_bridge
     from tours import drive, route
