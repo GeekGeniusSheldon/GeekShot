@@ -6,6 +6,7 @@
 #include "mod_toml.h"
 #include "source_text.h"
 #include "gpu/vk/fsr4_models.h"
+#include <algorithm>
 #include <cmath>
 bool fsr4_test_protect(void*, bool, uintptr_t*) { return false; }   // (fsr4_models.cpp's, for its SHA-256 alone)
 namespace glsl {

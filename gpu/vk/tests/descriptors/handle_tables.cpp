@@ -3,6 +3,7 @@
 // as they are; the light table's count, so leftovers behind it name nothing (RX_VK_HANDLE_TABLE_COUNT, read once: a process
 // each way); and the translation's and the draw's wiring.
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <mutex>
 #include "self_run.h"

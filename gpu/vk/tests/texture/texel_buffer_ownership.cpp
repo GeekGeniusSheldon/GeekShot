@@ -2,7 +2,7 @@
 // reapers: cut) with real binding resolution: a view per format, offset and range of its import buffer, released before
 // the buffer is destroyed (retired, evicted, dropped), failures (driver, allocation) retried a frame later.
 #define VK_NO_PROTOTYPES
-#include <vulkan/vulkan.h>
+#include "gpu/vk/vk_loader.h"   // (select the platform before vulkan.h declares its function types)
 #include "gpu/vk/texel_codec.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/null_dummies.h"
 #include "gpu/vk/span_segments.h"

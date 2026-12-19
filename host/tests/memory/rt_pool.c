@@ -121,6 +121,9 @@ int main(void) {
     setting_memory_mb = 9809, game_is_mkw = 0;
     CHECK(hos_rt_pool_size(305 * MIB) == 900 * MIB && hos_shadow_res_granted == 0);
     CHECK(boot_total_memory() == 9809 * MIB);
+#ifdef _WIN32
+    CHECK(!output_boot_enabled);   /* (the 1280x720 output preview stays off at 5K) */
+#endif
     setting_memory_mb = 8000;
     CHECK(hos_rt_pool_size(305 * MIB) == 900 * MIB);
     CHECK(boot_total_memory() == 8000 * MIB);

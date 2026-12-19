@@ -250,6 +250,8 @@ int fixture_main(int argc, char** argv) {
         try { status = app_main(app_argc, app_argv); }
         catch (const ProcessExit& exit) { status = exit.code; }
         require(game_argc == app_argc && game_argv == app_argv, "changed argument handoff");
+        require(builder_started == 1 && profiling_env_set == 1 && options_chosen == 1,
+                "expected one builder, profiling and options handoff at startup");
 #if defined(__APPLE__)
         require(chose_driver == 1, "packaged Vulkan driver not chosen once at startup");
         require(asked_metal_cache == 1, "Metal's shader cache folder not asked once at startup");
