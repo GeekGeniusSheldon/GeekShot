@@ -12,8 +12,10 @@ namespace {
 using retired_give_back::Mode;
 using retired_give_back::due;
 using retired_give_back::kLiveBudgetCap;
+using retired_give_back::kRefusedHoldMs;
 using retired_give_back::live_budget;
 using retired_give_back::mode;
+using retired_give_back::refused_lately;
 using retired_give_back::settled;
 using retired_give_back::want;
 
@@ -43,6 +45,13 @@ static_assert(due(Mode::GRACE, kWait, kWait, kFloor, false), "the wait: over");
 static_assert(!due(Mode::GRACE, kFloor - 1, kWait, kFloor, true), "under pressure: still not before the short wait");
 static_assert(due(Mode::GRACE, kFloor, kWait, kFloor, true), "under pressure: the short wait");
 static_assert(due(Mode::GRACE, 0, kWait, 0, true), "RX_VK_RETIRE_MIN_SECS=0: under pressure, at once");
+
+// (a submit the driver refused for want of memory presses the heap for a while after it, whatever the probe said)
+static_assert(!refused_lately(100000, 0), "never refused: no pressure");
+static_assert(refused_lately(100000, 100000) && refused_lately(100000 + kRefusedHoldMs - 1, 100000), "refused lately: pressed");
+static_assert(!refused_lately(100000 + kRefusedHoldMs, 100000), "the hold is over: no pressure from it any more");
+static_assert(refused_lately(99999, 100000), "a refusal stamped just after the valve read the clock (another thread): pressed");
+static_assert(kRefusedHoldMs >= 5000 && kRefusedHoldMs <= 30000, "longer than an area change's loading frames, shorter than the wait");
 
 // (the watermarks)
 static_assert(want(6 * kGB, 8 * kGB, kHigh, kLow) == 0, "75%: under the high watermark");

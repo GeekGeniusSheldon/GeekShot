@@ -1,6 +1,7 @@
 // Imports no game pool covers any more are given back (import_dead.h, vk_memory.cpp imports_dead_give_back): after 600
 // submissions outside every pool (60 under pressure), the GPU past their last binding and the replay past what the game had
-// queued; never mirrored ones; the evicted pools' wait (30 s, 2 s pressed). The cut code over stand-ins, each switch way.
+// queued; never mirrored ones; the evicted pools' wait (30 s, 2 s pressed); a submit the driver refused for want of memory
+// presses them as the system heap's probe does (vk_replay.cpp submit_give_back). The cut code over stand-ins, each switch way.
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"
@@ -59,6 +60,8 @@ void logf(const char* fmt, ...) {
     last_line = buf, lines++;
 }
 
+static int spare_trims = 0;   // (vk_memory.cpp cap_free_trim: the capture spares down to 32 MB)
+static uint64_t cap_free_trim(uint64_t) { return spare_trims++, 64ull << 20; }
 #include "cut/import_dead_code.inc"
 
 // (imports_give_back's head: the evicted pools' wait, and what the valve counts as on its way back)
@@ -66,6 +69,16 @@ static uint64_t evicted_wait() {
 #include "cut/import_dead_grace.inc"
     return evicted_going;
 }
+
+// (vk_replay.cpp's give-back before a refused submit is made again, over stand-ins: the queue's wait, the next present's flag)
+#include "submit_retry.h"
+typedef int VkResult;
+constexpr VkResult kOutOfDeviceMemory = -2;   // (VK_ERROR_OUT_OF_DEVICE_MEMORY)
+struct { int queue = 0; } dev;
+static int queue_waits = 0, present_flags = 0;
+static int vkQueueWaitIdle(int) { return queue_waits++, 0; }
+static void texture_memory_refused() { present_flags++; }
+#include "cut/submit_give_back.inc"
 
 static const uint64_t MB = 1ull << 20, A = 0x1000000000ull, B = 0x2000000000ull;
 static int failures;
@@ -86,6 +99,7 @@ static void pools(std::vector<std::pair<uint64_t, uint64_t>> ranges) {   // (the
 static void fresh() {
     imported.clear(), evicted_pools.clear(), cleared.clear();
     evicted_import_bytes = 0, ahead = 0, shortfall = 0, import_heap_pressed = false;
+    submit_refused_ms = 0, refused_run_began = false, queue_waits = 0, present_flags = 0, spare_trims = 0;   // (no refusal yet: a case after the refusal's is not pressed)
     the_mode = retired_give_back::Mode::AT_ONCE;
 }
 static Pool& import(uint64_t lo, uint64_t hi, decltype(Pool::mstate) mstate = Pool::MIRROR_NONE) {
@@ -270,6 +284,41 @@ static void run_on() {
         evicted_wait();
         expect(e.retired_value == mem_rec_value, "an evicted pool waits past 30 s");
     }
+
+    // (a submit the driver refused for want of memory, vk_replay.cpp submit_give_back: the driver says the system heap is
+    // full, whatever the heap's last probe said (it runs every 16th submission, and reads the heap before what the refused
+    // submit brought). An AMD APU on Windows read its heap under the 85% watermark before an area change; then the new
+    // area's submits were refused three tries each, and the window's copy too: the game ended with every import it could
+    // have given back still pinned. The short wait follows a refusal, for a while)
+    fresh(), pools({{A, A + 64 * MB}});
+    now_ms = 100000;
+    import(B, B + 8 * MB);
+    submit(10);
+    submit_give_back(1, kOutOfDeviceMemory);
+    expect(queue_waits == 1 && present_flags == 1, "the give-back no longer waits for the queue or flags the next present");
+    submit(90);
+    expect(!live(B), "a refused submit does not press the system heap: an import outside every pool waits its 600 submissions");
+    expect(last_line.find("under memory pressure") != std::string::npos, "the line does not say it was under pressure");
+    now_ms += 60000;   // (a minute later, no refusal since: the wait is the whole one again)
+    import(B + 16 * MB, B + 24 * MB);
+    submit(100);
+    expect(live(B + 16 * MB), "a refusal a minute ago still presses the system heap");
+
+    // (the capture spares trimmed once a run of refusals, at the next present: a run with a refusal every second for 30 s
+    // trims once, and a refusal after 10 s without one starts a new run. Trimmed at every refusal, the spares the captures
+    // gave back in between were let go each time and the large captures made again)
+    fresh(), now_ms = 500000;
+    for (int i = 0; i < 30; i++, now_ms += 1000) {
+        submit_give_back(1, kOutOfDeviceMemory);
+        const uint64_t let_go = memory_refused_spares();
+        expect(let_go == (i == 0 ? 64ull << 20 : 0),
+               i == 0 ? "the run's first refusal did not trim the spares" : "a refusal in a run trims the spares again");
+    }
+    expect(spare_trims == 1, "the spares were trimmed more than once in a run of refusals");
+    now_ms += retired_give_back::kRefusedHoldMs;
+    submit_give_back(1, kOutOfDeviceMemory);
+    expect(memory_refused_spares() == 64ull << 20 && spare_trims == 2, "a refusal after 10 s without one does not trim again");
+    expect(memory_refused_spares() == 0, "one refusal trims twice");
 }
 
 static int run_case(const char* mode) {
@@ -300,7 +349,11 @@ TEST_CASE("the call's place, the valve's way out, the pressure's probes, the rep
         CHECK_MESSAGE(src_has(valve, n), n);
     CHECK(src_count(memory, "evicted_pools.push_back(") == 1);
     CHECK(src_has(src_block(memory, "void import_evict(std::map<uint64_t, Pool>::iterator it, bool wait) {"), "evicted_pools.push_back(imported_take(it));"));
-    CHECK(src_has(src_block(memory, "void retired_imports_give_back() {"), "if (calls % 16 == 0) import_heap_pressed = want > 0;"));
+    const std::string retired = src_block(memory, "void retired_imports_give_back() {");
+    CHECK(src_has(retired, "if (calls % 16 == 0) import_heap_pressed = want > 0;"));
+    // (a refused submit presses the retired imports' valve too: they wait the short wait, every one the GPU is past)
+    CHECK(src_has(retired, "const bool refused = mode == Mode::GRACE && high > 0 && submit_refused_lately();"));
+    CHECK(src_has(retired, "retired_give_back::due(mode, idle, idle_ms, floor_ms, want > 0 || refused)"));
     const std::string dead = src_block(memory, "void imports_dead_give_back() {");
     for (const char* n : {"env_on_or(\"RX_VK_DEAD_IMPORTS\", 1)", "GuestPool::overlapping(guest_pools, p.lo, p.hi)",
                           "import_dead::due(p.dead_value, p.dead_pushed, rec, mem_replayed, p.last_value, mem_completed, pressed)",

@@ -464,7 +464,7 @@ static uint64_t linux_avail_reserve() {
 }
 static bool linux_pressed = false;
 static bool linux_entered_pressure = false;
-// (longshot, #1879) set by a submit the driver refused for want of memory (texture_memory_refused, vk_replay.cpp submit_give_back);
+// (longshot, #1879) set by a submit the driver refused for want of memory (texture_memory_refused, vk_replay.cpp submit_refused_tell);
 // texture_frame takes it: the idle staging arenas go as when Linux's memory pressure begins, and the reaper's queue with them
 static std::atomic<bool> memory_refused{false};
 static std::atomic<uint64_t> linux_shortfall_bytes{0}, linux_shortfall_seq{0};
@@ -880,7 +880,9 @@ void sync_gpu_wrote_mode(int mode) {
 std::atomic<uint64_t> st_gw_events{0}, st_gw_moved_bytes{0}, st_gw_dirty_bytes{0}, st_gw_whole_bytes{0};
 }  // namespace
 uint64_t gpu_wrote_into(const Texture& tex, std::vector<std::pair<uint64_t, uint64_t>>* out = nullptr);
-void texture_memory_refused() { memory_refused.store(true, std::memory_order_relaxed); }
+void texture_memory_refused() {   // (after memory_submit_refused: the present that takes it sees the run of refusals)
+    memory_refused.store(true, std::memory_order_release);
+}
 void helper_thread_start() {
 #ifndef _WIN32
     GetCurrentThreadId();
@@ -8808,15 +8810,16 @@ void texture_frame(uint64_t completed) {
     reuse_retire_frame();
     pack_frame();   // (longshot: texture packs' decoded images, and the unused ones past the budget)
     bool submit_refused = false;
-    if (memory_refused.exchange(false, std::memory_order_relaxed)) {   // (#1879: a submit refused for want of memory since the last)
+    if (memory_refused.exchange(false, std::memory_order_acquire)) {   // (#1879: a submit refused for want of memory since the last)
         submit_refused = true;
         linux_entered_pressure = true;   // (every idle arena below)
         pool_emergency = true;
         const uint64_t freed = reap_now(UINT64_MAX, true) + reap_now(UINT64_MAX, false);
+        const uint64_t spares = memory_refused_spares();   // (where they are system memory, the imports' heap: hundreds of MB)
         static int told;
         if (told++ < 16)
-            logf("vk: a submit was refused for want of memory: the idle staging arenas freed, and %llu MB of the reaper's queue",
-                 (unsigned long long)(freed >> 20));
+            logf("vk: a submit was refused for want of memory: the idle staging arenas freed, %llu MB of the reaper's queue and "
+                 "%llu MB of the capture spares", (unsigned long long)(freed >> 20), (unsigned long long)(spares >> 20));
     }
     static int64_t pool_refusals_seen = 0;
     const int64_t pool_refusals = st_driver_out_of_memory.load(std::memory_order_relaxed);

@@ -26,6 +26,7 @@ static bool ready;
 static bool cap_ready_on() { return ready; }
 static uint64_t shortfall;
 static uint64_t linux_pressure_shortfall() { return shortfall; }
+static bool submit_refused_lately() { return false; }   // (vk_memory.cpp: no submit refused for want of memory lately)
 static uint64_t cap_spare_max() { return 768 * MB; }
 static bool env_on(const char*) { return false; }
 static unsigned cap_usage() { return 1; }

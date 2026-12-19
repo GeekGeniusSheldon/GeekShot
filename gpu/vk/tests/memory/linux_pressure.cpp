@@ -392,7 +392,7 @@ TEST_CASE("the pressure read each frame, its shortfall given back by the imports
     for (const char* h : {"#include \"linux_pressure.h\"", "linux_pressure::avail_reserve(setting_number(settings_start().avail_reserve_mb, 1).c_str())",
                           "linux_pressure::is_critical(", "RX_VK_UMA_PRESSURE_POOL"})
         CHECK(src_has(tex, h));
-    for (const char* h : {"#include \"linux_pressure.h\"", "void cap_free_trim(uint64_t keep_bytes)", "uint64_t evicted_import_bytes = 0;"})
+    for (const char* h : {"#include \"linux_pressure.h\"", "uint64_t cap_free_trim(uint64_t keep_bytes)", "uint64_t evicted_import_bytes = 0;"})
         CHECK(src_has(mem, h));
     const std::string frame = src_block(tex, "void texture_frame(uint64_t completed)");
     CHECK(src_at(frame, "linux_pressure::read_meminfo") < src_at(frame, "vram_compact::rule_target(total_bytes, size_budget, rule_budget)"));

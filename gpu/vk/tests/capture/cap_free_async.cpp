@@ -68,7 +68,7 @@ static int run_case(const char* mode) {
         EXPECT(!cap_trim_async_on());
         constexpr uint64_t MB = 1ull << 20;
         for (VkBuffer b = 1; b <= 6; b++) cap_free.push_back({b, nullptr, nullptr, 16 * MB}), cap_free_bytes += 16 * MB;
-        cap_free_trim(32 * MB);
+        EXPECT(cap_free_trim(32 * MB) == 64 * MB);   // (what it let go: the refusal's line and the arbiter's figure)
         EXPECT(cap_free.size() == 2 && cap_free_bytes == 32 * MB);
         EXPECT(seen_n() == 4 && seen_unlocked.load() == 4);
         for (size_t i = 0; i < 4; i++) EXPECT(seen[i].first == 6 - i && seen[i].second == std::this_thread::get_id());

@@ -31,11 +31,13 @@ static void logf(const char* f, ...) {
 }
 static bool retry_switch = true;
 static bool env_on_or(const char* name, int) { return std::strcmp(name, "RX_VK_SUBMIT_RETRY") || retry_switch; }
-static int waits = 0, told = 0, driver_calls = 0;
+static int waits = 0, told = 0, pressed = 0, driver_calls = 0;
 static VkResult script[8];
 static int script_at = 0;
 static void vkQueueWaitIdle(VkQueue) { waits++; }
-static void texture_memory_refused() { told++; }
+static bool told_after_pressed = true;   // (each flag to the present after the valves were told: it trims for the run)
+static void texture_memory_refused() { told_after_pressed &= pressed > told, told++; }
+static void memory_submit_refused() { pressed++; }   // (the import valves: memory/import_dead checks what they do with it)
 static VkResult vkQueueSubmit2(VkQueue, int, const VkSubmitInfo2*, VkFence) {
     driver_calls++;
     return script[std::min(script_at++, 7)];
@@ -66,7 +68,7 @@ static VkResult run(std::initializer_list<VkResult> answers) {
     int i = 0;
     for (VkResult r : answers) script[i++] = r;
     for (; i < 8; i++) script[i] = VK_SUCCESS;
-    script_at = 0, waits = 0, told = 0, driver_calls = 0, lost_calls = 0;
+    script_at = 0, waits = 0, told = 0, pressed = 0, driver_calls = 0, lost_calls = 0, told_after_pressed = true;
     ui::publications = 0;
     VkSubmitInfo2 si{};
     const VkResult result = submit_or_retry(si, nullptr);
@@ -83,12 +85,18 @@ static int run_case(const char* m) {
         if (driver_calls == 1)
             std::printf("FAIL: a submit refused for want of memory (-2) is dropped, not made again (#1879)\n"), failures++;
         expect(r == VK_SUCCESS, "refused twice, then taken: the submit's result is VK_SUCCESS");
-        expect(driver_calls == 3 && waits == 2 && told == 2, "each try after a refusal waits for the GPU and tells the next present");
+        expect(driver_calls == 3 && waits == 2 && told == 2,
+               "each try after a refusal waits for the GPU and tells the next present");
+        expect(pressed == 2, "each try after a refusal tells the import valves the system heap is full");
+        expect(told_after_pressed, "the present is flagged before the import valves are told: it can miss the run's trim");
         r = run({VK_ERROR_OUT_OF_HOST_MEMORY, VK_SUCCESS});
         expect(r == VK_SUCCESS && driver_calls == 2, "a refusal for want of host memory is tried again too");
         r = run({VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS});
         expect(r == VK_ERROR_OUT_OF_DEVICE_MEMORY && driver_calls == submit_retry::kTries,
                "refused every time: kTries tries in all, then the refusal returned");
+        expect(pressed == submit_retry::kTries, "the last try's refusal does not date the import valves' hold");
+        expect(told == submit_retry::kTries && told_after_pressed,
+               "the last try's refusal does not flag the present: a run of refusals it begins keeps its spare trim pending");
         r = run({VK_ERROR_DEVICE_LOST, VK_SUCCESS});
         expect(r == VK_ERROR_DEVICE_LOST && driver_calls == 1 && waits == 0, "a lost device is not tried again");
         expect(log_text.find("refused for want of memory") != std::string::npos, "the refusal is logged");
@@ -96,6 +104,8 @@ static int run_case(const char* m) {
         retry_switch = false;
         const VkResult r = run({VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS});
         expect(r == VK_ERROR_OUT_OF_DEVICE_MEMORY && driver_calls == 1 && waits == 0, "RX_VK_SUBMIT_RETRY=0: dropped, as before");
+        expect(pressed == 0 && told == 0,
+               "RX_VK_SUBMIT_RETRY=0: a refusal presses the import valves or flags the present, not as before");
     } else if (mode == "reset") {   // (Qualcomm's driver after Windows reset a hung GPU: -3 from every submit)
         bool lost = false;
         std::string why;
@@ -147,13 +157,17 @@ TEST_CASE("every replay submit retries; nothing destroyed under the queue's lock
     const std::string give = body(replay, "void submit_give_back(int tried, VkResult res)");
     for (const char* destroy : {"reap_now", "destroy_", "vkDestroy", "vmaFree", "vmaDestroy"})
         CHECK_MESSAGE(give.find(destroy) == std::string::npos, "submit_give_back destroys under the queue's lock: ", destroy);
-    CHECK((give.find("vkQueueWaitIdle(dev.queue);") != std::string::npos && give.find("texture_memory_refused();") != std::string::npos));
+    CHECK((give.find("vkQueueWaitIdle(dev.queue);") != std::string::npos && give.find("submit_refused_tell();") != std::string::npos));
+    // (the flag after the valves' run, with release, and taken with acquire below: the present sees the run's start)
+    CHECK(body(tex, "void texture_memory_refused()").find("memory_refused.store(true, std::memory_order_release);") !=
+          std::string::npos);
     const std::string frame = body(tex, "void texture_frame(uint64_t completed)");
-    const size_t took = frame.find("if (memory_refused.exchange(false, std::memory_order_relaxed)) {"),
+    const size_t took = frame.find("if (memory_refused.exchange(false, std::memory_order_acquire)) {"),
                  arenas = frame.find("for (auto it = arenas.begin(); it != arenas.end();) {");
     REQUIRE_MESSAGE((took != std::string::npos && arenas != std::string::npos && took < arenas),
                     "texture_frame takes the refusal before its look at the staging arenas");
-    for (const char* part : {"linux_entered_pressure = true;", "reap_now(UINT64_MAX, true)", "reap_now(UINT64_MAX, false)"})
+    for (const char* part : {"linux_entered_pressure = true;", "reap_now(UINT64_MAX, true)", "reap_now(UINT64_MAX, false)",
+                             "memory_refused_spares()"})
         CHECK_MESSAGE(frame.substr(took, arenas - took).find(part) != std::string::npos, "texture_frame after a refusal: ", part);
 }
 LS_SELF_MAIN(run_case)

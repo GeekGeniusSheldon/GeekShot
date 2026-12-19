@@ -581,6 +581,14 @@ bool desc_span_fast_on();
 /// Around each submission's recording: mirrors wanted since the last one are made (begin), what the GPU wrote into
 /// mirrors goes back to guest memory (end, outside any pass, before the closing barrier)
 void memory_begin_submission();
+/// (#1879) The driver refused a submit for want of memory (vk_replay.cpp submit_give_back and submit_or_retry, the
+/// queue's lock held): for a while the import valves count the system heap as past its watermark (retired_give_back.h
+/// kRefusedHoldMs)
+void memory_submit_refused();
+/// (#1879) At the next present after such a refusal (texture_frame's thread): the capture spares down to 32 MB, wherever
+/// they are (a card with a system heap keeps them there, where the imports are), once a run of refusals. Returns the
+/// bytes let go
+uint64_t memory_refused_spares();
 /// (issue 3851) The game's own pause (the pause menu, game over) is up or gone: the host's HOS_OPT_GAME_PAUSED notice.
 /// Its submissions are not counted toward an unbound mirror's long idle (vk_memory.cpp mirror_epoch_advance)
 void memory_game_paused(bool paused);

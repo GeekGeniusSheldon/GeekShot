@@ -549,6 +549,24 @@ parts = [{between = ["bool submit_retry_on() {", "// (longshot) The present gate
 name = "a refused pause surface published"
 replace = [["ui::pause_body_submitted(si, res == VK_SUCCESS);", "ui::pause_body_submitted(si, true);"]]
 
+[[submit_or_retry.mutant]]
+name = "the last try's refusal does not date the hold"
+replace = [["    if (submit_retry::refused_for_memory((int)res) && submit_retry_on()) submit_refused_tell();\n", ""]]
+
+[[submit_or_retry.mutant]]
+name = "the last try's refusal does not flag the present"
+replace = [[
+  "    if (submit_retry::refused_for_memory((int)res) && submit_retry_on()) submit_refused_tell();",
+  "    if (submit_retry::refused_for_memory((int)res) && submit_retry_on()) memory_submit_refused();",
+]]
+
+[[submit_or_retry.mutant]]
+name = "the present flagged before the import valves are told"
+replace = [[
+  "    memory_submit_refused();\n    texture_memory_refused();",
+  "    texture_memory_refused();\n    memory_submit_refused();",
+]]
+
 # (batch 23-24: the timeline values the submit and present paths take, ordered, direct and queued)
 [tm_do_submit]
 source = "gpu/vk/vk_replay.cpp"

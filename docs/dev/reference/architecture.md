@@ -447,9 +447,14 @@ driver allows while VRAM as a whole stood at 1.9 of 7.8 GB, and the driver refus
   buffer can use (system memory) when that heap is full, and makes it as before where no heap has room
   (`RX_VK_BUFFER_BUDGET=0`: as before). The `vk: memory heaps:` line shows each heap's use and budget.
 - A submit the driver refuses for want of memory is made again, up to three tries, after the GPU's earlier work has
-  finished, and the next present frees the idle staging arenas and the image reaper's queue (`gpu/vk/submit_retry.h`,
-  `vk_replay.cpp`'s `submit_or_retry`; `RX_VK_SUBMIT_RETRY=0`: dropped, as before). Nothing is destroyed under the
-  queue's lock. `RX_VK_TEST_SUBMIT_REFUSE=<n>` refuses the first try of every n-th submit, so any card plays the path.
+  finished, and the next present frees the idle staging arenas and the image reaper's queue, and trims the capture
+  spares to 32 MB once a run of refusals (`gpu/vk/submit_retry.h`, `vk_replay.cpp`'s `submit_or_retry`;
+  `RX_VK_SUBMIT_RETRY=0`: dropped, as before).
+  For 10 s after a refusal, the last try's too, the system heap counts as past its watermark (`retired_give_back.h`
+  `kRefusedHoldMs`): imports outside every game pool and retired ones wait only their short wait, and no capture spare
+  is made ahead or kept from a worker. With `RX_VK_SUBMIT_RETRY=0` nothing of this happens.
+  Nothing is destroyed under the queue's lock. `RX_VK_TEST_SUBMIT_REFUSE=<n>` refuses the first try of every n-th
+  submit, so any card plays the path.
   The window's copy of a present is never dropped: its command buffer also holds the overlays' uploads, output images'
   first layouts and pop-out reads. Refused on every try (or once with `RX_VK_SUBMIT_RETRY=0`), the game ends with a
   report (`present_image_with_trial`).

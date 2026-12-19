@@ -42,7 +42,7 @@ why = "mkwvk_close_asked logs the page table census's summary"
 file = "gpu/vk/vk_memory.cpp"
 has = ['#include "retired_give_back.h"',
        "retired_give_back::mode(v == 1 || v == 2, v == 2, windows, dev.props.vendorID == 0x10DE)",
-       "retired_give_back::due(mode, idle, idle_ms, floor_ms, want > 0)",
+       "retired_give_back::due(mode, idle, idle_ms, floor_ms, want > 0 || refused)",
        "settings_start().retire_seconds : 30)", "settings_start().retire_min_seconds - 1 : 2)",
        "settings_start().import_high_pct - 1 : 85, 0, 100)", "settings_start().import_low_pct : 75, 10, 95)",
        "if (mode == Mode::GRACE && high > 0) {", "old->retired_ms = import_now_ms();",

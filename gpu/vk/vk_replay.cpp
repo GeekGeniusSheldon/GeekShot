@@ -157,18 +157,28 @@ bool test_submit_refused() {
     static uint64_t submits = 0;   // (dev.present_mu)
     return every && ++submits % every == 0;
 }
+/// A refusal told, each try's and the last one's: the import valves first, then the next present's flag, so the present that
+/// takes it trims the spares for the run of refusals the valves saw begin (memory_refused_spares: once a run)
+static void submit_refused_tell() {
+    memory_submit_refused();
+    texture_memory_refused();
+}
 /// What a refused submit does before it is made again (dev.present_mu held, so the queue is this thread's): it waits for the
-/// GPU's work before it, so nothing in flight holds memory resident, and tells the next present (texture_memory_refused) to
-/// free the idle staging arenas and the reaper's queue. Not here: under the queue's lock nothing may be destroyed (a destroy's
-/// rec::boundary can wait for the recorder, whose part's submit waits for this lock), and the arenas are the replay thread's
+/// GPU's work before it, so nothing in flight holds memory resident, tells the next present (texture_memory_refused) to
+/// free the idle staging arenas and the reaper's queue, and the import valves that the system heap is full
+/// (memory_submit_refused: for a while the retired imports and those outside every game pool wait only their short wait,
+/// at the next submissions. Before, a refusal pressed nothing, and the heap's own probe, every 16th submission, had read
+/// it under its watermark: an AMD APU's area change ended with them all still pinned). Not here: under
+/// the queue's lock nothing may be destroyed (a destroy's rec::boundary can wait for the recorder, whose part's submit
+/// waits for this lock), and the arenas are the replay thread's
 void submit_give_back(int tried, VkResult res) {
     const auto t0 = std::chrono::steady_clock::now();
     vkQueueWaitIdle(dev.queue);
-    texture_memory_refused();
+    submit_refused_tell();
     static std::atomic<int> told{0};
     if (told.fetch_add(1, std::memory_order_relaxed) < 16)
         logf("vk: a submit refused for want of memory (%d): the GPU's work before it waited for (%.1f ms), the idle staging and "
-             "the reaper's queue freed at the next present; made again (try %d of %d)", (int)res,
+             "the reaper's queue freed at the next present, the import valves pressed; made again (try %d of %d)", (int)res,
              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), tried + 1, submit_retry::kTries);
 }
 // (longshot) The present gate (device_policy.h present_gate; RX_VK_PRESENT_GATE). NVIDIA's driver on Linux does a present's own
@@ -408,6 +418,10 @@ VkResult submit_or_retry(const VkSubmitInfo2& si_in, VkFence fence) {
         [&](int tried) { submit_give_back(tried, last); }, [] { return submit_retry_on(); });
     ui::pause_body_submitted(si, res == VK_SUCCESS);
     if (res != VK_SUCCESS) failed_submit_epoch.fetch_add(1, std::memory_order_release);
+    // (a submit still refused at its last try: the hold dates from it, not from the try before, which a slow driver
+    // call can have left seconds behind, and the present is flagged again: a run of refusals it begins is trimmed for too.
+    // RX_VK_SUBMIT_RETRY=0 presses nothing, as before #1879)
+    if (submit_retry::refused_for_memory((int)res) && submit_retry_on()) submit_refused_tell();
     if (tries > 1) {
         static std::atomic<int> told{0};
         if (told.fetch_add(1, std::memory_order_relaxed) < 16)

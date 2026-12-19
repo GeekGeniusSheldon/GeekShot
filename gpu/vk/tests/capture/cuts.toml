@@ -49,7 +49,7 @@ between = ["std::mutex cap_gone_mu;", "void cap_buf_free("]
 source = "gpu/vk/vk_memory.cpp"
 parts = [
   { block = "bool cap_trim_async_on() {" },
-  { block = "void cap_free_trim(uint64_t keep_bytes) {" },
+  { block = "uint64_t cap_free_trim(uint64_t keep_bytes) {" },
 ]
 
 [copy_pair]
@@ -219,6 +219,14 @@ parts = [
   { block = "void cap_spare_make(" },
   { block = "void cap_prewarm_class(" },
 ]
+
+[[cap_prewarm.mutant]]
+name = "a spare made ahead kept after a refusal"
+replace = [["(from_worker && (pressure || submit_refused_lately()))", "(from_worker && pressure)"]]
+
+[[cap_prewarm.mutant]]
+name = "a spare let go for a refusal logged as touched"
+replace = [['touch ? " (its pages touched', 'prefault ? " (its pages touched']]
 
 [submitted_reads]
 source = "gpu/vk/vk_memory.cpp"
