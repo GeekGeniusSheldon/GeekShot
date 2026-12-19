@@ -111,6 +111,7 @@ void pipeline_cache_save(bool force) {
     }
     calls.push_back(3);
 }
+void log_psycho_preparation_status() { if (calls.empty() || calls.back() != 3) std::abort(); }
 void program_cache_publish() { calls.push_back(8); }
 std::string skipped_path() { return "sentinel"; }
 void fsr4_prepare_shaders() { calls.push_back(7); }

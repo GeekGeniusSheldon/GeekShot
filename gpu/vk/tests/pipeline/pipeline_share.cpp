@@ -97,11 +97,12 @@ TEST_CASE("only pipelines draw() made reach the list") {
     const std::string d = src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {");
     CHECK((src_count(d, "graphics_pipeline(*variant, ") == 1 && src_count(d, "graphics_pipeline(") == 4));   // (longshot: the segmented variant's and the retry's too)
     CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 4);
-    // (one definition and both calls: only play supplies colour types. Preparation asks for confirmation in slot seven)
-    CHECK(src_count(draw, "pipeline_note(") == 3);
+    // (one definition, play and both preparation calls: only play supplies colour types)
+    CHECK(src_count(draw, "pipeline_note(") == 4);
     CHECK(src_count(gp, "pipeline_note(key, p, s, at, topo, color_types)") == 1);
     const std::string prep = src_block(draw, "void state_list_prepare(");
     CHECK(src_count(prep, "pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, psycho ? &recorded : nullptr)") == 1);
+    CHECK(src_count(prep, "pipeline_note(pipeline_key(*alt, *s, at, alt_topo), *alt, *s, at, alt_topo, nullptr, &kept)") == 1);
     for (const char* fn : {"void precompile_run(", "void state_list_prepare("})
         if (src_has(draw, fn)) CHECK((!src_has(src_block(draw, fn), "state_record(") && !src_has(src_block(draw, fn), "graphics_pipeline(")));
     const std::string writers = src_block(draw, "\nvoid state_record(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, const uint8_t color_types[8]) {") + src_block(draw, "\nvoid state_open_locked() {") +

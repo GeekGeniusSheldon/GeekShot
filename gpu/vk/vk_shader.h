@@ -291,6 +291,10 @@ const Program* seed_variant_of(const uint64_t code[3], bool mesh, const uint32_t
 /// (longshot) The variant nothing bound makes (each texture as its instruction declares it), kept the same way: what a state list
 /// record with variant 0 and no answers or questions stands for (one converted from records that hold no texture answers)
 const Program* seed_plain_of(const uint64_t code[3], bool mesh, const uint32_t attributes[16], const uint8_t color_types[8]);
+/// A second program for a portable state when the draw reads an actor grass pool or matches a curve patch.
+const Program* seed_draw_variant(const Program& stock, const uint64_t code[3], bool mesh, const uint32_t attributes[16],
+                                 const uint8_t color_types[8], const program_hooks::Table* hooks);
+uint64_t turf_program_key(uint64_t stock_key, bool actor_turf);
 /// (longshot) That variant if it is loaded and ready: every slot answering the type its instruction declares. Its own variant is
 /// the hash of those answers, not 0, so program_find_portable(key, 0) does not find it (state_list_prepare looks here first)
 const Program* program_find_plain(uint64_t key);

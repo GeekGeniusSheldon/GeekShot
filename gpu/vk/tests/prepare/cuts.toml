@@ -208,7 +208,11 @@ parts = [{between = ["struct Stage {", "\n/// A texture handle the stage reads"]
 
 [seed_variant_of]
 source = "gpu/vk/vk_shader.cpp"
-parts = [{block = "static const Program* seed_variant_made("}, {block = "const Program* seed_variant_of("}]
+parts = [
+    {block = "static const Program* seed_variant_made("},
+    {block = "const Program* seed_variant_of("},
+    {block = "const Program* seed_draw_variant("},
+]
 
 # (batch 22) the start's progress through the load at create
 [start_create_branch]

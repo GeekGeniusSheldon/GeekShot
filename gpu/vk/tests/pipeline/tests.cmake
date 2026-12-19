@@ -76,6 +76,7 @@ ls_test(state_list_give_back SOURCES state_list_give_back.cpp "${REPO}/third_par
 ls_test(state_list_part_record SOURCES state_list_part_record.cpp CUTS part_record_recs part_record_open INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(state_list_plain SOURCES state_list_plain.cpp)
+ls_test(prepared_draw_variants SOURCES prepared_draw_variants.cpp CUTS prepared_draw_notes prepared_create_keys WARN)
 # (batch 25-26: the undrawn pipelines let go; RX_VK_PIPE_FAST's L1 cache and key)
 ls_test(undrawn_pipelines SOURCES undrawn_pipelines.cpp NO_DOCTEST CUTS undrawn_release FLAGS -O1 WARN)
 ls_test(pipe_fast SOURCES pipe_fast.cpp CUTS pipe_fast_nvn_types pipe_fast_key pipe_fast_header NEEDS vulkan_headers

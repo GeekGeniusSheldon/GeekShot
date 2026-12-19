@@ -1,6 +1,14 @@
 # Pieces of the pipeline code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
 # in a small header it can include.
 
+[prepared_draw_notes]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["        if (!p->layout) ensure_layout(const_cast<Program&>(*p));\n        const VkPrimitiveTopology topo = pipeline_topology", "        noted_n++;"]}]
+
+[prepared_create_keys]
+source = "gpu/vk/vk_programs.cpp"
+parts = [{between = ["        for (const Signature& sig : index_signatures) {", "    }\n    bool queue;"]}]
+
 [pipe_builtin_compute]
 source = "gpu/vk/vk_draw.cpp"
 block = "VkResult extern_guarded_compute(VkPipelineCache cache, const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {"

@@ -155,6 +155,24 @@ pub fn stamps(root: &Path) -> Result<(String, String)> {
     Ok((compiler, translator))
 }
 
+/// Sources that define the HDR patch, encode its operations and pass it to the preparation renderer.
+const HDR_CURVE_SOURCES: [&str; 5] = [
+    "game/mods/hdr/src/lib.rs",
+    "game/mods/hdr/src/psychov35.rs",
+    "game/crates/api/src/services/curve.rs",
+    "game/crates/api/src/services/gfx_programs.rs",
+    "game/crates/longshot-game/src/programs.rs",
+];
+
+/// Use the game's source tree, which can differ from the one that built this builder.
+pub(crate) fn hdr_curve_stamp(root: &Path) -> Option<String> {
+    let mut key = build_base::key::Key::new();
+    for file in HDR_CURVE_SOURCES {
+        key.file(root, &root.join(file)).ok()?;
+    }
+    Some(key.hex())
+}
+
 /// The renderer's program cache format of the tree at `root` (`kProgramCacheFormat` in gpu/vk/vk_progcache.cpp): what,
 /// beside the translator stamp, says whether a program cache is good for it (a cache of another format is not read).
 /// `None` when the tree has no such line.
@@ -172,6 +190,22 @@ fn program_cache_format_in(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hdr_stamp_follows_the_built_games_curve_definition() {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = crate::scratch("hdr-curve-stamp");
+        for file in HDR_CURVE_SOURCES {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::copy(tree.join(file), path).unwrap();
+        }
+        let initial = hdr_curve_stamp(&root).unwrap();
+        assert_eq!(initial, hdr_curve_stamp(&tree).unwrap());
+        std::fs::write(root.join("game/mods/hdr/src/psychov35.rs"), b"changed curve").unwrap();
+        assert_ne!(initial, hdr_curve_stamp(&root).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_program_cache_format_is_the_renderer_s_constant() {

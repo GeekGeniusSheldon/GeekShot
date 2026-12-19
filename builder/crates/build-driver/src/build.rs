@@ -947,6 +947,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     if let Ok((compiler, translator)) = crate::tools::stamps(&p.root) {
         version.push_str(&format!("compiler_stamp={compiler}\ntranslator_stamp={translator}\n"));
     }
+    if let Some(curve) = crate::tools::hdr_curve_stamp(&p.root) {
+        version.push_str(&format!("hdr_curve_stamp={curve}\n"));
+    }
     // (and the program cache's format, which with the translator stamp says what the caches are good for: dev_runtime)
     if let Some(format) = crate::tools::program_cache_format(&p.root) {
         version.push_str(&format!("program_cache_format={format}\n"));

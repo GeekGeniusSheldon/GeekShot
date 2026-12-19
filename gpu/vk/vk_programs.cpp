@@ -825,9 +825,14 @@ void load_at_create(const nvn_prog& prog, const CreatedProgram& made) {
             // of is read at its first draw, as there. RX_VK_LOAD_UNLISTED=1 loads those here too: 680 MB more host heap a
             // minute into play on the full tour, and no fewer first uses needing work)
             static const bool unlisted = getenv("RX_VK_LOAD_UNLISTED") && atoi(getenv("RX_VK_LOAD_UNLISTED")) != 0;
-            if (key && index_kept.count(key) && (unlisted || index_notes.count(key)) &&
-                std::find(keys.begin(), keys.end(), key) == keys.end())
-                keys.push_back(key);
+            const auto include = [&](uint64_t k) {
+                if (k && index_kept.count(k) && (unlisted || index_notes.count(k)) &&
+                    std::find(keys.begin(), keys.end(), k) == keys.end())
+                    keys.push_back(k);
+            };
+            include(key);
+            // The indirect pool that picks the layout is known only at draw time.
+            if (made.mesh && key) include(turf_program_key(key, true));
         }
     }
     bool queue;

@@ -4439,6 +4439,26 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
     std::unordered_map<uint64_t, const Program*> plain_of;   // (by program key: the variant nothing bound makes)
     for (size_t i = 0; i < variant_of.size(); i++)
         if (made_plain[i]) plain_of.emplace(want[rec_program[variant_of[i]]].key, made_plain[i]);
+    // The portable state has neither a live indirect pool nor a curve. Keep its stock pipeline and also
+    // prepare the matching draw with the same texture answers. Take the preparation hooks privately so
+    // the initial seed translations and ordinary texture variants still use the standard program.
+    const auto hooks = preparing && host && host->game_program_hooks ? program_hooks::take(host->game_program_hooks()) : nullptr;
+    std::unordered_map<const Program*, const Program*> alternates;
+    size_t turf_variants = 0, curve_variants = 0;
+    const auto specialized = [&](const Program& stock, const StateRec& r) -> const Program* {
+        if (!preparing || r.code[3]) return nullptr;
+        const auto [it, fresh] = alternates.emplace(&stock, nullptr);
+        if (fresh) {
+            const Program* alt = seed_draw_variant(stock, r.code, r.mesh != 0, r.vattr, r.color_types, hooks.get());
+            if (alt && portable_variant(*alt) == portable_variant(stock)) {
+                keys.insert(alt->key);
+                it->second = alt;
+                if (r.mesh) ++turf_variants;
+                else ++curve_variants;
+            }
+        }
+        return it->second;
+    };
     size_t noted_n = 0, no_variant = 0, noted_mesh = 0, noted_fallback = 0, noted_plain = 0, added = 0;
     size_t next_psycho_record = 0, psycho_noted = 0;
     bool psycho_note_failed = false;
@@ -4473,6 +4493,13 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
         const VkPrimitiveTopology topo = pipeline_topology(*p, (VkPrimitiveTopology)r.topo);   // (the draw's: the fallback's own)
         bool recorded = false;
         added += pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, psycho ? &recorded : nullptr);
+        if (const Program* alt = specialized(*p, r)) {
+            if (!alt->layout) ensure_layout(const_cast<Program&>(*alt));
+            const auto alt_topo = pipeline_topology(*alt, (VkPrimitiveTopology)r.topo);
+            bool kept = false;
+            added += pipeline_note(pipeline_key(*alt, *s, at, alt_topo), *alt, *s, at, alt_topo, nullptr, &kept);
+            recorded &= kept;
+        }
         if (psycho) {
             psycho_noted += recorded;
             psycho_note_failed |= !recorded;
@@ -4480,6 +4507,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
         noted_n++;
         noted_mesh += p->mesh, noted_fallback += p->fallback;
     }
+    if (preparing) logf("vk: preparation: %zu actor turf and %zu curve program variants", turf_variants, curve_variants);
     logf("vk: state list: %zu pipelines (%zu shipped, version %d), %zu programs (%zu translated now, %zu with stages not in the seed), "
          "%zu variants by their textures (%zu made), %zu by nothing bound (%zu made), %zu noted (%zu native mesh, %zu mesh fallback, "
          "%zu by nothing bound), %zu whose program variant was not made, in %.1f s", recs.size(), shipped, shipped_version, want.size(),
@@ -18952,7 +18980,7 @@ PrepareWhy prepare_check(const std::string& path, const std::string& seed, uint6
 /// What the driver's part is good for: these programs, this driver on this GPU (its version too: the cache's UUID is the driver's
 /// to choose), with the stage libraries or without, and what warm_libraries builds of them (kWarmRecipe, to be counted up when that
 /// changes: vk_draw.cpp is not in the translator's stamp)
-constexpr uint32_t kWarmRecipe = 2;   // (2: the libraries are in our pipeline cache)
+constexpr uint32_t kWarmRecipe = 3;   // (3: actor pool readers and the startup tone curve)
 uint64_t warmed_stamp(bool libraries) {
     uint64_t h = program_cache_stamp();
     const auto add = [&h](const void* d, size_t n) {

@@ -241,12 +241,29 @@ pub fn publish(hooks: &[ProgramHook]) {
     *g = Some(Lists { current: new, _before: before });
 }
 
+// The builder has no frames in which to start the HDR mod. Use its own plan and the same validated
+// curve as patch_curve. As for scene targets, prepare for an HDR display and keep SDR available.
+fn preparation_curve(hdr: i32, tone: i32) -> Option<ProgramHook> {
+    if !sysmod_hdr::Plan::of(i64::from(hdr), i64::from(tone), true).curve {
+        return None;
+    }
+    let kind = api::services::gfx_programs::curve_hook(&sysmod_hdr::psychov35::patch()).ok()?;
+    Some(ProgramHook { id: 1, owner: sysmod_hdr::ID.to_owned(), kind })
+}
+
 /// The hooks to apply. Any thread; valid until the generation changes twice.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_program_hooks() -> *const GameProgramHookList {
     let mut g = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
     // (generation 1 before any mod's hooks: the world's composite is told whether or not one ever publishes)
-    let l = g.get_or_insert_with(|| Lists { current: make(1, &[], world_program().0), _before: None });
+    let l = g.get_or_insert_with(|| {
+        let curve = if std::env::var_os("LONGSHOT_PREPARE_ONLY").is_some_and(|v| v == "1") {
+            crate::settings_now::at_start().and_then(|s| preparation_curve(s.hdr, s.hdr_tone_mapper))
+        } else {
+            None
+        };
+        Lists { current: make(1, curve.as_slice(), world_program().0), _before: None }
+    });
     &raw const l.current.list
 }
 
@@ -291,6 +308,18 @@ impl ProgramSink for Sink {
 mod tests {
     use super::*;
     use api::services::host::TargetShape;
+
+    #[test]
+    fn preparation_uses_the_hdr_mods_curve_only_for_native_psycho() {
+        assert!(preparation_curve(2, 0).is_none());
+        assert!(preparation_curve(0, 1).is_none());
+        let hook = preparation_curve(2, 1).unwrap();
+        let ProgramHookKind::Curve { find, weights, ops } = hook.kind else { panic!("expected curve") };
+        let patch = sysmod_hdr::psychov35::patch();
+        assert_eq!(&*find, patch.find.as_slice());
+        assert_eq!(weights, patch.weights);
+        assert_eq!(&*ops, api::services::curve::encode(&patch.ops).as_slice());
+    }
 
     fn hook(id: u64, kind: ProgramHookKind) -> ProgramHook {
         ProgramHook { id, owner: "m".into(), kind }

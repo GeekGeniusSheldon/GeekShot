@@ -2552,6 +2552,11 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
 
 } // namespace
 
+// The two layouts can coexist in the same cache, independently of the current menu selection.
+uint64_t turf_program_key(uint64_t stock_key, bool actor_turf) {
+    return actor_turf ? hash_bytes("sim-turf-actor", 14, stock_key) : stock_key;
+}
+
 namespace {
 
 /// The mesh registers of an NVN2 task / mesh pair as the Switch 2 driver sets them up (clc597.h SET_MESH_SHADER_A / B,
@@ -2592,7 +2597,7 @@ int bank_stage(const Code& c) {
 }
 
 void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const Code& mesh, const Code* prim,
-                         const Code* fsc, const uint8_t color_types[8], bool actor_turf = false) {
+                         const Code* fsc, const uint8_t color_types[8], bool actor_turf = false, bool require_pool = false) {
     const auto t0 = std::chrono::steady_clock::now();
     QuestionsNoted noted{p};
     ptr_diag_reset();
@@ -2639,6 +2644,15 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
         menv.set_mesh(mesh_regs, prim ? prim->sph : mesh.has_primitive_header ? mesh.primitive_header : nullptr);
         auto mesh_t = translate(menv, true, true);
         sim_turf_pools(mesh_t->program, mesh.key, actor_turf);
+        // Only preparation probes before an indirect buffer identifies the layout. Leave unrelated meshes out
+        // before emission and cache_save. seed_variant_made releases any task module already made.
+        if (require_pool) {
+            const auto& buffers = mesh_t->program.info.storage_buffers_descriptors;
+            if (std::none_of(buffers.begin(), buffers.end(), [](const auto& d) { return Shader::IsSimTurfStorage(d); })) {
+                p.failed = true;
+                return;
+            }
+        }
         dump_ir(p, "mesh", mesh_t->program, mesh.key);
         {
             static std::atomic<int> told{0};
@@ -2801,11 +2815,6 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
 
 /// An NVN2 mesh program: the stages that write the internal stage buffer are its task (attribute writes only, when
 /// there are two) and mesh programs; a header-only stage, its per-primitive outputs (shader_lock held)
-// The two layouts can coexist in the same cache, independently of the current menu selection.
-uint64_t turf_program_key(uint64_t stock_key, bool actor_turf) {
-    return actor_turf ? hash_bytes("sim-turf-actor", 14, stock_key) : stock_key;
-}
-
 const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[8], bool actor_turf) {
     if (!dev.mesh_shader && !dev.mesh_fallback) return nullptr;
     const auto& cs = codes_head_of(s);
@@ -3680,10 +3689,20 @@ std::unique_ptr<Program> seed_program_of(const uint64_t code[3], bool mesh, cons
     if (!by_stage[want[0]]) return nullptr;
     return seed_translate(by_stage, attributes, color_types, key_out);
 }
+// A repeat preparation can already have the alternate on disk. Match the same portable answers before translating.
+static const Program* seed_draw_kept(uint64_t key, const Program& stock) {
+    {
+        std::lock_guard lk(shader_mu);
+        program_cache_load(key, programs[key]);
+    }
+    return program_find_portable(key, portable_variant(stock));
+}
+
 /// (seed_variant_of, seed_plain_of) the variant translated with the questions and answers given, or with none: nothing bound, each
 /// slot answers what its instruction declares (as seed_translate's program), and the questions asked are noted
 static const Program* seed_variant_made(const uint64_t code[3], bool mesh, const uint32_t attributes[16], const uint8_t color_types[8],
-                                        const std::vector<uint8_t>* questions, const std::vector<Program::Answer>* answers) {
+                                        const std::vector<uint8_t>* questions, const std::vector<Program::Answer>* answers,
+                                        const Program* stock = nullptr, std::shared_ptr<const program_hooks::Curve> curve = nullptr) {
     const SeedStage* by_stage[8]{};
     const int want[3] = {mesh ? 7 : 0, 1, mesh ? 6 : -1};
     for (int k = 0; k < 3; k++) {
@@ -3706,16 +3725,23 @@ static const Program* seed_variant_made(const uint64_t code[3], bool mesh, const
     blank->nvattr = 16;
     std::memcpy(blank->vattr, attributes, sizeof blank->vattr);
     auto p = std::make_unique<Program>();
-    if (!mesh) p->curve = curve_for(fs);
+    if (!mesh) p->curve = curve ? curve : curve_for(fs);
     p->key = mesh ? mesh_key(by_stage[6] ? &code_of[6] : nullptr, code_of[7], fs, nullptr, color_types)
                   : graphics_key(code_of[0], fs, attributes, color_types, p->curve.get());
+    const bool actor_turf = mesh && stock;
+    if (stock) {
+        if (actor_turf) p->key = turf_program_key(p->key, true);
+        if (p->key == stock->key) return nullptr;
+        if (const Program* kept = seed_draw_kept(p->key, *stock)) return kept;
+    }
     if (mesh && !dev.mesh_shader && !dev.mesh_fallback) return nullptr;
     p->fallback = mesh && dev.uses_mesh_fallback(by_stage[6] != nullptr);
     p->mesh = mesh && !p->fallback;
     p->codes[0] = code[0], p->codes[1] = code[1], p->codes[2] = code[2];
     if (questions) questions_in = questions, questions_at = 0, answers_in = answers;
     struct Reset { ~Reset() { questions_in = nullptr, answers_in = nullptr; } } reset;
-    if (mesh) translate_mesh_into(*p, *blank, by_stage[6] ? &code_of[6] : nullptr, code_of[7], nullptr, fs, color_types);
+    if (mesh) translate_mesh_into(*p, *blank, by_stage[6] ? &code_of[6] : nullptr, code_of[7], nullptr, fs, color_types,
+                                  actor_turf, actor_turf);
     else translate_into(*p, *blank, &code_of[0], fs, nullptr, color_types);
     if (p->failed) {
         for (Stage& st : p->stages)
@@ -3740,6 +3766,31 @@ const Program* seed_variant_of(const uint64_t code[3], bool mesh, const uint32_t
 }
 const Program* seed_plain_of(const uint64_t code[3], bool mesh, const uint32_t attributes[16], const uint8_t color_types[8]) {
     return seed_variant_made(code, mesh, attributes, color_types, nullptr, nullptr);
+}
+
+const Program* seed_draw_variant(const Program& stock, const uint64_t code[3], bool mesh, const uint32_t attributes[16],
+                                 const uint8_t color_types[8], const program_hooks::Table* hooks) {
+    std::shared_ptr<const program_hooks::Curve> curve;
+    if (mesh) {
+        if (!sim_turf_pools_available()) return nullptr;
+        // Cheap necessary condition from PatchPoolReader. The IR pass itself decides before SPIR-V is made.
+        bool candidate = false;
+        for (const Stage& st : stock.stages)
+            if (st.nvn_stage == 7)
+                for (const auto& d : st.info.storage_buffers_descriptors)
+                    if (d.count == 1 && d.cbuf_index == 0) candidate = true;
+        if (!candidate) return nullptr;
+    } else {
+        if (!hooks || hooks->curves.empty() || !code[1]) return nullptr;
+        const auto it = seed.index.find(code[1]);
+        if (it == seed.index.end()) return nullptr;
+        const SeedStage& fs = seed.stages[it->second];
+        if (!fs.end || (fs.stage & 7) != 1) return nullptr;
+        curve = hooks->curve_for(program_hooks::Words::of(seed.blob.data() + fs.code, fs.end));
+        if (!curve) return nullptr;
+    }
+    const auto answers = answers_portable(stock);
+    return seed_variant_made(code, mesh, attributes, color_types, &stock.questions, &answers, &stock, curve);
 }
 
 const Program* program_find_portable(uint64_t key, uint64_t variant) {

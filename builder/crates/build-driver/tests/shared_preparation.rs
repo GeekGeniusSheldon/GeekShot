@@ -84,8 +84,15 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     let stale = |dir: &Path| shaders::would_prepare(dir, None, cfg!(windows), CompileShaders::Most, get);
     assert!(stale(&second));
     let driver = shaders::driver_id(get).unwrap();
-    let old =
-        shaders::Record::of(&first, cfg!(windows), CompileShaders::Most, &driver, false, &Default::default()).unwrap();
+    let old = shaders::Record::of(
+        &first,
+        cfg!(windows),
+        CompileShaders::Most,
+        &driver,
+        shaders::PreparationMode::Standard,
+        &Default::default(),
+    )
+    .unwrap();
     old.write(&first);
     assert!(!stale(&first), "the original installation can still use its matching key");
     let reporter = build_core::report::Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
@@ -106,6 +113,27 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         "a fresh folder with identical inputs and completed shared caches should skip preparation"
     );
     assert!(shaders::would_prepare(&second, None, cfg!(windows), CompileShaders::All, get));
+    // The HDR mod still replaces the curve when the scene format is forced off.
+    let profile = root.join("profile-curve");
+    fs::create_dir_all(profile.join("settings")).unwrap();
+    fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+    let set_curve = |dir: &Path, definition: &[u8]| {
+        let stamp = build_base::key::sha1_hex(definition);
+        fs::write(dir.join("longshot_version.txt"), format!("translator_stamp=abcd1234\nhdr_curve_stamp={stamp}\n"))
+            .unwrap();
+    };
+    set_curve(&first, b"initial curve");
+    set_curve(&second, b"initial curve");
+    let original_format = |k: &str| if k == "HOS_SCENE_RGBA16F" { Some("0".into()) } else { get(k) };
+    let needs_curve =
+        |dir: &Path| shaders::would_prepare(dir, Some(&profile), cfg!(windows), CompileShaders::Most, original_format);
+    assert!(needs_curve(&first), "a Vanilla receipt cannot cover the curve alone");
+    shaders::remember(&first, Some(&profile), cfg!(windows), CompileShaders::Most, original_format);
+    assert!(!needs_curve(&second), "the same curve and scene format can be shared");
+    assert!(shaders::would_prepare(&second, Some(&profile), cfg!(windows), CompileShaders::Most, get));
+    set_curve(&second, b"revised curve");
+    assert!(needs_curve(&second), "a curve-only mod rebuild needs preparation");
+    assert!(!stale(&second), "the curve change leaves the Vanilla receipt valid");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

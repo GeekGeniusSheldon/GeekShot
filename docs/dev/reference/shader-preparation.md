@@ -58,7 +58,11 @@ pipeline cache), at most four counts a second. `build-driver`'s `shaders.rs` rea
 the build says `the shaders were not prepared now (<why>)` and the game prepares them at its first start.
 
 For a profile's game folder, play's fast check (`shaders::would_prepare`) asks for the shaders again when their key
-(the driver, the renderer, the shader and pipeline lists, the level, and the scene-format mode) is not the prepared one's; that reason ("shaders only") runs
+(the driver, renderer, shader and pipeline lists, level, scene format and active HDR curve) changes.
+With Native HDR and PsychoV35, `HOS_SCENE_RGBA16F=0` keeps the original scene format but still requires
+the curve. The build records a fingerprint of the curve sources in `longshot_version.txt` as `hdr_curve_stamp`.
+For older builds the builder fingerprints the game executable when the curve is active. Vanilla ignores both.
+The "shaders only" reason runs
 the preparation alone (`BuildOptions::shaders_only`), not a build: for a launcher's play (`--output json`), whose
 progress page shows it. A play started by a person (no launcher) starts the game at once instead, which prepares them
 behind its own loading screen (`longshot-builder/src/play.rs`, `update`). A preparation that got to its end leaves its record
@@ -89,6 +93,57 @@ of that one call and has the program written to `cache/longshot_driver_faults.tx
 that it is not handed to that driver again. The guards cannot catch a driver that ends the process another way (a
 fault on a thread of its own, an abort, a stack overflow) or that never returns. Before the supervisor, such a run
 was lost whole, and the game's first start then died or hung in the same shader.
+
+### Checking draw variants on a fresh game folder
+
+The state list describes a draw by stages, vertex and colour types, texture answers and pipeline state.
+The layout of an indirect grass pool is known only after its producer runs. The HDR mod normally registers
+its curve when the display becomes available. Both can change the program key even for a state the list
+already covers. Keep the standard program and note a second pipeline when the mesh pass finds a pool
+reader or the startup curve matches the fragment stage. This also covers depth-only grass passes.
+
+To compare a change with its parent on the same PC, use separate, freshly built game folders with
+their own empty shader caches and shader stores. Use the same shipped list, driver and copy of a save
+near grass. Keep the driver cache policy the same throughout. No game-derived files need to be shared.
+
+1. Choose Longshot simulated grass, Native HDR and PsychoV35 on an HDR display. Use Most and load
+   programs at Create. Set `RX_VK_FRAME_TRACE=1` and `RX_VK_SLOW_LOG=50` for both runs.
+2. Run the builder's shader preparation before play. Check the startup HDR and tone mapper values,
+   the accepted scene variants and the counts of actor turf and curve programs. Save a copy of each
+   `longshot_programs.idx` **before** play, in separate `before` and `after` folders.
+3. Start each build at the same save, keep the camera still for ten seconds after entry, and quit
+   normally. Save each run's `longshot_log.txt` as `first.log` and `second.log`. Compare the first
+   loading spike, waits and omitted draws in `longshot_frames.csv`. Repeat with warm caches.
+4. Save the following local check as `compare.py` and run `python -I compare.py before after first.log second.log`.
+   Every matching control miss should be prepared on the second build and none should need translation
+   again. Counts vary by scene and driver. Compare the same revision of the HDR mod on both sides because
+   the curve's operations contribute to its key. Repeat with Vanilla to check that the grass variants
+   remain available and no curve is requested.
+
+```python
+from pathlib import Path
+import re, struct, sys
+
+def prepared(folder):
+    data = (Path(folder) / "longshot_programs.idx").read_bytes()
+    assert data[:8] == b"HPIX\x01\0\0\0" and (len(data) - 16) % 20 == 0
+    return {key for key, _, _ in struct.iter_unpack("<QQI", data[16:])}
+
+def first_use(log):
+    text = Path(log).read_text(encoding="utf-8", errors="replace")
+    readers = set(re.findall(r"simulated turf: program (\w+): pool reader made larger", text))
+    curves = set(re.findall(r"program (\w+): curve hook \w+ applied", text))
+    draws = re.findall(r"in play: (mesh|graphics) (\w+) \((\w+) ", text)
+    return {int(key, 16) for kind, key, stage in draws
+            if (kind == "mesh" and stage in readers) or (kind == "graphics" and key in curves)}
+
+before, after, first, second = sys.argv[1:]
+misses = first_use(first) - prepared(before)
+assert misses, "No matching first uses on the control. Check settings, scene and cold caches."
+print("Control misses", len(misses))
+print("Of those, prepared after the change", len(misses & prepared(after)))
+print("Of those, translated again in play", len(misses & first_use(second)))
+```
 
 ## The journal
 
