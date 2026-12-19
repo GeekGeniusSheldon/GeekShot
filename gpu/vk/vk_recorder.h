@@ -208,9 +208,10 @@ inline std::atomic<bool> g_parts{false};
 /// (THREAD) RX_VK_RECORDER_FAST: compact POD fast-path encoding, exact-size ring reservation, and direct switch dispatch
 /// (on by default; 0 = legacy closure path; HOS_AB may flip between recordings in vk_replay.cpp begin_recording)
 inline std::atomic<bool> g_fast{true};
-/// (THREAD, parts) a part's packets published in chunks of this many bytes while it is translated (a part of 512 draws is
-/// ~100-200 KB: most go over at their end, in one batch; a longer one is begun on by the recorder before its end). Tests change it
-inline size_t g_chunk_bytes = size_t(256) << 10;
+/// (THREAD, parts) a part's packets published in chunks of this many bytes while it is translated (48 KB keeps the active
+/// chunk hot in L2 and lets the recorder thread stream Vulkan encoding in parallel before the part ends; RX_VK_RECORDER_CHUNK_KB
+/// tunes it). Tests change it
+inline size_t g_chunk_bytes = size_t(48) << 10;
 constexpr uint64_t kPartsSpin = 10000;   // (parts: the recorder's spin with nothing to run before it waits on W, ns)
 /// (set by vk_replay.cpp: WaitOnAddress and WakeByAddressSingle, which need windows.h; tests set fakes)
 inline bool (*g_wait_on_address)(volatile void* addr, void* compare, size_t size, uint32_t ms) = nullptr;
@@ -241,6 +242,8 @@ inline int mode_init() {
     if (m == THREAD) {
         if (const char* mb = getenv("RX_VK_RECORDER_RING_MB"))
             if (atoi(mb) > 0) g_ring_bytes = size_t(std::min(atoi(mb), 1024)) << 20;
+        if (const char* kb = getenv("RX_VK_RECORDER_CHUNK_KB"))
+            if (atoi(kb) > 0) g_chunk_bytes = size_t(std::clamp(atoi(kb), 4, 4096)) << 10;
         if (const char* s = getenv("RX_VK_RECORDER_STATS")) g_stats_log = atoi(s) != 0;
         if (const char* s = getenv("RX_VK_RECORDER_SPIN_US")) g_spin_ns = (uint64_t)std::max(1, atoi(s)) * 1000;
         g_own = env_on("RX_VK_RECORDER_OWN");
@@ -415,6 +418,7 @@ inline void (*g_test_producer_waits)() = nullptr;   // (tests: called in wait_id
 /// (THREAD) the recorder thread itself: the calls a part's packet makes (its ends, the queue's lock, its submit) are the ring's
 /// own, made in its order, and wait for nothing (boundary())
 inline constinit thread_local bool t_recorder = false;
+inline bool on_recorder() { return t_recorder; }
 /// (THREAD) the queue locks this thread holds (QueueMutex, vk_internal.h: dev.present_mu, the presents' and the headset's
 /// queues' locks). With RX_VK_RECORDER_PARTS the recorder takes dev.present_mu for a part's submit: a thread holding one of them
 /// never waits for a recorder stopped at that lock (queue_escaped)
@@ -2087,6 +2091,50 @@ RX_REC_PACKER void pk_vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer cb, 
            [&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, data); });
 }
 inline constexpr auto& rx_vkCmdPushDescriptorSetWithTemplateKHR = Route<::vkx::vkCmdPushDescriptorSetWithTemplateKHR, pk_vkCmdPushDescriptorSetWithTemplateKHR>::call;
+
+template <class Pack>
+RX_REC_PACKER void push_descriptor_set_with_template(VkCommandBuffer cb, VkDescriptorUpdateTemplate tpl,
+                                                     VkPipelineLayout layout, uint32_t set, size_t data_bytes,
+                                                     const Pack& pack) {
+    const int md = mode();
+    if (!data_bytes) {
+        if (md != OFF) fallback([&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, nullptr); });
+        else ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, nullptr);
+        return;
+    }
+    if (md == THREAD && data_bytes <= (1u << 20)) {
+        const size_t need = (sizeof(Packet) + sizeof(PodPushDescriptorTemplate) + data_bytes + alignof(Packet) - 1) &
+                            ~(alignof(Packet) - 1);
+        Recorder* g = nullptr;
+        if (Packet* hdr = begin_fast(g, need)) {
+            auto* h = reinterpret_cast<PodPushDescriptorTemplate*>(hdr + 1);
+            *h = PodPushDescriptorTemplate{cb, tpl, layout, set, static_cast<uint32_t>(data_bytes)};
+            pack(reinterpret_cast<uint8_t*>(h + 1));
+            finish_fast(g, hdr, OP_vkCmdPushDescriptorSetWithTemplateKHR, need);
+            return;
+        }
+    }
+    if (md == OFF) {
+        alignas(16) uint8_t stack_buf[4096];
+        std::vector<uint8_t> heap_buf;
+        uint8_t* tmp = data_bytes <= sizeof(stack_buf) ? stack_buf : (heap_buf.resize(data_bytes), heap_buf.data());
+        pack(tmp);
+        ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, tmp);
+        return;
+    }
+    Enc e;
+    uint8_t* dst = e.alloc<uint8_t>(data_bytes);
+    if (dst) pack(dst);
+    e.emit(OP_vkCmdPushDescriptorSetWithTemplateKHR,
+           [=] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, dst); },
+           [&] {
+               alignas(16) uint8_t stack_buf[4096];
+               std::vector<uint8_t> heap_buf;
+               uint8_t* tmp = data_bytes <= sizeof(stack_buf) ? stack_buf : (heap_buf.resize(data_bytes), heap_buf.data());
+               pack(tmp);
+               ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, tmp);
+           });
+}
 
 template <class Pack>
 RX_REC_PACKER void update_and_bind_descriptor_set(VkDevice dev, VkDescriptorSet set, VkDescriptorUpdateTemplate tpl,

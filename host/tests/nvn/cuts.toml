@@ -19,9 +19,11 @@ parts = [
   {block = "static void cmd_reserve_rec("},
   {block = "static uint8_t *cmd_alloc("},
   {block = "static void hw_fix("},
+  {block = "static size_t recording_hw_bytes("},
   {block = "static uint8_t *flatten("},
   {block = "static uint8_t *rec_hand_over("},
   {block = "static uint8_t *recording_copy("},
+  {block = "static rec_node *recording_node_alloc("},
   {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
   {block = "NV(nvnCommandBufferBeginRecording) {"},
   {block = "static void inline_recording(nvn_cmd *o, uint64_t h) {"},
@@ -60,7 +62,7 @@ replace = [["        h[i] = submit_handle(h[i], tok, &made[i]);\n", "        cop
 
 [[nvn_own_host.mutant]]
 name = "breaks release-called: the call leaves its slot right after its check"
-replace = [["    check_handle(h);\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;", "    check_handle(h);\n    copy_read_end();\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;"]]
+replace = [["    else check_handle(h);\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;", "    else check_handle(h);\n    copy_read_end();\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;"]]
 
 [[nvn_own_host.mutant]]
 name = "breaks release-inplace: an unheld in-place resubmission's mark stays at its earlier push"
@@ -97,6 +99,14 @@ replace = [["const uint64_t at = mark > dead[i].after ? mark : dead[i].after;", 
 [[nvn_own_host.mutant]]
 name = "breaks release-pushed: const uint64_t again = at == ~0ull ? done : at;"
 replace = [["const uint64_t again = at == ~0ull ? done : at;", "const uint64_t again = at == ~0ull ? done + 1 : at;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-node-fallback: recording_node_alloc places rec_node inline even when pre->pad bit 0 is clear"
+replace = [["if (pre->pad & 1) {", "if (1) {"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks handover-node-fallback: recording_node_alloc always heap-allocates rec_node even when pre->pad bit 0 is set"
+replace = [["if (pre->pad & 1) {", "if (0) {"]]
 
 [[nvn_own_host.mutant]]
 name = "breaks twice: if (!first) continue;"
@@ -270,6 +280,7 @@ parts = [
   {block = "static void cmd_reserve_rec("},
   {block = "static uint8_t *cmd_alloc("},
   {block = "static void hw_fix("},
+  {block = "static size_t recording_hw_bytes("},
   {block = "static uint8_t *flatten("},
   {block = "static uint8_t *rec_hand_over("},
   {block = "static uint8_t *recording_copy("},
@@ -321,7 +332,7 @@ replace = [["        if (recording_lists(serial)) return 2;", "        (void)rec
 
 [[nvn_keep_host.mutant]]
 name = "moved fails on its own count: if (pre->nprogs) __atomic_fetch_add(&prog_moved, 1, __AT"
-replace = [["    if (pre->nprogs) __atomic_fetch_add(&prog_moved, 1, __ATOMIC_SEQ_CST);", "    (void)0;"]]
+replace = [["        if (__atomic_load_n(&prog_bound_readers, __ATOMIC_RELAXED))\n            __atomic_fetch_add(&prog_moved, 1, __ATOMIC_SEQ_CST);", "        (void)0;"]]
 
 [[nvn_keep_host.mutant]]
 name = "reuse fails on its own code: if (keep_on && r->prog.serial) rec_prog(cmd_host(o), r->"

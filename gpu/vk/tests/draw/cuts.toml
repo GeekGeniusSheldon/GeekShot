@@ -772,3 +772,21 @@ replace = [["eq_hit == leg_hit && (!serial_hit || leg_hit)", "eq_hit == leg_hit"
 [draw_pass_keeps]
 source = "gpu/vk/vk_draw.cpp"
 block = "bool pass_keeps("
+
+# (RX_VK_PROG_MEMO: compiled answer validation + 64 KiB FastSlotAns + 512x4 ProgMemoTable + ProgFastMru)
+[pm_memo_body]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["struct MemoAnsKnown {", "TLS_OBJECT(memo_ans_tbl"] },
+  { between = ["struct FastSlotAns {", "TLS_OBJECT(fast_slot_ans_tls"] },
+  { block = "[[gnu::always_inline]] inline FastSlotAns& fast_slot_ans_sync(" },
+  { between = ["struct ProgMemoCompiledAns {", "TLS_OBJECT(pm_compiled_store_tls"] },
+  { between = ["struct ProgMemoEntry {", "TLS_OBJECT(prog_memo_tls"] },
+  { between = ["struct ProgFastMru {", "TLS_OBJECT(prog_fast_mru_tls"] },
+  { block = "[[gnu::noinline, gnu::cold]] uint8_t pm_tex_ans_slow(" },
+  { block = "[[gnu::noinline, gnu::cold]] const ProgMemoCompiled& pm_get_compiled_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] void pm_slow_gen_pair_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] const Program* pm_validate_slow_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] const Program* pm_miss_and_store_cold(" },
+  { block = "[[gnu::noinline, gnu::hot]] const Program* program_for_fast(" },
+]

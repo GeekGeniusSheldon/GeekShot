@@ -59,6 +59,8 @@ uint8_t *fx_seg(size_t *cap);
 size_t fx_handle_bytes(uint64_t h);
 unsigned fx_handle_progs(uint64_t h, uint64_t *first);
 int fx_handle_class(uint64_t h);
+int fx_handle_inline_node(uint64_t h);
+int fx_release_end_like(uint64_t h);
 uint64_t fx_handle_serial(uint64_t h, unsigned i);
 uint64_t fx_tail(int k, uint8_t **seg, size_t *cap, size_t *n, size_t *left, uint8_t *snap, size_t snap_cap);
 uint64_t fx_small_taken(void);
@@ -186,6 +188,30 @@ static int handover_case(const char *k) {
         CHECK(a != reinterpret_cast<uint64_t>(seg0) && b != reinterpret_cast<uint64_t>(seg0) && fx_seg(&cap1) == seg0 && cap1 == cap0,
               "FAIL: a small recording was handed over (the command buffer's block changed)");
         if (!fails) std::printf("log: copied\n");
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "handover-node-fallback")) {   // (handed over with room for serials but < sizeof(rec_node) tail space)
+        nvn_prog *p = fx_prog();
+        p->magic = 0x474f5250, p->nstage = 2, p->sd[0] = {0x7000, 0x8000}, p->sd[1] = {0x7100, 0x8100};
+        uint8_t *seg = nullptr;
+        size_t cap = 0, n = 0, left = 0;
+        const uint64_t h = fx_tail(2, &seg, &cap, &n, &left, snap, sizeof snap);
+        CHECK(cap == 65536u && left >= 16 && left < 16 + 32 && n > cap / 4,
+              "FAIL: the setup: %zu bytes in a block of %zu, %zu left", n, cap, left);
+        const bool handed = h == reinterpret_cast<uint64_t>(seg);
+        std::printf("log: %s\n", handed ? "handed over" : "copied");
+        CHECK(handed == on, "FAIL: expected %s for tight-tail recording", on ? "handed over" : "copied");
+        CHECK(fx_handle_inline_node(h) == (on ? 0 : 1),
+              "FAIL: inline rec_node flag was %d, expected %d", fx_handle_inline_node(h), on ? 0 : 1);
+        fx_call(h, nullptr);   // exercises lazy recording_hw_bytes() when handed over
+        fx_submit(h);
+        const int was_inline = fx_release_end_like(h);   // production recording_node_alloc(): heap when handed over, inline when copied
+        CHECK(was_inline == (on ? 0 : 1),
+              "FAIL: production recording_node_alloc inline=%d, expected %d", was_inline, on ? 0 : 1);
+        fx_replayed = fx_pushed;
+        const int f0 = fx_frees;
+        fx_free_dead();
+        CHECK(fx_frees == f0 + 1, "FAIL: tight-tail recording was not freed cleanly after submit+retire (%d vs %d)", fx_frees, f0 + 1);
         return fails ? 1 : 0;
     }
     if (!std::strcmp(k, "handover-tail")) {   // (no room after the records for the serials: copied, the block kept)

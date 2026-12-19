@@ -304,9 +304,16 @@ void List::append(const List& from) {
     const int vbase = VtxBuffer.Size, ibase = IdxBuffer.Size, gbase = Gradients.Size;
     VtxBuffer.v.insert(VtxBuffer.v.end(), from.VtxBuffer.v.begin(), from.VtxBuffer.v.begin() + from.VtxBuffer.Size);
     VtxBuffer.Size += from.VtxBuffer.Size, _VtxCurrentIdx += (uint32_t)from.VtxBuffer.Size;
-    IdxBuffer.v.reserve(IdxBuffer.v.size() + (size_t)from.IdxBuffer.Size);
-    for (int i = 0; i < from.IdxBuffer.Size; i++) IdxBuffer.v.push_back(from.IdxBuffer[i] + base);
-    IdxBuffer.Size += from.IdxBuffer.Size;
+    const int nidx = from.IdxBuffer.Size;
+    if (nidx > 0) {
+        const size_t old_n = IdxBuffer.v.size();
+        IdxBuffer.v.resize(old_n + (size_t)nidx);
+        const uint32_t* src = from.IdxBuffer.v.data();
+        uint32_t* dst = IdxBuffer.v.data() + old_n;
+        if (base == 0) std::memcpy(dst, src, (size_t)nidx * sizeof(uint32_t));
+        else for (int i = 0; i < nidx; i++) dst[i] = src[i] + base;
+        IdxBuffer.Size += nidx;
+    }
     Gradients.v.insert(Gradients.v.end(), from.Gradients.v.begin(), from.Gradients.v.begin() + from.Gradients.Size);
     Gradients.Size += from.Gradients.Size;
     for (int i = 0; i < from.CmdBuffer.Size; i++) {

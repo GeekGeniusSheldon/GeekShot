@@ -193,6 +193,12 @@ Texture* texture_get(const nvn_tex* t, bool for_sampling);
 /// light. The host's announcements: a texture the game made, and one it released (any thread)
 void texture_ahead_made(const nvn_tex* t);
 void texture_ahead_gone(const nvn_tex* t);
+/// (longshot, RX_VK_TEX_STREAM_QUEUE) Priority-2 proactive notification when a texture is registered into the NVN pool
+void texture_stream_registered(const nvn_tex* t);
+/// (longshot, RX_VK_TEX_STREAM_QUEUE) Previous frame duration in ms so proactive P2 yields when frames are heavy
+void texture_stream_frame_ms(double ms);
+/// (longshot, RX_VK_TEX_STREAM_QUEUE) True if `gpu` was intentionally deferred to P1 DemandQueue by the most recent texture_get()
+bool texture_was_deferred(uint64_t gpu);
 /// Once a game frame, with the frame's draws: the next frame's allowance, and the list of textures drawn kept
 void texture_ahead_frame(int64_t draws);
 /// In a submission's recording (its uploads have their command buffer), before its commands: what the allowance lets through

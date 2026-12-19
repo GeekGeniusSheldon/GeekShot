@@ -103,7 +103,7 @@ block = "struct SpanMemoTable {"
 
 [dw_span_fns]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{between = ["struct U8BigDirect {", "uint32_t generation = ~0u;"]}, {block = "void span_memo_flush("}, {block = "bool span_memo_hit("}, {block = "void span_memo_store("}, {block = "void note_direct_write("}, {block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}]
+parts = [{between = ["struct U8BigDirect {", "uint32_t generation = ~0u;"]}, {block = "void span_memo_flush("}, {block = "[[gnu::always_inline]] inline void pool_note_heat("}, {block = "bool span_memo_hit("}, {block = "void span_memo_store("}, {block = "[[gnu::always_inline]] inline void span_memo_store_if_uma("}, {block = "void note_direct_write("}, {block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}]
 
 [dw_sparse]
 source = "gpu/vk/vk_memory.cpp"

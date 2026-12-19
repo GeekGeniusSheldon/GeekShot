@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
 use crate::atlas::{Atlas, Miss};
+use crate::canvas::CanvasCache;
 use crate::doc::{ImageRef, ModDoc, Node};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
@@ -422,6 +423,7 @@ pub struct Core {
     pause_footer: Footer,
     pause_selections: Vec<pause_input::Selection>,
     texts: TextCache,
+    canvases: CanvasCache,
     mods: BTreeMap<u32, ModDoc>,
     roots: HashMap<Key, Root>,
     /// Windows front last.
@@ -817,6 +819,7 @@ impl Core {
             pause_footer: Footer::default(),
             pause_selections: Vec::new(),
             texts: TextCache::new(),
+            canvases: CanvasCache::new(),
             mods: BTreeMap::new(),
             roots: HashMap::new(),
             z: Vec::new(),
@@ -1503,6 +1506,7 @@ impl Core {
                 if self.fonts.set_language(&code) {
                     self.pause_footer.invalidate_metrics();
                     self.texts.clear();
+                    self.canvases.clear();
                     for d in self.mods.values_mut() {
                         d.all_dirty = true;
                     }
@@ -1524,6 +1528,7 @@ impl Core {
                 self.fonts.add(bytes);
                 self.pause_footer.invalidate_metrics();
                 self.texts.clear();
+                self.canvases.clear();
                 for d in self.mods.values_mut() {
                     d.all_dirty = true;
                 }
@@ -1702,6 +1707,7 @@ impl Core {
         self.unpark(|k| k.0 == s);
         self.roots_gone |= self.roots.len() != shown;
         self.texts.retain(|k, _| k.0 != s);
+        self.canvases.prune();
         self.z.retain(|k| k.0 != s);
         self.widgets.forget_mod(s);
         for k in [&mut self.window_focus, &mut self.focus, &mut self.hover, &mut self.press, &mut self.help_over] {
@@ -4338,6 +4344,7 @@ impl Core {
             fonts: &mut self.fonts,
             atlas: &mut self.atlas,
             texts: &mut self.texts,
+            canvases: &mut self.canvases,
             scale: s * r.density,
             origin: [r.at[0] * s, r.at[1] * s],
             widgets: &self.widgets,

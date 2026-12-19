@@ -311,7 +311,7 @@ parts = [{block = "void List::PushClipRect("}, {block = "void List::PopClipRect(
 
 [[paint_append.mutant]]
 name = "an appended run's indices point at the list's first vertices"
-replace = [["IdxBuffer.v.push_back(from.IdxBuffer[i] + base);", "IdxBuffer.v.push_back(from.IdxBuffer[i]);"]]
+replace = [["dst[i] = src[i] + base;", "dst[i] = src[i];"]]
 output = "IdxBuffer"
 
 [[paint_append.mutant]]

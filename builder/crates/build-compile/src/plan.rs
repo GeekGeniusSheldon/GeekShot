@@ -814,6 +814,11 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
         pgo_flags.push("-flto=thin".into());
         p.notes.push("the Vulkan back end: ThinLTO (RX_VK_LTO=0: off)".into());
     }
+    if linux && (tc.arch.is_empty() || tc.arch == "x86_64") {
+        // TLSDESC (-mtls-dialect=gnu2) stays dlopen-safe while replacing slow __tls_get_addr PLT calls in Longshot's
+        // own renderer units; kept in pgo_flags (after tpf) so prebuilt third-party objects stay cache-compatible.
+        pgo_flags.push("-mtls-dialect=gnu2".into());
+    }
     if st.tracy {
         pgo_flags.extend(tracy_flags.iter().cloned());
         pgo_flags.push("-DTRACY_IMPORTS".into());
@@ -1272,6 +1277,51 @@ mod tests {
         }
         let refused = module_plan(Some("1"), true).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(refused.contains("Linux only"), "{refused}");
+    }
+
+    #[test]
+    fn linux_x86_64_renderer_tlsdesc_preserves_third_party_flags() {
+        let d = crate::testdir("plan-tlsdesc");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut o = Options::new(&root, &d);
+        o.mode = Mode::RendererOnly;
+        let tc = Toolchain {
+            windows: false,
+            mingw: None,
+            macos: false,
+            arch: String::new(),
+            cc: "clang".into(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: s(&["-march=x86-64-v3"]),
+            third_party_cpu: s(&["-march=x86-64-v3"]),
+            native_cpu: None,
+            nm: None,
+        };
+        let l = Layout::of(&o);
+        let inputs = Inputs {
+            options: &o,
+            tc: &tc,
+            layout: &l,
+            version: "-DV".into(),
+            api_version: "-DA".into(),
+            shader_stamp: None,
+            vk_pgo: Pgo::Off,
+        };
+        let mut p = Plan { vk_headers: Some([d.join("vkh"), d.join("spv"), d.join("vma")]), ..Plan::default() };
+        plan_renderer(&inputs, &mut p, &[]).unwrap();
+        let has = |u: &Unit, f: &str| u.flags.iter().any(|x| x == f);
+        let draw = p.units.iter().find(|u| u.name == "vk_draw.cpp").expect("vk_draw.cpp");
+        assert!(has(draw, "-mtls-dialect=gnu2"), "own renderer unit should use TLSDESC: {:?}", draw.flags);
+        let third_party: Vec<&Unit> =
+            p.units.iter().filter(|u| u.module == Module::Renderer && u.kind == Kind::ThirdParty).collect();
+        assert!(!third_party.is_empty(), "expected third-party renderer units");
+        for u in third_party {
+            assert!(!has(u, "-mtls-dialect=gnu2"), "third-party unit {} must keep prebuilt flags", u.name);
+        }
     }
 }
 

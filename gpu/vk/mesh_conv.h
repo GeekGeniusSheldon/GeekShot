@@ -116,24 +116,32 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
         return i.indirect + n * (uint64_t)(i.stride > 0 ? i.stride : 8) + 16;
     };
     for (;;) {
-        if (at) *at = p;
-        if (p == end) return kStopEnd;
+        if (p == end) {
+            if (at) *at = p;
+            return kStopEnd;
+        }
         uint32_t h[2];
         std::memcpy(h, p, sizeof h);
-        if (h[0] == ops.end) return kStopEnd;
-        if (h[0] == ops.barrier && !known) return kStopBarrier;
-        if (h[1] < 8) return kStopEnd;   // (a broken record: nothing after it is read)
-        if (h[0] == ops.barrier) {   // (3: it writes nothing)
-            p += h[1];
+        const uint32_t op = h[0], sz = h[1];
+        if (op < kOpTable && ops.kind[op] == OpKind::Pass && sz >= 8) [[likely]] {
+            p += sz;
             continue;
         }
-        switch (kind_of(ops, h[0])) {
+        if (at) *at = p;
+        if (op == ops.end) return kStopEnd;
+        if (op == ops.barrier && !known) return kStopBarrier;
+        if (sz < 8) return kStopEnd;   // (a broken record: nothing after it is read)
+        if (op == ops.barrier) {   // (3: it writes nothing)
+            p += sz;
+            continue;
+        }
+        switch (kind_of(ops, op)) {
         case OpKind::Stop: {
             const Known* k = nullptr;
             for (size_t i = 0; i < nknown && !k; i++)
-                if (known[i].op == h[0]) k = &known[i];
+                if (known[i].op == op) k = &known[i];
             uint64_t lo = 0, size = k ? k->bytes : 0;
-            bool clear = k && h[1] - 8 >= k->addr + 8 && (k->size_at == kFixed || h[1] - 8 >= k->size_at + 8) && wrote.size() < 1024;
+            bool clear = k && sz - 8 >= k->addr + 8 && (k->size_at == kFixed || sz - 8 >= k->size_at + 8) && wrote.size() < 1024;
             if (clear) {
                 std::memcpy(&lo, p + 8 + k->addr, 8);
                 if (k->size_at != kFixed) std::memcpy(&size, p + 8 + k->size_at, 8);
@@ -141,10 +149,10 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
                 for (size_t i = 0; i < out.size() && clear; i++) clear = out[i].indirect >= lo + size || args_end(out[i]) <= lo;
             }
             if (!clear) {
-                if (stop_op) *stop_op = h[0];
+                if (stop_op) *stop_op = op;
                 return kStopOp;
             }
-            wrote.push_back({lo, lo + size, p, h[0], out.size()});
+            wrote.push_back({lo, lo + size, p, op, out.size()});
             break;
         }
         case OpKind::Draw: {
@@ -152,7 +160,7 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
                 int32_t x, y, z, max, stride, kind;
                 uint64_t indirect, count_addr;
             } d{};
-            std::memcpy(&d, p + 8, h[1] - 8 < sizeof d ? h[1] - 8 : sizeof d);
+            std::memcpy(&d, p + 8, sz - 8 < sizeof d ? sz - 8 : sizeof d);
             if (!d.indirect) break;   // (a direct mesh draw: nothing to convert)
             const uint32_t n = (uint32_t)(d.max < 1 ? 1 : d.max > (int32_t)kMaxRecords ? kMaxRecords : d.max);
             const Item item{p, d.indirect, d.max, d.stride};
@@ -171,7 +179,7 @@ inline Stop scan(const Ops& ops, const uint8_t* p, const uint8_t* end, std::vect
         }
         case OpKind::Pass: break;
         }
-        p += h[1];
+        p += sz;
     }
 }
 

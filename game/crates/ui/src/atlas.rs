@@ -411,6 +411,12 @@ impl Atlas {
         self.missing.clear();
     }
 
+    /// Monotonic counter incremented whenever any atlas page is evicted or dropped by a repack.
+    #[must_use]
+    pub fn drop_epoch(&self) -> u64 {
+        self.evictions
+    }
+
     /// Page `page` marked drawn from this frame without a glyph looked up (a cached list that still samples it), so it
     /// is not evicted in this frame. An id no longer live does nothing.
     pub fn touch(&mut self, page: u32) {

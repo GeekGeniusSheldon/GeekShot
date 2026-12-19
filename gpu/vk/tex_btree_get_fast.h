@@ -932,24 +932,34 @@ inline bool operator==(const TexGetKey& a, const TexGetKey& b) {
 
 struct TexGetSlot {
     TexGetKey key;
-    uint32_t _pad;
+    uint32_t tex_id;
     Texture* tex;
     uint64_t destroy_gen;
 };
 
+struct TexGetMruBits {
+    uint64_t w[4];
+    inline bool bit(std::size_t s) const { return ((w[s >> 6] >> (s & 63)) & 1ull) != 0; }
+    inline uint64_t operator>>(std::size_t s) const { return w[s >> 6] >> (s & 63); }
+    inline void clear(std::size_t s) { w[s >> 6] &= ~(1ull << (s & 63)); }
+    inline void set(std::size_t s) { w[s >> 6] |= (1ull << (s & 63)); }
+};
+
 struct TexGetMemo {
-    static constexpr std::size_t kSets = 64;
+    static constexpr std::size_t kSets = 256;
     static constexpr std::size_t kWays = 2;
     TexGetSlot slots[kSets][kWays];
-    uint64_t mru_bits;
+    TexGetMruBits mru_bits;
 
     static inline std::size_t set_of(const TexGetKey& k) {
-        uint64_t h = k.gpu ^ (k.gpu >> 17) ^ (k.gpu >> 33);
+        uint64_t h = (k.gpu ^ (k.gpu >> 12) ^ (k.gpu >> 25)) * 0x9e3779b97f4a7c15ull;
         h ^= uint64_t(k.width) * 0x9e3779b97f4a7c15ull;
         h ^= uint64_t(k.height) * 0xbf58476d1ce4e5b9ull;
         h ^= (uint64_t(k.format) << 16) | k.target;
         h ^= (uint64_t(k.levels) << 24) | (uint64_t(k.depth) << 8) | k.samples;
         h ^= h >> 30;
+        h *= 0xbf58476d1ce4e5b9ull;
+        h ^= h >> 27;
         return static_cast<std::size_t>(h) & (kSets - 1);
     }
 
@@ -958,23 +968,45 @@ struct TexGetMemo {
         for (std::size_t w = 0; w < kWays; ++w) {
             const TexGetSlot& slot = slots[s][w];
             if (slot.tex && slot.destroy_gen == cur_destroy_gen && slot.key == k) {
-                if (w == 0) mru_bits &= ~(1ull << s);
-                else mru_bits |= (1ull << s);
+                if (w == 0) mru_bits.clear(s);
+                else mru_bits.set(s);
                 return slot.tex;
             }
         }
         return nullptr;
     }
 
-    void store(const TexGetKey& k, Texture* tex, uint64_t cur_destroy_gen) {
+    template <class StillAlive>
+    Texture* lookup_exact(const TexGetKey& k, uint64_t cur_destroy_gen, StillAlive&& still_alive) {
+        const std::size_t s = set_of(k);
+        for (std::size_t w = 0; w < kWays; ++w) {
+            TexGetSlot& slot = slots[s][w];
+            if (slot.tex && slot.key == k) {
+                if (slot.destroy_gen != cur_destroy_gen) {
+                    if (!still_alive(slot.tex_id, slot.destroy_gen, cur_destroy_gen)) {
+                        slot.tex = nullptr;
+                        continue;
+                    }
+                    slot.destroy_gen = cur_destroy_gen;
+                }
+                if (w == 0) mru_bits.clear(s);
+                else mru_bits.set(s);
+                return slot.tex;
+            }
+        }
+        return nullptr;
+    }
+
+    void store(const TexGetKey& k, Texture* tex, uint64_t cur_destroy_gen, uint32_t tex_id = 0) {
         if (!tex) return;
         const std::size_t s = set_of(k);
         for (std::size_t w = 0; w < kWays; ++w) {
             if (slots[s][w].tex && slots[s][w].key == k) {
+                slots[s][w].tex_id = tex_id;
                 slots[s][w].tex = tex;
                 slots[s][w].destroy_gen = cur_destroy_gen;
-                if (w == 0) mru_bits &= ~(1ull << s);
-                else mru_bits |= (1ull << s);
+                if (w == 0) mru_bits.clear(s);
+                else mru_bits.set(s);
                 return;
             }
         }
@@ -982,11 +1014,39 @@ struct TexGetMemo {
         if (!slots[s][0].tex || slots[s][0].destroy_gen != cur_destroy_gen) victim = 0;
         else if (!slots[s][1].tex || slots[s][1].destroy_gen != cur_destroy_gen) victim = 1;
         slots[s][victim].key = k;
-        slots[s][victim]._pad = 0;
+        slots[s][victim].tex_id = tex_id;
         slots[s][victim].tex = tex;
         slots[s][victim].destroy_gen = cur_destroy_gen;
-        if (victim == 0) mru_bits &= ~(1ull << s);
-        else mru_bits |= (1ull << s);
+        if (victim == 0) mru_bits.clear(s);
+        else mru_bits.set(s);
+    }
+
+    template <class StillAlive>
+    void store_exact(const TexGetKey& k, Texture* tex, uint32_t tex_id, uint64_t cur_destroy_gen, StillAlive&& still_alive) {
+        if (!tex) return;
+        const std::size_t s = set_of(k);
+        for (std::size_t w = 0; w < kWays; ++w) {
+            if (slots[s][w].tex && slots[s][w].key == k) {
+                slots[s][w].tex_id = tex_id;
+                slots[s][w].tex = tex;
+                slots[s][w].destroy_gen = cur_destroy_gen;
+                if (w == 0) mru_bits.clear(s);
+                else mru_bits.set(s);
+                return;
+            }
+        }
+        auto slot_dead = [&](const TexGetSlot& sl) {
+            return !sl.tex || (sl.destroy_gen != cur_destroy_gen && !still_alive(sl.tex_id, sl.destroy_gen, cur_destroy_gen));
+        };
+        std::size_t victim = mru_bits.bit(s) ? 0 : 1;
+        if (slot_dead(slots[s][0])) victim = 0;
+        else if (slot_dead(slots[s][1])) victim = 1;
+        slots[s][victim].key = k;
+        slots[s][victim].tex_id = tex_id;
+        slots[s][victim].tex = tex;
+        slots[s][victim].destroy_gen = cur_destroy_gen;
+        if (victim == 0) mru_bits.clear(s);
+        else mru_bits.set(s);
     }
 
     void invalidate() {

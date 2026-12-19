@@ -383,13 +383,52 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
         uint64_t p0 = ranges[r][0] >> 12, p1 = (hi + 4095) >> 12;
         if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
         uint64_t next = p0;   /* (the first page of the range not yet given a part) */
-        for (uint64_t c = p0 ? (p0 - 1) >> A64_DIRTY_SUM_SHIFT : 0; p0 < p1 && c << A64_DIRTY_SUM_SHIFT < p1; c++) {
+        const uint64_t c_end = p0 < p1 ? ((p1 - 1) >> A64_DIRTY_SUM_SHIFT) + 1 : 0;
+        for (uint64_t c = p0 ? (p0 - 1) >> A64_DIRTY_SUM_SHIFT : 0; c < c_end; c++) {
             /* (a group before the last one taken was decided for the range before, which shares a page with this one: in
                order, the ranges meet such a group's window only at that page, which the range before walked if it was taken) */
             if (ntaken && c < last) continue;
             if (!ntaken || c != last) {
                 uint8_t *s = &A64_DIRTY[A64_DIRTY_PAGES + c];
-                if (!__atomic_load_n(s, __ATOMIC_RELAXED) || !__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)) continue;
+                if (!__atomic_load_n(s, __ATOMIC_RELAXED)) {
+                    uint64_t k = c + 1;
+#if HOS_MARKS_VECTOR && defined(__AVX2__)
+                    const __m256i z = _mm256_setzero_si256();
+                    while (k + 32 <= c_end) {
+                        const __m256i v = marks_load32(&A64_DIRTY[A64_DIRTY_PAGES + k]);
+                        if (!_mm256_testz_si256(v, v)) {
+                            const uint32_t nz = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, z));
+                            k += (uint64_t)__builtin_ctz(nz);
+                            break;
+                        }
+                        k += 32;
+                    }
+#elif HOS_MARKS_VECTOR
+                    while (k + 64 <= c_end) {
+                        const uint64_t m = marks_set64(&A64_DIRTY[A64_DIRTY_PAGES + k]);
+                        if (m) {
+                            k += (uint64_t)__builtin_ctzll(m);
+                            break;
+                        }
+                        k += 64;
+                    }
+#else
+                    while (k + 8 <= c_end) {
+                        uint64_t w;
+                        memcpy(&w, &A64_DIRTY[A64_DIRTY_PAGES + k], sizeof w);
+                        if (w) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+                            k += (uint64_t)(__builtin_ctzll(w) >> 3);
+#endif
+                            break;
+                        }
+                        k += 8;
+                    }
+#endif
+                    c = k - 1;
+                    continue;
+                }
+                if (!__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)) continue;
                 if (ntaken == taken_cap)
                     taken = hos_xrealloc(taken, (taken_cap = taken_cap ? 2 * taken_cap : 1024) * sizeof *taken, "mem: the marks' summary");
                 taken[ntaken++] = last = c;

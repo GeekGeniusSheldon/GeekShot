@@ -38,6 +38,8 @@ ls_test(draw_overhead_lean SOURCES draw_overhead_lean.cpp CUTS dol_header dol_pu
         -Wno-unused-but-set-variable -Wno-unused-function WARN)
 ls_test(draw_pass_step SOURCES draw_pass_step.cpp CUTS draw_pass_keeps draw_pass_step NEEDS vulkan_headers
         INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(prog_memo_dyn_fast SOURCES prog_memo_dyn_fast.cpp CUTS pm_memo_body NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" FLAGS -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-parameter WARN)
 # (batch 23-24: the table tracker's limit; the file's thread_locals light)
 ls_test(tls_objects OPTIMIZE SOURCES tls_objects.cpp)
 ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads u8_restart FLAGS -Wno-unused-variable)

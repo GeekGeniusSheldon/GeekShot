@@ -7,6 +7,7 @@
 const LsSettings *game_settings_at_start(void) { return NULL; }
 typedef struct rec_node { uint64_t ctl; struct rec_node *next; } rec_node;
 static rec_node *slots[1], **rec_buckets = slots;
+static uint64_t rec_nonempty[1];
 enum { REC_BUCKETS = 1, SWEEP_EVERY = 1024 };
 static unsigned rec_shift;
 static size_t ncopies, npins;
@@ -14,6 +15,7 @@ static long long copy_bytes, seg_count, seg_bytes;
 static int copy_lock, core, away_calls, back_calls, debug_sweep, drains, logs;
 static unsigned rec_bucket(uint64_t ctl) { (void)ctl; return 0; }
 static void live_handle_add(uint64_t h) { (void)h; }
+static uint64_t rec_handle_register(rec_node *n, void *copy) { (void)n; live_handle_add((uint64_t)(uintptr_t)copy); return (uint64_t)(uintptr_t)copy; }
 static size_t sweep_overwritten_copies(void) { return debug_sweep ? 3 : 0; }
 #define HOS_LOG_DEBUG 0
 #define hos_log_at(level, ...) hos_log(__VA_ARGS__)
@@ -29,7 +31,9 @@ static int hos_vcore_away(void) {
 static void hos_vcore_back(void) { if (copy_lock || core++) abort(); back_calls++; }
 static void hos_log(const char *fmt, ...) { (void)fmt; CHECK(copy_lock == 0 && core == 0); logs++; }   /* (the sink) */
 static void publish(rec_node *n, void *copy) {
+    uint64_t handle = 0;
 #include "cut/nvn_rec_publish.inc"
+    (void)handle;
 }
 
 int main(int argc, char **argv) {

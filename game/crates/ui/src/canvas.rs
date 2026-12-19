@@ -9,6 +9,9 @@
 //! pixel is drawn a pixel wide with its alpha scaled down. The outline's side is found from its signed area, so a shape
 //! drawn either way round fringes outward. (One subpath a shape: the commands have no holes.)
 
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
 use lyon_tessellation::math::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
@@ -737,6 +740,83 @@ pub(crate) fn fill_polygon(pts: &[[f32; 2]], color: [f32; 4], mesh: &mut Mesh) {
     fill_graded(pts, color, color, mesh);
 }
 
+/// Fast O(n) triangulation for flat-bottom x-monotone polygons (such as bulk `"bars"` staircases and `"area"` charts)
+/// whose inset inner outline stays monotone above its flat floor, avoiding Lyon's O(n log n) sweep-line tessellator.
+fn try_fill_monotone_inner(
+    pts: &[[f32; 2]],
+    inner: &[[f32; 2]],
+    at: &impl Fn([f32; 2]) -> [f32; 4],
+    mesh: &mut Mesh,
+) -> bool {
+    let n = inner.len();
+    if n < 4 || pts.len() != n {
+        return false;
+    }
+    let m = n - 2;
+    let (br, bl) = (inner[m], inner[m + 1]);
+    if (br[1] - bl[1]).abs() > 1e-3 || br[0] <= bl[0] + 1e-4 {
+        return false;
+    }
+    if (inner[0][0] - bl[0]).abs() > 1e-3 || (inner[m - 1][0] - br[0]).abs() > 1e-3 {
+        return false;
+    }
+    for k in 1..m {
+        if inner[k][0] < inner[k - 1][0] - 1e-4 {
+            return false;
+        }
+    }
+    let floor = (br[1] + bl[1]) * 0.5;
+    let all_above = inner[..m].iter().all(|p| p[1] <= floor + 1e-3);
+    if !all_above {
+        // Also handle axis-aligned `"bars"` staircases where some bars have zero height (touching `pts_floor`):
+        // skip zero-height spans while emitting exact rectangles for non-zero bars.
+        let (pbr, pbl) = (pts[m], pts[m + 1]);
+        let pfloor = pbl[1];
+        if (pbr[1] - pfloor).abs() > 1e-3
+            || pbr[0] <= pbl[0] + 1e-4
+            || (pts[0][0] - pbl[0]).abs() > 1e-3
+            || (pts[m - 1][0] - pbr[0]).abs() > 1e-3
+        {
+            return false;
+        }
+        for k in 0..m {
+            if pts[k][1] > pfloor + 1e-3 {
+                return false;
+            }
+            if k > 0 {
+                let dx = pts[k][0] - pts[k - 1][0];
+                let dy = (pts[k][1] - pts[k - 1][1]).abs();
+                if dx < -1e-4 || (dx.abs() > 1e-3 && dy > 1e-3) {
+                    return false;
+                }
+            }
+        }
+    }
+    for k in 0..m - 1 {
+        let (a, b) = (inner[k], inner[k + 1]);
+        if b[0] <= a[0] + 1e-5 {
+            continue;
+        }
+        if !all_above && (a[1] >= floor - 1e-4 || b[1] >= floor - 1e-4) {
+            continue;
+        }
+        let y0 = a[1].min(floor);
+        let y1 = b[1].min(floor);
+        if y0 >= floor - 1e-5 && y1 >= floor - 1e-5 {
+            continue;
+        }
+        let base = mesh.base();
+        let (t0, t1) = ([a[0], y0], [b[0], y1]);
+        let (b0, b1) = ([a[0], floor], [b[0], floor]);
+        mesh.v.push(Vertex { pos: t0, color: at(t0) });
+        mesh.v.push(Vertex { pos: t1, color: at(t1) });
+        mesh.v.push(Vertex { pos: b1, color: at(b1) });
+        mesh.v.push(Vertex { pos: b0, color: at(b0) });
+        mesh.i.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    true
+}
+
 /// A closed shape filled from `top` at its highest point to `bottom` at its lowest (target px), blended by y, its edge
 /// anti-aliased.
 pub(crate) fn fill_graded(pts: &[[f32; 2]], top: [f32; 4], bottom: [f32; 4], mesh: &mut Mesh) {
@@ -762,30 +842,32 @@ pub(crate) fn fill_graded(pts: &[[f32; 2]], top: [f32; 4], bottom: [f32; 4], mes
     let h = AA * 0.5;
     let inner: Vec<[f32; 2]> = pts.iter().zip(&ms).map(|(p, m)| [p[0] - m[0] * h, p[1] - m[1] * h]).collect();
     let outer: Vec<[f32; 2]> = pts.iter().zip(&ms).map(|(p, m)| [p[0] + m[0] * h, p[1] + m[1] * h]).collect();
-    // (the inside: lyon's fill of the outline brought in)
-    let mut b = Path::builder();
-    b.begin(point(inner[0][0], inner[0][1]));
-    for p in &inner[1..] {
-        b.line_to(point(p[0], p[1]));
-    }
-    b.end(true);
-    let path = b.build();
-    let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
-    let fill = FillOptions::default().with_fill_rule(FillRule::NonZero).with_tolerance(0.1);
-    let ok = FillTessellator::new()
-        .tessellate_path(
-            &path,
-            &fill,
-            &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
-                let pos = v.position().to_array();
-                Vertex { pos, color: at(pos) }
-            }),
-        )
-        .is_ok();
-    if ok {
-        let base = mesh.base();
-        mesh.v.extend_from_slice(&buffers.vertices);
-        mesh.i.extend(buffers.indices.iter().map(|i| i.saturating_add(base)));
+    // (the inside: fast O(n) monotone staircase/area fill when applicable, else lyon's fill of the outline brought in)
+    if !try_fill_monotone_inner(&pts, &inner, &at, mesh) {
+        let mut b = Path::builder();
+        b.begin(point(inner[0][0], inner[0][1]));
+        for p in &inner[1..] {
+            b.line_to(point(p[0], p[1]));
+        }
+        b.end(true);
+        let path = b.build();
+        let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
+        let fill = FillOptions::default().with_fill_rule(FillRule::NonZero).with_tolerance(0.1);
+        let ok = FillTessellator::new()
+            .tessellate_path(
+                &path,
+                &fill,
+                &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
+                    let pos = v.position().to_array();
+                    Vertex { pos, color: at(pos) }
+                }),
+            )
+            .is_ok();
+        if ok {
+            let base = mesh.base();
+            mesh.v.extend_from_slice(&buffers.vertices);
+            mesh.i.extend(buffers.indices.iter().map(|i| i.saturating_add(base)));
+        }
     }
     // (the fringe: a strip from the colour to nothing)
     let n = pts.len();
@@ -1040,6 +1122,127 @@ pub fn paint(
     mesh.flush(out, cur);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CacheKey {
+    ptr: usize,
+    scale: u32,
+    theme: u64,
+    ink: [u32; 4],
+    atlas_epoch: u64,
+    images_sig: u64,
+}
+
+#[derive(Debug)]
+struct CacheEntry {
+    weak: Weak<CanvasList>,
+    origin: [f32; 2],
+    needs_int_origin: bool,
+    last_used: u64,
+    list: DrawList,
+}
+
+/// Bounded per-[`CanvasList`] local draw-list cache: avoids re-tessellating unchanged canvases on repaint or origin
+/// drift (translating cached vertices, quads and clips into the caller's draw list instead).
+#[derive(Debug, Default)]
+pub struct CanvasCache {
+    entries: HashMap<CacheKey, CacheEntry>,
+    clock: u64,
+}
+
+impl CanvasCache {
+    const MAX_ENTRIES: usize = 64;
+
+    /// An empty canvas cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drop every cached fragment (e.g. when fonts or language change).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Drop entries whose [`CanvasList`] has been released.
+    pub fn prune(&mut self) {
+        self.entries.retain(|_, e| e.weak.strong_count() > 0);
+    }
+
+    /// Cached [`paint`]: replays a cached local [`DrawList`] translated to `origin` inside `clip` when unchanged,
+    /// touching any sampled atlas pages so they are not evicted this frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(
+        &mut self,
+        list: &Arc<CanvasList>,
+        origin: [f32; 2],
+        scale: f32,
+        clip: u32,
+        ink: [f32; 4],
+        theme: &Theme,
+        fonts: &mut Fonts,
+        atlas: &mut Atlas,
+        image: ImageOf<'_>,
+        out: &mut DrawList,
+    ) {
+        let norm_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let mut images_sig: u64 = 0;
+        if !list.images.is_empty() {
+            images_sig = 0xcbf2_9ce4_8422_2325;
+            for src in &list.images {
+                let (id, w, h) = image(src).unwrap_or((0, 0, 0));
+                for v in [u64::from(id), u64::from(w), u64::from(h)] {
+                    images_sig = (images_sig ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        let epoch = atlas.drop_epoch();
+        let key = CacheKey {
+            ptr: Arc::as_ptr(list) as usize,
+            scale: norm_scale.to_bits(),
+            theme: theme.generation,
+            ink: ink.map(f32::to_bits),
+            atlas_epoch: epoch,
+            images_sig,
+        };
+        self.clock = self.clock.wrapping_add(1);
+        let now = self.clock;
+        if let Some(e) = self.entries.get_mut(&key) {
+            let delta = [origin[0] - e.origin[0], origin[1] - e.origin[1]];
+            let pixel_ok = !e.needs_int_origin
+                || ((delta[0] - delta[0].round()).abs() <= 1e-4 && (delta[1] - delta[1].round()).abs() <= 1e-4);
+            if pixel_ok {
+                e.last_used = now;
+                for t in &e.list.textures {
+                    if let Texture::Page(p) = *t {
+                        atlas.touch(p);
+                    }
+                }
+                out.append_translated_in(&e.list, delta, clip);
+                return;
+            }
+        }
+        let miss_before = atlas.miss_mark();
+        let mut local = DrawList::new();
+        paint(list, origin, norm_scale, 0, ink, theme, fonts, atlas, image, &mut local);
+        out.append_translated_in(&local, [0.0, 0.0], clip);
+        if atlas.miss_mark() == miss_before && atlas.drop_epoch() == epoch {
+            if self.entries.len() >= Self::MAX_ENTRIES {
+                self.entries.retain(|k, e| e.weak.strong_count() > 0 && k.atlas_epoch == epoch);
+            }
+            if self.entries.len() >= Self::MAX_ENTRIES
+                && let Some(oldest) = self.entries.iter().min_by_key(|(_, e)| e.last_used).map(|(k, _)| *k)
+            {
+                self.entries.remove(&oldest);
+            }
+            let needs_int_origin = list.cmds.iter().any(|c| matches!(c, Cmd::PixelRect { .. } | Cmd::Text { .. }));
+            self.entries.insert(
+                key,
+                CacheEntry { weak: Arc::downgrade(list), origin, needs_int_origin, last_used: now, list: local },
+            );
+        }
+    }
+}
+
 /// An image `w` x `h` texels fitted into `bx` (target px) as `fit` says, cut to the box: one IMAGE quad.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn image_quad(
@@ -1288,5 +1491,102 @@ mod tests {
         assert!(
             parse_with(&serde_json::json!([["polyline", -1, 0, 2, 0.0, 1.0, null, 1.0]]), &[f32::NAN, 1.0]).is_err()
         );
+    }
+
+    #[test]
+    fn canvas_cache_reuses_and_translates_on_origin_drift_and_invalidates_on_theme_or_atlas() {
+        let l = Arc::new(
+            parsed(
+                r##"[["clip",2,2,40,40],["rect",4,4,20,10,"#ff0000",null,1,0],["text",5,6,"hi","ink",16,"start",false,null],["unclip"]]"##,
+            )
+            .unwrap(),
+        );
+        let mut fonts = Fonts::new();
+        fonts.set_system_auto(false);
+        let mut atlas = Atlas::new();
+        let mut theme = Theme::modern_dark();
+        let mut cache = CanvasCache::new();
+        let images = |_: &str| None;
+
+        // First paint populates cache at origin [10, 20]
+        let mut out1 = DrawList::new();
+        let c1 = out1.clip(0, [0.0, 0.0, 200.0, 200.0], [0.0; 4]);
+        cache.paint(&l, [10.0, 20.0], 1.0, c1, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out1);
+        assert_eq!(cache.entries.len(), 1);
+
+        // Second paint at shifted origin [40, 50] reuses cache and translates identically to fresh paint
+        let mut out2 = DrawList::new();
+        let c2 = out2.clip(0, [0.0, 0.0, 200.0, 200.0], [0.0; 4]);
+        cache.paint(&l, [40.0, 50.0], 1.0, c2, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out2);
+        assert_eq!(cache.entries.len(), 1, "hit existing cache entry on origin drift");
+
+        let mut fresh = DrawList::new();
+        let cf = fresh.clip(0, [0.0, 0.0, 200.0, 200.0], [0.0; 4]);
+        paint(&l, [40.0, 50.0], 1.0, cf, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut fresh);
+        assert_eq!(out2.vertices.len(), fresh.vertices.len());
+        for (a, b) in out2.vertices.iter().zip(&fresh.vertices) {
+            assert!((a.pos[0] - b.pos[0]).abs() < 1e-3 && (a.pos[1] - b.pos[1]).abs() < 1e-3);
+            assert_eq!(a.color, b.color);
+        }
+        assert_eq!(out2.clips.len(), fresh.clips.len());
+        assert_eq!(out2.clips[2].rect, fresh.clips[2].rect);
+
+        // Theme generation change creates a fresh cache entry
+        theme.generation += 1;
+        let mut out3 = DrawList::new();
+        cache.paint(&l, [40.0, 50.0], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out3);
+        assert_eq!(cache.entries.len(), 2);
+    }
+
+    #[test]
+    fn canvas_cache_repaints_text_on_fractional_origin_change() {
+        let l = Arc::new(parsed(r##"[["text",5,6,"hi","ink",16,"start",false,null]]"##).unwrap());
+        let mut fonts = Fonts::new();
+        fonts.set_system_auto(false);
+        let mut atlas = Atlas::new();
+        let theme = Theme::modern_dark();
+        let mut cache = CanvasCache::new();
+        let images = |_: &str| None;
+
+        // Populate cache at integer origin [10.0, 20.0]
+        let mut out1 = DrawList::new();
+        cache.paint(&l, [10.0, 20.0], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out1);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.entries.values().next().unwrap().origin, [10.0, 20.0]);
+
+        // Fractional shift [10.5, 20.25] must NOT reuse the cached text draw list (glyph subpixel x / rounded y);
+        // it repaints and updates the entry's origin to match fresh paint() exactly.
+        let mut out2 = DrawList::new();
+        cache.paint(&l, [10.5, 20.25], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out2);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.entries.values().next().unwrap().origin, [10.5, 20.25]);
+
+        let mut fresh = DrawList::new();
+        paint(&l, [10.5, 20.25], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut fresh);
+        assert_eq!(out2.quads, fresh.quads);
+        assert_eq!(out2.vertices, fresh.vertices);
+
+        // Subsequent integer shift from [10.5, 20.25] -> [15.5, 23.25] preserves subpixel phase and hits cache.
+        let mut out3 = DrawList::new();
+        cache.paint(&l, [15.5, 23.25], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out3);
+        assert_eq!(cache.entries.values().next().unwrap().origin, [10.5, 20.25]);
+    }
+
+    #[test]
+    fn monotone_bars_staircase_triangulates_with_and_without_zero_height_bars() {
+        let blob = [0.0f32, 2.0, 0.0, 3.0, 1.0];
+        let cmds = serde_json::json!([["bars", 5, 10.0, 4.0, 50.0, 0.0, 10.0, [0], ["#33aa55"]],]);
+        let l = parse_with(&cmds, &blob).unwrap();
+        let mut out = DrawList::new();
+        let mut fonts = Fonts::new();
+        fonts.set_system_auto(false);
+        let mut atlas = Atlas::new();
+        let theme = Theme::modern_dark();
+        let images = |_: &str| None;
+        paint(&l, [0.0, 0.0], 1.0, 0, [1.0; 4], &theme, &mut fonts, &mut atlas, &images, &mut out);
+        assert!(!out.vertices.is_empty());
+        assert!(!out.indices.is_empty());
+        assert_eq!(out.indices.len() % 3, 0);
+        assert!(out.indices.iter().all(|&i| (i as usize) < out.vertices.len()));
     }
 }

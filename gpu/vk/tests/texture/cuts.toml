@@ -187,7 +187,7 @@ between = ["    const uint64_t since = ", "\n"]
 
 [dpm_check]
 source = "gpu/vk/vk_texture.cpp"
-between = ["    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty)) return tex;", "\n"]
+between = ["    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty)) return ", "\n"]
 
 [dpm_live]
 source = "gpu/vk/vk_texture.cpp"

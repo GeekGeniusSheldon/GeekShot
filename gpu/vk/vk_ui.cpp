@@ -169,19 +169,33 @@ paint::Texture* texture_of(uint32_t code) {
 
 /// A linear premultiplied colour as the painter's (sRGB-encoded, straight alpha), times k
 Col col_of(const float c[4], float k = 1.0f) {
+    const float ak = c[3] * k;
+    if (!(ak > 0.0f) || !(c[3] > 0.0f)) return 0;
     // (the last one asked again, bit for bit, is the last answer: a text's glyphs, a mesh's points share theirs)
     static float last[5];
     static Col last_col = 0;
     static bool known = false;
     const float in[5] = {c[0], c[1], c[2], c[3], k};
     if (known && std::memcmp(in, last, sizeof in) == 0) return last_col;
-    const float a = std::clamp(c[3] * k, 0.0f, 1.0f);
-    auto enc = [&](float v) {
-        const float s = std::clamp(v / c[3], 0.0f, 1.0f);
-        const float e = s <= 0.0031308f ? s * 12.92f : 1.055f * std::pow(s, 1.0f / 2.4f) - 0.055f;
-        return (int)(e * 255.0f + 0.5f);
+    struct SrgbLut { uint8_t t[4096]; };
+    static const SrgbLut srgb_lut = [] {
+        SrgbLut l{};
+        for (int i = 0; i < 4096; i++) {
+            const float s = (float)i / 4095.0f;
+            const float e = s <= 0.0031308f ? s * 12.92f : 1.055f * std::pow(s, 1.0f / 2.4f) - 0.055f;
+            l.t[i] = (uint8_t)(e * 255.0f + 0.5f);
+        }
+        return l;
+    }();
+    const float a = ak < 1.0f ? ak : 1.0f;
+    const float inv_a = 1.0f / c[3];
+    auto enc = [&](float v) -> int {
+        const float raw = v * inv_a;
+        const float s = raw > 0.0f ? (raw < 1.0f ? raw : 1.0f) : 0.0f;
+        if (s <= 0.0031308f) return (int)(s * (12.92f * 255.0f) + 0.5f);
+        return (int)srgb_lut.t[(int)(s * 4095.0f + 0.5f)];
     };
-    const Col col = a <= 0.0f ? 0 : paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
+    const Col col = paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
     std::memcpy(last, in, sizeof in), last_col = col, known = true;
     return col;
 }
@@ -552,6 +566,42 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
 /// A mesh's triangles, each with its own colours, on the white texel; each cut to the clip's rounded rect when it
 /// reaches a corner of it
 void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
+    const bool has_round_clip =
+        b.clip != 0 && b.clip < f.nclips &&
+        (f.clips[b.clip].radii[0] > 0 || f.clips[b.clip].radii[1] > 0 || f.clips[b.clip].radii[2] > 0 ||
+         f.clips[b.clip].radii[3] > 0);
+    if (!has_round_clip && b.first < f.nindices) {
+        const uint32_t avail = std::min(b.count, f.nindices - b.first);
+        const uint32_t nidx = (avail / 3u) * 3u;
+        if (!nidx) return;
+        const Vec2 white = paint::white_uv();
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (uint32_t i = 0; i < nidx; i++) {
+            const uint32_t vi = f.indices[b.first + i];
+            if (vi < lo) lo = vi;
+            if (vi > hi) hi = vi;
+        }
+        if (lo <= hi && hi < f.nvertices && (uint64_t)(hi - lo) + 1ull <= nidx) {
+            const uint32_t nv = hi - lo + 1u;
+            dl->PrimReserve((int)nidx, (int)nv);
+            const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
+            for (uint32_t vi = lo; vi <= hi; vi++) {
+                const MkwUiVertex& v = f.vertices[vi];
+                dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
+            }
+            for (uint32_t i = 0; i < nidx; i++) dl->PrimWriteIdx(base + (f.indices[b.first + i] - lo));
+            return;
+        }
+        dl->PrimReserve((int)nidx, (int)nidx);
+        const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
+        for (uint32_t i = 0; i < nidx; i++) {
+            const uint32_t vi = f.indices[b.first + i];
+            const MkwUiVertex v = vi < f.nvertices ? f.vertices[vi] : MkwUiVertex{};
+            dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
+            dl->PrimWriteIdx(base + i);
+        }
+        return;
+    }
     static Poly tri;
     for (uint32_t i = 0; i + 2 < b.count; i += 3) {
         const uint32_t at = b.first + i;

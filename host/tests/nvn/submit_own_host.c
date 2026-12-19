@@ -269,6 +269,23 @@ unsigned fx_handle_progs(uint64_t h, uint64_t *first) {
 }
 uint64_t fx_handle_serial(uint64_t h, unsigned i) { return copy_progs((const copy_prefix *)(uintptr_t)h - 1)[i]; }
 int fx_handle_class(uint64_t h) { return (int)((const copy_prefix *)(uintptr_t)h - 1)->cls; }
+int fx_handle_inline_node(uint64_t h) { return (((const copy_prefix *)(uintptr_t)h - 1)->pad & 1) != 0; }
+int fx_release_end_like(uint64_t h) {   /* (EndRecording's production rec_node allocation, then AddControlMemory release) */
+    rec_node *n = recording_node_alloc((uint8_t *)(uintptr_t)h);
+    const int was_inline = (n->marked & 2) != 0;
+    n->ctl = CTL_G, n->copy = (uint8_t *)(uintptr_t)h, n->hidx = 0;
+    AcquireSRWLockExclusive(&copy_lock);
+    if (!rec_buckets) rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
+    if (!rec_buckets) exit(4);
+    const unsigned b = rec_bucket(CTL_G);
+    n->next = rec_buckets[b], rec_buckets[b] = n;
+    rec_nonempty[b >> 6] |= 1ull << (b & 63);
+    ncopies++;
+    live_handle_add(h);
+    ReleaseSRWLockExclusive(&copy_lock);
+    release_copies(CTL_G, CTL_G + 64);
+    return was_inline;
+}
 uint64_t fx_recording(void) {   /* (the game's: deferred texture binds of stage 1 and deferred uniform buffers of stage 1, two each) */
     Ctx c;
     memset(&c, 0, sizeof c);
@@ -400,6 +417,7 @@ void fx_release(uint64_t h) {   /* (EndRecording's entry of the recording at its
     if (!rec_buckets || !n) exit(4);
     const unsigned b = rec_bucket(CTL_G);
     n->ctl = CTL_G, n->copy = (uint8_t *)(uintptr_t)h, n->next = rec_buckets[b], rec_buckets[b] = n;
+    rec_nonempty[b >> 6] |= 1ull << (b & 63);
     ncopies++;
     live_handle_add(h);
     ReleaseSRWLockExclusive(&copy_lock);

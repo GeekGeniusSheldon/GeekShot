@@ -75,6 +75,7 @@ void drawn_writeback_note(Texture*) {}
 void note_drawn_storage(Texture*) {}
 struct nvn_tex;
 void reuse_released(const nvn_tex*) {}   // (decoded ASTC used again, gpu/vk/astc_reuse.h: none here)
+void stream_on_released(const nvn_tex*) {}   // (unified texture stream queue, gpu/vk/texture_stream_queue.h: none here)
 void pack_detach(Texture&, const char*) {}   // (texture packs, gpu/vk/texture_pack.h: none here)
 
 // (the host's GPU mappings: each 64 KB virtual page's guest address, and their generations. `calls` counts what the code

@@ -152,6 +152,9 @@ static struct {
 } dev;
 static const VkSemaphore batch_tl = kBatchTimeline;
 static uint64_t batch_flushed;
+static std::atomic<uint64_t> batch_flushed_seen{0}, batch_done_seen{0};
+static inline void batch_done_note(uint64_t) {}
+static inline bool batch_done_poll(uint64_t*) { return false; }
 static constexpr int FR_SLOT = 1;
 static int flush_reason;
 static void queue_flush_locked() {

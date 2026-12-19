@@ -4,6 +4,9 @@
    (local-exec, after AArch64's 16-byte TCB); the area below TP is zeroed room for whatever the SDK's musl keeps
    there. TPIDRRO_EL0 (thread-local region): 0x200 bytes; the SDK's nn::os keeps the current ThreadType* at
    +0x1F8, so lifted SDK code that reads it inline finds the same thread the HLE knows. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "hos.h"
 #include "../game/game.h"   /* (game_clock_read: the game side's look at who reads the clock) */
 #include "game_settings.h"   /* (HOS_SETTING_START: the thread settings as the run started) */
@@ -20,6 +23,9 @@
 #endif
 #ifndef _WIN32
 #include <unistd.h>
+#endif
+#ifdef __linux__
+#include <sched.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -1046,8 +1052,9 @@ static int serial_name(const char *name) { return strstr(name, "MainThread") || 
 int hos_thread_serial(const HosThread *t) { return t && __atomic_load_n(&t->serial, __ATOMIC_RELAXED); }
 
 /* The processors this process may run on (its affinity mask, as the game starts with it): Windows with one processor
-   group; 0 = not known (more than one group, or elsewhere). Up to SHORT_SLEEP_TIMER_THREADS of them, the host keeps the
-   behaviour measured best there (sleep_ns's timer, hos_spin_ns's one spin). */
+   group, Linux sched_getaffinity (falling back to _SC_NPROCESSORS_ONLN); 0 = not known (more than one group, or
+   elsewhere). Up to SHORT_SLEEP_TIMER_THREADS of them, the host keeps the behaviour measured best there (sleep_ns's
+   timer, hos_spin_ns's one spin). */
 enum { SHORT_SLEEP_TIMER_THREADS = 6 };
 static int process_threads(void) {
     int threads = 0;
@@ -1056,6 +1063,17 @@ static int process_threads(void) {
     DWORD_PTR proc = 0, sys = 0;
     if (GetActiveProcessorGroupCount() == 1 && GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys))
         threads = __builtin_popcountll((uint64_t)proc);
+#elif defined(__linux__)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
+        const int n = CPU_COUNT(&set);
+        if (n > 0) threads = n;
+    }
+    if (threads <= 0) {
+        const long n = sysconf(_SC_NPROCESSORS_ONLN);
+        if (n > 0) threads = (int)n;
+    }
 #endif
     return threads;
 }

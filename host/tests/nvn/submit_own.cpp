@@ -66,6 +66,8 @@ TEST_CASE("each submission replays its own binds") {
         {"handover-small", {}, true, "copied", nullptr},
         {"handover-tail", {}, true, "copied", "handed over"},
         {"handover-tail", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
+        {"handover-node-fallback", {}, true, "handed over", nullptr},
+        {"handover-node-fallback", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
     };
     for (const Case& c : cases) {
         std::vector<std::unique_ptr<ScopedEnv>> env;

@@ -171,6 +171,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "vk_draw_mesh_batch.h"   // (MeshBatch's switch and tally, vk_draw_mesh_batch.cpp)
 #include "vk_draw_resolver.h"   // (the operation's resolver: draw_demands and the rest, vk_draw_resolver.cpp)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
+#define MKWVK_IN_VK_DRAW 1
 
 namespace mkwvk {
 static bool route_scene_format(VkFormat f);   // (the FPS counter footer's, below upscale_stub)
@@ -179,6 +180,8 @@ struct PointerEntry { uint64_t addr, size; };
 const PointerEntry* pointer_table(const NvnState& s, int stage);
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
 uint64_t sampler_registrations_generation();   // (vk_bank.cpp: sampler_for's cache)
+uint64_t state_dyn_gen(const NvnState& s) noexcept;        // (vk_replay.cpp: side-state dynamic-state gen)
+uint64_t state_prog_vattr_gen(const NvnState& s) noexcept; // (vk_replay.cpp: side-state program+vattr gen)
 namespace {
 // ---- (longshot) this file's per-thread objects that need a constructor or a destructor ----
 // With llvm-mingw every use of such a thread_local calls the file's TLS init function, which saves registers, finds the
@@ -6076,7 +6079,12 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
     }
     if (!view) {   // (what a shader reads as the dummy instead: once per texture slot)
         static std::unordered_map<uint32_t, int> told;
-        if (told.size() < 64 && !told[handle & 0xFFFFF]++) {
+#ifdef MKWVK_IN_VK_DRAW
+        const bool deferred = known && !tex && texture_was_deferred(t.gpu);
+#else
+        const bool deferred = false;
+#endif
+        if (!deferred && told.size() < 64 && !told[handle & 0xFFFFF]++) {
             if (!known)
                 logf("vk: texture slot %#x (handle %#x) is not registered: sampled as the dummy", handle & 0xFFFFF, handle);
             else
@@ -6317,7 +6325,7 @@ inline void ubo_ssbo_fast_log_summary_if_due() {
     const uint64_t stamp = g_bind_stamp_fast.load(std::memory_order_relaxed);
     if (ubo_ssbo_fast_mode == 1) {
         BufferRef b;
-        if (tl_read_span_table.lookup(addr, size, stamp, b, true, span_heat_plain)) return b;
+        if (tl_read_span_table.lookup(addr, size, stamp, b, dev.policy.mirrors != 0, span_heat_plain)) return b;
         ReadSpan span{};
         b = gpu_buffer_bind_with_span(addr, size, &span);
         if (span.buf != VK_NULL_HANDLE) tl_read_span_table.insert(addr, span);
@@ -6344,6 +6352,29 @@ inline void ubo_ssbo_fast_log_summary_if_due() {
     }
     ubo_ssbo_fast_log_summary_if_due();
     return actual;
+}
+
+thread_local ReadSpan tl_last_geom_span{};
+
+/// Fast read-only vertex/indirect/index bind: 1-slot geom MRU -> tl_read_span_table -> gpu_buffer_bind_with_span.
+[[gnu::always_inline]] inline BufferRef fast_vi_bind(uint64_t addr, uint64_t size) {
+    if (ubo_ssbo_fast_mode != 1 || !size || addr > UINT64_MAX - size) return gpu_buffer_bind(addr, size, false);
+    const uint64_t stamp = g_bind_stamp_fast.load(std::memory_order_relaxed);
+    const ReadSpan& g = tl_last_geom_span;
+    if (g.buf != VK_NULL_HANDLE && g.stamp == stamp && addr >= g.lo && addr + size <= g.hi) {
+        if (dev.policy.mirrors != 0 && g.heat_ptr)
+            add_read_span_heat(g.heat_ptr, (size + 4095ull) & ~4095ull, span_heat_plain);
+        return BufferRef{g.buf, addr - g.pool_base, size, 0};
+    }
+    BufferRef b;
+    if (tl_read_span_table.lookup(addr, size, stamp, b, dev.policy.mirrors != 0, span_heat_plain)) return b;
+    ReadSpan span{};
+    b = gpu_buffer_bind_with_span(addr, size, &span);
+    if (span.buf != VK_NULL_HANDLE) {
+        tl_last_geom_span = span;
+        tl_read_span_table.insert(addr, span);
+    }
+    return b;
 }
 
 thread_local uint64_t ub_prog_key = 0;   // (the program whose descriptors build_descriptors is making: draw and dispatch set it)
@@ -9479,6 +9510,12 @@ struct DynFast {
     uint32_t wm0 = 0, wm_n = 0;
     uint64_t hooks_gen = 0;   // (the pipeline hooks' generation it was made under; 0 none)
     bool tie = false;         // (the tie bias was on for it: tie_bias_wanted)
+    uint64_t dyn_gen = 0;
+    uint64_t rt_serial = ~0ull;
+    uint64_t tex_dgen = 0;
+    uint64_t wm_sig = 0;
+    VkPrimitiveTopology topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+    bool mesh = false;
 };
 /// What this thread's command buffer has bound, which the next draw does not bind or set again: the pipeline, the vertex
 /// streams, the index buffer, the dynamic state and the graphics descriptors. One object a recording thread (bound()), so
@@ -9833,6 +9870,40 @@ bool restart_in_use(bool restart, VkPrimitiveTopology topo) {
            topo != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && topo != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
 }
 
+#ifdef MKWVK_IN_VK_DRAW
+[[gnu::noinline]] void dyn_fast_note_gen(DynFast& f, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+                                         bool mesh, const Program& p) noexcept {
+    f.dyn_gen = state_dyn_gen(s);
+    f.rt_serial = at.rt_serial;
+    f.tex_dgen = texture_destroy_generation();
+    f.wm_sig = program_wm_sig(p);
+    f.topo = topo;
+    f.mesh = mesh;
+}
+inline bool dynamic_state_gen_hit(const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh,
+                                  const Program& p) {
+    if (dump_on()) return false;
+    CmdBound& cb = bound();
+    if (!cb.dyn_valid || !cb.dyn_fast.on) return false;
+    const uint64_t dgen = state_dyn_gen(s);
+    if (!dgen || dgen != cb.dyn_fast.dyn_gen) return false;
+    if (at.rt_serial == ~0ull || at.rt_serial != cb.dyn_fast.rt_serial) return false;
+    if (cb.dyn_fast.topo != topo || cb.dyn_fast.mesh != mesh) return false;
+    if (cb.dyn_fast.wm_sig != program_wm_sig(p)) return false;
+    if (cb.dyn_fast.tex_dgen != texture_destroy_generation()) return false;
+    const program_hooks::Table* hooks = program_hooks_now();
+    const bool pipeline_hooks = hooks && !hooks->pipelines.empty();
+    if (pipeline_hooks && hooks->pipelines_by_program) return false;
+    const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
+    if (cb.dyn_fast.hooks_gen != hooks_gen) return false;
+    if (cb.dyn_fast.tie != tie_bias_wanted(s, at, p, hooks, pipeline_hooks)) return false;
+    Pass& ps = pass();
+    ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
+    FINE_N(FC_DYN_FAST, 1);
+    return true;
+}
+#endif
+
 /// p: the draw's program, for its dynamic write masks
 void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh, const Program& p) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
@@ -10025,6 +10096,9 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
     cb.dyn_fast.wm0 = d.n ? (uint32_t)d.wm[0] : 0, cb.dyn_fast.wm_n = (uint32_t)d.n;
     ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
+#ifdef MKWVK_IN_VK_DRAW
+    dyn_fast_note_gen(cb.dyn_fast, s, at, topo, mesh, p);
+#endif
 }
 #undef DYN_CHANGED
 
@@ -15803,6 +15877,486 @@ bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, P
 static bool scene_takers_no_engine() {
     return world_layer_any() || world_depth_wanted() || fx_depth_wanted() || sharpen_depth_wanted();
 }
+// ---- (RX_VK_PROG_MEMO) Per-thread 512x4-way program lookup memo (~160 KiB entries alone, plus vattr_cold, compiled
+// answers, 64 KiB FastSlotAns, and 1-slot ProgFastMru); all cold miss/slow-validate logic is split out into noinline
+// cold helpers so the hit fast path stays compact in .text.hot with zero AST/CFG perturbation in draw() and dispatch().
+int prog_memo_mode() {
+    static const int mode = [] {
+        const char* e = getenv("RX_VK_PROG_MEMO");
+        if (!e || !*e) return 1;
+        if (std::strcmp(e, "check") == 0 || std::strcmp(e, "2") == 0) return 2;
+        return env_value_off(e) ? 0 : 1;
+    }();
+    return mode;
+}
+
+inline bool prog_memo_strict() {
+    static const bool s = [] {
+        const char* c = getenv("RX_VK_CAPTURE");
+        return c && atoi(c) == 0;
+    }();
+    return s;
+}
+
+struct MemoAnsKnown {
+    uint32_t ver = 0;
+    uint8_t ans = 0, set = 0;
+};
+TLS_OBJECT(memo_ans_tbl, std::vector<MemoAnsKnown>)
+
+struct FastSlotAns {
+    enum : uint32_t { kFastSlots = 65536 };
+    enum : uint8_t { kUnknown = 0xFE };
+    uint64_t reg_gen = 0;
+    uint8_t ans[kFastSlots];
+    FastSlotAns() { std::memset(ans, kUnknown, sizeof ans); }
+};
+TLS_OBJECT(fast_slot_ans_tls, FastSlotAns)
+
+[[gnu::always_inline]] inline FastSlotAns& fast_slot_ans_sync(uint64_t rnow) {
+    FastSlotAns& tbl = fast_slot_ans_tls();
+    if (tbl.reg_gen != rnow) [[unlikely]] {
+        std::memset(tbl.ans, FastSlotAns::kUnknown, sizeof tbl.ans);
+        tbl.reg_gen = rnow;
+    }
+    return tbl;
+}
+
+struct ProgMemoCompiledAns {
+    uint16_t stage = 0, desc = 0;
+    uint16_t cbuf_off = 0, sec_off = 0;
+    uint8_t nvn_stage = 0, shift_l = 0, sec_shift_l = 0, flags = 0;
+    uint8_t expect = 0, fixed_dim = 0;
+    // flags: bit0=image, bit1=c2_fast, bit2=has_sec, bit3=shift_single, bit4=type_fixed, bit5=depth_non_int
+};
+
+struct ProgMemoCompiled {
+    std::vector<ProgMemoCompiledAns> items;
+    uint64_t prog_key = 0, prog_variant = 0;
+    uint32_t answers_n = 0;
+    uint8_t tex_mask = 0, buf_mask = 0;
+    uint8_t tex_st0 = 0, tex_st1 = 0;
+    uint8_t fast_tex_only = 0, fallback_global = 0, bypass = 0;
+};
+TLS_OBJECT(pm_compiled_store_tls, std::deque<ProgMemoCompiled>)
+TLS_OBJECT(pm_compiled_tls, FlatMap<uintptr_t, const ProgMemoCompiled*>)
+
+struct ProgMemoEntry {
+    uint64_t serial, stages, ct, vattr_hash, reg, tex_g0, tex_g1;
+    const Program* p;
+    const ProgMemoCompiled* compiled;
+    uint8_t nvattr, tex_mask, buf_mask, tex_st0, tex_st1, kind, flags, pad;
+    // flags: bit0=actor_turf, bit1=valid, bit2=no_ans, bit3=fast_tex_only, bit4=fallback_global
+};
+static_assert(sizeof(ProgMemoEntry) == 80, "ProgMemoEntry stays compact (80 B)");
+
+struct ProgMemoTable {
+    static constexpr size_t kSets = 512;
+    static constexpr size_t kWays = 4;
+    uint64_t curves_seen = 0;
+    ProgMemoEntry e[kSets][kWays]{};
+    uint8_t mru[kSets]{};
+    uint8_t victim[kSets]{};
+    uint32_t vattr_cold[kSets][kWays][16]{};
+    void clear() {
+        std::memset(e, 0, sizeof e);
+        std::memset(mru, 0, sizeof mru);
+        std::memset(victim, 0, sizeof victim);
+    }
+};
+TLS_OBJECT(prog_memo_tls, ProgMemoTable)
+#ifdef MKWVK_IN_VK_DRAW
+struct ProgFastMru {
+    uint64_t pv_gen = 0;
+    uint64_t ct64 = 0;
+    uint64_t reg = 0;
+    uint64_t tex_g0 = 0;
+    uint64_t tex_g1 = 0;
+    const Program* p = nullptr;
+    uint8_t kind = 0;
+    uint8_t want_at = 0;
+    uint8_t flags = 0;   // bit0=valid, bit2=no_ans, bit3=fast_tex_only
+    uint8_t tex_st0 = 0;
+    uint8_t tex_st1 = 0;
+};
+TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
+#endif
+
+[[gnu::noinline, gnu::cold]] uint8_t pm_tex_ans_slow(uint32_t handle, FastSlotAns& pm_fast_ans) {
+    const uint32_t id = handle & 0xFFFFFu;
+    const uint32_t ver = texture_slot_version((int)id);
+    auto& tbl = memo_ans_tbl();
+    if (id >= tbl.size()) tbl.resize(std::min<size_t>(std::max<size_t>(id + 1, tbl.size() * 2), 1u << 20));
+    MemoAnsKnown& k = tbl[id];
+    uint8_t a;
+    if (k.set && k.ver == ver) {
+        a = k.ans;
+    } else {
+        nvn_tex nt;
+        nvn_view nv;
+        bool hv = false;
+        bool is_int = false;
+        if (texture_of((int)id, &nt, &nv, &hv)) {
+            const VkFormat f = vk_format(hv && nv.set_format ? nv.format : nt.d.format).format;
+            switch (f) {
+            case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT:
+            case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT:
+            case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16A16_UINT:
+            case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_UINT:
+            case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT:
+            case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_S8_UINT: is_int = true; break;
+            default: break;
+            }
+        }
+        a = (uint8_t)((uint8_t)handle_texture_type(handle) | (is_int ? 0x80u : 0u));
+        k = {ver, a, 1};
+    }
+    if (id < FastSlotAns::kFastSlots) pm_fast_ans.ans[id] = a;
+    return a;
+}
+
+[[gnu::noinline, gnu::cold]] const ProgMemoCompiled& pm_get_compiled_cold(const Program& pr) {
+    auto& pm_compiled = pm_compiled_tls();
+    if (auto* slot = pm_compiled.find((uintptr_t)&pr);
+        slot && slot->second->prog_key == pr.key && slot->second->prog_variant == pr.variant &&
+        slot->second->answers_n == (uint32_t)pr.answers.size())
+        return *slot->second;
+    const bool pm_strict = prog_memo_strict();
+    ProgMemoCompiled cp_out;
+    cp_out.prog_key = pr.key;
+    cp_out.prog_variant = pr.variant;
+    cp_out.answers_n = (uint32_t)pr.answers.size();
+    uint32_t tm = 0, bm = 0;
+    uint8_t fg = 0;
+    cp_out.items.reserve(pr.answers.size());
+    for (const Program::Answer& a : pr.answers) {
+        if ((a.desc & Program::kTexelAnswer) || a.stage >= pr.stages.size()) {
+            cp_out.bypass = 1;
+            break;
+        }
+        const Stage& st = pr.stages[a.stage];
+        const auto& info = st.info;
+        uint8_t expect = a.type;
+        ProgMemoCompiledAns ca{};
+        ca.stage = a.stage, ca.desc = a.desc;
+        ca.nvn_stage = (uint8_t)std::clamp(st.nvn_stage, 0, kNvnStages);
+        const bool valid_gfx_stage = (unsigned)st.nvn_stage < (unsigned)kNvnStages && st.nvn_stage != 5;
+        if (a.image) {
+            if (a.desc >= info.image_descriptors.size()) {
+                cp_out.bypass = 1;
+                break;
+            }
+            const auto& idesc = info.image_descriptors[a.desc];
+            if (!pm_strict && idesc.is_integer) {
+                switch (idesc.format) {
+                case Shader::ImageFormat::R8_UINT: case Shader::ImageFormat::R16_UINT:
+                case Shader::ImageFormat::R32_UINT: case Shader::ImageFormat::R32G32_UINT:
+                case Shader::ImageFormat::R32G32B32A32_UINT:
+                    continue;
+                default: break;
+                }
+            }
+            const bool c2 = idesc.handle_program == ~0U && idesc.cbuf_index == 2 && idesc.cbuf_offset < 0xA00u &&
+                            valid_gfx_stage;
+            if (c2) tm |= 1u << st.nvn_stage;
+            else if (valid_gfx_stage) bm |= 1u << st.nvn_stage;
+            else fg = 1;
+            ca.cbuf_off = (uint16_t)idesc.cbuf_offset;
+            ca.flags = (uint8_t)(1u | (c2 ? 2u : 0u));
+            ca.expect = expect;
+        } else {
+            if (a.desc >= info.texture_descriptors.size()) {
+                cp_out.bypass = 1;
+                break;
+            }
+            const auto& tdesc = info.texture_descriptors[a.desc];
+            if (!pm_strict) {
+                const uint8_t dim = expect & 0x7fu;
+                if (tdesc.type_fixed && dim != (uint8_t)Shader::TextureType::Color2DRect &&
+                    dim != (uint8_t)Shader::TextureType::Buffer)
+                    expect = (uint8_t)((expect & 0x80u) | (uint8_t)tdesc.type);
+                if (tdesc.is_depth && !tdesc.is_integer) expect &= 0x7fu;
+            }
+            const bool c2 = tex_desc_memo::c2_can_read(st.nvn_stage, tdesc) && tdesc.cbuf_offset < 0xA00u &&
+                            (!tdesc.has_secondary || tdesc.secondary_cbuf_offset < 0xA00u) && valid_gfx_stage;
+            if (c2) tm |= 1u << st.nvn_stage;
+            else if (valid_gfx_stage) bm |= 1u << st.nvn_stage;
+            else fg = 1;
+            ca.cbuf_off = (uint16_t)tdesc.cbuf_offset;
+            ca.sec_off = (uint16_t)tdesc.secondary_cbuf_offset;
+            ca.shift_l = (uint8_t)tdesc.shift_left;
+            ca.sec_shift_l = (uint8_t)tdesc.secondary_shift_left;
+            ca.fixed_dim = (uint8_t)tdesc.type;
+            ca.expect = expect;
+            ca.flags = (uint8_t)((c2 ? 2u : 0u) | (tdesc.has_secondary ? 4u : 0u) |
+                                 (tdesc.shift_single_word ? 8u : 0u) |
+                                 ((!pm_strict && tdesc.type_fixed) ? 16u : 0u) |
+                                 ((!pm_strict && tdesc.is_depth && !tdesc.is_integer) ? 32u : 0u));
+        }
+        cp_out.items.push_back(ca);
+    }
+    cp_out.tex_mask = (uint8_t)tm;
+    cp_out.buf_mask = (uint8_t)bm;
+    cp_out.fallback_global = fg;
+    if (!cp_out.bypass && !fg && bm == 0 && tm != 0) {
+        const uint8_t s0 = (uint8_t)__builtin_ctz(tm);
+        const uint32_t rem = tm & (tm - 1u);
+        if (rem == 0) {
+            cp_out.tex_st0 = s0, cp_out.tex_st1 = s0, cp_out.fast_tex_only = 1;
+        } else if ((rem & (rem - 1u)) == 0) {
+            cp_out.tex_st0 = s0, cp_out.tex_st1 = (uint8_t)__builtin_ctz(rem), cp_out.fast_tex_only = 1;
+        }
+    }
+    auto& store = pm_compiled_store_tls();
+    store.push_back(std::move(cp_out));
+    const ProgMemoCompiled* ptr_out = &store.back();
+    pm_compiled[(uintptr_t)&pr] = ptr_out;
+    return *ptr_out;
+}
+
+[[gnu::noinline, gnu::cold]] void pm_slow_gen_pair_cold(const NvnState& s, const uint64_t* pm_ug, uint8_t tex_mask,
+                                                        uint8_t buf_mask, bool fg, uint64_t& g0, uint64_t& g1) {
+    if (fg || (buf_mask && !pm_ug)) {
+        g0 = s.bind_gen;
+        g1 = ub_generation() ^ (memory_capture_view() * 0x9e3779b97f4a7c15ull);
+        return;
+    }
+    uint64_t h0 = 0x517cc1b727220a95ull, h1 = 0x9e3779b97f4a7c15ull;
+    for (uint32_t m = tex_mask; m; m &= m - 1u) {
+        const int k = __builtin_ctz(m);
+        h0 = (h0 ^ s.tex_gen[k]) * 1099511628211ull;
+    }
+    if (buf_mask) {
+        h1 = (h1 ^ ub_generation()) * 1099511628211ull;
+        h1 = (h1 ^ memory_capture_view()) * 1099511628211ull;
+        for (uint32_t m = buf_mask; m; m &= m - 1u) {
+            const int k = __builtin_ctz(m);
+            h0 = (h0 ^ s.tex_gen[k] ^ s.ssbo_gen[k]) * 1099511628211ull;
+            h1 = (h1 ^ pm_ug[k]) * 1099511628211ull;
+        }
+    }
+    g0 = h0, g1 = h1;
+}
+
+[[gnu::noinline, gnu::cold]] const Program* pm_validate_slow_cold(const NvnState& s, const uint64_t* pm_ug, uint64_t rnow,
+                                                                  ProgMemoEntry& ent) {
+    if (rnow == ent.reg && !(ent.flags & 8u)) {
+        uint64_t g0 = 0, g1 = 0;
+        pm_slow_gen_pair_cold(s, pm_ug, ent.tex_mask, ent.buf_mask, (ent.flags & 16u) != 0, g0, g1);
+        if (g0 == ent.tex_g0 && g1 == ent.tex_g1) return ent.p;
+    }
+    if (!ent.compiled) return nullptr;
+    FastSlotAns& pm_fast_ans = fast_slot_ans_sync(rnow);
+    const Program& pr = *ent.p;
+    for (const ProgMemoCompiledAns& ca : ent.compiled->items) {
+        uint32_t h = 0;
+        if (ca.flags & 2u) [[likely]] {
+            h = tex_desc_memo::c2_read_word(s, ca.nvn_stage, ca.cbuf_off);
+            if (ca.flags & 4u)
+                h = (h << ca.shift_l) | (tex_desc_memo::c2_read_word(s, ca.nvn_stage, ca.sec_off) << ca.sec_shift_l);
+            else if (ca.flags & 8u)
+                h <<= ca.shift_l;
+        } else if (ca.flags & 1u) {
+            const Stage& st = pr.stages[ca.stage];
+            h = handle_of(s, st, st.info.image_descriptors[ca.desc], 0);
+        } else {
+            const Stage& st = pr.stages[ca.stage];
+            h = handle_of(s, st, st.info.texture_descriptors[ca.desc], 0);
+        }
+        if (!h) continue;
+        uint8_t got;
+        const uint32_t id = h & 0xFFFFFu;
+        if (id < FastSlotAns::kFastSlots && pm_fast_ans.ans[id] != FastSlotAns::kUnknown) [[likely]]
+            got = pm_fast_ans.ans[id];
+        else
+            got = pm_tex_ans_slow(h, pm_fast_ans);
+        if (ca.flags & 1u) {
+            got &= 0x80u;
+        } else {
+            if (ca.flags & 16u) {
+                const uint8_t dim = got & 0x7fu;
+                if (dim != (uint8_t)Shader::TextureType::Color2DRect && dim != (uint8_t)Shader::TextureType::Buffer)
+                    got = (uint8_t)((got & 0x80u) | ca.fixed_dim);
+            }
+            if (ca.flags & 32u) got &= 0x7fu;
+        }
+        if (got != ca.expect) return nullptr;
+    }
+    ent.reg = rnow;
+    if (ent.flags & 8u) {
+        ent.tex_g0 = s.tex_gen[ent.tex_st0];
+        ent.tex_g1 = s.tex_gen[ent.tex_st1];
+    } else {
+        pm_slow_gen_pair_cold(s, pm_ug, ent.tex_mask, ent.buf_mask, (ent.flags & 16u) != 0, ent.tex_g0, ent.tex_g1);
+    }
+    return ent.p;
+}
+
+[[gnu::noinline, gnu::cold]] const Program* pm_miss_and_store_cold(const NvnState& s, ProgramKind pkind,
+                                                                   const uint8_t types[8], bool actor_turf, int pm_mode,
+                                                                   const Program* hit_p, ProgMemoTable& pm_tbl,
+                                                                   const uint64_t* pm_ug, uint64_t rnow, uint64_t serial,
+                                                                   uint64_t sig, uint64_t ct64, uint64_t vhash, int fnv,
+                                                                   uint32_t set) {
+    const Program* cp = program_for(s, pkind, types, actor_turf);
+    if (pm_mode == 2 && hit_p) {
+        static thread_local uint64_t pm_chk = 0, pm_mis = 0;
+        pm_chk++;
+        if (hit_p != cp && pm_mis++ < 16)
+            logf("vk: RX_VK_PROG_MEMO mismatch: memo=%p (%016llx) actual=%p (%016llx) serial=%llu",
+                 (const void*)hit_p, (unsigned long long)(hit_p ? hit_p->key : 0),
+                 (const void*)cp, (unsigned long long)(cp ? cp->key : 0), (unsigned long long)serial);
+        if (pm_chk % 200000 == 0)
+            logf("vk: RX_VK_PROG_MEMO check: %llu hits checked, %llu mismatches",
+                 (unsigned long long)pm_chk, (unsigned long long)pm_mis);
+    }
+    if (!hit_p && cp && cp->ready.load(std::memory_order_acquire) && !cp->failed) {
+        const ProgMemoCompiled* cpr = cp->answers.empty() ? nullptr : &pm_get_compiled_cold(*cp);
+        if (cpr && cpr->bypass) return cp;
+        const uint8_t want_at = actor_turf ? 1u : 0u;
+        size_t dst_w = ProgMemoTable::kWays;
+        for (size_t w = 0; w < ProgMemoTable::kWays; w++) {
+            const ProgMemoEntry& e0 = pm_tbl.e[set][w];
+            if (!(e0.flags & 2u) ||
+                ((e0.flags & 1u) == want_at && e0.p == cp && e0.serial == serial && e0.stages == sig && e0.ct == ct64 &&
+                 e0.vattr_hash == vhash && e0.kind == (uint8_t)pkind && e0.nvattr == (uint8_t)fnv &&
+                 (fnv == 0 || std::memcmp(pm_tbl.vattr_cold[set][w], s.vattr, (size_t)fnv * sizeof(uint32_t)) == 0))) {
+                dst_w = w;
+                break;
+            }
+        }
+        if (dst_w == ProgMemoTable::kWays) {
+            dst_w = pm_tbl.victim[set] & 3u;
+            if (dst_w == (pm_tbl.mru[set] & 3u)) dst_w = (dst_w + 1u) & 3u;
+            pm_tbl.victim[set] = (uint8_t)((dst_w + 1u) & 3u);
+        }
+        ProgMemoEntry& ent = pm_tbl.e[set][dst_w];
+        ent.serial = serial;
+        ent.stages = sig;
+        ent.ct = ct64;
+        ent.vattr_hash = vhash;
+        ent.nvattr = (uint8_t)fnv;
+        if (fnv > 0) std::memcpy(pm_tbl.vattr_cold[set][dst_w], s.vattr, (size_t)fnv * sizeof(uint32_t));
+        ent.compiled = cpr;
+        ent.tex_mask = cpr ? cpr->tex_mask : 0;
+        ent.buf_mask = cpr ? cpr->buf_mask : 0;
+        ent.tex_st0 = cpr ? cpr->tex_st0 : 0;
+        ent.tex_st1 = cpr ? cpr->tex_st1 : 0;
+        ent.kind = (uint8_t)pkind;
+        const bool no_ans = (!cpr || cpr->items.empty());
+        ent.flags = (uint8_t)(want_at | 2u | (no_ans ? 4u : 0u) |
+                              ((cpr && cpr->fast_tex_only) ? 8u : 0u) |
+                              ((cpr && cpr->fallback_global) ? 16u : 0u));
+        ent.p = cp;
+        ent.reg = rnow;
+        if (ent.flags & 8u) {
+            ent.tex_g0 = s.tex_gen[ent.tex_st0];
+            ent.tex_g1 = s.tex_gen[ent.tex_st1];
+        } else if (!no_ans) {
+            pm_slow_gen_pair_cold(s, pm_ug, ent.tex_mask, ent.buf_mask, (ent.flags & 16u) != 0, ent.tex_g0, ent.tex_g1);
+        }
+        pm_tbl.mru[set] = (uint8_t)dst_w;
+#ifdef MKWVK_IN_VK_DRAW
+        if (ent.flags & (4u | 8u)) {
+            const uint64_t pv_gen = state_prog_vattr_gen(s);
+            if (pv_gen) {
+                ProgFastMru& mru = prog_fast_mru_tls();
+                mru.pv_gen = pv_gen, mru.ct64 = ct64, mru.reg = ent.reg;
+                mru.tex_g0 = ent.tex_g0, mru.tex_g1 = ent.tex_g1, mru.p = cp;
+                mru.kind = (uint8_t)pkind, mru.want_at = want_at;
+                mru.flags = (uint8_t)(1u | (ent.flags & (4u | 8u)));
+                mru.tex_st0 = ent.tex_st0, mru.tex_st1 = ent.tex_st1;
+            }
+        }
+#endif
+    }
+    return cp;
+}
+
+[[gnu::noinline, gnu::hot]] const Program* program_for_fast(const NvnState& s, ProgramKind pkind,
+                                                            const uint8_t types[8], bool actor_turf = false) {
+    const int pm_mode = prog_memo_mode();
+    if (pm_mode == 0) [[unlikely]] return program_for(s, pkind, types, actor_turf);
+    if (!s.has_prog) [[unlikely]] return nullptr;
+    ProgMemoTable& pm_tbl = prog_memo_tls();
+    const program_hooks::Table* hooks = program_hooks_now();
+    const uint64_t curves_now = hooks ? hooks->curves_hash : 0;
+    if (curves_now != pm_tbl.curves_seen) [[unlikely]] {
+        pm_tbl.curves_seen = curves_now;
+        pm_tbl.clear();
+#ifdef MKWVK_IN_VK_DRAW
+        prog_fast_mru_tls().flags = 0;
+#endif
+    }
+    const uint64_t rnow = registrations_generation();
+    uint64_t ct64 = 0;
+    std::memcpy(&ct64, types, 8);
+    const uint8_t want_at = actor_turf ? 1u : 0u;
+#ifdef MKWVK_IN_VK_DRAW
+    if (pm_mode == 1) [[likely]] {
+        const uint64_t pv_gen = state_prog_vattr_gen(s);
+        ProgFastMru& mru = prog_fast_mru_tls();
+        if ((mru.flags & 1u) && pv_gen && mru.pv_gen == pv_gen && mru.ct64 == ct64 &&
+            mru.kind == (uint8_t)pkind && mru.want_at == want_at) {
+            if ((mru.flags & 4u) ||
+                (rnow == mru.reg && (mru.flags & 8u) &&
+                 mru.tex_g0 == s.tex_gen[mru.tex_st0] && mru.tex_g1 == s.tex_gen[mru.tex_st1])) [[likely]] {
+                return mru.p;
+            }
+        }
+    }
+#endif
+    const uint64_t* const pm_ug = state_ubo_gen(s);
+    const uint64_t serial = s.prog.serial;
+    uint64_t sig = ((uint64_t)s.prog.nstage << 32) | s.prog.magic;
+    for (int i = 0; i < 6; i++) sig = sig * 1099511628211ull ^ s.prog.sd[i].data ^ (s.prog.sd[i].control << 1);
+    sig ^= serial;
+    const int fnv = (pkind == ProgramKind::Graphics) ? std::clamp(s.nvattr, 0, 16) : 0;
+    uint64_t vhash = (uint64_t)fnv * 0x9e3779b97f4a7c15ull;
+    for (int i = 0; i < fnv; i++) vhash = (vhash ^ s.vattr[i]) * 1099511628211ull;
+    const uint64_t pm_h = serial ^ vhash ^ (ct64 * 0x9e3779b97f4a7c15ull) ^
+                          ((uint64_t)(int)pkind << 2) ^ (actor_turf ? 1ull : 0ull);
+    const uint32_t set =
+        (uint32_t)(((pm_h ^ (pm_h >> 17)) * 0xbf58476d1ce4e5b9ull) >> 32) & (uint32_t)(ProgMemoTable::kSets - 1);
+    const uint8_t first_w = pm_tbl.mru[set] & 3u;
+    const Program* hit_p = nullptr;
+    for (size_t probe = 0; probe < ProgMemoTable::kWays; probe++) {
+        const size_t w = (first_w + probe) & 3u;
+        ProgMemoEntry& ent = pm_tbl.e[set][w];
+        if ((ent.flags & 3u) == (2u | want_at) && ent.serial == serial && ent.stages == sig && ent.ct == ct64 &&
+            ent.vattr_hash == vhash && ent.kind == (uint8_t)pkind && ent.nvattr == (uint8_t)fnv &&
+            (fnv == 0 || std::memcmp(pm_tbl.vattr_cold[set][w], s.vattr, (size_t)fnv * sizeof(uint32_t)) == 0)) {
+            if (ent.flags & 4u)
+                hit_p = ent.p;
+            else if (rnow == ent.reg && (ent.flags & 8u) &&
+                     ent.tex_g0 == s.tex_gen[ent.tex_st0] && ent.tex_g1 == s.tex_gen[ent.tex_st1]) [[likely]]
+                hit_p = ent.p;
+            else
+                hit_p = pm_validate_slow_cold(s, pm_ug, rnow, ent);
+            if (hit_p) [[likely]] {
+                pm_tbl.mru[set] = (uint8_t)w;
+#ifdef MKWVK_IN_VK_DRAW
+                if (ent.flags & (4u | 8u)) {
+                    const uint64_t pv_gen = state_prog_vattr_gen(s);
+                    if (pv_gen) {
+                        ProgFastMru& mru = prog_fast_mru_tls();
+                        mru.pv_gen = pv_gen, mru.ct64 = ct64, mru.reg = ent.reg;
+                        mru.tex_g0 = ent.tex_g0, mru.tex_g1 = ent.tex_g1, mru.p = hit_p;
+                        mru.kind = (uint8_t)pkind, mru.want_at = want_at;
+                        mru.flags = (uint8_t)(1u | (ent.flags & (4u | 8u)));
+                        mru.tex_st0 = ent.tex_st0, mru.tex_st1 = ent.tex_st1;
+                    }
+                }
+#endif
+                if (pm_mode == 1) [[likely]] return hit_p;
+                break;
+            }
+        }
+    }
+    return pm_miss_and_store_cold(s, pkind, types, actor_turf, pm_mode, hit_p, pm_tbl, pm_ug, rnow,
+                                  serial, sig, ct64, vhash, fnv, set);
+}
+
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("draw");
@@ -15950,7 +16504,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
         HT_SCOPE_DRAW("program_for");   // (here, not in vk_shader.cpp: that file is part of the shader caches' stamp)
 #endif
-        cp = program_for(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types, actor_turf);
+        cp = program_for_fast(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types, actor_turf);
     }
     if (use.on) use.program(cp, cp && cp->ready.load(std::memory_order_acquire));
     {   // (longshot, a test) RX_VK_NO_MESH=1: task / mesh draws left out, to see what they draw; =2: the others left out
@@ -16885,7 +17439,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     {
         FINE_SCOPE(FT_DYN);
-        dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
+        if (!dynamic_state_gen_hit(s, at, topo, d.mesh && !p.fallback, p))
+            dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
     if (trace_tex_hit && texture_frame_no() % 30 == 0) {
         static std::atomic<int> told{0};
@@ -17017,7 +17572,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             }
         }
         if (d.indirect) {
-            BufferRef cnt = d.count_addr ? gpu_buffer_bind(d.count_addr, 4, false) : BufferRef{};
+            BufferRef cnt = d.count_addr ? fast_vi_bind(d.count_addr, 4) : BufferRef{};
             if (mesh_conv_buf) {   // (EvilOOT: the records as {count, 1, 1}, mesh_indirect_convert)
                 // (longshot: as many records as mesh_indirect_convert wrote, not the game's maximum)
                 const uint32_t conv_n = (uint32_t)std::clamp(d.max, 1, 4096);
@@ -17046,7 +17601,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             }
             if (d.max < 0 || d.stride < 0) SKIP_HERE();   // (longshot: the game's ints; a negative count was ~4e9 draws)
             if (!mesh_args.buffer) {
-                mesh_args = gpu_buffer_bind(d.indirect, mesh_args_bytes(d), false);
+                mesh_args = fast_vi_bind(d.indirect, mesh_args_bytes(d));
                 if (!mesh_args) SKIP_HERE();
             }
             const uint32_t step = mesh_args.buffer == mesh_args_buffer && mesh_args_buffer ? 16u : (uint32_t)std::max(d.stride, 12);
@@ -17120,7 +17675,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (vertex_bind_reuse(vb_addr, vb_size, vb_stamp, kept_vb[b].addr, kept_vb[b].size, kept_vb[b].stamp, kept_vb[b].ok))
                 r = kept_vb[b].ref;
             else {
+#ifdef MKWVK_IN_VK_DRAW
+                r = fast_vi_bind(vb_addr, vb_size);
+#else
                 r = gpu_buffer_bind(vb_addr, vb_size, false);
+#endif
                 kept_vb[b] = {vb_addr, vb_size, lean_bind_stamp(), r, r ? 1 : 0};
             }
             if (!r) {
@@ -17236,9 +17795,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         // (a widened draw runs its records' copies, u8_indices_widened: the game's are not bound for it)
         BufferRef args = d.indexed && widen_u8 ? BufferRef{}
                        : seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
-                                  : gpu_buffer_bind(d.indirect, indirect_bytes(d), false);
+                                  : fast_vi_bind(d.indirect, indirect_bytes(d));
         // (a widened draw's count bound only once it is widened, and only where the GPU writes it)
-        BufferRef cnt = d.count_addr && !(d.indexed && widen_u8) ? gpu_buffer_bind(d.count_addr, 4, false) : BufferRef{};
+        BufferRef cnt = d.count_addr && !(d.indexed && widen_u8) ? fast_vi_bind(d.count_addr, 4) : BufferRef{};
         if (!args && !(d.indexed && widen_u8)) SKIP_HERE();
         if (d.indexed) {
             // (widened: the records' copies the widening was sized from, u8_indices_widened, and their count)
@@ -17246,7 +17805,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (w.gpu_count) cnt = w.cnt;
             BufferRef ib = widen_u8 ? w.ib
                          : seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
-                                  : gpu_buffer_bind(d.ibuf, 4, false);
+                                  : fast_vi_bind(d.ibuf, 4);
             if (!ib) SKIP_HERE();
             // (Widen8: a restart-off draw's 16-bit indices widened zero-extended at the draw, from this binding to its end)
             const W8Bind w8 = d.itype == 0 && !widen_u8 ? widen8_range(cmd, d, ib, cb.dyn.restart) : W8Bind{};
@@ -17293,7 +17852,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             FINE_SCOPE(FT_VERTEX);
             ib = widen_u8 ? u8_indices_widened(d, restart_on).ib
                : seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
-                        : gpu_buffer_bind(d.ibuf, index_bytes(d), false);
+                        : fast_vi_bind(d.ibuf, index_bytes(d));
             if (!ib) SKIP_HERE();
             FINE_N(FC_IBIND, 1);
             // (Widen8: a restart-off draw's 16-bit indices widened zero-extended at the draw, from this binding)
@@ -21128,7 +21687,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     ProgramUse use(s.prog, s.has_prog, true);   // (the program's first dispatch, for the census: vk_programs.h)
     const TurfActorSnapshot blade_writer = turf_blade_writer(indirect);
     const bool want_actor_turf = blade_writer.actor_turf;
-    const Program* cp = program_for(s, ProgramKind::Compute, types, want_actor_turf);
+    const Program* cp = program_for_fast(s, ProgramKind::Compute, types, want_actor_turf);
     if (use.on) use.program(cp, cp && cp->ready.load(std::memory_order_acquire));
     dclock.t_prog = slow_dispatch_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     // (a program still being translated is waited for, as a draw's is: a dispatch left out is work never done again.

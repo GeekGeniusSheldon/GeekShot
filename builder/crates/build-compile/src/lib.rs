@@ -1741,6 +1741,9 @@ fn link_renderer(
         cmd.extend(tc.linker(&[format!("-Map={}.map", vdll.display())]));
         cmd.extend(["-Wl,-Bsymbolic", "-Wl,--gc-sections", "-static-libstdc++", "-static-libgcc"].map(String::from));
         if plan::vk_lto() {
+            if tc.arch.is_empty() || tc.arch == "x86_64" {
+                cmd.push("-mtls-dialect=gnu2".to_string());
+            }
             cmd.extend(["-flto=thin".to_string(), "-O2".to_string(), format!("-Wl,--thinlto-jobs={jobs}")]);
         }
         cmd.extend(linux_file_wraps());

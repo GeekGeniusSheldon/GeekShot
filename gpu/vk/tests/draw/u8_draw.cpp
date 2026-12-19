@@ -136,6 +136,7 @@ static BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool) {
     r.buffer = kGame, r.offset = gpu, r.size = size;
     return r;
 }
+static BufferRef fast_vi_bind(uint64_t gpu, uint64_t size) { return gpu_buffer_bind(gpu, size, false); }
 static int logged;
 static void logf(const char*, ...) { logged++; }
 

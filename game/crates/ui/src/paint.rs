@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use crate::anim::{Look, NodeAnim, prop};
 use crate::atlas::Atlas;
+use crate::canvas::CanvasCache;
 use crate::doc::ModDoc;
 use crate::draw::{DrawList, Quad, Texture, Transform, quad};
 use crate::layout::{Laid, RootLayout, TAB_STRIP, TITLE_BAR, TextCache};
@@ -160,6 +161,8 @@ pub struct PaintCx<'a> {
     pub atlas: &'a mut Atlas,
     /// The Texts' layouts.
     pub texts: &'a mut TextCache,
+    /// Cached painted Canvas draw-list fragments.
+    pub canvases: &'a mut CanvasCache,
     /// Target px per virtual px.
     pub scale: f32,
     /// Where the root's top-left is, target px.
@@ -1077,7 +1080,7 @@ impl P<'_, '_> {
                     let cut = self.out.list.clip(clip, r, radii);
                     let images = &self.doc.images;
                     let image = |src: &str| images.get(src).map(|i| (i.id, i.width, i.height));
-                    crate::canvas::paint(
+                    self.cx.canvases.paint(
                         &d,
                         [r[0], r[1]],
                         s,

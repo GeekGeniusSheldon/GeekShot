@@ -426,6 +426,74 @@ impl DrawList {
         }
         self.batches.push(Batch { kind: batch::MESH, texture: 0, first, count, clip });
     }
+
+    /// Append a local draw list (painted with clip 0 as its root) translated by `delta` and cut to `outer`.
+    pub fn append_translated_in(&mut self, src: &DrawList, delta: [f32; 2], outer: u32) {
+        if src.batches.is_empty() {
+            return;
+        }
+        if self.clips.is_empty() {
+            self.clips.push(Clip::default());
+        }
+        let [dx, dy] = delta;
+        let moved = dx != 0.0 || dy != 0.0;
+        let clip0 = u32::try_from(self.clips.len()).unwrap_or(u32::MAX) - 1;
+        let quad0 = u32::try_from(self.quads.len()).unwrap_or(u32::MAX);
+        let vert0 = u32::try_from(self.vertices.len()).unwrap_or(u32::MAX);
+        let idx0 = u32::try_from(self.indices.len()).unwrap_or(u32::MAX);
+        let parent = if outer == 0 { None } else { self.clips.get(outer as usize).copied() };
+        let re = |c: u32| if c == 0 { outer } else { c.saturating_add(clip0) };
+        let shift_r = |r: [f32; 4]| [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+        self.clips.extend(src.clips.iter().skip(1).map(|c| {
+            let mut out = *c;
+            if moved {
+                out.rect = shift_r(out.rect);
+                out.round = shift_r(out.round);
+            }
+            if let Some(o) = parent {
+                out.rect = intersect(out.rect, o.rect);
+                if out.radii.iter().all(|r| *r <= 0.0) && o.radii.iter().any(|r| *r > 0.0) {
+                    out.round = o.round;
+                    out.radii = o.radii;
+                }
+            }
+            out
+        }));
+        self.quads.extend(src.quads.iter().map(|q| {
+            let mut out = *q;
+            out.clip = re(out.clip);
+            if moved {
+                out.rect = shift_r(out.rect);
+                if out.kind == quad::GRADIENT {
+                    out.uv[0] += dx;
+                    out.uv[1] += dy;
+                } else if out.kind == quad::SHADOW && out.uv != [0.0; 4] {
+                    out.uv = shift_r(out.uv);
+                } else if matches!(out.kind, quad::MASK | quad::IMAGE) && out.border[0] != out.border[2] {
+                    out.border[0] += dx;
+                    out.border[2] += dx;
+                }
+            }
+            out
+        }));
+        if !moved {
+            self.vertices.extend_from_slice(&src.vertices);
+        } else {
+            self.vertices
+                .extend(src.vertices.iter().map(|v| Vertex { pos: [v.pos[0] + dx, v.pos[1] + dy], color: v.color }));
+        }
+        self.indices.extend(src.indices.iter().map(|i| i.saturating_add(vert0)));
+        for b in &src.batches {
+            let first = b.first.saturating_add(if b.kind == batch::QUADS { quad0 } else { idx0 });
+            let clip = if b.kind == batch::MESH { re(b.clip) } else { 0 };
+            self.batches.push(Batch { first, clip, ..*b });
+        }
+        for t in &src.textures {
+            if !self.textures.contains(t) {
+                self.textures.push(*t);
+            }
+        }
+    }
 }
 
 /// Where a part of a list starts: its first quad, vertex and clip ([`DrawList::marks`]).
