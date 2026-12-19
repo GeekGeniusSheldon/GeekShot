@@ -5,6 +5,10 @@
 //! Nothing in it is trusted. A ZIP is the game's own archive reader's (`content::archive`: each entry's compression
 //! ratio and declared size, its name). A RAR (`rar-reader`) and a 7z (`sevenz-rust2`) are held to the same rules here:
 //!
+//! - a `\` in a name is a separator, as `/` is, in every format (a Windows tool's: Windows PowerShell 5.1's
+//!   Compress-Archive, older zippers), and the name is checked as it reads with `/` (a RAR's or a 7z's empty and `.`
+//!   parts are dropped, as `rar_reader::sanitize_path` does; a ZIP's are refused), but for a ZIP named as a mod's
+//!   package (`.lsmod`), whose `\` is refused as everywhere a package is read;
 //! - every name is checked before anything is made of it, by the rules a ZIP's names keep (`content::archive`'s: no
 //!   absolute path, no drive, no `..`, no name Windows refuses, no combining mark or invisible character, so that no
 //!   two names are one in another normal form, no archive in it but a mod's package, a `.lsmod`), and two names that
@@ -87,8 +91,9 @@ fn read_up_to(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// What a ZIP given or downloaded may hold: as many entries as a mod's files, each at most `mod_store::FILE_MAX`, any
-/// number of bytes the disk has room for, a mod's package (`.lsmod`) as a RAR or a 7z may; the ratio, the names and
-/// the rest the archive reader's defaults.
+/// number of bytes the disk has room for, a mod's package (`.lsmod`) as a RAR or a 7z may, names with '\' between
+/// their parts as a RAR's and a 7z's are read (a Windows tool's: Windows PowerShell 5.1's Compress-Archive); the
+/// ratio, the other rules for names and the rest the archive reader's defaults.
 #[must_use]
 pub fn zip_limits() -> content::archive::Limits {
     content::archive::Limits {
@@ -96,6 +101,7 @@ pub fn zip_limits() -> content::archive::Limits {
         max_total: u64::MAX,
         max_entry: mod_store::FILE_MAX,
         packages: true,
+        backslashes: true,
         ..content::archive::Limits::default()
     }
 }
@@ -167,8 +173,11 @@ fn cancelled() -> OpError {
 /// entry written as a RAR's or a 7z's is.
 fn unpack_zip(out: &mut Output<'_>) -> Result<(), OpError> {
     let path = out.source;
-    let archive =
-        content::archive::Archive::open(path, Some(&zip_limits())).map_err(|e| bad(path, shown(&e.to_string())))?;
+    // (a file named as a mod's package (.lsmod) keeps a package's rule for '\' when it is read as a ZIP: `mod import`
+    // too)
+    let package = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lsmod"));
+    let limits = content::archive::Limits { backslashes: !package, ..zip_limits() };
+    let archive = content::archive::Archive::open(path, Some(&limits)).map_err(|e| bad(path, shown(&e.to_string())))?;
     let size = (0..archive.count()).fold(0u64, |sum, i| sum.saturating_add(archive.size(i)));
     room(path, &out.into, size)?;
     for i in 0..archive.count() {

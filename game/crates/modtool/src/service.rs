@@ -1948,8 +1948,9 @@ fn read_add(path: &Path, env: &Env<'_, '_>, scratch: &Path) -> Result<(ModBundle
     let m = sources::read_package_file(
         &staged,
         &scratch.join("files"),
-        // (a package's own files: no package in it, as the game's reader takes none)
-        &content::archive::Limits { packages: false, ..crate::unpack::zip_limits() },
+        // (a package's own files: no package in it, as the game's reader takes none; a Windows tool's '\' between a
+        // name's parts in a .zip only, never in a package (.lsmod), which every other reader of it refuses)
+        &content::archive::Limits { packages: false, backslashes: zip, ..crate::unpack::zip_limits() },
         None,
         env.cancelled,
     )?;

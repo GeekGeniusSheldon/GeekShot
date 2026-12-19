@@ -1371,6 +1371,54 @@ fn a_zip_is_added_or_imported_through_the_archive_readers_rules() {
     );
 }
 
+/// A zip a Windows tool wrote with '\' between a name's parts (PowerShell 5.1's Compress-Archive): added and imported
+/// as its folders, the same mod as with '/'; one whose '\' leads out of its folder still refused.
+#[test]
+fn a_zip_written_with_windows_separators_is_added_or_imported() {
+    let w = World::new("zips-backslash");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("zips-backslash-src");
+    let files = mod_files("me/zipped", "1.0.0", "");
+    let inner: Vec<(String, Vec<u8>)> = files.iter().map(|(p, b)| (format!("zipped\\{p}"), b.clone())).collect();
+    let z = src.write("zipped.zip", lsmod(&borrowed(&inner)));
+    let r = w.cli(Op::AddFile(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert_eq!(r["sha256"], hash(&files), "the same mod as its folder");
+    assert!(dir.join("mods/me~zipped/mod.toml").is_file());
+    let z = src.write("Green Grass.zip", lsmod(&[("Green Grass\\romfs\\a.bin", &b"a"[..])]));
+    let r = w.cli(Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert_eq!(r[0]["id"], "local/green-grass");
+    let z = src.write("evil.zip", lsmod(&[("..\\evil\\romfs\\a.bin", &b"a"[..])]));
+    let e = w
+        .op(Caller::Cli, Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }))
+        .unwrap_err();
+    assert!(e.code == "failed" && e.text.contains("\"..\" part"), "{e:?}");
+}
+
+/// A package (.lsmod) with '\' in a name, which no other reader of a package takes, stays refused: added, and imported
+/// (import reads any archive by its bytes: an emulator mod in it is not taken either).
+#[test]
+fn a_package_written_with_windows_separators_is_refused_added_or_imported() {
+    let w = World::new("packages-backslash");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("packages-backslash-src");
+    let mut package = mod_files("me/package", "1.0.0", "");
+    package.push(("assets\\icon.png".to_owned(), b"png".to_vec()));
+    let p = src.write("me.package_1.0.0.lsmod", lsmod(&borrowed(&package)));
+    let e = w
+        .op(Caller::Cli, Op::AddFile(PathArgs { path: p.to_string_lossy().into_owned(), ..PathArgs::default() }))
+        .unwrap_err();
+    assert!(e.text.contains("a backslash in assets\\icon.png"), "{e:?}");
+    assert!(!dir.join("mods/me~package").exists());
+    let mut bonus = mod_files("me/bonus", "1.0.0", "");
+    bonus.push(("bonus\\romfs\\a.bin".to_owned(), b"a".to_vec()));
+    let p = src.write("me.bonus_1.0.0.lsmod", lsmod(&borrowed(&bonus)));
+    let e = w
+        .op(Caller::Cli, Op::Import(PathArgs { path: p.to_string_lossy().into_owned(), ..PathArgs::default() }))
+        .unwrap_err();
+    assert!(e.text.contains("a backslash in bonus\\romfs\\a.bin"), "{e:?}");
+    assert!(!dir.join("mods/local~bonus").exists());
+}
+
 /// The player's own zip of an emulator mod imports under the import's limits, its files copied; a zip
 /// bomb (an entry far past the archive reader's ratio) is still refused.
 #[test]

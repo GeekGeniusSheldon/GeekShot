@@ -15,7 +15,10 @@
 //!   that ends with a dot or a space, a part that is a Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9,
 //!   CONIN$, CONOUT$, with any extension), a part like a Windows 8.3 short name (a stem ending in '~' and digits,
 //!   PROGRA~1), a combining mark or a conjoining Hangul jamo (so a name cannot be one written in another normal form),
-//!   or is longer than the limit (255 bytes a part);
+//!   or is longer than the limit (255 bytes a part). Where the limits say so (`backslashes`: a GameBanana download or
+//!   a player's own `.zip`, never a mod's package), each backslash is first read as a '/', what a Windows tool wrote
+//!   between the parts (Windows PowerShell 5.1's Compress-Archive), and the name so read is held to every rule here:
+//!   `..\`, `\x`, `\\host\share` and `C:\x` are still refused;
 //! - an entry is a link or any other special file (a Unix mode that is not a file or a folder, a Windows reparse
 //!   point), or claims to be a folder without ending in '/', or is a folder with data;
 //! - two names are the same when case is folded (ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and full-width
@@ -44,11 +47,12 @@
 //! link put into the fresh folder by another process while it was being filled could not send a file outside it.
 //! Rust's std has no `openat`, and this crate has no `unsafe`. Here each folder is made with `create_dir` (inside the
 //! fresh folder this unpack made, which no name of the archive can leave: `..`, absolute names, drives and backslashes
-//! are refused), then checked with `symlink_metadata` to be a real folder and not a link; each file is created with
-//! `create_new` (`O_CREAT | O_EXCL`, `CREATE_NEW`), which refuses an existing name, a link included, at the last part.
-//! What is lost: a process of the player's own account that swaps a folder of the fresh folder for a link between
-//! the check and the next create could send one file outside it. Such a process could write there itself, so this
-//! gives it nothing it lacks; the archive's own bytes cannot do it. Removal (`remove_dir_all`) never follows links.
+//! are refused, a backslash read as a '/' first where the limits say so), then checked with `symlink_metadata` to be
+//! a real folder and not a link; each file is created with `create_new` (`O_CREAT | O_EXCL`, `CREATE_NEW`), which
+//! refuses an existing name, a link included, at the last part. What is lost: a process of the player's own account
+//! that swaps a folder of the fresh folder for a link between the check and the next create could send one file
+//! outside it. Such a process could write there itself, so this gives it nothing it lacks; the archive's own bytes
+//! cannot do it. Removal (`remove_dir_all`) never follows links.
 
 /// The length of the UTF-8 sequence at the start of `b` with its code point, `None` when it is not one: no overlong
 /// form, no surrogate, nothing past U+10FFFF. The rule every text of `content` is checked by (the C's `utf8_at`).
@@ -116,6 +120,11 @@ pub struct Limits {
     /// An entry named `*.lsmod` anywhere is taken, its bytes not looked at for an archive's: a download that ships a
     /// mod's package (`hud.zip` holding `hud.lsmod` and a readme), the package read on its own later.
     pub packages: bool,
+    /// A backslash in an entry's name is read as a '/', between the name's parts, before the name is checked: a
+    /// GameBanana download or a player's own `.zip` (`mod add`, `mod import`) written by a Windows tool that puts '\'
+    /// there (Windows PowerShell 5.1's Compress-Archive, older zippers), as a RAR's or a 7z's names are read. Never a
+    /// mod's package (spec 5.5: a backslash refused). The local header's name is still compared byte for byte.
+    pub backslashes: bool,
     /// Bytes all entries unpack to together.
     pub max_total: u64,
     /// Bytes one entry unpacks to.
@@ -134,6 +143,7 @@ impl Default for Limits {
             max_entries: MAX_ENTRIES,
             mod_pack: false,
             packages: false,
+            backslashes: false,
             max_total: MAX_TOTAL,
             max_entry: MAX_ENTRY,
             max_ratio: MAX_RATIO,
@@ -972,6 +982,38 @@ mod tests {
 
     fn refusal(items: &[Item]) -> ArchiveError {
         open(zip(items, b"")).unwrap_err()
+    }
+
+    #[test]
+    fn backslashes_are_separators_only_where_the_limits_say_so() {
+        let items = || [file("Mod\\", b""), file("Mod\\assets\\", b""), file("Mod\\assets\\a.png", b"png")];
+        // (a mod's package: refused, spec 5.5)
+        assert!(matches!(refusal(&items()), ArchiveError::Backslash { .. }));
+        let lim = Limits { backslashes: true, ..Limits::default() };
+        let a = Archive::open_memory(zip(&items(), b""), Some(&lim)).unwrap();
+        let names: Vec<_> = (0..a.count()).map(|i| (a.name(i).unwrap().to_owned(), a.is_folder(i))).collect();
+        assert_eq!(
+            names,
+            [("Mod".to_owned(), true), ("Mod/assets".to_owned(), true), ("Mod/assets/a.png".to_owned(), false)]
+        );
+        assert_eq!(a.read(a.find("Mod/assets/a.png").unwrap(), 10).unwrap(), b"png");
+        // (two spellings of one name are still one name; and every rule holds for the name read with '/')
+        let twice = zip(&[file("Mod\\a.png", b"1"), file("mod/A.png", b"2")], b"");
+        assert!(matches!(Archive::open_memory(twice, Some(&lim)), Err(ArchiveError::TwoNamed { .. })));
+        type Is = fn(&ArchiveError) -> bool;
+        let cases: &[(&str, Is)] = &[
+            ("..\\evil", |e| matches!(e, ArchiveError::DotPart { .. })),
+            ("Mod\\..\\..\\evil", |e| matches!(e, ArchiveError::DotPart { .. })),
+            ("\\evil", |e| matches!(e, ArchiveError::Absolute { .. })),
+            ("\\\\host\\share\\evil", |e| matches!(e, ArchiveError::Absolute { .. })),
+            ("C:\\evil", |e| matches!(e, ArchiveError::Colon { .. })),
+            ("Mod\\\\evil", |e| matches!(e, ArchiveError::EmptyPart { .. })),
+            ("Mod\\inner.zip", |e| matches!(e, ArchiveError::Nested { .. })),
+        ];
+        for (name, is) in cases {
+            let e = Archive::open_memory(zip(&[file(name, b"x")], b""), Some(&lim)).unwrap_err();
+            assert!(is(&e), "{name:?}: {e:?}");
+        }
     }
 
     #[test]

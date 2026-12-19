@@ -503,3 +503,35 @@ fn an_archive_holds_a_mods_package_but_no_other_archive_in_every_format() {
         contained(&s, name);
     }
 }
+
+#[test]
+fn a_name_written_with_windows_separators_unpacks_into_its_folders_in_every_format() {
+    // (a mod zipped by Windows PowerShell 5.1's Compress-Archive or an old zipper: '\' between the parts)
+    for (name, bytes) in every_format(&[("Sprint\\assets\\icon.png", b"png"), ("Sprint\\mod.toml", b"id")]) {
+        let s = Scratch::new("unpack-backslash");
+        let dir = stage(&s, name, &bytes).unwrap_or_else(|e| panic!("{name}: {}", e.text));
+        assert_eq!(files(&dir), ["Sprint/assets/icon.png", "Sprint/mod.toml"], "{name}");
+        assert_eq!(std::fs::read(dir.join("Sprint/assets/icon.png")).unwrap(), b"png", "{name}");
+    }
+    // (a ZIP's folder entries end with the separator too)
+    let s = Scratch::new("unpack-backslash-folders");
+    let entries: [(&str, &[u8]); 3] =
+        [("Sprint\\", b""), ("Sprint\\assets\\", b""), ("Sprint\\assets\\icon.png", b"png")];
+    let zip = crate::zip::make(entries.iter().copied()).expect("a zip");
+    let dir = stage(&s, "mod.zip", &zip).unwrap_or_else(|e| panic!("{}", e.text));
+    assert_eq!(files(&dir), ["Sprint/assets/icon.png"]);
+    assert!(dir.join("Sprint/assets").is_dir());
+}
+
+#[test]
+fn a_name_that_leaves_its_folder_with_windows_separators_is_refused_in_every_format() {
+    let names = ["..\\evil.bin", "Sprint\\..\\..\\evil.bin", "C:\\evil.bin", "\\evil.bin", "\\\\host\\share\\evil.bin"];
+    for evil in names {
+        for (name, bytes) in every_format(&[(evil, b"x")]) {
+            let s = Scratch::new("unpack-backslash-escape");
+            let r = stage(&s, name, &bytes);
+            assert!(failed(&r), "{evil} in {name}: {r:?}");
+            contained(&s, name);
+        }
+    }
+}

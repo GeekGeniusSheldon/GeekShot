@@ -262,7 +262,11 @@ fn check_entry(
     let raw = src.bytes(at + 46, nlen + elen, length).map_err(|_| ArchiveError::NameUnreadable { index })?;
     let (raw_name, extra) = raw.split_at(nlen);
     zip64_extra(extra, &mut size, &mut packed, &mut local).ok_or_else(damaged)?;
-    let name = entry_name(raw_name, flags, extra)?;
+    let mut name = entry_name(raw_name, flags, extra)?;
+    // (a Windows tool's separators, where the limits take them: the name with '/' is what every check below reads)
+    if lim.backslashes {
+        name = name.replace('\\', "/");
+    }
     let problem = |problem| ArchiveError::Entry { name: name.clone(), problem };
 
     // the local header: the same name bytes and method; its data's end

@@ -205,7 +205,7 @@ A refused archive is reported with one of these messages. `<name>` is the entry'
 | `an absolute name: <name>` | Zip the folder's contents with relative paths |
 | `an empty part in <name>` | A `//` in the path: repack |
 | `a "." or ".." part in <name>` | Zip from inside the mod's folder, with no `..` in paths |
-| `a backslash in <name>` | Your tool wrote Windows separators: use another tool (see [Making a package](#making-a-package)) |
+| `a backslash in <name>` | Your tool wrote Windows separators (Windows PowerShell 5.1's `Compress-Archive` does): use another tool (see [Making a package](#making-a-package)). A mod's `.zip` added in the launcher or installed from GameBanana takes them, as a RAR or a 7z does; a package (`.lsmod`) never does |
 | `a ':' (a drive or a stream) in <name>` | Rename the file: `:` is not allowed in names on Windows |
 | `a character Windows refuses in <name>` | Rename the file: no `< > " \| ? *` |
 | `a part that ends with a dot or a space in <name>` | Rename the file or folder |
