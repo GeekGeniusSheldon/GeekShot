@@ -6346,14 +6346,17 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
-        // (one input's Keybind, a game control's: its first input, by its place on the controller)
-        let one = self.listening_node().is_some_and(|n| n.props.pad_one);
+        // (one input's Keybind, a game control's: its first input, by its place on the controller; an ocarina note's
+        // takes the right stick's ways too, `ways`)
+        let (one, ways) =
+            self.listening_node().map_or((false, false), |n| (n.props.pad_one, n.props.pad_one && n.props.ways));
+        let inputs = if ways { binds::chord::NOTE_INPUTS } else { binds::chord::INPUTS };
         let faces = if one { [0; 4] } else { inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES) };
         // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
         // every input it took go)
         let mut quiet = true;
         for pad in inp.pad_trail.iter().chain([inp.pad]) {
-            let pad = pad & binds::chord::INPUTS;
+            let pad = pad & inputs;
             let [was, held_before] = self.chord;
             let held_before = held_before & pad;
             let held = pad & !held_before;
@@ -6367,7 +6370,7 @@ impl Core {
             quiet &= pad == 0;
             if got != 0 && held == 0 {
                 self.set_listening(None);
-                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name(got, faces)));
+                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name_of(got, faces, inputs)));
                 self.dirty_root_of(k);
                 return;
             }
@@ -7093,6 +7096,7 @@ impl Core {
                 ("passInput", p.pass_input),
                 ("banner", p.banner),
                 ("focusEnter", p.focus_enter),
+                ("ways", p.ways),
             ] {
                 if on {
                     props.insert(k.into(), true.into());

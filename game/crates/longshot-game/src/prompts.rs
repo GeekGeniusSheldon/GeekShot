@@ -445,8 +445,9 @@ pub unsafe extern "C" fn game_prompts_layouts_write(
 
 // ---- the texts (game_core::prompts, the engine callbacks' state) ----
 
-/// The ints a `bind` holds: each Switch button's pad input, then its first key, then the movement keys' first keys.
-pub const GAME_PROMPTS_BINDS: usize = 36;
+/// The ints a `bind` holds: each Switch button's pad input, then its first key, then the movement keys' first keys, then
+/// the Ocarina note rows' pad inputs and first keys.
+pub const GAME_PROMPTS_BINDS: usize = 46;
 const _: () = assert!(GAME_PROMPTS_BINDS == BINDS);
 
 /// The controls the C's `bind` holds ([`GAME_PROMPTS_BINDS`] ints).

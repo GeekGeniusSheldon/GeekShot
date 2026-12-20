@@ -11,6 +11,13 @@
 /// DualShock 4's or DualSense's touchpad click; not the sticks' ways (the menu's moves).
 pub const INPUTS: u32 = ((1 << 21) - 1) | (1 << TOUCHPAD);
 
+/// The right stick's four ways (`HOS_PAD_RS_*`), which only the ocarina's notes take (`super::pad_takes`): never in a
+/// chord, only in a note's one input ([`NOTE_INPUTS`]).
+pub const WAYS: u32 = 0xF << crate::pad::RS_UP;
+
+/// The inputs an ocarina note's one input may be: [`INPUTS`] and the right stick's ways.
+pub const NOTE_INPUTS: u32 = INPUTS | WAYS;
+
 /// The inputs each of the game's A, B, X and Y is on now, both its slots (a bit a `HOS_PAD_*`, 0 none): what `a`, `b`,
 /// `x` and `y` name, any one of them (a paddle the player made a second Y fires a chord's `y` too).
 pub type Faces = [u32; 4];
@@ -134,6 +141,15 @@ const NAMED: [(&str, i32); 22] = [
     ("north", NORTH),
 ];
 
+/// The right stick's ways by name ([`WAYS`]: up, down, left, right), read and written only where they are inputs
+/// ([`NOTE_INPUTS`]).
+const WAY_NAMED: [(&str, i32); 4] = [
+    ("rsUp", crate::pad::RS_UP),
+    ("rsDown", crate::pad::RS_DOWN),
+    ("rsLeft", crate::pad::RS_LEFT),
+    ("rsRight", crate::pad::RS_RIGHT),
+];
+
 /// Other names a chord's text may use for an input (the Mods tab's before #4000: `Up`, `LStick`).
 const ALIASES: [(&str, &str); 6] = [
     ("lstick", "ls"),
@@ -144,14 +160,16 @@ const ALIASES: [(&str, &str); 6] = [
     ("right", "dpadRight"),
 ];
 
-/// One part of a chord's text as its canonical name (`"LStick"` is `ls`, `"A"` is `a`), `None` when it names no input.
-fn canonical(part: &str) -> Option<&'static str> {
+/// One part of a chord's text as its canonical name (`"LStick"` is `ls`, `"A"` is `a`), `None` when it names no input
+/// (the right stick's ways only with `ways`).
+fn canonical(part: &str, ways: bool) -> Option<&'static str> {
     let part = part.trim();
     let alias = ALIASES.iter().find(|(a, _)| a.eq_ignore_ascii_case(part)).map(|(_, n)| *n);
+    let way_names = if ways { &WAY_NAMED[..] } else { &[] };
     FACE_NAMES
         .iter()
         .copied()
-        .chain(NAMED.iter().map(|(n, _)| *n))
+        .chain(NAMED.iter().chain(way_names).map(|(n, _)| *n))
         .find(|n| n.eq_ignore_ascii_case(alias.unwrap_or(part)))
 }
 
@@ -159,7 +177,11 @@ fn canonical(part: &str) -> Option<&'static str> {
 /// part names no input or there is none. Faces stay letters: two chords alike here are alike under any layout.
 #[must_use]
 pub fn normal(text: &str) -> Option<Vec<&'static str>> {
-    let mut names = text.split('+').map(canonical).collect::<Option<Vec<_>>>()?;
+    normal_of(text, false)
+}
+
+fn normal_of(text: &str, ways: bool) -> Option<Vec<&'static str>> {
+    let mut names = text.split('+').map(|p| canonical(p, ways)).collect::<Option<Vec<_>>>()?;
     names.sort_unstable();
     names.dedup();
     (!names.is_empty()).then_some(names)
@@ -176,15 +198,23 @@ pub fn valid(text: &str) -> bool {
 /// never be held).
 #[must_use]
 pub fn parse(text: &str, faces: Faces) -> Option<Chord> {
+    parse_of(text, faces, INPUTS)
+}
+
+/// [`parse`] over the inputs `inputs` ([`INPUTS`], or [`NOTE_INPUTS`] for an ocarina note's one input).
+#[must_use]
+pub fn parse_of(text: &str, faces: Faces, inputs: u32) -> Option<Chord> {
     let mut all = 0;
     let mut groups = [0; 4];
-    for name in normal(text)? {
+    for name in normal_of(text, inputs & WAYS != 0)? {
         match FACE_NAMES.iter().position(|f| *f == name) {
             Some(i) => match faces[i] & INPUTS {
                 0 => return None,
                 m => groups[i] = m,
             },
-            None => all |= NAMED.iter().find(|(n, _)| *n == name).and_then(|(_, at)| bit(*at))?,
+            None => {
+                all |= NAMED.iter().chain(&WAY_NAMED).find(|(n, _)| *n == name).and_then(|(_, at)| bit(*at, inputs))?
+            }
         }
     }
     Some(Chord::of(all, groups))
@@ -197,7 +227,14 @@ pub fn parse(text: &str, faces: Faces) -> Option<Chord> {
 /// shortcut's chord, one mask of inputs, would take the other. Bits past [`INPUTS`] are left out; `""` for none.
 #[must_use]
 pub fn name(mask: u32, faces: Faces) -> String {
-    let mask = mask & INPUTS;
+    name_of(mask, faces, INPUTS)
+}
+
+/// [`name`] over the inputs `inputs` ([`INPUTS`], or [`NOTE_INPUTS`] for an ocarina note's one input: the right
+/// stick's ways by [`WAY_NAMED`]'s names).
+#[must_use]
+pub fn name_of(mask: u32, faces: Faces, inputs: u32) -> String {
+    let mask = mask & inputs;
     let positions = [SOUTH, EAST, WEST, NORTH].iter().fold(0, |all, &p| all | 1u32 << p);
     let mut left = mask;
     let mut names = Vec::new();
@@ -208,17 +245,17 @@ pub fn name(mask: u32, faces: Faces) -> String {
             left &= !b;
         }
     }
-    for (n, at) in NAMED {
-        if bit(at).is_some_and(|b| left & b != 0) {
-            names.push(n);
+    for (n, at) in NAMED.iter().chain(&WAY_NAMED) {
+        if bit(*at, inputs).is_some_and(|b| left & b != 0) {
+            names.push(*n);
         }
     }
     names.join("+")
 }
 
-/// The bit of a `HOS_PAD_*` input a chord may hold, `None` for -1 or an input past [`INPUTS`].
-fn bit(at: i32) -> Option<u32> {
-    u32::try_from(at).ok().filter(|&a| a < 32).map(|a| 1u32 << a).filter(|b| INPUTS & b != 0)
+/// The bit of a `HOS_PAD_*` input among `inputs`, `None` for -1 or another input.
+fn bit(at: i32, inputs: u32) -> Option<u32> {
+    u32::try_from(at).ok().filter(|&a| a < 32).map(|a| 1u32 << a).filter(|b| inputs & b != 0)
 }
 
 #[cfg(test)]
@@ -304,6 +341,20 @@ mod tests {
                 assert_eq!(parse(&text, faces).map(|c| c.inputs()), Some(mask), "{text} under {faces:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_right_sticks_ways_are_a_notes_inputs_only() {
+        let ways = [1u32 << 26, 1 << 27, 1 << 28, 1 << 29];
+        for (way, text) in ways.into_iter().zip(["rsUp", "rsDown", "rsLeft", "rsRight"]) {
+            assert_eq!(name_of(way, NINTENDO_FACES, NOTE_INPUTS), text);
+            assert_eq!(parse_of(text, NINTENDO_FACES, NOTE_INPUTS).map(|c| c.inputs()), Some(way));
+            assert_eq!(parse_of(&text.to_uppercase(), NONE, NOTE_INPUTS).map(|c| c.inputs()), Some(way));
+            assert_eq!(name(way, NINTENDO_FACES), "", "no chord holds a way");
+            assert_eq!(parse(text, NINTENDO_FACES), None);
+            assert!(!valid(text));
+        }
+        assert_eq!(name_of(1 << 9, NINTENDO_FACES, NOTE_INPUTS), "l", "a note's buttons as anyone's");
     }
 
     #[test]

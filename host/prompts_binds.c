@@ -17,13 +17,19 @@ static void current_binds(int *bind, int *guide_pads) {
         bind[HOS_SW_N + b] = first_key(&binds, b);
     }
     for (int m = 0; m < 4; m++) bind[BUTTON_BINDS + m] = first_key(&binds, HOS_KEY_MOVE_UP + m);
+    for (int r = 0; r < 5; r++) {   /* (either slot plays the note: the second's when the first is clear) */
+        const int row = HOS_KEY_OC_NOTE_L + r;
+        bind[NOTE_ROW_PAD + r] = binds.pad[row][0] >= 0 ? binds.pad[row][0] : binds.pad[row][1];
+        bind[NOTE_ROW_KEY + r] = first_key(&binds, row);
+    }
     if (guide_pads) {
         for (int b = 0; b < HOS_SW_N; b++)
             guide_pads[b] = bind[b] >= 0 ? bind[b] : binds.pad[b][1];
     }
 }
 
-/* the pad input and first key of each Switch button, then the first movement keys */
+/* the pad input and first key of each Switch button, then the first movement keys, then the Ocarina note rows' pad inputs
+   and first keys */
 void hos_prompts_current_binds(int *bind) {
     current_binds(bind, NULL);
 }

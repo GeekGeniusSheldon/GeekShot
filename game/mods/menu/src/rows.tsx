@@ -303,6 +303,9 @@ function bindSlot(d: SettingsHostDecl, go: Go, slot: number, input: number | str
     settle(d.key, host.bind(d.key, slot, input, false));
 }
 
+/** Whether a binding takes a way of the right stick as its button: an ocarina note's, the only control that does. */
+const takesWays = (key: string): boolean => key.startsWith("bind_note_");
+
 /** A binding's own page's address (bindingOf): its … opens it. */
 const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
   ({ kind: "open", id: `binding:${binding}`, label });
@@ -318,7 +321,7 @@ function BindingRow({ d, s, go, focus }: RowProps) {
   const disabled = s.fixed || s.locked !== "";
   return (
     <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
-      keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" padOff={!b.pad}
+      keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
       onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
       onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
       onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
@@ -406,7 +409,7 @@ function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go
         <Field label={t("Buttons")}>
           {BIND.pad.map((slot, k) => (
             <Keybind key={`pad${slot}`} style={st.bindInput} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
-              pad="one" disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
+              pad="one" ways={takesWays(d.key)} disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
               onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
           ))}
         </Field>

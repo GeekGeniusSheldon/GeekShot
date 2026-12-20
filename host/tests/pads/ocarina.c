@@ -1,6 +1,7 @@
 /* The ocarina note layer (host/nn_hid.c): during the game's button note wait a bound note row drives hos_oc_note_bits and
-   its keys and pad inputs press nothing else; unbound rows, the microphone wait and no wait change nothing; the wait
-   gone stale gives the keys back; the Ocarina controls row's N64 / GameCube plays the notes on A and the right stick. */
+   its keys and pad inputs press nothing else, and a row's column replaces its Switch button's in that column alone;
+   unbound rows, the microphone wait and no wait change nothing; the wait gone stale gives the keys back; a row on a way
+   of the right stick plays its note there and takes the stick from the camera while the ocarina waits. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdarg.h>
 #include <stdio.h>
@@ -66,12 +67,10 @@ static int held[256];
 static int key(int vk) { return held[vk & 255]; }
 static int oc_menu, oc_front = 1;   /* (oc_pad_word shares read_input's gates: the Insert menu, the pads held after it, the window) */
 int rx_option(int id, int otherwise) { return id == 1 ? oc_menu : otherwise; }
-/* (the game's settings by field, as the host reads them: the Ocarina controls row, 1 N64 / GameCube; the Invert camera
-   rows, which the right stick's ways undo) */
-static int oc_stick, oc_invert_x, oc_invert_y;
+/* (the game's settings by field, as the host reads them: the Invert camera rows, which the right stick's ways undo) */
+static int oc_invert_x, oc_invert_y;
 static int setting_value(const char *field, int otherwise) {
-    return !strcmp(field, "ocarina_controls") ? oc_stick : !strcmp(field, "invert_camera_x") ? oc_invert_x
-         : !strcmp(field, "invert_camera_y") ? oc_invert_y : otherwise;
+    return !strcmp(field, "invert_camera_x") ? oc_invert_x : !strcmp(field, "invert_camera_y") ? oc_invert_y : otherwise;
 }
 /* (host/game_settings.h's reader: a field of the game's snapshot, game/settings_abi.h, or the compile stops) */
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
@@ -150,7 +149,7 @@ int main(int argc, char **argv) {
     CHECK((hos_oc_note_bits & (1ULL << 1)) != 0);
     CHECK(!bound_down(HOS_KEY_MOVE_LEFT, 0));
     /* (c) the (L) note's pad input is the l row's (both HOS_PAD_LSHOULDER by default): during the wait the pad
-       gives the note, not L, while l's own key 'Q' still gives L */
+       gives the note, not L; and the row has a key too (NumPad 0), so l's own key 'Q' gives no L either */
     hos_oc_wait = 1;
     release();
     pad_raw_now = 1 << HOS_PAD_LSHOULDER;
@@ -159,7 +158,7 @@ int main(int argc, char **argv) {
     CHECK((pad_bits(1ULL << HOS_PAD_LSHOULDER) & (1ULL << HOS_SW_L)) == 0);
     held['Q'] = 1;
     oc_notes();
-    CHECK((switch_bits() & (1ULL << HOS_SW_L)) != 0);
+    CHECK((switch_bits() & (1ULL << HOS_SW_L)) == 0);
     pad_raw_now = 0;
     /* (d) wait off: the note bits are clear and nothing is consumed */
     hos_oc_wait = 0;
@@ -179,7 +178,7 @@ int main(int argc, char **argv) {
     held[VK_NUMPAD2] = held['Q'] = held['E'] = 1;   /* the (R) note; keys of the l and a rows */
     oc_notes();
     const uint64_t raww = switch_bits();
-    CHECK((raww & (1ULL << HOS_SW_L)) && (raww & (1ULL << HOS_SW_A)));   /* the physical presses are real */
+    CHECK(!(raww & (1ULL << HOS_SW_L)) && !(raww & (1ULL << HOS_SW_A)));   /* (the rows' keys replace the buttons' keys) */
     const uint64_t w = oc_pad_word(raww);
     CHECK((w & (1ULL << HOS_SW_R)) && !(w & (1ULL << HOS_SW_L)) && !(w & (1ULL << HOS_SW_A)));
     CHECK((w & (1ULL << HOS_SW_X)) == 0 && (w & (1ULL << HOS_SW_Y)) == 0);
@@ -187,13 +186,14 @@ int main(int argc, char **argv) {
     hos_oc_wait = 2;
     oc_notes();
     CHECK(oc_pad_word(raww) == raww);
-    /* (h) the lesson kind (2) teaches the game's own note buttons: they stay, the remaps go over them */
+    /* (h) the song lesson (kind 2) as any other wait: the icons show the rows' inputs there too, so the buttons the rows
+       replace play nothing */
     hos_oc_wait = 1;
-    oc_notes();
     hos_oc_last_kind = 2;
-    CHECK((oc_pad_word(raww) & (1ULL << HOS_SW_R)) != 0 && (oc_pad_word(raww) & (1ULL << HOS_SW_L)) != 0);
+    oc_notes();
+    CHECK(switch_bits() == raww);
+    CHECK((oc_pad_word(raww) & (1ULL << HOS_SW_R)) != 0 && (oc_pad_word(raww) & (1ULL << HOS_SW_L)) == 0);
     hos_oc_last_kind = 1;
-    CHECK((oc_pad_word(raww) & (1ULL << HOS_SW_L)) == 0);
     /* (i) a mouse button is never a note: a note row does not accept one */
     game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1, VK_LBUTTON);
     CHECK(game_binding(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1) == 0);
@@ -259,60 +259,120 @@ int main(int argc, char **argv) {
     hos_oc_wait = 1, hos_oc_beat++;       /* and a live action re-arms the guard */
     oc_notes();
     CHECK((oc_pad_word(raw2) & (1ULL << HOS_SW_R)) && !(oc_pad_word(raw2) & (1ULL << HOS_SW_L)));
-    /* (l) the Ocarina controls row's N64 / GameCube (kingo's, #1303): the right stick plays R (F) down, A (A) right, Y (B)
-       left, X (high D) up, and the A button the low D (L), as the N64's A and C buttons did; the stick is the notes' while
-       the wait is on */
-    oc_stick = 1, hos_oc_wait = 1;
+    /* (l) a note row on a way of the right stick (binds pad_takes: the note rows alone take one), as the N64's C buttons
+       played them (kingo's #1303 layout: R (F) down, A (A) right, Y (B) left, X (high D) up): the way plays its note, in
+       the song lesson too, and while the wait is on the stick is the notes', pads_read giving the camera nothing */
+    hos_oc_wait = 1;
     release();
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, -1);   /* (the (L) row: its key alone from here, (a)'s LB let go) */
     static const int way[4] = {HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
     static const uint64_t row_sw[4] = {1ULL << HOS_SW_R, 1ULL << HOS_SW_A, 1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
-    for (int k = 0; k < 4; k++) {
-        hos_oc_beat++;
-        pad_raw_now = 1 << way[k];
-        oc_notes();
-        CHECK(hos_oc_note_bits == 1ULL << (k + 1));
-        CHECK((oc_consumed_pads & HOS_PAD_RS_MASK) == HOS_PAD_RS_MASK);   /* (pads_read gives the camera nothing) */
-        CHECK(oc_pad_word(0) == row_sw[k]);
+    for (int k = 0; k < 4; k++) game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R + k, 0, way[k]);
+    for (int kind = 1; kind <= 2; kind++) {
+        hos_oc_last_kind = kind;
+        for (int k = 0; k < 4; k++) {
+            hos_oc_beat++;
+            pad_raw_now = 1 << way[k];
+            oc_notes();
+            CHECK(hos_oc_note_bits == 1ULL << (k + 1));
+            CHECK(hos_oc_note_pad_bits == 1ULL << (k + 1));
+            CHECK((oc_consumed_pads & HOS_PAD_RS_MASK) == HOS_PAD_RS_MASK);   /* (every bound way: pads_read zeroes the stick) */
+            CHECK(oc_pad_word(0) == row_sw[k]);
+        }
     }
-    hos_oc_beat++;
-    pad_raw_now = 0;
-    oc_notes();
-    const uint64_t a_word = oc_pad_word(1ULL << HOS_SW_A);   /* the A button: the low D, not the A note */
-    CHECK((a_word & (1ULL << HOS_SW_L)) && !(a_word & (1ULL << HOS_SW_A)));
-    /* the Switch 2 note buttons play nothing there (the numpad's bound rows above are let go), other buttons pass */
-    const uint64_t sw_notes = 1ULL << HOS_SW_L | 1ULL << HOS_SW_R | 1ULL << HOS_SW_Y | 1ULL << HOS_SW_X;
-    CHECK(oc_pad_word(sw_notes) == 0);
-    CHECK(oc_pad_word(1ULL << HOS_SW_B) == 1ULL << HOS_SW_B);
-    hos_oc_last_kind = 2;   /* the song lesson too: the N64's layout, A the low D, L R Y X nothing */
-    CHECK(oc_pad_word(1ULL << HOS_SW_A) == 1ULL << HOS_SW_L);
-    CHECK(oc_pad_word(sw_notes) == 0);
-    hos_oc_beat++;
-    pad_raw_now = 1 << HOS_PAD_RS_UP;
-    oc_notes();
-    CHECK(oc_pad_word(1ULL << HOS_SW_X) == 1ULL << HOS_SW_X);   /* (the high D from the stick only) */
     hos_oc_last_kind = 1;
-    hos_oc_beat++;
-    pad_raw_now = 1 << HOS_PAD_RS_RIGHT;   /* the A note and the A button together: both notes */
-    oc_notes();
-    CHECK((oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_A)) && (oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_L)));
-    /* a note row the player bound still plays with it (the (R) row's NumPad 2) */
+    /* the ways' rows replace their Switch buttons' controller inputs (the per-column rule): the controller's A plays no
+       A note; L, whose row has no pad input, still plays on its button */
     hos_oc_beat++;
     pad_raw_now = 0;
-    held[VK_NUMPAD2] = 1;
     oc_notes();
-    CHECK(oc_pad_word(0) == 1ULL << HOS_SW_R);
-    release();
-    /* the row on Switch 2: the stick plays nothing and stays the camera's, and the A button is no low D */
-    oc_stick = 0, hos_oc_beat++;
+    CHECK(oc_consumed_pads & (1ULL << sampled_pad(HOS_SW_A, 0)));
+    CHECK(!(oc_consumed_pads & (1ULL << sampled_pad(HOS_SW_L, 0))));
+    /* one way bound: the whole stick is the notes' while the wait is on */
+    for (int k = 1; k < 4; k++) game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R + k, 0, -1);
+    hos_oc_beat++;
+    oc_notes();
+    CHECK((oc_consumed_pads & HOS_PAD_RS_MASK) == 1ULL << HOS_PAD_RS_DOWN);
+    /* none bound: the stick plays nothing and stays the camera's */
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R, 0, -1);
+    hos_oc_beat++;
     pad_raw_now = 1 << HOS_PAD_RS_DOWN;
     oc_notes();
     CHECK(!(hos_oc_note_bits & (1ULL << 1)) && !(oc_consumed_pads & HOS_PAD_RS_MASK));
-    CHECK(!(oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_L)));
-    /* the ocarina put away: the stick is the camera's again */
-    oc_stick = 1, hos_oc_wait = 0;
+    /* the ocarina put away: the stick is the camera's again, the row bound or not */
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R, 0, HOS_PAD_RS_DOWN);
+    hos_oc_wait = 0;
     oc_notes();
     CHECK(hos_oc_note_bits == 0 && !(oc_consumed_pads & HOS_PAD_RS_MASK));
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R, 0, -1);
     pad_raw_now = 0;
+    /* (n) a note row's column replaces its Switch button's in that column alone (#4349): a row with a key leaves the
+       controller's button playing its note, a row with a pad input leaves the button's keys playing it; the song lesson
+       as any other wait */
+    hos_oc_last_kind = 1;
+    for (int r = HOS_KEY_OC_NOTE_L; r <= HOS_KEY_OC_NOTE_X; r++) game_bind(HOS_BIND_KEY, r, 0, 0);
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, -1);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_R, 0, VK_NUMPAD2);     /* the (R) row: a key alone */
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_Y, 0, HOS_PAD_DOWN);   /* the (Y) row: a pad input alone */
+    game_bind(HOS_BIND_KEY, HOS_SW_Y, 0, 'F');                      /* (Y on a key: the mouse's buttons are read apart) */
+    hos_oc_wait = 1, hos_oc_beat++;
+    release();
+    oc_notes();
+    const int r_pad = binds.pad[HOS_SW_R][0], y_pad = binds.pad[HOS_SW_Y][0];
+    CHECK(r_pad >= 0 && y_pad >= 0 && y_pad != HOS_PAD_DOWN);
+    const uint64_t sw_r = 1ULL << HOS_SW_R, sw_y = 1ULL << HOS_SW_Y;
+    for (int lesson = 0; lesson < 2; lesson++) {
+        hos_oc_last_kind = lesson ? 2 : 1;
+        release(), pad_raw_now = 1 << r_pad;   /* the controller's R: its column has no row input */
+        oc_notes();
+        CHECK(oc_pad_word(pad_bits(pad_raw_now) | switch_bits()) & sw_r);
+        release(), pad_raw_now = 0, held['R'] = 1;   /* R's key: the row's key plays the note in its place */
+        oc_notes();
+        CHECK(!(oc_pad_word(pad_bits(0) | switch_bits()) & sw_r));
+        held[VK_NUMPAD2] = 1;
+        oc_notes();
+        CHECK(oc_pad_word(pad_bits(0) | switch_bits()) & sw_r);
+        release(), held['F'] = 1;   /* Y's key: its column has no row input */
+        oc_notes();
+        CHECK(oc_pad_word(pad_bits(0) | switch_bits()) & sw_y);
+        release(), pad_raw_now = 1 << y_pad;   /* the controller's Y: the row's pad input plays the note in its place */
+        oc_notes();
+        CHECK(!(oc_pad_word(pad_bits(pad_raw_now) | switch_bits()) & sw_y));
+        pad_raw_now = 1 << HOS_PAD_DOWN;
+        oc_notes();
+        const uint64_t down = oc_pad_word(pad_bits(pad_raw_now) | switch_bits());
+        CHECK((down & sw_y) && !(down & (1ULL << HOS_SW_DOWN)));
+    }
+    hos_oc_last_kind = 1, hos_oc_wait = 0, pad_raw_now = 0;
+    release();
+    oc_notes();
+    /* (o) a Toggle (the Controls page's hold toggles, hold_toggle_apply) latched on a note's Switch button before the
+       ocarina came out: when the note's row replaces an input of that button, the latch plays no note while the wait
+       lasts (the retired row's N64 / GameCube kept it out too); a latch made during the wait, by an input the row leaves
+       to the button, plays it as before, and with no row the latch is the game's button as before */
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_R, 0, 0);
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R, 0, HOS_PAD_RS_DOWN);   /* the (R) row on the stick: R's controller input replaced */
+    toggles.latched = sw_r;   /* (R latched before the wait: the shield) */
+    oc_notes();
+    CHECK(oc_pad_word(sw_r) == sw_r);   /* no wait: the game's R */
+    hos_oc_wait = 1, hos_oc_beat++;
+    oc_notes();
+    CHECK(!(oc_pad_word(sw_r) & sw_r));   /* the latch carried in plays no F */
+    oc_notes();
+    CHECK(!(oc_pad_word(sw_r) & sw_r));   /* nor at the next read */
+    toggles.latched = 0;   /* let go, then latched again in the wait by R's key (the column the row leaves to R) */
+    oc_notes();
+    toggles.latched = sw_r;
+    oc_notes();
+    CHECK(oc_pad_word(sw_r) & sw_r);
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_R, 0, -1);   /* no row on R: a latch carried in is the game's R */
+    hos_oc_wait = 0;
+    oc_notes();
+    hos_oc_wait = 1, hos_oc_beat++;
+    oc_notes();
+    CHECK(oc_pad_word(sw_r) & sw_r);
+    toggles.latched = 0, hos_oc_wait = 0;
+    oc_notes();
     /* (m) the stick's ways as pads_read makes them: past half way by its main axis, as the player holds it (the
        Invert camera rows, which pads_read's readers already applied, undone), nothing near the middle */
     {
@@ -329,6 +389,22 @@ int main(int argc, char **argv) {
         CHECK(pad_right_stick_way(right) == 1ULL << HOS_PAD_RS_LEFT);
         oc_invert_x = 0;
         CHECK((pad_right_stick_way(up) & ~(uint64_t)HOS_PAD_RS_MASK) == 0);   /* (bits no control binds) */
+        /* a way held (the last read's, pad_raw_now) stays until its axis comes back under 30 percent, as the left
+           stick's (pad_left_stick_way): a stick turned from down toward right crosses the diagonal as one note, not
+           down, right, down */
+        const int32_t down_right[4] = {0, 0, 22000, -20000}, right_down[4] = {0, 0, 20000, -22000};
+        const int32_t eased[4] = {0, 0, 30000, -9000};
+        pad_raw_now = 1 << HOS_PAD_RS_DOWN;
+        CHECK(pad_right_stick_way(down_right) == 1ULL << HOS_PAD_RS_DOWN);
+        pad_raw_now = 1 << HOS_PAD_RS_RIGHT;
+        CHECK(pad_right_stick_way(right_down) == 1ULL << HOS_PAD_RS_RIGHT);
+        pad_raw_now = 1 << HOS_PAD_RS_DOWN;
+        CHECK(pad_right_stick_way(eased) == 1ULL << HOS_PAD_RS_RIGHT);   /* (down let go: the way it leans most) */
+        oc_invert_y = 1;   /* (held as the player holds it: read inverted, pushed down) */
+        const int32_t read_up[4] = {0, 0, 22000, 20000};
+        CHECK(pad_right_stick_way(read_up) == 1ULL << HOS_PAD_RS_DOWN);
+        oc_invert_y = 0;
+        pad_raw_now = 0;
     }
     return LS_DONE();
 }

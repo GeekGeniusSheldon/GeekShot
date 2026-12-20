@@ -21,7 +21,7 @@ const DEVELOPER_MODS: [&str; 3] = ["developer", "fps-counter", "mod-inspector"];
 const DEVELOPER_TABS: [&str; 2] = ["debug", "recordings"];
 
 /// Names: the same in every language.
-const NAMES: [&str; 46] = [
+const NAMES: [&str; 44] = [
     "A",
     "B",
     "X",
@@ -66,8 +66,6 @@ const NAMES: [&str; 46] = [
     "Vanilla",
     "Longshot",
     "DLAA before the bloom",
-    "Switch 2",
-    "N64 / GameCube",
 ];
 
 /// Texts some languages write the same as English (their strings file leaves them out): the languages that may.

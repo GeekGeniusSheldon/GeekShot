@@ -202,7 +202,6 @@ preset.
 | | Invert camera Y | Off, On | Off |
 | | Invert aiming X | Same as camera, Off, On (the right stick's left and right while you aim with ZR held: the slingshot, bow, hookshot and longshot) | Same as camera |
 | | Invert aiming Y | Same as camera, Off, On (its up and down while you aim) | Same as camera |
-| | Ocarina controls | Switch 2 (the notes on L, R, A, Y and X), N64 / GameCube (A plays the low D and the right stick the other four, as the C buttons did: down F, right A, left B, up the high D; while the instrument is out the stick plays notes instead of turning the camera, and L, R, Y and X play none). The note bindings still play with either | Switch 2 |
 | | Vibration | Auto, Basic, Off | Auto |
 | | Vibration strength | 25% to 200%, in steps of 25 | 100% |
 | | Test vibration | an action: Confirm buzzes the controller used last; the value says what plays it | Motors |
@@ -720,7 +719,16 @@ If a new binding is already in use, the menu names the other and asks: Rebind re
 one. A row whose key or chord another binding uses says so in its help. A control's **Toggle** makes a Switch button
 stay held from one press to the next (off by default), and Sprint run from a press until you stop or the next press
 instead of while held (on by default), when the Controls tab's Sprint setting is On. The five note rows (the
-instrument's notes) are unset until you bind them to inputs of your own.
+instrument's notes) are unset until you bind them to inputs of your own. A bound note row plays its note instead of
+the button, in the song lessons too: its key in place of the button's keys, its pad input in place of the button's
+controller input, so a row bound on one leaves the button playing on the other. The note rows also take a direction of
+the right stick (RS up, down, left, right; no other control does), to play the notes as the N64's C buttons did, for
+example the low D on A and F, A, B and the high D on RS down, right, left and up. While the instrument is out, a note on
+the stick takes the whole right stick from the camera. The notes on the staff and the line under it show each note's
+input: its key with the keyboard's prompts, its pad input with a controller's, a disc with an arrow for a stick
+direction. A profile that had the old Ocarina controls setting on N64 / GameCube gets those bindings once, where a note
+row has room: the low D on the inputs A was on then (they stay there if A moves later, with another controller on Layout
+preset Auto), F, A, B and the high D on the stick. The keyboard keeps each note on its button's key.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
 Point at an entry and left-click to choose it (A), right-click to go back (B); a click on a button prompt at the bottom

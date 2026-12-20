@@ -184,20 +184,6 @@ abi = ["host"]
 place = { tab = "controls", section = "controller", order = 52 }
 
 [[settings]]
-id = "ocarina_controls"
-type = "choice"
-options = [
-  { label = "Switch 2", hint = "The ocarina's notes on L, R, A, Y and X, as the game has them." },
-  { label = "N64 / GameCube", hint = "A and the right stick play the notes, as A and the C buttons did: A plays the low D, and the stick pushed down plays F, right A, left B and up the high D. While the ocarina is out, the stick plays notes instead of turning the camera, and L, R, Y and X play none." },
-]
-label = "Ocarina controls"
-help = "Which buttons play the ocarina's notes. The Ocarina note rows of the Bindings page still play theirs with either."
-store = "options"
-presetExempt = true
-abi = ["host"]
-place = { tab = "controls", section = "controller", order = 55 }
-
-[[settings]]
 id = "camera_speed"
 type = "slider"
 min = 50
@@ -1020,6 +1006,7 @@ place = { tab = "controls_page", section = "bindings", order = 260 }
 id = "bind_note_l"
 type = "binding"
 label = "Ocarina note (L)"
+help = "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera."
 pad = true
 store = "options"
 presetExempt = true
@@ -1029,6 +1016,7 @@ place = { tab = "controls_page", section = "bindings", order = 270 }
 id = "bind_note_r"
 type = "binding"
 label = "Ocarina note (R)"
+help = "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera."
 pad = true
 store = "options"
 presetExempt = true
@@ -1038,6 +1026,7 @@ place = { tab = "controls_page", section = "bindings", order = 280 }
 id = "bind_note_a"
 type = "binding"
 label = "Ocarina note (A)"
+help = "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera."
 pad = true
 store = "options"
 presetExempt = true
@@ -1047,6 +1036,7 @@ place = { tab = "controls_page", section = "bindings", order = 290 }
 id = "bind_note_y"
 type = "binding"
 label = "Ocarina note (Y)"
+help = "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera."
 pad = true
 store = "options"
 presetExempt = true
@@ -1056,6 +1046,7 @@ place = { tab = "controls_page", section = "bindings", order = 300 }
 id = "bind_note_x"
 type = "binding"
 label = "Ocarina note (X)"
+help = "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera."
 pad = true
 store = "options"
 presetExempt = true

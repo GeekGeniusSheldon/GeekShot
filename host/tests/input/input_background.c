@@ -81,6 +81,8 @@ static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no
 static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input waited after the menu"); return 0; }
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
+static uint64_t oc_replaced_sw, oc_latched_in;   /* (oc_notes: a Toggle latched before the wait, oc_pad_word) */
+static int oc_waited;
 volatile uint64_t hos_oc_note_bits;
 volatile uint64_t hos_oc_note_pad_bits;
 static int hos_oc_wait, hos_oc_last_kind;   /* (the game's note wait, as the fixture's game_note_wait answers it) */

@@ -720,6 +720,10 @@ volatile uint64_t hos_oc_note_bits;
 volatile uint64_t hos_oc_note_pad_bits;   /* (the notes the pads alone play: behind other windows, oc_pad_word) */
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
+/* (the note buttons whose row replaces an input of theirs, and the Toggle latches the wait began with and still holds:
+   oc_notes; such a latch plays no note, oc_pad_word) */
+static uint64_t oc_replaced_sw, oc_latched_in;
+static int oc_waited;
 
 /* The shortcut owns its physical inputs. Keep the other assignments so clearing the shortcut restores them. */
 static uint64_t hud_pad_mask(void) {
@@ -964,33 +968,35 @@ static int xbox_mode_on(int64_t now) {
 #endif
 }
 
-/* (longshot) The right stick pushed past half way, by its main axis, as an input of its own (HOS_PAD_RS_*), the way the
-   player holds it: the Invert camera rows undone, so up is up. Only the Ocarina controls row's N64 / GameCube plays them
-   (oc_notes); no control binds them */
+/* (longshot) A stick pushed one way, as an input of its own: the bit of up, down, left or right from `up` on (HOS_PAD_LS_UP
+   or HOS_PAD_RS_UP, both in that order). x and y as the player holds it (y up). A way is taken once the stick is past
+   half its travel, the way it leans most, and held (held: the last read's) until that axis comes back under 30 percent,
+   so a stick resting near the line or turning toward a diagonal does not press again */
+static uint64_t stick_way(int32_t x, int32_t y, uint64_t held, int up) {
+    enum { ON = 16384, OFF = 9830 };
+    const int down = up + 1, left = up + 2, right = up + 3;
+    if (held & 1ULL << up && y > OFF) return 1ULL << up;
+    if (held & 1ULL << down && y < -OFF) return 1ULL << down;
+    if (held & 1ULL << left && x < -OFF) return 1ULL << left;
+    if (held & 1ULL << right && x > OFF) return 1ULL << right;
+    const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax <= ON && ay <= ON) return 0;
+    return 1ULL << (ax > ay ? (x > 0 ? right : left) : (y > 0 ? up : down));
+}
+
+/* (longshot) The right stick's ways (HOS_PAD_RS_*), as the player holds it: the Invert camera rows undone, so up is up.
+   Only the Ocarina note rows bind them (game/crates/binds: pad_takes), and they play the notes (oc_notes); held: the
+   last read's (pad_raw_now) */
 static uint64_t pad_right_stick_way(const int32_t s[4]) {
     int32_t x = s[2], y = s[3];
     if (HOS_SETTING(invert_camera_x, 0)) x = -x;
     if (HOS_SETTING(invert_camera_y, 0)) y = -y;
-    const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
-    if (ax <= 16384 && ay <= 16384) return 0;
-    return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_RS_RIGHT : HOS_PAD_RS_LEFT) : (y > 0 ? HOS_PAD_RS_UP : HOS_PAD_RS_DOWN));
+    return stick_way(x, y, (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_RS_MASK, HOS_PAD_RS_UP);
 }
 
-/* (longshot) The left stick pushed one way, as an input of its own (HOS_PAD_LS_*) the Insert menu moves on as on the
-   D-pad (gpu/vk/vk_ui_keys.h pad_ways); no control binds it. x and y as the game has them (dead zone and range applied,
-   y up). A way is taken once the stick is past half its travel, the way it leans most, and held (held: the last read's)
-   until that axis comes back under 30 percent, so a stick resting near the line or turning toward a diagonal does not
-   press again */
-static uint64_t pad_left_stick_way(int32_t x, int32_t y, uint64_t held) {
-    enum { ON = 16384, OFF = 9830 };
-    if (held & 1ULL << HOS_PAD_LS_UP && y > OFF) return 1ULL << HOS_PAD_LS_UP;
-    if (held & 1ULL << HOS_PAD_LS_DOWN && y < -OFF) return 1ULL << HOS_PAD_LS_DOWN;
-    if (held & 1ULL << HOS_PAD_LS_LEFT && x < -OFF) return 1ULL << HOS_PAD_LS_LEFT;
-    if (held & 1ULL << HOS_PAD_LS_RIGHT && x > OFF) return 1ULL << HOS_PAD_LS_RIGHT;
-    const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
-    if (ax <= ON && ay <= ON) return 0;
-    return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_LS_RIGHT : HOS_PAD_LS_LEFT) : (y > 0 ? HOS_PAD_LS_UP : HOS_PAD_LS_DOWN));
-}
+/* (longshot) The left stick's ways (HOS_PAD_LS_*), which the Insert menu moves on as on the D-pad (gpu/vk/vk_ui_keys.h
+   pad_ways); no control binds them. x and y as the game has them (dead zone and range applied, y up) */
+static uint64_t pad_left_stick_way(int32_t x, int32_t y, uint64_t held) { return stick_way(x, y, held, HOS_PAD_LS_UP); }
 
 /* (longshot) On a mod's page of the pause or Select menu the arrow keys are the left stick, as W, A, S and D are by their
    bindings: in play they are the camera's, which a page has none of. The stick itself, if pushed, stays. */
@@ -1057,7 +1063,8 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     }
     raw |= pad_right_stick_way(s);
     raw |= pad_left_stick_way(s[0], s[1], (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_LS_MASK);
-    /* (while the ocarina waits for a note and the stick plays them: the stick is the notes', not the camera's) */
+    /* (while the ocarina waits for a note and a note row is on a way of the right stick: the stick is the notes', not the
+       camera's, as on the N64, whose C buttons played them) */
     if (oc_consumed_pads & HOS_PAD_RS_MASK) s[2] = s[3] = 0;
     InterlockedExchange(&pad_raw_now, (LONG)raw);
     ff_pad_poll(raw);   /* (a trigger going down at this poll is a press of Fast-forward toggle's) */
@@ -1474,35 +1481,42 @@ static void oc_notes(void) {
        cancelled does not keep eating the shared keys; the game side ends it and logs the change) */
     const int wait = game_note_wait_poll();
     memset(oc_consumed_keys, 0, sizeof oc_consumed_keys);
-    oc_consumed_pads = 0;
+    oc_consumed_pads = oc_replaced_sw = 0;
     uint64_t bits = 0, pad_bits = 0;
     if (wait != 1) {
         hos_oc_note_bits = hos_oc_note_pad_bits = 0;
+        oc_latched_in = 0, oc_waited = 0;
         return;
     }
+    /* (the last read's latches, hold_toggle_apply: at the wait's first read those it began with, then those still held) */
+    oc_latched_in = oc_waited ? oc_latched_in & toggles.latched : toggles.latched;
+    oc_waited = 1;
+    /* (a row's pad input may be a way of the right stick, HOS_PAD_RS_*: only the note rows take one, binds pad_takes) */
     const uint64_t raw = pad_raw_now & ~(pad_after_menu | hud_pad_mask());
-    /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): the right stick's way that plays each note
-       row (L, R, A, Y, X). The remake's notes rise L, R, A, Y, X (low D, F, A, B, high D: Saria's Song is R A Y), so as
-       the C buttons did: R (F) down, A (A) right, Y (B) left, X (high D) up; L (low D) is the A button's, as on the N64
-       (oc_pad_word). -1: none */
-    static const signed char oc_stick_note[5] = {-1, HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
-    const int stick = HOS_SETTING(ocarina_controls, 0) == 1;
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;
         int pad = 0;
         for (int k = 0; k < 2 && !pad; k++)
             if (sampled_pad(row, k) >= 0 && (raw >> sampled_pad(row, k) & 1)) pad = 1;
-        if (!pad && stick && oc_stick_note[i] >= 0 && (raw >> oc_stick_note[i] & 1)) pad = 1;
         if (pad || bound_down(row, 0)) bits |= 1ULL << i;
         if (pad) pad_bits |= 1ULL << i;
     }
-    if (stick) oc_consumed_pads |= HOS_PAD_RS_MASK;   /* (the stick is the notes' while the ocarina waits: pads_read) */
+    /* (a row's column replaces its note's Switch button in that column alone, in every wait, the song lesson's too: a pad
+       input set takes the button's pad inputs, a key set its keys, the mouse's buttons among them; the other column's
+       inputs of the button play its note on, oc_pad_word) */
+    static const int note_sw[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_A, HOS_SW_Y, HOS_SW_X};
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;
+        const int pads = sampled_pad(row, 0) >= 0 || sampled_pad(row, 1) >= 0;
+        const int keys = sampled_key(row, 0) > 0 || sampled_key(row, 1) > 0;
+        if (pads || keys) oc_replaced_sw |= 1ULL << note_sw[i];
         for (int k = 0; k < 2; k++) {
             if (sampled_pad(row, k) >= 0) oc_consumed_pads |= 1ULL << sampled_pad(row, k);
             const int vk = sampled_key(row, k);
             if (vk > 0 && mouse_vk_slot(vk) < 0) oc_consumed_keys[vk] = 1;
+            const int sw_pad = sampled_pad(note_sw[i], k), sw_vk = sampled_key(note_sw[i], k);
+            if (pads && sw_pad >= 0) oc_consumed_pads |= 1ULL << sw_pad;
+            if (keys && sw_vk > 0) oc_consumed_keys[sw_vk] = 1;
         }
     }
     hos_oc_note_bits = bits, hos_oc_note_pad_bits = pad_bits;
@@ -1532,26 +1546,12 @@ static uint64_t oc_pad_word(uint64_t buttons) {
     const uint64_t notes = front ? hos_oc_note_bits : hos_oc_note_pad_bits;
     static const uint64_t note_to[5] = {1ULL << HOS_SW_L, 1ULL << HOS_SW_R, 1ULL << HOS_SW_A,
                                         1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
-    /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): only the N64's layout plays, in every wait,
-       the song lesson's too: the A button the low D (the L note), the right stick the other four (oc_notes), and the note
-       rows the player bound. The Switch 2 note buttons play nothing, so a lesson can't take an L, R, Y or X pressed for
-       something else */
-    if (HOS_SETTING(ocarina_controls, 0) == 1) {
-        uint64_t n64 = buttons & ~(note_to[0] | note_to[1] | note_to[2] | note_to[3] | note_to[4]);
-        if (buttons & note_to[2]) n64 |= note_to[0];
-        for (int i = 0; i < 5; i++)
-            if (notes & (1ULL << i)) n64 |= note_to[i];
-        return n64;
-    }
-    uint64_t w = buttons;
-    for (int i = 0; i < 5; i++) {
-        const int row = HOS_KEY_OC_NOTE_L + i;
-        if (sampled_pad(row, 0) < 0 && sampled_pad(row, 1) < 0 && !sampled_key(row, 0) && !sampled_key(row, 1))
-            continue;   /* (unset: that button plays on) */
-        /* (kind 2, the song lesson, teaches the game's own note buttons: the remap adds to them, never replaces) */
-        if (game_note_kind() != 2) w &= ~note_to[i];
+    /* (the Switch buttons' inputs a row replaces never reached buttons: oc_notes marked them consumed, so the rows' notes
+       go over the rest. A Toggle latched on such a button before the wait, which the toggles put back after, plays no
+       note: it was no press of the note) */
+    uint64_t w = buttons & ~(oc_latched_in & oc_replaced_sw);
+    for (int i = 0; i < 5; i++)
         if (notes & (1ULL << i)) w |= note_to[i];
-    }
     return w;
 }
 
@@ -1617,6 +1617,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
         memset(mouse_counts, 0, sizeof mouse_counts);   /* (the player's mouse is not read in this one: no press counts, and the click that brings it back is nobody's) */
         memset(mouse_armed, 0, sizeof mouse_armed);
         mouse_carried = 0;
+        oc_consumed_pads = 0;   /* (no notes read in this one: the right stick the camera's again, pads_read) */
         goto done;
     }
     oc_notes();   /* (marks the note rows' inputs consumed before the pads and keys below are read) */

@@ -1,4 +1,4 @@
-# The host's button prompts (tests/README.md): the ocarina's note icons by the Ocarina controls row (#1303).
+# The host's button prompts (tests/README.md): the ocarina's note icons by the Ocarina note rows (#4349).
 ls_test(note_icons SOURCES note_icons.cpp note_icons.c CUTS prompts_switch_buttons prompts_texture_runs FLAGS -Wno-unused-function
         WARN)
 # (batch 31-32: a mod's size table merged with the prompts'; the font's entry raised, #1109 #1192)
@@ -40,7 +40,7 @@ foreach(c found later changed none tries missed_look moved no_tail no_tail_runs)
           INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
 endforeach()
 ls_test(prompts_layouts_live SOURCES layouts_live.c NO_DOCTEST CUTS prompts_live INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
-# (the Ocarina controls row's N64 / GameCube in play: the font written live, the layouts again; the hint's spacing, #1303)
+# (the Ocarina note rows in play: the font written live, the layouts again; the hint's spacing, #4349)
 ls_test(prompts_ocarina_row_live SOURCES ocarina_row_live.c NO_DOCTEST CUTS prompts_live INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(prompts_hint_shift SOURCES hint_shift.c NO_DOCTEST CUTS prompts_switch_buttons prompts_hint_shift FLAGS -std=c11 WARN)
 ls_test(prompts_layouts_tail SOURCES layouts_tail.c NO_DOCTEST CUTS prompts_run_type prompts_layout_tail INCLUDES "${REPO}/host"

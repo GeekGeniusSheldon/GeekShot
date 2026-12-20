@@ -175,7 +175,7 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
     };
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
     if p.pad_held {
-        inp.pad = raw & binds::chord::INPUTS;
+        inp.pad = raw & binds::chord::NOTE_INPUTS; // (the right stick's ways: an ocarina note's Keybind takes them)
         inp.pad_faces = Some(faces);
     }
     inp.pad_lost = p.pad_lost;

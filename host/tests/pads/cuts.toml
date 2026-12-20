@@ -69,11 +69,36 @@ block = "static int pads_start(void)"
 source = "host/nn_hid.c"
 parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "uint32_t hos_pad_raw("]}, {block = "uint32_t hos_pad_raw("},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
-         {block = "static void oc_notes(void)"}, {block = "static uint64_t oc_pad_word("}, {block = "static uint64_t pad_right_stick_way("}]
+         {block = "static void oc_notes(void)"}, {block = "static uint64_t oc_pad_word("}, {block = "static uint64_t stick_way("},
+         {block = "static uint64_t pad_right_stick_way("}]
+
+[[pads_ocarina.mutant]]
+name = "the right stick's ways not held: one threshold, flipping on the main axis"
+replace = [["return stick_way(x, y, (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_RS_MASK, HOS_PAD_RS_UP);", "return stick_way(x, y, 0, HOS_PAD_RS_UP);"]]
 
 [[pads_ocarina.mutant]]
 name = "no pad notes behind other windows"
 replace = [["if (!front && !pads_in_background(getenv(\"HOS_INPUT_BACKGROUND\"), PADS_IN_BACKGROUND_SETTING)) return buttons;", "if (!front) return buttons;"]]
+
+[[pads_ocarina.mutant]]
+name = "a note row's key takes its Switch button's pad inputs too"
+replace = [["if (pads && sw_pad >= 0)", "if ((pads || keys) && sw_pad >= 0)"]]
+
+[[pads_ocarina.mutant]]
+name = "a note row's pad input takes its Switch button's keys too"
+replace = [["if (keys && sw_vk > 0)", "if ((keys || pads) && sw_vk > 0)"]]
+
+[[pads_ocarina.mutant]]
+name = "a Toggle latched before the wait plays the note its row replaced"
+replace = [["uint64_t w = buttons & ~(oc_latched_in & oc_replaced_sw);", "uint64_t w = buttons;"]]
+
+[[pads_ocarina.mutant]]
+name = "a Toggle latched again during the wait still kept out"
+replace = [["oc_latched_in = oc_waited ? oc_latched_in & toggles.latched : toggles.latched;", "oc_latched_in = oc_waited ? oc_latched_in : toggles.latched;"]]
+
+[[pads_ocarina.mutant]]
+name = "a latch kept out with no row on its button"
+replace = [["if (pads || keys) oc_replaced_sw |= 1ULL << note_sw[i];", "oc_replaced_sw |= 1ULL << note_sw[i];"]]
 
 [[pads_ocarina.mutant]]
 name = "an exclusive source's word remapped"

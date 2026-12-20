@@ -971,16 +971,19 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
             }
             Some(vk)
         }
-        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl")
+        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl"; an ocarina
+        // note's a way of the right stick too, "rsUp", which the binding then takes only for a note, binds::pad_takes)
         J::String(name) if bind::PAD.contains(&slot) => Some(
-            binds::chord::parse(&name, [0; 4])
+            binds::chord::parse_of(&name, [0; 4], binds::chord::NOTE_INPUTS)
                 .map(|c| c.all)
                 .filter(|m| m.count_ones() == 1)
                 .map(u32::trailing_zeros)
-                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N))
+                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N || hb::RS_WAYS.contains(&c)))
                 .and_then(|c| u16::try_from(c).ok())
                 .ok_or_else(|| {
-                    ApiError::argument(format!("{name:?} is no gamepad input a control takes (\"south\", \"l\")"))
+                    ApiError::argument(format!(
+                        "{name:?} is no gamepad input a control takes (\"south\", \"l\"; a note's \"rsUp\")"
+                    ))
                 })?,
         ),
         J::Bool(on) if slot == bind::TOGGLE => Some(u16::from(on)),
@@ -1018,10 +1021,16 @@ fn binding_json(r: Option<&MenuRow>, button: i32, face: i32, switch2_pro: bool) 
     let keys = [0, 1].map(|slot| key_text(hb::binding(hb::Set::Key, button, slot)));
     let on = r.map_or(button == hb::SPRINT, |r| r.value == SettingValue::Bool(true));
     let default = r.map_or(button == hb::SPRINT, |r| r.default == SettingValue::Bool(true));
-    // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button)
+    // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button;
+    // an ocarina note's the right stick's ways last)
     let inputs: Vec<J> = if pad {
         std::iter::once(json!({ "code": null, "name": lit("None") }))
-            .chain((0..hb::PAD_N).map(|c| json!({ "code": c, "name": lit(hb::pad_name(c, face, switch2_pro)) })))
+            .chain(
+                (0..hb::PAD_N)
+                    .chain(hb::RS_WAYS)
+                    .filter(|&c| hb::pad_takes(button, c))
+                    .map(|c| json!({ "code": c, "name": lit(hb::pad_name(c, face, switch2_pro)) })),
+            )
             .collect()
     } else {
         Vec::new()
@@ -2311,7 +2320,7 @@ impl SettingsHostApi for Services {
             return Ok(());
         };
         let (set, at) = if bind::PAD.contains(&slot) { (hb::Set::Pad, slot) } else { (hb::Set::Key, slot - 2) };
-        if set == hb::Set::Pad && !hb::has_pad(button) {
+        if set == hb::Set::Pad && (!hb::has_pad(button) || code.is_some_and(|c| !hb::pad_takes(button, i32::from(c)))) {
             promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
             return Ok(());
         }

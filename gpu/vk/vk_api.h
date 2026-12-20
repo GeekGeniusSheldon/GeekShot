@@ -99,9 +99,9 @@ enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, H
           binds them and the game never sees them */
        HOS_PAD_LS_UP = 22, HOS_PAD_LS_DOWN, HOS_PAD_LS_LEFT, HOS_PAD_LS_RIGHT,
        HOS_PAD_LS_MASK = 1 << HOS_PAD_LS_UP | 1 << HOS_PAD_LS_DOWN | 1 << HOS_PAD_LS_LEFT | 1 << HOS_PAD_LS_RIGHT,
-       /* (longshot) the right stick pushed one way (host/nn_hid.c pads_read), for the Ocarina controls row's N64 /
-          GameCube, where it plays the notes as the C buttons did: bits of their own past HOS_PAD_N, as the touchpad's
-          below, so no control binds them */
+       /* (longshot) the right stick pushed one way (host/nn_hid.c pads_read): bits of their own past HOS_PAD_N, as the
+          touchpad's below, which only the ocarina's note rows bind (game/crates/binds pad_takes), so a note plays on the
+          stick as on the N64's C buttons */
        HOS_PAD_RS_UP = 26, HOS_PAD_RS_DOWN, HOS_PAD_RS_LEFT, HOS_PAD_RS_RIGHT,
        HOS_PAD_RS_MASK = 1 << HOS_PAD_RS_UP | 1 << HOS_PAD_RS_DOWN | 1 << HOS_PAD_RS_LEFT | 1 << HOS_PAD_RS_RIGHT };
 /* (longshot) the inputs that have prompt artwork (host/prompts.c, builder/crates/build-assets/src/prompts's PADS): the prompt font's code

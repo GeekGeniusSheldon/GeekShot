@@ -285,8 +285,9 @@ struct MkwUiOutput;
 // Both bools.
 #define GAME_CURVE_AND 18
 
-// The ints a `bind` holds: each Switch button's pad input, then its first key, then the movement keys' first keys.
-#define GAME_PROMPTS_BINDS 36
+// The ints a `bind` holds: each Switch button's pad input, then its first key, then the movement keys' first keys, then
+// the Ocarina note rows' pad inputs and first keys.
+#define GAME_PROMPTS_BINDS 46
 
 // The host opened `progress.sav` for writing.
 #define GAME_SAVE_WRITE_STARTED 1

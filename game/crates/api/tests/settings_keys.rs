@@ -187,7 +187,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("invert_motion_y", "&opts.gyro_inv_y"),
     ("invert_mouse_horizontal", "&opts.mouse_invert_x"),
     ("invert_mouse_vertical", "&opts.mouse_invert"),
-    ("ocarina_controls", "&opts.ocarina_controls"), // (new with the Ocarina controls row, kingo's #1303: an area mod's)
+    ("ocarina_controls", "&opts.ocarina_controls"), // (the Ocarina controls row, kingo's #1303: RETIRED, read once into the note rows)
     ("layout_preset", "&opts.pad_layout"),
     ("menu_language", "&opts.menu_lang"),
     ("menu_esc", "&opts.menu_esc"), // (new with the Open menu keybind, 2026-12: the Menu shortcut's Esc, a row of its own)
@@ -526,6 +526,9 @@ const RETIRED: &[(&str, &str)] = &[
     // the Controller menu button, a choice, until the menu shortcuts became keybinds (its button is menu_shortcut's chord
     // now: longshot-game options_store::OldShortcuts reads the old line once)
     ("controller_menu_button", "&opts.pad_menu"),
+    // the Ocarina controls row (kingo's #1303), until the note rows took the right stick's ways (#4349): its N64 / GameCube
+    // is the notes' own inputs now (longshot-game settings_now load_binds reads the old line once)
+    ("ocarina_controls", "&opts.ocarina_controls"),
 ];
 // (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 // settings.rs PER_RUN), and the HUD's Reset button; the Debug tools' actions, the cheats mod's rows for the run:

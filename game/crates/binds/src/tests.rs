@@ -307,6 +307,72 @@ fn the_note_controls_start_unset_and_share_inputs() {
 }
 
 #[test]
+fn only_the_note_controls_take_the_right_sticks_ways() {
+    let mut t = Table::default();
+    let ways = pad::RS_UP..=pad::RS_RIGHT;
+    for (i, way) in (NOTE_L + 1..=28).zip(ways.clone()) {
+        t.set(Set::Pad, i, 0, way);
+        assert_eq!(t.pad(i, 0), way, "note {i}");
+    }
+    assert_eq!(t.rebind(Set::Pad, NOTE_L, 1, pad::RS_DOWN, 0), (true, 0), "a note and its way, shared");
+    assert_eq!(t.pad(NOTE_L, 1), pad::RS_DOWN);
+    let r = t.pad(R, 0);
+    t.set(Set::Pad, R, 0, pad::RS_UP);
+    assert_eq!(t.pad(R, 0), r, "a Switch button takes no way");
+    assert_eq!(t.rebind(Set::Pad, R, 0, pad::RS_UP, 0), (false, 0));
+    assert_eq!(t.rebind(Set::Pad, SPRINT, 1, pad::RS_UP, 0), (false, 0));
+    for code in [21, 25, 30] {
+        assert_eq!(t.rebind(Set::Pad, NOTE_L, 0, code, 0), (false, 0), "{code}: no input a note takes");
+    }
+    let back = restarted(&t);
+    assert_eq!((25..=28).map(|i| back.pad(i, 0)).collect::<Vec<_>>(), ways.clone().collect::<Vec<_>>());
+    assert_eq!(back.pad(NOTE_L, 1), pad::RS_DOWN);
+    assert_eq!(file(&format!("pad_r={}", pad::RS_UP)).pad(R, 0), -1, "a file's way on a Switch button: none");
+    assert!(ways.clone().all(|w| pad_takes(NOTE_L, w) && !pad_takes(R, w) && !pad_takes(SPRINT, w)));
+}
+
+#[test]
+fn the_n64_layout_goes_into_each_notes_first_empty_slot() {
+    let mut t = Table::default();
+    let a = t.pad(A, 0);
+    t.set(Set::Pad, NOTE_L + 1, 0, RSTICK); // (the F note the player bound: the stick's way beside it)
+    t.set(Set::Pad, NOTE_L + 4, 0, pad::RS_UP); // (the high D on its way already)
+    t.set(Set::Pad, NOTE_L + 3, 0, LPADDLE); // (the B note with both slots taken)
+    t.set(Set::Pad, NOTE_L + 3, 1, PADDLE);
+    assert_eq!(t.notes_n64(), 1 << 3, "the B note, full, left as it is");
+    let got: Vec<[i32; 2]> = (NOTE_L..=28).map(|i| [t.pad(i, 0), t.pad(i, 1)]).collect();
+    assert_eq!(
+        got,
+        [[a, -1], [RSTICK, pad::RS_DOWN], [pad::RS_RIGHT, -1], [LPADDLE, PADDLE], [pad::RS_UP, -1]],
+        "the low D on A's input, the stick's ways for the rest"
+    );
+    assert_eq!(t.notes_n64(), 1 << 3, "again: nothing twice");
+    assert_eq!((NOTE_L..=28).map(|i| [t.pad(i, 0), t.pad(i, 1)]).collect::<Vec<_>>(), got);
+    assert_eq!(t.pad(A, 0), a, "A keeps its input: a note takes nothing");
+}
+
+#[test]
+fn the_n64_layout_puts_each_of_as_inputs_on_the_low_d() {
+    // (the row's N64 / GameCube played the low D on the game's A, so on either of its inputs)
+    let mut t = Table::default();
+    let a = t.pad(A, 0);
+    t.set(Set::Pad, A, 1, PADDLE);
+    assert_eq!(t.notes_n64(), 0);
+    assert_eq!([t.pad(NOTE_L, 0), t.pad(NOTE_L, 1)], [a, PADDLE], "both, in the low D's two slots");
+    // (one slot free: the first of A's inputs there, the low D said left)
+    let mut t = Table::default();
+    t.set(Set::Pad, A, 1, PADDLE);
+    t.set(Set::Pad, NOTE_L, 0, LPADDLE);
+    assert_eq!(t.notes_n64(), 1, "the low D: one of A's inputs left out");
+    assert_eq!([t.pad(NOTE_L, 0), t.pad(NOTE_L, 1)], [LPADDLE, a]);
+    // (A's inputs the same: once)
+    let mut t = Table::default();
+    t.set(Set::Pad, A, 1, a);
+    assert_eq!(t.notes_n64(), 0);
+    assert_eq!([t.pad(NOTE_L, 0), t.pad(NOTE_L, 1)], [a, -1]);
+}
+
+#[test]
 fn the_faces_are_where_the_games_a_b_x_y_are() {
     let mut t = Table::default();
     assert_eq!(t.faces(), chord::NINTENDO_FACES);

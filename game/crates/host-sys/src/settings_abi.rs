@@ -30,7 +30,6 @@ pub const LAYOUT_TEXT: &str = concat!(
     "invert_camera_y int32_t 0\n",
     "invert_aim_x int32_t 0\n",
     "invert_aim_y int32_t 0\n",
-    "ocarina_controls int32_t 0\n",
     "camera_speed int32_t 0\n",
     "menu_confirm_button int32_t 0\n",
     "menu_back_button int32_t 0\n",
@@ -393,7 +392,6 @@ pub struct LsSettings {
     pub invert_camera_y: i32,
     pub invert_aim_x: i32,
     pub invert_aim_y: i32,
-    pub ocarina_controls: i32,
     pub camera_speed: i32,
     pub menu_confirm_button: i32,
     pub menu_back_button: i32,
@@ -708,7 +706,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 326] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -731,7 +729,6 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
     ("invert_camera_y", "int", &["host"], false),
     ("invert_aim_x", "int", &["host"], false),
     ("invert_aim_y", "int", &["host"], false),
-    ("ocarina_controls", "int", &["host"], false),
     ("camera_speed", "int", &["host"], false),
     ("menu_confirm_button", "int", &["host"], false),
     ("menu_back_button", "int", &["host"], false),
@@ -1071,7 +1068,6 @@ impl LsSettings {
             invert_camera_y: 0,
             invert_aim_x: 0,
             invert_aim_y: 0,
-            ocarina_controls: 0,
             camera_speed: 0,
             menu_confirm_button: 0,
             menu_back_button: 0,
@@ -1412,7 +1408,6 @@ impl LsSettings {
             "invert_camera_y" => self.invert_camera_y = v,
             "invert_aim_x" => self.invert_aim_x = v,
             "invert_aim_y" => self.invert_aim_y = v,
-            "ocarina_controls" => self.ocarina_controls = v,
             "camera_speed" => self.camera_speed = v,
             "menu_confirm_button" => self.menu_confirm_button = v,
             "menu_back_button" => self.menu_back_button = v,
@@ -1747,7 +1742,6 @@ impl LsSettings {
             "invert_camera_y" => self.invert_camera_y,
             "invert_aim_x" => self.invert_aim_x,
             "invert_aim_y" => self.invert_aim_y,
-            "ocarina_controls" => self.ocarina_controls,
             "camera_speed" => self.camera_speed,
             "menu_confirm_button" => self.menu_confirm_button,
             "menu_back_button" => self.menu_back_button,

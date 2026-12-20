@@ -21,9 +21,13 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
 
 /* what the prompts follow (hos_prompts_current_binds): each Switch button's pad input, then its first key (BUTTON_BINDS: all
    the textures and the layouts follow), then the first key of each way the keys move (HOS_KEY_MOVE_*'s order: the sticks'
-   icons in texts) */
+   icons in texts), then each Ocarina note row's pad input (NOTE_ROW_PAD, -1 none) and first key (NOTE_ROW_KEY, 0 none), in
+   HOS_KEY_OC_NOTE_*'s order L R A Y X: with Switch 2 a row set plays its note in place of the button (nn_hid.c oc_pad_word),
+   so the ocarina's note line shows it in texts and the layouts space the hint for it (hint_shift) */
 #define BUTTON_BINDS (2 * HOS_SW_N)
-#define BINDS (BUTTON_BINDS + 4)
+#define NOTE_ROW_PAD (BUTTON_BINDS + 4)
+#define NOTE_ROW_KEY (NOTE_ROW_PAD + 5)
+#define BINDS (NOTE_ROW_KEY + 5)
 
 /* ---- what they call of the rest of the host */
 void hos_log(const char *fmt, ...);                                     /* hos.h */

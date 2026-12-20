@@ -44,6 +44,17 @@ use crate::{fog_profiles, settings_file};
 const WRITE_AFTER: Duration = Duration::from_millis(500);
 /// Index of Auto in the Layout preset row. The manual presets keep their original indices.
 const AUTO_LAYOUT: i64 = 5;
+/// The Ocarina controls row's line, retired (#4349): 1 played the notes as an N64's A and C buttons did, A and the right
+/// stick (kingo's, #1303), which the notes' own rows can now be bound to (`binds::Table::notes_n64`).
+const OLD_OCARINA_CONTROLS: &str = "ocarina_controls";
+
+/// Whether the retired Ocarina controls row's line says N64 / GameCube: its choice's name, as the file saved it
+/// (`n64-gamecube`, api's `choice_name` of its label), its label, or its number (1).
+fn old_ocarina_n64(text: &str) -> bool {
+    const LABEL: &str = "N64 / GameCube";
+    let t = text.trim().trim_matches('"').trim();
+    t == "1" || t.eq_ignore_ascii_case(LABEL) || t.eq_ignore_ascii_case(&api::settings::choice_name(LABEL))
+}
 const FACE_CONTROLS: [usize; 4] = [binds::control::A, binds::control::B, binds::control::X, binds::control::Y];
 
 fn controller_preset() -> i64 {
@@ -896,6 +907,22 @@ impl DocOptions {
         }
         if self.layout_is_auto() {
             table.apply_preset(controller_preset());
+        }
+        // (the retired Ocarina controls row, OLD_OCARINA_CONTROLS: its N64 / GameCube as the notes' own inputs, once; its
+        // line read and left out, as the profile's file is written again)
+        let old = self.doc().value_text(OLD_OCARINA_CONTROLS).map(old_ocarina_n64);
+        if let Some(n64) = old {
+            self.doc().remove(OLD_OCARINA_CONTROLS);
+            lock(&self.owners).remove(OLD_OCARINA_CONTROLS);
+            if n64 {
+                let left = table.notes_n64();
+                self.write_binds(&table, self.layout_is_auto());
+                host_sys::log::info(&format!(
+                    "game: Ocarina controls N64 / GameCube: the notes' inputs now{}",
+                    if left == 0 { String::new() } else { format!(" (notes {left:#07b} full, left as they were)") }
+                ));
+            }
+            self.dirty.store(true, Ordering::Release);
         }
         *lock(&self.binds) = table;
     }
@@ -1902,6 +1929,42 @@ fullscreen = true
         assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "Switch");
         set_pad_device(5);
         assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "keyboard and mouse");
+    }
+
+    /// The retired Ocarina controls row's N64 / GameCube: the notes bound as it played them, once, its line gone; Switch 2
+    /// (0) leaves the notes as they were. The line is never written back.
+    #[test]
+    fn the_old_ocarina_controls_row_binds_the_notes_as_it_played_them() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control, pad};
+        host_sys::fake::set_pad_device(0);
+        let notes = |d: &DocOptions| {
+            d.with_binds(|t| {
+                (control::NOTE_FIRST..=control::NOTE_LAST).map(|i| t.binding(Set::Pad, i, 0)).collect::<Vec<_>>()
+            })
+        };
+        let toml =
+            |v: &str| format!("[\"system/controls\"]\nlayout_preset = \"Nintendo (Def)\"\nocarina_controls = {v}\n");
+        // (as players' files hold it: the choice's name; the number too)
+        let number = DocOptions::from_file(&toml("1"), None, options_store::area_decls(), &[]);
+        let d = DocOptions::from_file(&toml("\"n64-gamecube\""), None, options_store::area_decls(), &[]);
+        assert_eq!(notes(&number), notes(&d), "the number as the name");
+        assert_eq!(
+            notes(&d),
+            [pad::EAST, pad::RS_DOWN, pad::RS_RIGHT, pad::RS_LEFT, pad::RS_UP],
+            "A's input, the stick"
+        );
+        assert_eq!(d.file_line(OLD_OCARINA_CONTROLS), None, "the line read and gone");
+        assert!(d.dirty.load(Ordering::Acquire), "written again");
+        let text = d.file_text();
+        assert!(!text.contains("ocarina_controls"), "{text}");
+        let again = DocOptions::from_file(&text, None, options_store::area_decls(), &[]);
+        assert_eq!(notes(&again), notes(&d), "kept as bindings");
+        for other in ["\"switch-2\"", "0", "\"garbage\""] {
+            let switch2 = DocOptions::from_file(&toml(other), None, options_store::area_decls(), &[]);
+            assert_eq!(notes(&switch2), [-1; 5], "{other}: the notes on their buttons");
+            assert!(!switch2.file_text().contains("ocarina_controls"), "{other}: the line gone");
+        }
     }
 
     #[test]

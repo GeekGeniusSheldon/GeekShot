@@ -203,6 +203,40 @@ fn mouse(which: &str, b: (f64, f64, f64, f64)) -> Outline {
     o
 }
 
+/// A note on a way of the right stick (the right stick's `way`: 0 up, 1 down, 2 left, 3 right), in the box of the game's
+/// icon `b`: a disc with an arrow cut out pointing that way, as textures.rs `arrow_note` draws the staff's.
+fn disc(way: usize, b: (f64, f64, f64, f64)) -> Outline {
+    let (side, cx, cy) = square_of(b);
+    let r = side / 2.0;
+    let k = K * r;
+    let mut o = Outline::default();
+    let circle = Contour {
+        start: (cx + r, cy),
+        segs: vec![
+            Seg::Cubic((cx + r, cy + k), (cx + k, cy + r), (cx, cy + r)),
+            Seg::Cubic((cx - k, cy + r), (cx - r, cy + k), (cx - r, cy)),
+            Seg::Cubic((cx - r, cy - k), (cx - k, cy - r), (cx, cy - r)),
+            Seg::Cubic((cx + k, cy - r), (cx + r, cy - k), (cx + r, cy)),
+        ],
+    };
+    contour(&mut o, 1.0, circle);
+    // (y up here: up is +y; the triangle's half length and half width as arrow_note's, a little off centre toward its tip)
+    let tip: (f64, f64) = [(0.0, 1.0), (0.0, -1.0), (-1.0, 0.0), (1.0, 0.0)][way.min(3)];
+    let a = side * 0.26;
+    let side_way = (-tip.1, tip.0);
+    let (tx, ty) = (cx + tip.0 * a / 6.0, cy + tip.1 * a / 6.0);
+    let arrow = Contour {
+        start: (tx + tip.0 * a, ty + tip.1 * a),
+        segs: vec![
+            Seg::Line((tx - tip.0 * a + side_way.0 * a, ty - tip.1 * a + side_way.1 * a)),
+            Seg::Line((tx - tip.0 * a - side_way.0 * a, ty - tip.1 * a - side_way.1 * a)),
+            Seg::Line((tx + tip.0 * a, ty + tip.1 * a)),
+        ],
+    };
+    contour(&mut o, -1.0, arrow);
+    o
+}
+
 /// The font of `faces` (their names, in `HOS_PROMPT_*` order: the Switch, the faces, the keyboard).
 pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
     let mut game = FontEdit::new(fonts.game)?;
@@ -221,6 +255,13 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
         .enumerate()
         .filter_map(|(i, &(code, _, _))| cmap.get(&code).map(|&glyph| (keys::STICK_GAME + i as u32, glyph)))
         .collect();
+    // (the ocarina's notes on the right stick's ways, as big as the game's A)
+    let a = at(SWITCH[0])?;
+    let (a_box, a_width) = (bounds_of(&game.outline(a)), i32::from(game.advance(a)));
+    for way in 0..4 {
+        let g = game.add(&format!("note_disc_{way}"), &disc(way, a_box), a_width);
+        placed.insert(keys::DISC_BASE + way as u32, g);
+    }
     let mut widths = Vec::new();
     for (n, &name) in names.iter().enumerate() {
         let base = PAD_BASE + FACE_CODES * n as u32;
@@ -367,6 +408,21 @@ impl Contour {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_disc_is_a_disc_with_its_way_cut_out() {
+        for way in 0..4 {
+            let o = disc(way, (0.0, 0.0, 100.0, 100.0));
+            let areas: Vec<f64> = o.contours.iter().map(Outline::contour_area).collect();
+            assert!(areas.len() == 2 && areas[0] > 0.0 && areas[1] < 0.0, "{way}: {areas:?}");
+            let (x0, y0, x1, y1) = o.contours[1].bounds_check();
+            // (the arrow reaches further toward its tip than away from it; y up)
+            let (to, from) =
+                [(y1 - 50.0, 50.0 - y0), (50.0 - y0, y1 - 50.0), (50.0 - x0, x1 - 50.0), (x1 - 50.0, 50.0 - x0)][way];
+            assert!(to > from + 3.0, "{way}: {to} to its tip, {from} away");
+            assert!(x0 > 0.0 && y0 > 0.0 && x1 < 100.0 && y1 < 100.0, "{way}: inside its disc");
+        }
+    }
 
     #[test]
     fn a_mouse_key_is_a_key_a_mouse_cut_out_and_a_button() {

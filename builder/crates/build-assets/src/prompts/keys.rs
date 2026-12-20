@@ -8,7 +8,8 @@
 
 /// The keys' icons: `KEY_BASE` + a key code (`host/prompts.c`: `PAD_BASE + FACE_CODES x HOS_PROMPT_N`).
 pub const KEY_BASE: u32 = 0xF7C0;
-/// The codes a rewritten text gives out (U+EEC0..U+EFFF: in none of the game's fonts).
+/// The codes a rewritten text gives out (U+EEC0..U+EFFF: in none of the game's fonts): the keys', and the last twenty the
+/// ocarina's note line's (a note and a way each), pointed at the ways' discs ([`DISC_BASE`]; game-core's prompts.rs `NOTE_CODE_BASE`).
 pub const SLOT_BASE: u32 = 0xEEC0;
 /// How many.
 pub const SLOTS: u32 = 320;
@@ -149,6 +150,10 @@ pub const STICKS: [(u32, Stick, &str); 15] = [
 pub const STICK_KEYS: u32 = 0xF8C0;
 /// The sticks' own icons, for the other faces.
 pub const STICK_GAME: u32 = 0xF8D0;
+/// A note on a way of the right stick (an Ocarina note row's), in texts: a disc with an arrow cut out pointing up, down,
+/// left, right (the ways' order, `HOS_PAD_RS_UP` on), as the staff's (textures.rs `WAYS`). Every build has them;
+/// game-core prompts.rs `font_write` points each note's code of the ocarina's hint at its way's.
+pub const DISC_BASE: u32 = 0xF8E0;
 
 /// The key of a way of the left stick (WASD).
 pub fn move_key(way: char) -> u32 {

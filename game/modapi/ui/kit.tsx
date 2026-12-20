@@ -742,7 +742,7 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
  *  ("Press a key", "Press a button": the controller's own buttons, held together for a chord; five seconds with none
  *  pressed stops it), Delete clears it; with `wheel`, a notch of the wheel is a key too (`WheelUp`, `WheelDown`: an
  *  action's, never a key read held). Its look is the kit's, over longshot/ui's KeybindBase */
-export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean;
+export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean;
   onChange?: (key: string) => void }): UiNode {
   return (
     <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
@@ -754,9 +754,10 @@ export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; 
  *  the rest of it (a second key, a Toggle, Reset). Each cell listens as a Keybind does; Delete on one clears it, or
  *  with onReset puts the default back. Its focus keys are `focusKey` (the key's cell), `<focusKey>:pad` and
  *  `<focusKey>:more`; `keyOff` or `padOff` shows that cell's value, not focusable (a binding with no such input);
- *  `wheel` lets the key's cell take a notch of the wheel (a mod's action's keybind). */
+ *  `wheel` lets the key's cell take a notch of the wheel (a mod's action's keybind); `ways` lets the button's cell
+ *  (`pad: "one"`) take a way of the right stick (an ocarina note's). */
 export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
-  keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; keyOff?: boolean; padOff?: boolean;
+  keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean; keyOff?: boolean; padOff?: boolean;
   moreLabel?: string; warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
   onMore?: () => void; style?: StyleRef }): UiNode {
   // (a cell with no Keybind: its value read-only, in the warning colour with warn, as it has no focus to show its help)
@@ -775,8 +776,8 @@ export function BindingRow(p: { label: string; focusKey: string; help?: string; 
         )}
         {p.padOff ? off(chordLabel(p.padValue)) : (
           <Keybind label={p.label} focusKey={`${p.focusKey}:pad`} help={p.help} disabled={p.disabled}
-            autoFocus={p.keyOff ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true} value={p.padValue}
-            onChange={p.onPad} onReset={p.onReset} />
+            autoFocus={p.keyOff ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true} ways={p.ways}
+            value={p.padValue} onChange={p.onPad} onReset={p.onReset} />
         )}
         {p.onMore ? (
           <Button label={p.moreLabel ?? p.label} focusKey={`${p.focusKey}:more`} help={p.help} variant="ghost"

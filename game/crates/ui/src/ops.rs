@@ -451,6 +451,9 @@ pub struct NodeProps {
     pub pad_one: bool,
     /// A Keybind that takes the wheel's notches too (`WheelUp`, `WheelDown`): a mod's action's, which reads presses.
     pub wheel: bool,
+    /// A one-input pad Keybind that takes the right stick's ways too (`ways`: `rsUp`, `rsDown`, `rsLeft`, `rsRight`): an
+    /// ocarina note's, the only control that takes them.
+    pub ways: bool,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
@@ -1035,6 +1038,7 @@ impl NodeProps {
                         self.pad_one || (on && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
                 }
                 "wheel" => self.wheel = flag(&[K::Keybind])?,
+                "ways" => self.ways = flag(&[K::Keybind])?,
                 "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
                 "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
                 "multiline" => self.multiline = flag(&[K::TextInput])?,

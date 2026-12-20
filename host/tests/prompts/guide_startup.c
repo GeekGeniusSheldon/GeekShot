@@ -25,7 +25,7 @@ static const char *fr = "mals/eufr.product.110.sarc.zs";
 static const char *locale_file = "SystemGuide.sarc.zs";
 static const char *const faces[HOS_PROMPT_N] = { [HOS_PROMPT_PS5] = "ps5" };
 static const void *lay_base, *tex_base, *startup_guide;
-static int startup_guide_face, tex_n64_served, tex_n64_part;
+static int startup_guide_face;
 enum { PART_TEXTURES };
 
 typedef struct {
@@ -35,7 +35,6 @@ typedef struct {
     Run *texture_runs;
     size_t texture_count;
     uint8_t *texture_data;
-    int n64;
 } GuideStart;
 
 static LONG InterlockedCompareExchange(volatile LONG *at, LONG new_value, LONG expected) {
@@ -164,7 +163,7 @@ int main(int count, char **values) {
         open_as(fr, NULL, NULL);
         open_as(en, NULL, locale_file);
         assert(starts == 1 && reads == 1 && placed == 1 && labelled == 1);
-        assert(startup_guide_face == HOS_PROMPT_PS5 && tex_n64_served == 0);
+        assert(startup_guide_face == HOS_PROMPT_PS5);
     } else {
         if (!strcmp(scenario, "early archive")) open_as(LAYOUTS_PATH, NULL, "stock2");
         if (!strcmp(scenario, "early font override")) open_as(FONT_PATH, "custom.bfotf.zs", NULL);
