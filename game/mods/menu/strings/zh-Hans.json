@@ -1309,5 +1309,10 @@
   "Sep": "9月",
   "Oct": "10月",
   "Nov": "11月",
-  "Dec": "12月"
+  "Dec": "12月",
+  "Interface: Compact menu key": "界面：精简菜单快捷键",
+  "Menu: Open debug page": "菜单：打开调试页面",
+  "Mods tab: Open debug page": "模组页：打开调试页面",
+  "Progress: Open the Progress window": "进度：打开进度窗口",
+  "Key bindings": "按键绑定"
 }
