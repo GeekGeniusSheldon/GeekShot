@@ -15,7 +15,7 @@ pub(crate) use crate::ffi::stub::*;
 use super::{Host, InputEvent, with};
 use crate::Ctx;
 use crate::call::Registers;
-use crate::ffi::{GameBinds, GameCallMore, HosPad, HosRomfsFile, HosRomfsVisit, MovieMenu};
+use crate::ffi::{GameBinds, GameCallMore, HosPad, HosPadTransform, HosRomfsFile, HosRomfsVisit, MovieMenu};
 use crate::host_str;
 
 /// A C string of the caller's as Rust's (`""` for null).
@@ -693,6 +693,12 @@ pub(crate) unsafe fn hos_pad_press(button: c_int, until_ns: i64) {
 
 pub(crate) unsafe fn hos_pad_press_set(button: c_int, until_ns: i64) {
     with(|h| h.pad.presses[button as usize] = until_ns.max(0));
+}
+
+pub(crate) unsafe fn hos_pad_transform(t: *const HosPadTransform) {
+    // SAFETY: null or the wrapper's record.
+    let t = unsafe { t.as_ref() }.copied();
+    with(|h| h.pad.transform = t);
 }
 
 pub(crate) unsafe fn hos_pointer_hold(on: c_int) {

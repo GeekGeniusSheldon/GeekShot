@@ -2,6 +2,7 @@
    views, the start pose and the anchors, written and read back exactly; bad lines refused. input_movie.cpp runs it. */
 
 #include "input_movie.h"
+#include "hos_motion.h"
 #include <math.h>
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -416,6 +417,36 @@ int movie_format_main(void) {
         CHECK(movie_tape_face_at(&td, 9.5, &fc) && fabsf(fc - 0.2f) < 1e-6f);    /* (halfway from 0.0 to frame 10's last 0.4) */
         CHECK(movie_tape_face_at(&td, 9.99, &fc) && fabsf(fc - 0.396f) < 1e-4f); /* (approaches 0.4, not 0.2) */
         CHECK(movie_tape_face_at(&td, 10.0, &fc) && fabsf(fc - 0.4f) < 1e-6f);   /* (continuous at frame 10) */
+    }
+    {
+        /* a mod's reflection turned on between two reads whose histories overlap (host/nn_hid.c renumbers, then records):
+           the readings seen the other way are all new to the recording, numbered past every one it kept before, and so
+           written and replayed; turned off, the same again; unchanged, only the new reading */
+        MovieGyroRec rr;
+        memset(&rr, 0, sizeof rr);
+        HosMotionRenumber rn;
+        memset(&rn, 0, sizeof rn);
+        const int bits[4] = {0, 1, 1, 0}, want[4] = {4, 4, 1, 4};
+        int64_t kept = -1;
+        for (int c = 0; c < 4; c++) {
+            HosMotionSample s[4];
+            MovieMotion m[4];
+            for (int i = 0; i < 4; i++) s[i].n = 20 + c - i;   /* (one new reading a read: three of each read the last's) */
+            hos_motion_renumber(&rn, bits[c], s, 4);
+            for (int i = 0; i < 4; i++) m[i].n = s[i].n;
+            int from;
+            const int k = movie_gyro_new(&rr, m, 4, &from);
+            CHECK(k == want[c]);
+            CHECK(m[from].n > kept);   /* (the oldest new one past every one kept) */
+            kept = m[0].n;
+        }
+        HosMotionSample same;
+        memset(&same, 0, sizeof same);
+        same.n = 7;
+        HosMotionRenumber none;
+        memset(&none, 0, sizeof none);
+        hos_motion_renumber(&none, 0, &same, 1);
+        CHECK(same.n == 7);   /* (no reflection: as read) */
     }
     return fails != 0;
 }

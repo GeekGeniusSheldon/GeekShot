@@ -108,6 +108,31 @@ pub struct HosPad {
 
 const _: () = assert!(core::mem::size_of::<HosPad>() == 24);
 
+/// A transform of what the game reads (`host/game_host.h`'s `HosPadTransform`, `hos_pad_transform`): each stick axis
+/// and the native mouse camera's motion across and down times a factor (1: as read), and the motion sensor seen with
+/// some of the controller's axes reversed (`motion` bits 0 to 2: x, y, z).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HosPadTransform {
+    /// Left x, left y, right x, right y.
+    pub stick: [f32; 4],
+    /// The native mouse camera's motion across and down.
+    pub mouse: [f32; 2],
+    /// The controller's axes reversed for the motion sensor: bit 0 x (to its right), 1 y (toward its top edge), 2 z
+    /// (out of its face).
+    pub motion: u32,
+    /// 0.
+    pub reserved: u32,
+}
+
+impl Default for HosPadTransform {
+    /// The identity: everything as read.
+    fn default() -> Self {
+        Self { stick: [1.0; 4], mouse: [1.0; 2], motion: 0, reserved: 0 }
+    }
+}
+const _: () = assert!(core::mem::size_of::<HosPadTransform>() == 32);
+
 /// One event of the mods' network engine (`HosNetEvent` of `host/game_host.h`): its strings and bytes are the host's,
 /// copied out and given back with `hos_net_event_free`.
 #[repr(C)]

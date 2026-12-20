@@ -526,6 +526,7 @@ impl Services {
             if !self.holds_p(id, Permission::InputWrite) {
                 game_core::equipment::drop_owner(id.as_str());
                 game_core::quick_select::drop_owner(id.as_str());
+                self.transforms_withdrawn(id);
             }
             if !self.holds_p(id, Permission::StateWrite) {
                 game_core::magic::highlight(id.as_str(), false);

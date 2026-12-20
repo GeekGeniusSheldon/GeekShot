@@ -1802,8 +1802,11 @@ done:
     /* (longshot, mouse_native.c) the keys and the pads are the right stick too: while they turn the camera, its angles are
        the native mouse's new start, so the two do not undo each other. On every way out, behind another window too: there
        the pads alone (Controller in background) turned it, and the native camera put its angles back each frame, so the
-       stick only wiggled it (Longshot #3334) */
-    hos_mouse_native_stick(stick[2] != 0 || stick[3] != 0);
+       stick only wiggled it (Longshot #3334). The stick as the game will be given it: one a mod's transform holds at rest
+       (input.pad.transform, both factors 0) turns nothing, so it leaves the mouse its camera */
+    int32_t given_stick[4] = {stick[0], stick[1], stick[2], stick[3]};
+    hos_pad_transform_sticks(given_stick);
+    hos_mouse_native_stick(given_stick[2] != 0 || given_stick[3] != 0);
     return;   /* (the report still needs this snapshot for oc_pad_word) */
 }
 
@@ -2088,6 +2091,7 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
        moved on past the last number handed out; each entry is its own reading, with the time since the one before) */
     static int64_t six_sampling, six_base;
     static int was_live;
+    static HosMotionRenumber renumber;
     const uint64_t out = ARG(0);
     int count = (int)ARG(1) < 1 ? 0 : (int)ARG(1) > HOS_MOTION_HISTORY ? HOS_MOTION_HISTORY : (int)ARG(1);
     if (!hos_guest_range(out, (uint64_t)count * 0x60)) count = 0;   /* (longshot: the states in guest memory, or none) */
@@ -2101,6 +2105,14 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
     const int counts = motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) &&
                        !hos_gyro_aim_owns_sensor() && !hos_input_movie_playing();
     int live = count && counts ? hos_sdl_motion_history(h, count) : 0;
+    int sign[3], reflect = 0;   /* (a mod's transform reverses some of the controller's axes: the readings as a mirror shows
+                                   them, before a recording takes them, so a replay hands out what was handed out;
+                                   host/pad_mods.c, host/hos_motion.h) */
+    if (live && hos_pad_transform_motion(sign)) {
+        for (int i = 0; i < live; i++) hos_motion_reflect(&h[i].st, sign);
+        reflect = (sign[0] < 0) | (sign[1] < 0) << 1 | (sign[2] < 0) << 2;
+    }
+    if (live) hos_motion_renumber(&renumber, reflect, h, live);
     if (hos_input_movie_active()) {   /* (HOS_INPUT_RECORD / HOS_INPUT_PLAY: the readings handed out, recorded, or the recording's) */
         MovieMotion mm[HOS_MOTION_HISTORY];
         for (int i = 0; i < live; i++) {
@@ -2116,7 +2128,7 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
             }
     }
     /* (each switch between live and at rest moves the numbers a whole history past the last ones given out, so no entry
-       of one ever has a number an entry of the other had) */
+       of one ever has a number an entry of the other had; a change of a mod's reflection is moved on before (renumber)) */
     if (live) {
         if (!was_live || six_base + h[0].n < six_sampling) six_base = six_sampling + HOS_MOTION_HISTORY - h[0].n;
         six_sampling = six_base + h[0].n;

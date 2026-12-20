@@ -2259,7 +2259,7 @@ Rumbles the controller the player uses, scaled by their Vibration setting (nothi
 
 ### pad
 
-A namespace: `pad` and its members. The controller as the game reads it: its state each frame, and a filter on what the game reads. Since 0.1. Feature `input.pad`.
+A namespace: `pad` and its members. The controller as the game reads it: its state each frame, a filter on what the game reads, and a transform of it. Since 0.1. Feature `input.pad`.
 
 ### pad.state()
 
@@ -2295,6 +2295,24 @@ The kind of controller the player plays with, as `state().device` gives it, with
 | Feature | `input.pad.device` |
 | Returns | [PadDevice](#paddevice-enum): The kind of controller now. |
 | Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### pad.transform()
+
+```
+pad.transform(options: PadTransformOptions) -> PadTransform
+```
+
+Transforms what the game reads at every read of the controller, from the next one, with no frame of delay (unlike `intercept`): each stick axis times a factor (`left`, `right`), the controller's motion sensor as a mirror shows it (`motion`: the axes it reverses), and the native mouse camera's motion times a factor (`mouse`; the mouse as the right stick is the right stick). `when: "play"` applies it only while Link is in play: not on the title, the file select, the pause menu and its pages, or the ocarina's staff, which keep their own left and right. It applies after the filters (`intercept`), to the game's reads only: `state()` and a filter's draft are the controller as the player holds it. Several transforms (of one mod or of several) multiply, the product held to -4 to 4. A mod has at most 8 at once. A mirrored world is `{ left: { x: -1 }, right: { x: -1 }, mouse: { x: -1 }, motion: { x: true }, when: "play" }`.
+
+| | |
+|---|---|
+| Permission | `input.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `input.pad.transform` |
+| `options` | [PadTransformOptions](#padtransformoptions-record): What it changes; each part left out is as read. |
+| Returns | [PadTransform](#padtransform-handle): The transform, live until it is released, the mod stops or the player takes back its `input.write`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### pad.intercept()
 
@@ -6791,6 +6809,39 @@ released.on(listener: (e: ActionEvent) => void) -> Subscription
 
 An [event](#event) of this handle. The action went up this frame. Phase [`acquire`](#phases), #16 in its order; payload [ActionEvent](#actionevent-record). Since 0.1.
 
+### PadTransform (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A transform of what the game reads from the controller (`input.pad.transform`), applied at every read until it is released, the mod stops or the player takes back its `input.write`. Since 0.1.
+
+#### PadTransform.set()
+
+```
+set(options: PadTransformOptions) -> void
+```
+
+Replaces the transform with these options, from the next read: each part left out is as read again.
+
+| | |
+|---|---|
+| Permission | `input.write` |
+| Since | 0.1 |
+| `options` | [PadTransformOptions](#padtransformoptions-record): What it changes now. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### PadTransform.release()
+
+```
+release() -> void
+```
+
+Gives the game the controller as read again, from the next read. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### PointerCapture (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The mouse's movement, given to the mod instead of the game's mouse look while the mod's own window has the focus or the mod holds the camera (spec 9.9). The mouse's position on the screen is never given. Since 0.1.
@@ -8366,6 +8417,15 @@ An enum: one of these strings. The kind of controller the player plays with: whi
 | `steamDeck` | A Steam Deck's controls, or a Steam Controller. |
 | `keyboard` | No controller: the keyboard and mouse. |
 
+### PadTransformWhen (enum)
+
+An enum: one of these strings. When a transform applies (`input.pad.transform`'s `when`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `always` | At every read of the controller, menus and the title included. The default. |
+| `play` | Only while Link is in play: his update ran in the last quarter second, and no game menu (the pause menu and its pages), title screen, file select or ocarina staff is up. The screens drawn over the world keep their own left and right; a turn of the world's (a mirrored picture) follows play. |
+
 ### CameraAttach (enum)
 
 An enum: one of these strings. Where a camera override's eye is (`CameraRig.attach`). Since 0.1.
@@ -9533,6 +9593,37 @@ An options record: every field may be left out. The options of `input.action`: e
 |---|---|---|---|
 | `consume` | `bool` | While the action's controller buttons are held, the game does not see them (needs `input.write`); left out, false: the game sees them too. Its key is never the game's either way. |  |
 
+### AxisFactors (record)
+
+An options record: every field may be left out. The factors of a transform's two axes (`input.pad.transform`), each from -4 to 4 (-1 reverses the axis, 0 holds it at rest, 2 doubles it; a stick's value past its range is held to it): each may be left out, as 1. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `x` | `number` | Across: a stick's left (-1) to right (1); the mouse's motion to the right. |  |
+| `y` | `number` | Up and down: a stick's down (-1) to up (1); the mouse's motion down. |  |
+
+### MotionAxes (record)
+
+An options record: every field may be left out. The controller's axes a transform reverses for the motion sensor (`input.pad.transform`'s `motion`): the readings the game is given (its own motion aiming, and the Custom gyro aim) are those of the controller seen in a mirror across each axis that is true. Reversing `x` is a mirror between left and right: a turn to the left reads as one to the right, a tilt up still reads as one up. Each may be left out, as false. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `x` | `bool` | To the controller's right. |  |
+| `y` | `bool` | Toward its top edge, away from the player. |  |
+| `z` | `bool` | Out of its face. |  |
+
+### PadTransformOptions (record)
+
+An options record: every field may be left out. What `input.pad.transform` changes: each part left out is as the controller is read. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `left` | [AxisFactors](#axisfactors-record) | The left stick's axes: Link's movement. |  |
+| `right` | [AxisFactors](#axisfactors-record) | The right stick's axes: the camera, the mouse as the right stick with it. |  |
+| `mouse` | [AxisFactors](#axisfactors-record) | The native mouse camera's motion (the Mouse camera row on Native). |  |
+| `motion` | [MotionAxes](#motionaxes-record) | The controller's axes reversed for its motion sensor. |  |
+| `when` | [PadTransformWhen](#padtransformwhen-enum) | When it applies; left out, `always`. |  |
+
 ### ActionEvent (record)
 
 A record. What an action's `pressed` and `released` carry. Since 0.1.
@@ -10607,6 +10698,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `input.pad.device` | function |
 | `input.pad.intercept` | filter |
 | `input.pad.state` | function |
+| `input.pad.transform` | function |
 | `input.pointer` | namespace |
 | `input.pointer.capture` | function |
 | `input.press` | function |

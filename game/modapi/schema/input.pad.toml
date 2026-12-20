@@ -3,7 +3,7 @@
 [namespace]
 name = "input.pad"
 since = "0.1"
-doc = "The controller as the game reads it: its state each frame, and a filter on what the game reads."
+doc = "The controller as the game reads it: its state each frame, a filter on what the game reads, and a transform of it."
 
 [[function]]
 name = "state"
@@ -40,3 +40,20 @@ values in it; `draft.cancel()` gives the game nothing this frame (no button, the
 filter. A filter adds at most one frame of delay to the controller while it is on; with none, the game reads the \
 controller as it always does. A filter that throws is skipped for that frame (the draft as the filter before it left \
 it), and counts as a fault."""
+
+[[function]]
+name = "transform"
+since = "0.1"
+permission = "input.write"
+contexts = ["mod"]
+doc = """Transforms what the game reads at every read of the controller, from the next one, with no frame of delay (unlike \
+`intercept`): each stick axis times a factor (`left`, `right`), the controller's motion sensor as a mirror shows it \
+(`motion`: the axes it reverses), and the native mouse camera's motion times a factor (`mouse`; the mouse as the right \
+stick is the right stick). `when: "play"` applies it only while Link is in play: not on the title, the file select, the \
+pause menu and its pages, or the ocarina's staff, which keep their own left and right. It applies after the filters \
+(`intercept`), to the game's reads only: `state()` and a filter's draft are the controller as the player holds it. \
+Several transforms (of one mod or of several) multiply, the product held to -4 to 4. A mod has at most 8 at once. A mirrored world is \
+`{ left: { x: -1 }, right: { x: -1 }, mouse: { x: -1 }, motion: { x: true }, when: "play" }`."""
+params = [{ name = "options", type = "PadTransformOptions", doc = "What it changes; each part left out is as read." }]
+returns = { type = "PadTransform", doc = "The transform, live until it is released, the mod stops or the player takes back its `input.write`." }
+throws = ["LimitError"]

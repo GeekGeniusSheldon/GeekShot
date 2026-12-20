@@ -139,6 +139,7 @@ int hos_mouse_captured_now(void) { return 0; }
 static int hos_pointer_held(void) { return 0; }
 void hos_mouse_native_free(int free) { (void)free; }
 void hos_mouse_native_stick(int held) { (void)held; }
+void hos_pad_transform_sticks(int32_t stick[4]) { (void)stick; }   /* (host/pad_mods.c: no mod's transform) */
 void hos_mouse_native_held(int zr, int wheel) { (void)zr, (void)wheel; }   /* (#352: ZR and the item wheel, held) */
 static void mouse_setup(void) {}
 static void mouse_sens_keys(void) {}

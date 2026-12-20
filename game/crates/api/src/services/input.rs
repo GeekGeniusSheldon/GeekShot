@@ -1,6 +1,7 @@
 //! `longshot/input` (input.c, services_input.c): actions on a keybind setting's key or controller chord, the
 //! player's controller as the game last read it, presses held for the game, rumble, the mouse's movement captured,
-//! and the filter `input.pad.intercept`, whose draft is what the game reads until the next frame.
+//! the filter `input.pad.intercept`, whose draft is what the game reads until the next frame, and the transforms of
+//! `input.pad.transform`, applied by the host at every read with no frame of delay.
 //!
 //! Everything runs on the main thread at the acquire phase. With no mod holding an input permission and none of these
 //! in use, the frame's step looks at the running mods' grants and returns: the game reads its controller as it always
@@ -11,9 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActionApi, ActionEvent, ActionOptions, EventId, FilterId, HandleType, InputApi, InputPadApi, InputPointerApi,
-    PadButton, PadButtons, PadDevice, PadGyro, PadState, Permission, PointerCaptureApi, PointerMoved, PressOptions,
-    RumbleOptions, Stick, Vec3,
+    ActionApi, ActionEvent, ActionOptions, AxisFactors, EventId, FilterId, HandleType, InputApi, InputPadApi,
+    InputPointerApi, PadButton, PadButtons, PadDevice, PadGyro, PadState, PadTransformApi, PadTransformOptions,
+    PadTransformWhen, Permission, PointerCaptureApi, PointerMoved, PressOptions, RumbleOptions, Stick, Vec3,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -30,6 +31,12 @@ pub const ACTIONS: usize = 1024;
 pub const ACTIONS_A_MOD: usize = 128;
 /// Pointer captures of all mods at once (its own pool: not the actions').
 pub const CAPTURES: usize = 64;
+/// Pad transforms of all mods at once (their own pool).
+pub const TRANSFORMS: usize = 64;
+/// Pad transforms of one mod at once.
+pub const TRANSFORMS_A_MOD: usize = 8;
+/// The largest factor of a transform's axis, either way.
+pub const TRANSFORM_FACTOR: f64 = 4.0;
 /// Presses held at once, all mods together.
 pub const PRESS_RECORDS: usize = 256;
 /// `input.press` calls of one mod in one frame.
@@ -58,6 +65,14 @@ struct Action {
     /// Its key or chord held at the last step, taken or not (a press while taken: its edge).
     down: bool,
     setting: String,
+    live: LiveKey,
+}
+
+/// A mod's transform of the controller's reads (`input.pad.transform`).
+struct Transform {
+    tf: game_core::pad::Transform,
+    /// Only while Link is in play (`when: "play"`).
+    play: bool,
     live: LiveKey,
 }
 
@@ -90,6 +105,9 @@ struct ApiPad {
 pub(crate) struct InputService {
     actions: Slots<Action>,
     captures: Slots<LiveKey>,
+    transforms: Slots<Transform>,
+    /// The transforms together as last handed to the host: `None` none.
+    transform_now: Option<game_core::pad::Transform>,
     presses: Vec<Press>,
     counts: BTreeMap<ModId, Count>,
     pad_watching: bool,
@@ -108,6 +126,8 @@ impl Default for InputService {
         Self {
             actions: Slots::new(HandleType::Action, ACTIONS),
             captures: Slots::new(HandleType::PointerCapture, CAPTURES),
+            transforms: Slots::new(HandleType::PadTransform, TRANSFORMS),
+            transform_now: None,
             presses: Vec::new(),
             counts: BTreeMap::new(),
             pad_watching: false,
@@ -302,6 +322,48 @@ fn host_pad(p: &ApiPad) -> game_core::pad::Pad {
     game_core::pad::Pad { connected: i32::from(p.connected), buttons: p.buttons, stick: p.stick }
 }
 
+/// A transform's options read: its factors checked (finite, within [`TRANSFORM_FACTOR`] either way), each part left
+/// out as read.
+fn transform_of(o: &PadTransformOptions) -> ApiResult<(game_core::pad::Transform, bool)> {
+    fn factor(v: Option<f64>, what: &str) -> ApiResult<f32> {
+        let Some(v) = v else { return Ok(1.0) };
+        if !v.is_finite() || v.abs() > TRANSFORM_FACTOR {
+            return Err(ApiError::argument(format!("{what} must be a number from -4 to 4, not {v}")));
+        }
+        #[allow(clippy::cast_possible_truncation)] // (within -4 to 4)
+        Ok(v as f32)
+    }
+    fn pair(a: Option<&AxisFactors>, what: &str) -> ApiResult<[f32; 2]> {
+        Ok([
+            factor(a.and_then(|a| a.x), &format!("options.{what}.x"))?,
+            factor(a.and_then(|a| a.y), &format!("options.{what}.y"))?,
+        ])
+    }
+    let [lx, ly] = pair(o.left.as_ref(), "left")?;
+    let [rx, ry] = pair(o.right.as_ref(), "right")?;
+    let mouse = pair(o.mouse.as_ref(), "mouse")?;
+    let m = o.motion.as_ref();
+    let motion = u32::from(m.and_then(|m| m.x) == Some(true))
+        | u32::from(m.and_then(|m| m.y) == Some(true)) << 1
+        | u32::from(m.and_then(|m| m.z) == Some(true)) << 2;
+    let tf = game_core::pad::Transform { stick: [lx, ly, rx, ry], mouse, motion, reserved: 0 };
+    Ok((tf, o.when == Some(PadTransformWhen::Play)))
+}
+
+/// Transforms one after the other: their factors multiplied (in f64, so 64 of them neither overflow nor turn a 0 into
+/// NaN), the product held to -4 to 4 as each one is; an axis of the motion reversed twice is as read.
+fn transforms_then<'a>(all: impl Iterator<Item = &'a game_core::pad::Transform>) -> game_core::pad::Transform {
+    let (mut factors, mut motion) = ([1.0f64; 6], 0);
+    for t in all {
+        for (f, x) in factors.iter_mut().zip(t.stick.iter().chain(&t.mouse)) {
+            *f *= f64::from(*x);
+        }
+        motion ^= t.motion;
+    }
+    let f = factors.map(|f| f.clamp(-TRANSFORM_FACTOR, TRANSFORM_FACTOR) as f32);
+    game_core::pad::Transform { stick: [f[0], f[1], f[2], f[3]], mouse: [f[4], f[5]], motion, reserved: 0 }
+}
+
 impl InputService {
     /// The player's controller in this frame, read once a frame (a torn read keeps the last).
     fn pad_read(&mut self, frame: i64) -> Option<ApiPad> {
@@ -417,6 +479,8 @@ impl Services {
         let presses = host_sys::input::key_take_presses();
         let filters = scripts.filter_subscribed(FilterId::InputPadIntercept as u16);
         self.input_settle(filters);
+        // (a transform of play's on or off as Link's play starts and ends: the host applies it at every read)
+        self.transform_publish();
         self.hud_step(main);
         let frame = self.frame_no();
         let (live, pad) = {
@@ -616,6 +680,43 @@ impl Services {
         self.input.borrow_mut().captures.remove(id, h)
     }
 
+    fn transform_drop(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
+        let live = self.input.borrow_mut().transforms.remove(id, h).map(|t| t.live);
+        self.transform_publish();
+        live
+    }
+
+    /// Mod `id`'s transforms given back, as its `release` would (the player took back its `input.write`: what a mod may
+    /// no longer do it must not keep doing).
+    pub(crate) fn transforms_withdrawn(&self, id: &ModId) {
+        let held: Vec<Handle> =
+            self.input.borrow().transforms.iter().filter(|(_, o, _)| *o == id).map(|(h, _, _)| h).collect();
+        for h in held {
+            self.live_end(self.transform_drop(id, h));
+        }
+    }
+
+    /// The mods' transforms one after the other, handed to the host when that changes:
+    /// those of play's only while Link is in play ([`game_core::pad::in_play`]).
+    fn transform_publish(&self) {
+        let mut i = self.input.borrow_mut();
+        if i.transforms.len() == 0 && i.transform_now.is_none() {
+            return;
+        }
+        let mut play = None;
+        let all = transforms_then(
+            i.transforms
+                .iter()
+                .filter(|(_, _, t)| !t.play || *play.get_or_insert_with(game_core::pad::in_play))
+                .map(|(_, _, t)| &t.tf),
+        );
+        let next = (all != game_core::pad::Transform::default()).then_some(all);
+        if next != i.transform_now {
+            game_core::pad::transform(next.as_ref());
+            i.transform_now = next;
+        }
+    }
+
     /// A stopped mod's presses taken back (each button held until the other mods' end) and its rumble ended.
     pub(crate) fn input_gone(&self, id: &ModId) {
         let mut i = self.input.borrow_mut();
@@ -809,6 +910,28 @@ impl InputPadApi for Services {
     fn device(&self, _cx: &mut CallCx<'_>) -> ApiResult<PadDevice> {
         Ok(device_now(&mut self.input.borrow_mut(), self.frame_no()))
     }
+
+    fn transform(&self, cx: &mut CallCx<'_>, options: &PadTransformOptions) -> ApiResult<Handle> {
+        let main = cx.main()?;
+        let (tf, play) = transform_of(options)?;
+        let id = cx.mod_id.clone();
+        let live = self.live_key();
+        let h = {
+            let mut i = self.input.borrow_mut();
+            if i.transforms.count_of(&id) >= TRANSFORMS_A_MOD {
+                return Err(ApiError::limit(format!("the mod has {TRANSFORMS_A_MOD} pad transforms at once already")));
+            }
+            i.transforms
+                .insert(&id, Transform { tf, play, live })
+                .ok_or_else(|| ApiError::limit(format!("the mods have {TRANSFORMS} pad transforms at once already")))?
+        };
+        let owner = id.clone();
+        self.live_hold(main, &id, live, "a pad transform".into(), move |s, _| {
+            s.transform_drop(&owner, h);
+        });
+        self.transform_publish();
+        Ok(h)
+    }
 }
 
 impl InputPointerApi for Services {
@@ -840,6 +963,24 @@ impl ActionApi for Services {
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
         self.live_end(self.action_drop(cx.mod_id, this));
+        Ok(())
+    }
+}
+
+impl PadTransformApi for Services {
+    fn set(&self, cx: &mut CallCx<'_>, this: Handle, options: &PadTransformOptions) -> ApiResult<()> {
+        let (tf, play) = transform_of(options)?;
+        {
+            let mut i = self.input.borrow_mut();
+            let t = i.transforms.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("pad transform"))?;
+            (t.tf, t.play) = (tf, play);
+        }
+        self.transform_publish();
+        Ok(())
+    }
+
+    fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
+        self.live_end(self.transform_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -1462,5 +1603,149 @@ mod tests {
         s.input_gone(&ModId::new("a"));
         assert!(fake::rumbles().is_empty());
         assert!(s.input.borrow().rumble.is_some());
+    }
+
+    fn mirrored() -> PadTransformOptions {
+        let x = Some(AxisFactors { x: Some(-1.0), y: None });
+        PadTransformOptions {
+            left: x.clone(),
+            right: x.clone(),
+            mouse: x,
+            motion: Some(crate::bindings::MotionAxes { x: Some(true), y: None, z: None }),
+            when: None,
+        }
+    }
+
+    fn transform(s: &Services, id: &ModId, o: &PadTransformOptions) -> ApiResult<Handle> {
+        let main = MainThread::for_tests();
+        let mut host = super::super::together::tests::Host::new();
+        let mut cx = CallCx::on_main(&main, id, &mut host);
+        InputPadApi::transform(s, &mut cx, o)
+    }
+
+    #[test]
+    fn a_pad_transform_ends_given_back_or_with_its_mod() {
+        let mut s = services();
+        s.live_handle_ends(
+            |s, cx| InputPadApi::transform(s, cx, &mirrored()).unwrap(),
+            |s, cx, h| PadTransformApi::release(s, cx, h).unwrap(),
+            |s, id| s.input.borrow().transforms.count_of(id),
+        );
+        assert_eq!(host_sys::fake::published_transform(), None, "none left: the game reads its controller as read");
+    }
+
+    #[test]
+    fn a_pad_transform_ends_when_the_player_takes_back_input_write() {
+        use crate::manifest::Reader;
+        use crate::perms::Grants;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        let m = super::super::together::tests::manifest(
+            r#"{"id":"app/flip","name":"Flip","version":"1.0.0","api":"0.1","runtime":"js","entry":"main.js","permissions":["input.write"]}"#,
+            Reader::Player,
+        );
+        let id = ModId::new("app/flip");
+        s.perms.get_mut().listed("app/flip", Some(r#"["input.write"]"#), false);
+        s.mod_starting(&main, &id, &m, &Grants::from_names(["input.write"]), false);
+        transform(&s, &id, &mirrored()).unwrap();
+        assert!(host_sys::fake::published_transform().is_some());
+        // (the player's switch in the Mods tab: the mod keeps running, its transform does not)
+        assert!(s.perms.get_mut().switch("app/flip", "input.write", false, false).is_some());
+        s.perms.get_mut().frame(&main);
+        assert!(!s.holds_p(&id, Permission::InputWrite));
+        s.changed_events(&main);
+        assert_eq!(host_sys::fake::published_transform(), None, "the controller as read again");
+        assert_eq!(s.input.borrow().transforms.count_of(&id), 0);
+    }
+
+    #[test]
+    fn a_pad_transform_is_handed_to_the_host_at_once_and_the_mods_multiply() {
+        use host_sys::fake;
+        let s = services();
+        let a = ModId::new("a");
+        let h = transform(&s, &a, &mirrored()).unwrap();
+        let t = fake::published_transform().expect("handed over at the call");
+        assert_eq!((t.stick, t.mouse, t.motion), ([-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0], 1));
+
+        // (another mod's, one after the other: mirrored twice is as read, and its own doubling stays)
+        let mut twice = mirrored();
+        twice.right = Some(AxisFactors { x: Some(-1.0), y: Some(2.0) });
+        let hb = transform(&s, &ModId::new("b"), &twice).unwrap();
+        let t = fake::published_transform().unwrap();
+        assert_eq!((t.stick, t.mouse, t.motion), ([1.0, 1.0, 1.0, 2.0], [1.0, 1.0], 0));
+
+        // (set replaces: what it leaves out is as read)
+        let main = MainThread::for_tests();
+        let mut host = super::super::together::tests::Host::new();
+        let mut cx = CallCx::on_main(&main, &a, &mut host);
+        let left = PadTransformOptions { left: Some(AxisFactors { x: None, y: Some(0.0) }), ..Default::default() };
+        PadTransformApi::set(&s, &mut cx, h, &left).unwrap();
+        let t = fake::published_transform().unwrap();
+        assert_eq!((t.stick, t.mouse, t.motion), ([-1.0, 0.0, -1.0, 2.0], [-1.0, 1.0], 1));
+
+        // (the other's released: the first's alone; then the identity hands over none)
+        s.live_end(s.transform_drop(&ModId::new("b"), hb));
+        let t = fake::published_transform().unwrap();
+        assert_eq!((t.stick, t.mouse, t.motion), ([1.0, 0.0, 1.0, 1.0], [1.0, 1.0], 0));
+        PadTransformApi::set(&s, &mut cx, h, &PadTransformOptions::default()).unwrap();
+        assert_eq!(fake::published_transform(), None);
+        let stale = PadTransformApi::set(&s, &mut cx, Handle { generation: h.generation + 1, ..h }, &left);
+        assert_eq!(stale.unwrap_err().class, ErrorClass::StaleHandle);
+
+        // (however many multiply, the product is held to -4 to 4, and a 0 among them stays 0)
+        let big = PadTransformOptions {
+            left: Some(AxisFactors { x: Some(4.0), y: Some(0.0) }),
+            mouse: Some(AxisFactors { x: Some(-4.0), y: Some(4.0) }),
+            ..Default::default()
+        };
+        for m in 0..7 {
+            for _ in 0..8 {
+                transform(&s, &ModId::new(format!("m{m}")), &big).unwrap();
+            }
+        }
+        let t = fake::published_transform().unwrap();
+        assert_eq!((t.stick, t.mouse), ([4.0, 0.0, 1.0, 1.0], [4.0, 4.0]));
+    }
+
+    #[test]
+    fn a_pad_transform_takes_factors_from_minus_four_to_four_and_eight_a_mod() {
+        let s = services();
+        let a = ModId::new("a");
+        for bad in [4.5, -4.01, f64::NAN, f64::INFINITY] {
+            let o = PadTransformOptions { mouse: Some(AxisFactors { x: None, y: Some(bad) }), ..Default::default() };
+            assert_eq!(transform(&s, &a, &o).unwrap_err().class, ErrorClass::Argument, "{bad}");
+        }
+        for _ in 0..TRANSFORMS_A_MOD {
+            transform(&s, &a, &mirrored()).unwrap();
+        }
+        assert_eq!(transform(&s, &a, &mirrored()).unwrap_err().class, ErrorClass::Limit);
+        transform(&s, &ModId::new("b"), &mirrored()).expect("another mod's own eight");
+    }
+
+    #[test]
+    fn a_pad_transform_of_play_holds_only_while_link_is_in_play() {
+        use host_sys::fake;
+        let s = services();
+        // (long after any Link seen)
+        fake::set_now(1_000_000_000_000_000);
+        let play = PadTransformOptions { when: Some(PadTransformWhen::Play), ..mirrored() };
+        transform(&s, &ModId::new("a"), &play).unwrap();
+        assert_eq!(fake::published_transform(), None, "Link not seen: not in play");
+        game_core::player::seen(0);
+        s.transform_publish();
+        assert_eq!(fake::published_transform().map(|t| t.motion), Some(1), "in play");
+        fake::advance(1_000_000_000);
+        s.transform_publish();
+        assert_eq!(fake::published_transform(), None, "his update a second gone: out of play");
+        // (another mod's of always: it holds out of play, the play one's part comes back with him; what makes play,
+        // the menus, the title and the ocarina's staff, is game_core::pad's test)
+        let always = PadTransformOptions { left: Some(AxisFactors { x: Some(2.0), y: None }), ..Default::default() };
+        transform(&s, &ModId::new("b"), &always).unwrap();
+        let t = fake::published_transform().expect("always: held out of play");
+        assert_eq!((t.stick, t.motion), ([2.0, 1.0, 1.0, 1.0], 0));
+        game_core::player::seen(0);
+        s.transform_publish();
+        let t = fake::published_transform().unwrap();
+        assert_eq!((t.stick, t.motion), ([-2.0, 1.0, -1.0, 1.0], 1), "in play again: both");
     }
 }

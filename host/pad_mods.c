@@ -1,7 +1,9 @@
 /* The mods' controller (host/game_host.h's hos_pad_* and hos_pointer_*, host/pad_mods.h's hook; game/DESIGN.md, "The
    controller"): what the player holds each time the game reads the controller (host/nn_hid.c npad_states), and what the
    game is to read instead or as well: a replacement (the mods' filters, input.pad.intercept), buttons kept from it (an
-   action's `consume`) and buttons held for it until a time (input.press). The game side's input service sets these at
+   action's `consume`), buttons held for it until a time (input.press) and a transform of the sticks, the motion sensor
+   and the mouse camera (input.pad.transform: host/nn_hid.c, host/gyro_aim.c and host/mouse_native.c ask for its motion
+   and mouse parts). The game side's input service sets these at
    the acquire phase; npad_states applies them at every read, on whichever thread reads (the game reads the controller
    from its job workers too).
 
@@ -34,12 +36,20 @@ typedef struct {
     uint32_t consume;
     int64_t at_ns;
 } Set;
-enum { LAST_WORDS = sizeof(HosPad) / 8, SET_WORDS = sizeof(Set) / 8, MOST_WORDS = 8 };
-_Static_assert(sizeof(HosPad) % 8 == 0 && sizeof(Set) % 8 == 0, "the records are copied in 8-byte words");
-_Static_assert(LAST_WORDS <= MOST_WORDS && SET_WORDS <= MOST_WORDS, "a record's copy fits its buffer");
+enum { LAST_WORDS = sizeof(HosPad) / 8, SET_WORDS = sizeof(Set) / 8, TRANSFORM_WORDS = sizeof(HosPadTransform) / 8,
+       MOST_WORDS = 8 };
+_Static_assert(sizeof(HosPad) % 8 == 0 && sizeof(Set) % 8 == 0 && sizeof(HosPadTransform) % 8 == 0,
+               "the records are copied in 8-byte words");
+_Static_assert(LAST_WORDS <= MOST_WORDS && SET_WORDS <= MOST_WORDS && TRANSFORM_WORDS <= MOST_WORDS,
+               "a record's copy fits its buffer");
 
-static int active;                 /* anything watched, set or pressed: the hook does its work */
+static int active;                 /* anything watched, set, pressed or transformed: the hook does its work */
 static int watching, set_any, pointer_held;
+/* The transform (hos_pad_transform): one record under its own count, as the replacement's (one writer, the main thread;
+   readers on any thread retry a torn copy). transform_on while it is anything but the identity */
+static int transform_on;
+static unsigned transform_seq;
+static uint64_t transform_w[TRANSFORM_WORDS];   /* a HosPadTransform */
 static unsigned last_seq;          /* (odd while written) */
 static uint64_t last_w[LAST_WORDS];   /* a HosPad */
 static int have_last;
@@ -80,7 +90,8 @@ static int button_lock;
 static void button_enter(void) { while (__atomic_exchange_n(&button_lock, 1, __ATOMIC_ACQUIRE)) {} }
 static void button_leave(void) { __atomic_store_n(&button_lock, 0, __ATOMIC_RELEASE); }
 static int active_now(void) {
-    int on = __atomic_load_n(&item_use, __ATOMIC_SEQ_CST) || __atomic_load_n(&watching, __ATOMIC_SEQ_CST) || __atomic_load_n(&set_any, __ATOMIC_SEQ_CST);
+    int on = __atomic_load_n(&item_use, __ATOMIC_SEQ_CST) || __atomic_load_n(&watching, __ATOMIC_SEQ_CST) ||
+             __atomic_load_n(&set_any, __ATOMIC_SEQ_CST) || __atomic_load_n(&transform_on, __ATOMIC_SEQ_CST);
     for (int i = 0; i < PAD_BUTTONS && !on; i++) on = __atomic_load_n(&press_until[i], __ATOMIC_SEQ_CST) != 0;
     return on;
 }
@@ -201,6 +212,83 @@ void hos_pad_press_set(int button, int64_t until_ns) {
     update_active();
 }
 
+static int transform_identity(const HosPadTransform *t) {
+    for (int i = 0; i < 4; i++)
+        if (t->stick[i] != 1.0f) return 0;
+    return t->mouse[0] == 1.0f && t->mouse[1] == 1.0f && (t->motion & 7u) == 0;
+}
+
+void hos_pad_transform(const HosPadTransform *t) {
+    HosPadTransform v = {{1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}, 0u, 0u};
+    if (t) v = *t, v.motion &= 7u, v.reserved = 0;
+    const int on = !transform_identity(&v);
+    __atomic_add_fetch(&transform_seq, 1u, __ATOMIC_ACQ_REL);
+    __atomic_thread_fence(__ATOMIC_RELEASE);   /* (the odd count before any of the words written after it) */
+    words_in(transform_w, &v, TRANSFORM_WORDS);
+    __atomic_add_fetch(&transform_seq, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&transform_on, on, __ATOMIC_SEQ_CST);
+    update_active();
+}
+
+/* (any thread) the transform now: 1 with a whole copy while there is one, 0 none (or every copy torn: as read); `seq`,
+   when given, which hand-over the copy is (each hos_pad_transform is another, the same factors again included) */
+static int transform_read_at(HosPadTransform *out, unsigned *seq) {
+    if (!__atomic_load_n(&transform_on, __ATOMIC_ACQUIRE)) return 0;
+    for (int tries = 0; tries < 64; tries++) {
+        const unsigned a = __atomic_load_n(&transform_seq, __ATOMIC_ACQUIRE);
+        if (a & 1u) continue;
+        words_out(transform_w, out, TRANSFORM_WORDS);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&transform_seq, __ATOMIC_RELAXED) == a) {
+            if (seq) *seq = a;
+            return 1;
+        }
+    }
+    return 0;
+}
+static int transform_read(HosPadTransform *out) { return transform_read_at(out, NULL); }
+
+/* an axis times a factor, rounded and held to the axis's range (-32767 to 32767: -32768 times -1 is 32767) */
+static int32_t axis_scaled(int32_t v, float f) {
+    if (f == 1.0f) return v;   /* (an axis the transform leaves: exactly as read) */
+    double s = (double)v * (double)f;
+    if (!(s == s)) s = v;   /* (no number: as read) */
+    s = s > 32767.0 ? 32767.0 : s < -32767.0 ? -32767.0 : s;
+    return (int32_t)(s >= 0 ? s + 0.5 : s - 0.5);
+}
+
+int hos_pad_transform_motion(int sign[3]) {
+    HosPadTransform t;
+    if (!transform_read(&t) || !(t.motion & 7u)) return 0;
+    for (int i = 0; i < 3; i++) sign[i] = t.motion >> i & 1u ? -1 : 1;
+    return 1;
+}
+
+void hos_pad_transform_mouse(int32_t *dx, int32_t *dy) {
+    static double carry[2];   /* (the parts of a count a factor left, for the next take) */
+    static unsigned carried_seq = 1u;   /* (the hand-over they were left under: another, a factor changed or a transform
+                                           released and set again, drops them; odd: none yet) */
+    HosPadTransform t;
+    unsigned seq;
+    if (!transform_read_at(&t, &seq) || (t.mouse[0] == 1.0f && t.mouse[1] == 1.0f)) return;
+    if (seq != carried_seq) carry[0] = carry[1] = 0, carried_seq = seq;
+    int32_t *v[2] = {dx, dy};
+    for (int i = 0; i < 2; i++) {
+        /* (a factor held to -4 to 4, as the service hands over: a count times it stays far inside int64) */
+        const double m = t.mouse[i], f = m != m ? 1.0 : m > 4 ? 4.0 : m < -4 ? -4.0 : m;
+        const double s = *v[i] * f + carry[i];
+        const double whole = s >= 0 ? (double)(int64_t)s : -(double)(int64_t)-s;
+        carry[i] = s - whole;
+        *v[i] = whole > 2147483647.0 ? INT32_MAX : whole < -2147483647.0 ? -INT32_MAX : (int32_t)whole;
+    }
+}
+
+void hos_pad_transform_sticks(int32_t stick[4]) {
+    HosPadTransform t;
+    if (transform_read(&t))
+        for (int i = 0; i < 4; i++) stick[i] = axis_scaled(stick[i], t.stick[i]);
+}
+
 void hos_pointer_hold(int on) { __atomic_store_n(&pointer_held, on != 0, __ATOMIC_RELAXED); }
 int hos_pointer_held(void) { return __atomic_load_n(&pointer_held, __ATOMIC_RELAXED); }
 
@@ -261,6 +349,9 @@ void hos_pad_hook(int connected, int played, uint64_t *buttons, int32_t stick[4]
             *buttons &= ~(uint64_t)cur.consume;
             break;
         }
+    /* (the transform, after the replacement: a filter's draft is the player's controller, and the game reads it
+       transformed, as it reads the player's own) */
+    hos_pad_transform_sticks(stick);
     for (int i = 0; i < PAD_BUTTONS; i++) {
         int64_t until = __atomic_load_n(&press_until[i], __ATOMIC_RELAXED);
         if (!until) continue;

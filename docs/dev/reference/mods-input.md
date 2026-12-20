@@ -1,16 +1,17 @@
 # Mods' input
 
 How `longshot/input` works inside the game: a mod's actions, the controller as the game reads it, a filter's draft,
-presses, rumble and the pointer's capture. The player's own input (the controllers, the keyboard, the mouse camera) is
+transforms, presses, rumble and the pointer's capture. The player's own input (the controllers, the keyboard, the mouse camera) is
 [Input](input.md); what a mod sees is [Input](../../modding/input.md) in the modding docs.
 
 | What | Where |
 |---|---|
-| The API: actions, `pad.state`, `pad.intercept`, `press`, `rumble`, `pointer.capture` | `game/crates/api/src/services/input.rs` |
+| The API: actions, `pad.state`, `pad.intercept`, `pad.transform`, `press`, `rumble`, `pointer.capture` | `game/crates/api/src/services/input.rs` |
 | The game side's hand-over to the host | `game/crates/game-core/src/pad.rs` |
 | The host's half, applied at every controller read | [`host/pad_mods.c`](../../../host/pad_mods.c), [`host/pad_mods.h`](../../../host/pad_mods.h), `host/nn_hid.c`'s `npad_states` |
+| A transform's motion and mouse | [`host/hos_motion.h`](../../../host/hos_motion.h)'s `hos_motion_reflect`, `host/nn_hid.c`'s six-axis read, `host/gyro_aim.c`'s `hos_gyro_aim_feed`, `host/mouse_native.c`'s `hos_mouse_cam_take` |
 | Keys, rumble and the pointer as the host gives them | `game/crates/host-sys/src/input.rs` (`host_sys::input`) |
-| The checks | `cargo test -p api` (input), `cargo test -p game-core` (pad) |
+| The checks | `cargo test -p api` (input), `cargo test -p game-core` (pad), `host/tests/input/` (`pad_transform`, `gyro_motion_gate`, `mouse_native`) |
 
 ## The frame
 
@@ -20,7 +21,7 @@ A camera rig that looks by the right stick turns by the player's own stick there
 ([Camera](camera.md#an-override-and-its-rig)). With no mod holding an input permission and none of these in use, the
 step looks at the running mods' grants and returns, and the game reads its controller as it always did.
 
-An action, a capture and a press are a mod's own: its stop takes them back (the journal's live effects).
+An action, a capture, a transform and a press are a mod's own: its stop takes them back (the journal's live effects).
 
 ## Actions
 
@@ -58,7 +59,19 @@ the host what the mods want at the acquire phase (`game_core::pad`), and `npad_s
 - **buttons held until a time** (`input.press`, up to 256 presses at once and 64 calls a mod a frame), added after the
   replacement: `press`, `press_set`;
 - **the mouse's movement** taken from the mouse look while a mod captures the pointer (`pointer_hold`). A capture
-  applies only while the mod's own window is open.
+  applies only while the mod's own window is open;
+- **a transform** (`input.pad.transform`): the mods' transforms one after the other (factors multiplied, motion axes
+  XORed, the product held to -4 to 4), handed over by `game_core::pad::transform` (`hos_pad_transform`) when they change, not every frame, and held
+  until handed over again: it does not lapse. The service hands it over at the call, and each input step for those
+  of `when: "play"`, whose part comes and goes with `game_core::pad::in_play` (Link's update within 250 ms, no game
+  menu, title or ocarina staff up). The host scales each stick axis after the replacement and the presses, so the
+  mods' `pad.state()` and drafts stay as read (`axis_scaled`: a factor of 1 leaves the axis exactly as read, any other
+  rounds and holds it to +-32767); reflects the motion the game's six-axis read is given, and the Custom gyro aim's
+  feed, across the axes named (`hos_motion_reflect`: a vector's components by the axes' signs, a turn's by those signs
+  times the reflection's determinant, the orientation's rows by those signs and, for a mirror (an odd number of axes),
+  its world x column reversed, so it stays a rotation with the world's up up); and scales the native
+  mouse camera's motion (`hos_mouse_cam_take`), keeping the fractions from count to count. The mods' own view of the
+  motion (`hos_pad_motion`) is not reflected.
 
 Each side copies whole records under a sequence count (one writer at a time, readers retry a torn copy), as 8-byte
 atomic words, so no lock is taken on the game's read. With nothing watched, set or pressed, the host's read costs one

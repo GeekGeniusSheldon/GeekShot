@@ -10,13 +10,17 @@
 //!   frame while a mod wants it, so if the phase stops, the player's own controller is back;
 //! - buttons held for the game until a time (`input.press`), added to what it reads after the replacement:
 //!   [`press`], [`press_set`];
-//! - the mouse's movement taken from the game's mouse look while a mod captures the pointer: [`pointer_hold`].
+//! - the mouse's movement taken from the game's mouse look while a mod captures the pointer: [`pointer_hold`];
+//! - a transform of what the game reads (`input.pad.transform`): its sticks, its motion sensor and the native mouse
+//!   camera's motion, at every read, with no frame of delay: [`transform`]. It holds until set again; [`in_play`] is
+//!   the moments a transform of play is for.
 //!
 //! With nothing watched, set or pressed (no mod uses input), the host's read costs one load (host/pad_mods.c).
 //!
 //! Buttons here are the API's order ([`Button`]); `host_sys::input` turns them into the controller's own bits. The
 //! sticks are -1 to 1 an axis, y up.
 
+pub use host_sys::ffi::HosPadTransform as Transform;
 pub use host_sys::input::{Device, Motion, Pad, PadRead};
 
 /// How long what [`set`] set holds without being set again (ns of the host's clock).
@@ -164,6 +168,29 @@ pub fn press_set(button: Button, until_ns: i64) {
     host_sys::input::pad_press(button as u32, until_ns.max(0), true);
 }
 
+/// What the game reads transformed from now on, at every read (`hos_pad_transform`): `None` (or the identity), as
+/// read. It holds until set again: the caller hands it over when it changes, not every frame.
+pub fn transform(t: Option<&Transform>) {
+    host_sys::input::pad_transform(t.filter(|t| **t != Transform::default()));
+}
+
+/// Whether Link is in play: his update ran in the last quarter second, and none of the game's menus (the pause menu,
+/// its pages), the title screen, the file select or the ocarina's wait for its notes is up. A transform of play's
+/// (`input.pad.transform`'s `when: "play"`) applies then and only then, so the screens drawn over the world (the pause
+/// menu, the title, the ocarina's staff) keep their own left and right.
+#[must_use]
+pub fn in_play() -> bool {
+    // (his update's own record, `game_player_seen`: a fake game's is its thread's)
+    let updated =
+        crate::player::seen_ns().is_some_and(|t| host_sys::time::now_ns() - t < crate::session::PLAYER_SEEN_NS);
+    play_of(updated, crate::menus::up_now(), crate::menus::title_up(), crate::video::note_wait())
+}
+
+/// [`in_play`] of what it reads: Link's update recent, and no game menu, title or ocarina staff up.
+fn play_of(updated: bool, menu: bool, title: bool, note_wait: crate::video::NoteWait) -> bool {
+    updated && !menu && !title && note_wait != crate::video::NoteWait::Buttons
+}
+
 /// A mod takes the mouse's movement (`input.pointer.capture`): the game's mouse look leaves it while held
 /// (`hos_pointer_hold`).
 pub fn pointer_hold(on: bool) {
@@ -200,6 +227,33 @@ mod tests {
         assert_eq!(key_vk("/"), Some(0xBF));
         assert_eq!(key_vk(""), None);
         assert_eq!(key_vk("Nothing"), None);
+    }
+
+    /// In play: Link's update recent, and none of the screens drawn over the world up (the pause menu and its pages,
+    /// the title and the file select, the ocarina's staff waiting for its buttons), each one alone enough to leave it.
+    #[test]
+    fn in_play_is_link_updated_with_no_menu_title_or_staff_up() {
+        use crate::video::NoteWait;
+        assert!(play_of(true, false, false, NoteWait::Off));
+        assert!(play_of(true, false, false, NoteWait::Other), "a dialogue's wait is no staff of buttons");
+        assert!(!play_of(false, false, false, NoteWait::Off), "Link not updated");
+        assert!(!play_of(true, true, false, NoteWait::Off), "a game menu up");
+        assert!(!play_of(true, false, true, NoteWait::Off), "the title or the file select up");
+        assert!(!play_of(true, false, false, NoteWait::Buttons), "the ocarina's staff up");
+        // (and what in_play reads: the screens the game noted)
+        let _alone = crate::lock(&crate::menus::PAUSE_TESTS);
+        crate::menus::forget_screens();
+        fake::reset();
+        fake::set_now(1);
+        crate::player::seen(0);
+        assert!(in_play(), "Link updated, nothing up");
+        crate::menus::note_screen(crate::layout::menus::PAUSE_SCREEN_VTABLE);
+        assert!(!in_play(), "the pause menu up");
+        crate::menus::forget_screens();
+        crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
+        assert!(!in_play(), "the title up");
+        crate::menus::forget_screens();
+        assert!(in_play());
     }
 
     #[test]

@@ -241,6 +241,10 @@ declare module "longshot/testing" {
     readonly buttons: PadButtons;
     readonly left: Stick;
     readonly right: Stick;
+    /** The mods' transform (input.pad.transform) of what the sticks leave out, null with none: the native mouse
+     *  camera's factors and the motion sensor's axes reversed. The sticks above are already transformed. */
+    readonly transform: null | { readonly mouse: { readonly x: number; readonly y: number };
+      readonly motion: { readonly x: boolean; readonly y: boolean; readonly z: boolean } };
   }
 
   /** The controller (longshot/input): what the player holds, and what the game reads after the mod. */
@@ -258,7 +262,7 @@ declare module "longshot/testing" {
     tapKey(name: string): FakeGame;
     /** The mouse moves before the next frame (a pointer capture's `moved`). */
     movePointer(dx: number, dy: number): FakeGame;
-    /** What the game reads this frame: after the filters, the consumed buttons and the presses. */
+    /** What the game reads this frame: after the filters, the consumed buttons, the presses and the transforms. */
     readonly gameReads: PadRead;
     readonly presses: ReadonlyArray<{ readonly frame: number; readonly button: PadButton; readonly seconds: number }>;
     readonly rumbles: ReadonlyArray<{ readonly frame: number; readonly strength: number; readonly seconds: number }>;

@@ -51,6 +51,43 @@ typedef struct {
 } HosMotionSample;
 #define HOS_MOTION_HISTORY 32
 
+/* (longshot) A state as a mirror shows it: the controller's axes i whose sign[i] is -1 reversed (a mod's transform,
+   host/pad_mods.c hos_pad_transform_motion; a mirrored world reverses x). The acceleration is a vector: each axis takes
+   its sign. A rate and the rotation summed from it turn about an axis: a reflection reverses their sense too, so each
+   axis takes its sign times the product of the three (the reflection's determinant). The orientation (rows the
+   controller's axes, columns the world's, z up) takes the controller's reflection on its rows, and an odd one (a
+   mirror, determinant -1) also on the world's x column, S D W with W = diag(det, 1, 1): it stays a rotation, the world's
+   up stays up (its column agrees with the reflected acceleration of gravity), and a mirrored controller sees a world
+   mirrored left to right. Reversing no axis leaves it as it was. */
+static inline void hos_motion_reflect_vector(float v[3], const int sign[3]) {
+    for (int i = 0; i < 3; i++) v[i] *= (float)sign[i];
+}
+static inline void hos_motion_reflect_turn(float v[3], const int sign[3]) {
+    const int det = sign[0] * sign[1] * sign[2];
+    for (int i = 0; i < 3; i++) v[i] *= (float)(sign[i] * det);
+}
+static inline void hos_motion_reflect(HosMotionState *m, const int sign[3]) {
+    const int det = sign[0] * sign[1] * sign[2];
+    hos_motion_reflect_vector(m->accel, sign);
+    hos_motion_reflect_turn(m->gyro, sign);
+    hos_motion_reflect_turn(m->rotation, sign);
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) m->direction[i * 3 + j] *= (float)(sign[i] * (j == 0 ? det : 1));
+}
+
+/* The readings' numbers as GetSixAxisSensorStates goes by them (host/nn_hid.c): moved a whole history on at each change of
+   the axes a mod reverses (`bits`, one a reversed axis), so the readings seen the other way are new ones, to the game, which
+   reads them as a new history as after a reconnect, and to a recording, which keeps them and so replays the same move
+   (host/input_movie.h movie_gyro_new keeps only numbers past its last). With no reflection ever changed, as read. */
+typedef struct {
+    int bits;
+    int64_t shift;
+} HosMotionRenumber;
+static inline void hos_motion_renumber(HosMotionRenumber *r, int bits, HosMotionSample *h, int live) {
+    if (bits != r->bits) r->bits = bits, r->shift += HOS_MOTION_HISTORY;
+    for (int i = 0; i < live; i++) h[i].n += r->shift;
+}
+
 typedef struct {
     float quat[4];        /* x, y, z, w (Eden's order): the real orientation, Eden's filter on the real rates */
     float turn_out, tilt_out;     /* radians: the handed-out orientation's extra turn about the world's up and extra

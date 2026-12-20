@@ -561,6 +561,8 @@ struct PadHost {
     given: Option<u32>,
     torn: bool,
     set: Option<(Option<HosPad>, u32)>,
+    /// The transform handed to the host (`hos_pad_transform`): `None` none (null).
+    transform: Option<crate::ffi::HosPadTransform>,
     presses: [i64; 16],
     item_use: u8,
     menu_button: i32,
@@ -644,6 +646,12 @@ pub fn pad_watching() -> bool {
 #[must_use]
 pub fn published_pad() -> Option<(Option<HosPad>, u32)> {
     with(|h| h.pad.set)
+}
+
+/// The transform the code under test last handed the host (`hos_pad_transform`): `None` none.
+#[must_use]
+pub fn published_transform() -> Option<crate::ffi::HosPadTransform> {
+    with(|h| h.pad.transform)
 }
 
 /// A press of A as the host takes one on a mod's pause menu button: counted for the button the cursor is on, true when

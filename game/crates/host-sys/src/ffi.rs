@@ -625,6 +625,10 @@ unsafe extern "C" {
     pub fn hos_pad_press(button: c_int, until_ns: i64);
     /// A button held for the game until exactly `until_ns` (0: let go).
     pub fn hos_pad_press_set(button: c_int, until_ns: i64);
+    /// What the game reads transformed from now on, at every read (host/pad_mods.c): its sticks after the mods' replacement,
+    /// its six-axis states and the custom gyro aim's readings (host/nn_hid.c, host/gyro_aim.c), the native mouse camera's
+    /// motion (host/mouse_native.c); null, none. Held until set again: it does not lapse.
+    pub fn hos_pad_transform(t: *const HosPadTransform);
     /// A mod takes the mouse's movement (1): the mouse look leaves it while held.
     pub fn hos_pointer_hold(on: c_int);
     /// The mouse's movement since the last call, the sensitivity applied: 1 while the window captures the mouse.
@@ -919,6 +923,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_pad_set(_: c_int, _: *const HosPad, _: u32) {}
     pub unsafe extern "C" fn hos_pad_press(_: c_int, _: i64) {}
     pub unsafe extern "C" fn hos_pad_press_set(_: c_int, _: i64) {}
+    pub unsafe extern "C" fn hos_pad_transform(_: *const HosPadTransform) {}
     pub unsafe extern "C" fn hos_pointer_hold(_: c_int) {}
     pub unsafe extern "C" fn hos_pointer_motion(_: *mut c_double, _: *mut c_double) -> c_int { 0 }
     pub unsafe extern "C" fn hos_rumble_mod(_: c_double, _: c_int) {}

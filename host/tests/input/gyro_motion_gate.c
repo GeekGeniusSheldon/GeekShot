@@ -7,12 +7,13 @@
 #include <string.h>
 #include "c_check.h"
 #include "gyro_aim.h"
+#include "hos_motion.h"
 
 #define STALE_NS 100000000LL
 #define DEG_PER_STICK_X 1.78
 #define CAM_RESET_TIMER_OFFSET 0x5e0
 #define CAM_IDLE 0x10u
-#define HOS_SETTING(name, fallback) (fallback)
+#define HOS_SETTING(name, fallback) (strcmp(#name, "gyro_space") ? (fallback) : space_value)
 #define GP(a) ((void *)(uintptr_t)(a))
 #define MOTION_SRC_HID (-2)
 #define MOTION_SRC_HEADSET (-3)
@@ -44,6 +45,15 @@ static int hos_mem_region(uint64_t a, int n) { (void)a; (void)n; return 0; }
 static float vget(const Ctx *c, int reg) { return c->v[reg]; }
 static void vput(Ctx *c, int reg, float value) { c->v[reg] = value; }
 static int hos_sdl_pad_touched(void *gc) { return gc == touched_gc; }
+static int mirrored;   /* (a mod's transform reversing the controller's axes, bits x, y, z: host/pad_mods.c
+                          hos_pad_transform_motion; 1 a mirrored world) */
+static int hos_pad_transform_motion(int sign[3]) {
+    if (!mirrored) return 0;
+    for (int i = 0; i < 3; i++) sign[i] = mirrored >> i & 1 ? -1 : 1;
+    return 1;
+}
+static int reflect_seen;
+static int space_value;   /* (the Gyro aim space setting: GYRO_AIM_PLAYER unless a case sets it) */
 
 #include "cut/gyro_gate.inc"
 #include "cut/motion_hid_touch.inc"
@@ -136,6 +146,61 @@ static void gate_transitions(void) {
     CHECK(hos_gyro_aim_ownership_epoch() >= e0);
 }
 
+/* the camera's turn across (s1) and up (s0) after two readings of `rate` with the gate open */
+static void turn_of(const float rate[3], float out[2]) {
+    reset_gate();
+    allowed = 1;
+    CHECK(take() == 0);
+    for (int i = 0; i < 3; i++) {
+        fake_now += 4000000;
+        hos_gyro_aim_feed(rate, up, 0, 0.004);
+        Ctx ctx = {0};
+        ctx.x[8] = CAM_IDLE;
+        hos_gyro_aim_camera(&ctx);
+        out[0] = ctx.v[1], out[1] = ctx.v[0];
+    }
+}
+
+/* a mod's transform reversing the controller's x (a mirrored world): a turn about the vertical turns the camera the other
+   way, a tilt of the top edge still looks the same way up */
+static void mirrored_readings(void) {
+    const float yaw[3] = {0, 0, 1}, pitch[3] = {1, 0, 0};
+    float plain[2], seen[2];
+    mirrored = 0;
+    turn_of(yaw, plain);
+    mirrored = 1;
+    turn_of(yaw, seen);
+    CHECK(plain[0] != 0 && fabsf(seen[0] + plain[0]) < 1e-4f);
+    mirrored = 0;
+    turn_of(pitch, plain);
+    mirrored = 1;
+    turn_of(pitch, seen);
+    CHECK(plain[1] != 0 && fabsf(seen[1] - plain[1]) < 1e-4f);
+    mirrored = 0;
+}
+
+/* Laser pointer: a controller held still, its top edge 30 degrees up, then a mod's transform reversing its y (the
+   reading's elevation now -30): the reading before the change is no baseline for the one after, so the aim does not
+   jump 60 degrees, and stays still while the controller does */
+static void laser_reflection_change(void) {
+    const float still[3] = {0, 0, 0}, raised[3] = {0, 0.5f, 0.8660254f};
+    reset_gate();
+    reflect_seen = mirrored = 0;
+    space_value = GYRO_AIM_LASER;
+    allowed = 1;
+    CHECK(take() == 0);
+    for (int step = 0; step < 6; step++) {
+        if (step == 3) mirrored = 2;
+        fake_now += 4000000;
+        hos_gyro_aim_feed(still, raised, 0, 0.004);
+        Ctx ctx = {0};
+        ctx.x[8] = CAM_IDLE;
+        hos_gyro_aim_camera(&ctx);
+        CHECK(fabsf(ctx.v[0]) < 1e-4f && fabsf(ctx.v[1]) < 1e-4f);
+    }
+    mirrored = 0, space_value = GYRO_AIM_PLAYER;
+}
+
 static void hid_touch_pairing(void) {
     reset_gate();
     pads[0].gc = (void *)(uintptr_t)0x10;
@@ -183,6 +248,8 @@ static void hid_touch_pairing(void) {
 
 int main(void) {
     gate_transitions();
+    mirrored_readings();
+    laser_reflection_change();
     hid_touch_pairing();
     return LS_DONE();
 }

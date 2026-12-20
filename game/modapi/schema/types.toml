@@ -1514,6 +1514,57 @@ fields = [
 ]
 
 [[record]]
+name = "AxisFactors"
+since = "0.1"
+options = true
+doc = """The factors of a transform's two axes (`input.pad.transform`), each from -4 to 4 (-1 reverses the axis, 0 holds it \
+at rest, 2 doubles it; a stick's value past its range is held to it): each may be left out, as 1. A field this version \
+does not have is an ArgumentError."""
+fields = [
+  { name = "x", type = "number", doc = "Across: a stick's left (-1) to right (1); the mouse's motion to the right." },
+  { name = "y", type = "number", doc = "Up and down: a stick's down (-1) to up (1); the mouse's motion down." },
+]
+
+[[record]]
+name = "MotionAxes"
+since = "0.1"
+options = true
+doc = """The controller's axes a transform reverses for the motion sensor (`input.pad.transform`'s `motion`): the readings \
+the game is given (its own motion aiming, and the Custom gyro aim) are those of the controller seen in a mirror across \
+each axis that is true. Reversing `x` is a mirror between left and right: a turn to the left reads as one to the right, \
+a tilt up still reads as one up. Each may be left out, as false. A field this version does not have is an ArgumentError."""
+fields = [
+  { name = "x", type = "bool", doc = "To the controller's right." },
+  { name = "y", type = "bool", doc = "Toward its top edge, away from the player." },
+  { name = "z", type = "bool", doc = "Out of its face." },
+]
+
+[[enum]]
+name = "PadTransformWhen"
+since = "0.1"
+doc = "When a transform applies (`input.pad.transform`'s `when`)."
+values = [
+  { name = "always", doc = "At every read of the controller, menus and the title included. The default." },
+  { name = "play", doc = """Only while Link is in play: his update ran in the last quarter second, and no game menu (the pause \
+menu and its pages), title screen, file select or ocarina staff is up. The screens drawn over the world keep their own \
+left and right; a turn of the world's (a mirrored picture) follows play.""" },
+]
+
+[[record]]
+name = "PadTransformOptions"
+since = "0.1"
+options = true
+doc = """What `input.pad.transform` changes: each part left out is as the controller is read. A field this version does \
+not have is an ArgumentError."""
+fields = [
+  { name = "left", type = "AxisFactors", doc = "The left stick's axes: Link's movement." },
+  { name = "right", type = "AxisFactors", doc = "The right stick's axes: the camera, the mouse as the right stick with it." },
+  { name = "mouse", type = "AxisFactors", doc = "The native mouse camera's motion (the Mouse camera row on Native)." },
+  { name = "motion", type = "MotionAxes", doc = "The controller's axes reversed for its motion sensor." },
+  { name = "when", type = "PadTransformWhen", doc = "When it applies; left out, `always`." },
+]
+
+[[record]]
 name = "ActionEvent"
 since = "0.1"
 doc = "What an action's `pressed` and `released` carry."
@@ -1788,6 +1839,28 @@ phase = "acquire"
 order = 16
 payload = "ActionEvent"
 doc = "The action went up this frame."
+
+[[handle]]
+name = "PadTransform"
+since = "0.1"
+release = "release"
+doc = """A transform of what the game reads from the controller (`input.pad.transform`), applied at every read until it \
+is released, the mod stops or the player takes back its `input.write`."""
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "input.write"
+contexts = ["mod"]
+doc = "Replaces the transform with these options, from the next read: each part left out is as read again."
+params = [{ name = "options", type = "PadTransformOptions", doc = "What it changes now." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Gives the game the controller as read again, from the next read. A second release does nothing."
 
 [[handle]]
 name = "PointerCapture"

@@ -1,6 +1,7 @@
 //! The fake game's controller, keyboard and mouse: what the player holds (a test's `game.input.setPad`, `holdKey`,
 //! `movePointer`), given to the host's stand-in as the game's own read; and what the game reads after the mods (their
-//! filter's replacement, the buttons they consume, their presses), the presses and the rumbles the mods asked for.
+//! filter's replacement, the buttons they consume, their presses, their transform), the presses and the rumbles the
+//! mods asked for.
 
 use host_sys::ffi::HosPad;
 use host_sys::input::{Pad, api_from_hid, hid_from_api};
@@ -129,7 +130,7 @@ impl Input {
     }
 
     /// What the game reads now: the player's pad, or a mod's replacement; less the buttons the mods consume; with the
-    /// buttons the mods press held.
+    /// buttons the mods press held; its sticks transformed (host/pad_mods.c's `axis_scaled`).
     fn effective_pad(&self) -> HosPad {
         let player = HosPad {
             connected: self.pad.connected,
@@ -149,6 +150,13 @@ impl Input {
             }
         }
         pad.buttons = host_sys::fake::filter_item_use(player.buttons, pad.buttons);
+        if let Some(t) = host_sys::fake::published_transform() {
+            for (v, f) in pad.stick.iter_mut().zip(t.stick) {
+                if f != 1.0 {
+                    *v = (f64::from(*v) * f64::from(f)).round().clamp(-32767.0, 32767.0) as i32;
+                }
+            }
+        }
         pad
     }
 
@@ -169,6 +177,12 @@ impl Input {
             "buttons": buttons,
             "left": { "x": axis_back(pad.stick[0]), "y": axis_back(pad.stick[1]) },
             "right": { "x": axis_back(pad.stick[2]), "y": axis_back(pad.stick[3]) },
+            // (the mods' transform of what the sticks leave out: the native mouse camera's factors, the motion's axes
+            // reversed; null with none)
+            "transform": host_sys::fake::published_transform().map(|t| json!({
+                "mouse": { "x": t.mouse[0], "y": t.mouse[1] },
+                "motion": { "x": t.motion & 1 != 0, "y": t.motion & 2 != 0, "z": t.motion & 4 != 0 },
+            })),
         })
     }
 }

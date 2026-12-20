@@ -208,6 +208,8 @@ int hos_mouse_captured_now(void) { return !capture_gone; }
 void hos_mouse_native_free(int free) { native_free = free; }
 static int native_stick = -1;   /* (what the native mouse camera was last told: the player's right stick turns the camera) */
 void hos_mouse_native_stick(int held) { native_stick = held; }
+static int right_held_still;   /* (a mod's transform with both right-stick factors 0: host/pad_mods.c) */
+void hos_pad_transform_sticks(int32_t stick[4]) { if (right_held_still) stick[2] = stick[3] = 0; }
 static int native_zr, native_wheel;   /* (#352: ZR, the aim, and L, the item wheel, held as the native camera is told) */
 void hos_mouse_native_held(int zr, int wheel) { native_zr = zr, native_wheel = wheel; }
 static void mouse_setup(void) {}
@@ -979,6 +981,13 @@ static void background_stick_case(void) {
     packet(0, 0, 0, 0); CHECK(native_stick == 0);                              /* behind, the pad kept out: not the last held */
     front = 1;
     packet(0, 0, 0, tilt); CHECK(native_stick == 1);                           /* in front again */
+    /* a mod's transform holding the right stick at rest (input.pad.transform, both factors 0): the stick the game is
+       given turns nothing, so the mouse keeps the camera */
+    right_held_still = 1;
+    packet(0, 0, 0, tilt); CHECK(native_stick == 0);
+    right_held_still = 0;
+    packet(0, 0, 0, tilt); CHECK(native_stick == 1);
+    physical_rstick = 0; packet(0, 0, 0, 0);
     CHECK(key_queries > 0);
 }
 

@@ -26,6 +26,8 @@ int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_
 void hos_mouse_give_back(int32_t dx, int32_t dy) { move_x += dx, move_y += dy; }
 int hos_script_mouse_take(int32_t *dx, int32_t *dy) { *dx = script_x, *dy = script_y; script_x = script_y = 0; return scripted; }
 int hos_pointer_held(void) { return pointer_held; }
+static int mouse_flip_x;   /* (a mod's transform reversing the motion across: host/pad_mods.c hos_pad_transform_mouse) */
+void hos_pad_transform_mouse(int32_t *dx, int32_t *dy) { (void)dy; if (mouse_flip_x) *dx = -*dx; }
 int hos_mouse_native(void);
 void hos_mouse_native_free(int free);
 void hos_mouse_native_stick(int held);
@@ -61,6 +63,10 @@ int main(void) {
     pointer_held = 1, move_x = 7;
     CHECK(hos_mouse_cam_take(&dx, &dy) == 0 && dx == 0 && move_x == 7);   /* a mod's pointer capture: left alone */
     pointer_held = 0, move_x = 0;
+    mouse_flip_x = 1, move_x = 4, move_y = 2, script_x = 1, scripted = 1;
+    /* (a mod's transform: the camera's motion, a script's with it, through its factors) */
+    CHECK(hos_mouse_cam_take(&dx, &dy) == 1 && dx == -5 && dy == 2);
+    mouse_flip_x = 0, scripted = 0;
     hos_mouse_native_stick(1);
     CHECK(hos_mouse_cam_held() == 1);
     hos_mouse_native_stick(0);

@@ -64,6 +64,11 @@ int rx_display_refresh_mhz(void);   /* the window's display's refresh in mHz (ve
    axis, y up. The game's reads (host/nn_hid.c npad_states, on whichever thread reads) take what is set below through
    the host's own hook (host/pad_mods.h) */
 typedef struct HosPad { int32_t connected; uint32_t buttons; int32_t stick[4]; } HosPad;   /* left x, y, right x, y */
+/* A transform of what the game reads (hos_pad_transform): each stick axis and the native mouse camera's motion across
+   and down times a factor (1: as read), and the motion sensor seen with some of the controller's axes reversed
+   (`motion` bits 0 to 2: x, y, z; 0 none). The sensor's x is to the controller's right, y toward its top edge, z out of
+   its face (host/hos_motion.h) */
+typedef struct HosPadTransform { float stick[4]; float mouse[2]; uint32_t motion; uint32_t reserved; } HosPadTransform;
 
 /* ---- the mods' network and local IPC's records (host/net_link.c, over host/net_engine.c's engine) */
 enum { HOS_NET_FETCH = 0, HOS_NET_WEBSOCKET = 1, HOS_NET_IPC = 2 };
@@ -712,6 +717,10 @@ void hos_pad_set(int replace, const HosPad *pad, uint32_t consume);
 void hos_pad_press(int button, int64_t until_ns);
 /* A button held for the game until exactly `until_ns` (0: let go). */
 void hos_pad_press_set(int button, int64_t until_ns);
+/* What the game reads transformed from now on, at every read (host/pad_mods.c): its sticks after the mods' replacement,
+   its six-axis states and the custom gyro aim's readings (host/nn_hid.c, host/gyro_aim.c), the native mouse camera's
+   motion (host/mouse_native.c); null, none. Held until set again: it does not lapse. */
+void hos_pad_transform(const HosPadTransform *t);
 /* A mod takes the mouse's movement (1): the mouse look leaves it while held. */
 void hos_pointer_hold(int on);
 /* The mouse's movement since the last call, the sensitivity applied: 1 while the window captures the mouse. */

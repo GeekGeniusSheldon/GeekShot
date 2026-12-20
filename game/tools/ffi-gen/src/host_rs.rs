@@ -38,6 +38,7 @@ const NAMED: &[(&str, &str, bool)] = &[
     ("HosRomfsFile", "HosRomfsFile", false),
     ("HosRomfsVisit", "HosRomfsVisit", false),
     ("HosPad", "HosPad", false),
+    ("HosPadTransform", "HosPadTransform", false),
     ("HosNetEvent", "HosNetEvent", false),
     ("HosInputMovieStatus", "HosInputMovieStatus", false),
     ("PgStartupPlacement", "PgStartupPlacement", false),

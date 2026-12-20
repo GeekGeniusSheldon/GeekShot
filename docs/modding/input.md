@@ -1,8 +1,8 @@
 # Input: the controller, for mods
 
 `longshot/input` lets a mod take input of its own (actions the player binds), read the controller as the game reads it,
-change what the game reads (a filter), press buttons for the player, rumble the controller, and take the mouse for its own
-window or camera. The design is the spec's 9.9; [the reference](reference.md#longshotinput) has every member;
+change what the game reads (a filter, or a transform of its sticks and motion), press buttons for the player, rumble the
+controller, and take the mouse for its own window or camera. The design is the spec's 9.9; [the reference](reference.md#longshotinput) has every member;
 [`turbo-remap`](examples/turbo-remap) and [`photo-mode`](examples/photo-mode) are worked
 examples. How it works inside the game is [docs/dev/reference/mods-input.md](../dev/reference/mods-input.md).
 
@@ -10,7 +10,7 @@ examples. How it works inside the game is [docs/dev/reference/mods-input.md](../
 |---|---|
 | none | `action()` and its events (the mod's own keys and chords), `pad.device()` (the kind of controller) |
 | `input.read` | `pad.state()`, `pointer.capture()` |
-| `input.write` | `pad.intercept()`, `press()`, `rumble()`, an action's `consume` |
+| `input.write` | `pad.intercept()`, `pad.transform()`, `press()`, `rumble()`, an action's `consume` |
 
 **A mod that only reacts to keys of its own needs no permission.** Declare each key as a keybind setting and take its
 [action](#actions-keys-and-buttons-the-player-binds): that is the way for a hotkey, never `input.read`. With
@@ -149,6 +149,45 @@ pad.intercept((draft) => {
   gets `ClaimError` naming this one. Declare `claims = ["input.pad"]` in `mod.toml` when the mod always takes it, so two
   such mods are found to conflict before the game starts.
 
+## Transforming what the game reads
+
+```js
+import { pad } from "longshot/input";
+const mirror = pad.transform({
+  left: { x: -1 },                 // the left stick's x reversed
+  right: { x: -1 },                // the right stick's (the camera, the mouse as the right stick with it)
+  mouse: { x: -1 },                // the native mouse camera's motion across
+  motion: { x: true },             // the motion sensor seen in a mirror between left and right
+  when: "play",                    // only while Link is in play
+});
+mirror.set({ left: { y: 0 } });    // replaced: what it leaves out is as read again
+mirror.release();
+```
+
+A transform changes what the game reads at every read of the controller, by the host itself, so unlike a filter it
+adds **no frame of delay**, and it reaches what a filter cannot: the motion sensor and the native mouse camera. It is
+for a change that holds for a while (a mirrored world, an inverted stick, a slow walk), not one that looks at each
+frame's input (a filter's).
+
+- `left`, `right` and `mouse` are factors for their axes, `x` across (right is positive) and `y` (a stick's up, the
+  mouse's down), each from -4 to 4 and 1 when left out: -1 reverses the axis, 0 holds it at rest, 2 doubles it. A
+  stick's value past its range is held to it. `mouse` is the native Mouse camera's motion (the Mouse camera row on
+  Native); the mouse as the right stick is the right stick.
+- `motion` names the controller's axes to reverse for the motion sensor (`x` to its right, `y` toward its top edge, `z`
+  out of its face): the game is given the readings of the controller seen in a mirror across each one. Reversing `x`
+  is a mirror between left and right: turning the controller left reads as a turn to the right, tilting it up still
+  reads as up. Both of the game's motion aims take it (its own, and the Custom gyro aim). `pad.state().gyro` stays as
+  the player holds the controller.
+- `when: "play"` applies it only while Link is in play: his update ran in the last quarter second and no game menu,
+  title screen, file select or ocarina staff is up. Those screens are drawn the right way round over the world, so they
+  keep their own left and right. Left out, `"always"`.
+- It applies after the filters, the presses and the consumed buttons, to what the game is given. `pad.state()` and a
+  filter's draft are the controller as the player holds it, untransformed.
+- The mods' transforms apply one after the other: their factors multiply, the product held to -4 to 4 (two mods' 4
+  and 4 make 4), and an axis reversed by two is as read.
+- At most 8 a mod at once (`LimitError`), 64 of all mods. A transform is the mod's own: its stop releases it, and so
+  does the player taking back its `input.write`. With none, the host's read costs what it did.
+
 ## Pressing buttons for the player
 
 ```js
@@ -206,5 +245,6 @@ export default {
 
 `game.input.setPad(...)` is what the player holds from then on, `holdKey`/`releaseKey` a key (only actions see keys),
 `movePointer(dx, dy)` the mouse; `game.input.gameReads` is what the game reads this frame (after the filters, consumed
-buttons and presses), `game.input.presses` and `game.input.rumbles` what the mod did. `game.claimHeldBy("input.pad",
+buttons, presses and transforms; its `transform` the native mouse camera's factors and the motion's axes reversed, null
+with none), `game.input.presses` and `game.input.rumbles` what the mod did. `game.claimHeldBy("input.pad",
 "other/mod")` makes another mod hold a claim.

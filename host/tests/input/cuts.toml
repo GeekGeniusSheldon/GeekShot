@@ -638,6 +638,11 @@ parts = [{block = "void hos_gyro_aim_focus_lost("}, {block = "static int owns_se
          {block = "int hos_gyro_aim_camera("}, {block = "int hos_gyro_aim_take_camera_turn("},
          {block = "int hos_gyro_aim_activity("}]
 
+[[gyro_gate.mutant]]
+name = "the laser's baseline kept across a change of a mod's reflection"
+replace = [["epoch_changed || reflect_changed) {", "epoch_changed) {"]]
+output = "fabsf.ctx.v.0.. < 1e-4f"
+
 # (pad_menu_button: the pause menu's cursor on a mod's button and the A the host keeps from the game there)
 [pad_menu_button]
 source = "host/pad_mods.c"
@@ -669,6 +674,41 @@ output = "an A used by Title Screen before the move is not the button's: 2 press
 name = "a playback's A is not read for the buttons"
 replace = [["    menu_button_read(&word, dir_pushed(word, stick));\n", ""]]
 output = "a played A during the move to the button: 0 presses"
+
+# (pad_transform: a mod's transform of what the game reads, input.pad.transform: the sticks after the replacement, the
+#  motion's signs and the mouse camera's factors the other reads ask for)
+[pad_types]
+source = "host/game_host.h"
+between = ["typedef struct HosPad {", "/* ---- the mods' network and local IPC's records"]
+
+[pad_mods_c]
+source = "host/pad_mods.c"
+parts = [{between = ["#define PAD_BUTTONS 16", "void hos_pad_hook("]}, {block = "void hos_pad_hook("}]
+
+[[pad_mods_c.mutant]]
+name = "the sticks not transformed"
+replace = [["    hos_pad_transform_sticks(stick);\n", ""]]
+output = "got.0. == -1000"
+
+[[pad_mods_c.mutant]]
+name = "a transformed axis not held to its range"
+replace = [["    s = s > 32767.0 ? 32767.0 : s < -32767.0 ? -32767.0 : s;\n", ""]]
+output = "got.2. == 32767"
+
+[[pad_mods_c.mutant]]
+name = "the identity kept as a transform: every read pays for it"
+replace = [["const int on = !transform_identity(&v);", "const int on = 1;"]]
+output = "__atomic_load_n.&active"
+
+[[pad_mods_c.mutant]]
+name = "a mouse count's parts dropped"
+replace = [["        carry[i] = s - whole;\n", ""]]
+output = "dx == 0 && dy == 1"
+
+[[pad_mods_c.mutant]]
+name = "a mouse count's parts kept across another hand-over (a factor changed, a transform released and set again)"
+replace = [["    if (seq != carried_seq) carry[0] = carry[1] = 0, carried_seq = seq;\n", ""]]
+output = "dx == -1"
 
 # (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
 [motion_filter]

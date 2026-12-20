@@ -24,6 +24,8 @@
 #include "gyro_aim.h"
 #include "game_settings.h"
 #include "game_host.h"
+#include "hos_motion.h"
+#include "pad_mods.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -43,6 +45,7 @@ static double pending[2];      /* degrees: right, up (before the sensitivity) */
 static GyroAimLaser laser;
 static int sample_baseline;
 static int gate_was_open;      /* (under lock: whether the last sample was collected with the gate open) */
+static int reflect_seen;       /* (under lock: the axes a mod's transform reversed at the last sample, bits x, y, z) */
 static int64_t last_take_ns, aiming_ns;
 static volatile LONG aiming_now;
 static int64_t camera_turn_ns;   /* last applied gyro stick turn, consumed by native mouse look */
@@ -83,7 +86,15 @@ unsigned hos_gyro_aim_ownership_epoch(void) {
 void hos_gyro_aim_feed(const float rate_tps[3], const float up_f[3], int touched, double dt) {
     if (!hos_gyro_aim_on()) return;
     double w[3], up[3], add[2];
-    for (int i = 0; i < 3; i++) w[i] = rate_tps[i] * 6.283185307179586, up[i] = up_f[i];
+    /* (a mod's transform reverses some of the controller's axes: the reading as the game's six-axis states see it too,
+       host/pad_mods.c hos_pad_transform_motion, host/hos_motion.h) */
+    float rate_t[3] = {rate_tps[0], rate_tps[1], rate_tps[2]}, up_t[3] = {up_f[0], up_f[1], up_f[2]};
+    int sign[3], reflected = 0;
+    if (hos_pad_transform_motion(sign)) {
+        hos_motion_reflect_turn(rate_t, sign), hos_motion_reflect_vector(up_t, sign);
+        reflected = (sign[0] < 0) | (sign[1] < 0) << 1 | (sign[2] < 0) << 2;
+    }
+    for (int i = 0; i < 3; i++) w[i] = rate_t[i] * 6.283185307179586, up[i] = up_t[i];
     if (!(dt > 0) || dt > 0.05) dt = 0;   /* (the first reading, or a gap: nothing turns across it) */
     int space = HOS_SETTING(gyro_space, 0);
     if (space < 0 || space >= GYRO_AIM_SPACES) space = GYRO_AIM_PLAYER;
@@ -92,6 +103,10 @@ void hos_gyro_aim_feed(const float rate_tps[3], const float up_f[3], int touched
     AcquireSRWLockExclusive(&lock);
     const unsigned epoch = __atomic_load_n(&gate_epoch, __ATOMIC_RELAXED);
     const int epoch_changed = epoch != gate_epoch_seen;
+    /* (the reflection changed: the readings before it are of the controller seen another way, so the laser's last
+       elevation and heading are no baseline for this one; nothing turns across the change) */
+    const int reflect_changed = reflected != reflect_seen;
+    reflect_seen = reflected;
     const int collecting = __atomic_load_n(&aiming_now, __ATOMIC_RELAXED) &&
                            last_take_ns && hos_now_ns() - last_take_ns <= STALE_NS &&
                            hos_gyro_aim_input_counts();
@@ -103,9 +118,9 @@ void hos_gyro_aim_feed(const float rate_tps[3], const float up_f[3], int touched
         laser = (GyroAimLaser){0};
     } else {
         gate_epoch_seen = epoch;
-        if (!gate_was_open || epoch_changed) {
-            /* (the gate closed and opened again, or the window lost focus: the motion gathered before the transition
-               is dropped and this reading only establishes a fresh sample boundary) */
+        if (!gate_was_open || epoch_changed || reflect_changed) {
+            /* (the gate closed and opened again, the window lost focus or a mod's reflection changed: the motion
+               gathered before the transition is dropped and this reading only establishes a fresh sample boundary) */
             gate_was_open = 1;
             sample_baseline = 0;
             pending[0] = pending[1] = 0;

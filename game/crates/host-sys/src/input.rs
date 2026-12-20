@@ -143,6 +143,14 @@ pub fn pad_publish(pad: Option<&Pad>, consume: u32) {
     unsafe { crate::host::hos_pad_set(i32::from(raw.is_some()), at, consume) }
 }
 
+/// What the game reads transformed from now on, at every read (`hos_pad_transform`): its sticks, its motion sensor
+/// and the native mouse camera's motion; `None`, as read. Held until set again (it does not lapse).
+pub fn pad_transform(t: Option<&crate::ffi::HosPadTransform>) {
+    let at = t.map_or(core::ptr::null(), core::ptr::from_ref);
+    // SAFETY: at is null or points to the caller's record, which the host copies before it returns.
+    unsafe { crate::host::hos_pad_transform(at) }
+}
+
 /// The motion the game is handed now (`hos_pad_motion`): `None` while it is handed a controller lying still
 /// (Motion controls off, no controller with a gyroscope, the window behind another).
 #[must_use]

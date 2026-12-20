@@ -54,6 +54,7 @@ int hos_mouse_take(int32_t *dx, int32_t *dy);                                   
 int hos_script_mouse_take(int32_t *dx, int32_t *dy);                            /* nn_hid.c: the script's MX=, MY= */
 void hos_mouse_give_back(int32_t dx, int32_t dy);                               /* display.c */
 int hos_pointer_held(void);   /* (pad_mods.h: a mod's pointer capture has the mouse) */
+void hos_pad_transform_mouse(int32_t *dx, int32_t *dy);   /* (pad_mods.h: a mod's transform's mouse factors) */
 int hos_input_movie_active(void);   /* (input_movie.c: an input recording is written or played) */
 
 #define LIVE_NS 150000000LL   /* (the camera ran this recently: it takes the mouse) */
@@ -168,6 +169,7 @@ int hos_mouse_cam_take(int32_t *dx, int32_t *dy) {
     int32_t sx, sy;
     int captured = hos_mouse_take(dx, dy);
     if (hos_script_mouse_take(&sx, &sy)) captured = 1, *dx += sx, *dy += sy;   /* (a test's motion: MX=, MY=) */
+    hos_pad_transform_mouse(dx, dy);   /* (a mod's transform: input.pad.transform's mouse factors, host/pad_mods.c) */
     return captured;
 }
 
