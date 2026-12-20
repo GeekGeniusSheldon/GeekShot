@@ -56,7 +56,7 @@ pub struct Switches {
     pub fps_log: bool,
     /// `HOS_FPS_TARGET` (0, left alone): the engine's frame limiter held at least at this rate.
     pub fps_target: i32,
-    /// 5 (the C's `HOS_REALTIME_WINDOW`, gone): how many frames (1 to 5) the real-time step averages.
+    /// 5 (the C's `HOS_REALTIME_WINDOW`, gone): > 1 smooths frame times; 1 uses each clamped frame time directly.
     pub realtime_window: usize,
 }
 
@@ -1055,16 +1055,128 @@ pub struct Stepped {
     pub lines: Vec<String>,
 }
 
+/// Maximum real-time step (4/60 s = 1/15 s): slower frames slow the game down rather than catching up.
+const MAX_STEP_SECS: f64 = 4.0 / 60.0;
+/// Present gap beyond which the estimator resets (loads, pauses, alt-tabs).
+const RESET_GAP_SECS: f64 = 0.25;
+/// Steady-state EMA smoothing factor for frame-time estimation.
+const STEP_EMA_ALPHA: f64 = 0.25;
+/// Lower bound of the settled band around the previous estimate (a drop past this marks a fast cut).
+const CUT_FAST_RATIO: f64 = 0.65;
+/// Upper bound of the settled band around the previous estimate (a rise past this marks a slow cut).
+const CUT_SLOW_RATIO: f64 = 1.50;
+/// Maximum ratio between two consecutive post-cut frames to confirm they belong to the same new regime.
+const CUT_AGREE_RATIO: f64 = 1.35;
+/// Gain for draining accumulated clock error across snaps and EMA frames.
+const CLOCK_ERR_GAIN: f64 = 0.25;
+/// Maximum per-frame fraction of the filtered step devoted to paying back accumulated clock error.
+const CLOCK_ERR_MAX_SLEW: f64 = 0.25;
+/// Maximum `|clock_err|` at which scene-cut snapping stays enabled; above this, stay on the linear EMA until drained.
+const SNAP_ERR_BUDGET_SECS: f64 = 0.5 * MAX_STEP_SECS;
+/// Hard bound on accumulated non-stall clock error (`+/-2` max steps = `+/-133.3 ms`).
+const CLOCK_ERR_BOUND_SECS: f64 = 2.0 * MAX_STEP_SECS;
+
+/// Filtered wall-clock frame time for [`Realtime`].
+///
+/// Stalls beyond `4/60 s` are clamped for that single frame without entering the filter (and clear any pending
+/// cut-confirmation candidate and clock residual) so one hitch cannot smear catch-up time or arm a snap across
+/// recovery. Cap changes re-seed immediately; two consecutive frames agreeing within 35 % on the same side outside
+/// `[0.65, 1.50]` of the last settled estimate snap the estimate when accumulated clock error is within budget;
+/// steady state uses a linear EMA plus bounded clock-error payback so repeated asymmetric snaps conserve wall time.
+#[derive(Debug, Clone)]
+struct StepFilter {
+    est: Option<f64>,
+    settled_est: f64,
+    prev_raw: Option<f64>,
+    clock_err: f64,
+    last_cap: u32,
+}
+
+impl StepFilter {
+    const fn new() -> Self {
+        Self { est: None, settled_est: 0.0, prev_raw: None, clock_err: 0.0, last_cap: 0 }
+    }
+
+    fn reset(&mut self, cap: u32) {
+        self.est = None;
+        self.settled_est = 0.0;
+        self.prev_raw = None;
+        self.clock_err = 0.0;
+        self.last_cap = cap;
+    }
+
+    fn update(&mut self, dt: f64, cap: u32, min_step: f64, smooth: bool) -> f64 {
+        if self.last_cap != 0 && cap != self.last_cap {
+            self.reset(cap);
+        }
+        // A stall past 4/60 s is dropped beyond 4/60 s for this frame alone, never stored in the filter,
+        // and disarms any pending cut-confirmation candidate so frames split by a stall cannot snap together.
+        if dt > MAX_STEP_SECS {
+            self.prev_raw = None;
+            self.clock_err = 0.0;
+            self.last_cap = cap;
+            return MAX_STEP_SECS;
+        }
+        let Some(old_est) = self.est.filter(|_| smooth) else {
+            self.est = Some(dt);
+            self.settled_est = dt;
+            self.prev_raw = Some(dt);
+            self.clock_err = 0.0;
+            self.last_cap = cap;
+            return dt;
+        };
+        let mut next_est = None;
+        if let Some(prev) = self.prev_raw {
+            let lo = CUT_FAST_RATIO * self.settled_est;
+            let hi = CUT_SLOW_RATIO * self.settled_est;
+            // Allow snapping in the direction that reduces error (e.g. snapping down after a heavy->fast ramp),
+            // while pausing snaps that would worsen an already-large residual of the opposite sign.
+            let both_fast = prev < lo && dt < lo && self.clock_err < SNAP_ERR_BUDGET_SECS;
+            let both_slow = prev > hi && dt > hi && self.clock_err > -SNAP_ERR_BUDGET_SECS;
+            let agree = prev.max(dt) <= CUT_AGREE_RATIO * prev.min(dt);
+            if (both_fast || both_slow) && agree {
+                let snapped = 0.5 * (prev + dt);
+                self.settled_est = snapped;
+                next_est = Some(snapped);
+            }
+        }
+        let next_est = next_est.unwrap_or_else(|| {
+            if let Some(prev) = self.prev_raw
+                && (CUT_FAST_RATIO * old_est..=CUT_SLOW_RATIO * old_est).contains(&prev)
+            {
+                self.settled_est = old_est;
+            }
+            (1.0 - STEP_EMA_ALPHA) * old_est + STEP_EMA_ALPHA * dt
+        });
+        self.est = Some(next_est);
+        self.prev_raw = Some(dt);
+        self.last_cap = cap;
+
+        let max_nudge = CLOCK_ERR_MAX_SLEW * next_est;
+        let nudge = (self.clock_err * CLOCK_ERR_GAIN).clamp(-max_nudge, max_nudge);
+        let raw_emitted = next_est + nudge;
+        let emitted = raw_emitted.clamp(min_step, MAX_STEP_SECS);
+        let delta = dt - emitted;
+        // Anti-windup: preserve true elapsed dt on mixed intervals, but do not accumulate unpayable
+        // negative debt when the emitted step itself hits the min_step floor.
+        if !(raw_emitted < min_step && delta < 0.0) {
+            self.clock_err = (self.clock_err + delta).clamp(-CLOCK_ERR_BOUND_SECS, CLOCK_ERR_BOUND_SECS);
+        }
+        emitted
+    }
+}
+
 /// Game time following the clock, and the frame limiter, kept from one present to the next.
 ///
 /// The engine steps every frame by 60 / its nominal rate, so at 50 fps the game ran at 83 % speed: walking the same
-/// 8 s at 52 and 33 fps went as far as those rates. Each present writes the rate of the last frames there (5 by
-/// default), the rounding error carried to the next frame so that no time is lost; a step is at most 1/15 s (slower
-/// frames slow the game down, as on the console) and at least 1/60 s (the game's own limit holds it at 60). Above a
-/// cap of 60 the engine's controller puts 60 back over a higher rate before the step is made from it, so every frame
-/// still stepped 1/60 s and the game ran too fast: the step is then the frames' own time, given at the two places the
-/// engine makes it (the data rule frame.seconds), at most 4/60 s and at least 1/240 s (a 1000th uncapped), and the
-/// rate under it stays the engine's, 60 at most.
+/// 8 s at 52 and 33 fps went as far as those rates. Each present filters the frame time (dropping stalls past 1/15 s
+/// without smearing them into later frames, re-seeding on cap changes and snapping across sustained scene-speed cuts)
+/// and writes the rate there, the rounding error carried to the next frame so that no time is lost; a step is at most
+/// 1/15 s (slower frames slow the game down, as on the console) and at least 1/60 s (the game's own limit holds it at
+/// 60). Above a cap of 60 the engine's controller puts 60 back over a higher rate before the step is made from it, so
+/// every frame still stepped 1/60 s and the game ran too fast: the step is then the frames' own time, given at the two
+/// places the engine makes it (the data rule frame.seconds), at most 4/60 s and at least 1/240 s (a 1000th uncapped),
+/// and the rate under it stays the engine's, 60 at most.
 #[derive(Debug, Clone)]
 pub struct Realtime {
     mode_seen: Option<u8>,
@@ -1075,9 +1187,7 @@ pub struct Realtime {
     game_limit: i32,
     slot_set: i32,
     last: i64,
-    samples: [f64; 5],
-    count: usize,
-    next: usize,
+    filter: StepFilter,
     carry: f64,
     steps: u64,
     rate_logged: bool,
@@ -1129,9 +1239,7 @@ impl Realtime {
             game_limit: 0,
             slot_set: 0,
             last: 0,
-            samples: [0.0; 5],
-            count: 0,
-            next: 0,
+            filter: StepFilter::new(),
             carry: 0.0,
             steps: 0,
             rate_logged: false,
@@ -1257,42 +1365,30 @@ impl Realtime {
                 return;
             }
         }
-        let dt = (p.now_ns - self.last) as f64 / 1e9;
+        let dt = p.now_ns.saturating_sub(self.last) as f64 / 1e9;
         self.last = p.now_ns;
-        if dt <= 0.0 || dt > 0.25 {
-            // (a load: the average starts again)
-            self.count = 0;
-            self.next = 0;
+        if dt <= 0.0 || dt > RESET_GAP_SECS {
+            // (a load: the filter starts again)
+            self.filter.reset(p.cap);
             self.carry = 0.0;
             return;
         }
-        let window = sw.realtime_window.clamp(1, 5);
-        self.samples[self.next % window] = dt;
-        self.next = self.next.wrapping_add(1);
-        if self.count < window {
-            self.count += 1;
-        }
-        let sum: f64 = self.samples[..self.count].iter().sum();
-        let mean = sum / self.count as f64;
         let timed = p.cap != CAP_CONSOLE && sw.fps_step && p.step_object.is_some();
         // (fast-forward held takes the timed step at the 60 cap too, so the multiplier has a frame time to scale)
         let timed = timed || (ff_active && sw.fps_step && p.step_object.is_some());
+        let shortest = 1.0 / f64::from(p.cap.max(240));
+        let min_step = if timed { shortest / ff_mult } else { 0.0 };
+        let smooth = sw.realtime_window > 1;
+        let filtered = self.filter.update(dt, p.cap, min_step, smooth);
         out.seconds = Some(if timed {
-            let shortest = 1.0 / f64::from(p.cap.max(240));
-            let scaled = mean * ff_mult;
-            let secs = if scaled > 4.0 / 60.0 {
-                4.0 / 60.0
-            } else if scaled < shortest {
-                shortest
-            } else {
-                scaled
-            };
+            let scaled = filtered * ff_mult;
+            let secs = scaled.clamp(shortest, MAX_STEP_SECS);
             (secs as f32).to_bits()
         } else {
             0
         });
         let top = if timed { 60 } else { p.cap as i32 };
-        let ratio = mean * ff_mult * 60.0;
+        let ratio = filtered * ff_mult * 60.0;
         let Some(slot) = layout::NOMINAL_RATE.read(m) else { return };
         let ceiling = p.cap.max(60) as i32;
         if slot < 15 || (slot > ceiling && slot != self.slot_set) {
@@ -1747,6 +1843,25 @@ mod tests {
         let s = r.step(&p, &sw);
         let secs = f32::from_bits(s.seconds.expect("timed step active"));
         assert!((secs - (2.0 / 60.0)).abs() < 0.002, "expected ~2/60s at 200%, got {secs}");
+
+        // F5: cap 240 with 200% Fast-forward and settled 3 ms intervals (e.g. HOS_NO_PACING=1) must emit 6 ms,
+        // not clamp the unscaled step up to 1/240 s before multiplying (which would emit 8.33 ms).
+        let mut r_short = Realtime::new();
+        let mut p_short = Present {
+            now_ns: 1_000_000_000,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 200,
+        };
+        let _ = r_short.step(&p_short, &sw);
+        for i in 0..10 {
+            p_short.now_ns += 3_000_000;
+            let s = r_short.step(&p_short, &sw);
+            let secs = f32::from_bits(s.seconds.expect("timed step active"));
+            assert!((secs - 0.006).abs() < 1e-4, "frame {i}: expected 6 ms at 200% of 3 ms, got {secs:.6}s");
+        }
     }
 
     #[test]
@@ -1758,5 +1873,425 @@ mod tests {
         assert_eq!(step_multiplier_of(step, CAP_CONSOLE, 400), 1.0, "the 60 cap: every frame, as without it");
         assert_eq!(step_multiplier_of(0, 240, 400), 1.0, "no timed step");
         assert_eq!(step_multiplier_of(step, 240, 900), 4.0, "at most 4");
+    }
+
+    fn timed_secs(r: &mut Realtime, p: &mut Present, sw: &Switches, dt_ns: i64) -> f64 {
+        p.now_ns += dt_ns;
+        let bits = r.step(p, sw).seconds.expect("timed step");
+        f64::from(f32::from_bits(bits))
+    }
+
+    #[test]
+    fn a_stall_frame_is_clamped_once_and_does_not_speed_up_the_frames_after() {
+        module_with(60, 60);
+        let mut r = Realtime::new();
+        let sw = Switches::default();
+        let ms = 1_000_000i64;
+        let frame_120 = 8_333_333i64;
+        let mut p = Present {
+            now_ns: 1_000 * ms,
+            cap: 120,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r.step(&p, &sw);
+        for _ in 0..10 {
+            let _ = timed_secs(&mut r, &mut p, &sw, frame_120);
+        }
+        let stall = timed_secs(&mut r, &mut p, &sw, 240 * ms);
+        assert!((stall - 4.0 / 60.0).abs() < 1e-5, "stall frame must emit exact 4/60 s: {stall}");
+        for i in 0..6 {
+            let secs = timed_secs(&mut r, &mut p, &sw, frame_120);
+            assert!(
+                (secs - 1.0 / 120.0).abs() < 0.001,
+                "post-hitch frame {i} smeared to {secs:.4}s ({:.2}x)",
+                secs * 120.0
+            );
+        }
+
+        // Untimed cap-60 Real time path: a 200 ms stall emits NOMINAL_RATE = 15 on the stall frame alone
+        // and does not drag NOMINAL_RATE down on the frames after recovery.
+        module_with(60, 60);
+        let mut r60 = Realtime::new();
+        let frame_46 = 21_739_130i64;
+        let mut p60 = Present {
+            now_ns: 1_000 * ms,
+            cap: 60,
+            module: MODULE,
+            per_frame: false,
+            step_object: None,
+            fast_forward_pct: 100,
+        };
+        let _ = r60.step(&p60, &sw);
+        for _ in 0..10 {
+            p60.now_ns += frame_46;
+            r60.step(&p60, &sw);
+        }
+        p60.now_ns += 200 * ms;
+        r60.step(&p60, &sw);
+        assert_eq!(read_i32(MODULE + layout::NOMINAL_RATE.offset()), 15, "stall frame writes 15 fps");
+        for i in 0..6 {
+            p60.now_ns += frame_46;
+            r60.step(&p60, &sw);
+            let nominal = read_i32(MODULE + layout::NOMINAL_RATE.offset());
+            assert!((44..=48).contains(&nominal), "post-hitch cap-60 frame {i} nominal rate smeared to {nominal}");
+        }
+    }
+
+    #[test]
+    fn a_slow_first_frame_after_a_load_does_not_blast_the_frames_after() {
+        module_with(60, 60);
+        let mut r = Realtime::new();
+        let sw = Switches::default();
+        let ms = 1_000_000i64;
+        let mut p = Present {
+            now_ns: 1_000 * ms,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r.step(&p, &sw);
+        for _ in 0..6 {
+            let _ = timed_secs(&mut r, &mut p, &sw, 16_666_667);
+        }
+        p.now_ns += 400 * ms;
+        assert_eq!(r.step(&p, &sw).seconds, None, "load gap resets filter");
+        let first = timed_secs(&mut r, &mut p, &sw, 180 * ms);
+        assert!((first - 4.0 / 60.0).abs() < 1e-5, "heavy first frame emits exact 4/60 s: {first}");
+        for i in 0..5 {
+            let secs = timed_secs(&mut r, &mut p, &sw, 5 * ms);
+            assert!(
+                (secs - 0.005).abs() < 0.001,
+                "post-load fast frame {i} blasted to {secs:.4}s ({:.2}x)",
+                secs / 0.005
+            );
+        }
+
+        // Sub-stall heavy post-load ramp (400 ms -> 60 ms -> 20 ms -> 5 ms...) still snaps once fast frames agree.
+        p.now_ns += 400 * ms;
+        assert_eq!(r.step(&p, &sw).seconds, None);
+        let _ = timed_secs(&mut r, &mut p, &sw, 60 * ms);
+        let _ = timed_secs(&mut r, &mut p, &sw, 20 * ms);
+        let _ = timed_secs(&mut r, &mut p, &sw, 5 * ms);
+        let snapped = timed_secs(&mut r, &mut p, &sw, 5 * ms);
+        assert!(snapped <= 0.0055, "post-load ramp failed to snap: {snapped:.4}s");
+    }
+
+    #[test]
+    fn a_scene_cut_to_faster_or_slower_frames_settles_without_false_snapping() {
+        module_with(60, 60);
+        let sw = Switches::default();
+        let ms = 1_000_000i64;
+        let run_seq = |dts_ms: &[i64]| -> Vec<f64> {
+            let mut r = Realtime::new();
+            let mut p = Present {
+                now_ns: 1_000 * ms,
+                cap: 240,
+                module: MODULE,
+                per_frame: false,
+                step_object: Some(PROBE),
+                fast_forward_pct: 100,
+            };
+            let _ = r.step(&p, &sw);
+            dts_ms.iter().map(|&dt| timed_secs(&mut r, &mut p, &sw, dt * ms)).collect()
+        };
+
+        // Clean heavy -> corner cut (25 ms -> 5 ms): frame 1 stays EMA-blended (20 ms, proves 2-frame confirmation),
+        // frame 2 snaps down (<= 5 ms while paying back frame 1's residual), 6-frame excess is <= 12 ms (vs +40 ms
+        // on main), and total clock error over 20 frames stays within +/-2 ms.
+        let mut seq = vec![25; 10];
+        seq.extend([5; 20]);
+        let out = run_seq(&seq);
+        let fast = &out[10..];
+        assert!((fast[0] - 0.020).abs() < 5e-4, "frame 1 should stay EMA-blended: {:.4}s", fast[0]);
+        assert!(fast[1] <= 0.0055, "frame 2 should snap down to <= 5.5 ms: {:.4}s", fast[1]);
+        let excess6_ms = (fast[..6].iter().sum::<f64>() - 0.030) * 1000.0;
+        assert!(excess6_ms <= 12.0, "6-frame slow->fast excess should be <= 12 ms, got {excess6_ms:+.1} ms");
+        let excess20_ms = (fast.iter().sum::<f64>() - 0.100) * 1000.0;
+        assert!(excess20_ms.abs() <= 2.0, "20-frame slow->fast residual should drain to ~0: {excess20_ms:+.1} ms");
+
+        // Clean reverse cut (5 ms -> 25 ms): frame 1 stays EMA-blended (10 ms), frame 2 snaps to >= 25 ms
+        // (paying back frame 1's deficit), and settles to 25 ms.
+        let mut rev = vec![5; 10];
+        rev.extend([25; 12]);
+        let rev_out = run_seq(&rev);
+        assert!((rev_out[10] - 0.010).abs() < 5e-4, "reverse frame 1 EMA-blended: {:.4}s", rev_out[10]);
+        assert!(rev_out[11] >= 0.0245, "reverse frame 2 snaps up to >= 25 ms: {:.4}s", rev_out[11]);
+        assert!((rev_out[21] - 0.025).abs() < 5e-4, "reverse cut settles to 25 ms: {:.4}s", rev_out[21]);
+
+        // Moderate cut near the 0.65x threshold (25 ms -> 15 ms): requires testing against settled_est (25 ms),
+        // not decayed old_est (22.5 ms where 0.65 * 22.5 = 14.625 < 15 would miss the snap).
+        let mut mod_cut = vec![25; 10];
+        mod_cut.extend([15; 4]);
+        let mod_out = run_seq(&mod_cut);
+        assert!(mod_out[11] <= 0.0155, "moderate cut should snap against settled_est: {:.4}s", mod_out[11]);
+
+        // Disagreement gate (`agree`): 25 -> 14 -> 5 -> 5 must NOT prematurely snap on (14, 5) (14/5 = 2.8 > 1.35),
+        // and MUST snap on the first agreeing pair (5, 5) rather than deadlocking in EMA decay.
+        let mut ramp = vec![25; 10];
+        ramp.extend([14, 5, 5, 5]);
+        let ramp_out = run_seq(&ramp);
+        assert!(ramp_out[11] > 0.015, "disagreeing (14, 5) should stay EMA-blended, got {:.4}s", ramp_out[11]);
+        assert!(ramp_out[12] <= 0.0055, "agreeing (5, 5) after ramp must snap: {:.4}s", ramp_out[12]);
+
+        // Noisy cut (25 -> 5 -> 7 -> 5 -> 5) and sub-stall heavy frame before cut (25 -> 55 -> 5 -> 5)
+        // must both recover via snap instead of locking out snapping.
+        let mut noisy = vec![25; 10];
+        noisy.extend([5, 7, 5, 5, 5]);
+        let noisy_out = run_seq(&noisy);
+        assert!(noisy_out[13] <= 0.0055, "noisy cut must snap on agreeing (5, 5): {:.4}s", noisy_out[13]);
+
+        let mut pre_heavy = vec![25; 10];
+        pre_heavy.extend([55, 5, 5, 5]);
+        let pre_heavy_out = run_seq(&pre_heavy);
+        assert!(
+            pre_heavy_out[12] <= 0.0065,
+            "cut after sub-stall 55 ms frame must snap on (5, 5): {:.4}s",
+            pre_heavy_out[12]
+        );
+
+        // Reverse 1-frame doorway ramp (5 -> 12 -> 25 -> 25).
+        let mut rev_ramp = vec![5; 10];
+        rev_ramp.extend([12, 25, 25, 25]);
+        let rev_ramp_out = run_seq(&rev_ramp);
+        assert!(rev_ramp_out[12] >= 0.0245, "reverse ramp must snap on (25, 25): {:.4}s", rev_ramp_out[12]);
+
+        // Stall disarms cut confirmation (F2): 30 ms settled -> 5 ms -> 100 ms stall -> 5 ms must NOT snap on
+        // the post-stall 5 ms frame because the two fast frames were separated by a stall.
+        let mut stall_split = vec![30; 10];
+        stall_split.extend([5, 100, 5, 5]);
+        let split_out = run_seq(&stall_split);
+        assert!((split_out[11] - 4.0 / 60.0).abs() < 1e-5, "stall frame clamped to 4/60 s");
+        assert!(
+            split_out[12] > 0.015,
+            "post-stall 5 ms frame must not pair with pre-stall 5 ms to snap: {:.4}s",
+            split_out[12]
+        );
+        assert!(split_out[13] <= 0.0055, "second consecutive post-stall 5 ms frame snaps: {:.4}s", split_out[13]);
+
+        // Asymmetric repeating snap waveforms (F1): repeated [20, 20, 40, 10, 10] ms and extreme
+        // [15, 15, 65, 5, 5] ms cycles must keep wall-clock speed within 1% instead of losing time on every snap.
+        for pattern in [&[20i64, 20, 40, 10, 10][..], &[15, 15, 65, 5, 5][..]] {
+            let mut r = Realtime::new();
+            let mut p = Present {
+                now_ns: 1_000 * ms,
+                cap: 120,
+                module: MODULE,
+                per_frame: false,
+                step_object: Some(PROBE),
+                fast_forward_pct: 100,
+            };
+            let _ = r.step(&p, &sw);
+            for _ in 0..10 {
+                let _ = timed_secs(&mut r, &mut p, &sw, 10 * ms);
+            }
+            let mut wall = 0.0;
+            let mut sim = 0.0;
+            for _ in 0..60 {
+                for &dt_ms in pattern {
+                    wall += dt_ms as f64 / 1000.0;
+                    sim += timed_secs(&mut r, &mut p, &sw, dt_ms * ms);
+                }
+            }
+            let ratio = sim / wall;
+            assert!((ratio - 1.0).abs() < 0.01, "asymmetric pattern {pattern:?} drifted: {ratio:.4}x");
+        }
+    }
+
+    #[test]
+    fn a_cap_change_does_not_carry_the_old_caps_frame_time() {
+        module_with(60, 60);
+        let mut r = Realtime::new();
+        let sw = Switches::default();
+        let ms = 1_000_000i64;
+        let mut p = Present {
+            now_ns: 1_000 * ms,
+            cap: 60,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r.step(&p, &sw);
+        for _ in 0..10 {
+            p.now_ns += 16_666_667;
+            r.step(&p, &sw);
+        }
+        p.cap = 240;
+        let first = timed_secs(&mut r, &mut p, &sw, 4_166_667);
+        assert!(
+            (first - 1.0 / 240.0).abs() < 2e-4,
+            "first frame after 60->240 cap change carried old frame time: {first:.4}s"
+        );
+
+        // Cap change coinciding with a stall frame still clears the old cap's estimate.
+        p.cap = 60;
+        for _ in 0..6 {
+            p.now_ns += 16_666_667;
+            r.step(&p, &sw);
+        }
+        p.cap = 240;
+        let stall = timed_secs(&mut r, &mut p, &sw, 120 * ms);
+        assert!((stall - 4.0 / 60.0).abs() < 1e-5, "stall on cap change emits exact 4/60 s: {stall}");
+        let after = timed_secs(&mut r, &mut p, &sw, 4_166_667);
+        assert!(
+            (after - 1.0 / 240.0).abs() < 2e-4,
+            "frame after stall-on-cap-change carried old cap's frame time: {after:.4}s"
+        );
+    }
+
+    #[test]
+    fn steady_oscillations_held_caps_and_window_one_keep_real_time() {
+        module_with(60, 60);
+        let sw = Switches::default();
+        let ms = 1_000_000i64;
+
+        // Held 120 fps cap: exact period, zero jitter.
+        let mut r_held = Realtime::new();
+        let mut p = Present {
+            now_ns: 1_000 * ms,
+            cap: 120,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r_held.step(&p, &sw);
+        for _ in 0..60 {
+            let secs = timed_secs(&mut r_held, &mut p, &sw, 8_333_333);
+            assert!((secs - 1.0 / 120.0).abs() < 1e-5, "held 120 fps drifted: {secs}");
+        }
+
+        // Alternating 16.7 ms <-> 33.3 ms and extreme 10 ms <-> 30 ms stay unbiased within 1% and smoother than raw.
+        for (a_ns, b_ns, max_jitter_ms) in [(16_666_667i64, 33_333_333i64, 3.0), (10 * ms, 30 * ms, 3.5)] {
+            let mut r = Realtime::new();
+            let mut p_osc = Present {
+                now_ns: 1_000 * ms,
+                cap: 120,
+                module: MODULE,
+                per_frame: false,
+                step_object: Some(PROBE),
+                fast_forward_pct: 100,
+            };
+            let _ = r.step(&p_osc, &sw);
+            let mut wall = 0.0;
+            let mut sim = 0.0;
+            let mut prev = 0.0;
+            let mut delta_sum = 0.0;
+            let mut counted = 0usize;
+            for i in 0..200 {
+                let dt_ns = if i % 2 == 0 { a_ns } else { b_ns };
+                let secs = timed_secs(&mut r, &mut p_osc, &sw, dt_ns);
+                if i >= 10 {
+                    wall += dt_ns as f64 / 1e9;
+                    sim += secs;
+                    if counted > 0 {
+                        delta_sum += (secs - prev).abs() * 1000.0;
+                    }
+                    prev = secs;
+                    counted += 1;
+                }
+            }
+            let ratio = sim / wall;
+            let jitter_ms = delta_sum / (counted - 1) as f64;
+            assert!((ratio - 1.0).abs() < 0.01, "oscillation ({a_ns}/{b_ns}) drifted: {ratio:.4}x");
+            assert!(
+                jitter_ms < max_jitter_ms,
+                "oscillation ({a_ns}/{b_ns}) jitter {jitter_ms:.3} ms >= {max_jitter_ms}"
+            );
+        }
+
+        // realtime_window = 1 passes clamped raw dt without smoothing.
+        let mut r1 = Realtime::new();
+        let sw1 = Switches { realtime_window: 1, ..Switches::default() };
+        let mut p1 = Present {
+            now_ns: 1_000 * ms,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r1.step(&p1, &sw1);
+        assert!((timed_secs(&mut r1, &mut p1, &sw1, 25 * ms) - 0.025).abs() < 1e-5);
+        assert!((timed_secs(&mut r1, &mut p1, &sw1, 5 * ms) - 0.005).abs() < 1e-5);
+        assert!((timed_secs(&mut r1, &mut p1, &sw1, 200 * ms) - 4.0 / 60.0).abs() < 1e-5);
+        assert!((timed_secs(&mut r1, &mut p1, &sw1, 5 * ms) - 0.005).abs() < 1e-5);
+
+        // Single 23 ms micro-spike in steady ~185 fps play stays EMA-smoothed on the spike frame
+        // (never snapping on 1 frame) and conserves wall clock without false fast-snapping afterward.
+        let mut r_spike = Realtime::new();
+        let mut p_spike = Present {
+            now_ns: 1_000 * ms,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r_spike.step(&p_spike, &sw);
+        let mut wall = 0.0;
+        let mut sim = 0.0;
+        for i in 0..120 {
+            let dt_ns = if i == 30 || i == 75 { 23 * ms } else { 5_400_000 };
+            let secs = timed_secs(&mut r_spike, &mut p_spike, &sw, dt_ns);
+            if i == 30 {
+                // 0.75 * 5.4 + 0.25 * 23 = 9.8 ms (a 1-frame snap would jump to >= 14.2 ms).
+                assert!((secs - 0.0098).abs() < 5e-4, "single micro-spike should stay EMA-smoothed: {secs:.4}s");
+            }
+            if i >= 10 {
+                wall += dt_ns as f64 / 1e9;
+                sim += secs;
+            }
+        }
+        assert!((sim / wall - 1.0).abs() < 0.01, "micro-spike trace drifted: {:.4}x", sim / wall);
+
+        // F6: alternating 3 ms / 6 ms presents at cap 240 (mean 4.5 ms > 1/240 s) must keep 1.000x
+        // without flooring the 3 ms samples in clock_err, while pegged 1 ms frames still avoid negative windup.
+        let mut r_mix = Realtime::new();
+        let mut p_mix = Present {
+            now_ns: 1_000 * ms,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r_mix.step(&p_mix, &sw);
+        let mut wall_mix = 0.0;
+        let mut sim_mix = 0.0;
+        for i in 0..220 {
+            let dt_ns = if i % 2 == 0 { 3 * ms } else { 6 * ms };
+            let secs = timed_secs(&mut r_mix, &mut p_mix, &sw, dt_ns);
+            if i >= 20 {
+                wall_mix += dt_ns as f64 / 1e9;
+                sim_mix += secs;
+            }
+        }
+        assert!((sim_mix / wall_mix - 1.0).abs() < 0.005, "3/6 ms at cap 240 drifted: {:.5}x", sim_mix / wall_mix);
+
+        let mut r_peg = Realtime::new();
+        let mut p_peg = Present {
+            now_ns: 1_000 * ms,
+            cap: 240,
+            module: MODULE,
+            per_frame: false,
+            step_object: Some(PROBE),
+            fast_forward_pct: 100,
+        };
+        let _ = r_peg.step(&p_peg, &sw);
+        for _ in 0..50 {
+            let secs = timed_secs(&mut r_peg, &mut p_peg, &sw, ms);
+            assert!((secs - 1.0 / 240.0).abs() < 1e-5, "pegged 1 ms floored to 1/240 s: {secs}");
+        }
+        let mut last_6ms = 0.0;
+        for _ in 0..20 {
+            last_6ms = timed_secs(&mut r_peg, &mut p_peg, &sw, 6 * ms);
+        }
+        assert!((last_6ms - 0.006).abs() < 2e-4, "recovery from pegged 1 ms to 6 ms dragged by windup: {last_6ms:.6}s");
     }
 }
