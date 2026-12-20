@@ -48,7 +48,7 @@ min = 10
 max = 100
 step = 5
 default = 40
-unit = "m"
+unit = "米"
 shownIf = "progress_marks"
 place = { tab = "gameplay", section = "progress", order = 30 }
 help = "How far from the camera the labels over chests and Skulltulas show."
