@@ -14,7 +14,10 @@
 //! number: a float, text: a string; none: no params), then `next` (an event, or none: the end of the branch). Its name
 //! in the flow is `<mod>.<id>` (the mod's id, then the op's id). An actor the flow lacks is added to it (bound with the
 //! game's params for an actor of the scene found by its name), and an action or query one of its actors lacks is added
-//! to that actor's list, after the game's.
+//! to that actor's list, after the game's. The game makes an added actor that is not in the scene as soon as it loads the
+//! flow, or a flow that calls it, whether its events are reached or not; `"create": false` on the op that adds it binds
+//! it only when it is there (an event of an actor that is not does nothing). `"instance"` names the one of that actor the
+//! op means, by its own name in the scene (Link's own horse is `<actor>_Owned`), as the flow's actors of one name differ.
 //!
 //! ```json
 //! { "op": "branch", "id": "TuneIfSung", "before": "Event19", "flag": ":Sung", "then": "Tune" }
@@ -84,8 +87,10 @@ const FC_ACTORS: usize = 0x28;
 const FC_EVENTS: usize = 0x30;
 const FC_ENTRIES: usize = 0x40;
 const ACTOR_SIZE: usize = 0x38; // name, sub name, argument name, actions, queries, params, 4 u16
+const ACTOR_INSTANCE: usize = 8;
 const ACTOR_ACTIONS: usize = 0x18;
 const ACTOR_QUERIES: usize = 0x20;
+const ACTOR_PARAMS: usize = 0x28;
 const ACTOR_NACTIONS: usize = 0x30;
 const ACTOR_NQUERIES: usize = 0x32;
 const ENTRY_SIZE: usize = 0x20;
@@ -501,13 +506,23 @@ struct ParamSet {
 /// An actor a patch adds to the flow (one the flow did not have): its name, and the actions and queries its ops use.
 struct NewActor {
     name: String,
+    /// Its own name in the scene (the game's second name); empty: any of that actor.
+    instance: String,
+    /// The game makes it when it is not in the scene ([`CREATE`]); if not, it is bound only when it is ([`BIND_ONLY`]).
+    create: bool,
     verbs: [Vec<String>; 2],
 }
 
-/// The params a flow actor added by a patch is bound with: the game's own for an actor of the scene found by its name
+/// How the game brings in a flow's actor as it loads the flow.
+const CREATE_METHOD: &str = "EventMemberCreateMethod";
+/// [`CREATE_METHOD`]: found in the scene, made when it is not there (most of the game's actors).
+const CREATE: i32 = 0;
+/// [`CREATE_METHOD`]: found in the scene, or left out (`Dm_SY_Ocarina_SariaSong`'s Saria).
+const BIND_ONLY: i32 = 3;
+
+/// The other params a flow actor added by a patch is bound with: the game's own for an actor of the scene found by its name
 /// (`Get_Epona`'s `Animal_Epona_Adult`, its other actors).
-const NEW_ACTOR_PARAMS: [(&str, &str); 6] = [
-    ("EventMemberCreateMethod", "0"),
+const NEW_ACTOR_PARAMS: [(&str, &str); 5] = [
     ("IsBindNearestActor", "false"),
     ("IsGrounding", "false"),
     ("IsWorld", "false"),
@@ -517,6 +532,8 @@ const NEW_ACTOR_PARAMS: [(&str, &str); 6] = [
 
 struct Work<'a> {
     f: Flow<'a>,
+    /// How many of the flow's actors are the game's own: the ones after them are earlier patches'.
+    game_actors: usize,
     /// The actors a patch adds, after the game's.
     actors: Vec<NewActor>,
     /// The actions (0) and queries (1) a patch adds to the game's own actors, by actor, after theirs.
@@ -597,20 +614,58 @@ pub fn later_ids(ops: &[PatchOp]) -> Vec<(usize, String)> {
 }
 
 impl Work<'_> {
-    fn actor_find(&self, name: &str) -> Option<usize> {
+    /// An actor by its name: one of the flow's, or one a patch added (numbered after them).
+    ///
+    /// With an `instance`, the one of that name in the scene. With none, the first of the game's own flow, else the one
+    /// a patch added with none: never one an earlier patch added for an instance.
+    fn actor_find(&self, name: &str, instance: Option<&str>) -> Option<usize> {
+        let text = |at: usize, s: &str| self.f.pstr(r64(self.f.b, at)) == Some(s.as_bytes());
+        let own = instance.unwrap_or_default();
         (0..self.f.nactors)
-            .find(|&i| self.f.pstr(r64(self.f.b, self.f.actors + i * ACTOR_SIZE)) == Some(name.as_bytes()))
-            .or_else(|| self.actors.iter().position(|a| a.name == name).map(|k| self.f.nactors + k))
+            .find(|&i| {
+                let a = self.f.actors + i * ACTOR_SIZE;
+                text(a, name) && ((instance.is_none() && i < self.game_actors) || text(a + ACTOR_INSTANCE, own))
+            })
+            .or_else(|| {
+                let added = self.actors.iter().position(|a| a.name == name && a.instance == own);
+                added.map(|k| self.f.nactors + k)
+            })
     }
-    /// An actor by its name, added to the flow when it has none of that name.
-    fn actor_or_add(&mut self, name: &str) -> Result<usize, String> {
-        if let Some(a) = self.actor_find(name) {
+    /// Whether the flow's actor `i` is bound only when it is in the scene.
+    fn bind_only(&self, i: usize) -> bool {
+        if i >= self.f.nactors {
+            return !self.actors[i - self.f.nactors].create;
+        }
+        // (the actors are before the relocation table: their bytes in the file are never changed)
+        let at = r64(&self.file, self.f.actors + i * ACTOR_SIZE + ACTOR_PARAMS);
+        let Some(c) = self.container(at) else { return false };
+        c.names.iter().position(|n| *n == CREATE_METHOD.as_bytes()).is_some_and(|k| {
+            let item = r64(&self.file, at as usize + 16 + k * 8) as usize;
+            c.types[k] == CT_INT && self.file.len() >= item + 20 && r32(&self.file, item + 16) == BIND_ONLY as u32
+        })
+    }
+    /// An actor by its name, added to the flow when it has none of that name. `create` is what the op says of an actor
+    /// that is not in the scene: an actor the flow has is as it is, so `false` is refused for one the game makes.
+    fn actor_or_add(&mut self, name: &str, instance: Option<&str>, create: Option<bool>) -> Result<usize, String> {
+        if let Some(a) = self.actor_find(name, instance) {
+            if create == Some(false) && !self.bind_only(a) {
+                return Err(format!(
+                    "the flow has the actor \"{}\" already, made when it is not there (\"create\": false goes on the \
+                     op that adds an actor)",
+                    cut(name, 80)
+                ));
+            }
             return Ok(a);
         }
         if self.f.nactors + self.actors.len() >= usize::from(NONE) - 1 {
             return Err("the flow has as many actors as it can".to_owned());
         }
-        self.actors.push(NewActor { name: name.to_owned(), verbs: [Vec::new(), Vec::new()] });
+        self.actors.push(NewActor {
+            name: name.to_owned(),
+            instance: instance.unwrap_or_default().to_owned(),
+            create: create.unwrap_or(true),
+            verbs: [Vec::new(), Vec::new()],
+        });
         Ok(self.f.nactors + self.actors.len() - 1)
     }
     /// An action (queries: a query) of an actor by its name, added to the actor when it has none of that name. The
@@ -937,7 +992,7 @@ impl Work<'_> {
             }
             // (an actor or action the flow lacks is added to it, as the game's own flows name them: checked last, so an
             // op that does not apply adds nothing)
-            let a = self.actor_or_add(actor)?;
+            let a = self.actor_or_add(actor, op_str(j, "instance"), j.get("create").and_then(|v| v.as_bool()))?;
             let v = self.verb_or_add(a, false, action)?;
             self.nw.push(New {
                 name,
@@ -973,7 +1028,7 @@ impl Work<'_> {
             ));
         }
         // (the game's own check of a flag: GameDataActor's query, added to a flow that lacks it)
-        let a = self.actor_or_add("GameDataActor")?;
+        let a = self.actor_or_add("GameDataActor", None, None)?;
         let v = self.verb_or_add(a, true, "EventQueryIsGameDataBool")?;
         self.nw.push(New {
             name,
@@ -1345,12 +1400,11 @@ fn write_actors(w: &Work<'_>, o: &mut Out, old: &[u32]) -> Result<(), TooLarge> 
             grow(o, arr + i * ACTOR_SIZE, q, list)?;
         }
     }
-    let params: Vec<(String, Param)> = NEW_ACTOR_PARAMS
+    let others: Vec<(String, Param)> = NEW_ACTOR_PARAMS
         .iter()
         .map(|(k, v)| {
             let p = match *v {
                 "false" => Param::Bool(false),
-                "0" => Param::Int(0),
                 s => Param::Str(s.to_owned()),
             };
             ((*k).to_owned(), p)
@@ -1359,16 +1413,18 @@ fn write_actors(w: &Work<'_>, o: &mut Out, old: &[u32]) -> Result<(), TooLarge> 
     for (j, x) in w.actors.iter().enumerate() {
         let a = arr + (f.nactors + j) * ACTOR_SIZE;
         o.text_at(a, x.name.as_bytes());
-        o.text_at(a + 8, b"");
+        o.text_at(a + ACTOR_INSTANCE, x.instance.as_bytes());
         o.text_at(a + 0x10, b"");
         w16(&mut o.b, a + 0x34, NONE);
         w16(&mut o.b, a + 0x36, 1);
         for q in 0..2 {
             grow(o, a, q, &x.verbs[q])?;
         }
+        let method = (CREATE_METHOD.to_owned(), Param::Int(if x.create { CREATE } else { BIND_ONLY }));
+        let params: Vec<_> = std::iter::once(method).chain(others.iter().cloned()).collect();
         let c = write_container(o, &params)?;
-        w64(&mut o.b, a + 0x28, c as u64);
-        o.ptr(a + 0x28);
+        w64(&mut o.b, a + ACTOR_PARAMS, c as u64);
+        o.ptr(a + ACTOR_PARAMS);
     }
     for (q, at) in [(0, FC_COUNTS + 2), (1, FC_COUNTS + 4)] {
         let n = usize::from(r16(&o.b, f.fc + at)) + added[q];
@@ -1489,12 +1545,14 @@ fn write(w: &Work<'_>, old: &[u32]) -> Result<Vec<u8>, TooLarge> {
 
 /// One patch's ops applied to the flow in `bytes` (decompressed), its new events named after `prefix` (its mod's id):
 /// the new file and the number of ops applied, or why the flow was not written (it cannot be read, no op applies, it
-/// would be too large). Each op that does not apply is told to `failed` with its index.
+/// would be too large). `game_actors`: how many of its actors are the game's own, `None` for all (no patch before this
+/// one). Each op that does not apply is told to `failed` with its index.
 fn apply_one(
     bytes: &[u8],
     ops: &[PatchOp],
     prefix: &str,
     checks: &std::collections::BTreeSet<String>,
+    game_actors: Option<usize>,
     failed: &mut dyn FnMut(usize, String),
 ) -> Result<(Vec<u8>, usize, Vec<String>), String> {
     if bytes.len() > MAX {
@@ -1507,6 +1565,7 @@ fn apply_one(
     let ev = bytes[f.events..f.events + f.nevents * f.es].to_vec();
     let file = bytes[..f.relt].to_vec();
     let mut w = Work {
+        game_actors: game_actors.unwrap_or(f.nactors),
         f,
         actors: Vec::new(),
         verbs: std::collections::BTreeMap::new(),
@@ -1552,12 +1611,13 @@ pub fn apply(bytes: &[u8], uses: &[PatchUse<'_>], mod_id: &dyn Fn(i32) -> String
     let mut out = Applied::default();
     let mut cur: Option<Vec<u8>> = None;
     let mut checks = std::collections::BTreeSet::new();
+    let game_actors = flow_read(bytes).ok().map(|f| f.nactors);
     for (u, used) in uses.iter().enumerate() {
         let prefix = mod_id(used.layer);
         let mut failures = Vec::new();
         let base = cur.as_deref().unwrap_or(bytes);
         let failed = &mut |op, why| failures.push(OpFailure { patch: u, op, why });
-        match apply_one(base, &used.patch.ops, &prefix, &checks, failed) {
+        match apply_one(base, &used.patch.ops, &prefix, &checks, game_actors, failed) {
             Ok((made, done, added)) => {
                 cur = Some(made);
                 checks.extend(added);
@@ -2696,6 +2756,85 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_added_actor_is_bound_only_when_it_is_there_if_its_op_says_so() {
+        // (the method the game reads as it loads the flow: 0 makes an actor that is not in the scene, 3 leaves it out)
+        let method = |b: &[u8], name: &str| {
+            let i = actors_of(b).iter().position(|a| a.0 == name).unwrap();
+            let actors = r64(b, r64(b, r64(b, 0x28) as usize) as usize + 0x28) as usize;
+            params(b, r64(b, actors + i * 0x38 + 0x28) as usize)["EventMemberCreateMethod"].clone()
+        };
+        let a = patch(
+            r#"{"op": "action", "id": "Off", "actor": "Made_Horse", "create": false, "action": "EventMadeOff"},
+               {"op": "action", "id": "Reg", "actor": "Made_Horse", "action": "EventMadeRegister", "next": "Off"},
+               {"op": "action", "id": "Cow", "actor": "Made_Cow", "create": true, "action": "EventMadeMoo"},
+               {"op": "action", "id": "Cow2", "actor": "Made_Cow", "create": false, "action": "EventMadeMoo"},
+               {"op": "action", "id": "Game", "actor": "EventSystemActor", "create": false, "action": "EventWait"}"#,
+        );
+        // (a second mod's: the first mod's actors are the flow's own by then)
+        let b = patch(
+            r#"{"op": "action", "id": "Off", "actor": "Made_Horse", "create": false, "action": "EventMadeOff"},
+               {"op": "action", "id": "Cow", "actor": "Made_Cow", "create": false, "action": "EventMadeMoo"}"#,
+        );
+        let out = apply(&made_up_flow(), &[PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &b, layer: 2 }], &names);
+        let made = out.flow.expect("a flow written");
+        assert_eq!(method(&made, "Made_Horse"), P::I(3));
+        assert_eq!(method(&made, "Made_Cow"), P::I(0));
+        let refused: Vec<_> = out.failures.iter().map(|f| (f.patch, f.op)).collect();
+        assert_eq!(refused, [(0, 3), (0, 4), (1, 1)], "an actor the game makes stays so: {:?}", out.failures);
+        assert!(out.failures.iter().all(|f| f.why.contains("made when it is not there")), "{:?}", out.failures);
+    }
+
+    #[test]
+    fn one_actor_by_its_own_name_in_the_scene_beside_any_of_that_actor() {
+        let p = patch(
+            r#"{"op": "action", "id": "Come", "actor": "Made_Horse", "instance": "Made_Horse_Owned", "create": false,
+                "action": "EventMadeWarp"},
+               {"op": "action", "id": "Reg", "actor": "Made_Horse", "action": "EventMadeRegister", "next": "Come"},
+               {"op": "action", "id": "Again", "actor": "Made_Horse", "instance": "Made_Horse_Owned",
+                "action": "EventMadeStop"}"#,
+        );
+        let flow = made_up_flow();
+        let out = apply(&flow, &[PatchUse { patch: &p, layer: 1 }], &names);
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+        let made = out.flow.expect("a flow written");
+        let n = actors_of(&flow).len();
+        let actors = actors_of(&made);
+        let verbs = |i: usize| actors[i].1.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(actors.len(), n + 2, "the owned one and any other are two actors of the flow");
+        assert_eq!((verbs(n), verbs(n + 1)), (vec!["EventMadeWarp", "EventMadeStop"], vec!["EventMadeRegister"]));
+        let table = r64(&made, r64(&made, r64(&made, 0x28) as usize) as usize + 0x28) as usize;
+        let second = |i: usize| {
+            let at = r64(&made, table + i * 0x38 + 8) as usize;
+            String::from_utf8(made[at + 2..at + 2 + usize::from(r16(&made, at))].to_vec()).unwrap()
+        };
+        assert_eq!((second(n), second(n + 1)), ("Made_Horse_Owned".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn an_op_with_no_instance_means_the_games_first_actor_of_the_name_and_never_one_an_earlier_patch_named() {
+        let come = patch(
+            r#"{"op": "action", "id": "Come", "actor": "Made_Horse", "instance": "Made_Horse_Owned", "create": false,
+                "action": "EventMadeWarp"}"#,
+        );
+        let reg = patch(r#"{"op": "action", "id": "Reg", "actor": "Made_Horse", "action": "EventMadeRegister"}"#);
+        let horses = |b: &[u8]| -> Vec<Vec<String>> {
+            actors_of(b).into_iter().filter(|a| a.0 == "Made_Horse").map(|a| a.1).collect()
+        };
+        let made = |b: &[u8], uses: &[PatchUse<'_>]| {
+            let out = apply(b, uses, &names);
+            assert!(out.failures.is_empty(), "{:?}", out.failures);
+            out.flow.expect("a flow written")
+        };
+        // (two patch files, of one mod or two: the second's horse is another actor, not the first's owned one)
+        let both = made(&made_up_flow(), &[PatchUse { patch: &come, layer: 1 }, PatchUse { patch: &reg, layer: 2 }]);
+        assert_eq!(horses(&both), [["EventMadeWarp"], ["EventMadeRegister"]]);
+        // (a flow of the game with the two of them, the named one first, as Dm_SY_InsertBottle has: its first)
+        let game = patch(r#"{"op": "action", "id": "Stop", "actor": "Made_Horse", "action": "EventMadeStop"}"#);
+        let again = made(&both, &[PatchUse { patch: &game, layer: 3 }]);
+        assert_eq!(horses(&again), [vec!["EventMadeWarp", "EventMadeStop"], vec!["EventMadeRegister"]]);
+    }
+
+    #[test]
     fn a_check_that_would_route_to_itself_is_refused() {
         // (a check put before X takes over every link to X: a `then` that goes on by `next` to X would come back to
         // the check and loop forever, which aborts the game)
@@ -3017,6 +3156,13 @@ pub(crate) mod tests {
                 "has no \"actor\"",
             ),
             (r#"{"op": "action", "id": "X", "actor": "A", "action": "B", "params": {"P": {}}}"#, "\"P\""),
+            (r#"{"op": "action", "id": "X", "actor": "A", "action": "B", "create": 0}"#, "\"create\" is true or false"),
+            (
+                r#"{"op": "branch", "id": "X", "before": "A", "flag": "F", "then": "B", "create": false}"#,
+                "no \"create\"",
+            ),
+            (r#"{"op": "action", "id": "X", "actor": "A", "action": "B", "instance": 1}"#, "\"instance\""),
+            (r#"{"op": "params", "event": "A", "set": {"P": 1}, "create": false}"#, "no \"create\""),
         ] {
             let e = Patch::parse(format!(r#"{{"target": "{TARGET}", "flow": [{text}]}}"#).as_bytes()).unwrap_err();
             assert!(e.to_string().contains(why), "{text}: {e}");

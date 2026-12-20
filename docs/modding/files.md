@@ -437,6 +437,23 @@ new values for their params, by the flow's own event names, so the mod ships no 
   scene it finds by name (`"actor": "Animal_Epona_Adult"` in a flow that never named her); an action an actor of the flow
   does not have is added to that actor's list, after the game's own. Nothing is added for an op that does not apply. The
   name must be one the game knows for that actor: an action the game has no code for does nothing, or stops the event.
+
+  The game brings in a flow's actors as it loads the flow, before any of its events run, and loads with it every flow
+  it calls: an actor you add to a song's flow is brought in as Link takes out the ocarina, whichever song he plays. By
+  default the game makes the actor then if it is not in the scene, so it appears. `"create": false` beside `actor`
+  leaves it out instead, and its events do nothing while it is not there (as Saria's Song does with Saria):
+
+  ```json
+  { "op": "action", "id": "Off", "actor": "Animal_Epona_Adult", "create": false, "action": "EventGoOffstageForUser",
+    "params": { "IsWaitEnd": true } }
+  ```
+
+  It goes on the first op that names the actor. It is refused for an actor the flow has already that the game makes.
+
+  `"instance"` beside `actor` names one actor by its own name in the scene, where several may be loaded: Link's own horse
+  is the actor's name and `_Owned` (`"actor": "Animal_Epona_Adult", "instance": "Animal_Epona_Adult_Owned"`). Every op
+  that means that one gives it. An op without it means the first actor of that name in the game's own flow, else the one
+  a patch added without it.
 - **`branch`** checks a bool game flag before an event: whatever went to `before` goes to the check instead (the events
   before it, a switch's cases, a fork's branches, an entry point that started there), which goes on to `before` while the
   flag is clear and to `then` while it is set. (It is the game's own check, `EventQueryIsGameDataBool`, which answers 0

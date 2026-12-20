@@ -654,8 +654,11 @@ fn flow_params(v: &Value, what: &str, least: usize, whole32: bool) -> Result<(),
 fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
     keys_only(
         o,
-        &["op", "id", "actor", "action", "params", "next", "before", "flag", "then", "event", "set"],
-        "op, id, actor, action, params, next, before, flag, then, event, set",
+        &[
+            "op", "id", "actor", "instance", "create", "action", "params", "next", "before", "flag", "then", "event",
+            "set",
+        ],
+        "op, id, actor, instance, create, action, params, next, before, flag, then, event, set",
     )?;
     let action = match o.get("op").and_then(Value::as_str) {
         Some("action") => true,
@@ -681,7 +684,7 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
     let (others, kind): (&[&str], &str) = if action {
         (&["before", "flag", "then", "event", "set"], "n action")
     } else {
-        (&["actor", "action", "params", "next", "event", "set"], " branch")
+        (&["actor", "instance", "create", "action", "params", "next", "event", "set"], " branch")
     };
     if let Some(other) = others.iter().find(|k| o.get(k).is_some()) {
         return Err(format!("a{kind} op has no \"{other}\""));
@@ -692,6 +695,15 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
         }
         if o.get("next").is_some() && !flow_name(o, "next") {
             return Err("an action op's \"next\" is an event's name or an id (text)".to_owned());
+        }
+        if o.get("instance").is_some() && !flow_name(o, "instance") {
+            return Err("an action op's \"instance\" is the actor's own name in the scene (text)".to_owned());
+        }
+        if !matches!(o.get("create"), None | Some(Value::Bool(_))) {
+            return Err(
+                "an action op's \"create\" is true or false: whether the game makes the actor when it is not there"
+                    .to_owned(),
+            );
         }
         if let Some(params) = o.get("params") {
             flow_params(params, "an action op's params", 0, true)?;
@@ -711,8 +723,9 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
 /// A params op: an event of the flow (an action, a switch, a subflow) by its name, and the values `set` gives some of
 /// its params. It adds no event, so it has no id; its path is the event's name.
 fn read_params_op(o: &Value) -> Result<PatchOp, Why> {
-    if let Some(other) =
-        ["id", "actor", "action", "params", "next", "before", "flag", "then"].iter().find(|k| o.get(k).is_some())
+    if let Some(other) = ["id", "actor", "instance", "create", "action", "params", "next", "before", "flag", "then"]
+        .iter()
+        .find(|k| o.get(k).is_some())
     {
         return Err(format!("a params op has no \"{other}\""));
     }

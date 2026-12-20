@@ -4585,6 +4585,8 @@
         "op": "action",
         "id": "Hum",
         "actor": "Link",
+        "instance": "Link_1",
+        "create": false,
         "action": "PlayAnim",
         "params": {
          "Name": "Hum",
@@ -4815,7 +4817,7 @@
      "error": "a patch: op 1: a branch op names \"before\" and \"then\" (events' names or ids) and its \"flag\" (a bool flag's name)"
     },
     {
-     "error": "a patch: op 1: an op has the key \"to\", which is not one of op, id, actor, action, params, next, before, flag, then, event, set"
+     "error": "a patch: op 1: an op has the key \"to\", which is not one of op, id, actor, instance, create, action, params, next, before, flag, then, event, set"
     },
     {
      "error": "a patch: op 1: a params op has no \"id\""
@@ -4839,6 +4841,8 @@
        "op": "action",
        "id": "Hum",
        "actor": "Link",
+       "instance": "Link_1",
+       "create": false,
        "action": "PlayAnim",
        "params": {
         "Name": "Hum",
@@ -4879,6 +4883,8 @@
           "op": "action",
           "id": "Hum",
           "actor": "Link",
+          "instance": "Link_1",
+          "create": false,
           "action": "PlayAnim",
           "params": {
            "Name": "Hum",
