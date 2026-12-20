@@ -42,6 +42,9 @@
 #include "import_dead.h"   // (imports no game pool covers given back)
 #include "import_hold.h"
 #include "import_reach.h"
+#include "async_copy.h"   // (RX_VK_ASYNC_IMPORT's copy: async_copy_binding)
+#include "import_gate.h"   // (one driver import at a time: import_pool)
+#include "import_grow.h"   // (RX_VK_ASYNC_IMPORT next to an import: import_in_background, bg_drain)
 #include "mirror_budget.h"   // (mirror_budget's rule, by the card)
 #include "mirror_trim.h"
 #include "span_segments.h"   // (longshot: SegMem's cuts, below with the admission)
@@ -160,6 +163,8 @@ struct Pool {
     uint64_t synced_idle = 0;    // (mirror_idle_epoch then: the long-idle give-back's clock, mirrors_give_back)
     uint64_t last_value = 0;     // (the newest submission that bound it: its mirror is in use until that one is done)
     uint64_t direct_write_epoch = 0;   // (the part that last wrote it in guest memory, before it had a mirror)
+    // (longshot, import_grow.h) and the newest submission that did: until the GPU is past it, guest memory may not hold it
+    uint64_t direct_write_value = 0;
     uint64_t retired_value = 0;  // (retired: the submission that may still use it)
     bool was_mirrored = false;   // (its mirror was given back: its pages stay in the captures, for the next one)
     // (longshot) the bytes bound from it, at most 1 MB a binding (mirror_heat_cap_kb), decayed every 16 submissions: which
@@ -454,6 +459,8 @@ bool alias_conflict(uint64_t lo, uint64_t hi, VkDeviceMemory same = VK_NULL_HAND
 bool seg_overlaps(uint64_t lo, uint64_t hi);   // ([lo, hi) over a segmented domain: SegMem, with the admission's state below)
 bool admitting = false;     // (pools_mu) memory_admit makes its plan: pool_lookup's guard does not refuse the planner's own growth
 ImportHolds import_holds;          // (issue 218: a failed import is not tried again for ImportHolds::kGapMs; macOS: import_refusals)
+ImportHolds grow_holds;            // (import_holds_mu) grown ranges whose new mirror the driver refused: not sent again for
+                                   // kGapMs, served their copy. Apart from import_holds: the synchronous path still imports them
 std::mutex import_holds_mu;
 thread_local bool import_cooling = false;
 thread_local VkResult import_result = VK_SUCCESS;
@@ -463,6 +470,14 @@ thread_local const char* import_step = "";   // (the call that refused the impor
 /// The page the hardware maps (vm_kernel_page_size): 16 KiB on Apple Silicon, also under Rosetta, where the process's is 4 KiB
 uint64_t darwin_hardware_page() { return vm_kernel_page_size; }
 #endif
+// (longshot, the map-change proposal 04's B2) one driver import at a time, the replay's own first: import_gate.h. Set on the
+// background imports' thread (bg_main). RX_VK_IMPORT_GATE=0: the two import side by side, as before
+import_gate::Gate imports_gate;
+thread_local bool import_bg_thread = false;
+bool import_gate_on() {
+    static const bool on = [] { const char* e = getenv("RX_VK_IMPORT_GATE"); return !e || atoi(e) != 0; }();
+    return on;
+}
 
 int64_t import_now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -896,6 +911,7 @@ bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {
 #else
     p.lo = lo;
     p.hi = hi;
+    const import_gate::Turn turn(imports_gate, import_bg_thread, import_gate_on());   // (to the end: commit to bind)
     uint8_t* ptr = host->guest_base() + lo;
     const uint64_t bytes = hi - lo;
     using clk = std::chrono::steady_clock;
@@ -5249,6 +5265,10 @@ bool memory_capture_now(uint64_t value, uint64_t completed) {
     return taken;
 }
 
+/// made: a mirror buffer of the whole range already allocated (bg_drain, before it retires the mirrors it takes in)
+bool mirror_make(Pool& pool, VkBuffer made = VK_NULL_HANDLE, VmaAllocation made_alloc = nullptr);   // (below)
+bool mirror_fits(uint64_t size, uint64_t heat, uint64_t take);   // (below: and asks first whether it can)
+void publish_cap_ranges();   // (below)
 namespace {
 
 /// The imported pool holding [guest, guest + size) (imported now if it was not yet); null outside the pools.
@@ -5282,6 +5302,27 @@ std::deque<std::pair<uint64_t, uint64_t>> bg_queue;
 std::map<uint64_t, uint64_t> bg_inflight;   // [lo, hi) queued or being imported, under bg_mu
 std::vector<std::pair<uint64_t, Pool>> bg_ready;
 int64_t st_bg_imports, st_bg_waits, st_prefetch_sent, st_prefetch_used, st_prefetch_dropped;
+int64_t st_bg_grow_sent, st_bg_grown;   // (import_grow.h: sent grown over an import, and drained taking one in)
+// (a take-in over a mirror: the new pool's made at once, or refused (wanted); a drain that kept one for a binding's, and a
+// lookup that had waited for an import that drain kept: it imports its own range)
+int64_t st_bg_mirrored, st_bg_mirror_refused, st_bg_mirror_failed, st_bg_later, st_bg_wait_later;
+/// (pools_mu's) gpu_buffer_bind's lookups: the drain may make a mirror there, in the recording's uploads, as the binding does
+/// (import_grow.h takes_in's may_mirror). Not pool_of's other callers: a shader's pointer search, a texel view, the table's
+/// cover check, some on another thread or outside a recording
+bool drain_may_mirror;
+extern bool mirror_upload;   // (below: a submission is being recorded)
+extern uint64_t mirror_epoch;   // (below)
+extern std::vector<Pool*> mirror_wanted;   // (below)
+int64_t st_bg_grow_refused[import_grow::kWhys];   // (by import_grow.h's Why: bindings next to an import left to the replay)
+uint64_t bg_current = UINT64_MAX;   // (the start of the import the thread is making, under bg_mu; none: UINT64_MAX)
+/// (RX_VK_ASYNC_GROW, import_grow.h: read once. Off under RX_VK_FOLLOW_STORES=1 too: a shader's store through the page table
+/// into a neighbour is noted nowhere (import_grow.h, Import::writing), so a copy served beside it could miss it)
+bool async_grow_on() {
+    static const bool on = env_on_or("RX_VK_ASYNC_GROW", 1) && !env_on_or("RX_VK_FOLLOW_STORES", 0);
+    // (alias isolation, macOS: bg_drain drops an import over another, so one grown over its neighbour would be sent again by
+    // every binding there, never imported; left to the synchronous path, as before growth. The cold review of #3412's takeover)
+    return on && !alias_isolation;
+}
 // (longshot, #859) pool_lookup's import attempts, counted apart by how they ended: made, refused by the driver (import_pool
 // failed after asking it), or held: the range failed within ImportHolds::kGapMs, so import_pool returned at once without
 // asking the driver. A held retry is no import: counted as one, a range the driver refused showed as a million imports in
@@ -5298,6 +5339,7 @@ void bg_start() {   // (bg_mu held)
 
 void bg_main() {
     SetThreadDescription(GetCurrentThread(), L"mkw_vk imports");
+    import_bg_thread = true;   // (its imports wait for the replay's: import_pool's turn)
     for (;;) {
         std::pair<uint64_t, uint64_t> r;
         {
@@ -5305,6 +5347,7 @@ void bg_main() {
             bg_cv.wait(lk, [] { return !bg_queue.empty(); });
             r = bg_queue.front();
             bg_queue.pop_front();
+            bg_current = r.first;
         }
         Pool p;
         const bool ok = import_pool(r.first, r.second, p);
@@ -5312,55 +5355,133 @@ void bg_main() {
         p.prefetched = true;
         if (ok) bg_ready.push_back({r.first, std::move(p)}), st_bg_imports++;
         bg_inflight.erase(r.first);
+        bg_current = UINT64_MAX;
         bg_done_cv.notify_all();
     }
 }
 
 /// The imports the thread made, into the table (pools_mu held); one already there makes the new one redundant
 void bg_drain() {
-    std::vector<std::pair<uint64_t, Pool>> ready;
+    std::vector<std::pair<uint64_t, Pool>> ready, later;
     {
         std::lock_guard lk(bg_mu);
         if (bg_ready.empty()) return;
         ready.swap(bg_ready);
     }
+    const bool may_mirror = drain_may_mirror && mirror_on() && mirror_upload;
+    bool made = false;
     for (auto& [lo, p] : ready) {
         auto imp = imported.find(lo);
         if (imp != imported.end() && imp->second.hi >= p.hi) {
             destroy_import(p);   // (the one release of an import's owner: its view and backing on Apple, vk_memory.cpp)
             continue;
         }
-        bool overlap = false;   // (amd-fix: a chunk imported ahead that an import made since covers in part: the pools stay disjoint)
+        // (the imports it overlaps: taken in when it holds each whole and none has bytes the GPU wrote, as pool_lookup's merge
+        // takes them in (one grown over them, import_in_background); else it is dropped and the pools stay as they are (amd-fix:
+        // a chunk imported ahead that an import made since covers in part). One with a mirror made: taken in only where the new
+        // pool's mirror can be made at once, below; else kept for a drain at a binding. With RX_VK_ASYNC_GROW=0 only the one at
+        // its start, as before growth. import_grow.h takes_in)
+        std::vector<std::map<uint64_t, Pool>::iterator> over;
+        std::vector<import_grow::Import> spans;
+        bool mirrored = false, wanted = false;   // (taken in: one with its mirror made; one whose mirror was wanted)
+        uint64_t heat = 0;                         // (theirs, the new pool's: mirror_fits and mirror_make ask by it)
         for (auto o = imported.lower_bound(p.hi); o != imported.begin();) {
             --o;
-            if (o == imp) continue;
             if (o->second.hi <= p.lo) {
                 if (import_reach::beyond(live_reach, o->second.lo, p.lo)) break;   // (none further down reaches p.lo)
                 continue;
             }
-            overlap = true;
-            break;
+            const Pool& q = o->second;
+            const uint64_t q_heat = __atomic_load_n(&q.heat, __ATOMIC_RELAXED);
+            over.push_back(o), spans.push_back({q.lo, q.hi, q.gpu_only, q.gpu_written, q.mstate == Pool::MIRROR_ON,
+                                                q.direct_write_value > mem_completed, q.direct_write_epoch == mirror_epoch, q_heat});
+            mirrored |= q.mstate == Pool::MIRROR_ON, wanted |= q.mstate == Pool::MIRROR_WANTED, heat += q_heat;
         }
-        // (alias isolation: one replacing the import at its start would be a second memory over that import's bytes, which recorded
-        // work may still reach; dropped as an overlapping one is, and the planner grows the import when an operation needs it. So is
-        // one over bytes a memory retired, evicted or queued dead in this handoff epoch still holds (alias_conflict, over its memory's
-        // bytes: on Apple its whole backing), and one over a segmented domain, whose bytes are its segments' (seg_overlaps))
-        bool aliased = false;
-        if (alias_isolation && !overlap && imp == imported.end()) {
-            uint64_t bytes_lo = p.lo, bytes_hi = p.hi;
+        // (alias isolation, macOS only: one memory over the same guest bytes in a handoff epoch. One replacing the import at its
+        // start, over another, over bytes a memory retired, evicted or queued dead in this handoff epoch still holds
+        // (alias_conflict, over its memory's bytes: on Apple its whole backing), or over a segmented domain (seg_overlaps) is
+        // dropped, and the planner grows the import when an operation needs it: no growth here)
+        if (alias_isolation) {
+            bool aliased = false;
+            if (over.empty() && imp == imported.end()) {
+                uint64_t bytes_lo = p.lo, bytes_hi = p.hi;
 #if defined(__APPLE__)
-            if (const auto& k = p.import_view.backing) bytes_lo = std::min(bytes_lo, k->lo), bytes_hi = std::max(bytes_hi, k->hi);
+                if (const auto& k = p.import_view.backing) bytes_lo = std::min(bytes_lo, k->lo), bytes_hi = std::max(bytes_hi, k->hi);
 #endif
-            aliased = alias_conflict(bytes_lo, bytes_hi) || seg_overlaps(p.lo, p.hi);
+                aliased = alias_conflict(bytes_lo, bytes_hi) || seg_overlaps(p.lo, p.hi);
+            }
+            if (!over.empty() || imp != imported.end() || aliased) {
+                st_prefetch_dropped++;
+                destroy_import(p);
+                continue;
+            }
         }
-        if (overlap || (alias_isolation && imp != imported.end()) || aliased) {
+        // (over a mirror, the new pool's must be made before the old ones are retired: retired, the page table points at the
+        // import, guest memory the game's threads write for their next frames. Where it would otherwise be taken in,
+        // mirror_fits asks what mirror_make would refuse before it allocates (the budget, the hot pools' share with the heat
+        // of what it takes in, RX_VK_MIRROR_TIGHT, over 1 GB) for the whole range; the old mirrors are kept to inherit, so
+        // retiring them gives no room back. Then its buffer is allocated before anything is retired: a driver that refuses the
+        // VRAM drops the import too, and the range is held so the next binding is served its copy, nothing sent (BeanBot's L1
+        // and F1 on #3412). import_in_background asks the same before it sends, so a drop here is rare, not a loop)
+        import_grow::Take take = import_grow::takes_in(p.lo, p.hi, spans, async_grow_on(), may_mirror);
+        p.heat = heat;   // (not published yet: no other thread reads it)
+        bool fits = true;
+        if (take == import_grow::Take::kIn && mirrored) {   // (may_mirror: else kept for later)
+            fits = mirror_fits(p.hi - p.lo, heat, p.hi - p.lo);
+            if (!fits) take = import_grow::takes_in(p.lo, p.hi, spans, async_grow_on(), may_mirror, false);
+        }
+        if (take == import_grow::Take::kLater) {
+            st_bg_later++;
+            later.emplace_back(lo, std::move(p));
+            continue;
+        }
+        if (take == import_grow::Take::kDrop) {
             st_prefetch_dropped++;
+            if (mirrored && !fits) st_bg_mirror_refused++;   // (its mirror would not fit: the pools stay as they are)
             destroy_import(p);
             continue;
         }
-        if (imp != imported.end()) retire_pool(imp);
-        const auto made = imported_add(std::move(p));
-        guest_pages_set(made->second.lo, made->second.hi, made->second.address);
+        VkBuffer mirror_buf = VK_NULL_HANDLE;   // (the new pool's mirror, whole: allocated before the old ones are retired)
+        VmaAllocation mirror_mem = nullptr;
+        if (mirrored && !create_device_buffer(p.hi - p.lo, pool_usage(), mirror_buf, mirror_mem)) {
+            st_prefetch_dropped++, st_bg_mirror_failed++;   // (the pools, their mirrors and the page table stay as they are)
+            {   // (held for growth only: the next binding there is served its copy, kHeld, nothing sent. Not import_holds: the
+                // driver refused VRAM, not the import, and a binding that may not take a copy still imports synchronously)
+                std::lock_guard lk(import_holds_mu);
+                grow_holds.deny_for(p.lo, p.hi, import_now_ms());
+            }
+            destroy_import(p);
+            continue;
+        }
+        const bool at_start = imp != imported.end();   // (before the loop: retire_pool takes imp out of the table)
+        // (what is known of them comes with them, as with pool_lookup's merge: how often the range was trimmed, the GPU's
+        // writes in place; and when they were last bound: a pool taken in is in use, where one imported ahead and never bound is
+        // idle at once (imports_give_back), its range then imported again at the next binding, on the replay thread.
+        // pool_lookup's caller stamps its pool at the binding)
+        for (auto o : over)
+            p.u8_inherit(o->second), p.gpu_only |= o->second.gpu_only, p.gpu_written |= o->second.gpu_written, p.trims = std::max(p.trims, o->second.trims),
+                p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch), p.last_value = std::max(p.last_value, o->second.last_value),
+                p.direct_write_value = std::max(p.direct_write_value, o->second.direct_write_value),
+                p.direct_write_epoch = std::max(p.direct_write_epoch, o->second.direct_write_epoch), retire_pool(o);
+        if (over.size() > (at_start ? 1u : 0u)) st_bg_grown++;
+        Pool& n = imported_add(std::move(p))->second;
+        guest_pages_set(n.lo, n.hi, n.address);
+        // (over a mirror: the new pool's made now in the buffer allocated above, as gpu_buffer_bind makes one at a first binding,
+        // with the GPU's contents of the mirrors it took in (retire_pool keeps them to inherit); the page table then points at
+        // it, never at guest memory in between. takes_in kept it for a later part where one it takes in was written in place
+        // (mirror_make's guard, as the binding's), so that guard holds here; were it to fail, the buffer goes back and the
+        // mirror is wanted, made at the next submission's start, as one wanted that it took in)
+        if (mirror_buf && n.direct_write_epoch != mirror_epoch && mirror_make(n, mirror_buf, mirror_mem)) made = true, st_bg_mirrored++;
+        else if (mirror_buf) destroy_buffer(mirror_buf, mirror_mem), st_bg_mirror_failed++;
+        if ((mirrored || wanted) && n.mstate == Pool::MIRROR_NONE) {
+            n.mstate = Pool::MIRROR_WANTED;
+            mirror_wanted.push_back(&n);
+        }
+    }
+    if (made) publish_cap_ranges();
+    if (!later.empty()) {   // (behind any the thread made meanwhile)
+        std::lock_guard lk(bg_mu);
+        for (auto& r : later) bg_ready.push_back(std::move(r));
     }
 }
 
@@ -5649,7 +5770,9 @@ std::map<uint64_t, Pool>::iterator import_planned(uint64_t ask_lo, uint64_t ask_
         auto o = imported.find(k);
         if (o != imported.end() && o->second.lo < pl.hi && pl.lo < o->second.hi)   // (their mirrors' contents come with them; and how often the range was trimmed: mirror_trim.h)
             p.gpu_only |= o->second.gpu_only, p.gpu_written |= o->second.gpu_written, p.trims = std::max(p.trims, o->second.trims),
-                p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch), retire_pool(o);
+                p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch),
+                p.direct_write_value = std::max(p.direct_write_value, o->second.direct_write_value),
+                p.direct_write_epoch = std::max(p.direct_write_epoch, o->second.direct_write_epoch), retire_pool(o);
     }
     const auto made = imported_add(std::move(p));
     guest_pages_set(made->second.lo, made->second.hi, made->second.address);
@@ -5682,9 +5805,13 @@ Pool* pool_lookup(uint64_t guest, uint64_t size) {
         bool waited = false;
         {
             std::unique_lock lk(bg_mu);
-            auto under_way = [&] {   // (the pool's own import, or a chunk of the range imported ahead)
+            // (the pool's own import, a chunk of the range imported ahead, or one grown that holds it while it is being made:
+            // with RX_VK_ASYNC_GROW=0 none is grown, and the first two alone are waited for, as before growth)
+            auto under_way = [&] {
                 for (const auto& [x, end] : bg_inflight)
-                    if (x == range.lo || (chunk && x >= want_lo && x < want_hi)) return true;
+                    if (import_grow::waited_for(x, end, range.lo, range.hi, want_lo, want_hi, chunk != 0,
+                                                x == bg_current && async_grow_on()))
+                        return true;
                 return false;
             };
             if (under_way()) {
@@ -5694,7 +5821,9 @@ Pool* pool_lookup(uint64_t guest, uint64_t size) {
             }
         }
         if (waited) {
+            const int64_t later = st_bg_later;
             bg_drain();
+            if (st_bg_later != later) st_bg_wait_later++;   // (not at a binding: kept, and this range imported below)
             imp = import_for(range.lo, range.hi, chunk, covers);
         }
     }
@@ -5771,10 +5900,14 @@ Pool* pool_lookup(uint64_t guest, uint64_t size) {
         if (!ok) return nullptr;   // (each attempt counted and logged above)
         for (uint64_t k : overlapped) {   // (the pools it took in)
             auto o = imported.find(k);
-            if (o != imported.end()) {   // (their mirrors' contents come with them; and how often the range was trimmed: mirror_trim.h)
+            // (their mirrors' contents come with them; how often the range was trimmed (mirror_trim.h); and their writes in place:
+            // one this part keeps the new pool's mirror from being made at its first binding, as it kept theirs)
+            if (o != imported.end()) {
                 p.u8_inherit(o->second);
                 p.gpu_only |= o->second.gpu_only, p.gpu_written |= o->second.gpu_written, p.trims = std::max(p.trims, o->second.trims),
-                    p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch), retire_pool(o);
+                    p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch),
+                    p.direct_write_value = std::max(p.direct_write_value, o->second.direct_write_value),
+                    p.direct_write_epoch = std::max(p.direct_write_epoch, o->second.direct_write_epoch), retire_pool(o);
             }
         }
         imp = imported_add(std::move(p));
@@ -5830,10 +5963,29 @@ bool mirror_on() {
 
 /// (longshot, smoothness) A read binding in a chunk not imported yet: its import goes to the background thread and the binding is
 /// served from a copy in the recording's stream, rather than the replay waiting for the import. Imports on the replay thread are
-/// a main hitch in play (5-380 ms each). True: an import of the range is under way (sent now or before) and nothing covers it
-/// yet; false: the synchronous path (covered, outside the game's pools, or next to an import that would have to grow).
+/// a main hitch in play (5-380 ms each). True: serve the binding its copy (async_copy_binding): an import of the range is under
+/// way (sent now or before) and nothing covers it yet, or the range grown is one the driver refused not long ago (held: nothing
+/// sent; import_grow.h); false: the synchronous path (covered, outside the game's pools, next to an import the range could not be
+/// grown over (import_grow.h), or a range the copy cannot take now: async_copy_late, asked before anything is sent, so such a
+/// binding imports its own chunk alone, as without the switch, rather than wait behind the background queue).
+/// Next to an import, the range is grown over it and sent too (import_grow.h; RX_VK_ASYNC_GROW=0: not)
 /// RX_VK_ASYNC_IMPORT=1 (opt-in: background imports can slow AMD) (pools_mu held)
 int64_t st_async_sent, st_async_copies;
+int64_t st_async_bytes, st_async_reused, st_async_late, st_async_unread;   // (async_copy_binding, below)
+/// (longshot, the map-change proposal 04's B1; pools_mu held) A page of the range async_copy_binding cannot copy now (async_copy.h
+/// late): a write-back the GPU has not finished, or a late capture copy. The write-backs' lock only for their own lookup (after
+/// pools_mu, as note_direct_write's wb_pages_note); late_pages and late_defer are pools_mu's
+bool async_copy_late(uint64_t guest, uint64_t size) {
+    return async_copy::late(
+        guest, size, vk_timeline_completed(),
+        [](uint64_t first, uint64_t last) -> uint64_t {
+            std::lock_guard wk(wb_pages_mu);
+            return wb_pages.empty() ? 0 : wb_pages.max_in(first, last, nullptr);
+        },
+        [](uint64_t page) {
+            return (!late_pages.empty() && late_pages.count((uint32_t)page)) || (!late_defer.empty() && late_defer.count((uint32_t)page));
+        });
+}
 bool import_in_background(uint64_t guest, uint64_t size) {
     if (guest_pools.empty() || !size || !dev.external_memory_host) return false;
     bg_drain();
@@ -5846,26 +5998,118 @@ bool import_in_background(uint64_t guest, uint64_t size) {
         if (import_reach::beyond(live_reach, c->second.lo, guest + size)) break;
     }
     const uint64_t lo = guest / chunk * chunk, hi = (guest + size + chunk - 1) / chunk * chunk;
-    for (auto o = imported.lower_bound(hi); o != imported.begin();) {   // (an import there: the synchronous path grows it)
-        --o;
-        if (o->second.hi <= lo) {
-            if (import_reach::beyond(live_reach, o->second.lo, lo)) break;
-            continue;
+    // (an import there: the range grown over it, as pool_lookup's plan grows it, and the imports it holds taken in when it is
+    // drained: import_grow.h. RX_VK_ASYNC_GROW=0: the synchronous path grows it, as before. At most 64 MB: the thread holds
+    // the import gate for the whole import)
+    const auto overlapping = [](uint64_t a, uint64_t b) {
+        std::vector<import_grow::Import> over;
+        for (auto o = imported.lower_bound(b); o != imported.begin();) {
+            --o;
+            const Pool& q = o->second;
+            if (q.hi <= a) {
+                if (import_reach::beyond(live_reach, q.lo, a)) break;
+                continue;
+            }
+            over.push_back({q.lo, q.hi, q.gpu_only, q.gpu_written, q.mstate == Pool::MIRROR_ON,
+                            q.direct_write_value > mem_completed, q.direct_write_epoch == mirror_epoch,
+                            __atomic_load_n(&q.heat, __ATOMIC_RELAXED)});
         }
+        return over;
+    };
+    // (over a mirror: sent only where the new pool's mirror would fit, as the drain asks before it takes it in. Else the drain
+    // drops it and the next binding there sends it again; left to the synchronous path instead, as before growth)
+    const auto fits = [](uint64_t a, uint64_t b, uint64_t heat) { return mirror_fits(b - a, heat, b - a); };
+    const auto held = [](uint64_t a, uint64_t b) {   // (ImportHolds, as import_on_hold reads it, without its thread's note;
+        std::lock_guard lk(import_holds_mu);         // and a range whose new mirror the driver refused: bg_drain)
+        const int64_t now = import_now_ms();
+        return !import_holds.allow(a, b, now) || !grow_holds.allow(a, b, now);
+    };
+    const import_grow::Range g = import_grow::grow(lo, hi, async_grow_on(), import_grow::kMost, overlapping, held, fits);
+    const bool held_now = g.why == import_grow::Why::kHeld;
+    if (g.why != import_grow::Why::kGrown && !held_now) {
+        st_bg_grow_refused[(int)g.why]++;
         return false;
     }
+    if (async_copy_late(guest, size)) {   // (before "under way" too: true promises a copy)
+        st_async_late++;
+        return false;
+    }
+    // (held: the copy, and nothing sent. The synchronous path's narrow plan is the same range, held; its spanned plan holds it,
+    // and a driver call on the replay thread for it would most likely be refused too)
+    if (held_now) {
+        st_bg_grow_refused[(int)g.why]++;
+        return true;
+    }
     std::lock_guard lk(bg_mu);
-    for (const auto& [x, end] : bg_inflight)
-        if (x >= lo && x < hi) return true;   // (under way)
-    if (bg_inflight.size() >= 16) return false;
+    for (const auto& [x, end] : bg_inflight)   // (under way: a chunk of it, or one grown that holds it)
+        if ((x >= lo && x < hi) || (x <= guest && end >= guest + size)) return true;
+    for (const auto& [x, q] : bg_ready)   // (made, kept for a drain that may make its mirror (kLater): not sent again)
+        if ((x >= lo && x < hi) || (q.lo <= guest && q.hi >= guest + size)) return true;
+    if (bg_inflight.size() >= 16 || bg_inflight.contains(g.lo)) return false;
     bg_start();
-    bg_inflight.emplace(lo, hi);
-    bg_queue.push_back({lo, hi});
+    bg_inflight.emplace(g.lo, g.hi);
+    bg_queue.push_back({g.lo, g.hi});
     bg_cv.notify_one();
-    if (st_async_sent++ % 32 == 0)
-        logf("vk: imports in the background: %lld sent, %lld bindings served from a copy meanwhile", (long long)st_async_sent,
-             (long long)st_async_copies);
+    if (g.over) st_bg_grow_sent++;
+    if (st_async_sent++ % 32 == 0) {
+        using W = import_grow::Why;
+        const auto refused = [](W w) { return (long long)st_bg_grow_refused[(int)w]; };
+        logf("vk: imports in the background: %lld sent, %lld bindings served from a copy meanwhile (%lld MB; %lld more took a "
+             "copy made before in their recording), %lld left to the replay thread (%lld for a page the GPU had yet to write back "
+             "or a late capture copy, nothing sent; %lld unreadable, after it was sent or held); %lld sent over an import, %lld "
+             "drained taking one in; over a mirror, %lld made at once, %lld dropped (no room for it) and %lld refused by the driver "
+             "(wanted), %lld drains kept one for a "
+             "binding (%lld after a lookup had waited for it); bindings next to "
+             "one left to the replay thread: %lld the GPU wrote past its copy, %lld it wrote through its mirror, %lld it was "
+             "writing in place, %lld past %llu MB, %lld its mirror would not fit, %lld RX_VK_ASYNC_GROW=0; "
+             "%lld held after a refused import, nothing sent (served a copy where it could be read)",
+             (long long)st_async_sent, (long long)st_async_copies, (long long)(st_async_bytes >> 20), (long long)st_async_reused,
+             (long long)(st_async_late + st_async_unread), (long long)st_async_late, (long long)st_async_unread,
+             (long long)st_bg_grow_sent, (long long)st_bg_grown, (long long)st_bg_mirrored, (long long)st_bg_mirror_refused,
+             (long long)st_bg_mirror_failed,
+             (long long)st_bg_later, (long long)st_bg_wait_later,
+             refused(W::kGpuOnly), refused(W::kGpuWritten), refused(W::kWriting), refused(W::kTooLarge),
+             (unsigned long long)(import_grow::kMost >> 20), refused(W::kNoRoom), refused(W::kOff), refused(W::kHeld));
+    }
     return true;
+}
+/// (longshot, the map-change proposal 04's B1; pools_mu held) The binding a read takes while import_in_background imports its
+/// chunk (or while the range it grew to is held after a refused import: nothing sent): a copy in the recording's stream of the
+/// range as the submission had it (the captures' pages over guest memory, as memory_read_as_submitted reads), not as the game's
+/// threads have written it since: with the render thread on, the recording is a frame behind them. Read at the physical range
+/// the import will hold, so the bytes are the ones that binding would show. Only after import_in_background said yes, which it
+/// does not for a range the copy cannot take now (async_copy_late). None (the synchronous path, which waits for the import, or
+/// tries its own plans where none was sent) when the range cannot be read. A second binding of the range in the recording, as of
+/// the same capture, takes the first's copy. Where no capture holds a page (captures off, a page the CPU has not written since,
+/// a pool past capture_pool_mb not imported yet, whose pages are not captured), submitted_read_unlocked reads guest memory as it
+/// is now: what the import bound in its place shows too, and later still, when the GPU reads it (BeanBot's F5 on #3412)
+BufferRef async_copy_binding(uint64_t guest, uint64_t size) {
+    static async_copy::Memo<BufferRef> memo;
+    const uint64_t rec = recording_number(), view = cap_view_gen.load(std::memory_order_acquire);
+    if (!rec || !size) return {};
+    if (const BufferRef* r = memo.find(guest, size, rec, view)) {
+        st_async_reused++;
+        return *r;
+    }
+    static thread_local std::vector<uint8_t> bytes;   // (up to 4 MB: the binding's cap)
+    bytes.resize(size);
+    uint64_t at = 0;
+    const uint8_t* live = nullptr;
+    const int read = submitted_read_unlocked(guest, bytes.data(), size, at, live);
+    if (!read) {
+        st_async_unread++;
+        return {};
+    }
+    if (read == 2) {
+        const int64_t from = mapped_submitted_read_locked(guest, at, bytes.data(), size);
+        if (!from && live) std::memcpy(bytes.data(), live, size);
+        submitted_read_counted(1, from);
+    }
+    const BufferRef r = stream_copy(bytes.data(), size);
+    if (!r) return {};
+    st_async_copies++, st_async_bytes += (int64_t)size;
+    memo.put(guest, size, rec, view, r);
+    return r;
 }
 } // namespace
 void import_stats_log(const char* when) {
@@ -7215,7 +7459,7 @@ void memory_tail_in_place(TailMiss why, uint64_t at, uint64_t size) {
              : why == TAIL_NO_ROOM ? "not copied" : why == TAIL_POOL ? "the pool itself" : "a program that follows the game's pointers");
 }
 
-BufferRef gpu_buffer(uint64_t gpu, uint64_t size) {
+BufferRef gpu_buffer(uint64_t gpu, uint64_t size, bool written) {
     uint64_t avail = 0;
     if (!host->gpu_ptr(gpu, &avail) || avail < size) return {};
     const uint64_t guest = host->gpu_guest(gpu);
@@ -7223,6 +7467,10 @@ BufferRef gpu_buffer(uint64_t gpu, uint64_t size) {
     Pool* p = pool_of(guest, size);
     if (!p) return {};
     if (p->last_value < mem_rec_value) p->last_value = mem_rec_value;   // (in use: not given back under it, imports_give_back)
+    // (longshot, import_grow.h) a store through it (a storage texel buffer) writes the pool in place: no growth beside it
+    // until the GPU is past this submission, and no mirror made of it in this part (mirror_make's guard, as note_direct_write
+    // notes it): one made now would copy guest memory before the store lands, and a merge carries the part to the pool it makes)
+    if (written) p->direct_write_value = std::max(p->direct_write_value, mem_rec_value), p->direct_write_epoch = mirror_epoch;
     note_in_place_read();   // (the pool itself, read by the GPU where the caller's work runs)
     memory_tail_in_place(TAIL_POOL, gpu, size);
     return {p->buffer, guest - p->lo, size, p->address + (guest - p->lo)};
@@ -7289,7 +7537,7 @@ int memory_guest_imported(uint64_t lo, uint64_t hi) {
 #endif
 }
 
-bool mirror_make(Pool& pool);   // (below)
+bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc);   // (below)
 /// The mirrored pools, for the submit-time capture (memory_capture_submit) (pools_mu held)
 void publish_cap_ranges() {
     std::vector<std::pair<uint64_t, uint64_t>> v;
@@ -7558,6 +7806,7 @@ void span_memo_store(Pool* p, uint64_t stamp, bool mu_held = false) {
 
 void note_direct_write(Pool& p, uint64_t off, uint64_t size) {   // (pools_mu held)
     p.direct_write_epoch = mirror_epoch;
+    p.direct_write_value = std::max(p.direct_write_value, mem_rec_value);
     early_in_place_write(p.lo + off, p.lo + std::min(off + size, p.hi - p.lo), mem_rec_value);   // (RX_VK_READBACK_EARLY)
     if (size <= (1u << 20))   // (EvilBoyce: GPU results written in place; small ones: the readbacks are)
         wb_pages_note(p.lo + off, p.lo + std::min(off + size, p.hi - p.lo), mem_rec_value, 0);
@@ -7591,7 +7840,7 @@ BufferRef gpu_buffer_bind_imported(uint64_t gpu, uint64_t size, uint64_t* to_end
     return {p.buffer, gpu - p.lo, size, 0};
 }
 
-BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
+BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written, bool may_copy) {
     if (written) texture_gpu_wrote(gpu, size);
     // (below 1 TB a GPU address is the guest address itself, and a pool holds the whole range or nothing: the host's
     // two translations are for the virtual pools above)
@@ -7609,7 +7858,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         return ref;
     };
     if (!written) {
-        if (!tl_span_out) {
+        if (!tl_span_out && (may_copy || !tail_open)) {   // (a tail's memo holds its copies: not for a binding that may not be one)
             const uint64_t stamp = gpu_bind_stamp();
             const BindMemo& m = bind_memo[bind_slot(guest, size)];
             if (bind_memo_hit(guest, size, stamp, m.guest, m.size, m.stamp, m.ref.buffer != VK_NULL_HANDLE))
@@ -7623,7 +7872,8 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
             }
         }
     }
-    if (tail_open && !written && size) {   // (async DLSS: the same range again in this tail, else its copy; else in place below)
+    if (tail_open && !written && size && !may_copy) memory_tail_in_place(TAIL_POOL, gpu, size);   // (in place below, in order)
+    else if (tail_open && !written && size) {   // (async DLSS: the same range again in this tail, else its copy; else in place below)
         const BindMemo& m = bind_memo[bind_slot(guest, size)];
         if (bind_memo_hit(guest, size, gpu_bind_stamp(), m.guest, m.size, m.stamp, m.ref.buffer != VK_NULL_HANDLE)) return m.ref;
         if (const BufferRef r = tail_copy(gpu, guest, size)) return remember(r);
@@ -7653,19 +7903,16 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         }
     }
     std::lock_guard lk(pools_mu);
-    {   // (longshot, smoothness: import_in_background above. Reads up to 4 MB; opt-in only because
-        // host->gpu_ptr() reads live guest RAM rather than submit-time captures)
+    // (its lookups' drain may make a mirror, as this binding may below: bg_drain. Cleared before the lock is let go)
+    struct MayMirror {
+        MayMirror() { drain_may_mirror = true; }
+        ~MayMirror() { drain_may_mirror = false; }
+    } may_mirror;
+    {   // (longshot, smoothness: import_in_background above. Reads up to 4 MB, as submitted: async_copy_binding)
         static const bool async_import = env_on("RX_VK_ASYNC_IMPORT");
-        if (async_import && !written && size <= (4u << 20) && guest < (1ull << 40) &&
-            !(last_pool && guest >= last_pool->lo && guest + size <= last_pool->hi) && import_in_background(guest, size)) {
-            uint64_t avail = 0;
-            const uint8_t* src = host->gpu_ptr(gpu, &avail);
-            if (src && avail >= size)
-                if (const BufferRef r = stream_copy(src, size)) {
-                    st_async_copies++;
-                    return r;
-                }
-        }
+        if (async_import && !written && may_copy && size <= (4u << 20) && guest < (1ull << 40) &&
+            !(last_pool && guest >= last_pool->lo && guest + size <= last_pool->hi) && import_in_background(guest, size))
+            if (const BufferRef r = async_copy_binding(guest, size)) return r;
     }
     Pool* p = pool_of(guest, size);
     if (!p) return {};
@@ -9175,6 +9422,7 @@ bool mirrors_trim() {   // (pools_mu held; true when one was trimmed: its parts 
     }
     const uint64_t olo = pick->lo, ohi = pick->hi, waited = mirror_epoch - pick->dead_since;
     const bool gpu_only = pick->gpu_only, gpu_written = pick->gpu_written;
+    const uint64_t direct_write_value = pick->direct_write_value;
     const uint8_t trims = (uint8_t)(mirror_trim::counted(pick->trims, mirror_epoch - pick->trim_epoch) + 1);
     retire_pool(imported.find(olo));   // (the page table's entries of its range 0, its shadow freed, its mirror kept to inherit)
     retired_pools.back().mapped().trimmed = true;
@@ -9182,6 +9430,7 @@ bool mirrors_trim() {   // (pools_mu held; true when one was trimmed: its parts 
     for (Pool& m : made) {
         m.u8_inherit(retired_pools.back().mapped());
         m.gpu_only = gpu_only, m.gpu_written = gpu_written, m.trims = trims, m.trim_epoch = mirror_epoch;
+        m.direct_write_value = direct_write_value;   // (its writes in place: import_grow.h)
         auto it = imported_add(std::move(m));
         guest_pages_set(it->second.lo, it->second.hi, it->second.address);
         it->second.mstate = Pool::MIRROR_WANTED;
@@ -9403,32 +9652,44 @@ void memory_begin_submission() {
     }
 }
 
+/// Whether a mirror of `take` bytes, for a pool of `size` bytes and that heat, fits now: mirror_make's refusals before it
+/// allocates. bg_drain asks it before it retires a mirrored import, and import_in_background before it sends one grown over
+/// a mirror, for the whole range: a sparse mirror takes no more, so one that fits there fits in mirror_make (stricter than
+/// mirror_make where the sparse mirror would be smaller: such a range is left to the synchronous path). (pools_mu held)
+bool mirror_fits(uint64_t size, uint64_t heat, uint64_t take) {
+    // (longshot: RX_VK_MIRROR_TIGHT=1, none while VRAM is 90% full. Off: 8 GB cards sit there all the time, and without their mirrors
+    // the GPU read game memory over PCIe)
+    static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small;   // (device_policy.h)
+    uint64_t used = 0, allowed = 0;
+    const bool tight = tight_rule && vram_usage(&used, &allowed) && allowed && used > allowed / 100 * 90;
+    // (longshot) the last mirror_small_pct (70) % of the budget only for a pool the GPU binds much (its heat, at least
+    // mirror_hot_mb (64) MB of bound bytes, decayed: mirror_hot_bytes). Holding only the pools under 32 MB to 70 %, pools of
+    // 44 to 68 MB took the rest before the 132 MB one
+    const bool small_full = mirror_heat_on() && heat < mirror_hot_bytes() && mirror_bytes + take > mirror_small_cap();
+    return !(mirror_bytes + take > mirror_budget() || size > (1ull << 30) || tight || small_full);
+}
+
 /// A pool's mirror made, filled in the recording's upload command buffer: all of it, then the pages a capture holds
 /// as they were at their submit (pools_mu held). False over the budget (tried again when next bound, as mirrors are
-/// given back) or over 1 GB (never)
-bool mirror_make(Pool& pool) {
+/// given back) or over 1 GB (never). made: its buffer, allocated whole by the caller (bg_drain), so nothing here refuses it
+bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("mirror_make");
 #endif
     Pool* p = &pool;
-    if (mirror_epoch < p->retry_epoch) {   // (longshot: its VRAM refused not long ago; wanted again at a later binding)
+    if (!made && mirror_epoch < p->retry_epoch) {   // (longshot: its VRAM refused not long ago; wanted again at a later binding)
         if (p->mstate == Pool::MIRROR_WANTED) p->mstate = Pool::MIRROR_NONE;
         return false;
     }
     {
         const uint64_t n = p->hi - p->lo;
-        // (longshot: RX_VK_MIRROR_TIGHT=1, none while VRAM is 90% full. Off: 8 GB cards sit there all the time, and without their mirrors
-        // the GPU read game memory over PCIe)
-        static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small;   // (device_policy.h)
-        uint64_t used = 0, allowed = 0;
-        const bool tight = tight_rule && vram_usage(&used, &allowed) && allowed && used > allowed / 100 * 90;
         // (longshot, RX_VK_MIRROR_SPARSE) memory only for the blocks a game pool is in: what it takes is theirs
         VkBuffer sparse_buf = VK_NULL_HANDLE;
         VkMemoryRequirements sparse_req{};
         std::vector<uint8_t> live;
         uint64_t take = n;
         uint64_t spare_after = 0;   // (a spare's value on the binds' timeline: goes back with it if it is given up, sparse_spare.h)
-        if (mirror_sparse_on() && n <= (1ull << 30) && sparse_buffer_for(n, pool_usage(), sparse_buf, sparse_req, spare_after)) {
+        if (!made && mirror_sparse_on() && n <= (1ull << 30) && sparse_buffer_for(n, pool_usage(), sparse_buf, sparse_req, spare_after)) {
             live = sparse_req.alignment ? sparse_mirror::live_blocks(p->lo, p->hi, sparse_req.alignment, guest_pools.begin(),
                                                                      guest_pools.end())
                                         : std::vector<uint8_t>{};
@@ -9439,12 +9700,8 @@ bool mirror_make(Pool& pool) {
                 take = (uint64_t)std::count(live.begin(), live.end(), (uint8_t)1) * sparse_req.alignment;
             }
         }
-        // (longshot) the last mirror_small_pct (70) % of the budget only for a pool the GPU binds much (its heat, at least
-        // mirror_hot_mb (64) MB of bound bytes, decayed: mirror_hot_bytes). Holding only the pools under 32 MB to 70 %, pools of
-        // 44 to 68 MB took the rest before the 132 MB one
-        const bool small_full = mirror_heat_on() && __atomic_load_n(&p->heat, __ATOMIC_RELAXED) < mirror_hot_bytes() &&
-                                mirror_bytes + take > mirror_small_cap();
-        if (mirror_bytes + take > mirror_budget() || n > (1ull << 30) || tight || small_full) {
+        if (made) p->mirror = made, p->mirror_alloc = made_alloc;
+        else if (!mirror_fits(n, __atomic_load_n(&p->heat, __ATOMIC_RELAXED), take)) {
             if (sparse_buf) sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);
             p->mstate = n > (1ull << 30) ? Pool::MIRROR_REFUSED : Pool::MIRROR_NONE;
             static int logged;
@@ -9465,7 +9722,7 @@ bool mirror_make(Pool& pool) {
             }
         }
         if (sparse_buf) p->sparse_made = n;   // (what the next mirror of this size may take its buffer by, mirror_free)
-        if (!sparse_buf && !create_device_buffer(n, pool_usage(), p->mirror, p->mirror_alloc)) {
+        if (!made && !sparse_buf && !create_device_buffer(n, pool_usage(), p->mirror, p->mirror_alloc)) {
             // (longshot: again after 256, 512, ... submissions, eight times at most)
             const bool again = mirror_heat_on() && p->refusals < 8;
             p->mstate = again ? Pool::MIRROR_NONE : Pool::MIRROR_REFUSED;

@@ -353,10 +353,12 @@ void memory_sync();                                   // (at each submit: pools 
 extern std::atomic<int> native_zstd_default;          // (LsRendererStatus.native_zstd: 1 or 2 once the device's policy is made, 0 before)
 extern std::atomic<int64_t> memsync_lock_wait_ns;     // (longshot, diagnostics: time memory_sync waited for its two locks; the slow-submit line)
 extern std::atomic<int64_t> memsync_part_ns[3];       // (longshot, diagnostics: submit_memory_work's memory_sync, memory_take_capture, memory_collect_written)
-BufferRef gpu_buffer(uint64_t gpu, uint64_t size);   // (empty when no pool holds the range)
+BufferRef gpu_buffer(uint64_t gpu, uint64_t size, bool written = false);   // (empty when no pool holds the range)
 /// A range as a binding of the replay sees it: the pool's VRAM mirror when it has one (vk_memory.cpp), else the
-/// imported pool. written: the GPU may write it (copied back to guest memory at the submission's end).
-BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written);
+/// imported pool. written: the GPU may write it (copied back to guest memory at the submission's end). may_copy: it may be
+/// served from a copy in the recording's stream (RX_VK_ASYNC_IMPORT): false where the GPU may write it all the same (a bare
+/// storage binding) or where its device address is taken (the stream has none): those wait for the import (#3412's F2, F3)
+BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written, bool may_copy = true);
 /// (Widen8: widen8.h) gpu_buffer_bind's read binding of a range an imported pool already holds, bound in place, and nothing else: no
 /// import, mirror or sync (widen8_before_draw: an indirect draw's extent to its buffer's end). *to_end: the buffer's bytes from the
 /// offset to its end
@@ -562,6 +564,7 @@ void seg_gather(VkCommandBuffer cmd, const SpanRef& src, const SegArenaRef& dst,
 /// buffer. Barriers, render pass and failures as seg_gather
 void seg_scatter(VkCommandBuffer cmd, const SegArenaRef& src, uint64_t at, const SpanRef& dst);
 BufferRef stream_copy(const void* src, uint64_t n);   // vk_draw.cpp: bytes in the recording's stream, as a binding
+uint64_t recording_number();   // vk_draw.cpp: the recording's own number, never reused (0: none)
 /// Authored constants in the recording's stream: never recycled until its recording completes.
 /// Fill mapped, then flush memory through binding.offset + binding.size before GPU use.
 struct UniformUpload {

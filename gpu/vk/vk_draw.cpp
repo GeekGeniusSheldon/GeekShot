@@ -6385,8 +6385,9 @@ inline void ubo_ssbo_fast_log_summary_if_due() {
 thread_local ReadSpan tl_last_geom_span{};
 
 /// Fast read-only vertex/indirect/index bind: 1-slot geom MRU -> tl_read_span_table -> gpu_buffer_bind_with_span.
-[[gnu::always_inline]] inline BufferRef fast_vi_bind(uint64_t addr, uint64_t size) {
-    if (ubo_ssbo_fast_mode != 1 || !size || addr > UINT64_MAX - size) return gpu_buffer_bind(addr, size, false);
+/// may_copy: as gpu_buffer_bind's; false where the GPU reads past the bytes asked for (an indirect draw's indices)
+[[gnu::always_inline]] inline BufferRef fast_vi_bind(uint64_t addr, uint64_t size, bool may_copy = true) {
+    if (ubo_ssbo_fast_mode != 1 || !size || addr > UINT64_MAX - size) return gpu_buffer_bind(addr, size, false, may_copy);
     const uint64_t stamp = g_bind_stamp_fast.load(std::memory_order_relaxed);
     const ReadSpan& g = tl_last_geom_span;
     if (g.buf != VK_NULL_HANDLE && g.stamp == stamp && addr >= g.lo && addr + size <= g.hi) {
@@ -6396,6 +6397,7 @@ thread_local ReadSpan tl_last_geom_span{};
     }
     BufferRef b;
     if (tl_read_span_table.lookup(addr, size, stamp, b, dev.policy.mirrors != 0, span_heat_plain)) return b;
+    if (!may_copy) return gpu_buffer_bind(addr, size, false, false);   // (the span's lookup binds with copies allowed)
     ReadSpan span{};
     b = gpu_buffer_bind_with_span(addr, size, &span);
     if (span.buf != VK_NULL_HANDLE) {
@@ -7295,7 +7297,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 BufferRef b = addr && plausible
                                   ? (ubo_ssbo_fast_mode != 0 && !d.is_written && !bare && !wide_n
                                          ? fast_read_bind(base, n)
-                                         : gpu_buffer_bind(base, n, d.is_written && !bare))
+                                         : gpu_buffer_bind(base, n, d.is_written && !bare, !d.is_written))
                                   : BufferRef{};
                 // (SegBind) an entry of a segmented variant whose bytes lie across a segment's cut: bound as its pieces (gpu_span_bind,
                 // all or none), never by the shrink loop below. Should they not bind, the longest run of whole pieces from piece 0 that
@@ -7310,7 +7312,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         for (auto c = std::lower_bound(l.cuts.begin(), l.cuts.end(), base + n); !b && !sp && c != l.cuts.begin();) {
                             if (*--c <= base) break;
                             const uint64_t m = *c - base;
-                            b = gpu_buffer_bind(base, m, d.is_written && !bare);
+                            b = gpu_buffer_bind(base, m, d.is_written && !bare, !d.is_written);
                             if (!b) sp = gpu_span_bind(base, m, d.is_written && !bare);
                             if (b || sp) n = m;
                         }
@@ -7326,7 +7328,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     uint64_t m = n;
                     if (const uint64_t end = gpu_pool_end(base); end > base) m = std::min<uint64_t>(m, end - base);
                     for (; !b.buffer && m >= (1ull << 20); m = (m / 2) & ~3ull) {
-                        b = gpu_buffer_bind(base, m, d.is_written && !bare);
+                        b = gpu_buffer_bind(base, m, d.is_written && !bare, !d.is_written);
                         if (b.buffer) {   // (EvilOOT: the descriptor's range what was bound, so the search ends there)
                             n = m;
                             break;
@@ -7350,7 +7352,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         if (const uint64_t guest = host->gpu_guest(at)) memory_protect_gpu(guest, pc.size);
                     });
                 if ((b || sp) && wide_n) {   // (the same buffer, its binding longer, nothing more marked written)
-                    const BufferRef w = gpu_buffer_bind(base, wide_n, false);
+                    const BufferRef w = gpu_buffer_bind(base, wide_n, false, !d.is_written);
                     if (b && w && w.buffer == b.buffer && w.offset == b.offset) b = w, n = wide_n;
                     else if (P && !w) {   // (SegBind: the longer binding across a cut, its pieces from the same first one)
                         const SpanRef sw = gpu_span_bind(base, wide_n, false);
@@ -13968,7 +13970,7 @@ bool fallback_record_count(VkCommandBuffer cmd, Program& p, const DrawArgs& d, F
     if (d.max < 0 || d.stride < 0) return refused(kLostRecords, "a negative maxDrawCount or stride (~4e9 draws)");
     const uint32_t m = (uint32_t)std::max(d.max, 1), stride = d.stride > 0 ? (uint32_t)d.stride : 8u, word = mesh_count_word();
     const uint64_t bytes = fallback_count_bytes(d);
-    const BufferRef args = gpu_buffer_bind(d.indirect, bytes, false);
+    const BufferRef args = gpu_buffer_bind(d.indirect, bytes, false, false);   // (its device address is taken below: no copy)
     std::optional<SpanRef> pieces;   // (SegXfer: records across a segment's cut, gathered once the pass has ended)
     SegArenaRef gathered;
     if (!args && gpu_span_any()) {
@@ -14077,7 +14079,7 @@ bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
     const FallbackRotation& rot = fallback_rotation;
     if (d.count_addr) return fallback_record_count(cmd, p, d, *f, rot);   // (MeshCountDraws)
     fallback_draw_id = 0, fallback_draw_offset = 0, fallback_draw_count = 1;
-    const BufferRef input = p.fallback_task && d.indirect ? gpu_buffer_bind(d.indirect, 8, false) : BufferRef{};
+    const BufferRef input = p.fallback_task && d.indirect ? gpu_buffer_bind(d.indirect, 8, false, false) : BufferRef{};   // (by address)
     // (longshot, SegXfer) the 8 bytes across a segment's cut: bound piece by piece, gathered into the recording's arena once the
     // pass has ended (below), and read there by address. No room: the draw is left out, loudly
     std::optional<SpanRef> input_pieces;
@@ -15806,7 +15808,8 @@ void widen8_before_draw(VkCommandBuffer cmd, const NvnState& s, const DrawArgs& 
     if (restart) return;   // (restart's form is NVN's there, and MoltenVK's own widening makes it)
     const bool indirect = d.indirect != 0;
     const BufferRef ib = seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
-                                : gpu_buffer_bind(d.ibuf, indirect ? 4 : index_bytes(d), false);
+                                : gpu_buffer_bind(d.ibuf, indirect ? 4 : index_bytes(d), false, !indirect);   // (an indirect
+    // draw's indices: never a 4-byte copy, as the draw binds them, F8)
     if (!ib) return;   // (left out at its bind)
     const uint64_t c = (uint64_t)(uintptr_t)cmd;
     const widen8::Table& t = w8_table();
@@ -17836,7 +17839,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (w.gpu_count) cnt = w.cnt;
             BufferRef ib = widen_u8 ? w.ib
                          : seg_ib ? BufferRef{seg_ib.buffer, seg_ib.offset, seg_ib.size, seg_ib.address}   // (SegBind: gathered)
-                                  : fast_vi_bind(d.ibuf, 4);
+                                  : fast_vi_bind(d.ibuf, 4, false);   // (the records' indices: never a 4-byte copy)
             if (!ib) SKIP_HERE();
             // (Widen8: a restart-off draw's 16-bit indices widened zero-extended at the draw, from this binding to its end)
             const W8Bind w8 = d.itype == 0 && !widen_u8 ? widen8_range(cmd, d, ib, cb.dyn.restart) : W8Bind{};
@@ -22892,6 +22895,8 @@ BufferRef stream_copy(const void* src, uint64_t n) {
     std::memcpy(cur->mapped + at, src, n);
     return {cur->stream, at, n, 0};
 }
+/// (longshot) The recording's own number (its uniform copies', ub_snap_epoch): never reused; 0 with no recording
+uint64_t recording_number() { return cur ? cur->ub_snap_epoch : 0; }
 
 UniformUpload uniform_upload(uint64_t size) {
     if (!cur || !cur->stream || !cur->mapped || !size) return {};

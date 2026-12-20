@@ -8022,7 +8022,7 @@ VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage
     // (a formatted store into it: textures over that memory are uploaded again once the GPU is done)
     if (storage) texture_gpu_wrote(t->gpu, size);
     // Resolve and stamp even a cache hit: the address can be remapped, and cached-only bindings are not idle.
-    BufferRef b = gpu_buffer(t->gpu, size);
+    BufferRef b = gpu_buffer(t->gpu, size, storage);
     if (!b || b.offset % std::max<uint64_t>(dev.props.limits.minTexelBufferOffsetAlignment, 1)) return VK_NULL_HANDLE;
     // (TexelDesc) the plan's view: the format's own, an alias, a typed access's declared format or a carrier (R8, R16, R32 UINT,
     // k elements a texel). Its range in whole texels, at most maxTexelBufferElements of its elements (a longer one is pieces in a
@@ -8087,7 +8087,7 @@ bool texel_piece_views(const nvn_tex* t, const nvn_view* v, bool storage, const 
     if (storage) texture_gpu_wrote(t->gpu, size);
     // (the bytes: one memory, or one piece a segment)
     SpanRef span;
-    if (const BufferRef b = gpu_buffer(t->gpu, size)) {
+    if (const BufferRef b = gpu_buffer(t->gpu, size, storage)) {
         span.push({b.buffer, b.offset, size, 0, guest});
     } else {
         span = gpu_span(t->gpu, size);

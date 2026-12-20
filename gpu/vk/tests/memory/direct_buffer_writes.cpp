@@ -23,12 +23,15 @@ static std::atomic<uint64_t> pools_gen{1};
 static thread_local TlPool tl_pools[1024];
 static uint64_t mirror_epoch = 7, mem_rec_value = 21;
 static bool mirrors = true, mirror_upload = true, have_pool = true, mapping_valid = true;
+[[maybe_unused]] static bool drain_may_mirror;   // (gpu_buffer_bind's lookups: bg_drain may make a mirror, vk_memory.cpp)
 static std::vector<Pool*> mirror_wanted;
 static std::vector<WriteBack> writebacks;
 static std::unordered_map<uint64_t, std::pair<int64_t, int>> direct_by_pool;
 static std::unordered_map<uint64_t, uint64_t> direct_bytes_by_pool;
 static unsigned lookups, made, synced, texture_writes;
 static int64_t st_async_copies;
+static bool async_on = false;   // (the cases of RX_VK_ASYNC_IMPORT: import_in_background says it is under way)
+static unsigned async_copies;
 static constexpr uint64_t virtual_base = 1ull << 40;
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -56,8 +59,15 @@ static bool mirror_make(Pool&) { ++made; return false; }
 static void mirror_sync(Pool& p) { ++synced; p.synced_epoch = mirror_epoch; }
 static void publish_cap_ranges() { throw std::runtime_error("unexpected mirror publication"); }
 static void logf(const char*, ...) {}
-static bool import_in_background(uint64_t, uint64_t) { throw std::runtime_error("unexpected asynchronous import"); }
-static BufferRef stream_copy(const uint8_t*, uint64_t) { throw std::runtime_error("unexpected streaming copy"); }
+static bool import_in_background(uint64_t, uint64_t) {
+    if (!async_on) throw std::runtime_error("unexpected asynchronous import");
+    return true;
+}
+static BufferRef async_copy_binding(uint64_t, uint64_t size) {
+    if (!async_on) throw std::runtime_error("unexpected streaming copy");
+    ++async_copies;
+    return {99, 0, size, 0};
+}
 static const uint8_t* gpu_ptr(uint64_t, uint64_t* avail) {
     *avail = mapping_valid ? 4ull << 20 : 0;
     return mapping_valid ? reinterpret_cast<const uint8_t*>(&pool) : nullptr;
@@ -112,10 +122,27 @@ static int run_case(const char* name) {
         else if (mode == "mirror_on") pool.mstate = Pool::MIRROR_ON;
         else if (mode == "invalid_pool") have_pool = false;
         else if (mode == "invalid_mapping") mapping_valid = false, gpu = virtual_base + 4092;
-        else throw std::runtime_error("unknown fixture case");
+        else if (mode == "copy_taken" || mode == "copy_refused") {
+            // (4d39e6a9a: a binding the GPU may write or whose device address is taken is never served a copy, may_copy false)
+            async_on = true, mirrors = false;
+#ifdef _WIN32
+            _putenv_s("RX_VK_ASYNC_IMPORT", "1");
+#else
+            setenv("RX_VK_ASYNC_IMPORT", "1", 1);
+#endif
+        } else throw std::runtime_error("unknown fixture case");
         if (mode == "virtual_write") gpu = virtual_base + 4092;
         if (mode == "large_write") size = (1u << 20) + 4;
         if (mode == "no_recording") mem_rec_value = 0;
+        if (async_on) {
+            const bool may = mode == "copy_taken";
+            const BufferRef got = gpu_buffer_bind(gpu, size, false, may);
+            require(may ? async_copies == 1 && got.buffer == 99 : !async_copies && got.buffer == pool.buffer,
+                    may ? "a read binding that may be copied was not served its copy"
+                        : "a binding that may not be copied was served a copy");
+            std::printf("PASS %s\n", mode.c_str());
+            return 0;
+        }
         const bool written = mode != "readonly";
         const BufferRef ref = gpu_buffer_bind(gpu, size, written);
         if (mode == "invalid_pool" || mode == "invalid_mapping") {
@@ -167,7 +194,7 @@ static int run_case(const char* name) {
 
 TEST_CASE("direct buffer bindings and their write pages, each case in a process of its own") {
     for (const char* mode : {"mirror_off", "upload_off", "refused", "virtual_write", "large_write", "no_recording", "readonly",
-                             "mirror_pending", "mirror_on", "invalid_pool", "invalid_mapping"}) {
+                             "mirror_pending", "mirror_on", "invalid_pool", "invalid_mapping", "copy_taken", "copy_refused"}) {
         CAPTURE(mode);
         const SelfRun r = run_self(mode);
         CAPTURE(r.out);

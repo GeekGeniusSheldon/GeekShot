@@ -50,7 +50,7 @@ TEST_CASE("gpu_buffer_bind asks the memo first, for reads, and remembers only hi
     const std::string stamp = src_block(source, "uint64_t calc_bind_stamp(");
     CHECK_MESSAGE(src_has(stamp, "pools_gen"), "a remembered bind ignores pools_gen");
     CHECK_MESSAGE(src_has(stamp, "mirror_epoch"), "a remembered bind ignores mirror_epoch");
-    const std::string made = src_block(source, "bool mirror_make(Pool& pool) {");
+    const std::string made = src_block(source, "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {");
     const size_t on = src_at(made, "p->mstate = Pool::MIRROR_ON;");
     const size_t next = src_at(made, "p->synced_gen", on);
     CHECK_MESSAGE(made.substr(on, next - on).find("pools_gen") != std::string::npos, "a new mirror does not drop remembered bindings");

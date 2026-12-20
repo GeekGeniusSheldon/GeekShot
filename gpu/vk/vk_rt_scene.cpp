@@ -874,7 +874,7 @@ uint64_t address_of(VkBuffer b) {
 }
 /// A range of guest memory as this recording binds it (the pool, or its mirror), by its device address; 0: in no pool
 uint64_t guest_address(uint64_t gpu, uint64_t size) {
-    const BufferRef r = gpu_buffer_bind(gpu, size, false);
+    const BufferRef r = gpu_buffer_bind(gpu, size, false, false);   // (never a stream copy: it has no device address)
     if (!r) return 0;
     const uint64_t base = address_of(r.buffer);
     return base ? base + r.offset : 0;

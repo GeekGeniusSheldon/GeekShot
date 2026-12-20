@@ -1066,8 +1066,8 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
             s.poses_read++;
         } else {
             // (this frame's pose, from where the game has it now: its bones, then its origin at the object's 0x40)
-            const BufferRef bones = gpu_buffer_bind(reads.gpu[0], reads.size[0], false);
-            const BufferRef origin = gpu_buffer_bind(reads.gpu[1], reads.size[1], false);
+            const BufferRef bones = gpu_buffer_bind(reads.gpu[0], reads.size[0], false, false);   // (by address: no copy)
+            const BufferRef origin = gpu_buffer_bind(reads.gpu[1], reads.size[1], false, false);
             if (!bones || !origin) {   // (longshot, SegXfer: one across a segment's cut is copied piece by piece, the other whole)
                 bool copied = false;
                 if (gpu_span_any()) {
@@ -1110,9 +1110,9 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
             continue;
         }
         // (the vertices and indices where the game has them: its buffers as this recording binds them)
-        const BufferRef vb = gpu_buffer_bind(reads.gpu[2], reads.size[2], false);
+        const BufferRef vb = gpu_buffer_bind(reads.gpu[2], reads.size[2], false, false);   // (by address: no copy)
         uint64_t va = device_address(vb);
-        const BufferRef ib = gpu_buffer_bind(reads.gpu[3], reads.size[3], false);
+        const BufferRef ib = gpu_buffer_bind(reads.gpu[3], reads.size[3], false, false);
         uint64_t ia = device_address(ib);
         // (longshot, SegXfer) either across a segment's cut: gathered into the recording's arena, and read there by address
         if ((!vb || !ib) && gpu_span_any() && k.k.count > 0 && k.k.itype >= 0 && k.k.itype <= 2) {

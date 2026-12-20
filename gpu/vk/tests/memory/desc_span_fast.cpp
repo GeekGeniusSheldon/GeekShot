@@ -73,6 +73,9 @@ static void publish_cap_ranges() {}
 static void logf(const char*, ...) {}
 static bool import_in_background(uint64_t, uint64_t) { return false; }
 static BufferRef stream_copy(const uint8_t*, uint64_t) { return {}; }
+// (RX_VK_ASYNC_IMPORT's copy, read as submitted since the map-change proposal 04's B1: never reached, import_in_background is false)
+static BufferRef async_copy_binding(uint64_t, uint64_t) { return {}; }
+[[maybe_unused]] static bool drain_may_mirror;   // (gpu_buffer_bind's lookups: bg_drain may make a mirror)
 static bool g_vmap_ok = true;
 static uint64_t g_vmap_guest = 0;
 static const uint8_t* fake_gpu_ptr(uint64_t, uint64_t* avail) {
@@ -128,6 +131,13 @@ TEST_CASE("async DLSS: a held tail binds copies of its own, and what was remembe
         CHECK(gpu_buffer_bind(p.lo + 0x800, 0x100, true).buffer == 2000);
         CHECK(bound(0x200) == 7004);
         CHECK(memory_tail_end());
+        // (a binding that may not be a copy, an indirect draw's indices: in place, never the tail's copy of the same range
+        // nor a new one, and the tail sent in order: F8 on #3412)
+        memory_tail_begin();
+        CHECK(bound(0x300) == 7005);
+        CHECK(gpu_buffer_bind(p.lo + 0x300, 0x100, false, false).buffer == 2000);
+        CHECK(g_tail_copies == 5);
+        CHECK(!memory_tail_end());
         tail_gives = nullptr;
         g_pools.clear();
     }

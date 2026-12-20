@@ -411,7 +411,7 @@ TEST_CASE("wiring: the stamp kept wherever the pools or mirrors change; the enve
     CHECK(src_has(src_block(mem, "uint64_t gpu_bind_stamp() {"), "calc_bind_stamp()"));
     for (const char* fn : {"void retire_pool(std::map<uint64_t, Pool>::iterator it) {", "void retired_imports_give_back() {",
                            "void mirror_free(Pool& p) {", "void imports_table_changed() {", "void memory_begin_submission() {",
-                           "bool mirror_make(Pool& pool) {", "void sparse_grow_all(const std::vector<Pool*>& pools) {",
+                           "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {", "void sparse_grow_all(const std::vector<Pool*>& pools) {",
                            "void sparse_release() {", "void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {"}) {
         CAPTURE(fn);
         CHECK(src_has(src_block(mem, fn), "update_bind_stamp_fast();"));

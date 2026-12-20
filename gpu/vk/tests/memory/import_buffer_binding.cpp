@@ -7,6 +7,7 @@
 #include "std_all.h"
 #include <cassert>
 #include "import_hold.h"
+#include "import_gate.h"
 
 namespace fixture {
 template<class T> T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
@@ -25,6 +26,10 @@ Host* host = &host_value;
 uint64_t max_import_size = UINT64_MAX;
 bool import_cooling = false;
 VkResult import_result = VK_SUCCESS;
+// (one driver import at a time: one thread here, so the turn is always free; the gate itself: tests/test_import_gate.py)
+import_gate::Gate imports_gate;
+bool import_bg_thread = false;
+bool import_gate_on() { return true; }
 mkwvk::ImportHolds import_holds;
 std::mutex import_holds_mu;
 int64_t now_ms = 100;

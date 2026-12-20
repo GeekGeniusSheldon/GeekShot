@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include "gpu/vk/import_hold.h"
 #include "gpu/vk/import_reach.h"
+#include "gpu/vk/import_grow.h"   // (pool_lookup waits for a grown import under way)
 using mkwvk::ImportHolds;
 struct { int import_chunk_mb = 0, import_span_mb = 0; } fixture_settings;
 static const auto& settings_start() {   // (the game's RX_VK_IMPORT_CHUNK_MB: the MB plus one)
@@ -16,7 +17,8 @@ static const auto& settings_start() {   // (the game's RX_VK_IMPORT_CHUNK_MB: th
 #define NEED(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 struct Pool { void u8_inherit(const Pool&) {}
  uint64_t lo = 0, hi = 0, range_lo = 0, range_hi = 0, address = 0; bool prefetched = false, gpu_only = false,
-              gpu_written = false; uint8_t trims = 0; uint64_t trim_epoch = 0; };
+              gpu_written = false; uint8_t trims = 0; uint64_t trim_epoch = 0, last_value = 0,
+              direct_write_value = 0, direct_write_epoch = 0; };
 #include "cut/import_log_guest_pool.inc"
 ;
 std::vector<GuestPool> guest_pools;
@@ -33,6 +35,9 @@ struct { bool external_memory_host = true; } dev;
 std::mutex bg_mu;
 std::condition_variable bg_done_cv, bg_cv;
 std::map<uint64_t, uint64_t> bg_inflight;
+uint64_t bg_current = UINT64_MAX;   // (no background import being made)
+bool async_grow_on() { return true; }   // (RX_VK_ASYNC_GROW's default)
+int64_t st_bg_later = 0, st_bg_wait_later = 0;   // (bg_drain's kept imports: none here, its drain is empty)
 std::deque<std::pair<uint64_t, uint64_t>> bg_queue;
 void bg_start() { bg_starts++; }
 void logf(const char*, ...) {}

@@ -121,6 +121,10 @@ parts = [{block = "void tail_rebind() {"}, {block = "void memory_tail_begin() {"
 source = "gpu/vk/vk_memory.cpp"
 parts = [{block = "bool sparse_none("}, {block = "bool sparse_gaps_outside_pools("}, {block = "void sparse_touch("}, {block = "void sparse_want("}, {block = "BufferRef gpu_buffer_bind("}]
 
+[[dw_bind.mutant]]
+name = "a binding the GPU may write is served a copy (4d39e6a9a: may_copy not asked)"
+replace = [["!written && may_copy && size <= (4u << 20)", "!written && (may_copy || size != 0) && size <= (4u << 20)"]]
+
 [[dw_span_fns.mutant]]
 name = "a direct write's pages not noted for write-back"
 replace = [["wb_pages_note(p.lo + off,", "(void)(p.lo + off,"]]
@@ -155,6 +159,11 @@ source = "gpu/vk/vk_memory.cpp"
 parts = [{between = ["import_reach::Reach live_reach;", "\n"]}, {block = "std::map<uint64_t, Pool>::iterator imported_add("},
          {block = "std::map<uint64_t, Pool>::node_type imported_take("}]
 
+# (RX_VK_ASYNC_GROW, read once: bg_drain, pool_lookup and import_in_background ask it)
+[import_grow_on]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool async_grow_on() {"
+
 [import_scans]
 source = "gpu/vk/vk_memory.cpp"
 parts = [{block = "void retire_pool(std::map<uint64_t, Pool>::iterator it) {"}, {block = "void bg_drain("},
@@ -167,6 +176,14 @@ parts = [{block = "void retire_pool(std::map<uint64_t, Pool>::iterator it) {"}, 
 [[import_scans.mutant]]
 name = "a scan down the import table stops 1 GiB below its address"
 replace = [["if (import_reach::beyond(live_reach, c->second.lo, hi)) break;   // (none further down reaches hi)", "if (c->second.hi + (1ull << 30) < hi) break;"]]
+
+[[import_scans.mutant]]
+name = "pool_lookup's merge forgets the mirror epoch of a write in place (merge-epoch)"
+replace = [["\n                    p.direct_write_epoch = std::max(p.direct_write_epoch, o->second.direct_write_epoch), retire_pool(o);", "\n                    retire_pool(o);"]]
+
+[[import_scans.mutant]]
+name = "bg_drain does not allocate a mirrored import's new mirror before it retires the old ones (28d2a0633)"
+replace = [["if (mirrored && !create_device_buffer(p.hi - p.lo, pool_usage(), mirror_buf, mirror_mem)) {", "if (false) {"]]
 
 [import_span_pools]
 source = "gpu/vk/vk_memory.cpp"

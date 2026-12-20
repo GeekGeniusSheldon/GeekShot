@@ -76,7 +76,7 @@ TEST_CASE("vk_memory.cpp keeps a spare only past the GPU and its unbinding") {
     src_has_all(unused, {"sparse_spares.put({buffer, n, req.size, req.alignment, req.memoryTypeBits, after}, sparse_spare_cap(), &gone)",
                          "sparse_buffer_doom(buffer, after);", "for (const auto& g : gone) sparse_buffer_doom(g.buffer, g.after);"});
     src_lacks(unused, {"destroy_sparse_buffer("});
-    const std::string make = src_block(mem, "bool mirror_make(Pool& pool) {");
+    const std::string make = src_block(mem, "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {");
     src_has_all(make, {"sparse_buffer_for(n, pool_usage(), sparse_buf, sparse_req, spare_after)"});
     CHECK(src_count(make, "sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);") == 2);
     src_lacks(make, {"destroy_sparse_buffer(", "create_sparse_buffer("});

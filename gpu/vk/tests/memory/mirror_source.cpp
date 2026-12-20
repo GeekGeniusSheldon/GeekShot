@@ -23,10 +23,10 @@ TEST_CASE("a remade pool's mirror inherits through the rule") {
                           "protect_bare_on() && prot_page_since(page, synced)",   // (a bare entry's pages keep the copy)
                           "if (r.synced_epoch == mirror_epoch)"})   // (synced this submission: behind its earlier writes)
         CHECK_MESSAGE(src_has(mem(), n), n);
-    const size_t make = src_at(mem(), "bool mirror_make(Pool& pool) {");
+    const size_t make = src_at(mem(), "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {");
     const std::string body = mem().substr(make, mem().find("\n}\n", make) - make);
     CHECK(!src_has(body, "const VkBufferCopy part{a - r.lo, a - p->lo, b - a};"));   // (not the whole part again)
-    CHECK(src_has(src_block(mem(), "bool mirror_make(Pool& pool) {"), "if (!r.trimmed) r.inherit_pending = false;"));
+    CHECK(src_has(src_block(mem(), "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {"), "if (!r.trimmed) r.inherit_pending = false;"));
 }
 
 TEST_CASE("the trim's steps, in their order") {
@@ -60,7 +60,7 @@ TEST_CASE("a pool the GPU wrote keeps its mirror") {
     const size_t idle = src_at(give, "std::vector<Pool*> idle;");
     const std::string pick = give.substr(idle, give.find("std::sort(idle.begin()") - idle);
     CHECK((src_has(pick, "if (p.gpu_only || p.gpu_written)") && src_has(pick, "else idle.push_back(&p);")));
-    const std::string bind = src_block(mem(), "BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {");
+    const std::string bind = src_block(mem(), "BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written, bool may_copy) {");
     CHECK(src_has(bind.substr(bind.rfind("if (written) {")), "p->gpu_written = true;"));
     // (a pool that takes others in keeps their marks and their trims)
     const std::string lookup = src_block(mem(), "Pool* pool_lookup(uint64_t guest, uint64_t size) {");
@@ -76,6 +76,6 @@ TEST_CASE("every sync of a mirror stamps the long-idle clock too (issue 3851)") 
     // (a stamp left out: a pool bound every frame keeps its mirror's first stamp, and once unbound goes as long idle
     // after kIdleEpochs submissions, not kLongIdle's)
     in_order(src_block(mem(), "void mirror_sync(Pool& p) {"), {"p.synced_epoch = mirror_epoch;", "p.synced_idle = mirror_idle_epoch;"});
-    in_order(src_block(mem(), "bool mirror_make(Pool& pool) {"), {"p->synced_epoch = mirror_epoch;", "p->synced_idle = mirror_idle_epoch;"});
+    in_order(src_block(mem(), "bool mirror_make(Pool& pool, VkBuffer made, VmaAllocation made_alloc) {"), {"p->synced_epoch = mirror_epoch;", "p->synced_idle = mirror_idle_epoch;"});
     CHECK(src_count(mem(), "synced_epoch = mirror_epoch;") == 2);   // (a new stamp of synced_epoch wants synced_idle beside it)
 }

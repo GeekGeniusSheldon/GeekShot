@@ -19,7 +19,7 @@ static struct { bool index_uint8 = false; } dev;
 constexpr uint64_t kPage = 0x10000;   // (the page compared: guest 0x10000000)
 struct Pool {   // (what the comparison asks of a pool; u8_captured's own bytes are import_reach's)
     uint64_t lo = kPage << 12, hi = (kPage + 1) << 12, synced_gen = 0;
-    uint64_t direct_write_epoch = 0;
+    uint64_t direct_write_epoch = 0, direct_write_value = 0;
     std::vector<int> u8_hidden{1};
     bool u8_overlap(uint64_t, uint64_t) const { return true; }
     int released = 0;   // (u8_captured given a baseline: bytes that differ from it are let go)

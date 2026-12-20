@@ -85,7 +85,7 @@ std::atomic<int64_t> st_mc[kMcCount];
 bool mesh_args_rewrite() { return false; }
 uint32_t mesh_count_word() { return 0; }
 int binds = 0;
-BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool) { return ++binds, BufferRef{1, 16}; }
+BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool, bool = true) { return ++binds, BufferRef{1, 16}; }
 bool mesh_ring_slot(uint32_t, uint64_t* off, uint64_t* start) { *off = 48; *start = 48; return true; }
 void end_pass(VkCommandBuffer) {}
 

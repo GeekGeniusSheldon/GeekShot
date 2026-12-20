@@ -13,7 +13,7 @@ ls_test(direct_buffer_writes SOURCES direct_buffer_writes.cpp CUTS dw_dims dw_he
 ls_test(import_log SOURCES import_log.cpp CUTS import_log_guest_pool import_log_holds import_log_attempt import_log_close
         NEEDS vulkan_headers FLAGS -O1 INCLUDES "${REPO}/gpu/vk")
 ls_test(import_reach SOURCES import_reach.cpp NO_DOCTEST CUTS import_heat import_pool_struct import_log_guest_pool import_table
-        import_scans NEEDS vulkan_headers FLAGS -O1 -Wno-unused-function -Wno-unused-variable -Wno-missing-field-initializers WARN)
+        import_grow_on import_scans NEEDS vulkan_headers FLAGS -O1 -Wno-unused-function -Wno-unused-variable -Wno-missing-field-initializers WARN)
 ls_test(import_span SOURCES import_span.cpp CUTS import_span_pools WARN)
 ls_test(import_windows SOURCES import_windows.cpp NO_DOCTEST CUTS import_log_guest_pool import_table import_windows_guard
         import_windows_lookup FLAGS -O2 DEFINES _CRT_SECURE_NO_WARNINGS)
@@ -102,4 +102,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
 endif()
 # (batch 40: a failed import held, issue 218)
 ls_test(import_hold SOURCES import_hold.cpp WARN)
+# (#3412: RX_VK_ASYNC_IMPORT's copy as submitted, its one driver import at a time, its growth next to an import)
+ls_test(async_copy SOURCES async_copy.cpp WARN)
+ls_test(import_gate SOURCES import_gate.cpp MUTANTS "the synchronous ask assumed from a pause, not waited for" WARN)
+ls_test(import_grow SOURCES import_grow.cpp WARN)
 ls_test(u8_baseline SOURCES u8_baseline.cpp NO_DOCTEST CUTS u8_baseline_holds u8_baseline_compare FLAGS -Wno-unused-function -Wno-unused-variable)
