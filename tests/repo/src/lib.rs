@@ -1,9 +1,15 @@
 //! Helpers for the repo-wide rules in `tests/` (tests/README.md): the checkout's root and its tracked files.
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
-/// The checkout's root.
-pub fn root() -> PathBuf {
+/// Resolve the checkout once per test process. File lists and contents can still change.
+pub fn root() -> &'static Path {
+    static ROOT: LazyLock<PathBuf> = LazyLock::new(resolve_root);
+    &ROOT
+}
+
+fn resolve_root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the checkout");
     // (Windows' canonical form is a verbatim path, `\\?\C:\...`, which a compiler's -I does not read: the drive's path)
     match root.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
