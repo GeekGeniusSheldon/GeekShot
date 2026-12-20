@@ -137,6 +137,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `permissions` | array of strings | no | `[]` | What the mod must be granted to be enabled ([Permissions](#permissions)) |
 | `optionalPermissions` | array of strings | no | `[]` | What it may ask for while running. None may also be in `permissions` |
 | `dependencies` | array of strings | no | `[]` | Other mods and the Longshot release ([Dependencies](#dependencies)) |
+| `minNightly` | whole number | no | none | The first nightly the mod loads on: `1748` for `nightly-1748-0e5fdd4a`. It says nothing of releases ([Dependencies](#dependencies)) |
 | `requires` | array of strings | no | `[]` | API features the mod cannot run without (`"player.state.life"`, the names `has()` takes: [the reference](reference.md#features)): parts joined by `.`, each a lower-case letter followed by letters, digits and `_` (`maxLife`). A game without one keeps the mod off and says which; `Longshot.exe mod types` turns them into the mod's TypeScript types (`types/longshot-env.d.ts`) |
 | `exports` | array of strings | no | `[]` | The names of the entry module's functions other mods may call (`import { f } from "mod:<id>"`, [mods together](mods-together.md)): JavaScript names (letters, digits, `_`, `$`, not starting with a digit), not `default`, at most 1024. Only with `runtime` |
 | `net` | array of strings | no | `[]` | The servers the mod may reach ([the network](net.md)): `"wss://host[:port]"`, `"https://host[:port]"` (lower case, no path), or `"*"` for any. Each is also the permission `net:<origin>` (`net:*`), required unless `optionalPermissions` lists it. At most 64. Only with `runtime` |
@@ -317,13 +318,27 @@ nightly; a `<`, `<=` or `=` on `longshot` does not.
 
 **Prefer `requires` to `longshot >= ...`** when the mod needs an API feature: `requires` is checked against what the
 running build has, a nightly's included, while a release number only says when a feature was first shipped. Keep
-`longshot >= ...` for a fix or a behaviour that no feature names. Either way, an install or an update takes the newest
+`longshot >= ...`, with `minNightly` (below), for a fix or a behaviour that no feature names. Either way, an install or an update takes the newest
 release of the mod that loads on the player's Longshot ([betas and what a release
 needs](publishing.md#betas-and-what-a-release-needs)).
 
 Refused, with the field `dependencies`: an id that is not `owner/name`; the mod's own id; the same id twice;
 a version on `!`; a prefix on `longshot`; `==` or any other operator; an operator without a version; a version of four
 parts.
+
+**`minNightly`** is the lowest nightly: `minNightly = 1748` keeps the mod off `nightly-1747` and older. It says nothing of
+a release, and comes on top of the `longshot` dependency, which a nightly still has to meet (`>=` and `>` always, `<`,
+`<=` and `=` never). So a mod that needs a fix made in a nightly says both, the release being the first one after that
+nightly:
+
+```toml
+dependencies = ["longshot >= 4.3.0"]
+minNightly = 1748
+```
+
+`mod check` warns of a `minNightly` with no `longshot >=` beside it. A build of a checkout has no number: it loads the mod.
+A Longshot from before this field ignores it (4.2.0, and the nightlies before the one that added it), so for those only
+`longshot >=` and `requires` hold a release back.
 
 **Load order** is dependencies first; mods that do not depend on each other keep **the order of your mod list**
 (the profile's `profile.json`, the list the launcher and the game's Mods tab show). A mod lower in that list wins a file two mods both
@@ -440,7 +455,7 @@ depends on the order the resolver happens to look at mods in, and the launcher's
    version is taken. No installed version at all: `not-installed`. A mod that is installed but off in the list, or
    not in the list, never loads and is not reported.
 2. **Check each mod against this Longshot, alone.** `api` not runnable here (see [Versions](#versions)): `api`.
-   A `longshot` dependency this release does not meet: `longshot`. `game.builds` without this game's build:
+   A `longshot` dependency this release does not meet, or a nightly before `minNightly`: `longshot`. `game.builds` without this game's build:
    `game-build`. A `requires` feature this game lacks: `feature`.
 3. **Dependencies, in rounds.** In each round, every loading mod is checked against the mods loading at the start of
    the round, and all that fail go off together; rounds repeat until one takes no mod off. A mod fails when:
@@ -515,7 +530,7 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `not-installed` | No mod with this id is installed | |
 | `version-not-installed` | The list pins a version that is not installed | |
 | `api` | Written for an API version this Longshot does not run | |
-| `longshot` | Needs another Longshot release (`longshot >= ...`) | `longshot` |
+| `longshot` | Needs another Longshot release (`longshot >= ...`), or a later nightly (`minNightly`) | `longshot`, or the nightly (`nightly-1748`) |
 | `game-build` | `game.builds` does not include this game's build | the build |
 | `feature` | `requires` an API feature this game lacks | the feature |
 | `dependency-missing` | A required mod is not installed | that mod |

@@ -232,7 +232,7 @@ fn read_dev(
     }
     let disk: Arc<dyn Disk> = Arc::new(ReadOnly(base));
     let kept = Arc::clone(&disk);
-    let release = places.version_dir.as_deref().and_then(crate::handle::resolve::longshot_release);
+    let release = crate::handle::resolve::longshot_release(&places);
     let cfg = LoaderConfig {
         disk,
         packages: Arc::new(api::loader::ArchivePackages),
@@ -242,6 +242,7 @@ fn read_dev(
         cache_dir: places.game_dir.join("modcache"),
         // (not known: the highest, so no mod's need of a release refuses it)
         longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),
+        nightly: crate::handle::resolve::longshot_nightly(&places),
         api: crate::handle::resolve::api_version(),
         game_build: None,
         features: Vec::new(),

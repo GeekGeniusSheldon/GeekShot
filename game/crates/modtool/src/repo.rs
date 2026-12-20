@@ -155,6 +155,9 @@ pub struct Release {
     /// The API features it cannot run without: its `mod.toml`'s `requires`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// The first nightly it loads on: its `mod.toml`'s `minNightly`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_nightly: Option<u32>,
     /// The game builds it is for: its `mod.toml`'s `game.builds` (empty, or `["*"]`, for every build).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub game_builds: Vec<String>,
@@ -345,6 +348,9 @@ pub fn check_release(r: &Release) -> Result<(), String> {
     if let Some(q) = r.requires.iter().find(|q| !api::manifest::feature_ok(q)) {
         return Err(format!("requires: \"{q}\" is not an API feature's name"));
     }
+    if r.min_nightly == Some(0) {
+        return Err("min_nightly: 0 is not a nightly's number".into());
+    }
     if let Some(b) = r.game_builds.iter().find(|b| !api::manifest::build_ok(b)) {
         return Err(format!("game_builds: \"{b}\" is not a game build id"));
     }
@@ -470,10 +476,13 @@ pub(crate) mod tests {
     #[test]
     fn a_release_says_its_needs_and_that_it_is_a_beta() {
         let (_, pk) = keys(1);
-        let text =
-            index(&pk, r#", "prerelease": true, "requires": ["player.state.life"], "game_builds": ["e0f3ccfa"]"#);
+        let text = index(
+            &pk,
+            r#", "prerelease": true, "requires": ["player.state.life"], "game_builds": ["e0f3ccfa"], "min_nightly": 1748"#,
+        );
         let r = &parse(text.as_bytes()).unwrap().mods[0].releases[0];
         assert!(r.prerelease);
+        assert_eq!(r.min_nightly, Some(1748));
         assert_eq!(
             (r.requires.as_slice(), r.game_builds.as_slice()),
             (&["player.state.life".to_owned()][..], &["e0f3ccfa".to_owned()][..])
@@ -481,9 +490,14 @@ pub(crate) mod tests {
         // (written back only when said: an index without them is the same bytes as before)
         let plain = serde_json::to_value(&parse(index(&pk, "").as_bytes()).unwrap().mods[0].releases[0]).unwrap();
         assert!(
-            plain.get("requires").is_none() && plain.get("game_builds").is_none() && plain.get("prerelease").is_none()
+            plain.get("min_nightly").is_none()
+                && plain.get("requires").is_none()
+                && plain.get("game_builds").is_none()
+                && plain.get("prerelease").is_none()
         );
         for bad in [
+            r#", "min_nightly": 0"#,
+            r#", "min_nightly": "1748""#,
             r#", "requires": ["Player"]"#,
             r#", "requires": [""]"#,
             r#", "game_builds": ["E0F3CCFA"]"#,

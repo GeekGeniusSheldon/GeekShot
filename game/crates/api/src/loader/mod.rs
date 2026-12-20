@@ -110,6 +110,8 @@ pub struct LoaderConfig {
     /// This Longshot's release, `None` when its version is not one (a nightly, a build of a checkout): newer than every
     /// release then ([`resolve::UNRELEASED`]), so a mod's `longshot >= x.y.z` loads on a nightly.
     pub longshot: Option<Version>,
+    /// This Longshot's nightly number ([`resolve::nightly_of`]), `None` when it is not a nightly.
+    pub nightly: Option<u32>,
     /// This Longshot's API version.
     pub api: (u32, u32),
     /// The game's build id, lower case.
@@ -2964,6 +2966,7 @@ impl Loader {
             installed: &installed,
             list,
             longshot: self.cfg.longshot.unwrap_or(resolve::UNRELEASED),
+            nightly: self.cfg.nightly,
             api: self.cfg.api,
             game_build: self.cfg.game_build.as_deref(),
             features: if self.offline { None } else { Some(&features) },

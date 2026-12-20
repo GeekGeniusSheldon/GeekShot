@@ -131,6 +131,7 @@ fn the_loader_reads_a_pinned_mod_from_the_store_and_a_manual_one_by_path() {
         dev_mods: Vec::new(),
         cache_dir: "/g/modcache".into(),
         longshot: Some(Version::new(0, 9, 0)),
+        nightly: None,
         api: (0, 3),
         game_build: None,
         features: Vec::new(),

@@ -1,6 +1,85 @@
 {
- "about": "Shared test vectors for mod.json and the dependency resolver (docs/modding/manifest.md). host/mod_manifest.c and host/mod_resolve.c pass them (tests/test_mod_manifest.py); the launcher's C# resolver must pass the same file. A manifest case is valid, or refused naming the top-level field at fault (\"\" for the file itself). A resolve case lists the mods that load, in load order, as id@version, and every enabled mod that does not, in the list's order, with its reason code and the mod, feature, build or claim it names (null for none). longshot and api are this Longshot's release and API version; game_build null and features null are not checked. A case's \"system\" lists the build's system mods (system/<name>, docs/modding/system-mods.md): installed as the rest are, from the game folder's system_mods/ (the game) or the build's table (the launcher), never fetched; the list gives each its switch (mods.json's entry, else its manifest's default).",
+ "about": "Shared test vectors for mod.json and the dependency resolver (docs/modding/manifest.md). host/mod_manifest.c and host/mod_resolve.c pass them (tests/test_mod_manifest.py); the launcher's C# resolver must pass the same file. A manifest case is valid, or refused naming the top-level field at fault (\"\" for the file itself). A resolve case lists the mods that load, in load order, as id@version, and every enabled mod that does not, in the list's order, with its reason code and the mod, feature, build or claim it names (null for none). longshot and api are this Longshot's release (or a nightly's name, nightly-<number>-<commit>: newer than every release, and its number is what minNightly is compared with) and API version; game_build null and features null are not checked. A case's \"system\" lists the build's system mods (system/<name>, docs/modding/system-mods.md): installed as the rest are, from the game folder's system_mods/ (the game) or the build's table (the launcher), never fetched; the list gives each its switch (mods.json's entry, else its manifest's default).",
  "cases": [
+  {
+   "name": "minNightly on an older nightly",
+   "longshot": "nightly-1747-8283a504",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/new",
+     "name": "new",
+     "version": "1.0.0",
+     "minNightly": 1748
+    }
+   ],
+   "list": [
+    {
+     "id": "a/new",
+     "enabled": true
+    }
+   ],
+   "order": [],
+   "off": [
+    {
+     "id": "a/new",
+     "reason": "longshot",
+     "other": "nightly-1748"
+    }
+   ]
+  },
+  {
+   "name": "minNightly on that nightly",
+   "longshot": "nightly-1748-0e5fdd4a",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/new",
+     "name": "new",
+     "version": "1.0.0",
+     "minNightly": 1748
+    }
+   ],
+   "list": [
+    {
+     "id": "a/new",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/new@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "minNightly says nothing of a release",
+   "longshot": "4.2.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/new",
+     "name": "new",
+     "version": "1.0.0",
+     "minNightly": 1748
+    }
+   ],
+   "list": [
+    {
+     "id": "a/new",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/new@1.0.0"
+   ],
+   "off": []
+  },
   {
    "name": "dependencies first, then the list's order",
    "longshot": "0.9.0",

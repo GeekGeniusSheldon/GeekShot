@@ -10490,6 +10490,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `content.model` | function |
 | `content.modelOf` | function |
 | `content.patch` | function |
+| `content.patch.flowActor` | option |
 | `content.path` | function |
 | `content.patrol` | function |
 | `content.place` | function |

@@ -644,7 +644,7 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   listing, above; `icon` is the index's picture, else the mod's own), `latest` (`{"version", "sha256", "size",
   "prerelease"}`: the release an install takes), `held`, `beta`, that release's `risk`, `unsafe`,
   `replaces_game_files`, `fits`; and `versions`: `[{"version", "api", "api_minor", "sha256", "size", "permissions",
-  "git", "files", "prerelease", "dependencies", "requires", "game_builds", "loads", "why", "licence", "withdrawn",
+  "git", "files", "prerelease", "dependencies", "requires", "min_nightly", "game_builds", "loads", "why", "licence", "withdrawn",
   "risk", "unsafe", "replaces_game_files", "fits"}]` (`loads`: it passes the loader's check here; `why` the sentence
   when it does not). A withdrawn release is never the newest, an update or a dependency.
 - `beta`: `{"id", "beta", "changed"}`.
@@ -695,7 +695,8 @@ but what `settings --set` and `--reset` change. A launcher shows them and keeps 
 They read the game folder the profile's next play uses: `builds/<stamp>` of the version folder for the profile's code
 mods, else `builds/default` (`game.built` is `false` when the code mods have no build yet: everything with code waits
 for one). What the game knows only while it runs is not decided: the API features its build has (`requires`), its game
-build (`game.builds`), and its release when the version folder has no `longshot_version.txt`.
+build (`game.builds`), and its release when neither the game folder nor the version folder has a
+`longshot_version.txt`.
 
 Each result is a document with `"format": 1`; within a format, keys are only ever added. `game` is `{"profile",
 "version_dir", "folder", "stamp", "built"}`, or `null` while the profile is not set up: its `profile.json` names no game
@@ -731,7 +732,7 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
   - `manifest`: the game's reading of its `mod.toml`, every default filled in: `{"id", "name", "version", "author",
     "description", "sourceCode", "icon", "images", "longDescription" (as the manifest gives them: paths in the mod),
     "licence", "runtime", "entry", "content", "api", "builds", "permissions": {"required", "optional"}, "net", "ipc",
-    "exports", "dependencies": [{"kind", "id", "range"}], "requires", "claims", "reads", "replaces", "multiplayer",
+    "exports", "dependencies": [{"kind", "id", "range"}], "minNightly", "requires", "claims", "reads", "replaces", "multiplayer",
     "saves", "saveFlags": [{"id", "kind", "default", "min", "max"}], "defaultLanguage", "sites", "settings", "switch"}`.
     `reads`: the other mods' settings it reads, `"<mod>:<id>"` (with the permission `settings.read`). A dependency's `kind` is `required`, `optional`, `hidden`, `incompatible` or `unordered`, its `range` `>= 1.2.0` or
     `*`. `switch` is how the player switches it: `{"system", "enabled", "required"}`, `enabled`

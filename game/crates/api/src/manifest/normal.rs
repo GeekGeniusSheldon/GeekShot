@@ -117,7 +117,7 @@ pub fn setting(s: &SettingSpec) -> J {
 }
 
 /// The manifest as JSON (format [`FORMAT`]): `{id, name, version, author, licence, runtime, entry, content, api,
-/// builds, permissions: {required, optional}, net, ipc, exports, dependencies: [{kind, id, range}], requires, claims,
+/// builds, permissions: {required, optional}, net, ipc, exports, dependencies: [{kind, id, range}], minNightly, requires, claims,
 /// reads, replaces, multiplayer, saves, saveFlags: [{id, kind, default, min, max}], defaultLanguage,
 /// gameLanguages: [{id, name, base}], sites, settings, switch}`.
 ///
@@ -164,6 +164,7 @@ pub fn to_json(m: &ModManifest) -> J {
         "ipc": m.ipc,
         "exports": m.exports,
         "dependencies": m.dependencies.iter().map(dep).collect::<Vec<J>>(),
+        "minNightly": m.min_nightly,
         "requires": m.requires,
         "claims": m.claims,
         "reads": m.reads,

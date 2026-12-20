@@ -670,6 +670,12 @@
       "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
       "type": "string"
     },
+    "minNightly": {
+      "description": "The first nightly the mod loads on: 1748 for nightly-1748-0e5fdd4a. Only nightlies are judged by it; for releases, use longshot >= x.y.z in dependencies. Prefer requires when a feature names what the mod needs",
+      "maximum": 4294967295,
+      "minimum": 1,
+      "type": "integer"
+    },
     "multiplayer": {
       "default": "local",
       "description": "Who in a room needs the mod: local (each player's choice), all (everyone, the same version), host (only the host). A mod with state.write, items.grant, content.add, actors.spawn or actors.remove, in either permission list, cannot be local",

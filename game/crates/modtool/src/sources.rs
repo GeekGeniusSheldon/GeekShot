@@ -467,6 +467,8 @@ pub struct ModBundle {
     pub dependencies: Vec<String>,
     /// Its `requires`: the API features it cannot run without.
     pub requires: Vec<String>,
+    /// Its `minNightly`.
+    pub min_nightly: Option<u32>,
     /// Its `game.builds` (`["*"]`: every build).
     pub game_builds: Vec<String>,
     /// Its licence.
@@ -545,6 +547,7 @@ impl ModBundle {
             size,
             dependencies,
             requires: m.requires.clone(),
+            min_nightly: m.min_nightly,
             game_builds: m.builds.clone(),
             licence: m.license.clone(),
             description: m.description.clone(),
@@ -566,6 +569,7 @@ impl ModBundle {
             replaces_game_files: self.files.iter().any(|(p, _)| crate::tier::replaces_game_file(p)),
             dependencies: self.dependencies.clone(),
             requires: self.requires.clone(),
+            min_nightly: self.min_nightly,
             // (every build is written as none: what an index leaves out)
             game_builds: if self.game_builds == ["*"] { Vec::new() } else { self.game_builds.clone() },
             licence: self.licence.clone(),

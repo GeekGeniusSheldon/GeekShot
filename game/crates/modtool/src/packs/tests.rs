@@ -246,6 +246,24 @@ fn signed_pack_index_rejects_a_changed_list_and_unknown_format() {
 }
 
 #[test]
+fn a_standalone_nightly_is_judged_by_min_nightly() {
+    let (s, mut b) = setup("pack-nightly");
+    s.write("version/builds/default/longshot_version.txt", "version=nightly-1747-8283a504\n");
+    b.version_dir = Some(s.path().join("version"));
+    s.write(
+        "tool/mod.toml",
+        "id = \"me/tool\"\nname = \"Tool\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\nminNightly = 1748\n",
+    );
+    run(&b, &["add", s.path().join("tool").to_str().unwrap()]);
+    assert_eq!(run(&b, &["version-info"])["version"], "nightly-1747-8283a504");
+    let row = &run(&b, &["fits"])["versions"][0];
+    assert_eq!(row["fits"], false, "{row}");
+    assert!(row["reason"].as_str().unwrap().contains("nightly-1748"), "{row}");
+    s.write("version/builds/default/longshot_version.txt", "version=nightly-1748-0e5fdd4a\n");
+    assert_eq!(run(&b, &["fits"])["versions"][0]["fits"], true);
+}
+
+#[test]
 fn version_record_omits_preview_only_services() {
     let (_, b) = setup("pack-features");
     let info = run(&b, &["version-info"]);

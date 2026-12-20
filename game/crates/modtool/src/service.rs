@@ -748,7 +748,7 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
                    "permissions": r.permissions, "git": r.git, "files": r.files, "prerelease": r.prerelease,
                    "dependencies": r.dependencies, "api_minor": r.api_minor, "fits": repo::fits(r),
-                   "requires": r.requires, "game_builds": r.game_builds,
+                   "requires": r.requires, "min_nightly": r.min_nightly, "game_builds": r.game_builds,
                    "loads": held.is_none(), "why": held.map(|h| h.text),
                    "licence": r.licence, "withdrawn": r.withdrawn,
                    "risk": crate::tier::of(r).0, "unsafe": crate::tier::is_unsafe(r),

@@ -13,10 +13,8 @@
 //!   what this game lacks (its build, an API feature: `b` names it);
 //! - `api`: `{id, wants}`: written for another API (`wants` its `major.minor`) or another Longshot release.
 //!
-//! The Longshot release is the version folder's (`longshot_version.txt`'s `version=`); without one, a mod's need of a
+//! The Longshot release is the profile's game folder's (`longshot_version.txt`'s `version=`); without one, a mod's need of a
 //! release is not checked.
-
-use std::path::Path;
 
 use api::loader::resolve::{self, Input, ListEntry, OffReason};
 use api::manifest::{DepOp, ModManifest, Version};
@@ -24,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::cx::BuilderCx;
 use crate::modhook::Task;
+use crate::mods_state::Places;
 use crate::ops::{OpError, ResolveArgs};
 use crate::profile::{self, Profile};
 
@@ -53,12 +52,14 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
     }
     let list: Vec<ListEntry<'_>> =
         args.mods.iter().map(|m| ListEntry { id: &m.id, enabled: true, version: m.version.as_deref() }).collect();
-    let release = cx.version_dir.as_deref().and_then(longshot_release);
+    let places = Places::of(cx, cx.profile_dir.clone());
+    let (release, nightly) = (longshot_release(&places), longshot_nightly(&places));
     let input = Input {
         installed: &unique,
         list: &list,
         // (not known: the highest, and its refusals left out below)
         longshot: release.unwrap_or(resolve::UNRELEASED),
+        nightly,
         api: api_version(),
         game_build: None,
         features: None,
@@ -99,6 +100,9 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
                 let wants = manifest.and_then(|m| m.api).map(|(a, b)| format!("{a}.{b}"));
                 api.push(base(json!({"id": off.id, "wants": wants})));
             }
+            OffReason::Longshot if other.as_deref().is_some_and(|o| o.starts_with("nightly-")) => {
+                api.push(base(json!({"id": off.id, "wants": other})));
+            }
             OffReason::Longshot if release.is_some() => {
                 let wants = manifest.and_then(|m| range_of(m, "longshot")).map(|r| format!("longshot {r}"));
                 api.push(base(json!({"id": off.id, "wants": wants})));
@@ -129,13 +133,22 @@ pub(crate) fn api_version() -> (u32, u32) {
     (p.next().unwrap_or(0), p.next().unwrap_or(0))
 }
 
-/// The Longshot release of a version folder: its game folder's `longshot_version.txt` (`builds/default/`, else the
-/// folder itself), its `version=` line (`v4.0.0`, `4.0.0 (...)`).
-pub(crate) fn longshot_release(version_dir: &Path) -> Option<Version> {
-    [version_dir.join("builds").join("default"), version_dir.to_path_buf()].iter().find_map(|d| {
+/// The Longshot release of the game folder read ([`longshot_name`]), `None` for a nightly or a build of a checkout.
+pub(crate) fn longshot_release(places: &Places) -> Option<Version> {
+    longshot_name(places).map(|n| resolve::release_of(&n)).filter(|v| *v != resolve::UNRELEASED)
+}
+
+/// Its nightly number, `None` for a release or a build of a checkout.
+pub(crate) fn longshot_nightly(places: &Places) -> Option<u32> {
+    longshot_name(places).and_then(|n| resolve::nightly_of(&n))
+}
+
+/// The name of the Longshot a profile plays: the `version=` line (`v4.0.0`, `4.0.0 (...)`, `nightly-70-1a2b3c4d`) of
+/// the `longshot_version.txt` in the game folder read (the one built for its code mods, or of a standalone copy's
+/// `LONGSHOT_BUILDS_DIR`: [`Places::game_dir`]), else in the version folder itself.
+pub(crate) fn longshot_name(places: &Places) -> Option<String> {
+    [Some(&places.game_dir), places.version_dir.as_ref()].into_iter().flatten().find_map(|d| {
         let text = std::fs::read_to_string(d.join("longshot_version.txt")).ok()?;
-        let v = text.lines().find_map(|l| l.trim().strip_prefix("version="))?;
-        let r = v.split(" (").next().unwrap_or("").trim();
-        Version::parse(r.strip_prefix('v').unwrap_or(r), false)
+        text.lines().find_map(|l| l.trim().strip_prefix("version=")).map(str::to_owned)
     })
 }

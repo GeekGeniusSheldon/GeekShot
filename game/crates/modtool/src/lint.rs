@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 
 use api::bindings as b;
 use api::bindings::Permission;
-use api::manifest::{DepKind, ManifestPermission, ModManifest, permission};
+use api::manifest::{DepKind, DepOp, ManifestPermission, ModManifest, permission};
 
 use crate::files::Shipped;
 use crate::moddir::{self, ModDir};
@@ -307,6 +307,18 @@ pub(crate) fn lint(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
             Some(m.file_name()),
             "no \"license\": a repository takes no release without one (an OSI-listed licence; a mod built into the \
              game, a GPL-compatible one)",
+        );
+    }
+    if let Some(n) = manifest.min_nightly
+        && !manifest.dependencies.iter().any(|d| d.is_longshot() && matches!(d.op, DepOp::Ge | DepOp::Gt | DepOp::Eq))
+    {
+        report.warning(
+            "manifest.minNightly",
+            Some(m.file_name()),
+            format!(
+                "\"minNightly\" = {n} says nothing of the releases: one made before nightly-{n} loads this mod too (add \
+                 \"longshot >= x.y.z\" to \"dependencies\", the first release after that nightly)"
+            ),
         );
     }
     if manifest.id.starts_with("local/") {
@@ -1024,6 +1036,19 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         for n in [3, 7, 12] {
             assert!(!has(&l, &[format!("main.js:{n}:").as_str()]), "line {n}: {l:#?}");
         }
+    }
+
+    #[test]
+    fn a_min_nightly_needs_the_release_beside_it() {
+        let of = |extra: serde_json::Value| {
+            let m = test_mod("lint-nightly", extra, &[]);
+            lint_of(m.path())
+        };
+        let says = ["warning mod.toml", "\"minNightly\" = 1748", "longshot >= x.y.z"];
+        assert!(has(&of(json!({"minNightly": 1748})), &says));
+        assert!(has(&of(json!({"minNightly": 1748, "dependencies": ["longshot < 9.0.0"]})), &says));
+        assert!(!has(&of(json!({"minNightly": 1748, "dependencies": ["longshot >= 4.3.0"]})), &["minNightly"]));
+        assert!(!has(&of(json!({"dependencies": ["longshot >= 4.3.0"]})), &["minNightly"]));
     }
 
     #[test]

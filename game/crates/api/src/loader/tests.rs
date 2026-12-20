@@ -103,6 +103,7 @@ pub(super) fn config(disk: &Arc<MemDisk>, native: &'static [NativeMod]) -> Loade
         dev_mods: Vec::new(),
         cache_dir: "/g/modcache".into(),
         longshot: Some(Version::new(0, 9, 0)),
+        nightly: None,
         api: (0, 3),
         game_build: None,
         features: Vec::new(),

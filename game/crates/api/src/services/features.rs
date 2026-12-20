@@ -779,6 +779,13 @@ mod tests {
     }
 
     #[test]
+    fn a_flow_patchs_actor_keys_are_a_manifest_requirement() {
+        let name = "content.patch.flowActor";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "a patches/ file's too, with no script");
+        assert!(is_stage_declaration(name));
+    }
+
+    #[test]
     fn a_content_declaration_is_absent_until_a_stage_begins() {
         assert!(is_stage_declaration("content.item") && is_stage_declaration("content.patch"));
         assert!(!is_stage_declaration("content.read") && !is_stage_declaration("content.read.row"));

@@ -739,6 +739,13 @@ fn properties() -> J {
             ),
         ),
         (
+            "minNightly",
+            json!({"type": "integer", "minimum": 1, "maximum": u32::MAX,
+                   "description": "The first nightly the mod loads on: 1748 for nightly-1748-0e5fdd4a. Only nightlies \
+                                   are judged by it; for releases, use longshot >= x.y.z in dependencies. Prefer \
+                                   requires when a feature names what the mod needs"}),
+        ),
+        (
             "requires",
             list(
                 json!({"type": "string", "maxLength": 128,

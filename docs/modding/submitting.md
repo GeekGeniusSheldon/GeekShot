@@ -230,7 +230,8 @@ are next refreshed, on a builder that reads the index from the release mirror
 - **A beta**: `prerelease = true` in its `[[release]]`. Only the players who turn on *Get beta versions* for the mod
   get it ([betas and what a release needs](publishing.md#betas-and-what-a-release-needs)). Same id, plain version
   numbers: after a beta `1.3.0` comes the stable `1.3.1`.
-- **A release for a newer Longshot**: its `mod.toml`'s `requires` (preferred) or `longshot >= x.y.z` says so, and
+- **A release for a newer Longshot**: its `mod.toml`'s `requires` (preferred), or `longshot >= x.y.z` with
+  [`minNightly`](manifest.md#dependencies), says so, and
   players on an older Longshot keep the newest release that loads for them. Never a second id.
 - **Co-owners**: add the numeric ids of the accounts that may submit releases with you to `co_owners`. Only the owner
   changes that list. Any public member of an organisation can submit its mods. To hand a mod to someone else, add them

@@ -254,7 +254,7 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
     release's `sha256`.
 - A release may also say, all optional: from its `mod.toml`, `api_minor` (the minor of `api`, which decides what
   fits a 0.x API), `dependencies` (as the manifest writes them) and `licence` (its `license`, an SPDX expression; the
-  reader takes `license` as the key's name too), `requires` (its API features) and `game_builds` (its `game.builds`,
+  reader takes `license` as the key's name too), `requires` (its API features), `min_nightly` (its `minNightly`) and `game_builds` (its `game.builds`,
   left out for every build); from the submission, `prerelease` (a [beta](#betas-and-what-a-release-needs)) and
   `withdrawn` (taken back: never offered as the newest, an update or a dependency, and not installed unless named by
   its version); and, from the
@@ -268,10 +268,11 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 
 An install or an update takes **the newest release that loads on the player's Longshot**, judged before anything is
 fetched by the loader's own check of a mod alone: its `api`, a `longshot >= ...` in its `dependencies`, its
-`game_builds` and its `requires`. A newer release that would not load is **held back**: the player is told why (`1.3.0
+`min_nightly`, its `game_builds` and its `requires`. A newer release that would not load is **held back**: the player is told why (`1.3.0
 needs Longshot >= 4.2.0; this is 4.1.0`) and is not offered it as an update. So a mod ships one id, and a release
 for a newer Longshot simply waits for the players who don't have it yet. Before the player's first game build, the
-Longshot judged for is the one their builder is (a stable's release; a nightly counts as newer than every release).
+Longshot judged for is the one their builder is (a stable's release; a nightly counts as newer than every release, and its number is what `min_nightly` is
+compared with).
 A build in `game_builds` matches by its start (the 8 digits a dump is checked by, or the whole id). A feature in
 `requires` that this Longshot does not know holds a release back; whether this game build places a known one's hooks
 only the game can tell, and its loader says so at the start.

@@ -502,8 +502,12 @@ export type ContentPatchFlagOp = {
 /** An event flow's new event, or new values for an event's params (docs/modding/files.md#event-flows): `id` the mod's
  *  own name for a new event; events named as the flow names them ("Event171") or by an earlier op's id. */
 export type ContentPatchFlowOp =
-  /** An action of an actor the flow has, its params, then `next` (none: its branch ends there). */
-  | { readonly op: "action"; readonly id: string; readonly actor: string; readonly action: string;
+  /** An action of an actor, its params, then `next` (none: its branch ends there). An actor the flow lacks is added to
+   *  it: `create: false` leaves it out while it is not in the scene, where the game would make it. `instance` names one
+   *  actor by its own name in the scene (Link's own horse: the actor's name and `_Owned`). For either, require
+   *  `content.patch.flowActor` in the manifest. */
+  | { readonly op: "action"; readonly id: string; readonly actor: string; readonly instance?: string;
+      readonly create?: boolean; readonly action: string;
       readonly params?: { readonly [name: string]: boolean | number | string }; readonly next?: string }
   /** A bool flag checked before `before` (what went to it goes to the check): set, on to `then`; clear, to `before`.
    *  The game's flag by its name, or a content flag by its id (`":Sung"`, `"owner/name:Sung"`). */
@@ -817,6 +821,7 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "patch"
+features = ["content.patch.flowActor"]
 since = "0.1"
 permission = "content.patch"
 contexts = ["content"]

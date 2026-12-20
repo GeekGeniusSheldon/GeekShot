@@ -25,6 +25,8 @@ pub struct Input<'a> {
     pub list: &'a [ListEntry<'a>],
     /// This Longshot's release.
     pub longshot: Version,
+    /// This Longshot's nightly number ([`nightly_of`]), `None` when it is not a nightly.
+    pub nightly: Option<u32>,
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
     /// The game's build id, or `None`: `game.builds` not checked.
@@ -37,7 +39,13 @@ impl Input<'_> {
     /// The Longshot and game the mods are resolved for.
     #[must_use]
     pub fn here(&self) -> Here<'_> {
-        Here { longshot: self.longshot, api: self.api, game_build: self.game_build, features: self.features }
+        Here {
+            longshot: self.longshot,
+            nightly: self.nightly,
+            api: self.api,
+            game_build: self.game_build,
+            features: self.features,
+        }
     }
 }
 
@@ -46,6 +54,8 @@ impl Input<'_> {
 pub struct Here<'a> {
     /// This Longshot's release ([`UNRELEASED`] for a nightly or a build of a checkout).
     pub longshot: Version,
+    /// Its nightly number ([`nightly_of`]), `None` for a release or a build of a checkout: `minNightly` not checked.
+    pub nightly: Option<u32>,
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
     /// The game's build id, or `None`: `game.builds` not checked.
@@ -58,7 +68,7 @@ pub struct Here<'a> {
 /// than every release (above every version a manifest can write, so `longshot = x.y.z` never takes it and
 /// `longshot > x.y.z` always does), so `longshot >= x.y.z` takes it (a nightly has what the next release will have,
 /// and nightlies are recent: the oldest kept is a few days old); a mod that needs something a nightly may lack names
-/// it in `requires`, which every build checks by what it has.
+/// it in `requires`, which every build checks by what it has, or the first nightly with it in `minNightly`.
 pub const UNRELEASED: Version = Version::new(crate::manifest::version::VERSION_PART_MAX + 1, 0, 0);
 
 /// Whether a `game.builds` entry names the game build `build` (its whole id): an entry is 8 to 64 hex digits, the
@@ -76,6 +86,17 @@ pub fn release_of(name: &str) -> Version {
     Version::parse(r.strip_prefix('v').unwrap_or(r), false).unwrap_or(UNRELEASED)
 }
 
+/// A nightly's number from its version's name (`nightly-1748-1a2b3c4d`, with or without `-dirty` or ` (...)` after it: 1748): how
+/// many commits `main` had, so a later nightly's is higher. `None` for any other name: a release, a build of a checkout.
+#[must_use]
+pub fn nightly_of(name: &str) -> Option<u32> {
+    let (number, commit) = name.split(" (").next()?.trim().strip_prefix("nightly-")?.split_once('-')?;
+    let commit = commit.strip_suffix("-dirty").unwrap_or(commit);
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let hex = commit.len() >= 7 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+    if digits && hex { number.parse().ok() } else { None }
+}
+
 /// What one release of a mod needs of the Longshot and the game it runs on, alone (no other mod): the parts of its
 /// manifest [`own_check`] reads. A mod repository's index carries the same for each release, so an installer judges a
 /// release by the loader's own rule before it fetches it.
@@ -85,6 +106,8 @@ pub struct Needs<'a> {
     pub api: Option<(u32, u32)>,
     /// Its dependencies: only `longshot` ones are read.
     pub dependencies: &'a [crate::manifest::Dep],
+    /// `minNightly`: the first nightly it loads on. A release or a build of a checkout is not judged by it.
+    pub min_nightly: Option<u32>,
     /// `game.builds`: empty or `["*"]` for every build.
     pub builds: &'a [String],
     /// `requires`: the API features it cannot run without.
@@ -95,14 +118,20 @@ impl<'a> Needs<'a> {
     /// A manifest's.
     #[must_use]
     pub fn of(m: &'a ModManifest) -> Self {
-        Needs { api: m.api, dependencies: &m.dependencies, builds: &m.builds, requires: &m.requires }
+        Needs {
+            api: m.api,
+            dependencies: &m.dependencies,
+            min_nightly: m.min_nightly,
+            builds: &m.builds,
+            requires: &m.requires,
+        }
     }
 }
 
 /// Whether a mod with these needs can load on `here`, alone: `None` when it can, else why not, with what the reason
-/// names (`longshot`, the build, the feature). The loader's resolve step 2
+/// names (`longshot`, `nightly-<number>`, the build, the feature). The loader's resolve step 2
 /// (`docs/modding/manifest.md#how-the-resolver-decides`), in its order: the API, a `longshot` dependency,
-/// `game.builds`, `requires`.
+/// `minNightly`, `game.builds`, `requires`.
 #[must_use]
 pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<String>)> {
     if let Some((major, minor)) = n.api {
@@ -113,6 +142,11 @@ pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<St
     }
     if n.dependencies.iter().any(|d| d.is_longshot() && !d.takes(here.longshot)) {
         return Some((OffReason::Longshot, Some("longshot".into())));
+    }
+    if let (Some(min), Some(nightly)) = (n.min_nightly, here.nightly)
+        && nightly < min
+    {
+        return Some((OffReason::Longshot, Some(format!("nightly-{min}"))));
     }
     if let Some(build) = here.game_build
         && !n.builds.is_empty()
@@ -530,8 +564,15 @@ pub fn resolve(input: &Input<'_>) -> Resolution {
 /// which game will run it. The game's API, features, build and version are checked by [`resolve`].
 #[must_use]
 pub fn resolve_set(installed: &[&ModManifest], list: &[ListEntry<'_>]) -> Resolution {
-    let input =
-        Input { installed, list, longshot: Version::new(0, 0, 0), api: (0, 0), game_build: None, features: None };
+    let input = Input {
+        installed,
+        list,
+        longshot: Version::new(0, 0, 0),
+        nightly: None,
+        api: (0, 0),
+        game_build: None,
+        features: None,
+    };
     resolve_for(&input, false)
 }
 
@@ -671,7 +712,9 @@ mod tests {
             let input = Input {
                 installed: &installed,
                 list: &list,
-                longshot: Version::parse(case["longshot"].as_str().unwrap(), false).unwrap(),
+                // (a nightly's name: its number, and newer than every release)
+                longshot: release_of(case["longshot"].as_str().unwrap()),
+                nightly: nightly_of(case["longshot"].as_str().unwrap()),
                 api: (api.0.parse().unwrap(), api.1.parse().unwrap()),
                 game_build: case["game_build"].as_str(),
                 features: features.as_deref(),
@@ -720,6 +763,7 @@ mod tests {
             installed: &installed,
             list: &list,
             longshot: Version::new(0, 9, 0),
+            nightly: None,
             api: (0, 3),
             game_build: None,
             features: None,
@@ -749,6 +793,7 @@ mod tests {
             installed: &installed,
             list: &list,
             longshot: Version::new(1, 0, 0),
+            nightly: None,
             api: (0, 1),
             game_build: None,
             features: None,
@@ -769,6 +814,25 @@ mod tests {
         let want: Vec<(String, &str, Option<String>)> =
             want.iter().map(|(i, s, h)| ((*i).to_owned(), *s, h.map(str::to_owned))).collect();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_nightlys_number_is_read_from_its_name_alone() {
+        assert_eq!(nightly_of("nightly-1748-0e5fdd4a"), Some(1748));
+        assert_eq!(nightly_of("nightly-1748-0e5fdd4a (source abc)"), Some(1748));
+        assert_eq!(nightly_of("nightly-1748-0e5fdd4a-dirty"), Some(1748));
+        for other in [
+            "v4.2.0",
+            "",
+            "unknown",
+            "nightly-1748",
+            "nightly-x-0e5fdd4a",
+            "nightly--0e5fdd4a",
+            "nightly-1748-0e5fdd4a-3-gabc1234",
+            "nightly-99999999999-0e5fdd4a",
+        ] {
+            assert_eq!(nightly_of(other), None, "{other}");
+        }
     }
 
     #[test]

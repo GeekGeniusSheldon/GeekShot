@@ -199,6 +199,9 @@ pub struct ModManifest {
     pub optional_permissions: Vec<ManifestPermission>,
     /// Its dependencies, in order.
     pub dependencies: Vec<Dep>,
+    /// The first nightly it loads on (`"minNightly"`), `None` when not given. It says nothing of a release: that is a
+    /// `longshot` dependency's.
+    pub min_nightly: Option<u32>,
     /// The API features it requires.
     pub requires: Vec<String>,
     /// What it claims: what only one loading mod may hold.
@@ -623,6 +626,13 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             return bad("dependencies", format!("\"{}\" twice", short(t, 80)));
         }
     }
+    let min_nightly = match root.get("minNightly") {
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0) {
+            Some(n) => Some(n),
+            None => return bad("minNightly", "not a nightly's number (1748 for nightly-1748-0e5fdd4a)"),
+        },
+        None => None,
+    };
     let requires = match root.get("requires") {
         Some(v) => strings("requires", v, feature_ok, "an API feature's name")?,
         None => Vec::new(),
@@ -883,6 +893,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         permissions,
         optional_permissions,
         dependencies,
+        min_nightly,
         requires,
         claims,
         replaces,
@@ -1110,6 +1121,15 @@ mod tests {
             for says in std::iter::once(format!("\"{bad}\"")).chain(says.map(String::from)) {
                 assert!(e.message.contains(&says), "{bad}: {e} (no {says})");
             }
+        }
+    }
+
+    #[test]
+    fn min_nightly_is_a_nightlys_number() {
+        assert_eq!(toml("", "").unwrap().min_nightly, None);
+        assert_eq!(toml("minNightly = 1748", "").unwrap().min_nightly, Some(1748));
+        for bad in ["0", "-1", "1.5", "true", "4294967296", "\"nightly-1748-0e5fdd4a\""] {
+            assert_eq!(toml(&format!("minNightly = {bad}"), "").unwrap_err().field, "minNightly", "{bad}");
         }
     }
 

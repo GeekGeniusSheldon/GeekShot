@@ -1,6 +1,6 @@
 //! Resolve with the same versions, API and features as a game, including a release not yet installed.
 use super::*;
-use crate::handle::resolve::longshot_release;
+use crate::handle::resolve::longshot_name;
 use api::loader::resolve::{self, Input, ListEntry};
 use serde::Deserialize;
 
@@ -42,7 +42,14 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
             .as_ref()
             .and_then(|r| r["version"].as_str())
             .map(str::to_owned)
-            .or_else(|| longshot_release(dir).map(|v| v.to_string()))
+            // (a release's number or a nightly's whole name; a build of a checkout's says neither)
+            .or_else(|| {
+                let name = longshot_name(&crate::mods_state::Places::of(cx, cx.profile_dir.clone()))?;
+                match resolve::release_of(&name) {
+                    resolve::UNRELEASED => resolve::nightly_of(&name).map(|_| name),
+                    release => Some(release.to_string()),
+                }
+            })
     });
     let features = api::services::features::present(
         true,
@@ -104,6 +111,7 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
         installed: &installed,
         list,
         longshot: version.unwrap_or(resolve::UNRELEASED),
+        nightly: resolve::nightly_of(&info.version),
         api: (api.0.parse().map_err(failed)?, api.1.parse().map_err(failed)?),
         game_build: info.game_build.as_deref(),
         features: Some(&features),

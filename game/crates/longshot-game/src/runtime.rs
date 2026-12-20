@@ -370,6 +370,7 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         dev_mods: api::loader::dev_mods(paths::switch(api::loader::DEV_MODS_SWITCH).as_deref()),
         cache_dir: game_dir.join("modcache"),
         longshot: release_of(&release),
+        nightly: api::loader::resolve::nightly_of(&release),
         api: api_of(api::bindings::API_VERSION),
         game_build: (!build.is_empty()).then_some(build),
         features: api::services::features::present(groups, crate::hosts::drawn()),

@@ -454,6 +454,10 @@ new values for their params, by the flow's own event names, so the mod ships no 
   is the actor's name and `_Owned` (`"actor": "Animal_Epona_Adult", "instance": "Animal_Epona_Adult_Owned"`). Every op
   that means that one gives it. An op without it means the first actor of that name in the game's own flow, else the one
   a patch added without it.
+
+  A mod that uses `create` or `instance` adds `"content.patch.flowActor"` to [`requires`](manifest.md#dependencies): an
+  older Longshot refuses the whole patch, and so keeps the mod's last release that loads there. (nightly-1748 has the two
+  keys and not yet the name.)
 - **`branch`** checks a bool game flag before an event: whatever went to `before` goes to the check instead (the events
   before it, a switch's cases, a fork's branches, an entry point that started there), which goes on to `before` while the
   flag is clear and to `then` while it is set. (It is the game's own check, `EventQueryIsGameDataBool`, which answers 0

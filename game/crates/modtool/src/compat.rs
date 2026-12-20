@@ -1,5 +1,5 @@
 //! Which release of a mod an install or an update takes: the newest that loads here, by the loader's own check of a
-//! mod alone ([`api::loader::resolve::own_check`]: the API, `longshot >= ...`, `game.builds`, `requires`), read from
+//! mod alone ([`api::loader::resolve::own_check`]: the API, `longshot >= ...`, `minNightly`, `game.builds`, `requires`), read from
 //! what the source's listing says of each release. A newer release that would not load is held back, with why
 //! ("1.3.0 needs Longshot >= 4.2.0; this is 4.1.0"), and never offered as an update.
 //!
@@ -24,6 +24,8 @@ use crate::sources::{Place, Source};
 pub struct Here {
     /// This Longshot's release ([`resolve::UNRELEASED`] for a nightly, a checkout's build or one not known).
     pub longshot: Version,
+    /// Its nightly number, `None` when it is not a nightly.
+    pub nightly: Option<u32>,
     /// Its API version, `(major, minor)`.
     pub api: (u32, u32),
     /// The game build it supports: its whole id, as the game's loader has it ([`resolve::same_build`]).
@@ -35,17 +37,22 @@ pub struct Here {
 }
 
 impl Here {
-    /// This builder's: the release its version folder's game says (`longshot_version.txt`), else the one the builder
+    /// This builder's: the release its profile's game folder says (`longshot_version.txt`), else the one the builder
     /// carries (before its first game build), its API, its game build and features.
     #[must_use]
     pub fn of(cx: &BuilderCx<'_>) -> Self {
-        let longshot = cx
-            .version_dir
-            .as_deref()
-            .and_then(crate::handle::resolve::longshot_release)
-            .unwrap_or_else(|| cx.release.as_deref().map_or(resolve::UNRELEASED, resolve::release_of));
+        let places = crate::mods_state::Places::of(cx, cx.profile_dir.clone());
+        let game = crate::handle::resolve::longshot_name(&places);
+        // (the first that says which: a build of a checkout's name says neither)
+        let (longshot, nightly) = [game.as_deref(), cx.release.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(|n| (resolve::release_of(n), resolve::nightly_of(n)))
+            .find(|(release, nightly)| *release != resolve::UNRELEASED || nightly.is_some())
+            .unwrap_or((resolve::UNRELEASED, None));
         Here {
             longshot,
+            nightly,
             api: crate::handle::resolve::api_version(),
             game_build: Some(game_files::checks::SUPPORTED_BUILD_ID.to_owned()),
             features: api::bindings::Feature::ALL.iter().map(|f| f.name().to_owned()).collect(),
@@ -61,10 +68,17 @@ impl Here {
             None if r.api == 0 && self.api.0 == 0 => None,
             None => Some((r.api, 0)),
         };
-        let needs = Needs { api, dependencies: &deps, builds: &r.game_builds, requires: &r.requires };
+        let needs = Needs {
+            api,
+            dependencies: &deps,
+            min_nightly: r.min_nightly,
+            builds: &r.game_builds,
+            requires: &r.requires,
+        };
         let features: Vec<&str> = self.features.iter().map(String::as_str).collect();
         let here = resolve::Here {
             longshot: self.longshot,
+            nightly: self.nightly,
             api: self.api,
             game_build: self.game_build.as_deref(),
             features: Some(&features),
@@ -88,10 +102,10 @@ pub struct Held {
 impl Held {
     fn new(r: &Release, reason: OffReason, other: Option<String>, here: &Here) -> Self {
         let v = &r.version;
-        let this = if here.longshot == resolve::UNRELEASED {
-            "this is a nightly".to_owned()
-        } else {
-            format!("this is {}", here.longshot)
+        let this = match here.nightly {
+            Some(n) => format!("this is nightly-{n}"),
+            None if here.longshot == resolve::UNRELEASED => "this is a nightly".to_owned(),
+            None => format!("this is {}", here.longshot),
         };
         let text = match reason {
             OffReason::Api => {
@@ -99,11 +113,13 @@ impl Held {
                 format!("{v} is for mod API {wants}; this Longshot runs {}.{}", here.api.0, here.api.1)
             }
             OffReason::Longshot => {
+                let nightly = other.filter(|o| o.starts_with("nightly-")).map(|o| format!("{o} or later"));
                 let range = r
                     .dependencies
                     .iter()
                     .find(|t| Dep::parse(t).is_ok_and(|d| d.is_longshot() && !d.takes(here.longshot)))
-                    .map_or_else(|| "another Longshot".to_owned(), |t| t.trim().replacen("longshot", "Longshot", 1));
+                    .map(|t| t.trim().replacen("longshot", "Longshot", 1));
+                let range = nightly.or(range).unwrap_or_else(|| "another Longshot".to_owned());
                 format!("{v} needs {range}; {this}")
             }
             OffReason::GameBuild => format!("{v} is for another game build than this Longshot's"),
@@ -254,6 +270,7 @@ mod tests {
     fn here() -> Here {
         Here {
             longshot: Version::new(4, 1, 0),
+            nightly: None,
             api: (0, 7),
             game_build: Some("e0f3ccfa".into()),
             features: vec!["player.state.life".into()],
@@ -319,6 +336,23 @@ mod tests {
         assert_eq!(h.check(&Release { dependencies: vec!["longshot >= 9.0.0".into()], ..rel("1.0.0") }), Ok(()));
         let held = h.check(&Release { dependencies: vec!["longshot < 5.0.0".into()], ..rel("1.0.0") }).unwrap_err();
         assert_eq!(held.text, "1.0.0 needs Longshot < 5.0.0; this is a nightly");
+    }
+
+    #[test]
+    fn a_nightly_older_than_min_nightly_holds_a_release_back_and_nothing_else_is_judged_by_it() {
+        let at = |nightly: Option<u32>| Here { longshot: resolve::UNRELEASED, nightly, ..here() };
+        // (how a mod says both: the release that will have what it needs, and the nightly that has it first)
+        let r = Release { dependencies: vec!["longshot >= 4.3.0".into()], min_nightly: Some(1748), ..rel("1.3.0") };
+        let held = at(Some(1747)).check(&r).unwrap_err();
+        assert_eq!(
+            (held.reason, held.text.as_str()),
+            (OffReason::Longshot, "1.3.0 needs nightly-1748 or later; this is nightly-1747")
+        );
+        assert_eq!(at(Some(1748)).check(&r), Ok(()));
+        assert_eq!(at(None).check(&r), Ok(()), "a build of a checkout has no number");
+        let stable = Here { longshot: Version::new(4, 2, 0), ..here() }.check(&r).unwrap_err();
+        assert_eq!(stable.text, "1.3.0 needs Longshot >= 4.3.0; this is 4.2.0");
+        assert_eq!(Here { longshot: Version::new(4, 3, 0), ..here() }.check(&r), Ok(()));
     }
 
     #[test]
@@ -416,7 +450,19 @@ mod tests {
         };
         assert_eq!(b.with(Here::of).longshot, resolve::UNRELEASED, "a developer's build");
         assert_eq!(at(Some("v4.1.0")).longshot, Version::new(4, 1, 0), "the release it carries, no game built yet");
-        assert_eq!(at(Some("nightly-70-1a2b3c4d")).longshot, resolve::UNRELEASED);
+        let nightly = at(Some("nightly-70-1a2b3c4d"));
+        assert_eq!((nightly.longshot, nightly.nightly), (resolve::UNRELEASED, Some(70)));
+        assert_eq!(at(Some("v4.1.0")).nightly, None);
+        // (the game the profile plays, over the builder's own name: here a standalone copy's builds folder)
+        let s = crate::testing::Scratch::new("compat-here-builds");
+        s.write("builds/default/longshot_version.txt", "version=nightly-69-1a2b3c4d\n");
+        let played = crate::testing::FakeBuilder {
+            release: Some("nightly-70-1a2b3c4d".into()),
+            version_dir: Some(s.path().join("version")),
+            builds_dir: Some(s.path().join("builds")),
+            ..crate::testing::FakeBuilder::new("compat-here-p")
+        };
+        assert_eq!(played.with(Here::of).nightly, Some(69));
         let h = b.with(Here::of);
         // (a hook-backed feature: the builder runs no game, so every feature this API knows counts)
         assert_eq!(h.check(&Release { requires: vec!["actors.list".into()], ..rel_of(&h, "1.0.0") }), Ok(()));
