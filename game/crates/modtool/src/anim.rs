@@ -640,7 +640,8 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
         o.put(*at, &(v as u64).to_le_bytes());
     }
     o.u32(0x10, u32_of(strings[name] + 2)?);
-    o.u16(0x16, u16::try_from(pool).map_err(|_| "the animation file is too large".to_string())?);
+    // (the pool's offset in 16 bits: past 64 KiB only its low bits, as the game's own large animation files have)
+    o.u16(0x16, (pool & 0xffff) as u16);
     o.ptr(0xd0, pool + 0x14);
     o.u32(0xd8, u32_of(pool_end - pool)?);
     // the relocation table: one section of every pointer (and the game's five empty ones after it), a pointer an entry
@@ -728,6 +729,25 @@ mod tests {
         assert_eq!(authored(&example().join("puff.anim.bfres")).as_deref(), Some("puff.gltf"));
         // (the game's reader takes it)
         assert!(content::assets::anim_check(&have, None).is_ok());
+    }
+
+    #[test]
+    fn an_animation_past_64_kib_is_written() {
+        // (60 bones turning for 300 frames: the curves alone are about 300 KiB, the pool after them)
+        let frames = 300;
+        let turn = |f: usize| {
+            let a = f as f64 / frames as f64;
+            vec![0.0, (a / 2.0).sin(), 0.0, (a / 2.0).cos()]
+        };
+        let bones = (0..60)
+            .map(|i| Bone { name: format!("Bone_{i}"), s: None, r: Some((0..=frames).map(turn).collect()), t: None })
+            .collect();
+        let anims = [Anim { name: "Wait".into(), frames, bones }];
+        let b = write_anim_file(&anims, "long", true).expect("written");
+        let pool = b.windows(4).position(|w| w == b"_STR").expect("the pool");
+        assert!(pool > 0xffff);
+        assert_eq!(usize::from(u16::from_le_bytes([b[0x16], b[0x17]])), pool & 0xffff);
+        assert_eq!(content::assets::anim_check(&b, None).expect("the game's reader takes it").count, 1);
     }
 
     #[test]
