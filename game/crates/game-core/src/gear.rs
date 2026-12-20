@@ -1,7 +1,7 @@
 //! Native equipment slots used by the Equipment page. Assignment and clearing use its own operations.
 
 use crate::call::{self, Caller, OwnThread};
-use crate::flags::{GameData, hash};
+use crate::flags::{FlagKind, GameData, hash};
 use crate::layout::items::{LIVE_EQUIPMENT, POUCH_SAVE_CONTEXT};
 use crate::locations::Location;
 use crate::{items, mem, quick_select, travel};
@@ -11,6 +11,18 @@ const MASK_CATEGORY: u64 = 9;
 const BOOTS_CATEGORY: u64 = 10;
 const ADULT: u64 = 0;
 const LIVE_TUNIC_SLOT: u64 = 1;
+const LENS: &str = "Armor_GlassTruth";
+// The first four masks in loan order, then the masks available after the final payment.
+const MASKS: [&str; 8] = [
+    "Armor_Child_Mask_Keaton",
+    "Armor_Child_Mask_Skull",
+    "Armor_Child_Mask_Spooky",
+    "Armor_Child_Mask_Bunny",
+    "Armor_Child_Mask_Goron",
+    "Armor_Child_Mask_Zora",
+    "Armor_Child_Mask_Gerudo",
+    "Armor_Child_Mask_Truth",
+];
 
 /// A native slot supported by the equipment operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +69,7 @@ impl Slot {
             Self::Weapon => name.starts_with("Weapon_Sword_"),
             Self::Shield => name.starts_with("Weapon_Shield_"),
             Self::Tunic => matches!(name, "Armor_Adult_Goron" | "Armor_Adult_Zora"),
-            Self::Accessory => name.strip_prefix("Armor_Child_Mask_").is_some_and(|mask| {
-                matches!(mask, "Keaton" | "Skull" | "Spooky" | "Bunny" | "Goron" | "Zora" | "Gerudo" | "Truth")
-            }),
+            Self::Accessory => name == LENS || MASKS.contains(&name),
             Self::Boots => matches!(name, "Armor_Adult_HeavyBoot" | "Armor_Adult_HoverBoot"),
         }
     }
@@ -155,7 +165,37 @@ pub fn wear_available() -> bool {
     available() && Location::items_setAccessoryWorn.func().is_some()
 }
 
-/// Whether the game's Equipment list allows this slot and actor now.
+// Up holds an actor name separately from the shop's single loan. Only change that assignment.
+// Each hint follows taking the loan. Selling it and paying the shop keep the earlier masks available,
+// but waiting to borrow the next one does not unlock it.
+fn unlocked_mask(actor: &str) -> Option<bool> {
+    let data = GameData::current()?;
+    let acquired = data.bool(hash(format!("IsGet.{actor}").as_bytes()));
+    if acquired == Some(true) {
+        return Some(true);
+    }
+    let step = data.number(FlagKind::Enum, hash(b"Step_SubEvent_MaskSalesman"))?;
+    let at = |name: &str| step == i64::from(hash(name.as_bytes()));
+    let count = if at("Complete") {
+        MASKS.len()
+    } else if at("Step07_Hint") || at("Step07") || at("Step08") {
+        4
+    } else if at("Step05_Hint") || at("Step05") || at("Step06") || at("UntilRentMaskOfBunny") {
+        3
+    } else if at("Step03_Hint") || at("Step03") || at("Step04") || at("UntilRentMaskOfSpooky") {
+        2
+    } else if at("Step01_Hint") || at("Step01") || at("Step02") || at("UntilRentMaskOfSkull") {
+        1
+    } else if at("NotReady") || at("Ready") || at("UntilRentMaskOfKeaton") {
+        0
+    } else {
+        return None;
+    };
+    // Either source can prove an unlock. Both must rule it out to report a locked mask.
+    Some(MASKS[..count].contains(&actor) || acquired?)
+}
+
+/// Whether the actor can be assigned now, including unlocked masks outside the current loan.
 pub fn eligible(slot: Slot, actor: &str) -> Option<bool> {
     let context = quick_select::context()?;
     if !slot.matches(actor) {
@@ -164,10 +204,12 @@ pub fn eligible(slot: Slot, actor: &str) -> Option<bool> {
     if slot == Slot::Boots {
         return Some(context.age == ADULT && items::held(actor)? > 0);
     }
-    if matches!(slot, Slot::Accessory) {
-        // Category 9 masks share a pouch slot in the native equipment list. Both ages can use a carried mask.
-        let owned = items::held(actor)? > 0;
-        return if owned { Some(true) } else { Some(items::held(&travel::mask_alias(actor)?)? > 0) };
+    if slot == Slot::Accessory {
+        let carried = items::held(actor)? > 0;
+        if carried || actor == LENS {
+            return Some(carried);
+        }
+        return Some(items::held(&travel::mask_alias(actor)?)? > 0 || unlocked_mask(actor)?);
     }
     Some(quick_select::eligible_name(context, actor, EQUIPMENT_LIST)?.is_some())
 }

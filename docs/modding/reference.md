@@ -542,7 +542,7 @@ Reads a floating-point flag by name, preserving its fractional part and the game
 flags.text(name: string) -> string?
 ```
 
-A text flag's value (a String64 in the game's list): what Link has equipped, by the game's own actor name (`PlayerStatus.EquipHeadArmor` names the mask on the D-pad's up, worn or not: the switch `PlayerStatus.IsActiveHeadArmor` says whether it is on; `PlayerStatus.EquipBoot` the boots on its down, `PlayerStatus.EquipOcarina` the ocarina on its left; `PlayerStatus.EquipWeapon`, `PlayerStatus.EquipShield` and `PlayerStatus.EquipArmor`, by their names the sword, shield and tunic: a new game reads `""` for these three, its Kokiri tunic included). An empty string means the flag holds no text (for `PlayerStatus.EquipHeadArmor`: no mask on the D-pad's up). `get` reads numbers and switches only, so it does not find these. Read at the call: the flag's bytes up to its first NUL, at most 63 of them, as text; a byte that is not UTF-8 (or a character cut at the 63rd byte) becomes U+FFFD, so the string can be a little longer than 63 bytes. Null when the game's flags are not made yet (before the title screen) or the text cannot be read now. Read-only.
+A text flag's value (a String64 in the game's list): what Link has equipped, by the game's own actor name (`PlayerStatus.EquipHeadArmor` names the mask or Lens of Truth on D-pad Up, worn or not. The switch `PlayerStatus.IsActiveHeadArmor` says whether it is on; `PlayerStatus.EquipBoot` the boots on its down, `PlayerStatus.EquipOcarina` the ocarina on its left; `PlayerStatus.EquipWeapon`, `PlayerStatus.EquipShield` and `PlayerStatus.EquipArmor`, by their names the sword, shield and tunic: a new game reads `""` for these three, its Kokiri tunic included). An empty string means the flag holds no text (for `PlayerStatus.EquipHeadArmor`, no accessory on D-pad Up). `get` reads numbers and switches only, so it does not find these. Read at the call: the flag's bytes up to its first NUL, at most 63 of them, as text; a byte that is not UTF-8 (or a character cut at the 63rd byte) becomes U+FFFD, so the string can be a little longer than 63 bytes. Null when the game's flags are not made yet (before the title screen) or the text cannot be read now. Read-only.
 
 | | |
 |---|---|
@@ -1470,7 +1470,7 @@ Takes items from Link, at the call: a pouch content through the game's own actio
 equipmentEligible(slot: EquipmentSlot, item: string) -> bool?
 ```
 
-Checks whether the game's Equipment list allows this actor in the requested slot right now.
+Checks whether Link can assign this actor now. Swords, shields and tunics use the game's Equipment list. Boots require Adult Link to carry the Iron or Hover Boots he wants to assign. At either age, the accessory slot accepts the Lens of Truth (`Armor_GlassTruth`) in Link's pouch or a standard mask he carries or has unlocked. Either the mask's acquisition flag or Happy Mask Shop progress can prove an unlock. After the final payment all eight masks qualify. If neither source confirms an unlock and one is unavailable, a mask outside the pouch returns null.
 
 | | |
 |---|---|
@@ -1740,7 +1740,7 @@ An [event](#event). An item reached Link's inventory, whatever gave it: a chest,
 equipmentChanged.on(listener: (e: EquipmentChangedEvent) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`).
+An [event](#event). What Link wears changed: his sword, shield or tunic equipped, a mask or the Lens of Truth put on or taken off (the accessory on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`).
 
 | | |
 |---|---|
@@ -8685,7 +8685,7 @@ A record. The game's state as a whole, in one game frame. Frozen. Since 0.1.
 
 ### EquipmentChangedEvent (record)
 
-A record. What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one assigned there while it is worn, null while it is not. Since 0.1.
+A record. What `items.equipmentChanged` reports for one slot. Swords, shields and tunics report the equipped item. The accessory (a mask or the Lens of Truth on D-pad Up) and boots (on D-pad Down) report the assigned item while Link wears it and null while it is off. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|

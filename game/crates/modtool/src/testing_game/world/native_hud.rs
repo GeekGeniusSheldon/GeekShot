@@ -23,6 +23,14 @@ const GEAR: &[(&str, usize, Option<bool>)] = &[
 const BOOTS: &[(&str, usize, Option<bool>)] =
     &[("Armor_Adult_HeavyBoot", 4, Some(false)), ("Armor_Adult_HoverBoot", 4, Some(false))];
 
+// The native operation takes a name, even for headgear outside the equipment list's shared mask entry.
+fn equipment_slot(name: &str) -> Option<usize> {
+    if name == "Armor_GlassTruth" || name.starts_with("Armor_Child_Mask_") {
+        return Some(3);
+    }
+    GEAR.iter().chain(BOOTS).find(|row| row.0 == name).map(|row| row.1)
+}
+
 const SLOTS: [&str; 5] = [
     "PlayerStatus.EquipWeapon",
     "PlayerStatus.EquipShield",
@@ -199,10 +207,10 @@ impl World {
         });
         self.native_function(Location::items_equipByName, move |args| {
             let name = mem_text(read_u64(args[1]));
-            if let Some((_, slot, _)) = GEAR.iter().chain(BOOTS).find(|row| row.0 == name) {
+            if let Some(slot) = equipment_slot(&name) {
                 let mut value = [0; 64];
                 value[..name.len()].copy_from_slice(name.as_bytes());
-                fake::write(names[*slot], &value);
+                fake::write(names[slot], &value);
                 if let Some(&addr) = worn.get(slot.wrapping_sub(3)) {
                     fake::write(addr, &[0]);
                 }
@@ -211,8 +219,8 @@ impl World {
         });
         self.native_function(Location::items_clearEquipment, move |args| {
             let name = mem_text(read_u64(args[1]));
-            if let Some((_, slot, _)) = GEAR.iter().chain(BOOTS).find(|row| row.0 == name) {
-                fake::write(names[*slot], &[0; 64]);
+            if let Some(slot) = equipment_slot(&name) {
+                fake::write(names[slot], &[0; 64]);
                 if let Some(&addr) = worn.get(slot.wrapping_sub(3)) {
                     fake::write(addr, &[0]);
                 }
@@ -283,6 +291,171 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessory_uses_the_owned_lens_and_restores_the_worn_mask_at_both_ages() {
+        use game_core::gear::{self, Slot::Accessory};
+        let _one = super::super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut world = World::new();
+        world.set_map("test-field");
+        world.set_link(true);
+        world.set_mode(super::super::Mode::Play);
+        let lens = "Armor_GlassTruth";
+        assert!(world.set_flag("IsGet.Armor_GlassTruth", &FlagValue::Bool(true)));
+        World::set_held("Item_Mask_Keaton", 1);
+        for child in [true, false] {
+            world.set_child(child);
+            assert!(gear::apply(Accessory, Some("Armor_Child_Mask_Keaton")));
+            assert!(gear::set_worn(Accessory, true));
+            let mask = gear::assignment(Accessory).unwrap();
+            World::set_held(lens, 0);
+            assert_eq!(gear::eligible(Accessory, lens), Some(false));
+            assert!(!gear::apply(Accessory, Some(lens)));
+            assert_eq!(gear::assignment(Accessory).as_ref(), Some(&mask));
+            World::set_held(lens, 1);
+            assert_eq!(gear::eligible(Accessory, lens), Some(true));
+            assert!(gear::apply(Accessory, Some(lens)));
+            assert!(gear::set_worn(Accessory, true));
+            assert_eq!(gear::wearing(Accessory), Some(Some(lens.to_owned())));
+            assert!(gear::set_worn(Accessory, false));
+            assert_eq!(gear::assignment(Accessory).unwrap().actor, lens);
+            assert!(gear::apply(Accessory, None));
+            assert!(gear::restore(&mask));
+            assert_eq!(held("Item_Mask_Keaton"), 1);
+            assert_eq!(held(lens), 1);
+        }
+    }
+
+    #[test]
+    fn accessory_distinguishes_unreadable_mask_unlocks_from_locked_masks() {
+        use game_core::gear::{self, Slot::Accessory};
+        let _one = super::super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut world = World::new();
+        world.set_map("test-field");
+        world.set_link(true);
+        world.set_mode(super::super::Mode::Play);
+        let quest = "Step_SubEvent_MaskSalesman";
+        let keaton = "Armor_Child_Mask_Keaton";
+        let skull = "Armor_Child_Mask_Skull";
+
+        assert_eq!(gear::eligible(Accessory, keaton), None);
+        assert!(world.set_flag("IsGet.Armor_Child_Mask_Skull", &FlagValue::Bool(false)));
+        assert_eq!(gear::eligible(Accessory, skull), None);
+        assert!(world.set_flag("IsGet.Armor_Child_Mask_Skull", &FlagValue::Bool(true)));
+        assert_eq!(gear::eligible(Accessory, skull), Some(true));
+        assert!(gear::apply(Accessory, Some(skull)));
+
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"Ready"))));
+        assert_eq!(gear::eligible(Accessory, keaton), None);
+        assert!(!gear::apply(Accessory, Some(keaton)));
+        assert_eq!(gear::assignment(Accessory).unwrap().actor, skull);
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"Step01_Hint"))));
+        assert_eq!(gear::eligible(Accessory, keaton), Some(true));
+        assert!(world.set_flag("IsGet.Armor_Child_Mask_Keaton", &FlagValue::Bool(false)));
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"Ready"))));
+        assert_eq!(gear::eligible(Accessory, keaton), Some(false));
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"UnknownStep"))));
+        assert_eq!(gear::eligible(Accessory, keaton), None);
+    }
+
+    #[test]
+    fn mask_shop_steps_unlock_only_loans_already_taken_until_the_last_payment() {
+        use game_core::gear::{self, Slot::Accessory};
+        let _one = super::super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut world = World::new();
+        world.set_map("test-field");
+        world.set_link(true);
+        world.set_mode(super::super::Mode::Play);
+        world.set_child(true);
+        let masks = ["Keaton", "Skull", "Spooky", "Bunny", "Goron", "Zora", "Gerudo", "Truth"];
+        let actors = masks.map(|mask| format!("Armor_Child_Mask_{mask}"));
+        // Isolate the shop step. A carried mask or an acquisition flag would qualify on its own.
+        for (mask, actor) in masks.iter().zip(&actors) {
+            assert_eq!(held(actor), 0);
+            assert_eq!(held(&format!("Item_Mask_{mask}")), 0);
+            assert!(world.set_flag(&format!("IsGet.{actor}"), &FlagValue::Bool(false)));
+        }
+        let quest = "Step_SubEvent_MaskSalesman";
+        for (step, unlocked) in [
+            ("NotReady", 0),
+            ("Ready", 0),
+            ("UntilRentMaskOfKeaton", 0),
+            ("Step01_Hint", 1),
+            ("Step01", 1),
+            ("Step02", 1),
+            ("UntilRentMaskOfSkull", 1),
+            ("Step03_Hint", 2),
+            ("Step03", 2),
+            ("Step04", 2),
+            ("UntilRentMaskOfSpooky", 2),
+            ("Step05_Hint", 3),
+            ("Step05", 3),
+            ("Step06", 3),
+            ("UntilRentMaskOfBunny", 3),
+            ("Step07_Hint", 4),
+            ("Step07", 4),
+            ("Step08", 4),
+            ("Complete", 8),
+        ] {
+            assert!(world.set_flag(quest, &FlagValue::Enum(hash(step.as_bytes()))));
+            for (index, actor) in actors.iter().enumerate() {
+                assert_eq!(gear::eligible(Accessory, actor), Some(index < unlocked), "{step}: {actor}");
+            }
+        }
+    }
+
+    #[test]
+    fn accessory_assignment_leaves_the_mask_loan_and_shop_progress_alone() {
+        use game_core::gear::{self, Slot::Accessory};
+        let _one = super::super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut world = World::new();
+        world.set_map("test-field");
+        world.set_link(true);
+        world.set_mode(super::super::Mode::Play);
+        world.set_child(true);
+        let quest = "Step_SubEvent_MaskSalesman";
+        let keaton = "Armor_Child_Mask_Keaton";
+        let skull = "Armor_Child_Mask_Skull";
+        let truth = "Armor_Child_Mask_Truth";
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"Ready"))));
+        for mask in ["Keaton", "Spooky", "Truth"] {
+            assert!(world.set_flag(&format!("IsGet.Armor_Child_Mask_{mask}"), &FlagValue::Bool(false)));
+        }
+        World::set_held(skull, 1);
+        assert!(gear::apply(Accessory, Some(skull)));
+        assert!(gear::set_worn(Accessory, true));
+        let loan = gear::assignment(Accessory).unwrap();
+        assert_eq!(gear::eligible(Accessory, keaton), Some(false));
+        assert!(world.set_flag("IsGet.Armor_Child_Mask_Keaton", &FlagValue::Bool(true)));
+        assert_eq!(gear::eligible(Accessory, keaton), Some(true));
+        assert!(gear::apply(Accessory, Some(keaton)));
+        assert!(gear::set_worn(Accessory, true));
+        assert!(gear::restore(&loan));
+        assert!(world.set_flag("IsGet.Armor_Child_Mask_Keaton", &FlagValue::Bool(false)));
+        let step = FlagValue::Enum(hash(b"Step03_Hint"));
+        assert!(world.set_flag(quest, &step));
+        assert_eq!(gear::eligible(Accessory, "Armor_Child_Mask_Spooky"), Some(false));
+        assert!(gear::apply(Accessory, Some(keaton)));
+        assert_eq!(world.flag(quest), Some(step));
+        assert_eq!(world.flag("IsGet.Armor_Child_Mask_Keaton"), Some(FlagValue::Bool(false)));
+        assert!(world.set_flag(quest, &FlagValue::Enum(hash(b"Step08"))));
+        assert!(!gear::apply(Accessory, Some(truth)), "the last payment is still outstanding");
+        assert_eq!(gear::assignment(Accessory).unwrap().actor, keaton);
+        let complete = FlagValue::Enum(hash(b"Complete"));
+        assert!(world.set_flag(quest, &complete));
+        for mask in ["Keaton", "Skull", "Spooky", "Bunny", "Goron", "Zora", "Gerudo", "Truth"] {
+            let actor = format!("Armor_Child_Mask_{mask}");
+            assert!(gear::apply(Accessory, Some(&actor)));
+            assert!(gear::set_worn(Accessory, true));
+            assert_eq!(held(&actor), i32::from(actor == skull));
+            assert_eq!(held(&format!("Item_Mask_{mask}")), 0);
+        }
+        assert_eq!(world.flag(quest), Some(complete));
+        assert_eq!(held(skull), 1);
+        assert!(!gear::apply(Accessory, Some("Armor_Child_Mask_Unknown")));
+        assert!(!gear::apply(Accessory, Some("Armor_GlassTruth")));
+        assert!(gear::restore(&loan));
+    }
 
     #[test]
     fn boots_keep_their_down_assignment_when_returning_to_normal() {

@@ -73,7 +73,11 @@ name = "equipmentEligible"
 since = "0.1"
 permission = "items.read"
 contexts = ["mod"]
-doc = "Checks whether the game's Equipment list allows this actor in the requested slot right now."
+doc = """Checks whether Link can assign this actor now. Swords, shields and tunics use the game's Equipment list. \
+Boots require Adult Link to carry the Iron or Hover Boots he wants to assign. At either age, the accessory slot \
+accepts the Lens of Truth (`Armor_GlassTruth`) in Link's pouch or a standard mask he carries or has unlocked. \
+Either the mask's acquisition flag or Happy Mask Shop progress can prove an unlock. After the final payment all \
+eight masks qualify. If neither source confirms an unlock and one is unavailable, a mask outside the pouch returns null."""
 params = [
   { name = "slot", type = "EquipmentSlot", doc = "The native equipment slot." },
   { name = "item", type = "string", doc = "The game's actor name." },
@@ -210,8 +214,9 @@ permission = "items.read"
 phase = "acquire"
 order = 43
 payload = "EquipmentChangedEvent"
-doc = """What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on \
-D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after \
+doc = """What Link wears changed: his sword, shield or tunic equipped, a mask or the Lens of Truth put on or taken off \
+(the accessory on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the \
+frame's serial point after \
 the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the \
 game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save \
 loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`)."""

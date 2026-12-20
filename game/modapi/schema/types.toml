@@ -197,9 +197,9 @@ values = [
 [[record]]
 name = "EquipmentChangedEvent"
 since = "0.1"
-doc = """What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are \
-what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one \
-assigned there while it is worn, null while it is not."""
+doc = """What `items.equipmentChanged` reports for one slot. Swords, shields and tunics report the equipped item. \
+The accessory (a mask or the Lens of Truth on D-pad Up) and boots (on D-pad Down) report the assigned item while \
+Link wears it and null while it is off."""
 fields = [
   { name = "slot", type = "EquipmentSlot", doc = "The slot." },
   { name = "item", type = "string?", doc = "What he wears there now, by the game's actor name (`Armor_Child_Mask_Bunny`, `Weapon_Sword_Master`); null for nothing (for the tunic: his own, the Kokiri Tunic)." },

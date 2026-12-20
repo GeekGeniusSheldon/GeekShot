@@ -81,6 +81,33 @@ where it has one.
 `held(item)` says how many Link holds now (1 or 0 for a song), or `null` when the game cannot say (the title
 screen). It asks the game at the call, so ask it in `update` or an item event, not every frame for a long list.
 
+## Assigning masks and the Lens of Truth
+
+D-pad Up uses the `"accessory"` equipment slot at either age. Ask about the actor when the player chooses it.
+`equipmentEligible` needs `items.read` and returns `null` when the game cannot check. The write requires
+`state.write` and checks eligibility again.
+
+```ts
+import { equipmentEligible, setEquipment } from "longshot/items";
+
+function assignHeadgear(actor: string) {
+  return equipmentEligible("accessory", actor) === true && setEquipment("accessory", actor);
+}
+```
+
+- Use `Armor_GlassTruth` for the Lens. Link must have it in his pouch.
+- Use the mask's equipment name, such as `Armor_Child_Mask_Keaton`. A carried mask qualifies under either pouch
+  spelling. A mask also qualifies if its acquisition flag is set or the Happy Mask Shop quest shows that Link
+  borrowed it. The full selection opens after the last payment. A pending loan alone does not count.
+  For a mask outside the pouch, either source can confirm an unlock. If neither does, the check returns
+  `false` when both sources are readable and `null` when either is unavailable or the shop step is unknown.
+- Assignment leaves the shop's loan in the pouch. It cannot give Link a mask to sell, repay the shop or unlock
+  the next loan. `held` still reports the actual inventory.
+
+Use `equipmentWorn("accessory")` to read whether the assigned item is active, `setEquipmentWorn("accessory", on)`
+to switch it on or off, and `clearEquipment("accessory")` to clear the assignment. On older builds the eligibility
+check can reject the Lens or a mask outside the pouch. Leave the current assignment alone when that happens.
+
 ## Giving items
 
 ```ts
