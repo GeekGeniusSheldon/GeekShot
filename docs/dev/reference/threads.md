@@ -19,7 +19,7 @@ in [switches.md](switches.md).
 | Thread | Named | Its job |
 |---|---|---|
 | The game's threads | the game's own (main thread, Presentation Thread, job threads) | Record NVN command streams into guest memory. At each submit the host takes the capture of the pages written since the last one and hands the render thread a job (`submit_q`); a present is a job too, handed over after the main thread's CPU signal for its frame |
-| Render thread | `mkw_vk replay` (`replay_thread_main`) | Runs the jobs in hand-over order: the memory work (mirror syncs, write-backs), the replay of each command buffer into recordings, every queue submit (with the recorder thread, each part's submit decided here and made there), the frame's copy into the window. Off (Threaded rendering Off, or Auto under 4 cores, without buffer-pool mirrors or where its mode is not safe): the replay runs on the game's submitting thread instead |
+| Render thread | `mkw_vk replay` (`replay_thread_main`) | Runs the jobs in hand-over order: the memory work (mirror syncs, write-backs), the replay of each command buffer into recordings, every queue submit (with the recorder thread, each part's submit decided here and made there), the frame's copy into the window. Off (Threaded rendering Off, or Auto under 4 cores, where its mode is not safe, or without buffer-pool mirrors except on the Steam Deck's APU on Linux): the replay runs on the game's submitting thread instead |
 | Recorder thread | `mkw_vk recorder` (`vk_recorder.h` `Recorder::loop`) | Makes the driver's `vkCmd*` calls the replay thread packed into its ring, in order, then each part's two `vkEndCommandBuffer` and its `vkQueueSubmit2`, while the replay goes on into the next part ([the hand-off by part](#the-hand-off-by-part)). Threaded rendering On, or Auto where its mode is safe, at any core count (`RX_VK_RECORDER`) |
 | Presenter | `mkw_vk presenter` (`presenter_loop`) | Waits for the copy's fence, then makes the present. On every PC |
 
@@ -31,9 +31,11 @@ the texture threads.
 
 One thread replays every command buffer. Where Auto's mode is safe (the capture on: `settings/settings.cpp` `threaded_choice`), the
 recorder thread makes the driver's calls for it, at any core count. The render thread runs beside it from 4 cores
-(`threaded::kAutoCores`) with the buffer pools mirrored, as a discrete GPU's are by default. With fewer cores, or when only
-buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `buffer_mirrors=Off`), the render thread stays
-off and the recorder thread runs alone with serial replay. The recorder thread below 4 cores is not measured.
+(`threaded::kAutoCores`) with the buffer pools mirrored, as a discrete GPU's are by default, and on the Steam Deck's APU on
+Linux, which has no mirrors (`deck_render_thread_ok` in `vk_memory.cpp`). With fewer cores, or on any other GPU without
+buffer-pool mirrors (by default integrated GPUs where `!f.discrete()`; any GPU with `buffer_mirrors=Off`), the render
+thread stays off and the recorder thread runs alone with serial replay. Auto decides this once, at the start: a
+discrete card whose pool later loses its mirror (over budget, or the mirror could not be made) keeps the render thread. The recorder thread below 4 cores is not measured.
 
 - **The recorder thread** (`RX_VK_RECORDER=thread`) takes the replay's Vulkan calls as packets through a ring and makes
   them in order. It was removed on 2026-11-19 and brought back the same day: without it the render thread makes every one
@@ -76,7 +78,8 @@ Every hand-off is a job or a present, but for the recorder's packets:
    per-queue state, and an event's signal is applied on the CPU's view in order (`submit_job`; architecture.md, Rules for resources and presentation,
    rule 1).
 2. **Captures are taken at submit, in hand-over order**, on the game's thread, before the job is queued. Nothing the
-   replay reads comes from live guest memory (architecture.md, Rules for resources and presentation).
+   replay reads comes from live guest memory (architecture.md, Rules for resources and presentation, rule 2, with its
+   limit: a GPU without mirrors reads its imported pools itself).
 3. **Fence values are handed out at submit, and a value maps to its last part.** A submission split into parts signals
    its timeline value from its last part only; the parts' recording slots go free with it.
 4. **A readback waits for the part that writes its range back**, the camera block aside. The culling camera block

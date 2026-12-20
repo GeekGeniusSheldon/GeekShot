@@ -220,7 +220,12 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 
 - `host/nvn_native.c` implements NVN2 over guest memory in place: objects live wherever the game puts them. Command
   buffers record an op stream (`gpu/render/rx_nvn.h`), and queue submits hand that stream to the back end.
-- `gpu/vk` replays it on Vulkan 1.3. Guest pools are imported as host memory and mirrored in VRAM. SM86 programs go
+- `gpu/vk` replays it on Vulkan 1.3. Guest pools are imported as host memory: host pointers, or on Linux dma-bufs of
+  the guest window where `/dev/udmabuf` opens and the driver takes them (NVIDIA's does not). By default a discrete
+  card's buffer pools are also mirrored in VRAM and an integrated GPU's are not (`mirrors` in `device_policy.h`;
+  `buffer_mirrors` On or Off overrides that on either). A pool without a mirror is read from its import itself: every
+  pool where mirrors are off, and on a discrete card a pool whose mirror could not be made or was over the mirrors'
+  budget (`mirror_make` in `vk_memory.cpp`). SM86 programs go
   through Eden's recompiler to SPIR-V, and mesh and task programs use `VK_EXT_mesh_shader` or a compute fallback
   (`RX_VK_MESH_SHADERS`). NVN wrote those programs for 32-lane warps. Where a compute stage can be held to 32 lanes, the
   fallback's warp is the subgroup's, and on RADV it stays the subgroup's on GCN too (RX 400/500 and Vega, 64 lanes
@@ -239,10 +244,11 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   (its scene captures each draw's records as they are made): those draw one by one whatever the switch says. A slot's
   payload is retired, then destroyed once its last recording completed, when it is outgrown or its thread ends. On an RX 580 (RADV) in Zora's River, the switch on against off within each run: the fallback
   went from 10.3 to about 4.7 ms a frame, +14.9 % fps at 1080p and +20 % at 1440p upscaled from 1080p.
-- Its threads: the game's own; a render thread that replays every command buffer (under Auto from 4 cores with mirrored
-  buffer pools, otherwise the game's submitting thread replays); a recorder thread, wherever Auto's mode is safe, that
-  makes the driver's calls for the replay and ends and submits each part it hands over; and a presenter thread
-  ([threads.md](threads.md)).
+- Its threads: the game's own; a render thread that replays every command buffer (under Auto where its mode is safe,
+  from 4 cores with mirrored buffer pools or on the Steam Deck's APU on Linux; otherwise the game's submitting thread
+  replays); a recorder thread,
+  wherever Auto's mode is safe, that makes the driver's calls for the replay and ends and submits each part it hands
+  over; and a presenter thread ([threads.md](threads.md)).
 - `gpu/vk` is the only renderer. Without a usable Vulkan nothing is drawn, and the log says "no renderer".
 - The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
   [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Its version, `MKWVK_API_VERSION`, is a hash of that header and every
@@ -265,7 +271,10 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 
 Why Vulkan: the game draws its detailed geometry with NVN2 task and mesh programs, which `VK_EXT_mesh_shader` runs as
 they are. `VK_EXT_external_memory_host` lets the GPU use the game's pools in place instead of through copies, SPIR-V
-comes straight from Eden's IR, and descriptors are bindless like NVN's own pools. The renderer is a library of its own
+comes straight from Eden's IR, and a program's own descriptors are one set, pushed at the draw
+(`VK_KHR_push_descriptor`, `bind_descriptors` in `vk_draw.cpp`; a set from a pool where `layout_pushes` says the set
+cannot be pushed). The ray tracing terms and the mesh capture add a set of their own each. Nothing is bindless. The
+renderer is a library of its own
 (`longshot_vk.dll`, `longshot_vk.so`), loaded by `host/rx_backend.c`. Where its code comes from is in
 [`gpu/PROVENANCE.md`](../../../gpu/PROVENANCE.md).
 
@@ -473,7 +482,7 @@ you which rule broke and on which page.
 |---|---|
 | `take_open`, `collect_open` | A capture is taken, and written pages are collected, only between recordings |
 | `seq_mismatch` | Each submission takes the capture its own submit made (`takes not paired` counts paths the check does not cover) |
-| `live reads` | Nothing the replay reads comes from live guest memory ([rule 2](#rules-from-mkw)), broken down by why no capture had the page |
+| `live reads` | Nothing the replay reads comes from live guest memory ([rule 2](#rules-from-mkw)), broken down by why no capture had the page. It counts only the pages a mirror sync copies, on every GPU. A replay read that finds no capture for its page (`memory_read_as_submitted`, `vk_memory.cpp`) takes the live page without being counted here, and what the GPU reads from a pool without a mirror is not seen here either |
 | `gen_back` | The 64-bit page generation counter only goes up |
 | `sync_over_gpu`, `sync_over_gpu_only` | Candidates only: a mirror sync copied over a page the GPU wrote. The check reads the page back. `replaced` means a word went back to its previous value, which is either a loss or the CPU resetting a counter, and the bytes cannot tell those apart. `on a page no CPU write made dirty` is the certain part: a real loss |
 | `pages late at the replay` | Not a break. These are pages the replay found late (`RX_VK_LATE_AT_REPLAY`, on). Use `=0` to A/B against the behaviour without it |
@@ -575,6 +584,17 @@ read the rule before you simplify that code.
 2. **Nothing the replay reads comes from live guest memory.** Games write per-frame data ahead of the GPU. Every read
    comes from submit-time captures, and pools up to `capture_pool_mb` (64) are captured from their creation, not
    from their first GPU use (`vk_memory.cpp`). Check: `live reads` in the [memory check](#the-memory-check) stays near 0.
+   That counter sees only the syncs into the mirrors: a replay read that finds no capture for its page falls back to
+   the live page (`memory_read_as_submitted`) without being counted, so a near-0 count does not prove the rule for
+   those reads. The rule covers what the renderer copies: the syncs into the mirrors and the uploads. A pool without a
+   mirror (by default every pool of an integrated GPU, `!f.discrete()`; every pool with `buffer_mirrors=Off`; on a
+   discrete card a pool whose mirror could not be made or was over budget) is read by the GPU itself as it runs the frame,
+   by when the game may have written the next frame's data over them. For that, uniform buffers are copied as
+   submitted by default on Intel alone (`ub_snapshot` in `device_policy.h` and its row, `ub_snapshot_wanted` in
+   `vk_draw.cpp`; a range the GPU wrote earlier stays bound in place even there, where it can be). AMD's APUs, the
+   Steam Deck's among them, bind their uniform buffers in place by default, copying a range that cannot be bound
+   (unaligned, or outside the pools), one the command stream itself updated (`ub_overlay`) and one a mod's program hook
+   patches (`program_hooks.h`) as on every GPU, and the check above cannot see what the GPU reads in place.
 3. **Texture and sampler registrations are queued in order with the submits** (`register_texture_queued`), never
    applied out of band. Applied at once, a frame being replayed would sample the next frames' render targets, which
    have another size.
