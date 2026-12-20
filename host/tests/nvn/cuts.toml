@@ -462,6 +462,7 @@ source = "gpu/vk/vk_shader.cpp"
 parts = [
   {between = ["std::unordered_map<uint64_t, std::vector<SharedCode>> codes;", "const Shader::Profile& profile()"]},
   {block = "const std::vector<SharedCode>& codes_of("},
+  {between = ["std::unordered_map<uint64_t, std::vector<SharedCode>> code_heads;", "\n"]},
 ]
 
 [[nvn_keep_codes.mutant]]
