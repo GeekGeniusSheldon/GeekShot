@@ -124,10 +124,32 @@ const char* test_getenv(const char* name) {
 }
 #define getenv test_getenv
 // (async DLSS's own feature: not made here)
-static void async_made(const NVSDK_NGX_DLSS_Create_Params&, unsigned, unsigned) {}
 static void async_release() {}
+[[maybe_unused]] static void async_made(const NVSDK_NGX_DLSS_Create_Params&, unsigned, unsigned) {}   // (before async DLSS ran prepare's)
 #include "cut/dlss_prepare.inc"
 #undef getenv
+// (async DLSS's evaluation, on the compute queue: NGX's, the feature it is given kept)
+struct TemporalFrame { int color = 0, depth = 0, motion = 0, output = 0; float jitter[2]{}; unsigned render_w = 0, render_h = 0; bool reset = false; };
+struct NVSDK_NGX_Resource_VK {};
+struct NVSDK_NGX_VK_DLSS_Eval_Params {
+    struct { NVSDK_NGX_Resource_VK *pInColor = nullptr, *pInOutput = nullptr; } Feature;
+    NVSDK_NGX_Resource_VK *pInDepth = nullptr, *pInMotionVectors = nullptr;
+    float InJitterOffsetX = 0, InJitterOffsetY = 0, InMVScaleX = 0, InMVScaleY = 0;
+    struct { unsigned Width, Height; } InRenderSubrectDimensions{};
+    int InReset = 0;
+};
+NVSDK_NGX_Resource_VK resource(int, bool) { return {}; }
+NVSDK_NGX_Handle* evaluated = nullptr;
+NVSDK_NGX_Result NGX_VULKAN_EVALUATE_DLSS_EXT(int, NVSDK_NGX_Handle* feature, void*, NVSDK_NGX_VK_DLSS_Eval_Params*) {
+    evaluated = feature;
+    return 0;
+}
+void async_barrier(int) {}
+bool async_fail(const char*, unsigned = 0) { return false; }
+// (what async DLSS held of its own: a feature beside State's, and with it twice the video memory. Not used any more)
+struct AsyncDlss { NVSDK_NGX_Handle* feature = nullptr; void* params = nullptr; bool reset = false; };
+[[maybe_unused]] AsyncDlss& async_dlss() { static AsyncDlss a; return a; }
+#include "cut/dlss_async_evaluate.inc"
 #include "cut/dlss_release.inc"
 #include "cut/dlss_retry.inc"
 void reset() {
@@ -143,6 +165,15 @@ void reset() {
 int call(unsigned rw, unsigned rh, unsigned& iw, unsigned& ih, bool native = false) {
     const char* why = nullptr;
     return prepare(0, rw, rh, 3440, 1440, native, &iw, &ih, &why);
+}
+TEST_CASE("async DLSS runs the one feature prepare made, on the compute queue") {
+    unsigned iw = 0, ih = 0;
+    for (unsigned p : {11u, 13u}) {
+        reset(); preset = p;
+        REQUIRE((call(2294, 960, iw, ih) == 2 && state.feature));
+        evaluated = nullptr;
+        CHECK((async_evaluate(1, {}) && evaluated == state.feature && creations == 1));
+    }
 }
 TEST_CASE("the DLSS feature's size, mode, preset and retries") {
     for (unsigned p : {11u, 12u, 13u}) for (bool hdr : {false, true}) {

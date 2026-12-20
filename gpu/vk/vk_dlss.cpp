@@ -305,14 +305,10 @@ void drop_image(Image& im) {
     im = {};
 }
 
-/// Async DLSS's own (vk_dlss.h): a second feature, for the compute queue, its command buffers and its timeline
+/// Async DLSS's own (vk_dlss.h): its command buffers and its timeline. The feature is State's, the one prepare makes, on either queue:
+/// each recording waits for the jobs so far, and a job for the recording with its inputs, so the two never use it at once
 struct AsyncDlss {
-    NVSDK_NGX_DLSS_Create_Params cp{};   // (the graphics queue's feature as it was made last, and how many times)
-    unsigned quality_preset = 0, other_preset = 0;
-    uint64_t made = 0, have = 0;   // (have: the one this feature copies)
-    NVSDK_NGX_Parameter* params = nullptr;
-    NVSDK_NGX_Handle* feature = nullptr;
-    bool reset = true, failed = false;
+    bool failed = false;
     static constexpr uint64_t RING = 8;
     VkCommandPool pool[RING]{};
     VkCommandBuffer cmd[RING]{};
@@ -323,17 +319,7 @@ struct AsyncDlss {
     uint64_t live_since = 0;   // (the frame g_dlss_async_live was set at)
 };
 AsyncDlss& async_dlss() { static AsyncDlss x; return x; }
-void async_made(const NVSDK_NGX_DLSS_Create_Params& cp, unsigned quality_preset, unsigned other_preset) {
-    AsyncDlss& a = async_dlss();
-    a.cp = cp, a.quality_preset = quality_preset, a.other_preset = other_preset, a.made++;
-}
-void async_release() {   // (with the graphics queue's: another engine chosen, or the chain idle)
-    g_dlss_async_live.store(false, std::memory_order_relaxed);
-    AsyncDlss& a = async_dlss();
-    if (!a.feature) return;
-    temporal_later([old = a.feature] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
-    a.feature = nullptr, a.have = 0;
-}
+void async_release() { g_dlss_async_live.store(false, std::memory_order_relaxed); }   // (another engine chosen, or the chain idle)
 bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags extra = 0) {
     if (im.image && im.format == format && im.width == w && im.height == h) return true;
     drop_image(im);
@@ -1594,7 +1580,6 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     s.feature_want_aa = aa;
     feature_quality.store(quality, std::memory_order_relaxed);
     s.features_made++;
-    async_made(cp, preset_for_mode(true), other_preset);
     logf("vk: NVIDIA DLSS: feature create size %ux%u (%s), input resources %ux%u", create_w, create_h,
          largest_w ? "the largest render size it is given" : "recommended", max_w, max_h);
     if (s.features_made > 1) perf_event(perf_report::kDlssRecreated);   // (made again in play: a stall)
@@ -1905,40 +1890,19 @@ bool async_start() {
     if (vkCreateSemaphore(dev.device, &sc, nullptr, &a.tl) != VK_SUCCESS) return a.tl = VK_NULL_HANDLE, async_fail("no timeline");
     return true;
 }
-/// The feature made as the graphics queue's is (every job done: the old one is let go at once)
-bool async_make(VkCommandBuffer c) {
-    AsyncDlss& a = async_dlss();
-    if (a.feature) NVSDK_NGX_VULKAN_ReleaseFeature(a.feature), a.feature = nullptr;
-    if (!a.params && (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&a.params)) || !a.params)) return async_fail("no NGX parameters");
-    NVSDK_NGX_Parameter_SetUI(a.params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, a.quality_preset);
-    for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
-        NVSDK_NGX_Parameter_SetUI(a.params, k, a.other_preset);
-    NVSDK_NGX_DLSS_Create_Params cp = a.cp;
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
-    const NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT(c, 1, 1, &a.feature, a.params, &cp);
-    note_other_work();
-    if (NVSDK_NGX_FAILED(r) || !a.feature) return a.feature = nullptr, async_fail("NGX refused its feature", (unsigned)r);
-    async_barrier(c);
-    a.have = a.made, a.reset = true;
-    return true;
-}
 bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {
-    AsyncDlss& a = async_dlss();
     NVSDK_NGX_Resource_VK color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
                           output = resource(f.output, true);
     NVSDK_NGX_VK_DLSS_Eval_Params ep{};
     ep.Feature.pInColor = &color, ep.Feature.pInOutput = &output, ep.pInDepth = &depth, ep.pInMotionVectors = &mv;
     ep.InJitterOffsetX = f.jitter[0], ep.InJitterOffsetY = f.jitter[1];
     ep.InRenderSubrectDimensions = {f.render_w, f.render_h};
-    ep.InReset = a.reset || f.reset ? 1 : 0;
+    ep.InReset = f.reset;
     ep.InMVScaleX = ep.InMVScaleY = 1.0f;
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
-    const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, a.feature, a.params, &ep);
+    const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, st().feature, st().params, &ep);
     note_other_work();
     async_barrier(c);
-    a.reset = false;
     return !NVSDK_NGX_FAILED(r) || async_fail("its evaluation failed", (unsigned)r);
 }
 /// The kept job to the compute queue, behind the recording with its inputs (after, on the recordings' timeline)
@@ -1984,15 +1948,14 @@ bool async_move(const TemporalFrame& f, TemporalImage& show, const char*& why, b
     // (this recording waits for every job so far: it writes the images the one before last read)
     if (a.sent) dlss_async_wait_on(a.sent);
     if (why) g_dlss_async_live.store(false, std::memory_order_relaxed);
-    if (why || !a.made) return false;
+    if (why || !st().feature) return false;
     // (what the GPU writes is tracked from here on: on this queue once every frame that may still be on the GPU was)
     const uint64_t now = texture_frame_no();
     if (!g_dlss_async_live.exchange(true, std::memory_order_relaxed)) a.live_since = now;
     if (now - a.live_since < 8) return false;
     uint64_t done = 0;
     (::vkx::vkGetSemaphoreCounterValue)(dev.device, a.tl, &done);
-    const bool make = !a.feature || a.have != a.made;
-    if (a.sent - done >= AsyncDlss::RING || (make && a.sent > done)) return false;   // (for the moment)
+    if (a.sent - done >= AsyncDlss::RING) return false;   // (for the moment)
     const uint64_t i = a.sent % AsyncDlss::RING;
     const VkCommandBuffer c = a.cmd[i];
     (::vkx::vkResetCommandPool)(dev.device, a.pool[i], 0);
@@ -2000,7 +1963,7 @@ bool async_move(const TemporalFrame& f, TemporalImage& show, const char*& why, b
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     (::vkx::vkBeginCommandBuffer)(c, &bi);
     async_barrier(c);
-    const bool ok = (!make || async_make(c)) && async_evaluate(c, f);
+    const bool ok = async_evaluate(c, f);
     show = f.output;
     if (ok && dlss_nr_running()) {   // (DLSS 5 right behind it)
         TemporalFrame nf = f;
@@ -2016,7 +1979,6 @@ bool async_move(const TemporalFrame& f, TemporalImage& show, const char*& why, b
 } // namespace
 bool dlss_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not, bool hdr) {
     const bool moved = async_move(f, show, why_not, hdr);
-    if (!moved) async_dlss().reset = true;
     static const char* told = "";
     static int lines = 0;
     if ((moved || why_not) && told != why_not && lines < 40) {

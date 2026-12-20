@@ -5,6 +5,10 @@
 source = "gpu/vk/vk_dlss.cpp"
 between = ["int prepare(VkCommandBuffer cmd", "\nbool start()"]
 
+[dlss_async_evaluate]
+source = "gpu/vk/vk_dlss.cpp"
+block = "bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {"
+
 [dlss_release]
 source = "gpu/vk/vk_dlss.cpp"
 between = ["void release() {", "\nuint64_t memory()"]
