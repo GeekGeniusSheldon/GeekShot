@@ -21,7 +21,7 @@ over the menu. **Full**: everything the window has, under the menu's header; Y t
 being the menu's tabs), A marks or pins the line chosen, and there is no X. **List**, as Threads of Time: the areas round Link's and his area's kinds of secrets, the D-pad from
 row to row, the selected one's sheet beside (what is within reach, found / total per kind, the story's next step).
 **Counters**: a slot per kind with found / total, the selected kind's nearest lines within reach beside. **Map**: the
-area's map on the Map's parchment, its lines' icons at their places, their legend beside (the D-pad circles one on the
+area's map on the Map's parchment, its lines' icons at their places and Link's arrow, their legend beside (the D-pad circles one on the
 map). Its frames, rules and cursors are the game's own UI textures (`uiTexture:`), and the Map's parchment runs under
 the menu's frame (`underFrame`);
 Esc, B or its close box closes it. The pop-out box in its title bar shows it in a system window of its own, beside the game. Show and the rewards row are controls of the header (the mouse, or the controller's

@@ -16,13 +16,12 @@
 
 import { Box, Canvas, Icon, Image, List, Pressable, Text, Window, styles, useEffect, useMemo, useState }
   from "longshot/ui";
-import type { Draw, UiNode } from "longshot/ui";
+import type { UiNode } from "longshot/ui";
 import { Divider, HintBar, Tabs } from "longshot/ui/kit";
 import { t } from "longshot/i18n";
 import { action } from "longshot/input";
 import settings, { readChanged } from "longshot/settings";
 import { flagsChanged, state as gameState } from "longshot/game";
-import { state as cameraState } from "longshot/camera";
 import { global as store } from "longshot/storage";
 import { every } from "longshot/time";
 import { areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy, catalogueNow, clearMarks, closeWindow, follow, hereNow,
@@ -31,11 +30,12 @@ import { areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy
   from "./shared.ts";
 import type { AreaMap, Place } from "./shared.ts";
 import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf,
-  groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, poeSpots, pointMarked, pointsIn, spotOf, WOODS, WOODS_AREA, woodsFit, woodsFlags, woodsHidden, zones }
+  groups, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, poeSpots, pointMarked, pointsIn, spotOf, WOODS, WOODS_AREA, woodsFit, woodsFlags, woodsHidden, zones }
   from "./view.ts";
 import type { Catalogue, MapPoint, Show, State, Zone } from "./view.ts";
 import { hideCorner } from "./companions.tsx";
 import { pausePage } from "./pause.tsx";
+import { LINK, drawLink, linkOn } from "./link.ts";
 import { drawWoods, hasItem, woodsLabels } from "./woods.tsx";
 
 const ZONE_ROW = 52;
@@ -924,44 +924,6 @@ function MapPicture({ c, states, chosen, frame, floor, box, points, picked, arri
     </>
   );
 }
-/** Where Link is on the picture drawn at `r`, and the angle he looks at (the camera's, radians; null: unknown); null
- *  when he is not in the area's maps, off its picture, or not on the dungeon's `floor` shown (-1: the whole dungeon) */
-function linkOn(frame: AreaMap["frame"], chosen: string, r: { x: number; y: number; w: number; h: number },
-  floor: number): { x: number; y: number; angle: number | null } | null {
-  // (his last place seen: the game's pause menus stop his own)
-  const me = linkSeenNow();
-  if (!me || (gameState().map ?? "").split("_")[0] !== mapAreaOf(chosen)
-    || (floor >= 0 && floorAt(frame.floors, me[1]) !== floor))
-    return null;
-  const [u, v] = onFrame(frame, me);
-  if (u < 0 || u > 1 || v < 0 || v > 1)
-    return null;
-  let cam;
-  try {
-    cam = cameraState();
-  } catch {
-    // (a build without camera.state: Link without his heading)
-  }
-  const dx = cam ? cam.target.x - cam.position.x : 0, dz = cam ? cam.target.z - cam.position.z : 0;
-  return { x: r.x + u * r.w, y: r.y + v * r.h, angle: Math.abs(dx) + Math.abs(dz) > 1e-3 ? headingOn(frame, r.w, r.h, dx, dz) : null };
-}
-
-/** Link's canvas: the arrow's middle in it, and its size */
-const LINK = { x: 32, y: 16, w: 64, h: 48 };
-
-/** Link on the map: a white arrow, outlined, pointing at `angle` (a dot when it is unknown), his name under it */
-function drawLink(d: Draw, angle: number | null): void {
-  if (angle === null)
-    d.circle({ x: LINK.x, y: LINK.y, r: 7, fill: "#ffffff", stroke: "#1b140b", lineWidth: 2 });
-  else {
-    const at = (a: number, len: number): [number, number] =>
-      [LINK.x + len * Math.cos(angle + a), LINK.y + len * Math.sin(angle + a)];
-    d.path({ points: [at(0, 13), at(2.5, 12), at(Math.PI, 4), at(-2.5, 12)], closed: true, fill: "#ffffff",
-      stroke: "#1b140b", lineWidth: 2 });
-  }
-  d.text(t("Link"), { x: LINK.x, y: LINK.y + 14, size: 15, weight: "bold", align: "center", color: "#9fd3ff", shadow: "#1b140b" });
-}
-
 /** A map point's key: its line, and its spawn for a Big Poe's (poeSpots) */
 const pointKey = (p: MapPoint): string => `${p.line}:${p.spot ?? ""}`;
 

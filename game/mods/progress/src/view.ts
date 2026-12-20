@@ -534,7 +534,7 @@ export const DOORS: Readonly<Record<string, string>> = (() => {
       "minigame.gerudo_fortress.horseback_archery_quiver"],
     LostWood_ScrubForestStage_SurfaceFairPlayed: ["minigame.lost_wood.forest_stage_skull_mask",
       "minigame.lost_wood.forest_stage_mask_of_truth"],
-    Npc_SkullKid_Child_02_Talked: ["heart.lost_wood.skull_kids_gift", "trade.lost_wood.trade_2_of_8_skull_mask"],
+    Npc_SkullKid_Child_02_Talked: ["trade.lost_wood.trade_2_of_8_skull_mask"],
     "HaveTalked_Special.Npc_Hylia_RunningMan_Adult_Talk_Event4": ["quest.hyrule_field.the_race"],
     "HavePlayedEvent.Dm_FairyFountain_Din": ["fairy.death_mountain_trail.dins_fire"],
     "HavePlayedEvent.Dm_FairyFountain_Wisdom": ["fairy.death_mountain_crater.gift_of_doubled_magic"],

@@ -752,6 +752,7 @@ fn a_piece_of_heart_told_by_a_flag_alone_sits_on_the_games_anchor_of_it() {
             1,
         ),
         ("heart.goron_city.spinning_pot", "GoronLargePot_IsGetHeartPiece", "GoronCity_Child", 1),
+        ("heart.lost_wood.skull_kids_gift", "Npc_SkullKid_Child_IsGetHeartPiece", "LostWood_Child", 1),
         ("heart.lost_wood.skull_kids_ocarina_game", "Minigame_SkullKidSession_IsGetHeartPiece", "LostWood_Child", 2),
         ("heart.lake_hylia.lab_diving_test", "Npc_Hylia_045_HasDived", "HyruleField_Adult", 1),
     ] {
@@ -760,6 +761,49 @@ fn a_piece_of_heart_told_by_a_flag_alone_sits_on_the_games_anchor_of_it() {
         assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done");
         assert!(l.done(&Save::read(&save(&[(hash(flag.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: done by its flag");
     }
+}
+
+/// Impa's house's Piece of Heart: a child reaches it from the roof, where Kaepora Gaebora carries him from Death
+/// Mountain's entrance, past a rock bombs break (seen in play); an adult climbs the vines with a hookshot. Bombs come in
+/// chapter 2, the line with them.
+#[test]
+fn impas_house_piece_of_heart_takes_bombs_as_a_child() {
+    let c = shipped();
+    let (_, l) = c.line("heart.kakariko_village.impas_house").unwrap();
+    assert_eq!(l.chapter, 2, "with the bombs");
+    let state = |flags: &[(u32, u32)]| l.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[]), State::Locked, "a child with no bombs");
+    assert_eq!(state(&[(hash(b"IsGet.Item_BombBag_Small"), 1)]), State::Available, "with bombs");
+    assert_eq!(
+        state(&[(hash(b"IsGet.Item_Bombchu"), 1)]),
+        State::Available,
+        "with Bombchus, as the trail's other rocks"
+    );
+    let master = hash(b"IsGet.Weapon_Sword_Master");
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with no hookshot");
+    assert_eq!(
+        state(&[(master, 1), (hash(b"IsGet.Item_Hookshot"), 1)]),
+        State::Available,
+        "an adult with the Hookshot"
+    );
+}
+
+/// The Know-It-All Brothers' house's Gold Skulltula comes out at night (KokiriForest_Child's second Gold Skulltula), and no night
+/// falls before Link has been to Hyrule Field once (seen in play): it takes that visit, in chapter 1, out of the forest.
+#[test]
+fn the_know_it_all_brothers_skulltula_waits_for_a_night_after_the_field() {
+    let c = shipped();
+    let (_, l) = c.line("skulltula.kokiri_forest.know_it_all_brothers_house").unwrap();
+    assert_eq!(l.chapter, 1, "out of the forest");
+    let state = |flags: &[(u32, u32)]| l.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[]), State::Locked, "before the field");
+    assert_eq!(state(&[(hash(b"IsVisitLocation.HyruleField"), 1)]), State::Available, "once the field visited");
+    // (the Princess's step marked in the launcher's Progress page sets the field's arrival, not its visit)
+    assert_eq!(
+        state(&[(hash(b"HyruleField_ArriveEntrance"), 1)]),
+        State::Available,
+        "the field's arrival set by a story step"
+    );
 }
 
 /// Goron City's grotto brings out one chest of two, by the order its signs are cut (the event flow): one line, done

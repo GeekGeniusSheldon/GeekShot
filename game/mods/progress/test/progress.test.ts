@@ -126,6 +126,8 @@ const catalogueRead = (game: FakeGame): Promise<void> => untilText(game, "feasib
 const FALL = "00000000000c0001", CHEST = "00000000000c0002";
 const CLIFF_CHEST = `IsTreasureBoxOpen.${0xc0002}`;
 const VALLEY = "GerudoValley_Adult";
+/** A bomb bag: what Impa's house's Piece of Heart takes as a child, to be feasible */
+const BOMBS = "IsGet.Item_BombBag_Small";
 
 /** The game's map icons the fake game has (made-up greys of their names) */
 const MAP_ICONS = ["Treasure_00", "Treasure_01", "CollectHeartPiece_00", "CollectHeartPieceCheck_00", "CollectSkullSign_00",
@@ -135,13 +137,13 @@ const MAP_ICONS = ["Treasure_00", "Treasure_01", "CollectHeartPiece_00", "Collec
  *  up: a dungeon's map has them), the waterfall's Piece of Heart then in room 2 */
 function valley(game: FakeGame, texts?: Parameters<FakeGame["contentData"]>[0]["texts"],
   floors?: { name: string; back: string | null; main: string | null; y?: number; places?: string[]; rooms?: number[] }[],
-  child = false): FakeGame {
+  child = false, drawn?: { left: number; top: number; right: number; bottom: number }): FakeGame {
   game.contentData({ ...(texts ? { texts } : {}), mapIcons: MAP_ICONS, placements: { [VALLEY]: [
     { id: FALL, actor: "Obj_GerudoValley_Heart_Piece", position: [0, 0, 10],
       ...(floors ? { params: { DefaultDungeonRoomIndex: 2 } } : {}) },
     { id: CHEST, actor: "Obj_TBox_A_02", position: [5, 0, 0] },
   ] }, mapFrames: { [VALLEY]: { location: "GerudoValley", picture: `${VALLEY}_00`, left: -20, right: 20, top: -10, bottom: 30,
-    ...(floors ? { floors } : {}) },
+    ...(floors ? { floors } : {}), ...(drawn ? { drawn } : {}) },
   // (child: the valley's child map too, its own picture)
   ...(child ? { "GerudoValley_Child": { location: "GerudoValley", picture: "GerudoValley_Child_00", left: -20, right: 20,
     top: -10, bottom: 30 } } : {}) } });
@@ -540,6 +542,8 @@ export default {
     "an anchor with no name and a placement no line has: none");
     const ids = new Set((await catalogue()).map((l) => l.id));
     assert.deepEqual(Object.keys(DOORS).filter((id) => !ids.has(id)), [], "every line read at a door is in the catalogue");
+    // (the Skull Kid's gift has its own anchor, by his stump: not at the door of the Skull Kids' ocarina game)
+    assert.equal(DOORS["heart.lost_wood.skull_kids_gift"], undefined, "the Skull Kid's gift at no door");
   },
 
   // (X, Y, L and R were read from pad.state, which a focused window's held input leaves without the controller's
@@ -1531,6 +1535,7 @@ export default {
   //  lines are three pages)
   "the panel shown on entering an area shows each of its pages before it goes": async (game, assert) => {
     valley(game);
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
     game.setSetting("progress_corner_scroll", 2);
@@ -1564,6 +1569,7 @@ export default {
     game.setSetting("progress_corner", 1);
     game.setSetting("progress_corner_scroll", 2);
     game.setFlag(CUCCOS, 1, { kind: "bool" });
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     await catalogueRead(game);
     await pressKey(game);
     game.ui.activate("All");
@@ -1823,6 +1829,48 @@ export default {
     await drawn(game);
     const text = game.ui.text();
     assert.ok(/Gerudo Valley[\s\S]*(Cliff Chest[\s\S]*Waterfall|Waterfall[\s\S]*Cliff Chest)/.test(text), "title, then the legend: " + text.slice(0, 400));
+  },
+
+  // (the Map layout drew its lines' icons and no Link: his arrow, as on the window's map)
+  "the Map layout draws Link's arrow at his place, turned the way the camera looks": async (game, assert) => {
+    valley(game);
+    game.setPlayer({ position: { x: 0, y: 0, z: 25 } });
+    game.camera.set({ position: { x: 0, y: 3, z: 30 }, target: { x: 0, y: 1, z: 25 } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    const [picture] = game.ui.findAll({ kind: "Image" }), p = game.ui.layout(picture);
+    const link = game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path" && (d.points as unknown[]).length === 4));
+    assert.ok(link, "Link's arrow");
+    const box = game.ui.layout(link!);
+    assert.ok(Math.abs(box.x + 32 - (p.x + 0.5 * p.width)) < 1.5 && Math.abs(box.y + 16 - (p.y + 0.875 * p.height)) < 1.5,
+      `Link at 0.5, 0.875 of the picture: ${JSON.stringify({ box, p })}`);
+    const tip = (game.ui.canvas(link!).find((d) => d.op === "path")!.points as unknown[]).flat() as number[];
+    assert.ok(Math.abs(tip[0] - 32) < 0.01 && Math.abs(tip[1] - 3) < 0.01, `pointing up: ${JSON.stringify(tip)}`);
+  },
+
+  // (the map fitted to its drawn part and its points: Link off them, his arrow was outside the room and cut)
+  "the Map layout's map holds Link off its drawn part and its points": async (game, assert) => {
+    valley(game, undefined, undefined, false, { left: 0.4, top: 0.15, right: 0.7, bottom: 0.55 });
+    game.setPlayer({ position: { x: -18, y: 0, z: 28 } });
+    game.camera.set({ position: { x: -18, y: 3, z: 33 }, target: { x: -18, y: 1, z: 28 } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    const [picture] = game.ui.findAll({ kind: "Image" }), room = game.ui.layout(picture.parent!);
+    const link = game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path" && (d.points as unknown[]).length === 4));
+    assert.ok(link, "Link's arrow");
+    const box = game.ui.layout(link!), x = box.x + 32, y = box.y + 16;
+    assert.ok(x >= room.x && x <= room.x + room.width && y >= room.y && y <= room.y + room.height,
+      `Link in the map's room: ${JSON.stringify({ x, y, room })}`);
   },
 
   // (the map's reads came after the page was drawn without them: drawn again with the same props, the page kept its
@@ -2310,6 +2358,7 @@ export default {
   "the side panel shown by its key, the setting off, goes with its area; hidden by it, a change of the setting shows it": async (game, assert) => {
     game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
     valley(game);
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
     await catalogueRead(game);
@@ -2375,6 +2424,7 @@ export default {
 /** Kakariko as the adult, its nine lines feasible (two pages) in the side panel (`corner`: the setting) */
 async function kakariko(game: FakeGame, corner = 1): Promise<void> {
   valley(game);
+  game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
   game.setSetting("progress_marks", false);
   game.setSetting("progress_corner", corner);
   await catalogueRead(game);

@@ -1,7 +1,7 @@
 // The Select (Minus) menu's Progress page, after its Map, in the layout the Gameplay row "In Select menu"
 // picks (Off at first): Full, the whole Progress window (main.tsx's); List, as Threads of Time (areas and their kinds on the left, the selected one's sheet on
 // the right); Counters, one slot per kind with found / total (the selected kind's nearest secrets beside them); or Map,
-// the area's map on the Map's parchment with its secrets and their legend. A footer action opens the Progress window
+// the area's map on the Map's parchment with its secrets, Link and their legend. A footer action opens the Progress window
 // over the menu (X). The controller's way in, with no chord to remember: Minus, then R from the Map. It reads the
 // game's values only while it shows. Its frames, rules and cursors are the game's own UI textures (`uiTexture:`), in
 // the game's font and language.
@@ -18,6 +18,7 @@ import { areaKnown, areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow
 import type { AreaMap, Place } from "./shared.ts";
 import { KIND_ICONS, KeptReads, STORY, WOODS, WOODS_AREA, areaMaps, bestMap, drawnWith, fitted, groups, kindOf, mapAreaOf, mapIconOf,
   mapPoints, nearestFirst, nextStep, onFrame, placeIn, withoutPlace, woodsFit, woodsHidden, zones } from "./view.ts";
+import { LINK, drawLink, linkAt, linkOn } from "./link.ts";
 import { drawWoods, hasItem, woodsLabels } from "./woods.tsx";
 import type { Catalogue, State } from "./view.ts";
 
@@ -514,10 +515,15 @@ function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: str
   //  rest of the picture, its paper margins, passes the room and is cut there, not drawn over the title or the legend)
   // (the Lost Woods: the Progress window's view of them and its drawing over the picture, their ways and names)
   const woods = area === WOODS_AREA;
+  // (Link off the drawn part and the points is in the map's room too: the window's map, its floors and pans, keeps
+  //  its own fit)
+  const me = map ? linkAt(map.frame, area, -1) : null;
   const iw = room.width - 2 * ICON_ROOM, ih = room.height - 2 * ICON_ROOM;
   const r = !map || !room.width ? null
-    : woods ? woodsFit(map.frame, iw, ih) : fitted(iw, ih, map.aspect, drawnWith(map.drawn, map.points));
+    : woods ? woodsFit(map.frame, iw, ih) : fitted(iw, ih, map.aspect, drawnWith(map.drawn, me ? [...map.points, me] : map.points));
   const hidden = woods ? woodsHidden(hasItem) : null;
+  // (Link where he is, as on the window's map: the whole picture, any floor of a dungeon)
+  const link = map && r ? linkOn(map.frame, area, r, -1) : null;
   let points = map?.points ?? [];
   if (woods && map) {
     // (the Deku Theater's lines are done on its stage, under the ground west of its hole, not at the hole)
@@ -553,6 +559,11 @@ function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: str
                   <LineIcon c={c} states={states} line={p.line} size={p.line === sel ? 52 : 44} />
                 </Box>
               ))}
+              {link ? (
+                <Box inert style={[s.abs, { inset: { left: link.x - LINK.x, top: link.y - LINK.y }, size: { width: LINK.w, height: LINK.h } }]}>
+                  <Canvas style={{ size: { width: LINK.w, height: LINK.h } }} onDraw={(d) => drawLink(d, link.angle)} />
+                </Box>
+              ) : null}
             </Box>
           ) : null}
         </Box>
