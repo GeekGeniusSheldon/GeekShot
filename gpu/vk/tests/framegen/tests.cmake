@@ -15,6 +15,7 @@ ls_test(framegen_hdr SOURCES framegen_hdr.cpp CUTS fg_hdr_img fg_hdr_outset fg_h
         fg_hdr_allocation fg_hdr_record_setup FLAGS -w)
 ls_test(framegen_hdr_spirv SOURCES framegen_hdr_spirv.cpp NEEDS glslang)
 ls_test(framegen_dlss_cap SOURCES framegen_dlss_cap.cpp CUTS fg_capped WARN)
+ls_test(framegen_applier_order SOURCES framegen_applier_order.cpp CUTS fg_capped fg_applier_framegen fg_applier_rows WARN)
 ls_test(framegen_windowless_start SOURCES framegen_windowless_start.cpp NO_DOCTEST
         CUTS fg_windowless_start fg_windowless_row fg_windowless_follows NEEDS vulkan_headers
         INCLUDES "${REPO}/gpu/vk" "${REPO}/gpu/vk/compat" FLAGS -Wall -Wextra TIMEOUT 300)

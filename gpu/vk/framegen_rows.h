@@ -1,5 +1,6 @@
-/* The Frame generation multiplier's top (settings/framegen.cpp: its lock and its value from the game's snapshot): 2x..8x,
-   capped by dlss_fg_most(), and Auto's multiplier by NVIDIA DLSS Frame Generation. No Vulkan, no drawing:
+/* The Frame generation multiplier's top (settings/framegen.cpp: its lock), 2x..8x, capped by dlss_fg_most(), and Auto's
+   multiplier by NVIDIA DLSS Frame Generation. The cap on the multiplier that runs is taken where it runs, in
+   vk_framegen.cpp (framegen_now, framegen_capped), not when the setting is taken. No Vulkan, no drawing:
    gpu/vk/tests/menu/menu_stepped_sliders.cpp and gpu/vk/tests/framegen/framegen_auto_dlss.cpp check them. */
 #pragma once
 

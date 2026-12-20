@@ -40,7 +40,8 @@ bool framegen_by_dlss_offered() { return dlss_fg_unavailable() == FG_SKIP_NONE; 
 /// Frame generation by with nothing to choose: RX_VK_DLSS_FG=1 chooses DLSS FG for the run (vk_dlss.cpp dlss_fg_forced)
 bool framegen_by_fixed() { return dlss_fg_forced(); }
 
-/// Why frame_generation_multiplier cannot change here now (a reason code), nullptr when it can
+/// Why frame_generation_multiplier cannot change here now (a reason code), nullptr when it can. A lock only: the cap on the
+/// multiplier that runs is framegen_capped (vk_framegen.cpp), taken in framegen_now where it runs, not here
 static const char* lock_frame_generation_multiplier() {
     if (fgr::fixed_top(dlss_fg_most()) > 2) return nullptr;
     return "framegen_2x";   // (reason code)
@@ -48,11 +49,13 @@ static const char* lock_frame_generation_multiplier() {
 
 // (the Visual FPS target as Auto frame generation reads it, vk_framegen.cpp: the game's, any thread)
 int framegen_target_row() { return std::clamp(settings_now().frame_generation_target, 0, 4); }
-// (#2434: Frame generation from the game's snapshot: Off, Auto, or Fixed at its own multiplier's line, at most what DLSS FG
-// makes on this GPU. The renderer holds it while an Output resolution preview is under way: held_now)
+// (#2434: Frame generation from the game's snapshot: Off, Auto, or Fixed at its own multiplier's line. The renderer holds it
+// while an Output resolution preview is under way: held_now. What DLSS FG makes on this GPU caps it where it runs
+// (vk_framegen.cpp framegen_now, framegen_capped; dlssg_rules.h for NVIDIA Streamline), not here: dlss_fg_most reads the
+// Frame generation by and Upscaler rows, which other appliers take, before or after this one, so a cap here could be the
+// snapshot before's and stay until another setting moved)
 ON_SETTINGS(framegen, "frame_generation", "frame_generation_multiplier") {
-    const int v = now.frame_generation < 2 ? now.frame_generation
-                                           : std::min(now.frame_generation_multiplier, fgr::fixed_top(dlss_fg_most()));
+    const int v = now.frame_generation < 2 ? now.frame_generation : now.frame_generation_multiplier;
     take_setting(opts.framegen, v);
     framegen_row_publish(opts.framegen);   // (for the threads that read it without settings_mu: framegen_running)
 }

@@ -17,7 +17,11 @@ void fg_latency_swapchain_gone();
 /// renderer's frame generation runs (its sets, its display thread, its swapchain images).
 /// At Auto, where DLSS-G makes the frames through NGX and its 2x fits the display at the game's frame rate cap,
 /// framegen_now is DLSS-G's multiplier as framegen_auto_dlss_update settled it: Auto then runs as that fixed multiplier
-/// (its sets, its pacing, V-Sync Auto's FIFO). Elsewhere Auto is 1, the renderer's own (AMD FSR 3.1 or the built-in one)
+/// (its sets, its pacing, V-Sync Auto's FIFO). Elsewhere Auto is 1, the renderer's own (AMD FSR 3.1 or the built-in one).
+///
+/// The cap alone: the multiplier `framegen` (the row's, as published: framegen_row_publish) at most `dlss_most` + 1 while
+/// `dlss_most` > 0, as it runs. Taken where it runs, framegen_now, from the rows of the time: never when the setting is
+/// taken, as dlss_fg_most reads rows other appliers take (settings/framegen.cpp)
 int framegen_capped(int framegen, int dlss_most);
 int framegen_now();
 /// (longshot) Each present, on the replay's thread before framegen_record (vk_replay.cpp): Auto's multiplier by NVIDIA DLSS

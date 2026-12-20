@@ -484,3 +484,24 @@ name = "an unknown T laid anyway"
 replace = [
   ["if (l.a < 0.0f) return shown;", ""],
 ]
+
+# (the Frame generation appliers as functions of the snapshot, for the order they run in: framegen_applier_order)
+[fg_applier_framegen]
+source = "gpu/vk/settings/framegen.cpp"
+block = "ON_SETTINGS(framegen, \"frame_generation\""
+replace = [
+  ["ON_SETTINGS(framegen, \"frame_generation\", \"frame_generation_multiplier\")", "void applier_framegen(const LsSettings& now)"],
+]
+
+[[fg_applier_framegen.mutant]]
+name = "the multiplier is capped when it is taken, by the rows of the snapshot before"
+replace = [
+  ["now.frame_generation_multiplier;", "std::min(now.frame_generation_multiplier, fgr::fixed_top(dlss_fg_most()));"],
+]
+
+[fg_applier_rows]
+source = "gpu/vk/settings/framegen.cpp"
+block = "ON_SETTINGS(framegen_rows,"
+replace = [
+  ["ON_SETTINGS(framegen_rows, \"frame_generation_by\", \"nvidia_reflex\", \"amd_anti-lag_2\")", "void applier_rows(const LsSettings& now)"],
+]
