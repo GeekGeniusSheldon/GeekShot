@@ -327,9 +327,9 @@ impl Services {
         let s = self.content.borrow();
         !s.not_added.contains(name)
             && s.added.values().any(|c| {
-            c.entries()
-                .any(|e| matches!(e.kind, content::plan::Kind::Item | content::plan::Kind::Actor) && e.name == name)
-        })
+                c.entries()
+                    .any(|e| matches!(e.kind, content::plan::Kind::Item | content::plan::Kind::Actor) && e.name == name)
+            })
     }
 
     fn declare(&self, kind: &str, def: &str) -> ApiResult<String> {
