@@ -1,9 +1,8 @@
 # CI's shared build cache (scripts/ci_cache.sh, docs/dev/reference/ci.md, The shared build cache): only ci.yml's checks
 # use it, nothing that ships; only a push to main asks to write; the script sets nothing without a token.
-from tests.py.support import ROOT
+from tests.py.support import ROOT, run_bash
 import os
 import re
-import subprocess
 import tempfile
 import unittest
 
@@ -62,9 +61,9 @@ class Script(unittest.TestCase):
             open(genv, "w").close()
             open(gpath, "w").close()
             base = {"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_ENV": genv, "GITHUB_PATH": gpath}
-            r = subprocess.run(["bash", str(SCRIPT), "setup", "ccache", "sccache"], env={**base, **env},
-                               capture_output=True, text=True, timeout=60)
-            return r, open(genv).read(), open(gpath).read()
+            r = run_bash(SCRIPT, "setup", "ccache", "sccache", env={**base, **env}, check=False, timeout=60)
+            with open(genv) as values, open(gpath) as paths:
+                return r, values.read(), paths.read()
 
     def test_no_token_sets_nothing_and_succeeds(self):
         r, genv, gpath = self.run_setup({"CI_CACHE_WRITE": "false"})
@@ -73,8 +72,7 @@ class Script(unittest.TestCase):
         self.assertIn("not used", r.stdout)
 
     def test_stats_without_sccache_is_quiet(self):
-        r = subprocess.run(["bash", str(SCRIPT), "stats"], env={"PATH": os.environ["PATH"]}, capture_output=True,
-                           text=True, timeout=30)
+        r = run_bash(SCRIPT, "stats", env={"PATH": os.environ["PATH"]}, check=False)
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 

@@ -1,10 +1,11 @@
 # The CI image (scripts/linux/checks.Dockerfile, ci_setup.sh, ci_image.sh): its tools are mise.toml's pins, its
 # environment is ci_setup.sh's, and ci.yml's jobs install nothing of their own.
 import re
-import subprocess
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from tests.py.support import ROOT
+from tests.py.support import ROOT, run_bash, windows_bash_dirs
 
 DOCKERFILE = (ROOT / "scripts/linux/checks.Dockerfile").read_text(encoding="utf-8")
 SETUP = (ROOT / "scripts/linux/ci_setup.sh").read_text(encoding="utf-8")
@@ -12,6 +13,19 @@ IMAGE_SH = (ROOT / "scripts/linux/ci_image.sh").read_text(encoding="utf-8")
 WORKFLOWS = ROOT / ".forgejo/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
 MISE = (ROOT / "mise.toml").read_text(encoding="utf-8").split("\n[tasks.test-deps]\n")[1].split("\n[")[0]
+
+class BashTests(unittest.TestCase):
+    def test_windows_path_skips_wsl_and_prefers_gits_shell_to_its_launcher(self):
+        wsl = ["Windows/System32", "Windows/Sysnative", "WindowsApps"]
+        self.assertEqual(windows_bash_dirs(wsl), [])
+        git = Path("Git with spaces")
+        with mock.patch.object(Path, "is_file", autospec=True, side_effect=lambda p: p.name == "git.exe"):
+            for name in ("bin", "cmd"):
+                folder = git / name
+                self.assertEqual(windows_bash_dirs([f'"{folder}', 'part"']), [])
+                for entry in (str(folder), f'"{folder}"'):
+                    self.assertEqual(windows_bash_dirs([*wsl, entry]), [str(git / "usr" / "bin"), str(folder)])
+
 
 class VersionTests(unittest.TestCase):
     def same(self, pattern, *texts):
@@ -39,8 +53,7 @@ class VersionTests(unittest.TestCase):
 
     def test_the_images_and_their_stages(self):
         for image in ("checks", "lite"):
-            parts = subprocess.run(["bash", str(ROOT / "scripts/linux/ci_setup.sh"), "parts", image], capture_output=True,
-                                   text=True, check=True).stdout.split()
+            parts = run_bash(ROOT / "scripts/linux/ci_setup.sh", "parts", image).stdout.split()
             stage = DOCKERFILE.split("\nFROM base AS %s\n" % image)[1].split("\nFROM ")[0]
             self.assertEqual(re.findall(r"^RUN scripts/linux/ci_setup.sh (\S+)$", stage, re.M), parts, image)
         self.assertIn("--target checks", (ROOT / "scripts/linux/checks.sh").read_text(encoding="utf-8"))
@@ -50,15 +63,13 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"^FROM ubuntu:24\.04@sha256:[0-9a-f]{64} AS base$", DOCKERFILE, re.M)), 1)
 
     def test_the_environment_is_ci_setups(self):
-        env = subprocess.run(["bash", str(ROOT / "scripts/linux/ci_setup.sh"), "env"], capture_output=True, text=True,
-                             check=True).stdout.split()
+        env = run_bash(ROOT / "scripts/linux/ci_setup.sh", "env").stdout.split()
         block = re.search(r"\nENV ((?:.*\\\n)*.*\n)", DOCKERFILE).group(1)
         docker = [w for w in block.replace("\\\n", " ").split() if not w.startswith("HOME=")]
         self.assertEqual(sorted(docker), sorted(env))
 
     def test_the_inputs(self):
-        inputs = subprocess.run(["bash", str(ROOT / "scripts/linux/ci_image.sh"), "inputs"], capture_output=True, text=True,
-                                check=True).stdout.split()
+        inputs = run_bash(ROOT / "scripts/linux/ci_image.sh", "inputs").stdout.split()
         for f in inputs:
             self.assertTrue((ROOT / f).is_file(), f)
         for f in ("scripts/ci_rust.sh", "scripts/fetch_commit.sh", "mise.lock", ".pre-commit-config.yaml"):

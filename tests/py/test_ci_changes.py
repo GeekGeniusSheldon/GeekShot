@@ -568,17 +568,14 @@ class CiImageTagTests(unittest.TestCase):
 
     def tag(self, mise):
         import shutil
-        import subprocess
-        from tests.py.support import tmpdir
+        from tests.py.support import run_bash, tmpdir
         d = tmpdir(self)
-        inputs = subprocess.run(["bash", str(ROOT / "scripts/linux/ci_image.sh"), "inputs"], capture_output=True, text=True,
-                                check=True).stdout.split()
+        inputs = run_bash(ROOT / "scripts/linux/ci_image.sh", "inputs").stdout.split()
         for f in inputs:
             (d / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / f, d / f)
         (d / "mise.toml").write_text(mise, encoding="utf-8")
-        return subprocess.run(["bash", str(d / "scripts/linux/ci_image.sh"), "tag", "checks"], capture_output=True,
-                              text=True, check=True).stdout.strip()
+        return run_bash(d / "scripts/linux/ci_image.sh", "tag", "checks").stdout.strip()
 
     def test_tasks_do_not_change_the_tag(self):
         mise = (ROOT / "mise.toml").read_text(encoding="utf-8")
