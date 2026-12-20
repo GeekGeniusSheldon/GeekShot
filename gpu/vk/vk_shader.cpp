@@ -44,6 +44,7 @@ extern char** environ;   // (translator_stamp's _environ: Darwin's <unistd.h> de
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"
 #include "shader_recompiler/ir_opt/curve_pass.h"
 #include "shader_recompiler/ir_opt/lens_eye_pass.h"
+#include "shader_recompiler/ir_opt/water_volume_pass.h"
 #include "vk_program_hooks.h"   // (longshot: the mods' CURVE hooks, program_hooks_now)
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -2475,6 +2476,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             p.stages.push_back(std::move(v));
             if (fs) {
                 frt.previous_stage_stores = vs->program.info.stores;
+                Shader::Optimization::WaterVolumeFrontPass(fs->program);
                 frt.force_early_z = fragment_tests_early(*fsc, fs->program.info.stores_frag_depth);
                 for (int i = 0; i < 8; i++) frt.color_output_types[i] = static_cast<Shader::AttributeType>(color_types[i]);
                 if (p.curve && p.curve->find.size() >= 2) {   // (a mod's CURVE hook; before the NaN guard, which then guards it)

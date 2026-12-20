@@ -298,3 +298,11 @@ block = "int table_loads_wanted("
 [define_load_inline]
 source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
 between = ["const bool inline_here{", ";\n"]
+
+[water_volume_setup]
+source = "gpu/vk/vk_shader.cpp"
+between = ["                frt.previous_stage_stores = vs->program.info.stores;", "                frt.force_early_z ="]
+
+[[water_volume_setup.mutant]]
+name = "leave the water volume ID and depth filtered"
+replace = [["Shader::Optimization::WaterVolumeFrontPass(fs->program);", "(void)fs;"]]

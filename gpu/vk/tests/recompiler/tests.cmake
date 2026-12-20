@@ -83,3 +83,4 @@ ls_test(mesh_fallback_pages SOURCES mesh_fallback_pages.cpp CUTS mesh_pages_want
 ls_test(lens_eye SOURCES lens_eye.cpp NO_DOCTEST LIBS ls_recompiler_ir NEEDS spirv_headers)
 ls_test(lower_depbar SOURCES lower_depbar.cpp NO_DOCTEST INCLUDES ${eden_inc} FLAGS -Wno-everything)
 ls_test(lower_register_markers SOURCES lower_register_markers.cpp NO_DOCTEST INCLUDES ${eden_inc} FLAGS -Wno-everything)
+ls_test(water_volume SOURCES water_volume.cpp CUTS water_volume_setup LIBS ls_recompiler_ir NEEDS spirv_headers)
