@@ -1819,17 +1819,19 @@ impl Step<'_, '_, '_> {
         self.rom.game_size(rel).map_or(0, |n| mix_str(mix(mix_str(h, "game"), &n.to_le_bytes()), &self.build))
     }
 
-    /// The checks of a new pack's model of the mod's (or a game model of `content.modelOf`'s) and its animations
-    /// The first texture a game model's materials name that is no `Tex/` file the layers or the game serve (cut to one
-    /// log line's worth, control characters made `?`): `None` when it has none, when it is not a file, or when a mod
-    /// serves the model in the game's place (that one is checked as a mod's model is).
+    /// The first texture a game model's materials name that is no `Tex/` file the layers or the game serve, nor one the
+    /// engine makes ([`crate::assets::ENGINE_TEXTURES`]) (cut to one log line's worth, control characters made `?`):
+    /// `None` when it has none, when it is not a file, or when a mod serves the model in the game's place (that one is
+    /// checked as a mod's model is).
     fn game_model_missing_texture(&self, rel: &str) -> Option<String> {
         if !self.is_file(rel) {
             return None;
         }
         let (model, None) = self.served(rel)? else { return None };
-        crate::assets::bfres::first_texture_without(&model, |t| self.is_file(&format!("Tex/{t}.bntx.zs")))
-            .map(|t| clash_name(t.as_bytes()))
+        crate::assets::bfres::first_texture_without(&model, |t| {
+            crate::assets::ENGINE_TEXTURES.contains(&t) || self.is_file(&format!("Tex/{t}.bntx.zs"))
+        })
+        .map(|t| clash_name(t.as_bytes()))
     }
 
     /// The checks of a new pack's model of the mod's (or a game model of `content.modelOf`'s) and its animations
@@ -4029,6 +4031,29 @@ mod tests {
         rom.put(mine.2, &crate::assets::bfres::make::bfres("Body", "Mine.Body", &["Tex_X"], &["Root"], 0));
         let (out, _) = stage_pack(&rom, spec, &[mine]);
         assert_eq!(out.counts[&1].packs_failed, 1, "its skeleton lacks Head");
+    }
+
+    #[test]
+    fn a_game_model_naming_an_engine_texture_is_not_warned_of() {
+        // (content.modelOf of a baked Land_ model: the engine makes its light map's default, with no Tex/ file)
+        host_sys::fake::reset();
+        let mut rom = actor_game();
+        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\ngame-model Other Body\n";
+        let warned = || host_sys::fake::log_lines().iter().filter(|(_, l)| l.contains("no Tex/ file")).count();
+        let baked = crate::assets::bfres::make::bfres("Body", "Other.Body", &["CmnTex_BakeLightDefault"], &["Root"], 0);
+        rom.game.insert("Model/Other.Body.bfres.zs".into(), baked);
+        assert_eq!((stage_pack(&rom, spec, &[]).0.counts[&1].packs, warned()), (1, 0));
+        // (another texture beside it that is no file is still named)
+        let both = crate::assets::bfres::make::bfres(
+            "Body",
+            "Other.Body",
+            &["CmnTex_BakeLightDefault", "Tex_Nobody"],
+            &["Root"],
+            0,
+        );
+        rom.game.insert("Model/Other.Body.bfres.zs".into(), both);
+        assert_eq!((stage_pack(&rom, spec, &[]).0.counts[&1].packs, warned()), (1, 1));
+        assert!(host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("the texture Tex_Nobody, which")));
     }
 
     #[test]

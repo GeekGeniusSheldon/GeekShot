@@ -136,7 +136,9 @@ Before an actor uses it, the game's start checks it, and leaves the actor out (t
 - it is not a BFRES of version 10, or holds no model or more than one, or its model is named otherwise than its file (the
   game finds the model by its file's name);
 - its skeleton has no bones;
-- its materials name a texture neither the mod nor the game has.
+- its materials name a texture neither the mod nor the game has. A texture the engine makes as it starts, with no file
+  of its own, counts as the game's: a baked model's `bake1` sampler may name `CmnTex_BakeLightDefault` (the light map
+  it has until the map's bake gives it one) as the game's `Land_` models do, with no entry in `textures`.
 
 - **its skeleton lacks a bone the actor uses** (the skeleton check): a bone its animations move (each file its Animation
   component's AnimationResources name: the copied actor's, and yours), its components name (its physics' helper bones,
