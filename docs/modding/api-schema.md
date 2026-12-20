@@ -397,8 +397,9 @@ value model's (the spec's 7.1):
 | `T?` | T or nothing | `Option<T>` | `T \| null` |
 | `Name` | an enum or record | the generated `enum` or `struct` of that name (`&Name` for a record parameter) | `Name` |
 
-A record field may name a **feature**, the path of the function returning its record (or of an event carrying it)
-then the field's name (`feature = "player.state.life"`, `"actors.lifted.lifter"`): on a build without it, the field reads `null`, never a made-up 0, and its
+A record field may name a **feature**, the path of the function returning its record or a list of it (or of an event
+carrying it) then the field's name (`feature = "player.state.life"`, `"actors.lifted.lifter"`,
+`"storage.saves.slots.playTime"`): on a build without it, the field reads `null`, never a made-up 0, and its
 TypeScript type is `Opt<"player.state.life", QuarterHearts>`, which a mod's `types/longshot-env.d.ts`
 (`Longshot.exe mod types`, from its manifest's `requires`) narrows to the plain type. Records may contain records declared before them.
 

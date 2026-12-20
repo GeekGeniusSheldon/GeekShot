@@ -365,6 +365,37 @@ fn refusals_name_the_place_and_the_reason() {
     assert!(repo.refused().starts_with("game.toml: "));
 }
 
+/// A record field names its feature after a function returning the record or a list of it (`storage.saves.slots`'s
+/// `SaveSlot.playTime`), and only after one: a feature after a function returning neither is refused.
+#[test]
+fn a_fields_feature_names_a_function_returning_its_record_or_a_list_of_it() {
+    let points = r#"[[function]]
+name = "points"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = "Points."
+returns = { type = "list<Vec3>", doc = "The points." }
+
+[[event]]"#;
+    let x = r#"{ name = "x", type = "number", doc = "X." }"#;
+    let repo = Repo::new("field-feature-list");
+    repo.edit("game.toml", "[[event]]", points);
+    repo.edit("types.toml", x, r#"{ name = "x", type = "number", doc = "X.", feature = "game.points.x" }"#);
+    let s = repo.load().unwrap();
+    let feature = s.features.iter().find(|f| f.name == "game.points.x").expect("game.points.x is a feature");
+    assert_eq!(feature.kind.name(), "field");
+
+    let repo = Repo::new("field-feature-elsewhere");
+    repo.edit("game.toml", "[[event]]", points);
+    repo.edit("types.toml", x, r#"{ name = "x", type = "number", doc = "X.", feature = "game.near.x" }"#);
+    assert_eq!(
+        repo.refused(),
+        "record Vec3 field x: feature 'game.near.x' is not the path of a function returning Vec3 (or a list of it) or an \
+         event carrying it, then '.x' (game.points.x)"
+    );
+}
+
 #[test]
 fn the_declarations_of_a_function_an_enum_and_a_record() {
     let s = Repo::new("dts").load().unwrap();

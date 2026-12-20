@@ -2988,6 +2988,7 @@ doc = "A save slot of the Normal Quest that holds a save (`storage.saves.slots`)
 fields = [
   { name = "slot", type = "int", doc = "The slot's number as the game counts them, 0 to 49. Not always its folder's: past the first six, slot 6 is the folder `slot_12`, slot 7 `slot_14`, and so on." },
   { name = "savedAt", type = "int", doc = "When it was saved: seconds since 1 January 1970, UTC." },
+  { name = "playTime", type = "int?", doc = "The seconds played on the save, as the game counts them and saved with it (its flag `PlayReport_PlaySecond`, which `game.flags.get` reads for the loaded save, live). Null when the save cannot be read, or holds no such count; absent (undefined) in a Longshot older than it, so test it with `== null`, which covers both; a mod that needs it names its feature in its manifest's `requires`.", feature = "storage.saves.slots.playTime" },
 ]
 
 [[handle]]

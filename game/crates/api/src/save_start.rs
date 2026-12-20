@@ -20,7 +20,7 @@
 //! The skip picks the slot as the file list's card does (`crate::title_skip`), so no cursor is moved.
 
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::bindings::{SaveStart, SaveStartKind};
 
@@ -119,20 +119,131 @@ pub fn normal_slot(folder: u32) -> Option<u32> {
 /// The account whose saves the game plays: the same in every build (`user_uid` in `host/nn_applet.c`).
 pub const ACCOUNT: &str = "5a3c9e1f0b7d24680000000000000001";
 
+/// A slot that holds a save, as [`slots`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    /// The Normal Quest's slot number ([`normal_slot`] of its folder's).
+    pub slot: u32,
+    /// Its `progress.sav`'s modification time, seconds since the epoch.
+    pub saved_at: u64,
+    /// The seconds played on it, the game's own count ([`PLAY_SECOND`]); `None` when its `progress.sav` cannot be read
+    /// (another format, or cut short while the game writes it) or holds no such flag.
+    pub play_time: Option<u32>,
+}
+
+/// The game's count of a save's seconds played: a `uint` flag its play report adds a second at a time, kept in the
+/// save, so each slot's `progress.sav` holds its own (`game/modapi/flag-names.tsv`).
+pub const PLAY_SECOND: &str = "PlayReport_PlaySecond";
+
+/// What [`slots`] keeps between calls, so a menu that lists the slots again reads no save the game has not written
+/// since: each file's play time by its size and time, and where the last save read whole that held the count held it
+/// and its key list's entry (the game's saves list the same flags in the same order, so a changed save is read there
+/// alone, 36 bytes, while it holds them there: [`progress::Save::value_at`]).
+#[derive(Debug, Default)]
+pub struct PlayTimes {
+    /// Each listed `progress.sav`'s size, time and play time, as last read.
+    files: std::collections::HashMap<PathBuf, ((u64, SystemTime), Option<u32>)>,
+    /// Where the last save read whole that held [`PLAY_SECOND`] held its pair and its key list's entry.
+    at: Option<progress::Place>,
+    /// The saves read for their play time, and those of them read whole (for the tests).
+    read: usize,
+    whole: usize,
+}
+
+impl PlayTimes {
+    /// The play time of the save open as `f` (at `path`, of `len` bytes, written at `modified`): as last read while
+    /// its size and time are the same, else read where the last save held it, else read whole; all through `f`, so the
+    /// count is of the same version of the file as its size and time, even while the game replaces it.
+    fn get(&mut self, path: &Path, f: &mut std::fs::File, len: u64, modified: Option<SystemTime>) -> Option<u32> {
+        let stamp = modified.map(|t| (len, t));
+        if let Some(&(_, played)) = stamp.and_then(|s| self.files.get(path).filter(|k| k.0 == s)) {
+            return played;
+        }
+        self.read += 1;
+        let hash = progress::hash(PLAY_SECOND.as_bytes());
+        let played = match self.at.and_then(|at| read_at(f, at, len, hash)) {
+            Some(v) => Some(v),
+            None => {
+                self.whole += 1;
+                let found = read_whole(f, len).and_then(|d| progress::Save::locate(&d, hash));
+                self.at = found.map(|(place, _)| place).or(self.at);
+                found.map(|(_, v)| v)
+            }
+        };
+        if let Some(s) = stamp {
+            self.files.insert(path.to_path_buf(), (s, played));
+        }
+        played
+    }
+}
+
+/// The value of `hash` in the save open as `f` (of `len` bytes) read at the place another save held it: its first
+/// bytes, its pairs at the two places and its last bytes alone ([`progress::Save::value_at`]).
+fn read_at(f: &mut std::fs::File, place: progress::Place, len: u64, hash: u32) -> Option<u32> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut read = |at: u64, buf: &mut [u8]| -> Option<()> {
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(buf).ok()
+    };
+    let mut head = [0u8; progress::Save::HEAD];
+    let mut pair = [0u8; progress::Save::PAIR];
+    let mut keys = [0u8; progress::Save::PAIR];
+    let mut tail = [0u8; progress::Save::TAIL];
+    read(0, &mut head)?;
+    read(u64::try_from(place.at).ok()?, &mut pair)?;
+    read(u64::try_from(place.keys).ok()?, &mut keys)?;
+    read(len.checked_sub(tail.len() as u64)?, &mut tail)?;
+    progress::Save::value_at(&head, &pair, &keys, &tail, place, len, hash)
+}
+
+/// The whole save open as `f` (of `len` bytes, as its handle said); None when it cannot be read, or its buffer is
+/// refused (a damaged file of a size no save has): reserved in a [`host_sys::alloc::no_wait`] scope, as
+/// [`host_sys::alloc::read_file`] reserves, so a buffer from `NO_WAIT_FROM` bytes refused is a null play time at once,
+/// never the host's out-of-memory stop (a smaller one waits, as anywhere).
+fn read_whole(f: &mut std::fs::File, len: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut d = Vec::new();
+    host_sys::alloc::no_wait(|| d.try_reserve_exact(usize::try_from(len).unwrap_or(usize::MAX))).ok()?;
+    f.seek(SeekFrom::Start(0)).ok()?;
+    f.read_to_end(&mut d).ok()?;
+    Some(d)
+}
+
+/// Whether `file` may be opened for its save: a regular file, as its path says before it is opened, where opening
+/// something else could wait (a FIFO, on Unix, waits for a writer). On Windows no such open waits: a folder's fails
+/// at once, and a pipe's or a device's through a link returns at once too, so the path is not looked at twice there.
+fn may_open(file: &Path) -> bool {
+    cfg!(windows) || std::fs::metadata(file).is_ok_and(|m| m.is_file())
+}
+
 /// The Normal Quest's slots that hold a save in `saves` (the saves' folder, as [`newest_save`] takes it), each with the
-/// time of its `progress.sav`, by slot number: the game's account's alone.
+/// time of its `progress.sav` and the seconds played it holds, by slot number: the game's account's alone. `cache`
+/// keeps what was read for the next call ([`PlayTimes`]), and forgets the files not listed.
 #[must_use]
-pub fn slots(saves: &Path) -> Vec<(u32, u64)> {
+pub fn slots(saves: &Path, cache: &mut PlayTimes) -> Vec<Slot> {
     let user = saves.join("save").join(ACCOUNT);
     let mut found = std::collections::BTreeMap::new();
+    let mut listed = std::collections::HashSet::new();
     for name in folders(&user).unwrap_or_default() {
         let Some(slot) = slot_number(&name).and_then(normal_slot) else { continue };
-        let folder = user.join(&name);
-        if saved(&folder) {
-            found.insert(slot, file_time(&folder.join("progress.sav")));
+        let file = user.join(&name).join("progress.sav");
+        // (one handle for all of it: whether it holds a save, its time, and its count are of one version of the file; a
+        //  save that cannot be opened is still listed, by its metadata, with no count)
+        let mut f = if may_open(&file) { std::fs::File::open(&file).ok() } else { None };
+        let Some(meta) = f.as_ref().map_or_else(|| std::fs::metadata(&file).ok(), |f| f.metadata().ok()) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
         }
+        let modified = meta.modified().ok();
+        let saved_at = modified.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let play_time = f.as_mut().and_then(|f| cache.get(&file, f, meta.len(), modified));
+        found.insert(slot, Slot { slot, saved_at, play_time });
+        listed.insert(file);
     }
-    found.into_iter().collect()
+    cache.files.retain(|file, _| listed.contains(file));
+    found.into_values().collect()
 }
 
 /// The switch the launcher sets.
@@ -298,9 +409,122 @@ mod tests {
         put(ACCOUNT, "slot_02", b"");
         put(ACCOUNT, "slot_+3", b"save");
         put("another", "slot_04", b"save");
-        let found: Vec<u32> = slots(&root).into_iter().map(|(s, _)| s).collect();
+        let found: Vec<u32> = slots(&root, &mut PlayTimes::default()).into_iter().map(|s| s.slot).collect();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found, [1, 6]);
+    }
+
+    #[test]
+    fn each_slot_gives_the_seconds_played_its_save_holds() {
+        let root = std::env::temp_dir().join(format!("longshot-slots-time-{}", std::process::id()));
+        let put = |slot: &str, bytes: &[u8]| {
+            let dir = root.join("save").join(ACCOUNT).join(slot);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("progress.sav"), bytes).unwrap();
+        };
+        let played = progress::hash(PLAY_SECOND.as_bytes());
+        put("slot_00", &progress::blank_save(&[(1, 1), (played, 3725)], &[]));
+        // (a save of the game's format with no count, one of another format, and one cut short while written)
+        put("slot_01", &progress::blank_save(&[(1, 1)], &[]));
+        put("slot_02", b"save");
+        let whole = progress::blank_save(&[(played, 60)], &[7]);
+        put("slot_03", &whole[..whole.len() - 4]);
+        let found: Vec<(u32, Option<u32>)> =
+            slots(&root, &mut PlayTimes::default()).into_iter().map(|s| (s.slot, s.play_time)).collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, [(0, Some(3725)), (1, None), (2, None), (3, None)]);
+    }
+
+    /// A second listing opens only a save written since, and a save is read where the last one held the count (whole
+    /// only when it holds it elsewhere): a menu listing the slots again reads next to nothing.
+    #[test]
+    fn a_save_is_read_again_only_once_written_and_at_the_counts_place() {
+        let root = std::env::temp_dir().join(format!("longshot-slots-known-{}", std::process::id()));
+        let file = |slot: &str| root.join("save").join(ACCOUNT).join(slot).join("progress.sav");
+        let put = |slot: &str, bytes: &[u8], age: u64| {
+            std::fs::create_dir_all(file(slot).parent().unwrap()).unwrap();
+            std::fs::write(file(slot), bytes).unwrap();
+            let when = SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(file(slot)).unwrap().set_modified(when).unwrap();
+        };
+        let played = progress::hash(PLAY_SECOND.as_bytes());
+        // (a block of data between the table and the key list, of a size that varies and is not always whole entries,
+        //  as the game's saves have)
+        let blank = |count, data| progress::blank_save_with_data(&[(1, 1), (played, count)], &[7], data);
+        put("slot_00", &blank(100, 12), 60);
+        put("slot_01", &blank(200, 4), 60);
+        let mut known = PlayTimes::default();
+        let times = |known: &mut PlayTimes| slots(&root, known).into_iter().map(|s| s.play_time).collect::<Vec<_>>();
+        let first = times(&mut known);
+        let seen = (known.read, known.whole);
+        let again = times(&mut known);
+        let unread = (known.read, known.whole);
+        put("slot_01", &blank(260, 28), 0);
+        let written = times(&mut known);
+        let after_write = (known.read, known.whole);
+        put("slot_00", &progress::blank_save_with_data(&[(1, 1), (2, 2), (played, 150)], &[7], 20), 0);
+        let moved = times(&mut known);
+        let after_move = (known.read, known.whole);
+        std::fs::remove_file(file("slot_01")).unwrap();
+        let _ = times(&mut known);
+        let forgotten = known.files.len();
+        // (a save of the same layout whose key list is cut short, as while it is written: none, as read whole)
+        let whole = progress::blank_save_with_data(&[(1, 1), (2, 2), (played, 90)], &[7], 20);
+        put("slot_02", &whole[..whole.len() - 4], 0);
+        let cut = times(&mut known);
+        let after_cut = (known.read, known.whole);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!((first, seen), (vec![Some(100), Some(200)], (2, 1)), "the second save read at the first's place");
+        assert_eq!((again, unread), (vec![Some(100), Some(200)], (2, 1)), "nothing opened again");
+        assert_eq!((written, after_write), (vec![Some(100), Some(260)], (3, 1)), "the one written, at its place");
+        assert_eq!((moved, after_move), (vec![Some(150), Some(260)], (4, 2)), "a save holding it elsewhere, whole");
+        assert_eq!(forgotten, 1, "a save no longer listed forgotten");
+        assert_eq!((cut, after_cut), (vec![Some(150), None], (5, 3)), "a key list cut short: none, and read whole");
+    }
+
+    /// A save whose buffer cannot be had (a size no save has, as a damaged file's size reads) gives no play time,
+    /// never the out-of-memory stop: the reserve is refused, not waited for.
+    #[test]
+    fn a_save_too_big_to_hold_gives_no_play_time() {
+        let file = std::env::temp_dir().join(format!("longshot-slots-big-{}.sav", std::process::id()));
+        std::fs::write(&file, progress::blank_save(&[(1, 1)], &[])).unwrap();
+        let mut f = std::fs::File::open(&file).unwrap();
+        let huge = read_whole(&mut f, u64::MAX / 2);
+        let small = read_whole(&mut f, 8);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(huge, None, "refused");
+        assert_eq!(small.map(|d| d.len()), Some(progress::blank_save(&[(1, 1)], &[]).len()), "read whole");
+    }
+
+    /// A `progress.sav` that is a FIFO is not opened (opening it would wait for a writer): its slot is not listed, and
+    /// the listing returns.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_for_a_save_is_not_waited_on() {
+        let root = std::env::temp_dir().join(format!("longshot-slots-fifo-{}", std::process::id()));
+        let dir = root.join("save").join(ACCOUNT).join("slot_00");
+        let _ = std::fs::remove_dir_all(&root); // (a run stopped while it waited may have left its FIFO)
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(dir.join("progress.sav")).status();
+        if !made.is_ok_and(|s| s.success()) {
+            let _ = std::fs::remove_dir_all(&root);
+            eprintln!("a_fifo_for_a_save_is_not_waited_on: no mkfifo here, nothing checked");
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let listing = root.clone();
+        std::thread::spawn(move || tx.send(slots(&listing, &mut PlayTimes::default()).len()).unwrap());
+        let listed = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(listed, Ok(0), "returned, the FIFO not listed");
+    }
+
+    /// The count read is the one the flag list names, a counter `game.flags.get` reads.
+    #[test]
+    fn the_seconds_played_are_a_counter_of_the_flag_list() {
+        let tsv = include_str!("../../../modapi/flag-names.tsv");
+        let line = tsv.lines().find(|l| l.split('\t').next() == Some(PLAY_SECOND));
+        assert_eq!(line.and_then(|l| l.split('\t').nth(1)), Some("uint"), "{PLAY_SECOND} in flag-names.tsv");
     }
 
     #[test]

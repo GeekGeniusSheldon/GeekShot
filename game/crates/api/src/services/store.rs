@@ -194,11 +194,12 @@ impl StorageSavesApi for Services {
             Some(folder) => crate::profiles::profiles_dir(base).join(folder),
             None => base.to_path_buf(),
         };
-        Ok(crate::save_start::slots(&root)
+        Ok(crate::save_start::slots(&root, &mut self.play_times.borrow_mut())
             .into_iter()
-            .map(|(slot, saved_at)| SaveSlot {
-                slot: i64::from(slot),
-                saved_at: i64::try_from(saved_at).unwrap_or(i64::MAX),
+            .map(|s| SaveSlot {
+                slot: i64::from(s.slot),
+                saved_at: i64::try_from(s.saved_at).unwrap_or(i64::MAX),
+                play_time: s.play_time.map(i64::from),
             })
             .collect())
     }
@@ -427,6 +428,28 @@ mod tests {
         let cur = call(&s, "b/shared", StorageSavesApi::current).unwrap();
         assert_eq!((cur.id.as_str(), cur.separate, cur.vanilla_compatible), ("default", false, true));
         assert!(disk.list(Path::new("/u/save")).is_none(), "nothing of a profile written beside the player's saves");
+    }
+
+    /// `saves.slots()` gives each slot's number, its save's time and the seconds played its `progress.sav` holds, read
+    /// from the saves folder of the run (the player's own saves here: the default profile).
+    #[test]
+    fn each_slot_listed_gives_its_saves_play_time() {
+        let base = std::env::temp_dir().join(format!("longshot-store-slots-{}", std::process::id()));
+        let put = |slot: &str, bytes: &[u8]| {
+            let dir = base.join("save").join(crate::save_start::ACCOUNT).join(slot);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("progress.sav"), bytes).unwrap();
+        };
+        let played = progress::hash(crate::save_start::PLAY_SECOND.as_bytes());
+        put("slot_00", &progress::blank_save(&[(played, 4242)], &[]));
+        put("slot_12", b"save");
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        s.set_saves(Run { base: Some(base.clone()), ..Run::default() });
+        let slots = call(&s, "b/shared", StorageSavesApi::slots);
+        let _ = std::fs::remove_dir_all(&base);
+        let slots = slots.unwrap();
+        assert_eq!(slots.iter().map(|s| (s.slot, s.play_time)).collect::<Vec<_>>(), [(0, Some(4242)), (6, None)]);
+        assert!(slots.iter().all(|s| s.saved_at > 0), "each with its file's time");
     }
 
     #[test]

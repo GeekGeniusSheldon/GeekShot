@@ -1672,7 +1672,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
     let mut returning: HashMap<String, Vec<String>> = HashMap::new();
     for n in &namespaces {
         for f in &n.functions {
-            if let (Some(rec), Some(_)) = (f.returns.as_ref().and_then(|r| r.ty.record()), &f.feature) {
+            if let (Some(rec), Some(_)) = (f.returns.as_ref().and_then(|r| r.ty.record_or_list_of()), &f.feature) {
                 returning.entry(rec.to_owned()).or_default().push(f.path.clone());
             }
         }
@@ -1690,7 +1690,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             return fail(
                 at.clone(),
                 format!(
-                    "feature '{name}' is not the path of a function returning {rec} or an event carrying it, then '.{field}' ({list})"
+                    "feature '{name}' is not the path of a function returning {rec} (or a list of it) or an event carrying it, then '.{field}' ({list})"
                 ),
             );
         }

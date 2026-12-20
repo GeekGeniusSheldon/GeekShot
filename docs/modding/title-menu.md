@@ -12,7 +12,7 @@ import { Button } from "longshot/ui/kit";
 const button = titleMenu.replaceButton("continueGame");
 
 button.pressed.on(() => {
-  // [{ slot: 0, savedAt: 1767225600 }, ...]; past slot 12 the game cannot load yet (below)
+  // [{ slot: 0, savedAt: 1767225600, playTime: 37800 }, ...]; past slot 12 the game cannot load yet (below)
   const files = saves.slots().filter((f) => f.slot <= 12);
   const menu = mount(
     <Window title="Choose a file" width={600}>
@@ -44,6 +44,9 @@ in the mod's `tsconfig.json`, as [Mods' UI](ui.md) has it.
 - **`saves.slots()`** lists the Normal Quest's slots that hold a save, in the saves the game plays with, numbered as
   the game counts them (0 to 49 with the Save slots mod). Past the first six a slot's number is not its folder's: slot 6
   is the folder `slot_12`. Master Quest saves are not listed yet.
+  Each gives when it was saved (`savedAt`) and the seconds played on it (`playTime`, the game's own count:
+  `game.flags.get("PlayReport_PlaySecond")` is the loaded save's, live). `playTime` is null for a save it cannot
+  read, and absent in an older Longshot: test it with `== null`, or name `storage.saves.slots.playTime` in the manifest's `requires` to load only where it is.
 - **Only slots 0 to 12 load for now**: the game has room for 13 saves' pictures and treats the rest as unloadable, in
   its own list too ([#3509](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/3509)). `load` leaves a slot past
   them, with a line in the log.

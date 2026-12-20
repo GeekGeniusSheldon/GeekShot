@@ -10235,6 +10235,7 @@ A record. A save slot of the Normal Quest that holds a save (`storage.saves.slot
 |---|---|---|---|
 | `slot` | `int` | The slot's number as the game counts them, 0 to 49. Not always its folder's: past the first six, slot 6 is the folder `slot_12`, slot 7 `slot_14`, and so on. |  |
 | `savedAt` | `int` | When it was saved: seconds since 1 January 1970, UTC. |  |
+| `playTime` | `int`? | The seconds played on the save, as the game counts them and saved with it (its flag `PlayReport_PlaySecond`, which `game.flags.get` reads for the loaded save, live). Null when the save cannot be read, or holds no such count; absent (undefined) in a Longshot older than it, so test it with `== null`, which covers both; a mod that needs it names its feature in its manifest's `requires`. | `storage.saves.slots.playTime` (null without it) |
 
 ### PauseMenuButtonOptions (record)
 
@@ -10483,7 +10484,7 @@ subscribed mod in load order, one callback at a time.
 
 What `has()` and a manifest's `requires` name: a closed list, so `has()` refuses any other name with
 `ArgumentError`. A build lacking one says false; the module `longshot`'s own members always exist and have none.
-A field's feature is the path of the function returning its record, then the field's name.
+A field's feature is the path of the function returning its record (or a list of it), then the field's name.
 
 | Feature | Kind |
 |---|---|
@@ -10917,6 +10918,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `storage.saves.current` | function |
 | `storage.saves.profile` | function |
 | `storage.saves.slots` | function |
+| `storage.saves.slots.playTime` | field |
 | `storage.saves.start` | function |
 | `storage.saves.titleSkip` | function |
 | `time` | namespace |

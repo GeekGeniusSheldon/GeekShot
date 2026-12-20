@@ -735,11 +735,27 @@ fn pairs(d: &[u8]) -> impl Iterator<Item = (usize, u32, u32, u32)> + '_ {
 
 /// Where the 64-bit key list starts: after the table (a damaged file pointing inside it is not read), within the file.
 fn keys_start(d: &[u8]) -> Option<usize> {
+    keys_entry(d).map(|(_, start)| start)
+}
+
+/// The key list's entry in the table: where its pair is, and where the list starts ([`keys_start`]).
+fn keys_entry(d: &[u8]) -> Option<(usize, usize)> {
     let table_end = word(d, 8)? as usize;
     pairs(d)
         .find(|&(_, s, h, _)| s == KEYS_SECTION && h == KEYS_ENTRY)
-        .map(|(_, _, _, v)| v as usize)
-        .filter(|&p| p >= table_end && p > 0 && p <= d.len())
+        .map(|(o, _, _, v)| (o, v as usize))
+        .filter(|&(_, p)| p >= table_end && p > 0 && p <= d.len())
+}
+
+/// Where a value's pair and the key list's entry are in a save ([`Save::locate`]): the places [`Save::value_at`] reads
+/// again in a save of the same layout (the game's saves of one build list the same flags in the same order, and the
+/// key list after a block of data whose size varies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// The value's pair.
+    pub at: usize,
+    /// The key list's entry, the pair whose value is where the key list starts.
+    pub keys: usize,
 }
 
 /// The keys from `start`, and where the list ends (after its 0); None for a list cut short (a file being written).
@@ -768,6 +784,64 @@ impl Save {
         }
         let (keys, _) = key_list(d, keys_start(d)?)?;
         Some(Save { values, keys: keys.into_iter().collect() })
+    }
+
+    /// One value of a progress.sav's table, as [`Save::read`] would give it in `values` (the first pair of the hash),
+    /// read in place (no table or key set made), and its [`Place`]: where [`Save::value_at`] reads it again in a save
+    /// of the same layout. None for a file [`Save::read`] refuses, or a hash it does not hold.
+    pub fn locate(d: &[u8], hash: u32) -> Option<(Place, u32)> {
+        if word(d, 0)? != MAGIC || word(d, 8)? as usize > d.len() {
+            return None;
+        }
+        // (a key list cut short is a file being written, refused as `read` refuses it)
+        let (keys, mut p) = keys_entry(d)?;
+        while u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?) != 0 {
+            p += 8;
+        }
+        pairs(d).find(|p| p.1 != KEYS_SECTION && p.2 == hash).map(|p| (Place { at: p.0, keys }, p.3))
+    }
+
+    /// The bytes a value read at its [`Place`] takes: the file's first [`Save::HEAD`] (its magic and where its table
+    /// ends), the [`Save::PAIR`] at each place, and its last [`Save::TAIL`] (the key list's end): 36 bytes in all.
+    pub const HEAD: usize = 12;
+    /// A pair of the table: a hash and its value.
+    pub const PAIR: usize = 8;
+    /// The key list's last entry, its end: a 0.
+    pub const TAIL: usize = 8;
+
+    /// The value of `hash` read at the [`Place`] [`Save::locate`] found in another save, from a file of `len` bytes
+    /// whose first bytes are `head`, whose pairs at the two places are `pair` and `keys`, and whose last bytes are
+    /// `tail`. Some when the file is of the game's format, both places are pairs inside its table, `pair` is `hash`'s
+    /// and `keys` the key list's entry, and the file's last 8 bytes, a whole number of entries from where that key
+    /// list starts (past the table), are 0: the list ends within the file, as [`Save::read`] needs. It is stricter
+    /// than `read` about anything after the list's end (other bytes there are refused); None otherwise (read the file
+    /// whole then). The pairs before the place are not looked at: the game's saves hold each hash once.
+    pub fn value_at(
+        head: &[u8],
+        pair: &[u8],
+        keys: &[u8],
+        tail: &[u8],
+        place: Place,
+        len: u64,
+        hash: u32,
+    ) -> Option<u32> {
+        let table_end = u64::from(word(head, 8)?);
+        let in_table = |at: usize| {
+            u64::try_from(at).is_ok_and(|a| {
+                a >= 0x20 && (a - 0x20).is_multiple_of(8) && a.checked_add(8).is_some_and(|e| e <= table_end)
+            })
+        };
+        let start = u64::from(word(keys, 4)?);
+        let ends_with_keys = start >= table_end
+            && start + 8 <= len
+            && (len - start).is_multiple_of(8)
+            && tail.len() == Self::TAIL
+            && tail.iter().all(|&b| b == 0);
+        let places = in_table(place.at) && in_table(place.keys) && word(keys, 0)? == KEYS_ENTRY;
+        if word(head, 0)? != MAGIC || !places || !ends_with_keys || word(pair, 0)? != hash {
+            return None;
+        }
+        word(pair, 4)
     }
 }
 
@@ -800,6 +874,13 @@ pub const CAPTION_READ: usize = 1400;
 /// A save that holds only `values` (one section) and the 64-bit `keys`, in the game's format: no game data, for the
 /// tests of what reads and writes saves.
 pub fn blank_save(values: &[(u32, u32)], keys: &[u64]) -> Vec<u8> {
+    blank_save_with_data(values, keys, 0)
+}
+
+/// [`blank_save`] with `data` bytes between its table and its key list, as the game's saves have (a block whose size
+/// varies from save to save, not always a whole number of 8-byte entries).
+#[must_use]
+pub fn blank_save_with_data(values: &[(u32, u32)], keys: &[u64], data: usize) -> Vec<u8> {
     let mut table = vec![(0, 0)];
     table.extend(values);
     table.extend([(0, KEYS_SECTION), (KEYS_ENTRY, 0)]);
@@ -809,8 +890,10 @@ pub fn blank_save(values: &[(u32, u32)], keys: &[u64]) -> Vec<u8> {
     d[8..12].copy_from_slice(&(end as u32).to_le_bytes());
     for (h, v) in table {
         d.extend(h.to_le_bytes());
-        d.extend(if h == KEYS_ENTRY { end as u32 } else { v }.to_le_bytes());
+        d.extend(if h == KEYS_ENTRY { (end + data) as u32 } else { v }.to_le_bytes());
     }
+    // (data that is no 0 in a row of 8, so a reader that takes it for keys finds no end in it)
+    d.extend((0..data).map(|i| 0xA0 | (i % 16) as u8));
     let mut keys = keys.to_vec();
     keys.sort_unstable();
     for k in keys.iter().chain([&0]) {

@@ -635,7 +635,7 @@ pub fn reference(s: &Schema) -> String {
     }
     o += "\n## Features\n\nWhat `has()` and a manifest's `requires` name: a closed list, so `has()` refuses any other name with\n\
           `ArgumentError`. A build lacking one says false; the module `longshot`'s own members always exist and have none.\n\
-          A field's feature is the path of the function returning its record, then the field's name.\n\n\
+          A field's feature is the path of the function returning its record (or a list of it), then the field's name.\n\n\
           | Feature | Kind |\n|---|---|\n";
     for f in &s.features {
         o += &format!("| `{}` | {} |\n", f.name, f.kind.name());

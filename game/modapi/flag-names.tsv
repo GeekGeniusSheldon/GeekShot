@@ -10228,6 +10228,8 @@ OwnedHorseList.UidHash	uint64array	player
 PhantomGanonPaintings_TemporaryDelete	bool	world	
 Pierre_First	bool	world	
 Pierre_KeepAway	bool	world	
+PlayReport_PlaySecond	uint	system	the seconds played on this save, all told (the play report's count): saved with it, so each slot keeps its own
+PlayReport_StaySecondAtCurrentBanc	uint	system	the seconds played in the current map (the play report's count)
 PlayerDeadReason	enum	system	values Undefined, LifeDepleted_Normal, LifeDepleted_Fire, Other, LifeDepleted_Lava, LifeDepleted_Drown, LifeDepleted_Lightning, LifeDepleted_Bomb, Unequiped_ExternalRequest, Unequiped_EquipmentChange, Unequiped_OwnerDeath, LifeDepleted_Fall, Unequiped_EquipmentPop, LifeDepleted_Ice, LifeDepleted_UpperCrush, LifeDepleted_SideCrush, LifeDepleted_Light, FallIntoAbyss_Whirlpools, FallIntoAbyss_Mountain
 PlayerStatus	struct	player	
 PlayerStatus.AnotherEraEquipShield	string	player	

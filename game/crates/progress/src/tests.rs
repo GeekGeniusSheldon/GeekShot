@@ -1446,3 +1446,98 @@ fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_b
         }
     }
 }
+
+/// One value read in place is the value `Save::read` gives (the first pair of a hash, in any section but the keys'),
+/// and a file `read` refuses gives none.
+#[test]
+fn one_value_read_in_place_is_what_read_gives() {
+    let (a, b) = (hash(b"Flag_A"), hash(b"Count_B"));
+    let d = save(&[(a, 1), (b, 7), (b, 9)], &[(hash(b"Quest_C"), 3)], &[5, 6]);
+    let read = Save::read(&d).unwrap();
+    for h in [a, b, hash(b"Quest_C"), hash(b"Missing"), KEYS_ENTRY] {
+        assert_eq!(Save::locate(&d, h).map(|p| p.1), read.values.get(&h).copied(), "{h:#x}");
+    }
+    assert_eq!(Save::locate(&d, b).map(|p| p.1), Some(7), "the first pair of a hash");
+    // (a key list cut short, a table past the file's end, another format: refused by both)
+    for bad in [&d[..d.len() - 4], &d[..0x28], &b"save"[..]] {
+        assert!(Save::read(bad).is_none());
+        assert_eq!(Save::locate(bad, a), None);
+    }
+}
+
+/// A value read at the place another save of the same layout held it is that save's value, from its first bytes, its
+/// pairs at the two places and its last bytes alone, whatever the size of the data before its key list (the game's
+/// vary, and are not always whole entries); a place that is not that hash's pair or the key list's entry inside the
+/// table, a key list cut short, or a file of another format gives none, as `locate` gives none for them.
+#[test]
+fn a_value_read_at_its_place_is_the_files_own() {
+    let (a, b) = (hash(b"Flag_A"), hash(b"Count_B"));
+    let made = |values: &[(u32, u32)], keys: &[u64], data| blank_save_with_data(values, keys, data);
+    let (place, seven) = Save::locate(&made(&[(a, 1), (b, 7)], &[5], 4), b).unwrap();
+    assert_eq!(seven, 7);
+    let read = |d: &[u8], place: Place, len: u64, h: u32| {
+        let at = |o: usize| d.get(o..o + Save::PAIR).unwrap_or(&[]);
+        let tail = &d[d.len().saturating_sub(Save::TAIL)..];
+        Save::value_at(&d[..Save::HEAD.min(d.len())], at(place.at), at(place.keys), tail, place, len, h)
+    };
+    let whole = |d: &[u8]| read(d, place, d.len() as u64, b);
+    for data in [0, 4, 12, 16, 1027] {
+        let new = made(&[(a, 0), (b, 3600)], &[5, 6, 8], data);
+        assert_eq!(whole(&new), Some(3600), "the same layout, another value, {data} bytes of data");
+        assert_eq!(whole(&new), Save::locate(&new, b).map(|p| p.1));
+        // (a key list cut short while the file is written, by part of an entry, a whole one or into the data before
+        //  it: refused by both)
+        for cut in [4, 8, 12, 32, 36] {
+            let short = &new[..new.len() - cut];
+            assert_eq!(Save::locate(short, b), None, "cut by {cut}, {data} bytes of data");
+            assert_eq!(whole(short), None, "cut by {cut}, {data} bytes of data");
+        }
+    }
+    let new = made(&[(a, 0), (b, 3600)], &[5, 6, 8], 4);
+    let len = new.len() as u64;
+    assert_eq!(read(&new, place, len, a), None, "another hash's pair");
+    assert_eq!(read(&new, Place { at: place.at - 8, ..place }, len, b), None, "another place");
+    assert_eq!(read(&new, Place { keys: place.at, ..place }, len, b), None, "a pair that is not the keys' entry");
+    // (a pair whose value is where the key list starts, but which is not its entry: refused)
+    let start = u32::from_le_bytes(new[place.keys + 4..place.keys + 8].try_into().unwrap());
+    let decoy = made(&[(a, start), (b, 3600)], &[5, 6, 8], 4);
+    let not_keys = Place { keys: place.at - 8, ..place };
+    assert_eq!(read(&decoy, not_keys, decoy.len() as u64, b), None, "a's pair, though its value is the keys' start");
+    // (a key list's entry that points inside the table, a place of it outside the table, a place in the header:
+    //  refused, though the rest reads as a whole save's)
+    let mut inside = new.clone();
+    let table_end = u32::from_le_bytes(new[8..12].try_into().unwrap());
+    let into_table = (table_end - 12).to_le_bytes(); // (whole entries from it to the end, as from the real start)
+    inside[place.keys + 4..place.keys + 8].copy_from_slice(&into_table);
+    assert_eq!(whole(&inside), None, "a key list starting inside the table");
+    let mut beyond = new.clone();
+    let start = u32::from_le_bytes(new[place.keys + 4..place.keys + 8].try_into().unwrap()) as usize;
+    beyond[start..start + 8].copy_from_slice(&[KEYS_ENTRY.to_le_bytes(), (start as u32 + 8).to_le_bytes()].concat());
+    assert_eq!(read(&beyond, Place { keys: start, ..place }, len, b), None, "a keys' entry past the table");
+    let mut header = new.clone();
+    header[0x18..0x20].copy_from_slice(&[b.to_le_bytes(), 1u32.to_le_bytes()].concat());
+    assert_eq!(read(&header, Place { at: 0x18, ..place }, len, b), None, "a place in the header");
+    let moved = made(&[(a, 0), (hash(b"New"), 1), (b, 60)], &[], 4);
+    assert_eq!(whole(&moved), None, "a layout with a flag more before it");
+    assert_eq!(read(&new, place, 0x20, b), None, "a table past the file's end");
+    assert_eq!(read(b"save", place, 4, b), None, "another format");
+    let mut other = new.clone();
+    other[..4].copy_from_slice(&0x0403_0201u32.to_le_bytes());
+    assert_eq!(whole(&other), None, "another magic");
+    // (anything after the key list's end: zeros read as `locate` reads them, other bytes refused, so read whole then)
+    let mut after = new.clone();
+    after.extend([0; 8]);
+    assert_eq!(whole(&after), Save::locate(&after, b).map(|p| p.1), "zeros after the key list's end");
+    after.extend([1; 8]);
+    assert_eq!((whole(&after), Save::locate(&after, b).map(|p| p.1)), (None, Some(3600)), "other bytes after it");
+    // (a place half a pair on, whose words are another pair's value and the next's hash: refused as no pair's start)
+    let odd = made(&[(a, b), (b, 1)], &[5], 4);
+    let (first, _) = Save::locate(&odd, a).unwrap();
+    let half = Place { at: first.at + 4, ..first };
+    assert_eq!(read(&odd, half, odd.len() as u64, b), None, "not a pair's start, though it reads as b's");
+    // (a place past the table: refused, though the bytes there read as b's)
+    let mut past = made(&[(a, 0), (b, 3600)], &[5, 6, 8], 8);
+    let end = u32::from_le_bytes(past[8..12].try_into().unwrap()) as usize;
+    past[end..end + 8].copy_from_slice(&[b.to_le_bytes(), 9u32.to_le_bytes()].concat());
+    assert_eq!(read(&past, Place { at: end, ..place }, past.len() as u64, b), None, "a place past the table");
+}

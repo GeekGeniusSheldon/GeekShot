@@ -127,6 +127,16 @@ impl Type {
         }
     }
 
+    /// The record a type names, itself or as a list of it (`T`, `T?`, `list<T>`, `list<T?>`; not `list<T>?`): the
+    /// record a function returning it gives, whose fields may name their features after that function.
+    #[must_use]
+    pub fn record_or_list_of(&self) -> Option<&str> {
+        match self {
+            Type::List(of) => of.record(),
+            other => other.record(),
+        }
+    }
+
     /// The name of a record, enum, unit or handle type.
     #[must_use]
     pub fn name(&self) -> Option<&str> {

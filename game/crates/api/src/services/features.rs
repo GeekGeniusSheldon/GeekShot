@@ -678,6 +678,10 @@ mod tests {
         assert_eq!(host_own("log.info"), Some(true));
         assert_eq!(host_own("files.textSync"), Some(true));
         assert_eq!(host_own("content.flag.saved"), Some(false));
+        // (a field of a record a storage function lists: one of the schema's features, and here, so `has()` and a
+        //  manifest's `requires` find it)
+        let play_time = "storage.saves.slots.playTime";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == play_time), "a slot's play time");
         assert_eq!(host_own("gfx.textures"), Some(true), "texture packs and recipes");
         assert_eq!(host_own("audio.duck"), None);
         assert_eq!(host_own("actors.list"), None);

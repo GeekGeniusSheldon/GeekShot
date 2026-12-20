@@ -216,6 +216,8 @@ pub struct Services {
     pub(crate) natives: RefCell<BTreeMap<ModId, &'static crate::mods::Manifest>>,
     /// The save profile the run plays in (`storage.saves`), as `game_init` chose it ([`Services::set_saves`]).
     pub(crate) saves: RefCell<crate::profiles::Run>,
+    /// What `storage.saves.slots()` read of the saves' play times, kept for its next call.
+    pub(crate) play_times: RefCell<crate::save_start::PlayTimes>,
     /// Features a fake game took away ([`Services::set_removed_features`]).
     removed_features: RefCell<Vec<String>>,
     /// Preview features a fake game has ([`Services::set_previews_on`]).
@@ -311,6 +313,7 @@ impl Services {
             start: RefCell::default(),
             natives: RefCell::default(),
             saves: RefCell::default(),
+            play_times: RefCell::default(),
             removed_features: RefCell::default(),
             previews_on: RefCell::default(),
             features_here: RefCell::default(),

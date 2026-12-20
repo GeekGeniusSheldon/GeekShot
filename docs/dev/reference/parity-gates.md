@@ -194,8 +194,10 @@ file on one side only fails.
   header (a rendering, which a renderer change or a different frame changes, length included). The rest of the header
   (the place, the hearts) is compared, and the picture's size must match. A `caption.sav` not in the layout
   `longshot_saves.py` knows is compared whole.
-- **`progress.sav`'s varying bytes are not known from the source.** If the game keeps a play time or a save count in
-  it, two runs of one build differ there: the noise records those byte ranges per file, and gate 4 leaves out a
+- **`progress.sav`'s varying bytes are not known from the source.** The game keeps a play time in it (the seconds
+  played, the `uint` flag `PlayReport_PlaySecond`, and the seconds in the current map,
+  `PlayReport_StaySecondAtCurrentBanc`: `game/modapi/flag-names.tsv`), and may keep more such counts, so two runs of one
+  build differ there: the noise records those byte ranges per file, and gate 4 leaves out a
   difference that lies wholly inside one of them (more than 64 such bytes in a file, and the noise is not used). Once a first run has found them (below), the ones that are stable
   belong in the script as named fields, as `CAPTION_DATE_KEYS` is for the caption.
 - The saves the run waits for are the game's own autosaves; the bridge's `quit` waits only for a file being written or
