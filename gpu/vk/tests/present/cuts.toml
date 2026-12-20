@@ -127,7 +127,7 @@ replace = [["return renderer_queues_wait_idle() == VK_SUCCESS;", "renderer_queue
 
 [[present_probe_retire.mutant]]
 name = "the whole device waited with the headset session on a queue of its own"
-replace = [["    if (!dev.headset_queue) {\n        const QueueCall named(\"vkDeviceWaitIdle\");", "    {\n        const QueueCall named(\"vkDeviceWaitIdle\");"]]
+replace = [["if (!dev.headset_queue && !g_dlss_async_queue) {", "if (!g_dlss_async_queue) {"]]
 
 [[present_probe.mutant]]
 name = "the reader's thread object kept after its join"

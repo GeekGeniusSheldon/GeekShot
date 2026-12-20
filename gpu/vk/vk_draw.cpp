@@ -4084,7 +4084,7 @@ bool scene_targets_rgba16f() {
 /// The records of a state list of either version, each resolved for this device (none when it is not one). *version: the file's
 /// (0: not a list). Only its pipelines: the compute programs it names (StateRec2::kCompute) have nothing to resolve and are read by
 /// state_list_computes; a kind this build does not know is left out
-std::vector<StateRec> state_list_read(const std::string& path, int* version = nullptr, std::vector<size_t>* psycho_records = nullptr) {
+std::vector<StateRec> state_list_read(const std::string& path, int* version = nullptr, std::vector<size_t>* rgba16f_records = nullptr) {
     std::vector<StateRec> out;
     if (version) *version = 0;
     FILE* f = fopen(path.c_str(), "rb");
@@ -4118,7 +4118,7 @@ std::vector<StateRec> state_list_read(const std::string& path, int* version = nu
                     if (w.color_nvn[k] == NVN_FORMAT_R11G11B10F && w.view_nvn[k] == NVN_FORMAT_R11G11B10F)
                         w.color_nvn[k] = NVN_FORMAT_RGBX16F, any = true;
                 if (any && state_v2_resolve(w, r)) {
-                    if (psycho_records) psycho_records->push_back(out.size());
+                    if (rgba16f_records) rgba16f_records->push_back(out.size());
                     out.push_back(r);
                 }
             }
@@ -4299,26 +4299,26 @@ void state_record_compute(uint64_t key) {
 }
 /// (longshot) The player's own state list as it is now, whole records only (state_mu held, so no record is half written): what
 /// the menu's Save my pipeline list zips (settings/pipeline_list.cpp). *present: whether there is one
-static bool psycho_preparation_notes_ready = false;
+static bool rgba16f_preparation_notes_ready = false;
 
 /// Every pipeline of the state lists (the player's own and the shipped one): its program translated
 /// when the program cache lacks it, then noted in longshot_pipelines.bin for precompile_run to build. RX_VK_NO_STATE_LIST=1: off
 void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_seed = false) {
     const bool preparing = env_on("LONGSHOT_PREPARE_ONLY");
-    if (preparing) psycho_preparation_notes_ready = false;
+    if (preparing) rgba16f_preparation_notes_ready = false;
     if (env_on("RX_VK_NO_STATE_LIST")) return;
     remove((pipe_notes_path().substr(0, pipe_notes_path().find_last_of("\\/") + 1) + "longshot_load_start.txt").c_str());
     remove((pipe_notes_path().substr(0, pipe_notes_path().find_last_of("\\/") + 1) + "longshot_load_start.txt.waited").c_str());   // (a preparation: loads at create are tried again, load_default.h load_fallback_path)
     const auto t0 = std::chrono::steady_clock::now();
     int shipped_version = 0;
     // (the shipped list's compute programs are not pipelines to note: precompile_run keeps them ready, computes_plan)
-    std::vector<size_t> psycho_records;
+    std::vector<size_t> rgba16f_records;
     std::vector<StateRec> recs = state_list_read(state_list_path("longshot_pipeline_states_shipped.bin"), &shipped_version,
-                                                preparing ? &psycho_records : nullptr);
+                                                preparing ? &rgba16f_records : nullptr);
     if (preparing) {
         const auto& start = settings_start();
-        logf("vk: preparation: startup HDR %d, tone mapper %d; PsychoV35 scene pipelines %s, %zu variants accepted from the shipped list",
-             (int)start.hdr, (int)start.hdr_tone_mapper, scene_targets_rgba16f() ? "requested" : "not requested", psycho_records.size());
+        logf("vk: preparation: startup HDR %d, tone mapper %d; RGBA16F scene pipelines %s, %zu variants accepted from the shipped list",
+             (int)start.hdr, (int)start.hdr_tone_mapper, scene_targets_rgba16f() ? "requested" : "not requested", rgba16f_records.size());
     }
     const size_t shipped = recs.size();
     // (the player's own: this build's, and an older build's version 1 list, state_open_locked)
@@ -4460,12 +4460,12 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
         return it->second;
     };
     size_t noted_n = 0, no_variant = 0, noted_mesh = 0, noted_fallback = 0, noted_plain = 0, added = 0;
-    size_t next_psycho_record = 0, psycho_noted = 0;
-    bool psycho_note_failed = false;
+    size_t next_rgba16f_record = 0, rgba16f_noted = 0;
+    bool rgba16f_note_failed = false;
     auto s = std::make_unique<NvnState>();
     for (size_t i = 0; i < recs.size(); i++) {
-        const bool psycho = next_psycho_record < psycho_records.size() && psycho_records[next_psycho_record] == i;
-        if (psycho) ++next_psycho_record;
+        const bool rgba16f = next_rgba16f_record < rgba16f_records.size() && rgba16f_records[next_rgba16f_record] == i;
+        if (rgba16f) ++next_rgba16f_record;
         const StateRec& r = recs[i];
         const uint64_t key = want[rec_program[i]].key;
         if (!key) continue;
@@ -4492,7 +4492,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
         if (!p->layout) ensure_layout(const_cast<Program&>(*p));
         const VkPrimitiveTopology topo = pipeline_topology(*p, (VkPrimitiveTopology)r.topo);   // (the draw's: the fallback's own)
         bool recorded = false;
-        added += pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, psycho ? &recorded : nullptr);
+        added += pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, rgba16f ? &recorded : nullptr);
         if (const Program* alt = specialized(*p, r)) {
             if (!alt->layout) ensure_layout(const_cast<Program&>(*alt));
             const auto alt_topo = pipeline_topology(*alt, (VkPrimitiveTopology)r.topo);
@@ -4500,9 +4500,9 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
             added += pipeline_note(pipeline_key(*alt, *s, at, alt_topo), *alt, *s, at, alt_topo, nullptr, &kept);
             recorded &= kept;
         }
-        if (psycho) {
-            psycho_noted += recorded;
-            psycho_note_failed |= !recorded;
+        if (rgba16f) {
+            rgba16f_noted += recorded;
+            rgba16f_note_failed |= !recorded;
         }
         noted_n++;
         noted_mesh += p->mesh, noted_fallback += p->fallback;
@@ -4513,10 +4513,10 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
          "%zu by nothing bound), %zu whose program variant was not made, in %.1f s", recs.size(), shipped, shipped_version, want.size(),
          made.load(), missing.load(), variant_of.size() - plain_wanted, variants_made.load(), plain_wanted, plain_of.size(), noted_n,
          noted_mesh, noted_fallback, noted_plain, no_variant, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-    if (!psycho_records.empty()) {
-        psycho_preparation_notes_ready = psycho_noted != 0 && !psycho_note_failed;
-        logf("vk: preparation: %zu of %zu accepted PsychoV35 scene variants in the pipeline notes%s",
-             psycho_noted, psycho_records.size(), psycho_note_failed ? "; could not record all resolved pipelines" : "");
+    if (!rgba16f_records.empty()) {
+        rgba16f_preparation_notes_ready = rgba16f_noted != 0 && !rgba16f_note_failed;
+        logf("vk: preparation: %zu of %zu accepted RGBA16F scene variants in the pipeline notes%s",
+             rgba16f_noted, rgba16f_records.size(), rgba16f_note_failed ? "; could not record all resolved pipelines" : "");
     }
     if (variants_missed)
         logf("vk: state list: %zu program variants did not match the variant their records name; translated again", variants_missed.load());
@@ -20136,10 +20136,10 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     // (longshot, RX_VK_LOAD=create: only once every note has been built into the pipeline cache, so that a load from the
     // caches alone never meets a pipeline the prepare should have compiled. The preparation builds them there and lets each go,
     // precompile_warm, and so does a start the marker does not cover: before the game, and never more of them alive than workers)
-    // Psycho preparation needs the bounded warm that saves its cache and records coverage,
+    // The RGBA16F scene's preparation needs the bounded warm that saves its cache and records coverage,
     // even when the player's normal launch keeps its programs ready from Start.
-    const bool prepare_psycho = env_on("LONGSHOT_PREPARE_ONLY") && scene_targets_rgba16f();
-    if (programs_load_at_create() || prepare_psycho) {
+    const bool prepare_rgba16f = env_on("LONGSHOT_PREPARE_ONLY") && scene_targets_rgba16f();
+    if (programs_load_at_create() || prepare_rgba16f) {
         // (the pipeline cache's files dropped at this start, pcache_drop_stale, or its file refused as another driver's,
         // pcache_init, or not used at all, pcache_files_unused: what the marker says is in them is gone. The file read first,
         // so the marker is judged on what it holds)
@@ -20151,7 +20151,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
             remove(precompile_built_path().c_str());
         // (a first start's two passes on the bar as one count: start_steps. The second's steps counted before the warm, which only
         // borrows the programs; a --prepare-shaders run has no second pass, and its warm ends the bar)
-        const bool warms = !precompile_covers_notes() || (prepare_psycho && !precompile_marker_by_preparation());
+        const bool warms = !precompile_covers_notes() || (prepare_rgba16f && !precompile_marker_by_preparation());
         const bool then = warms && !env_on("LONGSHOT_PREPARE_ONLY");
         start_steps::begin(progress, then, then ? program_cache_fallback_steps() : 0);
         if (warms) precompile_warm(progress ? start_steps::warm : nullptr);
@@ -22493,13 +22493,13 @@ bool precompile_covers_notes() {
     if (env_on("LONGSHOT_PREPARE_ONLY")) return n == 3 && rec[2] == compute_warm_plan().coverage();
     return n == 2 || !compute_warm_plan().all;
 }
-void log_psycho_preparation_status() {
+void log_rgba16f_preparation_status() {
     if (!scene_targets_rgba16f()) return;
-    if (psycho_preparation_notes_ready && !prepare_stopped() && precompile_covers_notes() &&
+    if (rgba16f_preparation_notes_ready && !prepare_stopped() && precompile_covers_notes() &&
         precompile_marker_by_preparation()) {
-        logf("vk: preparation: PsychoV35 cache ready for the noted pipelines");
+        logf("vk: preparation: RGBA16F scene cache ready for the noted pipelines");
     } else {
-        logf("vk: preparation: PsychoV35 cache needs refresh (scene pipelines were not recorded or cache coverage was not confirmed)");
+        logf("vk: preparation: RGBA16F scene cache needs refresh (scene pipelines were not recorded or cache coverage was not confirmed)");
     }
 }
 

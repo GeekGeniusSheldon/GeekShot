@@ -129,9 +129,9 @@ TEST_CASE("precompile_warm builds, destroys and keeps nothing; precompile_run wa
     CHECK(src_has(gave_up, "precompile_built_write(refs.size(), compute_warm_plan().coverage());"));
     const size_t r = src_at(draw, "void precompile_run(void (*progress)(size_t done, size_t total)) {");
     const std::string run = draw.substr(r, draw.find("const auto t0 = std::chrono::steady_clock::now();", r) - r);
-    src_has_all(run, {"const bool prepare_psycho = env_on(\"LONGSHOT_PREPARE_ONLY\") && scene_targets_rgba16f();",
-                      "if (programs_load_at_create() || prepare_psycho) {",
-                      "const bool warms = !precompile_covers_notes() || (prepare_psycho && !precompile_marker_by_preparation());",
+    src_has_all(run, {"const bool prepare_rgba16f = env_on(\"LONGSHOT_PREPARE_ONLY\") && scene_targets_rgba16f();",
+                      "if (programs_load_at_create() || prepare_rgba16f) {",
+                      "const bool warms = !precompile_covers_notes() || (prepare_rgba16f && !precompile_marker_by_preparation());",
                       "if (warms) precompile_warm(progress ? start_steps::warm : nullptr);",
                       "if (precompile_covers_notes() && !(warms && env_on(\"LONGSHOT_PREPARE_ONLY\"))) {",
                       "if (prepare_stopped() || env_on(\"LONGSHOT_PREPARE_ONLY\")) return;",

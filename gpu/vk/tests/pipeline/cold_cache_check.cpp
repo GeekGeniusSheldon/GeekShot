@@ -171,7 +171,7 @@ TEST_CASE("a lost sample is asked of our cache without a compile, and runs the w
     REQUIRE(at != std::string::npos);
     const size_t if_at = run.rfind("if (", at);
     CHECK(src_has(run.substr(if_at, at - if_at), "!env_on(\"LONGSHOT_PREPARE_ONLY\")"));
-    CHECK(at < src_at(run, "const bool warms = !precompile_covers_notes() || (prepare_psycho && !precompile_marker_by_preparation());"));
+    CHECK(at < src_at(run, "const bool warms = !precompile_covers_notes() || (prepare_rgba16f && !precompile_marker_by_preparation());"));
     CHECK(src_has(run, "if (warms) precompile_warm("));
     CHECK(src_has(run.substr(at, 120), "remove(precompile_built_path().c_str());"));
 }

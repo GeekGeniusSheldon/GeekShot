@@ -167,6 +167,13 @@ namespace fps_stats { constexpr int kRtGpu = 0; }
 struct FpsRtWait { explicit FpsRtWait(int) {} };
 [[maybe_unused]] static int64_t st_wait_ns;
 static uint64_t rec_part_next;
+// (RX_VK_ASYNC_DLSS off: no job due, no frame's tail held)
+static constexpr bool frame_tail_open = false;
+static bool dlss_async_on() { return false; }
+static uint64_t dlss_async_rec_sent() { return 0; }
+static void dlss_async_due(uint64_t) {}
+static bool memory_tail_open() { return false; }
+static void memory_tail_begin() { fail("a frame's tail begun with async DLSS off"); }
 static struct { int (*ab_value)(const char*, int); } *host = nullptr;
 static void occ_collect() {}
 static void gpu_time_collect(Recording&) {}

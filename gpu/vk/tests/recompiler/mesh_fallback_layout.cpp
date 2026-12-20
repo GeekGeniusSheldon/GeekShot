@@ -253,21 +253,30 @@ TEST_CASE("every layout's modules validate; aos is the unset layout's, soa and p
         CHECK(spirv_valid(e.path().string()));
     }
     CHECK(count > 0);
-    // Both fixtures already contain one select. Only primitive lines need a corner division and another select.
+    // Both fixtures already contain one select. Only primitive lines need a corner division and another select. Every module
+    // divides the draw's records area by its record's words twice (FallbackFit: the allocator's test and the records' writes)
     const auto vertex = spv_instructions(spv_read(dir / "tri-pos-first-soa-mesh.spv"));
     const auto primitive = spv_instructions(spv_read(dir / "tri-pos-later-prim-soa-mesh.spv"));
-    CHECK(spv_count(vertex, u32(spv::Op::OpUDiv)) == 0);
-    CHECK(spv_count(primitive, u32(spv::Op::OpUDiv)) == 1);
-    for (const SpvInst& div : primitive) {
-        if (div.op != u32(spv::Op::OpUDiv)) continue;
-        REQUIRE(div.args.size() == 4);
-        CHECK(std::any_of(primitive.begin(), primitive.end(), [&](const SpvInst& load) {
-            return load.op == u32(spv::Op::OpLoad) && load.args.size() >= 3 && load.args[1] == div.args[2];
-        }));
-        CHECK(std::any_of(primitive.begin(), primitive.end(), [&](const SpvInst& c) {
-            return c.op == u32(spv::Op::OpConstant) && c.args.size() == 3 && c.args[1] == div.args[3] && c.args[2] == 3;
-        }));
-    }
+    const auto divisors = [](const std::vector<SpvInst>& module) {   // (each division's constant, of a word just loaded)
+        std::vector<u32> out;
+        for (const SpvInst& div : module) {
+            if (div.op != u32(spv::Op::OpUDiv)) continue;
+            REQUIRE(div.args.size() == 4);
+            CHECK(std::any_of(module.begin(), module.end(), [&](const SpvInst& load) {
+                return load.op == u32(spv::Op::OpLoad) && load.args.size() >= 3 && load.args[1] == div.args[2];
+            }));
+            const auto c = std::find_if(module.begin(), module.end(), [&](const SpvInst& c) {
+                return c.op == u32(spv::Op::OpConstant) && c.args.size() == 3 && c.args[1] == div.args[3];
+            });
+            REQUIRE(c != module.end());
+            out.push_back(c->args[2]);
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const std::vector<u32> vertex_by = divisors(vertex), primitive_by = divisors(primitive);
+    CHECK(vertex_by == std::vector<u32>{11, 11});          // (a validity word and ten vertex lines)
+    CHECK(primitive_by == std::vector<u32>{3, 12, 12});   // (the corners; the same and a primitive line)
     // (longshot, MeshCountDraws: the census's area need adds one select to each)
     CHECK(spv_count(vertex, u32(spv::Op::OpSelect)) == 2);
     CHECK(spv_count(primitive, u32(spv::Op::OpSelect)) == 3);

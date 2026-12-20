@@ -12,6 +12,7 @@
 // pictures are (kept when a check fails). LS_GPU=1 only (lavapipe in CI, with the validation layer: the runtime's own
 // Vulkan use is checked there).
 #include <vulkan/vulkan.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>

@@ -33,9 +33,9 @@ TEST_CASE("the original and specialized programs get distinct notes for the same
     const Program* p = &stock;
     const State r{};
     const int state = 0, *s = &state, at = 0;
-    const bool psycho = true;
-    bool psycho_note_failed = false;
-    size_t added = 0, psycho_noted = 0;
+    const bool rgba16f = true;
+    bool rgba16f_note_failed = false;
+    size_t added = 0, rgba16f_noted = 0;
     std::vector<uint64_t> notes;
     const auto ensure_layout = [](Program&) {};
     const auto pipeline_topology = [](const Program&, int t) { return t; };
@@ -50,7 +50,7 @@ TEST_CASE("the original and specialized programs get distinct notes for the same
 #include "cut/prepared_draw_notes.inc"
     CHECK(notes == std::vector<uint64_t>({17, 18}));
     CHECK(added == 2);
-    CHECK(psycho_noted == 1);
-    CHECK_FALSE(psycho_note_failed);
+    CHECK(rgba16f_noted == 1);
+    CHECK_FALSE(rgba16f_note_failed);
 }
 } // namespace

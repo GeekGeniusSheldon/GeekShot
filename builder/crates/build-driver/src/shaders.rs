@@ -296,6 +296,14 @@ fn new_faults(path: &Path, before: &str) -> usize {
     now.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#') && !had.contains(l)).count()
 }
 
+/// Whether a line is the renderer's word that the RGBA16F scene's pipelines are in its cache. Two wordings: a game folder
+/// built before the renderer stopped naming the tone mapper is prepared by this builder too (`dev prepare`)
+fn says_scene_ready(message: &str) -> bool {
+    ["RGBA16F scene cache", "PsychoV35 cache"]
+        .iter()
+        .any(|cache| message.trim_end().ends_with(&format!("vk: preparation: {cache} ready for the noted pipelines")))
+}
+
 /// [`prepare`]'s runs under the supervisor, each line of theirs (and the supervisor's) given to `line`, each run's
 /// game process given to `started` as it starts (the memory gate's ticket then counts what it holds, not its whole
 /// need on top), until `stop` says the build stopped: `Err` says why the shaders were not prepared. `cache`: the shader
@@ -326,7 +334,7 @@ fn supervised(
     let psycho_expected = scene_preparation_mode(folder, profile, &crate::env) == Some(PreparationMode::CurveRgba16f);
     let psycho_ready = std::cell::Cell::new(false);
     let report = |stream, message: &str| {
-        if message.trim_end().ends_with("vk: preparation: PsychoV35 cache ready for the noted pipelines") {
+        if says_scene_ready(message) {
             psycho_ready.set(true);
         }
         if message.contains("vk: program cache ")
@@ -2196,6 +2204,16 @@ mod tests {
         (out, finish, module, driver)
     }
 
+    #[test]
+    fn the_scene_is_ready_in_todays_words_and_an_older_renderers() {
+        for cache in ["RGBA16F scene cache", "PsychoV35 cache"] {
+            let line = |end: &str| format!("[hos host] vk: preparation: {cache} {end}\r\n");
+            assert!(says_scene_ready(&line("ready for the noted pipelines")), "{cache}");
+            assert!(!says_scene_ready(&line("needs refresh (scene pipelines were not recorded)")), "{cache}");
+        }
+        assert!(!says_scene_ready("vk: preparation: ready for the noted pipelines"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_early_preparation_runs_in_its_staging_folder_and_its_caches_are_moved_into_the_game_folder() {
@@ -2210,7 +2228,7 @@ mod tests {
         );
         let fixture = fixture.replace(
             "echo '@@done shaders'",
-            "echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'\necho '@@done shaders'",
+            "echo 'vk: preparation: RGBA16F scene cache ready for the noted pipelines'\necho '@@done shaders'",
         );
         std::fs::write(&driver, fixture).unwrap();
         let staging = out.parent().unwrap().join("work/prepare");

@@ -10,3 +10,4 @@ extern uint8_t *fake_heap;
 extern uint64_t hos_heap_size;
 void hos_log(const char *fmt, ...);
 int64_t hos_now_ns(void);
+int hos_gyro_aim_take_camera_turn(void);

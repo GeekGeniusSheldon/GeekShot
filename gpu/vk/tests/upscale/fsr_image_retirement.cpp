@@ -37,13 +37,13 @@ void destroy_image(VkImage image, VmaAllocation) {
 }
 }
 // Keep submission code real; the queue executes captured command buffers only on advance().
-struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; size_t upload_idx = 0; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; };
+struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; size_t upload_idx = 0; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; bool frame_tail = false, in_order = false; uint64_t dlss_job = 0; };
 Recording* up_rec = nullptr;
 struct {
     std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
     std::atomic<bool> active{false};
 } part_adaptive_check;   // (vk_replay.cpp: RX_VK_PART_ADAPTIVE=check)
-Recording* rec_cur = nullptr;
+Recording *rec_cur = nullptr, *rec_ending = nullptr;
 uint64_t done_max = 20, oldest = UINT64_MAX, rec_seq = 0, batch_next = 0, batch_flushed = 0;
 VkSemaphore rec_timeline = reinterpret_cast<VkSemaphore>(uintptr_t(2));
 VkSemaphore batch_tl = reinterpret_cast<VkSemaphore>(uintptr_t(3));
@@ -135,6 +135,11 @@ void occ_copy_part(VkCommandBuffer) {}
 // (vk_replay.cpp, RX_VK_RECORDER_PARTS: a part's end and submit for the recorder thread, never asked for here: rec::parts_wanted)
 struct PartSubmit { Recording* r; uint64_t value, seq, reflex; bool uploads, signal_value, upload_begun; };
 void post_part_submit(const PartSubmit&) { need(false, "a part handed to a recorder thread"); }
+// (RX_VK_ASYNC_DLSS off: no job due, no frame's tail held)
+bool memory_tail_open() { return false; }
+bool memory_tail_end() { return true; }
+void dlss_async_add_wait(const Recording&, VkSubmitInfo2&, VkSemaphoreSubmitInfo (&)[2]) {}
+VkResult frame_tail_submit(const VkSubmitInfo2& si, VkFence fence, bool, bool) { return submit_or_retry(si, fence); }
 #include "cut/fsr_ret_replay.inc"
 #include "cut/dsv_submit.inc"
 #include "cut/fsr_ret_finish.inc"

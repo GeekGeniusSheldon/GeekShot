@@ -2395,7 +2395,7 @@ bool started_up() {
         // (the run archives this preparation filled saved now: its windowless end never reaches the renderer's close)
         vkx::metal_archives.close();
 #endif
-        log_psycho_preparation_status();
+        log_rgba16f_preparation_status();
         program_cache_publish();   // (the next game folder begins from it: vk_progcache.cpp seed_path)
         remove(skipped_path().c_str());
         if (prepare_left_workers() || driver_faults() > 0) {   // (exit() would unload a driver that may still hold workers)

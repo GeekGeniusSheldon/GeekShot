@@ -59,7 +59,7 @@ std::vector<std::pair<uint64_t, uint64_t>> compute_variants_learned();
 /// Whether every note there is now was built into the pipeline cache by a precompile that finished (precompile_run): a load from
 /// the caches alone then never finds one the prepare should have compiled
 bool precompile_covers_notes();
-/// Report the selected PsychoV35 scene preparation after saving the cache.
-void log_psycho_preparation_status();
+/// Report the selected RGBA16F scene preparation after saving the cache.
+void log_rgba16f_preparation_status();
 
 } // namespace mkwvk

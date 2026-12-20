@@ -112,7 +112,7 @@ struct Use { BufferRef ref;std::vector<uint8_t> expected; };
 std::vector<Use> pending;
 // A slot is recycled through the actual wait/begin functions, not a CPU frame count.
 void read_pending();
-struct Recording { int slot=0; VkCommandBuffer cmd{},upload{}; std::vector<VkCommandBuffer> upload_bufs{}; size_t upload_idx=0; VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; };
+struct Recording { int slot=0; VkCommandBuffer cmd{},upload{}; std::vector<VkCommandBuffer> upload_bufs{}; size_t upload_idx=0; VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; bool frame_tail = false, in_order = false; uint64_t dlss_job = 0; };
 thread_local Recording* up_rec=nullptr;
 struct {
     std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
@@ -127,6 +127,17 @@ uint64_t rec_part_next=0;   // (the readback's part numbers: gpu/vk/vk_replay.cp
 VkSemaphore batch_tl{};uint64_t batch_flushed=0;int flush_reason=0;constexpr int FR_SLOT=1;
 int64_t st_wait_ns=0;
 #define PROF(x) ((void)0)
+// (how far the batches are known flushed and done: nothing known here, so each held batch is flushed and waited for)
+std::atomic<uint64_t> batch_flushed_seen{0},batch_done_seen{0};
+void batch_done_note(uint64_t){}
+bool batch_done_poll(uint64_t*){return false;}
+// (RX_VK_ASYNC_DLSS off: no job due, no frame's tail held)
+constexpr bool frame_tail_open=false;
+bool dlss_async_on(){return false;}
+uint64_t dlss_async_rec_sent(){return 0;}
+void dlss_async_due(uint64_t){}
+bool memory_tail_open(){return false;}
+void memory_tail_begin(){}
 void queue_flush_locked(){batch_flushed=1;}
 void gpu_time_collect(Recording&){} void gprof_collect(int){} void gpu_time_begin(Recording&){}
 void occ_collect(){}   // (vk_replay.cpp: the occlusion counts' harvest, RX_VK_OCC_QUERIES)

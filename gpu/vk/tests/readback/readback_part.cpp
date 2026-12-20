@@ -20,6 +20,7 @@ namespace {
 static int objs[4];
 struct Dev { VkDevice device = (VkDevice)&objs[0]; } dev;
 VkSemaphore rec_timeline = (VkSemaphore)&objs[1], timeline = (VkSemaphore)&objs[2];
+static const VkSemaphore& rec_done_semaphore(uint64_t) { return rec_timeline; }   // (RX_VK_ASYNC_DLSS off: no submit passes a held tail)
 struct Recording { uint64_t value = 0, part = 0; };
 std::mutex rec_map_mu;
 std::map<uint64_t, uint64_t> value_rec, part_rec;
@@ -299,5 +300,5 @@ TEST_CASE("the readback's wiring: its settle before the lookup, the CPU signal's
     CHECK(noted == 9);   // (changed: look at each again)
     const std::regex copy(R"(vkCmdCopyBuffer\([^,]+, (?:p|pp)(?:->|\.)buffer, [^,]+)");
     CHECK(std::distance(std::sregex_iterator(memory.begin(), memory.end(), copy), std::sregex_iterator()) == 6);
-    CHECK(src_count(memory, "note_in_place_read(!mirror_upload);") == 3);   // (longshot: and gpu_buffer_bind_imported, Widen8)
+    CHECK(src_count(memory, "note_in_place_read(!mirror_upload);") == 4);   // (longshot: and gpu_buffer_bind_imported, Widen8; the span memo's hit)
 }

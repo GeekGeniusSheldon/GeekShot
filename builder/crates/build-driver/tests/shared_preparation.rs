@@ -158,11 +158,12 @@ while [ $# -gt 0 ]; do
 done
 cat "$LONGSHOT_PROFILE/settings/settings.ini" >> "$LONGSHOT_SHADER_CACHE/seen"
 if [ -f "$LONGSHOT_SHADER_CACHE/retry" ] && [ "$from" = 0 ]; then
-    echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'
+    echo 'vk: preparation: RGBA16F scene cache ready for the noted pipelines'
     printf 'run 10de 0a0b0c0d 0\nb 1 compute 10de 0a0b0c0d 00000000000000aa 0000000000000000\n' >> "$journal"
     kill -9 $$
 fi
 if [ -f "$LONGSHOT_SHADER_CACHE/ready" ]; then
+    # (as a renderer from before the line was renamed says it; the crashed attempt above says it as today's does)
     echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'
 fi
 echo '@@done shaders'
