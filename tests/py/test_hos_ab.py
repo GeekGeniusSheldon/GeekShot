@@ -45,6 +45,7 @@ WIRED = {
     "RX_VK_MESH_CONV": "gpu/vk/vk_draw.cpp",
     "RX_VK_FALLBACK_OVERLAP": "gpu/vk/vk_draw.cpp",
     "RX_VK_TEX_BTREE_GET_FAST": "gpu/vk/vk_texture.cpp",
+    "RX_VK_DISPATCH_WAIT": "gpu/vk/vk_texture.cpp",
     "RX_VK_PART_ADAPTIVE": "gpu/vk/vk_main.cpp",
     "RX_VK_PIPE_FAST": "gpu/vk/vk_draw.cpp",
     "RX_VK_RECORDER_FAST": "gpu/vk/vk_replay.cpp",
