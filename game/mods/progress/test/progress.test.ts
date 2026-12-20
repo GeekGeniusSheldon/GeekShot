@@ -1825,6 +1825,85 @@ export default {
     assert.ok(/Gerudo Valley[\s\S]*(Cliff Chest[\s\S]*Waterfall|Waterfall[\s\S]*Cliff Chest)/.test(text), "title, then the legend: " + text.slice(0, 400));
   },
 
+  // (the map's reads came after the page was drawn without them: drawn again with the same props, the page kept its
+  //  empty Map, the legend beside nothing; and before the save was read, a black page between the Map's parchment and
+  //  this one)
+  "the Map layout draws its map once its reads come, on its parchment from the first frame": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await game.frames(1);
+    // (the parchment's Canvas, the only one of the page: its box paper-coloured before the Canvas has a size)
+    const [parchment] = game.ui.findAll({ kind: "Canvas" });
+    assert.ok(parchment, "the parchment from the first frame: " + game.ui.text().slice(0, 200));
+    assert.deepEqual(game.ui.look(parchment.parent!).background, game.ui.color("#dcc79b"), "paper under it, not black");
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "the area's map beside its legend");
+  },
+
+  // (the picture drawn a third larger than its room to cut its paper margins, nothing cut: the map over the title)
+  "the Map layout's map stays in its room, under the title and beside the legend": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    // (the made-up frame has no `drawn` part: all of its picture is the map, all of it shown)
+    const [picture] = game.ui.findAll({ kind: "Image" }), p = game.ui.layout(picture);
+    const title = game.ui.layout(game.ui.findAll("Gerudo Valley").at(-1)!);
+    const legend = game.ui.layout(game.ui.findAll("Cliff Chest").at(-1)!);
+    assert.ok(p.y >= title.y + title.height, `under the title: ${JSON.stringify([p, title])}`);
+    assert.ok(p.x + p.width <= legend.x, `left of the legend: ${JSON.stringify([p, legend])}`);
+    assert.ok(Math.abs(p.width - p.height) < 1, `its proportions kept (the frame's square): ${JSON.stringify(p)}`);
+  },
+
+  // (the Lost Woods' picture alone is woods without a way: the page draws the Progress window's ways and names over it)
+  "the Map layout draws the Lost Woods' ways and names over their picture, as the Progress window does": async (game, assert) => {
+    const WOOD = "LostWood_Adult";
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [WOOD]: [] }, mapFrames: { [WOOD]: { location: "LostWood",
+      picture: `${WOOD}_00`, left: -1200, right: 400, top: -1400, bottom: 200 } } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    game.enterMap(WOOD);
+    await game.frames(2);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "An exit that leads back to");
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "their picture");
+    // (the way through, in its green)
+    const green = JSON.stringify(game.ui.color("#5ed36a"));
+    const ways = game.ui.findAll({ kind: "Canvas" }).filter((n) => game.ui.canvas(n).some((d) => d.op === "path"
+      && JSON.stringify((d as { stroke?: unknown }).stroke) === green));
+    assert.equal(ways.length, 1, "their ways drawn over it");
+    assert.ok(game.ui.text().includes("Sacred Grove"), "their names: " + game.ui.text().slice(0, 300));
+  },
+
+  // (a visit left with its map's read pending: the next visit let that read go, and the page, drawn again with the same
+  //  props, asked no other: its Map stayed empty)
+  "the Map layout draws its map on a visit after one left before its read came": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 0, "its read not come yet");
+    game.menu.closePause();
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "the area's map on the next visit");
+  },
+
   // (the Map layout's reads: one that came kept, a failed fallback's included, which shared.ts's caches leave out;
   //  asked once a visit, a failure too, not at each drawing)
   "the Map layout keeps each read that comes, and asks once a visit": async (_game, assert) => {

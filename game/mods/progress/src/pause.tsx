@@ -16,8 +16,9 @@ import { every } from "longshot/time";
 import { areaKnown, areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy, catalogueNow, follow,
   hereNow, linkSeenNow, load, onChange, onMarks, placeName, positionsNow, seeLink, statesNow, textsNow } from "./shared.ts";
 import type { AreaMap, Place } from "./shared.ts";
-import { KIND_ICONS, KeptReads, STORY, areaMaps, bestMap, groups, kindOf, mapAreaOf, mapIconOf, mapPoints, nearestFirst,
-  nextStep, placeIn, withoutPlace, zones } from "./view.ts";
+import { KIND_ICONS, KeptReads, STORY, WOODS, WOODS_AREA, areaMaps, bestMap, drawnWith, fitted, groups, kindOf, mapAreaOf, mapIconOf,
+  mapPoints, nearestFirst, nextStep, onFrame, placeIn, withoutPlace, woodsFit, woodsHidden, zones } from "./view.ts";
+import { drawWoods, hasItem, woodsLabels } from "./woods.tsx";
 import type { Catalogue, State } from "./view.ts";
 
 /** The layouts of the row, by its value (0: no page) */
@@ -77,7 +78,7 @@ const s = styles({
   cHead: { flexDirection: "column", alignItems: "center", flexShrink: 0 },
   cIn: { flexDirection: "row", flexGrow: 1, flexShrink: 1, minSize: { height: 0 }, gap: 30 },
   cTitle: { fontSize: 56, color: PAPER_INK, fontWeight: 500 },
-  cRoom: { flexGrow: 1, flexShrink: 1, minSize: { width: 0, height: 0 }, alignItems: "center", justifyContent: "center" },
+  cRoom: { flexGrow: 1, flexShrink: 1, minSize: { width: 0, height: 0 }, overflow: "clip" },
   cLegend: { flexDirection: "column", gap: 6, size: { width: 520 }, flexShrink: 0, justifyContent: "center" },
   legendRow: { flexDirection: "row", alignItems: "center", gap: 16, size: { height: 76 }, padding: { left: 22, right: 22 } },
   legendName: { fontSize: 28, color: PAPER_INK },
@@ -448,8 +449,10 @@ function CountersPage({ c, states, area }: { c: Catalogue; states: State[]; area
 // ---- Map: the area's map on the Map's parchment
 
 /** The Map layout's reads by area and Link's age, kept as they come (KeptReads): emptied as the page is entered, so a
- *  visit reads again, once, what shared.ts's caches lack */
-const mapReads = new KeptReads<{ maps: AreaMap[]; places: ReadonlyMap<string, readonly Place[]> }>(() => redraw());
+ *  visit reads again, once, what shared.ts's caches lack; `mapsCame` counts those come, a prop of the layouts: drawn
+ *  again with the same props, the page kept its Map as it was, without the map a read brought */
+let mapsCame = 0;
+const mapReads = new KeptReads<{ maps: AreaMap[]; places: ReadonlyMap<string, readonly Place[]> }>(() => { mapsCame++; redraw(); });
 
 /** The area's best map and its points (null until read: the read draws the page again) */
 function areaMap(c: Catalogue, area: string, lines: readonly number[]) {
@@ -466,18 +469,20 @@ function areaMap(c: Catalogue, area: string, lines: readonly number[]) {
   if (!choices.length)
     return null;
   const f = choices[bestMap(choices.map((m) => m.frame), (fr) => mapPoints(c, all, at, fr))].frame;
-  return f.picture ? { picture: f.picture, aspect: (f.right - f.left) / (f.bottom - f.top), points: mapPoints(c, lines, at, f) } : null;
+  return f.picture ? { frame: f, picture: f.picture, aspect: Math.abs((f.right - f.left) / (f.bottom - f.top)), drawn: f.drawn,
+    points: mapPoints(c, lines, at, f) } : null;
 }
 
-const fit = (aspect: number, W: number, H: number): [number, number] => (aspect >= W / H ? [W, W / aspect] : [H * aspect, H]);
-/** The game's map pictures have wide paper margins: drawn this much larger, their margins cut */
-const MARGINS = 1.32;
+/** Room kept round the map, past fitted's own, for the selected point's ring (40 px from its centre): a point at its
+ *  edge stays whole in the map's room, which cuts what passes it */
+const ICON_ROOM = 28;
 
 /** The Map's parchment, under the whole frame: darker towards its sides, torn there */
 function Parchment(): UiElement {
   const [sz, onLayout] = useSize();
   return (
-    <Box style={[s.abs, { inset: { left: 0, right: 0, top: -BEYOND, bottom: -BEYOND } }]} onLayout={onLayout}>
+    // (its paper's colour under the drawing: the frames before the size is known are paper too, not the menu's black)
+    <Box style={[s.abs, { inset: { left: 0, right: 0, top: -BEYOND, bottom: -BEYOND }, background: PAPER }]} onLayout={onLayout}>
       <Canvas style={[s.abs, { inset: { left: 0, top: 0 }, size: sz }]} onDraw={(d) => {
         const { width: W, height: H } = sz;
         d.rect({ x: 0, y: 0, w: W, h: H, fill: PAPER });
@@ -500,12 +505,25 @@ function Parchment(): UiElement {
   );
 }
 
-function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: string }): UiElement {
+function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: string; came: number }): UiElement {
   const lines = leftIn(c, states, area).slice(0, 8);
   const [sel, setSel] = useState(lines[0] ?? -1);
   const [room, onRoom] = useSize();
   const map = areaMap(c, area, lines);
-  const [w, h] = (map && room.width ? fit(map.aspect, room.width, room.height) : [0, 0]).map((v) => v * MARGINS);
+  // (the picture's drawn part, grown to its points, fills the room under the title, as the Progress window's map; the
+  //  rest of the picture, its paper margins, passes the room and is cut there, not drawn over the title or the legend)
+  // (the Lost Woods: the Progress window's view of them and its drawing over the picture, their ways and names)
+  const woods = area === WOODS_AREA;
+  const iw = room.width - 2 * ICON_ROOM, ih = room.height - 2 * ICON_ROOM;
+  const r = !map || !room.width ? null
+    : woods ? woodsFit(map.frame, iw, ih) : fitted(iw, ih, map.aspect, drawnWith(map.drawn, map.points));
+  const hidden = woods ? woodsHidden(hasItem) : null;
+  let points = map?.points ?? [];
+  if (woods && map) {
+    // (the Deku Theater's lines are done on its stage, under the ground west of its hole, not at the hole)
+    const [sx, sz] = WOODS.theater.stage, [u, v] = onFrame(map.frame, [sx, 0, sz]);
+    points = points.map((p) => (WOODS.theater.lines.includes(c.lines[p.line].id) ? { ...p, x: u, y: v } : p));
+  }
   return (
     <Box style={s.cPage}>
       <Parchment />
@@ -515,12 +533,16 @@ function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: str
       </Box>
       <Box style={s.cIn}>
         <Box style={s.cRoom} onLayout={onRoom}>
-          {map && w ? (
-            <Box style={{ size: { width: w, height: h }, flexShrink: 0, margin: { left: -(w - w / MARGINS) / 2,
-              right: -(w - w / MARGINS) / 2, top: -(h - h / MARGINS) / 2, bottom: -(h - h / MARGINS) / 2 } }}>
-              <Image map={map.picture} fit="fill" style={[s.abs, { inset: { left: 0, top: 0 }, size: { width: w, height: h } }]} />
-              {map.points.map((p) => (
-                <Box key={`${p.line}`} style={[s.abs, { inset: { left: p.x * w - 26, top: p.y * h - 26 }, size: { width: 52, height: 52 },
+          {map && r ? (
+            <Box style={[s.abs, { inset: { left: ICON_ROOM, top: ICON_ROOM }, size: { width: iw, height: ih } }]}>
+              <Image map={map.picture} fit="fill" style={[s.abs, { inset: { left: r.x, top: r.y }, size: { width: r.w, height: r.h } }]} />
+              {hidden ? (
+                <Canvas style={[s.abs, { inset: { left: 0, top: 0 }, size: { width: iw, height: ih } }]}
+                  onDraw={(d) => drawWoods(d, map.frame, r, hidden)} />
+              ) : null}
+              {hidden ? woodsLabels(map.frame, r, { width: iw, height: ih }, hidden) : null}
+              {points.map((p) => (
+                <Box key={`${p.line}`} style={[s.abs, { inset: { left: r.x + p.x * r.w - 26, top: r.y + p.y * r.h - 26 }, size: { width: 52, height: 52 },
                   alignItems: "center", justifyContent: "center" }]}>
                   {p.line === sel ? (
                     <Canvas style={[s.abs, { inset: { left: -14, top: -14 }, size: { width: 80, height: 80 } }]} onDraw={(d) => {
@@ -561,7 +583,7 @@ function MapPage({ c, states, area }: { c: Catalogue; states: State[]; area: str
 
 // ---- the page
 
-const LAYOUTS: Record<number, (p: { c: Catalogue; states: State[]; area: string }) => UiElement> =
+const LAYOUTS: Record<number, (p: { c: Catalogue; states: State[]; area: string; came: number }) => UiElement> =
   { [LIST]: ListPage, [COUNTERS]: CountersPage, [MAP]: MapPage };
 
 /** The Full layout, main.tsx's: the Progress window's contents, and its turn between the list and the map */
@@ -585,11 +607,14 @@ function pageNow(): UiElement {
     return <Box />;
   const c = catalogueNow(), states = c ? statesNow() : null, Layout = LAYOUTS[layout()];
   // (inside Hyrule Field, Link's area is the nearest line's: none until the map's placements are read)
+  // (the Map layout's on its parchment already: from the Map's own parchment, no black page between them)
   if (!c || !states || !areaKnown(c) || !Layout && layout() !== FULL)
-    return <Box style={s.page}><Text style={s.none}>{brokenWhy() || tGame("Reading the save…")}</Text></Box>;
+    return layout() === MAP
+      ? <Box style={s.page}><Parchment /><Text style={[s.none, { color: PAPER_SOFT }]}>{brokenWhy() || tGame("Reading the save…")}</Text></Box>
+      : <Box style={s.page}><Text style={s.none}>{brokenWhy() || tGame("Reading the save…")}</Text></Box>;
   if (!Layout)
     return full ? grounded(full.view(c, visits)) : <Box />;
-  return grounded(<Layout c={c} states={states} area={hereNow(c)} />);
+  return grounded(<Layout c={c} states={states} area={hereNow(c)} came={mapsCame} />);
 }
 
 /** A ground of its own behind every layout but the Map's parchment: the menu's pane starts a little under the header, a
@@ -668,7 +693,9 @@ export function pausePage(open: () => void, whole: Full): void {
     drawn = true;
     visits++;
     follow("pause", true);
+    // (a new visit draws the Map again too: one left with its read pending, that read let go, would keep its empty map)
     mapReads.clear();
+    mapsCame++;
     if (!catalogueNow())
       void load().then(redraw, redraw);
     redraw();
