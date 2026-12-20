@@ -10,7 +10,7 @@ import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
 import { DOORS, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
   bestMap, drawnWith, firstView, fitted, floorAt, floorOf, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  marks, nearestArea, nearestFirst, onFrame, KeptReads, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
+  marks, nearestArea, nearestFirst, onFrame, KeptReads, placeId, placeIn, placesOf, poesCaught, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
   from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
 import s_de from "../strings/de.json" with { type: "json" };
@@ -339,7 +339,7 @@ export default {
       [{ line: 0, x: 0.5, y: 0.5 }], "its point at the door");
   },
 
-  "while a Big Poe is left, every spawn shows on the map, each for the next one: the save tells not which were caught": async (_game, assert) => {
+  "while a Big Poe is left, the spawns not caught show on the map, each for the next one; every spawn when not known": async (_game, assert) => {
     // (three Big Poes, each catalogue line at a spawn of its own, and a chest)
     const c = cat([...[1, 2, 3].map((n) => ({ id: `poe.hyrule_field.big_poe_${n}`, kind: "poe", placements: [`000000000000000${n}`] })),
       { placements: ["0000000000000009"] }]);
@@ -351,7 +351,19 @@ export default {
     // (one sold: the game counts it, the first line done, but the Poe caught may have been any spawn's)
     const one: State[] = ["done", "available", "available", "available"];
     const spots = poeSpots(c, one, [1, 2, 3]);
-    assert.deepEqual(spots, { line: 1, from: [0, 1, 2] }, "the next Big Poe, at every spawn");
+    assert.deepEqual(spots, { line: 1, of: [0, 1, 2], from: [0, 1, 2] }, "the next Big Poe, at every spawn");
+    // (the save's arrays read: the spawns caught left out, their lines still shown at no place of their own)
+    const caught = poeSpots(c, one, [1, 2, 3], (i) => i === 2);
+    assert.deepEqual(caught, { line: 1, of: [0, 1, 2], from: [0, 1] }, "the third spawn's Big Poe caught: the two others");
+    assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, caught).map((p) => p.spot ?? `line ${p.line}`), [0, 1, "line 3"],
+      "the caught spawn shows for no line");
+    assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, poeSpots(c, one, [1, 2, 3], () => true)), [{ line: 3, x: 0.5, y: 0.75 }],
+      "every spawn caught, a Big Poe left to sell: none on the map");
+    assert.deepEqual(poesCaught([3, 7, 1, -1], [1, 0, 0, 0], ["Empty", "BigPoe", "Empty", "Empty"]), new Set([3, 7]),
+      "sold, or in a bottle: caught; met only (its spot written, no bottle): not");
+    assert.deepEqual(poesCaught([5, -1], [0, 0], [null, "Empty"]), new Set(),
+      "a bottle the enum does not name: not taken for a Poe");
+    assert.equal(poesCaught([1], null, ["Empty"]), null, "an array not read: not known");
     assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, spots),
       [{ line: 1, x: 0.25, y: 0.25, spot: 0 }, { line: 1, x: 0.5, y: 0.25, spot: 1 }, { line: 1, x: 0.75, y: 0.25, spot: 2 },
         { line: 3, x: 0.5, y: 0.75 }],
@@ -1053,6 +1065,50 @@ export default {
     await drawn(game);
     // (past the field's picture: a point on the lake's only)
     assert.ok(game.ui.query({ kind: "Pressable", label: "Grotto" }), `the grotto's chest on the map: ${game.ui.text().slice(-200)}`);
+  },
+
+  // (the save's PoeBigInfoData: a slot's spot, its bottle, whether it was sold; a spot is its placement's PoeBig_FenceID,
+  //  not its rank, so the spots here run the other way)
+  "Hyrule Field's map leaves out the spawns whose Big Poe is bottled or sold; every spawn when the save's arrays are not read": async (game, assert) => {
+    const poes = Array.from({ length: 10 }, (_, i) => ({ id: (0xb0001 + i).toString(16).padStart(16, "0"), actor: "Enemy_Poe_Big",
+      position: [-400 + i * 80, 0, 100] as [number, number, number], params: { PoeBig_FenceID: 10 - i } }));
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: [...FIELD_CHESTS, ...poes] }, mapFrames: FIELD_FRAMES });
+    const bottles = ["A", "B", "C", "D"].map((b) => `PlayerStatus.AssignableItem.BottleInfo.Bottle${b}.BottleItem`);
+    const bottleA = bottles[0];
+    game.setGameDataList({ enums: Object.fromEntries(bottles.map((b) => [b, ["Empty", "BigPoe"]])),
+      enumArrays: { "PoeBigInfoData.BottleType": ["Empty", "BigPoe"] } });
+    game.setSetting("progress_corner", 1);
+    game.enterMap(FIELD, { age: "adult" });
+    // (the game always has the bottles' flags: the map follows them from the start; an enum's value by its name, which
+    //  setFlag's type leaves out)
+    const bottle = (name: string, value: string): FakeGame => game.setFlag(name, value as unknown as number, { kind: "enum" });
+    for (const b of bottles)
+      bottle(b, "Empty");
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await pressKey(game);
+    await untilText(game, "Hyrule Field");
+    game.ui.activate("All");
+    await drawn(game);
+    await chooseArea(game, "Hyrule Field");
+    await tab(game, "tabNext");
+    await drawn(game);
+    // (each spawn shown, by its placement's rank: its point's focus key ends with the index of the line whose placement it
+    //  is, big_poe_<rank>)
+    const lines = await catalogue();
+    const spawns = (): number[] => game.ui.findAll({ kind: "Pressable", label: "Big Poe 1" })
+      .map((n) => lines[Number(String(n.props?.focusKey).split(":").pop())]?.id ?? "")
+      .map((id) => Number(id.replace("poe.hyrule_field.big_poe_", ""))).sort((a, b) => a - b);
+    assert.deepEqual(spawns(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "no array read: every spawn, for the first Big Poe");
+    // (spot 3 sold, 7 in a bottle, 1 met and still about, the rest not met yet)
+    game.setFlag("PoeBigInfoData.FenceId", [3, 7, 1, -1, -1, -1, -1, -1, -1, -1], { kind: "intarray" })
+      .setFlag("PoeBigInfoData.IsCompleted", [true, false, false, false, false, false, false, false, false, false], { kind: "boolarray" })
+      .setFlag("PoeBigInfoData.BottleType", ["Empty", "BigPoe", ...Array(8).fill("Empty")], { kind: "enumarray" });
+    bottle(bottleA, "BigPoe");
+    await game.frames(3);
+    await drawn(game);
+    assert.deepEqual(spawns(), [1, 2, 3, 5, 6, 7, 9, 10],
+      "the placements whose PoeBig_FenceID is 3 or 7 gone (ranks 8 and 4, not 3 and 7), the one met but not caught (spot 1, rank 10) still shown");
   },
 
   // (every area's: one in Gerudo Valley, taken away from Lake Hylia's map)

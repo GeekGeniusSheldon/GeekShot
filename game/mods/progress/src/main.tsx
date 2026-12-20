@@ -26,7 +26,8 @@ import { state as cameraState } from "longshot/camera";
 import { global as store } from "longshot/storage";
 import { every } from "longshot/time";
 import { areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy, catalogueNow, clearMarks, closeWindow, follow, hereNow,
-  isMarked, linkSeenNow, load, markCount, markedSpot, onChange, onMarks, openWindow, placeName, statesNow, textsNow, toggleMark, windowOpen }
+  isMarked, linkSeenNow, load, markCount, markedSpot, onChange, onMarks, openWindow, placeName, poesCaughtNow, statesNow, textsNow,
+  toggleMark, windowOpen }
   from "./shared.ts";
 import type { AreaMap, Place } from "./shared.ts";
 import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf,
@@ -50,6 +51,9 @@ const POINT = 44;
 const POINT_ICON = 36;
 /** The other floors of a dungeon under the one shown: the whole dungeon's picture, this opaque */
 const OTHER_FLOORS = 0.22;
+/** What the bottles hold (as the catalogue reads them): a Big Poe bottled, or let go, changes one, and the map's spawns
+ *  are worked out again */
+const POE_BOTTLES = ["A", "B", "C", "D"].map((b) => `PlayerStatus.AssignableItem.BottleInfo.Bottle${b}.BottleItem`);
 /** The room at a list's right for its scroll bar (the kit draws it 12 px wide at the box's end) */
 const BAR = 14;
 /** The room at the right of the area's name for the List and Map tabs and their keys' caps, in the longest language */
@@ -722,14 +726,16 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onBa
   };
   const [read, setRead] = useState<MapRead | null>(known);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  // (the Lost Woods' ways follow the save's items: drawn again when one of those flags changes, though no line's state
-  //  nor Link's age does, as in a window popped out beside the game)
+  // (the Lost Woods' ways follow the save's items, and the Big Poes' spawns the Poes bottled: drawn again when one of
+  //  those flags changes, though no line's state nor Link's age does, as in a window popped out beside the game)
   const [items, setItems] = useState(0);
   useEffect(() => {
-    if (chosen !== WOODS_AREA)
+    const watched = chosen === WOODS_AREA ? woodsFlags()
+      : c.lines.some((l) => l.kind === "poe" && l.area === chosen) ? POE_BOTTLES : null;
+    if (!watched)
       return;
     try {
-      const sub = flagsChanged.on(() => setItems((n) => n + 1), { flags: woodsFlags() });
+      const sub = flagsChanged.on(() => setItems((n) => n + 1), { flags: watched });
       return () => sub.off();
     } catch {
       // (a build lacking one of the flags: the ways stay as drawn until the window reads again)
@@ -756,16 +762,22 @@ function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onBa
   const lines = useMemo(() => rows.flatMap((r) => ("line" in r ? [r.line] : [])), [rows]);
   // (the maps Link's age and his map give the places; the points worked out again when the map read or they change)
   const maps = areaMaps(mapAreaOf(chosen), adult, g.map ?? null);
-  // (the Big Poes: every spawn for the next one, poeSpots)
-  const pointsOn = (f: AreaMap["frame"], of: readonly number[]): MapPoint[] => (here
-    ? mapPoints(c, of, (l) => placeIn(l, here.places, maps)?.at, f, poeSpots(c, states, of)) : []);
+  // (the Big Poes: the spawns not caught yet for the next one, every spawn when the save's arrays are not read: poeSpots)
+  const caught = poesCaughtNow(), caughtKey = caught ? [...caught].sort((a, b) => a - b).join(",") : "-";
+  const spawnCaught = caught && here ? (line: number): boolean => {
+    const fence = placeIn(c.lines[line], here.places, maps)?.fence;
+    return fence !== undefined && caught.has(fence);
+  } : null;
+  const pointsOn = (f: AreaMap["frame"], of: readonly number[], caught = spawnCaught): MapPoint[] => (here
+    ? mapPoints(c, of, (l) => placeIn(l, here.places, maps)?.at, f, poeSpots(c, states, of, caught)) : []);
   // (of the area's maps, the one that draws most of the area's points, every line's (bestMap): the same picture
-  //  whatever the list shows or the rewards filter leaves out)
+  //  whatever the list shows, the rewards filter or the Big Poes caught leave out)
   const all = useMemo(() => c.lines.flatMap((l, i) => (l.area === chosen ? [i] : [])), [chosen]);
   const frame = useMemo(() => (here?.maps.length
-    ? here.maps[bestMap(here.maps.map((m) => m.frame), (f) => pointsOn(f, all))].frame : null),
+    ? here.maps[bestMap(here.maps.map((m) => m.frame), (f) => pointsOn(f, all, null))].frame : null),
     [here?.maps, here?.places, all, maps.join("|")]);
-  const points = useMemo(() => (frame ? pointsOn(frame, lines) : []), [frame, here?.places, lines, states, maps.join("|")]);
+  const points = useMemo(() => (frame ? pointsOn(frame, lines) : []),
+    [frame, here?.places, lines, states, maps.join("|"), caughtKey]);
   const pickedLine = (rows[pickRow] as { line?: number } | undefined)?.line;
   // (the spawn clicked, of a line shown at several: poeSpots)
   const [spot, setSpot] = useState<number | undefined>(undefined);

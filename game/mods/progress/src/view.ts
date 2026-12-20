@@ -370,15 +370,33 @@ export interface MapPoint {
   spot?: number;
 }
 
-/** The Big Poes on the map: the save tells how many were sold (the Poe Collector's points), never which of the spawns
- *  their Poes were caught at, so while one is left each spawn of its area shows, all of them for the next one (`line`,
- *  the first of `lines` not done; `from`, the lines whose placements are the spawns). Null with none of `lines` left */
-export function poeSpots(c: Catalogue, states: readonly State[], lines: readonly number[]): { line: number; from: number[] } | null {
+/** The Hyrule Field Big Poes' spots caught (1 to 10, a placement's `PoeBig_FenceID`), from the save's
+ *  `PoeBigInfoData` arrays, one slot a Big Poe met: its spot (`FenceId`, written once it appears) counts once its Poe is
+ *  in a bottle (`BottleType`) or sold (`IsCompleted`). Null when an array is not read */
+export function poesCaught(spots: readonly number[] | null, sold: readonly number[] | null,
+  bottles: readonly (string | null)[] | null): Set<number> | null {
+  if (!spots || !sold || !bottles)
+    return null;
+  const out = new Set<number>();
+  spots.forEach((spot, i) => {
+    if (spot > 0 && (sold[i] === 1 || (bottles[i] ?? "Empty") !== "Empty"))
+      out.add(spot);
+  });
+  return out;
+}
+
+/** The Big Poes on the map: their lines count the Poes sold (the Poe Collector's points), not where they were caught,
+ *  so while one is left the spawns of its area show for the next one (`line`, the first of `lines` not done; `of`, the
+ *  lines whose placements are the spawns; `from`, those shown). `caught` (a line's spawn caught, poesCaught's) leaves
+ *  those out; without it (the save's arrays not read) every spawn shows. Null with none of `lines` left */
+export function poeSpots(c: Catalogue, states: readonly State[], lines: readonly number[],
+  caught: ((line: number) => boolean) | null = null): { line: number; of: number[]; from: number[] } | null {
   const left = lines.filter((i) => c.lines[i].kind === "poe" && states[i] !== "done");
   if (!left.length)
     return null;
   const line = Math.min(...left), area = c.lines[line].area;
-  return { line, from: c.lines.flatMap((l, i) => (l.kind === "poe" && l.area === area ? [i] : [])) };
+  const of = c.lines.flatMap((l, i) => (l.kind === "poe" && l.area === area ? [i] : []));
+  return { line, of, from: caught ? of.filter((i) => !caught(i)) : of };
 }
 
 /** The spawn a line's mark on the spot is at, for a line shown at several (a Big Poe: poeSpots): marked from the List,
@@ -571,10 +589,10 @@ export function placeIn<P extends { map: string }>(l: Line, places: ReadonlyMap<
 }
 
 /** The points of `lines` with a place (`at`, placeIn's) on the frame's picture; top to bottom, then left to right.
- *  With `spots` (poeSpots'), the Big Poes' lines show at no place of their own: each spawn shows for the next one */
+ *  With `spots` (poeSpots'), the Big Poes' lines show at no place of their own: each spawn shown shows for the next one */
 export function mapPoints(c: Catalogue, lines: readonly number[],
   at: (l: Line) => readonly [number, number, number] | undefined, f: Frame,
-  spots: { line: number; from: readonly number[] } | null = null): MapPoint[] {
+  spots: { line: number; of: readonly number[]; from: readonly number[] } | null = null): MapPoint[] {
   const out: MapPoint[] = [];
   const put = (line: number, of: number, spot?: number): void => {
     const p = at(c.lines[of]);
@@ -585,7 +603,7 @@ export function mapPoints(c: Catalogue, lines: readonly number[],
       out.push(spot === undefined ? { line, x, y } : { line, x, y, spot });
   };
   for (const line of lines)
-    if (!spots?.from.includes(line))
+    if (!spots?.of.includes(line))
       put(line, line);
   for (const of of spots?.from ?? [])
     put(spots!.line, of, of);
