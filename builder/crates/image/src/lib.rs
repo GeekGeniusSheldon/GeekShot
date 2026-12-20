@@ -119,6 +119,8 @@ struct Meta {
     hooks: Vec<Hook>,
     #[serde(default)]
     exports: BTreeMap<String, u64>,
+    #[serde(default)]
+    entries: Vec<u64>,
 }
 
 /// The image: memory from `base` to `end`, and what the metadata says of it.
@@ -131,6 +133,7 @@ pub struct Image {
     hooks: Vec<Hook>,
     exports: BTreeMap<String, u64>,
     inits: Vec<u64>,
+    entries: Vec<u64>,
 }
 
 impl Image {
@@ -155,7 +158,7 @@ impl Image {
         metas.sort_by_key(|m| m.module.base);
         let inits = metas.iter().map(|m| m.init).collect();
         let modules = metas.into_iter().map(|m| m.module).collect();
-        Ok(Image::new(meta.base, mem, modules)?.with_tables(meta.hooks, meta.exports, inits))
+        Ok(Image::new(meta.base, mem, modules)?.with_tables(meta.hooks, meta.exports, inits).with_entries(meta.entries))
     }
 
     /// An image of `mem` from `base`, with these modules (each module's `.text` within the memory), kept in address
@@ -177,7 +180,7 @@ impl Image {
             )));
         }
         let inits = vec![0; modules.len()];
-        Ok(Image { base, mem, modules, code, hooks: Vec::new(), exports: BTreeMap::new(), inits })
+        Ok(Image { base, mem, modules, code, hooks: Vec::new(), exports: BTreeMap::new(), inits, entries: Vec::new() })
     }
 
     /// This image with the metadata's tables: the host's functions at guest addresses, the exported symbols, and each
@@ -188,6 +191,18 @@ impl Image {
         self.exports = exports;
         self.inits = inits;
         self
+    }
+
+    /// This image with `entries`: where discovery starts a function beyond what the modules' tables say.
+    pub fn with_entries(mut self, entries: Vec<u64>) -> Image {
+        self.entries = entries;
+        self
+    }
+
+    /// Where discovery starts a function beyond what the modules' tables say: the targets of the mod modules' BLs the
+    /// build wrote as B (`game_files::links::unlink`), entries while those BLs were there.
+    pub fn entries(&self) -> &[u64] {
+        &self.entries
     }
 
     /// Each module's DT_INIT, an absolute address (0 for none), in module (address) order.

@@ -165,6 +165,9 @@ pub struct Nso {
     pub relocs: Vec<Reloc>,
     /// The function starts of `.eh_frame_hdr`'s table.
     pub eh_funcs: Vec<u64>,
+    /// Where discovery starts a function beyond what the module's tables say: the targets of the BLs
+    /// [`crate::links::unlink`] wrote as B, entries as BL targets before and kept as entries now.
+    pub entries: Vec<u64>,
 }
 
 use crate::le::{i32_at, u32_at, u64_at};
@@ -283,6 +286,7 @@ impl Nso {
             symbols: Vec::new(),
             relocs: Vec::new(),
             eh_funcs: Vec::new(),
+            entries: Vec::new(),
         };
         nso.read_tables().map_err(|detail| Error::format(&nso.name, detail))?;
         Ok(nso)

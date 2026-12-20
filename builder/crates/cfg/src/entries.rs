@@ -1,8 +1,8 @@
 //! Where discovery starts: the entry candidates of every module (its code start, init and fini, unwind starts, exports,
-//! relocated code addresses, BL targets, init array, and a mod module's MOVZ+MOVK constant added to another register
-//! and called or jumped to, when it is a 4-aligned offset in main), the code addresses the code takes with ADR or
-//! ADRP+ADD outside the unwind-covered functions, the host's functions (the image's hooks), the `.eh_frame_hdr` starts
-//! and the symbol names.
+//! relocated code addresses, BL targets, init array, the targets of a mod module's BLs the image builder wrote as B,
+//! and a mod module's MOVZ+MOVK constant added to another register and called or jumped to, when it is a 4-aligned
+//! offset in main), the code addresses the code takes with ADR or ADRP+ADD outside the unwind-covered functions, the
+//! host's functions (the image's hooks), the `.eh_frame_hdr` starts and the symbol names.
 
 use crate::classify::{Kind, adr, adrp, bl_target, writes};
 use crate::module::{self, ModuleInfo, RelocKind};
@@ -39,8 +39,9 @@ pub fn module_address_refs(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u6
 }
 
 /// The image builder's entry candidates (each module's code start, DT_INIT and DT_FINI, its unwind starts, its
-/// exported functions, every RELATIVE and ABS64 value that lands in code, every BL target, its init array, and a mod
-/// module's MOVZ+MOVK constant added to another register and called or jumped to, when it is a 4-aligned offset in
+/// exported functions, every RELATIVE and ABS64 value that lands in code, every BL target, its init array, the
+/// targets of the mod modules' BLs written as B (`Image::entries`, so such a B is a tail call), and a mod module's
+/// MOVZ+MOVK constant added to another register and called or jumped to, when it is a 4-aligned offset in
 /// main: `mod_address_constants`), the ones in code.
 pub fn candidates(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
     let mut e = BTreeSet::new();
@@ -72,6 +73,7 @@ pub fn candidates(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
         }
     }
     e.extend(mod_address_constants(image, modules));
+    e.extend(image.entries());
     e.retain(|&a| image.in_code(a));
     e
 }

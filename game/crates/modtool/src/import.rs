@@ -650,6 +650,7 @@ mod tests {
             symbols: Vec::new(),
             relocs: Vec::new(),
             eh_funcs: Vec::new(),
+            entries: Vec::new(),
         }
     }
 }

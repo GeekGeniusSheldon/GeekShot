@@ -20,7 +20,8 @@
 //!   stops the build.
 //!
 //! `image.json` says what is where: the modules, their segments and bss, the hooks, the unresolved imports, each
-//! module's init array (relocated), and the exported functions.
+//! module's init array (relocated), the exported functions, and the entries discovery starts at beyond the modules'
+//! tables (`entries`: the targets of the mod modules' BLs written as B, [`take_modules`]).
 
 use build_base::{Error, IoContext, Result};
 use game_files::modules::TOTAL_MAX;
@@ -109,7 +110,8 @@ pub fn load_slot(name: &str) -> usize {
 /// relative relocation is past the address space at the base it would get, that imports a symbol nothing placed before
 /// it exports (and the host's `hle` set does not provide), or whose file would take the modules taken before it past
 /// [`TOTAL_MAX`], is marked left out on `files` and does not take a base, export anything or count towards that room.
-/// The rest are still placed. The game's own modules are not in `files`.
+/// The rest are still placed, each BL in their code whose return address nothing reads written as a B and its target
+/// kept as an entry ([`game_files::links::unlink`]). The game's own modules are not in `files`.
 pub fn take_modules(
     game: &[Nso],
     files: &mut [game_files::modules::ModuleFile],
@@ -144,7 +146,7 @@ pub fn take_modules(
         let base = start + game_room(load_slot(&file.file)) + mods_room;
         let raw =
             std::fs::read(&file.path).map_err(|e| Error::format(file.path.display().to_string(), e.to_string()))?;
-        let nso = Nso::parse(format!("mod{index}.{}", file.file), &raw)?;
+        let mut nso = Nso::parse(format!("mod{index}.{}", file.file), &raw)?;
         let len = raw.len() as u64;
         let why = cannot_place(&nso, base, &exports, &opts.hle).or_else(|| {
             (total.saturating_add(len) > TOTAL_MAX).then(|| {
@@ -156,6 +158,17 @@ pub fn take_modules(
             file.note = why.clone();
             log(format!("exefs: left out  {}/exefs/{} ({why})", file.mod_name, file.file));
             continue;
+        }
+        let jumps = game_files::links::unlink(&mut nso);
+        if !jumps.is_empty() {
+            let at: Vec<String> = jumps.iter().map(|o| format!("+{o:#x}")).collect();
+            let (n, plural) = (jumps.len(), if jumps.len() == 1 { "" } else { "s" });
+            log(format!(
+                "exefs: {}/exefs/{}: {n} BL{plural} whose return address nothing reads built as B ({})",
+                file.mod_name,
+                file.file,
+                at.join(", ")
+            ));
         }
         defined_names(&nso, &mut exports);
         mods_room += eden_size(&nso);
@@ -467,7 +480,8 @@ impl Image {
                 V::Obj(vec![("addr", n(a)), ("c", V::Str(c.clone())), ("sym", V::Str(self.hook_syms[c].clone()))])
             })
             .collect();
-        let top = V::Obj(vec![
+        let entries: Vec<V> = self.modules.iter().flat_map(|p| p.nso.entries.iter().map(|&o| n(p.base + o))).collect();
+        let mut top = vec![
             ("base", n(self.base)),
             ("end", n(self.end)),
             ("tramp_base", n(TRAMP_BASE)),
@@ -485,9 +499,13 @@ impl Image {
                 ),
             ),
             ("exports", V::Map(self.exports.iter().map(|(s, a)| (s.clone(), n(*a))).collect())),
-        ]);
+        ];
+        // (only where a mod's module has one: every other image's file stays as it was)
+        if !entries.is_empty() {
+            top.push(("entries", V::Arr(entries)));
+        }
         let mut out = String::with_capacity(4 << 20);
-        top.write(&mut out);
+        V::Obj(top).write(&mut out);
         out
     }
 

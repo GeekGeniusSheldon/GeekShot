@@ -228,8 +228,12 @@ No version field, dependencies, catalog or per-mod save folders. Code modules (`
 built in when their mod is on, where the console's loader puts them: by file name in the loader's order (rtld, main,
 subsdk0..9, sdk), so a mod's `subsdk9` loads after the game's `subsdk0` and before `sdk`, which moves up
 (`builder/crates/game-files/src/modules.rs`, listed in `exefs_modules.txt`). A mod's `subsdk0` loads after the game's,
-not in its place. Of two mods' modules of one name the later in the list loads; the earlier one's module and its
-mod's code patches are left out, with why. One the build cannot take is left out, with why: it is not a module the loader reads, its
+not in its place. A `BL` in a module's code whose return address no path from its target reads (a helper that jumps back
+into its caller's way out instead of returning) is built as a `B`, which runs as that `BL` does on the console: nothing
+reads the X30 it sets. Lifted as a call, the caller would run its way out twice. The helper stays an entry of the lift,
+which tail-calls it from the `B`. The build log says where (`builder/crates/game-files/src/links.rs`). Of two mods'
+modules of one name the later in the list loads; the earlier one's module and its mod's code patches are left out, with
+why. One the build cannot take is left out, with why: it is not a module the loader reads, its
 layout or a relocation cannot be placed, it uses a system call the host does not have (including one that makes code
 memory at its start-up), or it imports a symbol nothing placed before it exports. `svcQueryMemory` reports each
 module's code, read-only data and data, so a module finds the game's `main` by walking down from its own address. A
