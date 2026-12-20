@@ -87,6 +87,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::byml::Node;
+/// A patch path's parts as a patch file's op reads them (a JSON pointer's: a leading `/` allowed, `~1` and `~0`
+/// unescaped); `None` when it is no path an op takes.
+#[must_use]
+pub fn path_parts(path: &str) -> Option<Vec<String>> {
+    parse::split_path(path).ok()
+}
+
 use crate::json::Json;
 use value::Value;
 

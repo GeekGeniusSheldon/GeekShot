@@ -41,6 +41,7 @@
 mod curve;
 mod declare;
 mod outputs;
+pub mod prop;
 mod raw;
 #[cfg(test)]
 mod vectors;
@@ -304,6 +305,9 @@ struct Decl {
     def: String,
     json: Json,
     spans: raw::Span,
+    /// A prop's declaration as the mod gave it (`content.prop`, which the plan keeps): `def` is then the actor it is
+    /// made as ([`prop`]).
+    given: Option<String>,
 }
 
 impl Decl {
@@ -378,7 +382,13 @@ impl Content {
     /// One declaration of `kind`, `def` its JSON text (an object): its result (a game name, a placement id, a label, a
     /// message file; a patch's is ""), or why it is refused (which field, and what is wrong).
     pub fn declare(&mut self, kind: &str, def: &[u8]) -> Result<String, DeclareError> {
-        let k = Kind::from_name(kind).ok_or_else(|| DeclareError::UnknownKind { kind: kind.to_owned() })?;
+        // (a prop is declared as the actor it is made as, sharing the items' and actors' ids)
+        let is_prop = kind == "prop";
+        let k = if is_prop {
+            Kind::Actor
+        } else {
+            Kind::from_name(kind).ok_or_else(|| DeclareError::UnknownKind { kind: kind.to_owned() })?
+        };
         if self.decls.len() >= DECLS {
             return Err(DeclareError::TooMany);
         }
@@ -404,10 +414,19 @@ impl Content {
                 return Err(DeclareError::IdTaken { id: id.to_owned(), kind: e.kind.name() });
             }
         }
+        if is_prop {
+            let id = id.unwrap_or_default().to_owned();
+            let (name, actor) = prop::check(self, raw::Src { text: &text, json: &d, spans: &spans }, &id)
+                .map_err(|why| DeclareError::Invalid { why })?;
+            let json = json::parse(actor.as_bytes()).map_err(DeclareError::NotJson)?;
+            let spans = raw::spans(actor.as_bytes()).unwrap_or_default();
+            self.decls.push(Decl { kind: k, id, name: name.clone(), def: actor, json, spans, given: Some(text) });
+            return Ok(name);
+        }
         let checked = declare::check(self, k, raw::Src { text: &text, json: &d, spans: &spans })?;
         let id = if k.has_id() { id.unwrap_or_default().to_owned() } else { checked.own_id };
         let name = checked.name.clone();
-        self.decls.push(Decl { kind: k, id, name: checked.name, def: text, json: d, spans });
+        self.decls.push(Decl { kind: k, id, name: checked.name, def: text, json: d, spans, given: None });
         Ok(name)
     }
 
@@ -431,9 +450,9 @@ impl Content {
         for (i, e) in self.decls.iter().enumerate() {
             b.push_str(if i > 0 { "," } else { "" });
             b.push_str("\n  {\"kind\": \"");
-            b.push_str(e.kind.name());
+            b.push_str(if e.given.is_some() { "prop" } else { e.kind.name() });
             b.push_str("\", \"def\": ");
-            b.push_str(&e.def);
+            b.push_str(e.given.as_deref().unwrap_or(&e.def));
             b.push('}');
         }
         b.push_str("\n]}\n");

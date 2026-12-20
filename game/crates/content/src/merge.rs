@@ -58,8 +58,9 @@ use std::rc::Rc;
 
 use crate::byml::Document;
 use crate::fnv::{SEED, mix, mix_str};
+use crate::json::Json;
 use crate::layers::{self, Builder};
-use crate::patch::{OpFailure, Patch, PatchKind, PatchUse};
+use crate::patch::{OpFailure, OpKind, Patch, PatchKind, PatchOp, PatchUse};
 use crate::sarc::{self, Put, PutStatus};
 use crate::text::{self, Tags};
 
@@ -489,6 +490,9 @@ pub struct Merged {
     /// copy's layer, and its changes of members that another copy's change won. What [`Count::archives_merged`] and
     /// [`Count::archive_lost`] add up, path by path.
     pub archives: BTreeMap<String, Vec<(usize, usize)>>,
+    /// The new actors left out (a mesh whose model is not made), by their game names: no row, placement or pack of
+    /// theirs is served, so a mod's name for one must not resolve either.
+    pub not_added: BTreeSet<String>,
 }
 
 pub use crate::plan::is_zs;
@@ -503,6 +507,8 @@ struct Read {
     file: usize,
     patch: Patch,
     text: Vec<u8>,
+    /// Whether it uses one of the mods' new actors ([`actor_used`]), as the file says.
+    uses_new: bool,
 }
 
 /// The step's state while it runs.
@@ -525,6 +531,9 @@ struct Step<'a, 'l, 'b> {
     /// The last packs [`Step::served_pack`] read, by their keys, at most
     /// [`UNPACKED_MAX`] bytes of them; a pack served anew leaves it.
     unpacked: RefCell<VecDeque<(String, Rc<Served>)>>,
+    /// The new actors that draw a mesh, or copy one that does, and have no pack ([`Step::new_packs`]): not added, nor
+    /// the rows and placements the patches give them ([`Step::withhold`]).
+    unmade: BTreeSet<String>,
 }
 
 /// The bytes the layers serve for a path, decoded, and the layer of its top copy (`None`: the game's own).
@@ -627,6 +636,32 @@ struct PutOne {
     data: Vec<u8>,
     /// A member the pack lacks is not added (a carrier other than the archive a member file names).
     only_replace: bool,
+}
+
+/// Members as [`sarc::put`] takes them.
+fn put_list(members: &BTreeMap<String, PutOne>) -> Vec<Put<'_>> {
+    members.iter().map(|(name, p)| Put { name: name.as_str(), data: &p.data, only_replace: p.only_replace }).collect()
+}
+
+/// Which of `names` (new actors' and items' game names) an op of a patch uses: the one a rows op's key is, the one a
+/// placements op's value holds anywhere (the placement's own `Gyaml`, added or changed; what a chest gives), the one a
+/// pause-menu slot added or changed shows (`ActorShort`). A name has its mod's word in it, so no other text is one.
+fn actor_used<'n>(kind: PatchKind, op: &PatchOp, names: &'n BTreeSet<String>) -> Option<&'n str> {
+    fn find<'n>(v: &Json, key: &str, only: Option<&str>, names: &'n BTreeSet<String>) -> Option<&'n str> {
+        match v {
+            Json::String(s) if only.is_none_or(|k| k == key) => names.get(s).map(String::as_str),
+            Json::Array(a) => a.iter().find_map(|v| find(v, key, only, names)),
+            Json::Object(o) => o.iter().find_map(|(k, v)| find(v, k, only, names)),
+            _ => None,
+        }
+    }
+    let key = op.parts.last().map_or("", String::as_str);
+    match kind {
+        PatchKind::Rows => names.get(op.key.as_deref()?).map(String::as_str),
+        PatchKind::Placements => find(op.value.as_ref()?, key, None, names),
+        PatchKind::Keys => find(op.value.as_ref()?, key, Some("ActorShort"), names),
+        _ => None,
+    }
 }
 
 impl Step<'_, '_, '_> {
@@ -1401,9 +1436,8 @@ impl Step<'_, '_, '_> {
         kept
     }
 
-    /// The typed patches: each target's, onto the file the layers serve, or onto the member in every pack that
-    /// carries it.
-    fn patches(&mut self, parts: &Parts) {
+    /// The typed patches read, in the order they are applied; `new`, the mods' new actors.
+    fn read_patches(&mut self, parts: &Parts, new: &BTreeSet<String>) -> Vec<Read> {
         let mut reads: Vec<Read> = Vec::new();
         for (i, f) in parts.patches.iter().enumerate() {
             self.count(f.layer).patch_files += 1;
@@ -1413,7 +1447,10 @@ impl Step<'_, '_, '_> {
             }
             .filter(|t| t.len() < PATCH_MAX);
             match text.as_deref().map(Patch::parse) {
-                Some(Ok(patch)) => reads.push(Read { file: i, patch, text: text.unwrap_or_default() }),
+                Some(Ok(patch)) => {
+                    let uses_new = patch.ops.iter().any(|op| actor_used(patch.kind, op, new).is_some());
+                    reads.push(Read { file: i, patch, text: text.unwrap_or_default(), uses_new });
+                }
                 Some(Err(e)) => {
                     self.count(f.layer).patch_bad += 1;
                     let line = format!("{}'s {} is not a patch file: {e}", (self.names)(f.layer), f.name);
@@ -1431,19 +1468,29 @@ impl Step<'_, '_, '_> {
             let (pa, pb) = (&parts.patches[a.file], &parts.patches[b.file]);
             (layers::key(&a.patch.target), pa.layer, &pa.name).cmp(&(layers::key(&b.patch.target), pb.layer, &pb.name))
         });
+        reads
+    }
+
+    /// The typed patches of `reads` applied: each target's together, onto the file the layers serve, or onto the member
+    /// in every pack that carries it. With `using_new`, the targets a patch uses a new actor in ([`Read::uses_new`]);
+    /// without, the others.
+    fn patches(&mut self, reads: &[Read], parts: &Parts, using_new: bool) {
         let mut at = 0;
         while at < reads.len() {
             let key = layers::key(&reads[at].patch.target);
             let end =
                 reads[at..].iter().position(|r| layers::key(&r.patch.target) != key).map_or(reads.len(), |n| at + n);
             let group: Vec<&Read> = reads[at..end].iter().collect();
+            at = end;
+            if group.iter().any(|r| r.uses_new) != using_new {
+                continue;
+            }
             let target = group[0].patch.target.clone();
             if self.is_file(&target) {
                 self.patch_file(&target, &group, parts);
             } else {
                 self.patch_member(&target, &group, parts);
             }
-            at = end;
         }
     }
 
@@ -1560,9 +1607,53 @@ impl Step<'_, '_, '_> {
         }
     }
 
-    /// The content stages' new packs, each made of the pack the layers serve for the actor it copies, its model and
-    /// animations checked against it, and its skin made after it. A pack that copies another new pack, or takes
-    /// components from one, is made after it ([`copy_order`]): the specs come in their files' order, by name.
+    /// Takes out of the patches the ops that use a new actor [`Step::new_packs`] did not add: its rows, the placements
+    /// of it and those that give it, its pause-menu slots. A placement whose actor a patch changes to it keeps the actor
+    /// it had, and what the patch sets in it after that, made for the new actor, goes too, up to the patch's next change
+    /// of that placement's actor (a later declaration's), which applies as it is.
+    fn withhold(&self, reads: &mut [Read]) {
+        if self.unmade.is_empty() {
+            return;
+        }
+        for r in reads {
+            let kind = r.patch.kind;
+            let mut out = Vec::new();
+            // (the placements whose last change of actor was taken out)
+            let mut left: BTreeSet<u64> = BTreeSet::new();
+            r.patch.ops.retain(|op| {
+                let set = kind == PatchKind::Placements && op.op == OpKind::Set;
+                let swap = set && op.parts.len() == 2 && op.parts[1] == "Gyaml";
+                if let Some(name) = actor_used(kind, op, &self.unmade) {
+                    out.push(name.to_owned());
+                    if swap {
+                        left.insert(op.hash);
+                    }
+                    return false;
+                }
+                if swap {
+                    left.remove(&op.hash);
+                }
+                !(set && left.contains(&op.hash))
+            });
+            // (the made file's key: what was taken out, as the same text makes another file)
+            for name in out {
+                r.text.extend_from_slice(format!("\nwithheld {name}").as_bytes());
+            }
+        }
+    }
+
+    /// A pack as the layers serve it once the members waiting for it ([`Step::write_packs`]) are put in.
+    fn pack_now(&self, rel: &str) -> Option<Vec<u8>> {
+        let (base, _) = self.served(rel)?;
+        let Some((_, members)) = self.puts.get(&layers::key(rel)) else { return Some(base) };
+        Some(sarc::put(&base, &put_list(members), PART_MAX).ok().and_then(|o| o.archive).unwrap_or(base))
+    }
+
+    /// The content stages' new packs, each made of the pack the layers serve for the actor it copies (with the patches
+    /// and members that go into it), its model and animations checked against it, and its skin made before it is served.
+    /// Before the patches that add the new actors' rows and placements: an actor that draws a mesh, or copies one that
+    /// does, and whose pack or model is not made (its shape not in the model, an image that does not decode) gets none
+    /// of them ([`Step::withhold`]), so no map places an actor the game has no pack or model of.
     fn new_packs(&mut self, parts: &Parts) {
         let wants: Vec<Option<(String, Vec<String>)>> = parts
             .packs
@@ -1587,102 +1678,125 @@ impl Step<'_, '_, '_> {
                 self.say(&line);
                 continue;
             };
-            let base_rel = format!("Pack/Actor/{from}.pack.zs");
-            let Some((base, _)) = self.served(&base_rel) else {
-                self.count(np.layer).packs_failed += 1;
-                let line = format!("{}: {name} copies {from}, which the game has no pack of", (self.names)(np.layer));
-                self.say(&line);
+            let mesh = crate::pack::skin(&spec).is_ok_and(|sk| sk.mesh.is_some());
+            if self.new_pack(np, &spec, &name, &from, mesh) {
+                self.count(np.layer).packs += 1;
                 continue;
-            };
-            let made = {
-                let step = &*self;
-                let mut read = |rel: &str| -> Option<Vec<u8>> {
-                    if let Some(file) = rel.strip_prefix("romfs:") {
-                        return rel_ok(file).then(|| step.served(file)).flatten().map(|(data, _)| data);
-                    }
-                    if let Some(actor) = rel.strip_prefix("pack:") {
-                        return step.served(&format!("Pack/Actor/{actor}.pack.zs")).map(|(d, _)| d);
-                    }
-                    if rel == "schema:ainb" {
-                        return step.rom.host(&step.cache_dir.join(crate::ainb::add::SCHEMA_FILE), false);
-                    }
-                    if rel.starts_with("schema:") || !rel_ok(rel) {
-                        return None;
-                    }
-                    step.rom.host(&np.dir.join(rel), false)
-                };
-                crate::pack::make(&base, &spec, &mut read)
-            };
-            let pack = match made {
-                Ok(pack) => pack,
-                Err(e) => {
-                    self.count(np.layer).packs_failed += 1;
-                    let line = format!("{}: the pack of {name} cannot be made: {e}", (self.names)(np.layer));
-                    self.say(&line);
-                    continue;
-                }
-            };
-            let rel = format!("Pack/Actor/{name}.pack.zs");
-            // (the pack's key: its bytes, and the model and animations it is checked against, by what serves them)
-            let mut key = mix(mix_str(mix(SEED, b"longshot content pack 1"), &rel), &pack);
-            let model = model_of(&spec);
-            if let Some((model_rel, game)) = &model {
-                key = mix(key, &self.identity(model_rel).to_le_bytes());
-                // (a game model's pack checked as only the game's own bytes skip the texture check: one made before,
-                // when a mod's file at that path skipped it too, is not taken)
-                if *game {
-                    key = mix_str(key, "game model 2");
-                }
             }
-            for a in spec_lines_of(&spec, "anim ") {
-                key = mix(key, &self.identity(&a).to_le_bytes());
-            }
-            let path = self.made_path(&rel, key);
-            let record = record_path(&path);
-            let existed = self.rom.exists(&path);
-            let note = if existed {
-                // (checked when it was made: its note said again)
-                self.rom.host(&record, false).and_then(|t| check_note(&t)).unwrap_or_default()
-            } else {
-                match self.pack_checks(&spec, &name, &from, &base, &pack, model.as_ref()) {
-                    Ok(note) => note,
-                    Err(why) => {
-                        self.count(np.layer).packs_failed += 1;
-                        let line = format!(
-                            "{}: content: {name} (a copy of {from}) is not added: {why}",
-                            (self.names)(np.layer)
-                        );
-                        self.say(&line);
-                        continue;
-                    }
-                }
-            };
-            if !note.is_empty() {
-                let line = format!("{}: content: {name}: {note}", (self.names)(np.layer));
-                self.say(&line);
-            }
-            // (a game model's texture that is no Tex/ file: looked for at every start, made pack or not, as the
-            // layers that serve textures may change while the pack's key does not)
-            if let Some((model_rel, true)) = &model
-                && let Some(t) = self.game_model_missing_texture(model_rel)
-            {
-                host_sys::log::warn(&format!(
-                    "mods: {}: content: {name}: its game model {model_rel}'s materials name the texture {t}, which is \
-                     no Tex/ file of the game's: the actor is added, as the game finds some of its own models' \
-                     textures otherwise; if it is drawn without that texture, the model is not one to give it",
+            self.count(np.layer).packs_failed += 1;
+            if mesh || self.unmade.contains(&from) {
+                let line = format!(
+                    "{}: content: {name}'s rows, placements and slots are left out with it",
                     (self.names)(np.layer)
-                ));
+                );
+                self.say(&line);
+                self.unmade.insert(name);
             }
-            if !self.serve(&rel, key, &pack) {
-                self.count(np.layer).packs_failed += 1;
-                continue;
-            }
-            if existed || self.rom.write(&record, format!("{CHECK_RECORD}\nnote {note}\n").as_bytes(), false) {
-                self.out.used.insert(record);
-            }
-            self.count(np.layer).packs += 1;
-            self.skin(np, &spec, &name, &from, &base);
         }
+    }
+
+    /// One new pack, `name` of a copy of `from`, made and served: whether it is. What is wrong is said.
+    fn new_pack(&mut self, np: &NewPack, spec: &[u8], name: &str, from: &str, mesh: bool) -> bool {
+        let base_rel = format!("Pack/Actor/{from}.pack.zs");
+        let Some(base) = self.pack_now(&base_rel) else {
+            let line = format!("{}: {name} copies {from}, which the game has no pack of", (self.names)(np.layer));
+            self.say(&line);
+            return false;
+        };
+        let made = {
+            let step = &*self;
+            let mut read = |rel: &str| -> Option<Vec<u8>> {
+                if let Some(file) = rel.strip_prefix("romfs:") {
+                    return rel_ok(file).then(|| step.served(file)).flatten().map(|(data, _)| data);
+                }
+                if let Some(actor) = rel.strip_prefix("pack:") {
+                    return step.pack_now(&format!("Pack/Actor/{actor}.pack.zs"));
+                }
+                if rel == "schema:ainb" {
+                    return step.rom.host(&step.cache_dir.join(crate::ainb::add::SCHEMA_FILE), false);
+                }
+                // (a prop's physics patch, its boxes fitted to its staged mesh: crate::plan::prop)
+                if let Some((material, mesh)) = rel.strip_prefix("box:").and_then(|r| r.split_once(':')) {
+                    let mesh = rel_ok(mesh).then(|| step.rom.host(&np.dir.join(mesh), false)).flatten()?;
+                    return crate::plan::prop::box_patch(material, &mesh);
+                }
+                if rel.starts_with("schema:") || !rel_ok(rel) {
+                    return None;
+                }
+                step.rom.host(&np.dir.join(rel), false)
+            };
+            crate::pack::make(&base, spec, &mut read)
+        };
+        let pack = match made {
+            Ok(pack) => pack,
+            Err(e) => {
+                let line = format!("{}: the pack of {name} cannot be made: {e}", (self.names)(np.layer));
+                self.say(&line);
+                return false;
+            }
+        };
+        let rel = format!("Pack/Actor/{name}.pack.zs");
+        // (the pack's key: its bytes, and the model and animations it is checked against, by what serves them)
+        let mut key = mix(mix_str(mix(SEED, b"longshot content pack 1"), &rel), &pack);
+        let model = model_of(spec);
+        if let Some((model_rel, game)) = &model {
+            key = mix(key, &self.identity(model_rel).to_le_bytes());
+            // (a game model's pack checked as only the game's own bytes skip the texture check: one made before,
+            // when a mod's file at that path skipped it too, is not taken)
+            if *game {
+                key = mix_str(key, "game model 2");
+            }
+        }
+        for a in spec_lines_of(spec, "anim ") {
+            key = mix(key, &self.identity(&a).to_le_bytes());
+        }
+        let path = self.made_path(&rel, key);
+        let record = record_path(&path);
+        let existed = self.rom.exists(&path);
+        let note = if existed {
+            // (checked when it was made: its note said again)
+            self.rom.host(&record, false).and_then(|t| check_note(&t)).unwrap_or_default()
+        } else {
+            match self.pack_checks(spec, name, from, &base, &pack, model.as_ref()) {
+                Ok(note) => note,
+                Err(why) => {
+                    let line =
+                        format!("{}: content: {name} (a copy of {from}) is not added: {why}", (self.names)(np.layer));
+                    self.say(&line);
+                    return false;
+                }
+            }
+        };
+        if !note.is_empty() {
+            let line = format!("{}: content: {name}: {note}", (self.names)(np.layer));
+            self.say(&line);
+        }
+        // (a game model's texture that is no Tex/ file: looked for at every start, made pack or not, as the
+        // layers that serve textures may change while the pack's key does not)
+        if let Some((model_rel, true)) = &model
+            && let Some(t) = self.game_model_missing_texture(model_rel)
+        {
+            host_sys::log::warn(&format!(
+                "mods: {}: content: {name}: its game model {model_rel}'s materials name the texture {t}, which is \
+                 no Tex/ file of the game's: the actor is added, as the game finds some of its own models' \
+                 textures otherwise; if it is drawn without that texture, the model is not one to give it",
+                (self.names)(np.layer)
+            ));
+        }
+        // (the skin before the pack: a mesh actor's pack names the model its skin makes)
+        if !self.skin(np, spec, name, from, &base) && mesh {
+            let line =
+                format!("{}: content: {name} is not added: its mesh's model is not made", (self.names)(np.layer));
+            self.say(&line);
+            return false;
+        }
+        if !self.serve(&rel, key, &pack) {
+            return false;
+        }
+        if existed || self.rom.write(&record, format!("{CHECK_RECORD}\nnote {note}\n").as_bytes(), false) {
+            self.out.used.insert(record);
+        }
+        true
     }
 
     /// What serves a RomFS path, as a number: a made file by its path (named by its content), a layer's file by its
@@ -1846,16 +1960,18 @@ impl Step<'_, '_, '_> {
 
     /// A new actor's skin, once its pack is served (the C's `content_skin`): the copied actor's model made again
     /// with the skin's textures and served under the skin's project, with each texture its image made a BNTX
-    /// (`crate::assets::skin`). Said when it cannot be made: the actor then shows the copied model's textures.
-    fn skin(&mut self, np: &NewPack, spec: &[u8], name: &str, from: &str, base: &[u8]) {
+    /// (`crate::assets::skin`). Said when it cannot be made: the actor then shows the copied model's textures. False
+    /// when it is not made; it is made before the pack is served, so an actor with a mesh whose model cannot be made is
+    /// not added (its pack would name a model that is not there).
+    fn skin(&mut self, np: &NewPack, spec: &[u8], name: &str, from: &str, base: &[u8]) -> bool {
         let who = (self.names)(np.layer);
         let sk = match crate::pack::skin(spec) {
-            Ok(sk) if sk.textures.is_empty() => return,
+            Ok(sk) if sk.textures.is_empty() && sk.mesh.is_none() => return true,
             Ok(sk) => sk,
             Err(_) => {
                 let line = format!("{who}: content: {name}'s skin is not a pack spec's");
                 self.say(&line);
-                return;
+                return false;
             }
         };
         let Some(model_rel) = self.model_rel_of(base, from) else {
@@ -1863,18 +1979,30 @@ impl Step<'_, '_, '_> {
                 "{who}: content: {name}'s skin: {from} has no model to skin (no ModelProjectName and FmdbName)"
             );
             self.say(&line);
-            return;
+            return false;
         };
         let fmdb =
             leaf(&model_rel).split_once('.').map_or("", |(_, f)| f.strip_suffix(".bfres.zs").unwrap_or(f)).to_owned();
         if !self.is_file(&model_rel) {
             let line = format!("{who}: content: {name}'s skin: the model {model_rel} is not a file of the game's");
             self.say(&line);
-            return;
+            return false;
         }
-        // (the key: the spec, the model as served, each image's bytes and each game texture as served)
-        let mut key = mix(mix_str(mix(SEED, b"longshot content skin 1"), &fmdb), spec);
+        // (the key: the spec, the model as served, each image's bytes and each game texture as served; the seed's number
+        // goes up when the same inputs make a different model: 3, a rigid multi-LOD shape's mesh keeps its near LODs; 4,
+        // a skin on the game's own model keeps its textures' channels again)
+        let mut key = mix(mix_str(mix(SEED, b"longshot content skin 4"), &fmdb), spec);
         key = mix(key, &self.identity(&model_rel).to_le_bytes());
+        let mesh = if let Some((shape, file)) = &sk.mesh {
+            let Some(bytes) = self.rom.host(&np.dir.join(file), false) else {
+                self.say(&format!("{who}: content: {name}'s mesh {file} cannot be read"));
+                return false;
+            };
+            key = mix(key, &bytes);
+            Some((shape.as_str(), bytes))
+        } else {
+            None
+        };
         for t in &sk.textures {
             let image = if rel_ok(&t.file) { self.rom.host(&np.dir.join(&t.file), false) } else { None };
             key = image.map_or(mix(key, &[0]), |d| mix(mix(key, &[1]), &d));
@@ -1887,13 +2015,13 @@ impl Step<'_, '_, '_> {
                 let path = self.made_path(r, key);
                 self.serve_made(r, &path);
             }
-            return;
+            return true;
         }
         let t0 = host_sys::time::now_ns();
         let Some((model, _)) = self.served(&model_rel) else {
             let line = format!("{who}: content: {name}'s skin is not made: {model_rel} cannot be decompressed");
             self.say(&line);
-            return;
+            return false;
         };
         let made = {
             let step = &*self;
@@ -1906,14 +2034,21 @@ impl Step<'_, '_, '_> {
                 }
                 step.rom.host(&np.dir.join(rel), false)
             };
-            crate::assets::skin(&model, &sk.project, &fmdb, &sk.textures, read)
+            crate::assets::skin_mesh(
+                &model,
+                &sk.project,
+                &fmdb,
+                &sk.textures,
+                mesh.as_ref().map(|(s, b)| (*s, b.as_slice())),
+                read,
+            )
         };
         let made = match made {
             Ok(m) => m,
             Err(e) => {
                 let line = format!("{who}: content: {name}'s skin is not made: {e}");
                 self.say(&line);
-                return;
+                return false;
             }
         };
         // (all written, then all served: a skin half made is not served)
@@ -1924,7 +2059,7 @@ impl Step<'_, '_, '_> {
             if !self.rom.exists(&path) {
                 if !self.rom.write(&path, &m.data, true) {
                     host_sys::log::warn(&format!("mods: cannot write {}: {name}'s skin is not served", path.display()));
-                    return;
+                    return false;
                 }
                 self.out.written += 1;
             }
@@ -1940,6 +2075,7 @@ impl Step<'_, '_, '_> {
             (host_sys::time::now_ns() - t0) / 1_000_000
         );
         self.say(&line);
+        true
     }
 }
 
@@ -1970,10 +2106,8 @@ pub fn apply_patches(base: &[u8], uses: &[PatchUse<'_>]) -> Option<Vec<u8>> {
     doc.write().ok()
 }
 
-/// A path inside a stage's folder that stays inside it: parts between `/`, none empty, `.` or `..`, no `\` or `:`.
-fn rel_ok(rel: &str) -> bool {
-    !rel.is_empty() && !rel.contains(['\\', ':']) && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
-}
+// (a path inside a stage's folder: the pack builder's, which builds without the runtime too)
+pub(crate) use crate::pack::rel_ok;
 
 /// The first line of the record beside a new pack: what its checks said when it was made.
 const CHECK_RECORD: &str = "longshot content pack check 1";
@@ -2226,6 +2360,7 @@ pub fn merge(
         merged: BTreeSet::new(),
         build: rom.game_build(),
         unpacked: RefCell::new(VecDeque::new()),
+        unmade: BTreeSet::new(),
     };
     // (kept with the table: removed while the layers are held, what was made of them goes too, Builder::drop_gone)
     let made_with = (parts.assets.iter().map(|a| &a.host))
@@ -2240,10 +2375,17 @@ pub fn merge(
     step.ext(parts);
     step.archives();
     step.members(parts);
-    step.patches(parts);
-    step.write_packs();
+    // (what uses a new actor last, once it is known which have a pack)
+    let new: BTreeSet<String> =
+        parts.packs.iter().filter_map(|p| Some(crate::pack::names(&rom.host(&p.spec, false)?)?.0)).collect();
+    let mut reads = step.read_patches(parts, &new);
+    step.patches(&reads, parts, false);
     step.new_packs(parts);
-    let out = step.out;
+    step.withhold(&mut reads);
+    step.patches(&reads, parts, true);
+    step.write_packs();
+    let mut out = step.out;
+    out.not_added = step.unmade;
     host_sys::log::info(&format!(
         "mods: merged files: {} served from modcache ({} written now), {} ms",
         out.served,
@@ -3592,6 +3734,267 @@ mod tests {
         let (_, after) = stage_pack(&rom, spec, &[]);
         let skinned = after[1].as_ref().expect("the skinned model is served");
         assert_eq!(crate::assets::bfres::textures(skinned).unwrap(), ["M_W_0", "Tex_C"], "made of the updated model");
+    }
+
+    #[test]
+    fn a_mesh_actor_whose_model_is_not_made_is_not_placed() {
+        let mut rom = actor_game();
+        let map = "Banc/m.bcett.byml";
+        rom.game.insert(map.into(), byml(&[("Actors", Node::Array(vec![]))]));
+        // (its mesh file is missing: the model is not made)
+        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\nskin-model M_W\nmesh Body meshes/n.lsmesh\n";
+        rom.put("/g/stage/packs/n.txt", spec.as_bytes());
+        let mut parts = Parts {
+            packs: vec![NewPack { layer: 1, spec: "/g/stage/packs/n.txt".into(), dir: "/g/stage".into() }],
+            ..Parts::default()
+        };
+        let place = |hash: u32, actor: &str| {
+            format!(
+                r#"{{"op": "add", "hash": "0x{hash:x}", "value": {{"Gyaml": "{actor}", "Translate": [0, 0, 0], "SRTHash": 1}}}}"#
+            )
+        };
+        let text = format!(r#"{{"target": "{map}", "placements": [{}, {}]}}"#, place(1, "Obj_N"), place(2, "Obj_A"));
+        patch(&rom, &mut parts, 1, "patches/place-0.json", &text);
+        let served = run(&rom, &parts, &[], &[map, "Pack/Actor/Obj_N.pack.zs"]);
+        let (out, _) = stage_pack(&rom, spec, &[]);
+        assert_eq!(
+            out.not_added,
+            BTreeSet::from(["Obj_N".to_owned()]),
+            "said to the loader: its name resolves to none"
+        );
+        let placed = field(served[0].as_ref().expect("the map is patched"), "Actors");
+        let names: Vec<_> = placed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.get("Gyaml").and_then(Node::text).unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["Obj_A"], "the actor without its model is not placed; the others are");
+        assert_eq!(served[1], None, "nor is its pack made");
+    }
+
+    /// A made-up game model a mesh can go into: one root bone, one material and one shape named `shape`, its vertices'
+    /// position only, its buffers and relocation table laid out as the game's are (tests/py/test_bfres_static_mesh.py's
+    /// fixture, cut down).
+    fn mesh_template(shape: &str) -> Vec<u8> {
+        const END: usize = 0x3010;
+        let mut b = vec![0u8; END];
+        let mut ptrs: [Vec<usize>; 6] = Default::default();
+        fn w16(b: &mut [u8], at: usize, v: u16) {
+            b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        fn w32(b: &mut [u8], at: usize, v: u32) {
+            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b[..8].copy_from_slice(b"FRES    ");
+        w32(&mut b, 8, 0xa0400);
+        w16(&mut b, 12, 0xfeff);
+        w16(&mut b, 14, 12);
+        for (at, magic) in
+            [(0x100, b"FMDL"), (0x180, b"FSKL"), (0x280, b"FMAT"), (0x400, b"FSHP"), (0x500, b"FVTX"), (0x800, b"_STR")]
+        {
+            b[at..at + 4].copy_from_slice(magic);
+        }
+        // (the strings: each its length, its bytes and a NUL, at even places)
+        let mut at = 0x818;
+        for (name, refs) in [
+            ("Template", &[0x20, 0x108][..]),
+            ("Root", &[0x200]),
+            (shape, &[0x408]),
+            ("Mat", &[0x288]),
+            ("_p0", &[0x580]),
+        ] {
+            w16(&mut b, at, name.len() as u16);
+            b[at + 2..at + 2 + name.len()].copy_from_slice(name.as_bytes());
+            for r in refs {
+                w32(&mut b, *r, at as u32);
+                ptrs[0].push(*r);
+            }
+            at = (at + 2 + name.len() + 2) & !1;
+        }
+        for (from, to, section) in [
+            (0x28, 0x100, 0),
+            (0xb0, 0x780, 0),
+            (0xd0, 0x814, 0),
+            (0x118, 0x180, 0),
+            (0x120, 0x500, 0),
+            (0x128, 0x400, 0),
+            (0x138, 0x280, 0),
+            (0x190, 0x200, 0),
+            (0x410, 0x500, 0),
+            (0x418, 0x660, 0),
+            (0x438, 0x720, 0),
+            (0x440, 0x760, 0),
+            (0x660, 0x700, 0),
+            (0x678, 0x790, 0),
+            (0x508, 0x580, 0),
+            (0x530, 0x620, 0),
+            (0x538, 0x630, 0),
+            (0x788, 0x1000, 1),
+            (0xa8, 0x3000, 4),
+            (0x668, 0x3000, 4),
+            (0x518, 0x3000, 4),
+        ] {
+            w32(&mut b, from, to);
+            ptrs[section].push(from);
+        }
+        // (the model's one vertex buffer, shape and material; its skeleton's one bone, a root that is the identity)
+        for at in [0x168, 0x16a, 0x16c] {
+            w16(&mut b, at, 1);
+        }
+        w16(&mut b, 0x1b8, 1);
+        w16(&mut b, 0x222, 0xffff);
+        for at in [0x230, 0x234, 0x238, 0x248] {
+            w32(&mut b, at, 1f32.to_bits());
+        }
+        // (the shape, rigid, with one LOD of one triangle; its vertices of one attribute, three floats)
+        b[0x45b] = 1;
+        for (at, v) in [(0x684, 3), (0x688, 1), (0x68c, 3), (0x704, 3), (0x790, 6)] {
+            w32(&mut b, at, v);
+        }
+        w16(&mut b, 0x694, 1);
+        w32(&mut b, 0x548, 0x1000);
+        (b[0x54c], b[0x54d]) = (1, 1);
+        w32(&mut b, 0x550, 3);
+        w16(&mut b, 0x588, 0x1805);
+        w32(&mut b, 0x620, 36);
+        w32(&mut b, 0x630, 12);
+        w32(&mut b, 0x784, 0x2000);
+        w32(&mut b, 0xd8, (at - 0x800) as u32);
+        w16(&mut b, 0xdc, 1);
+        w32(&mut b, 0x808, (END - 0x800) as u32);
+        w32(&mut b, 0x810, 5);
+        w32(&mut b, 0x18, END as u32);
+        // (the relocation table: six sections, then each one's pointers)
+        b.extend_from_slice(b"_RLT");
+        for v in [END as u32, 6, 0] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut first = 0;
+        let spans = [(0, at), (0x1000, 0x1000), (0x2000, 0x1000), (0x3000, 0), (0x3000, 0x10), (END, 0)];
+        for ((start, size), locs) in spans.into_iter().zip(&ptrs) {
+            b.extend_from_slice(&0u64.to_le_bytes());
+            for v in [start, size, first, locs.len()] {
+                b.extend_from_slice(&(v as u32).to_le_bytes());
+            }
+            first += locs.len();
+        }
+        for loc in ptrs.iter().flatten() {
+            b.extend_from_slice(&(*loc as u32).to_le_bytes());
+            b.extend_from_slice(&[1, 0, 1, 0]);
+        }
+        let size = b.len() as u32;
+        w32(&mut b, 0x1c, size);
+        b
+    }
+
+    #[test]
+    fn a_mesh_actor_is_judged_by_the_copied_pack_as_the_mods_leave_it() {
+        let mut rom = actor_game();
+        let map = "Banc/m.bcett.byml";
+        // (the game's own placements: one a mod changes to the new actor, a chest that gives it)
+        let own = |name: &str, hash: u64| {
+            let mut d = Dict::new();
+            d.insert("Gyaml", Node::string(name));
+            d.insert("Hash", Node::UInt64(hash));
+            let mut dynamic = Dict::new();
+            dynamic.insert("Gives", Node::string("Rupee"));
+            dynamic.insert("Early", Node::Int(0));
+            dynamic.insert("Late", Node::Int(0));
+            d.insert("Dynamic", Node::Dict(dynamic));
+            Node::Dict(d)
+        };
+        rom.game.insert(
+            map.into(),
+            byml(&[("Actors", Node::Array(vec![own("Obj_Old", 8), own("Obj_Chest", 9), own("Obj_Twice", 10)]))]),
+        );
+        let pouch = "UI/Pouch.byml";
+        rom.game.insert(pouch.into(), byml(&[("ItemArray", Node::Array(vec![]))]));
+        rom.game.insert("Model/Game.Body.bfres.zs".into(), mesh_template("Body"));
+        rom.game.insert("Model/Game.Other.bfres.zs".into(), mesh_template("Cube"));
+        let mut mesh = b"LSMESH1\0".to_vec();
+        mesh.extend([3u32, 3].iter().flat_map(|n| n.to_le_bytes()));
+        for [x, y] in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
+            let vertex = [x, y, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, x, y];
+            mesh.extend(vertex.iter().flat_map(|f| f.to_le_bytes()));
+        }
+        mesh.extend([0u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()));
+        rom.put("/g/stage/meshes/n.lsmesh", &mesh);
+        let head = "longshot content pack 1\n";
+        let spec = format!("{head}name Obj_N\nfrom Obj_A\nskin-model M_W\nmesh Body meshes/n.lsmesh\n");
+        rom.put("/g/stage/packs/n.txt", spec.as_bytes());
+        // (and an actor that copies that one)
+        rom.put("/g/stage/packs/o.txt", format!("{head}name Obj_O\nfrom Obj_N\n").as_bytes());
+        let pack = |f: &str| NewPack { layer: 1, spec: format!("/g/stage/packs/{f}").into(), dir: "/g/stage".into() };
+        let mut parts = Parts { packs: vec![pack("n.txt"), pack("o.txt")], ..Parts::default() };
+        let place = |hash: u32, actor: &str| {
+            format!(
+                r#"{{"op": "add", "hash": "0x{hash:x}", "value": {{"Gyaml": "{actor}", "Translate": [0, 0, 0], "SRTHash": 1}}}}"#
+            )
+        };
+        let adds = [place(1, "Obj_N"), place(2, "Obj_O"), place(3, "Obj_A")].join(", ");
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/place-0.json",
+            &format!(r#"{{"target": "{map}", "placements": [{adds}]}}"#),
+        );
+        let changes = r#"{"op": "set", "hash": "0x8", "path": "Gyaml", "value": "Obj_N"},
+            {"op": "set", "hash": "0x8", "path": "Dynamic/Gives", "value": "Table"},
+            {"op": "set", "hash": "0x9", "path": "Dynamic/Gives", "value": "Obj_O"},
+            {"op": "set", "hash": "0xa", "path": "Dynamic/Early", "value": 1},
+            {"op": "set", "hash": "0xa", "path": "Gyaml", "value": "Obj_N"},
+            {"op": "set", "hash": "0xa", "path": "Dynamic/Late", "value": 1},
+            {"op": "set", "hash": "0xa", "path": "Gyaml", "value": "Obj_A"},
+            {"op": "set", "hash": "0xa", "path": "Dynamic/Gives", "value": "Bow"}"#;
+        let changes = format!(r#"{{"target": "{map}", "placements": [{changes}]}}"#);
+        patch(&rom, &mut parts, 1, "patches/change-0.json", &changes);
+        let slots = r#"{"op": "add", "path": "ItemArray/-", "value": {"Actor": [{"ActorShort": "Obj_N"}]}},
+            {"op": "add", "path": "ItemArray/-", "value": {"Actor": [{"ActorShort": "Obj_A"}]}}"#;
+        patch(&rom, &mut parts, 1, "patches/pouch.json", &format!(r#"{{"target": "{pouch}", "ops": [{slots}]}}"#));
+        let ask = [map, "Pack/Actor/Obj_N.pack.zs", "Pack/Actor/Obj_O.pack.zs", pouch];
+        // (each placement: its actor, and what it gives)
+        let placed = |served: &[Option<Vec<u8>>]| -> Vec<String> {
+            let actors = field(served[0].as_ref().expect("the map is patched"), "Actors");
+            let of = |a: &Node| {
+                let gives = a.get("Dynamic").and_then(|d| d.get("Gives")).and_then(Node::text).unwrap_or_default();
+                format!("{} {gives}", a.get("Gyaml").and_then(Node::text).unwrap()).trim_end().to_owned()
+            };
+            actors.as_array().unwrap().iter().map(of).collect()
+        };
+        let slots = |served: &[Option<Vec<u8>>]| {
+            field(served[3].as_ref().expect("the slots are patched"), "ItemArray").as_array().unwrap().len()
+        };
+        let served = run(&rom, &parts, &[], &ask);
+        assert_eq!(
+            placed(&served),
+            ["Obj_N Table", "Obj_Chest Obj_O", "Obj_A Bow", "Obj_N", "Obj_O", "Obj_A"],
+            "its model is made"
+        );
+        assert_eq!(slots(&served), 2);
+        // (the placement changed to it, then to another: which of the first changes' parameters are set)
+        let twice = |served: &[Option<Vec<u8>>]| {
+            let actors = field(served[0].as_ref().unwrap(), "Actors");
+            let dynamic = actors.as_array().unwrap()[2].get("Dynamic").unwrap().clone();
+            ["Early", "Late"].map(|k| dynamic.get(k) == Some(&Node::Int(1)))
+        };
+        assert_eq!(twice(&served), [true, true]);
+        assert!(served[1].is_some() && served[2].is_some());
+        // (another mod gives the copied actor a model without the shape)
+        let member = "Component/ModelInfo/Obj_A.game__component__ModelInfo.bgyml";
+        let ops = r#"[{"op": "set", "path": "FmdbName", "value": "Other"}]"#;
+        patch(&rom, &mut parts, 2, "patches/model.json", &format!(r#"{{"target": "{member}", "ops": {ops}}}"#));
+        let served = run(&rom, &parts, &[], &ask);
+        let left = ["Obj_Old Rupee", "Obj_Chest Rupee", "Obj_A Bow", "Obj_A"];
+        assert_eq!(placed(&served), left, "none of it or of the actor that copies it, and the game's own as they were");
+        assert_eq!(slots(&served), 1, "nor a slot of it");
+        assert_eq!(
+            twice(&served),
+            [true, false],
+            "only what was set for it goes: the change before and the one after stay"
+        );
+        assert_eq!((&served[1], &served[2]), (&None, &None), "nor their packs");
     }
 
     #[test]

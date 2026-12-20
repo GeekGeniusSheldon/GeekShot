@@ -455,6 +455,13 @@ pub struct Skin {
     pub project: String,
     /// The textures, in the spec's order (none: no skin).
     pub textures: Vec<SkinTexture>,
+    /// Selected template shape and staged LSMESH1 path.
+    pub mesh: Option<(String, String)>,
+}
+
+/// A path inside a stage's folder that stays inside it: parts between `/`, none empty, `.` or `..`, no `\` or `:`.
+pub(crate) fn rel_ok(rel: &str) -> bool {
+    !rel.is_empty() && !rel.contains(['\\', ':']) && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
 /// A spec's skin lines read (any text: they need no `longshot content pack 1` line). [`PackError::BadSkin`] when a
@@ -477,6 +484,19 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
                 return Err(PackError::BadSkin);
             }
             p.clone_into(&mut out.project);
+        } else if let Some(p) = raw.strip_prefix(b"mesh ") {
+            let (shape, file) =
+                std::str::from_utf8(p).ok().and_then(|p| p.split_once(' ')).ok_or(PackError::BadSkin)?;
+            if shape.is_empty()
+                || shape.len() > 127
+                || !file.starts_with("meshes/")
+                || !file.ends_with(".lsmesh")
+                || !rel_ok(file)
+                || out.mesh.is_some()
+            {
+                return Err(PackError::BadSkin);
+            }
+            out.mesh = Some((shape.to_owned(), file.to_owned()));
         } else if let Some(p) = raw.strip_prefix(b"skin ") {
             let p = std::str::from_utf8(p).map_err(|_| PackError::BadSkin)?;
             let (texture, more) = p.split_once(' ').ok_or(PackError::BadSkin)?;
@@ -488,7 +508,7 @@ pub fn skin(spec: &[u8]) -> Result<Skin, PackError> {
             out.textures.push(SkinTexture { texture: texture.to_owned(), format, file: file.to_owned() });
         }
     }
-    if !out.textures.is_empty() && out.project.is_empty() {
+    if (!out.textures.is_empty() || out.mesh.is_some()) && out.project.is_empty() {
         return Err(PackError::BadSkin);
     }
     Ok(out)
@@ -2136,6 +2156,97 @@ add-from Grip Obj_C
             let r = checks[fan_at].get("CheckTypeAreaFan").and_then(|f| f.get("AttentionFanRadius"));
             assert_eq!(r, Some(&Node::Int(20)), "{name}'s own fan changed");
         }
+    }
+
+    /// A prop's box patch (`crate::plan::prop`), on a made-up pack laid out as the game's fixed objects are: through
+    /// the physics component's controller set to both its shapes, each a copy of its own, the floats left floats.
+    #[test]
+    fn a_props_box_goes_through_the_controller_set_to_both_shapes() {
+        const PHYSICS: &str = "Component/Physics/Obj_P.engine__component__PhysicsParam.bgyml";
+        const SET: &str = "Phive/ControllerSetParam/Obj_P.phive__ControllerSetParam.bgyml";
+        let shape = |n: &str| format!("Phive/ShapeParam/Obj_P__{n}.phive__ShapeParam.bgyml");
+        let work = |n: &str| format!("Work/Phive/ShapeParam/Obj_P__{n}.phive__ShapeParam.gyml");
+        let v3 = |x: f32, y: f32, z: f32| dict(&[("X", Node::Float(x)), ("Y", Node::Float(y)), ("Z", Node::Float(z))]);
+        let box_file = |presets: &[&str]| {
+            file(dict(&[
+                (
+                    "AutoCalc",
+                    dict(&[
+                        ("Center", v3(0.0, 1.4, 0.0)),
+                        ("Max", v3(1.4, 2.8, 0.7)),
+                        ("Min", v3(-1.4, 0.0, -0.7)),
+                        ("Tensor", v3(0.8, 0.8, 1.3)),
+                        ("Volume", Node::Float(10.976)),
+                    ]),
+                ),
+                (
+                    "Box",
+                    Node::Array(vec![dict(&[
+                        ("Center", v3(0.0, 1.4, 0.0)),
+                        ("HalfExtents", v3(1.4, 1.4, 0.7)),
+                        ("MaterialPresets", Node::Array(presets.iter().map(|p| Node::string(p)).collect())),
+                    ])]),
+                ),
+            ]))
+        };
+        let param = file(dict(&[("Components", dict(&[("PhysicsRef", Node::string(&format!("?{PHYSICS}")))]))]));
+        let physics = file(dict(&[(
+            "ControllerSetPath",
+            Node::string("Work/Phive/ControllerSetParam/Obj_P.phive__ControllerSetParam.gyml"),
+        )]));
+        let entry = |n: &str| dict(&[("FilePath", Node::string(&work(n))), ("Name", Node::string(n))]);
+        let set = file(dict(&[("ShapeNamePathAry", Node::Array(vec![entry("NavMeshCut"), entry("Physical")]))]));
+        let (cut, physical) = (box_file(&["Material_Wood", "IgnoredByNavMesh"]), box_file(&["Material_Wood"]));
+        let (cut_name, physical_name) = (shape("NavMeshCut"), shape("Physical"));
+        let base = sarc::build(&[
+            ("Actor/Obj_P.engine__actor__ActorParam.bgyml", &param),
+            (PHYSICS, &physics),
+            (SET, &set),
+            (cut_name.as_str(), &cut),
+            (physical_name.as_str(), &physical),
+        ])
+        .unwrap();
+        // (a 2 m by 0.8 m by 1 m mesh standing on its origin)
+        let mut mesh = b"LSMESH1\0".to_vec();
+        mesh.extend_from_slice(&3u32.to_le_bytes());
+        mesh.extend_from_slice(&3u32.to_le_bytes());
+        for p in [[-1.0f32, 0.0, -0.5], [1.0, 0.8, 0.5], [0.0, 0.4, 0.0]] {
+            for v in p.iter().chain([0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0].iter()) {
+                mesh.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        for i in 0..3u32 {
+            mesh.extend_from_slice(&i.to_le_bytes());
+        }
+        let mut files = HashMap::new();
+        files.insert("box".to_owned(), crate::plan::prop::box_patch("Stone", &mesh).unwrap());
+        let spec = b"longshot content pack 1\nname Obj_M1a2b3c4d_P\nfrom Obj_P\ncomponent PhysicsRef box\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let physics = read_member(&made, "Component/Physics/Obj_M1a2b3c4d_P.engine__component__PhysicsParam.bgyml");
+        let set =
+            read_member(&made, &work_member(physics.get("ControllerSetPath").and_then(Node::text).unwrap()).unwrap());
+        let Some(Node::Array(shapes)) = set.get("ShapeNamePathAry") else { panic!("no shapes") };
+        let copies: Vec<Node> = shapes
+            .iter()
+            .map(|s| read_member(&made, &work_member(s.get("FilePath").and_then(Node::text).unwrap()).unwrap()))
+            .collect();
+        for (copy, presets) in copies.iter().zip([2, 1]) {
+            let Some(Node::Array(boxes)) = copy.get("Box") else { panic!("no box") };
+            let half = boxes[0].get("HalfExtents").unwrap();
+            assert_eq!(half.get("X"), Some(&Node::Float(1.0)));
+            assert_eq!(half.get("Y"), Some(&Node::Float(0.4)));
+            assert_eq!(boxes[0].get("Center").and_then(|c| c.get("Y")), Some(&Node::Float(0.4)));
+            let Some(Node::Array(p)) = boxes[0].get("MaterialPresets") else { panic!("no presets") };
+            assert_eq!(p.len(), presets);
+            assert_eq!(p[0].text(), Some("Material_Stone"));
+            let auto = copy.get("AutoCalc").unwrap();
+            assert_eq!(auto.get("Max").and_then(|m| m.get("Y")), Some(&Node::Float(0.8)));
+            assert!(matches!(auto.get("Volume"), Some(Node::Float(v)) if (v - 1.6).abs() < 1e-5));
+        }
+        // (the game's own shapes left as they were)
+        let own = read_member(&made, &physical_name);
+        let Some(Node::Array(boxes)) = own.get("Box") else { panic!("no box") };
+        assert_eq!(boxes[0].get("HalfExtents").and_then(|h| h.get("X")), Some(&Node::Float(1.4)));
     }
 
     /// A changed game actor (`changeActor`) that has a file of its own name where a copy would go, which other files

@@ -44,12 +44,74 @@ other actor using that model keep their textures: only this copy's references ch
 - **The image**: a PNG (any colour type and bit depth, not interlaced), at most 4096 pixels a side; any size, though the
   game texture's own is the one its UVs were painted for. Its alpha is kept.
 - **`format`**: `"auto"` (when left out) or `"bc7"`: BC7, compressed as the game's textures are (a quarter of RGBA8), in
-  the game texture's colour space (sRGB for colour, linear for data) and its channel order (a normal map's red and green
-  stay where the shader reads them); `"rgba8"`: not compressed, exact. Encoding is done once (a 1024x1024 BC7 texture
+  the game texture's colour space (sRGB for colour, linear for data). Supply logical RGBA in the PNG, including red and green for normal X and Y. `"rgba8"`: not compressed, exact. Encoding is done once (a 1024x1024 BC7 texture
   takes about a second at the first start), then kept.
 - **Not with `model`**, and an actor's id that is also a `content.model`'s id is refused (they would share a name).
 - A skin applies to an actor of the mod's own (`actor` or `item`): the game's own actors are changed by a
   [texture pack](textures.md) instead.
+
+## Static meshes
+
+A static mesh is a `.lsmesh` file of your own (exported as below). For an object of the world (a table, a crate),
+make it a [prop](content.md#props): your mesh and textures, a box collision fitted to it, and no game actor's
+behaviour. An actor or item can also replace its visible geometry with one static mesh, while reusing a named shape's
+material from the copied actor, and keeping all of that actor's behaviour. Conversion happens on the player's PC, as
+skins do:
+
+```ts
+const table = actor({
+  id: "PicnicTable", from: "Obj_Common_Bed_A_01",
+  mesh: { file: "models/table.lsmesh", shape: "pCube6_low__Mt_Cloth_Bed_A1" },
+  skin: {
+    Cloth_Bed_A_Alb: "skins/table_basecolor.png",
+    Cloth_Bed_A_Nrm: "skins/table_normal.png",
+    Cloth_Bed_A_Rgh: "skins/table_roughness.png",
+  },
+  remove: ["AttentionSenderRef"], // no "sleep" prompt
+});
+place({ id: "TableSpot", map: "KakarikoVillage", age: "adult", actor: table, position: [-77.84, 96.76, 39.24] });
+```
+
+`mesh` works with `skin`, and cannot be combined with `model`. The copied model's bone names, transforms, materials and
+helper bones remain. Only the named shape draws the imported geometry, attached to its identity root bone. The
+template's shader skinning layout is retained, with one matrix slot bound to the root and full weight on it. Other shapes
+have empty draws. All of the selected shape's LODs use this mesh, with updated bounds. One material, no skeletal
+deformation, no animation retargeting, and no custom collision mesh in this version. The template's physics and
+behaviour remain in effect: the table above is still a bed to the game (it draws where placed, but has
+no collision yet). Test those separately before using a mesh for a moving NPC or equipment.
+
+Make the `.lsmesh` with the mod tool, from a glTF (`.glb`, or `.gltf` with its files beside it) exported from
+Blender, Maya or any other tool:
+
+```sh
+Longshot.exe mod mesh table.glb --out models/table.lsmesh --height 0.8
+```
+
+It writes `models/table.lsmesh` and `models/table_basecolor.png` (`--image` names another file): pass both to `prop`
+or to `mesh` and `skin`. No game file is read. The model stands on its base, centred on X and Z, at its own size in
+metres (glTF's unit), `--scale`d, or at `--height` metres; `--yaw` turns it about Y first. glTF's axes are the game's:
+Y up, +Z forward.
+
+What it reads of the glTF: every triangle of the default scene with its nodes' transforms, normals, the base colour
+texture's coordinates, and each material's base colour (its PNG texture times its factor). Several materials, or a
+texture that repeats (coordinates outside 0 to 1), make one atlas: each base colour gets a padded tile, and a triangle
+that repeats its texture is cut at each repeat's edge so every piece maps into its tile. `--atlas` sets its side
+(2048 pixels; at most 4096, the largest image a skin reads). For large lineups, keep 2K atlases: many independent 4K
+material sets can exhaust the game's actor resource pools even when the PC has free memory, and a PNG's file size does
+not reflect its resident memory cost. One material whose coordinates stay within 0 to 1 keeps its texture as it is.
+
+Not read: JPEG textures (export PNG: Blender's glTF exporter's Images option), normal, roughness and other maps of an
+atlas, alpha (`MASK` and `BLEND` draw opaque, and the tool says so), vertex colours, skins, animations and morph
+targets (the rest pose is exported). With one material and coordinates within 0 to 1, that material's own normal and
+roughness images fit the mesh: pass them to `prop`'s `textures`. Bake node-based (procedural) materials to images in
+your tool before exporting. There is no triangle reduction: reduce detail in your tool, within the limits below (a
+triangle cut at its texture's repeats counts as its pieces).
+
+The `.lsmesh` contains only the author's geometry, never game data. Limits: 200,000 vertices, 200,000 triangles,
+finite attributes and a resulting model under 256 MiB. Unsupported template attributes, non-identity roots, missing
+shape names and malformed files are refused. Generated models and textures are cached locally; changing the mesh
+invalidates the cache.
+
 
 ## Models
 
@@ -95,7 +157,8 @@ the same parts. The bones the copied actor's components name that its own model 
 **No tool writes this game's models yet.** The game's models are BFRES 10.4 with data the community's tools do not write
 (the mesh programs' per-shape data is one of the open questions); a converter from glTF on the player's PC, built on the
 copied actor's own model, is designed in [docs/dev/reference/assets.md](../dev/reference/assets.md#gltf-to-bfres-design)
-and not built. Until then `content.model` is for files you can make yourself.
+and not built. Until then `content.model` is for files you can make yourself; for an object of one material, a
+[static mesh](#static-meshes) is made from a glTF.
 
 ## Animations
 

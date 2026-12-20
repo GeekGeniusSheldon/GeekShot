@@ -4324,7 +4324,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `read`, and `default`.
 
 ### item()
 
@@ -4340,7 +4340,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.item` |
-| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` (docs/modding/content.md#items) |
+| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` (docs/modding/content.md#items) |
 | Returns | `string`: The item's game name, such as `Obj_M1a2b3c4d_Rupee7`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4358,7 +4358,7 @@ A new actor (an enemy, a character, an object): a copy of an existing actor's pa
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.actor` |
-| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors) |
+| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors) |
 | Returns | `string`: The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4396,6 +4396,24 @@ A model of the game's, for an item's or actor's `model`: the model an actor uses
 | Feature | `content.modelOf` |
 | `actorOrModel` | `string`: An actor of the game's (`Enemy_Octorok`), or a model's project (`Octorok`) or `<project>.<fmdb>`. |
 | Returns | `string`: The name given, the handle a `model` field takes. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### prop()
+
+```
+prop(def: value) -> string
+```
+
+A prop: a static mesh of the mod's as a plain object of the world (a table, a crate, a statue), with its own textures and a box collision fitted to it, and no behaviour (it does nothing until the mod's `scripts` or entry give it some). Its model and pack are made on the player's PC from their game, as a skin's are; no game actor is named and none of one's behaviour comes with it. Place it with `place` (docs/modding/content.md#props).
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.prop` |
+| `def` | [`value`](#values): The prop: `{ id, mesh, textures, collision?, material?, scripts? }` (docs/modding/content.md#props) |
+| Returns | `string`: The prop's game name, an actor's (`Obj_M1a2b3c4d_PicnicTable`), for `place` and `actors`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### place()
@@ -10475,6 +10493,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `content.path` | function |
 | `content.patrol` | function |
 | `content.place` | function |
+| `content.prop` | function |
 | `content.read` | namespace |
 | `content.read.actorName` | function |
 | `content.read.component` | function |

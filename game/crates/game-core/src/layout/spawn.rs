@@ -20,6 +20,8 @@ pub const ACTOR_STATE: Field<u32> = Field::new(0x2c);
 pub const STATE_MADE: u32 = 3;
 /// The state of an actor in the map.
 pub const STATE_IN_MAP: u32 = 4;
+/// First teardown state. Inactive actors (states 5 and 6) still belong to their spawn request.
+pub const STATE_TEARDOWN: u32 = 7;
 /// Its actor file's name: a pointer to the text. (also layout::actors)
 pub const ACTOR_FILE: Field<u64> = Field::new(0x260);
 /// Its second copy of the position (three floats) ...

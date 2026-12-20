@@ -48,6 +48,7 @@ mod themes;
 pub mod trust;
 mod view;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -567,6 +568,8 @@ pub struct Loader {
     reverted: Vec<String>,
     /// The archives the layers serve as one of several mods' copies: what the Mods tab's archive sentences count.
     archives: SharedArchives,
+    /// The mods' new actors the layers leave out (`content::merge::Merged::not_added`).
+    not_added: BTreeSet<String>,
     tab: TabHandle,
     tab_dirty: bool,
     edits_done: u64,
@@ -1267,6 +1270,7 @@ impl Loader {
             held: Vec::new(),
             reverted: Vec::new(),
             archives: SharedArchives::new(),
+            not_added: BTreeSet::new(),
             tab: TabHandle::default(),
             tab_dirty: true,
             edits_done: 0,
@@ -1789,6 +1793,7 @@ impl Loader {
             build_layers(self.cfg.disk.as_ref(), &self.cfg.cache_dir, &sources, None, &mut b, rom);
         self.files_from = self.files_sources();
         self.archives = archives;
+        self.not_added = merged.as_ref().map(|m| m.not_added.clone()).unwrap_or_default();
         if layer == 0 && sizes.is_some() {
             // (the game reads its own size table: what a mod switched on later is checked against)
             self.start_sizes = Some(None);
@@ -2045,6 +2050,7 @@ impl Loader {
         for (id, c) in &self.content_kept {
             services.content_added(id, c.clone());
         }
+        services.content_not_added(self.not_added.clone());
         let mut pending: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.rows[i].state == State::Pending && self.rows[i].chosen.is_some())
             .collect();

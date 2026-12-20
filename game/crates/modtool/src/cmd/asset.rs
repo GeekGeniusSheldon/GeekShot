@@ -543,8 +543,8 @@ fn shown(dir: &Path, p: &Path) -> String {
 }
 
 /// `data` written at `path`, its folders made: whole or not at all, a file there before kept until the new one is
-/// complete (written beside it, then moved over it).
-fn write(path: &Path, data: &[u8]) -> Result<()> {
+/// complete (written beside it, then moved over it, so another name of that file, a hard link, keeps the old one).
+pub(crate) fn write(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| Error::io(d, e))?;
     }

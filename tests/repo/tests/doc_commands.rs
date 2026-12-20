@@ -76,6 +76,7 @@ fn mod_commands() -> Vec<(String, Vec<&'static str>)> {
                 "pack",
                 "shaders",
                 "anim",
+                "mesh",
                 "skeleton",
                 "shapes",
                 "sites",

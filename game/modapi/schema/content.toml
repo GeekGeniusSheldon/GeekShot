@@ -80,6 +80,10 @@ export type ContentActor = {
    *  (`{ Mt_Body_Animal_Cucco_Alb: "skins/red_body.png" }`, at most 32): the model and the textures are made on the
    *  player's PC from their game (docs/modding/assets.md#skins). Not with `model`. */
   readonly skin?: { readonly [texture: string]: ContentSkinImage };
+  /** A static mesh of the mod's (`.lsmesh`, as `Longshot.exe mod mesh` makes it of a glTF) drawn by one shape of the
+   *  copied model, with that shape's material (`{ file: "models/table.lsmesh", shape: "pCube6_low__Mt_Cloth_Bed_A1" }`):
+   *  the model is made on the player's PC from their game (docs/modding/assets.md#static-meshes). Not with `model`. */
+  readonly mesh?: { readonly file: string; readonly shape: string };
   /** Animation files it gets (at most 8): the mod's, the game's or another game actor's, put among its own before them
    *  (`order: "first"`, when left out) or after them (`"last"`): an animation named as one the actor plays already can
    *  take its place, and one it has no clip of is played (docs/modding/assets.md#animations). */
@@ -102,6 +106,32 @@ export type ContentAnimation = string | ({ readonly order?: "first" | "last" } &
 /** A skin's image: a PNG file in the mod's folder, or the file and how it is kept: `"auto"` (when left out: BC7, in the
  *  game texture's colour space), `"bc7"`, or `"rgba8"` (not compressed: 4 bytes a pixel, exact). At most 4096 a side. */
 export type ContentSkinImage = string | { readonly file: string; readonly format?: "auto" | "bc7" | "rgba8" };
+/** A physics material a prop's collision may have: what steps, hits and sounds take of it (the game's `Material_<name>`). */
+export type ContentPropMaterial =
+  | "Wood" | "Wood_Thin" | "Wood_Thick" | "Stone" | "Stone_Heavy" | "Metal" | "Metal_Light" | "Metal_Heavy"
+  | "Glass" | "Cloth" | "Grass" | "Soil" | "Sand" | "Ice" | "Bone";
+export type ContentProp = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24 (shared with its items and actors). */
+  readonly id: string;
+  /** Its static mesh: a `.lsmesh` file of the mod's, as `Longshot.exe mod mesh` makes it of a glTF (feet at the origin,
+   *  metres, one material). */
+  readonly mesh: string;
+  /** Its material's images, PNG files of the mod's: `basecolor`, and `normal` (OpenGL, +Y), `roughness` and `metallic`
+   *  when it has them (a flat normal, 0.6 roughness and no metal when left out). */
+  readonly textures: {
+    readonly basecolor: ContentSkinImage;
+    readonly normal?: ContentSkinImage;
+    readonly roughness?: ContentSkinImage;
+    readonly metallic?: ContentSkinImage;
+  };
+  /** `"box"` (when left out): a solid box fitted to the mesh's bounds, which Link stands on and walks around.
+   *  `"none"`: no collision at all. */
+  readonly collision?: "box" | "none";
+  /** Its collision's physics material (`"Wood"` when left out). Not with `collision: "none"`. */
+  readonly material?: ContentPropMaterial;
+  /** The mod's scripted components (`longshot/behaviour`'s `component()` names) its every one runs (at most 16). */
+  readonly scripts?: readonly string[];
+};
 /** A node of a behaviour tree: its index, its name (one node of that name), a new node's `id` (the tree's `add`), or
  *  `{ command }`: the node one of the tree's commands (its index or name) starts at in the tree copied. */
 export type ContentTreeNode = number | string | { readonly command: number | string };
@@ -496,7 +526,7 @@ slot's actors, and `icon` is its icon there, a PNG made the game's icon texture 
 yet seen in a game run. `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
 (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu)."""
 params = [
-  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` \
+  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` \
 (docs/modding/content.md#items)""" },
 ]
 ts = "item(def: ContentItem): string"
@@ -514,7 +544,7 @@ textures (`skin`). Its behaviour is the actor it copies. `animations` gives it a
 game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's). A character's `name`, \
 what it `holds` and how far away it lives (`range`) are `content.actor.character`'s."""
 params = [
-  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors)" },
+  { name = "def", type = "value", doc = "The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors)" },
 ]
 ts = "actor(def: ContentActor): string"
 returns = { type = "string", doc = "The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`." }
@@ -552,6 +582,21 @@ params = [
 ]
 ts = "modelOf(actorOrModel: string): string"
 returns = { type = "string", doc = "The name given, the handle a `model` field takes." }
+
+[[function]]
+name = "prop"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A prop: a static mesh of the mod's as a plain object of the world (a table, a crate, a statue), with its own \
+textures and a box collision fitted to it, and no behaviour (it does nothing until the mod's `scripts` or entry give it \
+some). Its model and pack are made on the player's PC from their game, as a skin's are; no game actor is named and none of \
+one's behaviour comes with it. Place it with `place` (docs/modding/content.md#props)."""
+params = [
+  { name = "def", type = "value", doc = "The prop: `{ id, mesh, textures, collision?, material?, scripts? }` (docs/modding/content.md#props)" },
+]
+ts = "prop(def: ContentProp): string"
+returns = { type = "string", doc = "The prop's game name, an actor's (`Obj_M1a2b3c4d_PicnicTable`), for `place` and `actors`." }
 
 [[function]]
 name = "place"

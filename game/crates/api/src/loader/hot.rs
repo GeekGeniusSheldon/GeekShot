@@ -37,6 +37,7 @@
 //! the rows ([`Job`]), runs a changed content module's stage itself, and takes in the outcome at a later frame's
 //! [`Loader::rebuild_poll`]. One rebuild runs at a time: what changes meanwhile is looked at once it is in.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -145,6 +146,8 @@ struct Serving {
     reverted: Vec<String>,
     /// The archives served as one of several mods' copies: a held path's stay what they were.
     archives: SharedArchives,
+    /// The mods' new actors the layers leave out.
+    not_added: BTreeSet<String>,
 }
 
 /// What a job is for.
@@ -291,7 +294,7 @@ impl Inputs {
                 return Err(Wait::Failed);
             }
         };
-        let (.., mut archives) =
+        let (_, _, merged, mut archives) =
             build_layers(disk, &self.cache_dir, sources, Some(&serving.from), &mut b, Some(host.rom()));
         let changes = b.changes();
         let held: Vec<Held> = self
@@ -378,6 +381,7 @@ impl Inputs {
         serving.held = held;
         serving.reverted = reverted;
         serving.archives = archives;
+        serving.not_added = merged.map(|m| m.not_added).unwrap_or_default();
         done.served += served;
         log(&format!(
             "mods: hot reload: {names}: rebuilt while the game runs, {served} paths served anew from their next load, \
@@ -698,6 +702,7 @@ impl Loader {
                 held: self.held.clone(),
                 reverted: self.reverted.clone(),
                 archives: self.archives.clone(),
+                not_added: self.not_added.clone(),
             },
             what,
         };
@@ -784,6 +789,8 @@ impl Loader {
         self.held = serving.held;
         self.reverted = serving.reverted;
         self.archives = serving.archives;
+        self.not_added = serving.not_added;
+        services.content_not_added(self.not_added.clone());
         // (a texture pack's numbers are those of the files served: worked out again over the new ones)
         self.textures_changed |= !self.textures_from.is_empty() && served > 0;
         for (mid, kept) in declared {

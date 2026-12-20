@@ -2959,6 +2959,46 @@ fn a_content_mod_s_item_is_declared_its_outputs_served_and_its_name_resolves() {
     assert_eq!(l.rows()[l.row("mooki/boots").unwrap()].state, State::Content);
 }
 
+#[test]
+fn an_item_whose_mesh_is_not_made_has_no_name_in_the_session() {
+    let disk = Arc::new(MemDisk::new());
+    // (the copied item's pack says no model, so the mesh has none to go into)
+    content_mod(
+        &disk,
+        "mooki/boots",
+        "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}\n\
+         item {\"id\": \"lamp\", \"from\": \"Item_Boots_Iron\", \"mesh\": {\"file\": \"lamp.lsmesh\", \"shape\": \"Body\"}}",
+        "\"content.add\"",
+    );
+    disk.put("/p/mods/mooki/boots/lamp.lsmesh", "LSMESH1");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}");
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    let id = ModId::new("mooki/boots");
+    let lamp = stage.content_resolve(&id, ":lamp").expect("declared");
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(&rom), None);
+    assert_eq!(served(&layers, &disk, &format!("Pack/Actor/{lamp}.pack.zs")), None, "no pack of it");
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    assert_eq!(services.content_resolve(&id, ":lamp"), None, "nor a name a script can spawn or grant");
+    assert!(services.content_resolve(&id, ":boots").is_some(), "the mod's other item is there");
+    // (the game name content.item() gave the module, used as it is: a reward or a grant of it is not a mod item's)
+    assert!(!services.content_item(&lamp), "not an item of the mods' by its game name");
+    assert!(!services.content_declares(&lamp), "nor declared content");
+    let boots = services.content_resolve(&id, ":boots").unwrap();
+    assert!(services.content_item(&boots) && services.content_declares(&boots), "the other item is");
+    // (a later build of the layers that makes it: its name is back)
+    services.content_not_added(std::collections::BTreeSet::new());
+    assert_eq!(services.content_resolve(&id, ":lamp"), Some(lamp.clone()));
+    assert!(services.content_item(&lamp) && services.content_declares(&lamp));
+}
+
 /// A WAV file of 16-bit mono PCM at `rate`: `frames` samples of a ramp.
 fn wav(rate: u32, frames: usize) -> Vec<u8> {
     let data: Vec<u8> = (0..frames).flat_map(|i| ((i as i16).wrapping_mul(64)).to_le_bytes()).collect();

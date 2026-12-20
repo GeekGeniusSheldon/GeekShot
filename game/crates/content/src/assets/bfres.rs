@@ -15,6 +15,9 @@
 //! relocation table, which moves), and the materials' pointers (and the file's own name) are set to them. Every other
 //! byte is the copied model's.
 
+mod mesh;
+pub use mesh::{mesh_bounds, static_mesh};
+
 use crate::bin::{put_u16, put_u32, put_u64};
 
 /// Bytes of a name, at most.

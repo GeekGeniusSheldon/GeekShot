@@ -133,7 +133,7 @@ fn label_ok(label: &str) -> bool {
 // ---- the shapes several kinds share
 
 /// Every key of `obj` one of `known`.
-fn only(obj: &Json, known: &[&str], what: &str) -> R {
+pub(super) fn only(obj: &Json, known: &[&str], what: &str) -> R {
     for (k, _) in obj.as_object().unwrap_or_default() {
         if !known.contains(&k.as_str()) {
             bail!("{what} has the field \"{}\", which it does not take", cut(k, 40));
@@ -231,7 +231,7 @@ impl Seen {
 }
 
 /// An actor's components (and params), add, remove and scripts (`docs/modding/content.md#components`).
-fn kit_ok(d: &Json, what: &str) -> R {
+pub(super) fn kit_ok(d: &Json, what: &str) -> R {
     let mut seen = Seen::default();
     for list in ["params", "components"] {
         let Some(v) = d.get(list) else { continue };
@@ -619,6 +619,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "rows",
         "model",
         "skin",
+        "mesh",
         "animations",
         "components",
         "add",
@@ -635,6 +636,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "rows",
         "model",
         "skin",
+        "mesh",
         "animations",
         "components",
         "add",
@@ -681,6 +683,23 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
     let name = format!("{cat}_{}_{id}", c.word);
     kit_ok(d, what)?;
     skin_ok(c, d, what, id)?;
+    if let Some(mesh) = d.get("mesh") {
+        if mesh.as_object().is_none() {
+            bail!("{what}'s mesh is {{ file, shape }}");
+        }
+        only(mesh, &["file", "shape"], "a static mesh")?;
+        if !str_field(mesh, "file").is_some_and(|p| file_ok(p) && p.ends_with(".lsmesh"))
+            || !str_field(mesh, "shape").is_some_and(texture_name_ok)
+        {
+            bail!("{what}'s mesh needs a .lsmesh file and a template shape name (letters, digits, _ . -)");
+        }
+        if d.get("model").is_some() {
+            bail!("{what} has a model or a mesh, not both");
+        }
+        if c.decls.iter().any(|e| e.kind == Kind::Model && e.id == id) {
+            bail!("{what}'s mesh model name is already declared");
+        }
+    }
     anims_ok(d, what)?;
     let names = if item { "ActorInfo or GameActorInfo or PouchActorInfo" } else { "ActorInfo or GameActorInfo" };
     rows_ok(d, what, item, names)?;
@@ -759,7 +778,11 @@ fn model_ok(c: &Content, d: &Json) -> R<String> {
     }
     let id = str_field(d, "id").unwrap_or_default();
     let name = format!("{}_{id}", c.word);
-    if let Some(e) = c.decls.iter().find(|e| e.kind.packed() && e.json.get("skin").is_some() && e.id == id) {
+    if let Some(e) = c
+        .decls
+        .iter()
+        .find(|e| e.kind.packed() && (e.json.get("skin").is_some() || e.json.get("mesh").is_some()) && e.id == id)
+    {
         bail!("a model's name {name} is the skin of this mod's {} {} already: another id", e.kind.name(), e.id);
     }
     Ok(name)

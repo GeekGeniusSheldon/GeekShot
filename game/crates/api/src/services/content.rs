@@ -24,7 +24,7 @@
 //! settles in parts ([`PartSink`]): the thread waits while more than [`PART_WAIT_BYTES`] wait to be handed to the mods
 //! (woken by each settle that took answers), and stops a read whose promise was let go.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -53,6 +53,8 @@ pub(crate) struct ContentService {
     /// What the running module's sync reads read with.
     stage_reader: Option<Rc<dyn StageReader>>,
     added: BTreeMap<ModId, content::plan::Content>,
+    /// The new actors and items the merged files left out, by their game names ([`Services::content_not_added`]).
+    not_added: BTreeSet<String>,
     reader: Option<Sender<ReadRequest>>,
     waiting: Arc<Mutex<usize>>,
     /// Longshot's version and the game's build for `read.version`, when the host's are not this thread's to read (the
@@ -244,6 +246,12 @@ impl Services {
         WorkerShare { names: Arc::clone(&c.names), waiting: Arc::clone(&c.waiting) }
     }
 
+    /// The new actors and items the layers leave out now (`content::merge::Merged::not_added`), in the place of those
+    /// before: declared, but with nothing of theirs in the game, so their names do not resolve.
+    pub fn content_not_added(&self, names: BTreeSet<String>) {
+        self.content.borrow_mut().not_added = names;
+    }
+
     /// The game's hashes of the running mods' content flags bound to `to` (`content.flag`'s `bind`, such as
     /// `"ocarina.sung"`), by mod id, each mod's in its declarations' order.
     pub(crate) fn content_binds(&self, to: &str) -> Vec<u32> {
@@ -278,6 +286,9 @@ impl Services {
         let Some(c) = s.added.get(id) else { return Vec::new() };
         let mut out = Vec::new();
         for (i, e) in c.entries().enumerate() {
+            if s.not_added.contains(e.name) {
+                continue;
+            }
             for k in 0.. {
                 let Some(script) = c.script(i, k) else { break };
                 out.push((e.name.to_owned(), script.to_owned()));
@@ -286,7 +297,8 @@ impl Services {
         out
     }
 
-    /// A mod's own item or actor by its id (`"owner/name:id"`, `":id"` the caller's own): its game name.
+    /// A mod's own item or actor by its id (`"owner/name:id"`, `":id"` the caller's own): its game name. `None` for one
+    /// the merged files left out.
     #[must_use]
     pub fn content_resolve(&self, caller: &ModId, reference: &str) -> Option<String> {
         let (owner, id) = reference.split_once(':')?;
@@ -296,23 +308,25 @@ impl Services {
         let owner = if owner.is_empty() { caller.clone() } else { ModId::new(owner) };
         let s = self.content.borrow();
         let names = s.names.read().unwrap_or_else(PoisonError::into_inner);
-        names.get(&owner)?.get(id).cloned()
+        names.get(&owner)?.get(id).filter(|n| !s.not_added.contains(n.as_str())).cloned()
     }
 
     /// Whether a mod's content declared an item (content.item) of this game name: its pouch content is in the game this
-    /// session.
+    /// session. Not one the merged files left out (its mesh's model not made): the game cannot make it.
     #[must_use]
     pub(crate) fn content_item(&self, name: &str) -> bool {
         let s = self.content.borrow();
-        s.added.values().any(|c| c.entries().any(|e| e.kind == content::plan::Kind::Item && e.name == name))
+        !s.not_added.contains(name)
+            && s.added.values().any(|c| c.entries().any(|e| e.kind == content::plan::Kind::Item && e.name == name))
     }
 
     /// Whether a mod's content declared an item or actor of this game name (`Obj_M37444242_Rupee7`): its content is in
-    /// the game this session.
+    /// the game this session. Not one the merged files left out (its mesh's model not made): the game has no pack of it.
     #[must_use]
     pub(crate) fn content_declares(&self, name: &str) -> bool {
         let s = self.content.borrow();
-        s.added.values().any(|c| {
+        !s.not_added.contains(name)
+            && s.added.values().any(|c| {
             c.entries()
                 .any(|e| matches!(e.kind, content::plan::Kind::Item | content::plan::Kind::Actor) && e.name == name)
         })
@@ -529,6 +543,9 @@ impl ContentApi for Services {
             actor_or_model.chars().take(64).map(|c| if c == '"' || c == '\\' || c < ' ' { '?' } else { c }).collect();
         let def = serde_json::json!({ "of": name }).to_string();
         self.declare("modelOf", &def)
+    }
+    fn prop(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("prop", def.as_str())
     }
     fn place(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("place", def.as_str())

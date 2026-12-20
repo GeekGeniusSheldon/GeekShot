@@ -716,12 +716,15 @@
       "model": "M7fcf5528_Lantern",
       "params": {
        "ModelInfo": {
-        "Scale/X": 2
+        "Scale/X": 2,
+        "/FmdbName": "ignored",
+        "/ModelProjectName": "ignored"
        }
       },
       "rows": {
        "ActorInfo": {
         "FmdbName": "ignored",
+        "/FmdbName": "ignored",
         "CalcRadius": 3
        }
       }
@@ -849,12 +852,15 @@
         "model": "M7fcf5528_Lantern",
         "params": {
          "ModelInfo": {
-          "Scale/X": 2
+          "Scale/X": 2,
+          "/FmdbName": "ignored",
+          "/ModelProjectName": "ignored"
          }
         },
         "rows": {
          "ActorInfo": {
           "FmdbName": "ignored",
+          "/FmdbName": "ignored",
           "CalcRadius": 3
          }
         }
@@ -7160,6 +7166,195 @@
        "def": {
         "from": "Made/Stream.bwav",
         "to": "Sound/Resource/Stream/BGM_Made_Field.bwav"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "static mesh on an actor and a skinned item",
+   "mod": "local/model-test",
+   "game": {
+    "mals": [],
+    "tables": {
+     "ActorInfo": "Tables/Actor.byml",
+     "GameActorInfo": "Tables/Game.byml",
+     "PouchActorInfo": "Tables/Items.byml"
+    }
+   },
+   "decls": [
+    {
+     "kind": "actor",
+     "def": {
+      "id": "Stand",
+      "mesh": {
+       "file": "meshes/stand.lsmesh",
+       "shape": "Body"
+      },
+      "rows": {
+       "ActorInfo": {
+        "FmdbName": "ignored",
+        "/FmdbName": "ignored",
+        "CalcRadius": 3
+       }
+      },
+      "from": "Obj_Template"
+     }
+    },
+    {
+     "kind": "item",
+     "def": {
+      "id": "Hat",
+      "mesh": {
+       "file": "meshes/hat.lsmesh",
+       "shape": "Hat"
+      },
+      "skin": {
+       "Color": "color.png"
+      },
+      "from": "Obj_Template"
+     }
+    },
+    {
+     "kind": "actor",
+     "def": {
+      "id": "Bad",
+      "mesh": {
+       "file": "../outside.lsmesh",
+       "shape": "Body"
+      },
+      "from": "Obj_Template"
+     }
+    }
+   ],
+   "results": [
+    {
+     "result": "Obj_M63841875_Stand"
+    },
+    {
+     "result": "Obj_M63841875_Hat"
+    },
+    {
+     "error": "an actor's mesh needs a .lsmesh file and a template shape name (letters, digits, _ . -)"
+    }
+   ],
+   "outputs": {
+    "patches/rows-ActorInfo.json": {
+     "description": "the content stage: new actors' rows",
+     "target": "Tables/Actor.byml",
+     "rows": [
+      {
+       "op": "add",
+       "key": "Obj_M63841875_Stand",
+       "from": "Obj_Template",
+       "set": {
+        "ModelProjectName": "M63841875_Stand",
+        "CalcRadius": 3
+       }
+      },
+      {
+       "op": "add",
+       "key": "Obj_M63841875_Hat",
+       "from": "Obj_Template",
+       "set": {
+        "ModelProjectName": "M63841875_Hat"
+       }
+      }
+     ]
+    },
+    "patches/rows-GameActorInfo.json": {
+     "description": "the content stage: new actors' rows",
+     "target": "Tables/Game.byml",
+     "rows": [
+      {
+       "op": "add",
+       "key": "Obj_M63841875_Stand",
+       "from": "Obj_Template"
+      },
+      {
+       "op": "add",
+       "key": "Obj_M63841875_Hat",
+       "from": "Obj_Template"
+      }
+     ]
+    },
+    "patches/rows-PouchActorInfo.json": {
+     "description": "the content stage: new actors' rows",
+     "target": "Tables/Items.byml",
+     "rows": [
+      {
+       "op": "add",
+       "key": "Obj_M63841875_Hat",
+       "from": "Obj_Template"
+      }
+     ]
+    },
+    "meshes/Obj_M63841875_Stand.lsmesh": {
+     "from": "meshes/stand.lsmesh"
+    },
+    "packs/Obj_M63841875_Stand/ModelInfoRef.json": {
+     "target": "component",
+     "ops": [
+      {
+       "op": "set",
+       "path": "ModelProjectName",
+       "value": "M63841875_Stand"
+      }
+     ]
+    },
+    "packs/Obj_M63841875_Stand.txt": "longshot content pack 1\nname Obj_M63841875_Stand\nfrom Obj_Template\ncomponent ModelInfoRef packs/Obj_M63841875_Stand/ModelInfoRef.json\nskin-model M63841875_Stand\nmesh Body meshes/Obj_M63841875_Stand.lsmesh\n",
+    "meshes/Obj_M63841875_Hat.lsmesh": {
+     "from": "meshes/hat.lsmesh"
+    },
+    "skins/Obj_M63841875_Hat/0.png": {
+     "from": "color.png"
+    },
+    "packs/Obj_M63841875_Hat/ModelInfoRef.json": {
+     "target": "component",
+     "ops": [
+      {
+       "op": "set",
+       "path": "ModelProjectName",
+       "value": "M63841875_Hat"
+      }
+     ]
+    },
+    "packs/Obj_M63841875_Hat.txt": "longshot content pack 1\nname Obj_M63841875_Hat\nfrom Obj_Template\ncomponent ModelInfoRef packs/Obj_M63841875_Hat/ModelInfoRef.json\nskin-model M63841875_Hat\nmesh Hat meshes/Obj_M63841875_Hat.lsmesh\nskin Color auto skins/Obj_M63841875_Hat/0.png\n",
+    "plan.json": {
+     "content": 1,
+     "mod": "local/model-test",
+     "decls": [
+      {
+       "kind": "actor",
+       "def": {
+        "id": "Stand",
+        "mesh": {
+         "file": "meshes/stand.lsmesh",
+         "shape": "Body"
+        },
+        "rows": {
+         "ActorInfo": {
+          "FmdbName": "ignored",
+          "/FmdbName": "ignored",
+          "CalcRadius": 3
+         }
+        },
+        "from": "Obj_Template"
+       }
+      },
+      {
+       "kind": "item",
+       "def": {
+        "id": "Hat",
+        "mesh": {
+         "file": "meshes/hat.lsmesh",
+         "shape": "Hat"
+        },
+        "skin": {
+         "Color": "color.png"
+        },
+        "from": "Obj_Template"
        }
       }
      ]

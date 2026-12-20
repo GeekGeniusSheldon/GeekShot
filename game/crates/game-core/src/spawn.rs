@@ -574,17 +574,18 @@ impl Spawner {
     }
 
     /// Whether the actor is still the one made for the request and alive: its number and file name the ones noted at
-    /// the take (a removed actor's memory may hold another), its state made (3) or in the map (4). Checked before
-    /// every later access and before the delete: the address alone is never trusted. It is the engine's own
-    /// stale-handle test (an id that must still match, and a state not 7 to 11, being torn down), made on the actor
-    /// itself, as the take hands over the actor and no link: only the two live states pass.
+    /// the take (a removed actor's memory may hold another), its state made (3) to inactive (6), short of the teardown.
+    /// Checked before every later access and before the delete: the address alone is never trusted. It is the engine's
+    /// own stale-handle test (an id that must still match, and a state not 7 to 11, being torn down), made on the
+    /// actor itself, as the take hands over the actor and no link: an actor the game set inactive (5, 6) is still the
+    /// request's, to delete when the mod removes it.
     fn actor_alive(s: &SpawnSlot, ask: &Ask) -> bool {
         let a = s.actor.load(Ordering::Relaxed);
         if a == 0 || !mapped(a, layout::ACTOR_SIZE) {
             return false;
         }
         let st = layout::ACTOR_STATE.read(a).unwrap_or(0);
-        (st == layout::STATE_MADE || st == layout::STATE_IN_MAP)
+        (layout::STATE_MADE..layout::STATE_TEARDOWN).contains(&st)
             && layout::ACTOR_ID.read(a).unwrap_or(0) == s.actor_id.load(Ordering::Relaxed)
             && text_at(layout::ACTOR_FILE.read(a).unwrap_or(0)) == ask.name()
     }
@@ -1364,6 +1365,11 @@ mod tests {
         assert_eq!((info.state, info.actor, info.actor_id), (SpawnState::Made, MADE_ACTOR, 55));
         assert!(calls.borrow().iter().any(|(n, a)| *n == "matrix" && a[0] == MADE_ACTOR));
         assert_eq!(fake::read(MADE_ACTOR + layout::ACTOR_POS + 4, 4), 2.0f32.to_le_bytes());
+        for state in [5, 6] {
+            fake::write_u32(MADE_ACTOR + layout::ACTOR_STATE.offset(), state);
+            update(sp, &mut link, Gate::Active);
+            assert_eq!(sp.poll(slot).state, SpawnState::Made);
+        }
         // removed as asked: the generic delete
         sp.remove(slot);
         update(sp, &mut link, Gate::Active);

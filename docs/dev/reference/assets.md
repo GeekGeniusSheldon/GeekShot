@@ -77,15 +77,19 @@ curves.
 ## glTF to BFRES: design
 
 There is no converter from glTF to the game's models. The game's models are BFRES 10.4 with data the community's tools
-do not write (the mesh programs' per-shape data is one of the open questions), and no code here builds a mesh into
-one. What exists today:
+do not write (the mesh programs' per-shape data is one of the open questions). What exists today:
 
 - a mod's glTF model is read by `content::assets::gltf` and drawn by the [world layer](world.md#shapes-and-models-in-the-scene)
   as a static mesh, not as a game actor's model;
 - `content.model` takes a BFRES file the author made, checked as above;
-- skins rename a copied game model and give it new textures, which needs no new mesh.
+- skins rename a copied game model and give it new textures, which needs no new mesh;
+- a [static mesh](../../modding/assets.md#static-meshes) (`mesh`, and props) is the one mesh built into a game model:
+  `content::assets::bfres::mesh` swaps a `.lsmesh` (which `mod mesh` makes of a glTF, with no game file) into one
+  named shape of the copied actor's model on the player's PC. That shape keeps its material, shader binding and
+  vertex layout, and the mesh is bound to the root bone. A mod ships only its own geometry and image, never the
+  game's model.
 
-A converter on the player's PC, built on the copied actor's own model, is not yet built.
+A converter for whole models (several materials, skinned to the copied actor's skeleton) is not yet built.
 
 ## What a game run has to confirm
 

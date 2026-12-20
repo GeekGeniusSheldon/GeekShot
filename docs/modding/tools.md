@@ -321,6 +321,22 @@ to 30. Keep the glTF beside the file under the same name: `check` makes the file
 
 Result: `{"file", "size", "animations": [{"name", "frames", "bones"}]}`.
 
+### mesh
+
+```text
+Longshot.exe mod mesh <file.glb|.gltf> [--out FILE.lsmesh] [--image FILE.png] [--height M | --scale S] [--yaw DEG] [--atlas PX]
+```
+
+A glTF you exported made a static mesh (`.lsmesh`) and its base colour image, for `prop` or an actor's `mesh`
+([assets](assets.md#static-meshes)). No game file is read. `--out` defaults to the glTF's name with `.lsmesh`,
+`--image` to the mesh's name with `_basecolor.png`. The mesh stands on its base, centred, at the glTF's own size in
+metres, `--scale`d or `--height` metres tall, turned `--yaw` degrees about Y. Several materials, or a texture that
+repeats, make one atlas of `--atlas` pixels a side (2048; at most 4096). It refuses an output that is the glTF, a file
+the glTF reads, or the other output. The glTF and its files are at most 256 MiB, its textures at most 4096 pixels a
+side and 64 of them, and the whole at most 544 MiB once read (eight textures of the largest size and the geometry).
+
+Result: `{"mesh", "image", "vertices", "triangles", "size": [x, y, z], "tiles", "notes"}`.
+
 ### skeleton
 
 ```text

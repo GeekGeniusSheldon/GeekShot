@@ -93,6 +93,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         compare)
     anim <file.gltf> [--out FILE] [--fps 30] [--loop] [--name NAME]
                                         a glTF's animations as an animation file the game reads
+    mesh <file.glb> [--out FILE.lsmesh] [--image FILE.png] [--height M | --scale S] [--yaw DEG] [--atlas PX]
+                                        a glTF made a static mesh (.lsmesh) and its base colour image, for
+                                        content.prop or an actor's mesh
     asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]
                                         changed game files as asset patches (romfs/<path>.lspatch), edited in
                                         extracted-assets/ (your game's files: never shipped)
@@ -220,6 +223,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "pack" => cmd::pack::run(rest, cx, out),
         "shaders" => cmd::shaders::run(rest, cx, out),
         "anim" => cmd::anim::run(rest, cx, out),
+        "mesh" => cmd::mesh::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
         "shapes" => cmd::shapes::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
