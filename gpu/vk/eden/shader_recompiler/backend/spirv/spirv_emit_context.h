@@ -341,7 +341,7 @@ public:
     u32 image_rescaling_index{};
 
     Id render_area_push_constant{};
-    u32 render_are_member_index{};
+    u32 render_area_member_index{};
 
     Id local_memory{};
     /// (longshot, LocalMemBuffer: Profile::zero_local_memory_by_loop) local_memory has no initializer, and main zeroes its

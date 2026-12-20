@@ -2175,7 +2175,7 @@ void EmitContext::DefineRenderArea(const Info& info) {
         u32 member_index{0};
 
         members.push_back(F32[4]);
-        render_are_member_index = member_index++;
+        render_area_member_index = member_index++;
         if (draw_base_in_render_area) {   // (longshot, DrawBase)
             members.push_back(U32[1]);
             draw_base_member_index = member_index++;
@@ -2189,8 +2189,8 @@ void EmitContext::DefineRenderArea(const Info& info) {
         Decorate(push_constant_struct, spv::Decoration::Block);
         Name(push_constant_struct, "RenderAreaInfo");
 
-        MemberDecorate(push_constant_struct, render_are_member_index, spv::Decoration::Offset, 0);
-        MemberName(push_constant_struct, render_are_member_index, "render_area");
+        MemberDecorate(push_constant_struct, render_area_member_index, spv::Decoration::Offset, 0);
+        MemberName(push_constant_struct, render_area_member_index, "render_area");
         if (draw_base_in_render_area) {
             MemberDecorate(push_constant_struct, draw_base_member_index, spv::Decoration::Offset, DRAW_BASE_PUSH_OFFSET);
             MemberName(push_constant_struct, draw_base_member_index, "draw_base");
