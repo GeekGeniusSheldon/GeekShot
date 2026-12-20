@@ -363,9 +363,11 @@ declare module "longshot/ui" {
   export function Image(props: NodeProps & ({ src: string; map?: never } | { map: string; src?: never }) &
     { fit?: "contain" | "cover" | "fill" | "none"; tint?: Color }): UiNode;
   /** A built-in icon (name), in the text's colour (or tint) and size; or the game's own picture of an item (item, its name
-   *  as items.held() gives it: "Item_Bomb") or one of its map screen's icons (mapIcon: "MapIconTreasure_00", cut to its
+   *  as items.held() gives it: "Item_Bomb") or one of its map screen's icons (mapIcon: "MapIconTreasure_00", or another
+   *  common UI texture of 256 px a side or less, "OcarinaMelodyIcon_00": feature `ui.icon.commonTexture`; cut to its
    *  drawn part, and to mapIconFrame's too when given: "MapIconTreasure_01" framed by "MapIconTreasure_00" lies as it),
-   *  in that square, tinted only when tint is given. A map icon is grey with grey (its luma: a thing not yet in reach). */
+   *  in that square, tinted only when tint is given. A map icon is grey with grey (its luma: a thing not yet in reach);
+   *  a one-channel texture, a mask, comes white, its grey the alpha, for tint to colour. */
   export function Icon(props: NodeProps & ({ name: IconName; item?: never; mapIcon?: never } |
     { item: string; name?: never; mapIcon?: never } |
     { mapIcon: string; mapIconFrame?: string; grey?: boolean; name?: never; item?: never }) & { tint?: Color }): UiNode;

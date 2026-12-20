@@ -1137,7 +1137,7 @@ Custom UI (spec 11) includes components and hooks over the game's primitives (Bo
 JavaScript Longshot ships (`modapi/ui/runtime.js`), not schema functions: its exports and their rules are in
 [ui.md](ui.md), and their types in `modapi/ui/longshot-ui.d.ts`, included in the API's `longshot.d.ts`.
 
-Features (`has()`): `ui.surface.map`, `ui.surface.minimap`, `ui.hud.lockOn`, `ui.buttonPrompt.gameIcon`.
+Features (`has()`): `ui.surface.map`, `ui.surface.minimap`, `ui.hud.lockOn`, `ui.buttonPrompt.gameIcon`, `ui.icon.commonTexture`.
 
 ## longshot/ui/jsx-runtime
 
@@ -10814,6 +10814,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `time.now` | function |
 | `ui.buttonPrompt.gameIcon` | function |
 | `ui.hud.lockOn` | function |
+| `ui.icon.commonTexture` | function |
 | `ui.surface.map` | function |
 | `ui.surface.minimap` | function |
 | `worker` | module |

@@ -791,8 +791,9 @@ pub trait ItemIcons: Send + Sync {
     /// as decoded, whatever their size (the caller halves a picture larger than an image may be), or why there is none.
     fn map_picture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
 
-    /// The map screen's icon `name` (a `MapIcon*` texture of the UI layouts' common textures, the name checked by the
-    /// caller): its width, height and RGBA8 pixels, or why there is none.
+    /// The map icon `name` (one of the UI layouts' common textures of an icon's size: the map screen's `MapIcon*`, or
+    /// another as small, a song's note; the name checked by the caller): its width, height and RGBA8 pixels (a
+    /// one-channel mask made white, its grey the alpha, as [`Self::ui_texture`] gives one), or why there is none.
     fn map_icon(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
 
     /// The UI texture `name` (one of [`super::images::UI_TEXTURES`], of the UI layouts' common textures, the name

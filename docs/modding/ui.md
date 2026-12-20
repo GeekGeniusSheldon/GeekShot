@@ -62,7 +62,7 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 |---|---|
 | `Box` | a flex (or grid) container; everything a box looks like is its style |
 | `Text` | text (its children), shaped by the game: complex scripts, bidirectional text, emoji; `maxLines` cuts it with an ellipsis |
-| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
+| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons or another of its small common UI textures (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
 | `Pressable` | what the focus reaches and the player presses (`onPress`), with any children; its states are its styles' |
 | `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange`, `clickSelectsFirst` |
 | `ChoiceBase` | a Choice's behaviour with no look of its own: Left and Right step through `options`, A or a click opens them as a list over everything; a direct Text child with `part: "value"` makes the areas beside it step through options. A Box with `part: "step"` mirrors its horizontal chevron in right-to-left layouts |
@@ -750,13 +750,18 @@ arrows, `check`, `cross`, `plus`, `minus`, `gear`, `star`, `map-pin`, `info`, `w
 `chevron-left`, `chevron-right`, `chevron-up`, `chevron-down` (a `Choice`'s arrows are these). `<Icon item>` is **the game's
 own icon of an item** (`item="Item_Bomb"`, as `items.held()` and `content.read` name it), read from the game's files:
 the mod never sees its pixels; tinted only when `tint` is given; it counts among the mod's images. `<Icon mapIcon>` is
-**one of the game's map screen's icons** (`mapIcon="MapIconTreasure_00"`: `MapIcon`, then letters, digits and `_`),
-the same way: the game reads its common UI textures for them once a run, at the first one shown (a large file: the
-first icon takes a moment), and keeps the icons alone. Each is cut to its drawn part (the box of its pixels with alpha
-above 32), since the game draws them to different sizes in squares of one size; the Icon's box then shows it whole,
-centred, its longer side the box's, so icons of one box size look alike. `mapIconFrame` names a second icon whose
-drawn part the cut takes in too: give an icon and its taken variant (the same picture with the game's check mark in a
-corner) each other as frame, and both are cut to one box, so the picture stays put when it is taken:
+**one of the game's map screen's icons** (`mapIcon="MapIconTreasure_00"`), or another of its common UI textures as
+small, 256 px a side at most, by the name a map marker's `{ game }` picture takes (a song's note,
+`OcarinaMelodyIcon_00`; a medallion, `DataFileImportantIcon_03`; feature `ui.icon.commonTexture`, a build without it
+refuses a name not starting `MapIcon`): letters, digits and `_`, 1 to 63 bytes. It is read the same way: the game reads
+its common UI textures for them once a run, at the first one shown (a large file: the first icon takes a moment), and
+keeps the icons alone (a larger texture, a menu's background or the world map, fails as a name the game has not). A
+one-channel texture, a mask, comes white, its grey the alpha, for `tint` to colour, as a Canvas's `uiTexture:` draws it.
+Each is cut to its drawn part (the box of its pixels with alpha above 32), since the game draws them to different sizes
+in squares of one size; the Icon's box then shows it whole, centred, its longer side the box's, so icons of one box size
+look alike. `mapIconFrame` names a second icon whose drawn part the cut takes in too: give an icon and its taken variant
+(the same picture with the game's check mark in a corner) each other as frame, and both are cut to one box, so the
+picture stays put when it is taken:
 
 ```tsx
 const [icon, other] = opened ? ["MapIconTreasure_01", "MapIconTreasure_00"] : ["MapIconTreasure_00", "MapIconTreasure_01"];

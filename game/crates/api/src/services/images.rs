@@ -136,17 +136,12 @@ pub fn ui_src_ok(src: &str) -> Result<(), String> {
     path_ok(src)
 }
 
-/// Whether `name` is a map icon as `<Icon mapIcon>` takes it: its name (`MapIcon` then letters, digits and '_', at
-/// most 63 bytes: `MapIconTreasure_00`), then `/` and its `mapIconFrame`'s when it has one, then `?grey` when it is
-/// `grey`; `Err` says why not.
+/// Whether `name` is a map icon as `<Icon mapIcon>` takes it: the name of one of the UI layouts' common textures
+/// (letters, digits and '_', 1 to 63 bytes: a map icon's, `MapIconTreasure_00`, or another's, `OcarinaMelodyIcon_00`),
+/// then `/` and its `mapIconFrame`'s when it has one, then `?grey` when it is `grey`; `Err` says why not.
 pub fn map_icon_ok(name: &str) -> Result<(), String> {
     let name = name.strip_suffix(game_ui::ops::MAP_ICON_GREY).unwrap_or(name);
-    let one = |n: &str| {
-        n.len() > "MapIcon".len()
-            && n.len() <= 63
-            && n.starts_with("MapIcon")
-            && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-    };
+    let one = |n: &str| !n.is_empty() && n.len() <= 63 && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
     let ok = match name.split_once('/') {
         Some((icon, frame)) => one(icon) && one(frame),
         None => one(name),
@@ -154,7 +149,7 @@ pub fn map_icon_ok(name: &str) -> Result<(), String> {
     if !ok {
         let shown: String = name.chars().take(40).collect();
         return Err(format!(
-            "\"{shown}\" is not a map icon's name (MapIcon, then letters, digits and _: MapIconTreasure_00)"
+            "\"{shown}\" is not a map icon's name (a common UI texture's: letters, digits and _, MapIconTreasure_00)"
         ));
     }
     Ok(())
@@ -734,6 +729,7 @@ mod more_tests {
                     Ok((5, 4, px))
                 }
                 "MapIconHuge_00" => Ok((IMAGE_SIDE + 1, 1, vec![5; (IMAGE_SIDE as usize + 1) * 4])),
+                "OcarinaMelodyIcon_00" => Ok((2, 2, vec![255; 16])),
                 _ => Err("the game has no map icon of that name".into()),
             }
         }
@@ -805,12 +801,12 @@ mod more_tests {
         host_sys::fake::reset();
         let disk: Arc<dyn Disk> = Arc::new(MemDisk::new());
         let icons: Arc<dyn ItemIcons> = Arc::new(Icons);
-        for bad in ["MapIcon", "Chest_00", "MapIcon Chest", "mapiconChest"] {
+        for bad in ["", "MapIcon Chest", "Ocarina-Melody"] {
             assert!(map_icon_ok(bad).is_err(), "{bad}");
         }
         assert!(map_icon_ok(&format!("MapIcon{}", "a".repeat(57))).is_err(), "64 bytes");
         let mut s = ImageSet::default();
-        assert!(s.get("mapIcon:Chest_00").is_err());
+        let note = s.get("mapIcon:OcarinaMelodyIcon_00").unwrap();
         let chest = s.get("mapIcon:MapIconChest_00").unwrap();
         assert_eq!(s.get("mapIcon:MapIconChest_00").unwrap(), chest, "one image an icon");
         assert_ne!(s.map("MapIconChest_00").unwrap(), chest, "a map picture of that name is another image");
@@ -820,7 +816,7 @@ mod more_tests {
         let taken = s.get("mapIcon:MapIconMarginCheck_00/MapIconMargin_00").unwrap();
         let misframed = s.get("mapIcon:MapIconMargin_00/MapIconChest_00").unwrap();
         let unframed = s.get("mapIcon:MapIconMargin_00/MapIconNone_00").unwrap();
-        assert!(s.get("mapIcon:MapIconMargin_00/Chest").is_err() && s.get("mapIcon:MapIconMargin_00/").is_err());
+        assert!(s.get("mapIcon:MapIconMargin_00/Chest Two").is_err() && s.get("mapIcon:MapIconMargin_00/").is_err());
         let grey = s.get("mapIcon:MapIconMargin_00/MapIconMarginCheck_00?grey").unwrap();
         assert_ne!(grey, framed, "its grey is an image of its own");
         for bad in ["mapIcon:?grey", "mapIcon:MapIconChest_00?grey?grey", "mapIcon:MapIconChest_00?gray"] {
@@ -832,6 +828,8 @@ mod more_tests {
         assert!(s.frame("me/a", &from));
         let v = s.view(chest).unwrap();
         assert_eq!((v.state, v.w, v.h), (image_state::READY, 3, 2));
+        let v = s.view(note).unwrap();
+        assert_eq!((v.state, v.w, v.h), (image_state::READY, 2, 2), "another common texture: a song's note");
         let v = s.view(margin).unwrap();
         assert_eq!((v.state, v.w, v.h), (image_state::READY, 3, 2), "cut to its drawn part");
         for (id, what) in [(framed, "an icon"), (taken, "its taken variant")] {

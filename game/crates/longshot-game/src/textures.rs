@@ -186,10 +186,14 @@ pub(crate) fn map_picture_now(b: &[u8]) -> Option<(content::textures::Brti, Opti
 const LAYOUT_DIR: &str = "UI/Layout2Archive";
 /// What a map icon's texture is named from (`MapIconTreasure_00`).
 const MAP_ICON_STEM: &str = "MapIcon";
+/// The largest side of the other common textures kept as map icons: an icon's (the map's are 128 px, a song's note
+/// 107, a medallion 133), so the menus' small pictures are kept (355 textures, 6.6 MiB of data with the map's icons)
+/// and their backgrounds and the world map, most of the file's 233 MiB, are not.
+const ICON_SIDE: u32 = 256;
 
-/// The map screen's icons, as read from the layouts' common textures at the first ask: each `MapIcon*` texture's
-/// BRTI and its data (copied out of the file, which is let go: it holds all the UI's common textures), and those
-/// decoded so far. `Err`: why there are none, for the run.
+/// The map icons as `<Icon mapIcon>` names them, read from the layouts' common textures at the first ask: the BRTI
+/// and data of each texture [`kept`] (copied out of the file, which is let go: it holds all the UI's common textures),
+/// and those decoded so far. `Err`: why there are none, for the run.
 struct MapIconSet {
     raw: HashMap<String, (content::textures::Brti, Vec<u8>)>,
     decoded: HashMap<String, (u32, u32, Vec<u8>)>,
@@ -203,8 +207,22 @@ const MAP_ICON_SIDE: u32 = api::services::images::IMAGE_SIDE;
 const MAP_ICONS_DECODED_BYTES: usize = api::services::images::IMAGES_BYTES;
 
 impl MapIconSet {
-    /// The icon `name` decoded by `decode` (its texture and data), kept while the budget allows.
+    /// The map icon `name`, `<Icon mapIcon>`'s: a kept texture of an icon's size ([`icon_sized`]), as [`Self::texture`]
+    /// gives it.
     fn icon(
+        &mut self,
+        name: &str,
+        decode: impl FnOnce(&content::textures::Brti, &[u8]) -> Result<(u32, u32, Vec<u8>), String>,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        if !self.raw.get(name).is_some_and(|(t, _)| icon_sized(t)) {
+            return Err(format!("the game has no map icon of that name (a common UI texture, {ICON_SIDE} px or less)"));
+        }
+        self.texture(name, decode)
+    }
+
+    /// The kept texture `name` decoded by `decode` (its texture and data), a one-channel one made a white mask
+    /// ([`masked`]): one image a name, whether a map icon or a UI texture asks for it. Kept while the budget allows.
+    fn texture(
         &mut self,
         name: &str,
         decode: impl FnOnce(&content::textures::Brti, &[u8]) -> Result<(u32, u32, Vec<u8>), String>,
@@ -212,11 +230,14 @@ impl MapIconSet {
         if let Some((w, h, px)) = self.decoded.get(name) {
             return Ok((*w, *h, px.clone()));
         }
-        let (t, data) = self.raw.get(name).ok_or_else(|| "the game has no map icon of that name".to_owned())?;
+        let (t, data) = self.raw.get(name).ok_or_else(|| "the game has no texture of that name".to_owned())?;
         if t.width > MAP_ICON_SIDE || t.height > MAP_ICON_SIDE {
             return Err(format!("its icon is {} x {} pixels: larger than the mods' UI shows", t.width, t.height));
         }
-        let (w, h, px) = decode(t, data)?;
+        let (w, h, mut px) = decode(t, data)?;
+        if one_channel(t.format) {
+            masked(&mut px);
+        }
         if self.decoded_bytes + px.len() <= MAP_ICONS_DECODED_BYTES {
             self.decoded_bytes += px.len();
             self.decoded.insert(name.to_owned(), (w, h, px.clone()));
@@ -238,8 +259,21 @@ fn layout_common_file() -> Option<String> {
     crate::reader::file_of(&names, "Common").map(str::to_owned)
 }
 
-/// The map icons read once: the common textures' file read whole and decompressed, its `MapIcon*` textures' data
-/// copied out, the rest let go. Logged with its time.
+/// Whether the common texture `t` is a map icon as `<Icon mapIcon>` shows one: the map screen's (`MapIcon*`), or another
+/// of an icon's size ([`ICON_SIDE`] a side at most).
+fn icon_sized(t: &content::textures::Brti) -> bool {
+    t.name.starts_with(MAP_ICON_STEM) || (t.width <= ICON_SIDE && t.height <= ICON_SIDE)
+}
+
+/// Whether the common texture `t` is kept for the mods' UI: a plain 2D texture that is a map icon ([`icon_sized`]) or one
+/// of the UI textures a Canvas draws.
+fn kept(t: &content::textures::Brti) -> bool {
+    t.kind == content::textures::Kind::Plain2d
+        && (icon_sized(t) || api::services::images::UI_TEXTURES.contains(&t.name.as_str()))
+}
+
+/// The map icons read once: the common textures' file read whole and decompressed, the data of those [`kept`] copied
+/// out, the rest let go. Logged with its time.
 fn read_map_icons() -> Result<MapIconSet, String> {
     let t0 = Instant::now();
     let rel = layout_common_file().ok_or("the game has no common layout textures (UI/Layout2Archive/Common...)")?;
@@ -247,20 +281,19 @@ fn read_map_icons() -> Result<MapIconSet, String> {
     let read_ms = t0.elapsed().as_secs_f64() * 1e3;
     let mut raw = HashMap::new();
     for t in content::textures::brtis(&b, b.len() as u64).unwrap_or_default() {
-        if t.kind == content::textures::Kind::Plain2d
-            && (t.name.starts_with(MAP_ICON_STEM) || api::services::images::UI_TEXTURES.contains(&t.name.as_str()))
+        if kept(&t)
             && let Some(data) = t.bytes(&b)
         {
             let data = data.to_vec();
             raw.insert(t.name.clone(), (t, data));
         }
     }
-    let kept: usize = raw.values().map(|(_, d)| d.len()).sum();
+    let kept_bytes: usize = raw.values().map(|(_, d)| d.len()).sum();
     host_sys::log::info(&format!(
         "mods: map icons: {rel} read ({} MiB, {read_ms:.0} ms), {} icons kept ({} KiB) in {:.0} ms",
         b.len() >> 20,
         raw.len(),
-        kept >> 10,
+        kept_bytes >> 10,
         t0.elapsed().as_secs_f64() * 1e3
     ));
     Ok(MapIconSet { raw, decoded: HashMap::new(), decoded_bytes: 0 })
@@ -268,9 +301,9 @@ fn read_map_icons() -> Result<MapIconSet, String> {
 
 /// The game's item icons for `<Icon item>`, its map pictures for `<Image map>` and its map icons for `<Icon mapIcon>`
 /// (`api::services::host::ItemIcons`): the file the game is served for the item's icon or the area's picture, its
-/// first plain 2D texture's level 0 made RGBA8 by the renderer's decoder, or a `MapIcon*` texture of the layouts'
-/// common textures (read once a run, [`read_map_icons`]). Only the map icons are kept (their data, and each one
-/// decoded); nothing is written: the pixels go to the mods' UI snapshot, which only the renderer reads.
+/// first plain 2D texture's level 0 made RGBA8 by the renderer's decoder, or one of the layouts' common textures [`kept`]
+/// (read once a run, [`read_map_icons`]). Only the map icons are kept (their data, and each one decoded); nothing is
+/// written: the pixels go to the mods' UI snapshot, which only the renderer reads.
 pub struct ItemIcons;
 
 impl api::services::host::ItemIcons for ItemIcons {
@@ -310,13 +343,7 @@ impl api::services::host::ItemIcons for ItemIcons {
         if !set.raw.contains_key(name) {
             return Err("the game has no UI texture of that name".into());
         }
-        set.icon(name, |t, data| {
-            let (w, h, mut px) = decode_waiting(t, data, "its texture")?;
-            if one_channel(t.format) {
-                masked(&mut px);
-            }
-            Ok((w, h, px))
-        })
+        set.texture(name, |t, data| decode_waiting(t, data, "its texture"))
     }
 }
 
@@ -582,25 +609,36 @@ mod tests {
         }
     }
 
+    fn texture(name: &str, width: u32, height: u32) -> content::textures::Brti {
+        content::textures::Brti {
+            name: name.into(),
+            format: 0,
+            width,
+            height,
+            levels: 1,
+            kind: content::textures::Kind::Plain2d,
+            data: 0,
+            size: 0,
+            gobs: 0,
+        }
+    }
+
     fn icon_set(sides: &[(&str, u32)]) -> MapIconSet {
-        let raw = sides
-            .iter()
-            .map(|&(name, side)| {
-                let t = content::textures::Brti {
-                    name: name.into(),
-                    format: 0,
-                    width: side,
-                    height: side,
-                    levels: 1,
-                    kind: content::textures::Kind::Plain2d,
-                    data: 0,
-                    size: 0,
-                    gobs: 0,
-                };
-                (name.to_owned(), (t, Vec::new()))
-            })
-            .collect();
+        let raw =
+            sides.iter().map(|&(name, side)| (name.to_owned(), (texture(name, side, side), Vec::new()))).collect();
         MapIconSet { raw, decoded: HashMap::new(), decoded_bytes: 0 }
+    }
+
+    #[test]
+    fn the_map_icons_and_the_other_common_textures_of_an_icons_size_are_kept() {
+        assert!(kept(&texture("MapIconTreasure_00", 128, 128)));
+        assert!(kept(&texture("OcarinaMelodyIcon_00", 107, 107)), "a song's note");
+        assert!(kept(&texture("DataFileImportantIcon_03", 133, 133)), "a medallion");
+        assert!(kept(&texture("NextActionWinBg_00", 1200, 269)), "a UI texture a Canvas draws");
+        assert!(!kept(&texture("MenuBgA_00", 6133, 1467)), "a menu's background");
+        assert!(!kept(&texture("Wide_00", ICON_SIDE + 1, 8)) && !kept(&texture("Tall_00", 8, ICON_SIDE + 1)));
+        let cube = content::textures::Brti { kind: content::textures::Kind::Cube, ..texture("Small_00", 8, 8) };
+        assert!(!kept(&cube), "not a plain 2D texture");
     }
 
     #[test]
@@ -614,6 +652,21 @@ mod tests {
         assert_eq!(set.icon("MapIconOk", decode).unwrap().0, 8);
         assert_eq!(set.decoded_bytes, 8 * 8 * 4);
         assert!(set.icon("MapIconOk", never).is_ok(), "the second ask is the kept one");
+    }
+
+    #[test]
+    fn a_kept_texture_is_one_image_whoever_asks_a_mask_white_and_a_large_ui_texture_no_map_icon() {
+        let mut set = icon_set(&[("QuestionIcon_00", 2), ("NextActionWinBg_00", ICON_SIDE + 1)]);
+        set.raw.get_mut("QuestionIcon_00").unwrap().0.format = 0x1d01;
+        let grey = |t: &content::textures::Brti, _: &[u8]| {
+            Ok((t.width, t.height, vec![128; (t.width * t.height * 4) as usize]))
+        };
+        let icon = set.icon("QuestionIcon_00", grey).unwrap();
+        assert_eq!(icon.2[..4], [255, 255, 255, 128], "a one-channel map icon: white, its grey the alpha");
+        let twice = |_: &content::textures::Brti, _: &[u8]| -> Result<_, String> { panic!("decoded twice") };
+        assert_eq!(set.texture("QuestionIcon_00", twice).unwrap(), icon, "a UI texture's ask after it: the image kept");
+        assert!(set.icon("NextActionWinBg_00", grey).is_err(), "a UI texture past an icon's size is no map icon");
+        assert!(set.texture("NextActionWinBg_00", grey).is_ok(), "but stays a UI texture");
     }
 
     #[test]
