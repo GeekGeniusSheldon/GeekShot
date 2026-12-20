@@ -132,8 +132,9 @@ bottom edges (`top`, `bottom`), in the units of `placements`' positions. A point
 `(x - left) / (right - left)` across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture \
 lies over the world. The capture's `height` is the picture's extent along Z for an area and across X for a dungeon \
 (its width), its pixels square. `location` is the place the map screen shows it as (`KokiriForest`). Read from the \
-map screen's files (`Game/MapMenuInfo/`, `Game/MapCaptureInfo/`, as the layers serve them): the place named as this \
-one, else the first place whose maps name it, its child's or adult's picture by the map's rank among them (an \
+map screen's files (`Game/MapMenuInfo/`, `Game/MapCaptureInfo/`, as the layers serve them): the first place whose \
+maps name it, but the place named as this one when it has a picture of the map's rank, its child's or adult's picture \
+by the map's rank among them (an \
 `_Alternative` map the place lists: the map it stands for), the top-down capture that picture was made by. A dungeon's \
 map is drawn floor by floor: `floors` lists \
 them top to bottom, each `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; \

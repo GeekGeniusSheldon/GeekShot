@@ -1160,9 +1160,9 @@ pub fn master_quest_base(map: &str) -> Option<&str> {
 }
 
 /// `map`'s place on the map screen, from its menu file's bytes ([`MAP_MENU_FILE`]'s): the place whose `BancName`
-/// names the map and whose `LocationName` is the map itself, else the first place that names it (an `_Alternative`
-/// its `ChangeBancInfo` lists: the map it stands for, its name without `_Alternative`), and the `TextureName` of the
-/// same rank. A Master Quest map that no place names
+/// names the map and whose `LocationName` is the map itself, with a picture of the same rank, else the first place
+/// that names it (an `_Alternative` its `ChangeBancInfo` lists: the map it stands for, its name without
+/// `_Alternative`), and the `TextureName` of the same rank. A Master Quest map that no place names
 /// ([`master_quest_base`]) has its normal quest's map's place: the same rooms, drawn by the same pictures. `None`
 /// when no place names the map or its picture's name is empty.
 pub fn map_menu(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> {
@@ -1194,12 +1194,14 @@ fn map_menu_named(menu: &[u8], map: &str) -> Result<Option<MapMenu>, ReadError> 
         });
         if let Some(at) = at {
             // (the place named as the map wins over an earlier one that lists it, as HyruleCastle's lists
-            // GanonCastle; with none named so, the first that lists it)
+            // GanonCastle, when its picture is there; with none named so, or named with no picture, the first
+            // that lists it)
             let own = matches!(m.dict_get(place, b"LocationName"), Some((0xA0, s)) if named(m.string(s)));
-            if own || found.is_none() {
+            let pictured = matches!(strings(&m, place, b"TextureName").get(at), Some(Some(p)) if !p.is_empty());
+            if found.is_none() || (own && pictured) {
                 found = Some((rank, place, at));
             }
-            if own {
+            if own && pictured {
                 break;
             }
         }
@@ -2342,8 +2344,10 @@ mod tests {
     }
 
     /// A made-up map screen's two files: `Meadow` (its child's and adult's maps, the adult's alternative listed),
-    /// `Cave` (a dungeon), `Hill` (its adult map `Shared`, which a later place names too), `Bare` (no picture) and
-    /// `Late` (no capture of its rank).
+    /// `Cave` (a dungeon), `Hill` (its adult map `Shared`, which a later place names too), `Bare` (no picture),
+    /// `Late` (no capture of its rank) `Mist` (its child's map `Mist_Child`, which a later place names second,
+    /// with no picture at its rank) and `Fog_Child`, named by two places of its own, the first with no picture
+    /// (neither with a capture).
     fn map_screen() -> (Vec<u8>, Vec<u8>) {
         let strs = |v: &[&str]| Node::Array(v.iter().map(|s| Node::string(s)).collect());
         let place = |loc: &str, maps: &[&str], pics: &[&str], alt: Option<&str>| {
@@ -2384,8 +2388,12 @@ mod tests {
                 place("Cave", &["Cave", "Cave"], &["Cave", "Cave", ""], None),
                 place("Hill", &["Hill_Child", "Shared"], &["Hill_Child_00", "Hill_Shared_00", ""], None),
                 place("Shared", &["Shared", "Shared"], &["Shared_00", "Shared_00", ""], None),
+                place("Mist", &["Mist_Child"], &["Mist_Shared_00"], None),
+                place("Mist_Child", &["Other", "Mist_Child"], &["Other_00", ""], None),
                 place("Bare", &["Bare_Child"], &[""], None),
                 place("Late", &["Late_Child", "Hill_Child"], &["Late_Child_00", "Late_Hill_00", ""], None),
+                place("Fog_Child", &["Fog_Child"], &[""], None),
+                place("Fog_Child", &["Fog_Child"], &["Fog_Child_00"], None),
             ]),
         );
         let mut cap = Dict::new();
@@ -2425,6 +2433,12 @@ mod tests {
             "the place named as the map is, over an earlier place that lists it"
         );
         assert_eq!((shared.x, shared.z, shared.depth), (7.0, 8.0, 40.0));
+        let mist = frame("Mist_Child").unwrap();
+        assert_eq!(
+            (mist.location.as_str(), mist.picture.as_str(), mist.x, mist.z),
+            ("Mist", "Mist_Shared_00", 3.0, 3.0),
+            "a place named as the map with no picture there keeps the earlier place that lists it with one"
+        );
         let hill = frame("Hill_Child").unwrap();
         assert_eq!(
             (hill.location.as_str(), hill.picture.as_str(), hill.x, hill.z),
@@ -2442,6 +2456,11 @@ mod tests {
             "its place without the capture"
         );
         assert_eq!(map_menu(&menu, "Bare_Child"), Ok(None), "no picture");
+        assert_eq!(
+            map_menu(&menu, "Fog_Child"),
+            Ok(Some(MapMenu { location: "Fog_Child".into(), picture: "Fog_Child_00".into(), rank: 9 })),
+            "a place named as the map with no picture gives way to a later one named so with one"
+        );
         assert_eq!(frame("Nowhere"), None);
         assert_eq!(map_frame(b"nope", &cap, "Meadow_Child"), Err(ReadError::NotByml));
         assert_eq!(map_frame(&cap, &cap, "Meadow_Child"), Err(ReadError::NoMapList), "the capture is no menu");
@@ -2466,7 +2485,7 @@ mod tests {
                 .contains(r#""drawn":{"left":0.25,"top":0.1,"right":0.75,"bottom":0.9}"#)
         );
         assert_eq!(f.json(0, 100, None, None, &[]), None);
-        // (a dungeon's: its capture's Height is its picture's width, 200 m, so it shows 100 m along Z)
+        // (a dungeon's: its capture's Height is its picture's width, 100 m, so it shows 50 m along Z)
         f.dungeon = true;
         let (l, r, t, b) = (-39.5, 60.5, -45, 5);
         let edges = format!(r#""left":{l},"right":{r},"top":{t},"bottom":{b}"#);

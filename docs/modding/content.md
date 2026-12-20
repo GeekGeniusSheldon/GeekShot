@@ -1060,7 +1060,8 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies. Its pixels are square:
   the game's capture gives an area's picture's height in metres and a dungeon's width, the other edge by the picture's
   ratio. `location` is the place as the map screen names it (`KokiriForest`). The child's map has the child's picture
-  and the adult's the adult's; an `_Alternative` map the place lists has the picture of the map it stands for. A
+  and the adult's the adult's; an `_Alternative` map the place lists has the picture of the map it stands for. When
+  the place named as the map has no picture of its rank, the first place that lists the map is used instead. A
   dungeon's map is drawn floor by floor: `floors` lists them top to bottom, each
   `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; `back` the floor's ground and
   `main` its rooms over it, pictures `<Image map>` shows, `null` when the game has none), and `picture` is the whole
