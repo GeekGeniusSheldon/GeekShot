@@ -8,7 +8,7 @@ const O: &str = concat!("Ocar", "ina");
 const Z: &str = concat!("Zel", "da");
 
 /// Whole files that name it, and why.
-const ALLOWED_FILES: [(&str, &str); 12] = [
+const ALLOWED_FILES: [(&str, &str); 13] = [
     ("README.md", "the trademark notice names the game's owner's marks"),
     ("website/src/lib/public-copy.ts", "the website's scrubber: it finds the title in forge text to replace it"),
     ("website/tests/public-copy.test.ts", "the scrubber's tests feed it the title"),
@@ -26,6 +26,7 @@ const ALLOWED_FILES: [(&str, &str); 12] = [
         "the Progress lines' texts: the game's characters and items, as the game shows them to the player",
     ),
     ("game/crates/progress/strings/fr.json", "the same texts in French"),
+    ("game/crates/progress/strings/es.json", "the same texts in Spanish"),
     (
         "game/modapi/flag-names.tsv",
         "the game's own flag names (some name the princess), and a save editor's repository in its credits",
