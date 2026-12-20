@@ -470,6 +470,11 @@ fn crash_unclean_quit_clean_and_failed_starts() {
     );
     assert_eq!(v(&record("crash", &[("reason", "device lost")]), &plain, None).1, Cause::GpuDriver);
     assert_eq!(v(&record("crash", &[("reason", "Vulkan fatal")]), &plain, None).1, Cause::GpuDriver);
+    // (AMD's Windows driver can lose the device at the first mesh draws of every start until the PC restarts (#3906,
+    // #3978): the restart is said, and before the driver's update)
+    let said = Cause::GpuDriver.text();
+    let at = |s: &str| said.find(s).unwrap_or_else(|| panic!("{s:?} is not in {said:?}"));
+    assert!(at("Restart your PC") < at("update your graphics driver"));
     for module in [
         "nvoglv64.dll+0x1",
         "amdvlk64.dll+0x2",

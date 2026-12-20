@@ -657,7 +657,8 @@ impl Cause {
                  resolution or the graphics settings, and try again."
             }
             Cause::GpuDriver => {
-                "The graphics driver failed. Update your graphics driver, and turn off overlays and tools hooked into the game."
+                "The graphics driver failed. Restart your PC and try again: after a failure the driver can keep failing until \
+                 then. If it still happens, update your graphics driver, and turn off overlays and tools hooked into the game."
             }
             Cause::Ended => {
                 "Longshot ended without a crash report: it was closed from outside (Task Manager, a kill), or the system \

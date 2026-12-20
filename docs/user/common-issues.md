@@ -74,18 +74,22 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 ### The game opens and closes, shows a black screen, or the log says "device lost"
 
-1. **Update your graphics driver.** On Linux, update Mesa or the NVIDIA driver.
-2. **Check your graphics card.** Longshot needs **Vulkan 1.3**; see [the requirements](requirements.md). A
+1. **Restart the PC** (Restart, not Shut down: Windows can keep part of its state through a shutdown). After a crash, for
+   example when the PC hibernated with the game open, the graphics driver can keep failing every time you load a save
+   until you restart. This is known on Windows with AMD integrated graphics (Radeon 780M, Z1 Extreme): handhelds such as the
+   ROG Ally, Legion Go and GPD's, and some laptops.
+2. **Update your graphics driver.** On Linux, update Mesa or the NVIDIA driver.
+3. **Check your graphics card.** Longshot needs **Vulkan 1.3**; see [the requirements](requirements.md). A
    driver update can't add it to an older card that doesn't have it.
-3. **AMD cards** have known crashes. To try the other drawing path, add the line `RX_VK_MESH_SHADERS=compute` to your
-   profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower; delete the line to
-   undo it).
-4. **Frame generation at 3x or more** can be more than a card takes. When the game crashes or is stopped before you
+4. **AMD cards** have known crashes. To try the other drawing path, add the line `RX_VK_MESH_SHADERS=compute` to your
+   profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower, and the shaders are
+   prepared again; delete the line to undo it).
+5. **Frame generation at 3x or more** can be more than a card takes. When the game crashes or is stopped before you
    are in the world, with Frame generation **Fixed** at 3x or more, Longshot turns it off for the next start by itself
    and says so; turn it on again in the menu at a lower multiplier. It leaves Auto and 2x alone, and does nothing when
    you quit or when the PC ran out of memory. To turn it off by hand, open `settings/settings.toml` in your profile's folder, delete the
    `frame_generation` and `frame_generation_multiplier` lines under `["system/graphics"]` and save it.
-5. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
+6. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
    its last lines usually say what failed.
 
 [Search crash reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=crash) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)
