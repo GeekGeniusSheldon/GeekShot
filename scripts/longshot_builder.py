@@ -60,6 +60,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import os
+import shlex
 import shutil
 import re
 import subprocess
@@ -488,8 +489,23 @@ def linux_link(linker, sysroot, work, under):
             if os.path.lexists(clangxx):
                 os.remove(clangxx)
             os.symlink(linker, clangxx)
-            env = {"CC_" + under: linker, "CXX_" + under: clangxx,
-                   "CFLAGS_" + under: "--sysroot=" + sysroot, "CXXFLAGS_" + under: "--sysroot=" + sysroot}
+            env = {"CC_" + under: linker, "CXX_" + under: clangxx}
+            # cc splits *FLAGS on ASCII whitespace by default. Switching to shell words affects the
+            # inherited flags too, so preserve the arguments it would have read from each of them.
+            shell = os.environ.get("CC_SHELL_ESCAPED_FLAGS", "") not in ("", "0", "false", "no")
+            if not shell and re.search(r"[ \t\n\r\f]", sysroot):
+                for name in ("CFLAGS", "CXXFLAGS", "ARFLAGS", "RANLIBFLAGS"):
+                    keys = {name, "HOST_" + name, "TARGET_" + name}
+                    for triple in TARGETS.values():  # the pinned host and target toolchains
+                        keys.update((name + "_" + triple, name + "_" + triple.replace("-", "_")))
+                    if os.name == "nt":  # os.environ stores keys in upper case on Windows
+                        keys = {key.upper() for key in keys}
+                    for key in keys & os.environ.keys():
+                        env[key] = shlex.join(re.findall(r"[^ \t\n\r\f]+", os.environ[key]))
+                env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+                shell = True
+            flag = "--sysroot=" + sysroot
+            env["CFLAGS_" + under] = env["CXXFLAGS_" + under] = shlex.quote(flag) if shell else flag
     return flags, env
 
 

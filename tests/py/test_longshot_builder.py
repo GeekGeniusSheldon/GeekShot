@@ -5,6 +5,8 @@ from tests.py.support import ROOT, tmpdir
 import contextlib
 import io
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +21,12 @@ def rustc_flags(env):
     if "CARGO_ENCODED_RUSTFLAGS" in env:
         return env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f") if env["CARGO_ENCODED_RUSTFLAGS"] else []
     return env.get("RUSTFLAGS", "").split()
+
+def cc_flags(env, key):
+    # cc reads *FLAGS as whitespace-separated flags unless asked for shell words.
+    if env.get("CC_SHELL_ESCAPED_FLAGS", "") in ("", "0", "false", "no"):
+        return re.findall(r"[^ \t\n\r\f]+", env[key])
+    return shlex.split(env[key])
 
 def pairs(flags):
     return [flags[i:i + 2] for i in range(len(flags) - 1)]
@@ -67,6 +75,10 @@ class Build(unittest.TestCase):
         self.assertEqual(rc, 0)
         (cmd, env), = calls
         self.assertEqual(env["SHADERC_LIB_DIR"], os.path.join(folder, "cache", "shaderc", target))
+        if target == "linux":
+            under = lb.TARGETS[target].replace("-", "_")
+            for key in ("CFLAGS_", "CXXFLAGS_"):
+                self.assertEqual(cc_flags(env, key + under), ["--sysroot=" + sysroot])
         return rustc_flags(env), os.path.join(folder, "checkout", "builder"), work, sysroot
 
     def check(self, target, folder):
@@ -95,6 +107,19 @@ class Build(unittest.TestCase):
         for target in ("windows", "linux"):
             with self.subTest(target):
                 self.check(target, os.path.join(self.dir, "Portable Programs & (Jane's) " + target))
+
+    def test_linux_sysroot_keeps_inherited_flags(self):
+        under = lb.TARGETS["linux"].replace("-", "_")
+        other = "CXXFLAGS_" + lb.TARGETS["windows"].replace("-", "_")
+        if os.name == "nt":
+            other = other.upper()
+        for mode, want in (("0", '-DNAME="example"'), ("1", "-DNAME=example")):
+            before = {"CC_SHELL_ESCAPED_FLAGS": mode, "CFLAGS": '-DNAME="example"', other: '-DNAME="example"'}
+            with self.subTest(mode=mode), mock.patch.dict(os.environ, before), mock.patch.object(lb.os, "symlink"):
+                _, extra = lb.linux_link("clang", "folder with spaces", self.dir, under)
+                env = {**os.environ, **extra}
+                for key in ("CFLAGS", other):
+                    self.assertEqual(cc_flags(env, key), [want])
 
     def test_the_pcs_own_flags_are_not_read(self):
         with mock.patch.dict(os.environ, {"RUSTFLAGS": "--cfg pc", "CARGO_ENCODED_RUSTFLAGS": "--cfg=pc"}):
