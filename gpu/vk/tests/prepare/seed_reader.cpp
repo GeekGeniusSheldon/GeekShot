@@ -13,8 +13,15 @@ static void disk_init() {}
 static bool disk_listing = false;
 static std::unordered_set<uint64_t> seed_keys;
 static bool env_on(const char* n) { const char* v = std::getenv(n); return v && *v && *v != '0'; }   // (RX_VK_SEED_CHECK: seed_keys is filled only then)
-static std::string the_path;
-static std::string seed_path() { return the_path; }
+// The seed file, in memory: a file written again for each of the 20000 mutations waits for the disk each time on some file
+// systems, most likely why this check ran into the 600 s limit on one CI runner.
+static std::vector<uint8_t> the_file;
+static std::string seed_path() { return "longshot_shaders.bin"; }
+static FILE* open_the_file(const char*, const char* mode) {
+    FILE* f = fmemopen(the_file.data(), the_file.size(), mode);
+    REQUIRE(f);
+    return f;
+}
 struct SeedStage {
     uint64_t key = 0;
     uint32_t stage = 0, end = 0;
@@ -27,7 +34,9 @@ struct Seed {
     std::vector<std::vector<uint32_t>> programs;
     std::unordered_map<uint64_t, uint32_t> index;
 } seed;
+#define fopen open_the_file
 #include "cut/seed_open.inc"
+#undef fopen
 static void put32(std::vector<uint8_t>& b, uint32_t v) { const uint8_t* p = (const uint8_t*)&v; b.insert(b.end(), p, p + 4); }
 static std::vector<uint8_t> valid() {
     std::vector<uint8_t> b(8);
@@ -43,15 +52,11 @@ static std::vector<uint8_t> valid() {
     return b;
 }
 static size_t read(const std::vector<uint8_t>& b) {
-    FILE* f = fopen(the_path.c_str(), "wb");
-    REQUIRE((f && fwrite(b.data(), 1, b.size(), f) == b.size()));
-    fclose(f);
+    the_file = b;
     seed = Seed{};
     return seed_open();
 }
 TEST_CASE("the seed reader keeps to the file: cut, oversized counts and sizes, bad stage indices, 20000 mutations") {
-    TempDir dir;
-    the_path = dir / "longshot_shaders.bin";
     const std::vector<uint8_t> good = valid();
     CHECK_MESSAGE((read(good) == 2 && seed.stages.size() == 2 && seed.programs[0].size() == 2 && seed.programs[1][0] == 1),
             "the valid seed");
