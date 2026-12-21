@@ -8,21 +8,87 @@
 # Export report saves of it (shareable: no game function in it); the verdict (limit_of); whose each block and instruction is
 # (cpu_work, read_runs, code_of); and which of main's sites are rewrites (engine_sites, MAIN_SITES).
 import collections
+import ctypes
 import importlib.util
+import io
 import json
 import re
+import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from tests.py.support import ROOT, load
 
 NUMPY = importlib.util.find_spec("numpy")
 um = load("scripts/function_map/update_map.py", "update_map") if NUMPY else None
+mm = load("scripts/function_map/memory_map.py", "memory_map")
+
+# memory_map.py on Windows looks at this process: 64 MB taken directly with 16 in RAM, a 24 MB malloc, and in the guest's window
+# 5 MB from its heap's second MB on, 3 of them in RAM; a thread, whose stack has a guard page, and 1 MB nobody may touch
+HOLDER = """
+import ctypes, sys, threading
+threading.Thread(target=threading.Event().wait, daemon=True).start()
+M = 1 << 20
+k = ctypes.WinDLL("kernel32")
+k.VirtualAlloc.restype, k.VirtualAlloc.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+ctypes.memset(k.VirtualAlloc(None, 64 * M, 0x3000, 4), 1, 16 * M)
+assert k.VirtualAlloc(None, M, 0x3000, 1)
+ctypes.memset(k.VirtualAlloc(None, 33 * M, 0x3000, 0x404), 1, 5 * M)   # (PAGE_WRITECOMBINE, as a graphics driver's)
+g = 0x100000000000
+assert k.VirtualAlloc(g, 1 << 39, 0x2000, 1) == g
+ctypes.memset(k.VirtualAlloc(g + 0x1000000000 + M, 5 * M, 0x1000, 4), 1, 3 * M)
+u = ctypes.CDLL("ucrtbase")
+u.malloc.restype, u.malloc.argtypes = ctypes.c_void_p, [ctypes.c_size_t]
+ctypes.memset(u.malloc(24 * M), 1, 24 * M)
+n = ctypes.WinDLL("ntdll")   # (a segment heap, as the game's: 80 MB in blocks of 100 KB)
+n.RtlCreateHeap.restype, n.RtlCreateHeap.argtypes = ctypes.c_void_p, [ctypes.c_uint32] + [ctypes.c_void_p] * 5
+n.RtlAllocateHeap.restype, n.RtlAllocateHeap.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t]
+h = n.RtlCreateHeap(0x102, None, None, None, None, None)
+for _ in range(800):
+    ctypes.memset(n.RtlAllocateHeap(h, 0, 100 << 10), 1, 100 << 10)
+print("ready", flush=True)
+sys.stdin.read()
+"""
+
+
+def guards(pid):
+    """The regions of a Windows process with a guard or that nobody may touch: {address: (size, protection)}"""
+    S, D, P = ctypes.c_size_t, ctypes.c_uint32, ctypes.c_void_p
+
+    class Info(ctypes.Structure):   # MEMORY_BASIC_INFORMATION
+        _fields_ = [("base", S), ("alloc", S), ("alloc_protect", D), ("partition", D), ("size", S), ("state", D), ("protect", D), ("type", D)]
+    k = ctypes.WinDLL("kernel32")
+    k.OpenProcess.restype, k.CloseHandle.argtypes = P, [P]
+    k.VirtualQueryEx.restype, k.VirtualQueryEx.argtypes = S, [P, P, ctypes.POINTER(Info), S]
+    proc, at, i, out = k.OpenProcess(0x400, 0, pid), 0, Info(), {}
+    while k.VirtualQueryEx(proc, at, ctypes.byref(i), ctypes.sizeof(i)):
+        if i.state == 0x1000 and i.protect & 0x101:
+            out[i.base] = i.size, i.protect
+        at = i.base + i.size
+    k.CloseHandle(proc)
+    return out
+
+
+# map.html's Memory view and report import, run by node on a page of nothing: the view's HTML from this PC's data, then from
+# the report of it opened again
+PAGE_PARTS = (("const LAYER_ORDER", "\n"), ("const esc", "\n"), ("  function squarify", "  const cv ="), ("  const dt =", "\n"),
+              ("  // ---- Memory: what the process", "  // ---- Frames: each run"), ("  const pub =", '  $("exportbtn").onclick'))
+PAGE = """
+const els = {}, $ = id => els[id] ||= {innerHTML: "", querySelectorAll: () => []}, wire = () => {}, samplesReady = () => {}, setMode = () => {};
+const data = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let S = data.samples, OWN = S, marks = [], ownMarks = [], fr, fsel, hthr, hall, hquiet, pinned = null, mode = "mem";
+%s
+memView(); const own = els.mainview.innerHTML;
+importReport({format: "longshot-perf-report", version: 2, samples: data.report});
+memView(); console.log(JSON.stringify([own, els.mainview.innerHTML]));
+"""
 
 DIFF = """\
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
@@ -445,6 +511,197 @@ class FunctionMap(unittest.TestCase):
         rep = um.measured(S)
         assert "## Hot code" in rep and "| f_80001000 | " in rep.split("## Hot code")[1], rep
         assert "## Measured time by thread" in rep and "| render | 40.00 |" in rep and "| layer |" in rep and "| Sleeper | 0.00 |" in rep, rep
+
+    def test_memory_map(self):
+        # (memory_map.py: each range under what it is. Linux's smaps, made up: the guest's window by where
+        # pagemap has its pages, one mapping or many; what is in swap held but not in RAM, a program's data with its code, a data file apart)
+        at = lambda a, b, perm, path, rss, swap=0: f"{a:x}-{b:x} {perm} 00000000 00:00 0    {path}\nSize: 1 kB\nRss: {rss} kB\nPss: 1 kB\nSwap: {swap} kB\n"
+        G, M, K = mm.GUEST_BASE, 1 << 20, 1024
+
+        class Pages:   # (pagemap: 3 pages in RAM at the program's start, 1 at the end of the heap's second block, no others; this process's alone)
+            live = {G + 0x80000000 + k * 4096: 1 << 63 | 1 << 56 for k in range(3)} | {G + 0x1000000000 + 4 * M - 4096: 1 << 63 | 1 << 56}
+
+            def __init__(self, more=()):
+                self.live = {**self.live, **dict(more)}
+
+            def seek(self, off):
+                self.page = off // 8
+
+            def read(self, n):
+                b = bytearray(n)
+                for a, v in self.live.items():
+                    if 0 <= (k := a // 4096 - self.page) * 8 < n:
+                        b[8 * k:8 * k + 8] = (v | 5).to_bytes(8, "little")
+                return bytes(b)
+        assert mm.present(Pages(), G + 0x80000000 + 4096, G + 0x1000000000 + 4 * M - 4096) == {G + 0x80000000: [8192, 0, 0]}   # (its ends cut inside a block)
+        with self.assertRaises(OSError):   # (ended halfway: its pages read short)
+            mm.present(io.BytesIO(bytes(4096)), 0, 4 * M)
+        # (the whole window in one mapping, as the host makes it; in the test only 80 GB of it)
+        one = mm.from_smaps(at(G, G + (80 << 30), "rw-s", "/memfd:guest (deleted)", 12, 12), lambda lo, hi: mm.present(Pages(), lo, hi))
+        assert one["guest"] == [[0x400, 12 * K, 12 * K], [0x8001, 4 * K, 4 * K]] and one["rows"] == [["guest", "in swap, place not known", 8 * K, 0]], one
+        # (a mapping merged with its neighbour below the window: its pages in the window the game's, in RAM or in swap, the rest the
+        # host's; of smaps' swap the page that pagemap has nowhere is neither's)
+        mine, swapped = 1 << 63 | 1 << 56, 1 << 62
+        near = [(G - 4 * M + k * 4096, mine) for k in range(5)] + [(G - 4096, swapped)] + [(G + 0x80000000 + k * 4096, swapped) for k in (5, 6)]
+        edge = mm.from_smaps(at(G - 4 * M, G + 0x80000000 + 4 * M, "rw-p", "", 32, 16), lambda lo, hi: mm.present(Pages(near), lo, hi))
+        assert edge["guest"] == [[0x400, 20 * K, 12 * K]] and edge["rows"] == [["direct", "memory with no name", 24 * K, 20 * K], ["direct", mm.EDGE, 4 * K, 0]], edge
+        # (4 pages read but never written, the kernel's page of zeros: in pagemap, not in Rss. With 2 of the 4 the process's (shared
+        # with a child), they are in RAM and which isn't known; with all 4, or in a file's mapping whatever its Rss, they are in their places)
+        zeros = [(G + 0x80000000 + k * 4096, 1 << 63) for k in range(8, 12)]
+        anon = lambda rss, path="": mm.from_smaps(at(G + 0x80000000, G + 0x80000000 + 4 * M, "rw-p", path, rss), lambda lo, hi: mm.present(Pages(zeros), lo, hi))
+        assert (z := anon(12))["guest"] == [[0x400, 12 * K, 12 * K]] and z["rows"] == [], z
+        assert (z := anon(20))["guest"] == [[0x400, 12 * K, 12 * K]] and z["rows"] == [["guest", "in RAM, place not known", 8 * K, 8 * K]], z
+        assert anon(28)["guest"] == anon(20, "/memfd:guest (deleted)")["guest"] == [[0x400, 28 * K, 28 * K]] and anon(28)["rows"] == anon(20, "/memfd:guest (deleted)")["rows"] == []
+        # (pages freed between the two reads are not in swap)
+        gone = mm.from_smaps(at(G, G + (80 << 30), "rw-s", "/memfd:guest (deleted)", 100), lambda lo, hi: mm.present(Pages(), lo, hi))
+        assert gone["rows"] == [] and len(gone["guest"]) == 2, gone
+        m = mm.from_smaps(at(G + 0x80000000, G + 0x80000000 + 4 * M, "rw-s", "/memfd:guest (deleted)", 1024, 1024) + at(0x1000, 0x2000, "r--p", "/opt/game/longshot-game", 100)
+                          + at(0x2000, 0x3000, "r-xp", "/opt/game/longshot-game", 200) + at(0x3000, 0x4000, "rw-p", "", 300, 50) + at(0x5000, 0x6000, "r--s", "/home/x/programs.song", 400) + at(0x6000, 0x7000, "r--p", "/lib/libc.so.6", 7)
+                          + at(0x7000, 0x8000, "rw-p", "[heap]", 500) + at(0x9000, 0xa000, "rw-p", "[stack]", 60) + at(0xb000, 0xc000, "rw-s", "/dev/dri/renderD128", 6))
+        assert m["guest"] == [] and m["rows"][:2] == [["guest", "in RAM, place not known", M, M], ["guest", "in swap, place not known", M, 0]], m   # (no pagemap)
+        assert m["rows"][2:] == [["heap", "the C heap's first part", 500 * K, 500 * K], ["files", "programs.song", 400 * K, 400 * K], ["direct", "memory with no name", 350 * K, 300 * K],
+                             ["code", "longshot-game", 300 * K, 300 * K], ["stacks", "thread stacks", 60 * K, 60 * K], ["code", "libc.so.6", 7 * K, 7 * K], ["gpu", mm.GPU, 6 * K, 6 * K]], m["rows"]
+        large = struct.pack("<6Q", 0x1000, 0x2000, 0, 0, 0x201000, 0x205000)
+        assert mm.heap_part(large, 0x205000).startswith("large") and mm.heap_part(large, 0x206000) is None
+        assert mm.heap_part(bytes(16) + struct.pack("<I", 0xFFEEFFEE) + bytes(44), 5) == "small blocks" and mm.heap_part(bytes(64), 64) is None
+        assert mm.heap_part(b"", 5) is None
+        S, seg = mm.SEGMENT, lambda base, links=(8, 16): struct.pack("<3Q", *links, base ^ 0x1234)
+        assert mm.segment_key(S, S, seg(S)) == mm.segment_key(5 * S, S, seg(5 * S)) == 0x1234
+        assert mm.segment_key(S + 4096, S, seg(S)) is None and mm.segment_key(S, 2 * S, seg(S)) is None and mm.segment_key(S, S, seg(S, (0, 8))) is None
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows' own calls")
+    def test_memory_map_of_a_process(self):
+        p = subprocess.Popen([sys.executable, "-I", "-c", HOLDER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            assert p.stdout.readline().strip() == "ready"
+            before, reads, dll = guards(p.pid), [], ctypes.WinDLL
+
+            def spied(name, **kw):   # (kernel32 with the addresses read from the process kept)
+                d = dll(name, **kw)
+                if name == "kernel32":
+                    read = d.ReadProcessMemory
+                    d.ReadProcessMemory = unittest.mock.Mock(side_effect=lambda h, at, buf, n, got: reads.append(at) or read(ctypes.c_void_p(h), ctypes.c_void_p(at), buf, ctypes.c_size_t(n), got))
+                return d
+            with unittest.mock.patch.object(ctypes, "WinDLL", spied):
+                m = mm.from_windows(p.pid)
+            assert sum(v >> 8 & 1 for _, v in before.values()) >= 2 and guards(p.pid) == before, before   # (its two threads' stacks can still grow)
+            assert (1 << 20, 1) in before.values() and reads
+            assert not [hex(a) for a in reads for b, (n, _) in before.items() if b <= a < b + n], "a page with a guard, or that nobody may touch, was read"
+        finally:
+            p.stdin.close()
+            p.wait(30)
+            p.stdout.close()
+        with self.assertRaises(OSError):   # (ended, its handle still open here: no half of a process passed off as the whole)
+            mm.from_windows(p.pid)
+        M, rows = 1 << 20, {(g, n): (h, r) for g, n, h, r in m["rows"]}
+        h, r = rows[("direct", "blocks of 16 to 256 MB each")]
+        assert 64 * M <= h < 70 * M and 16 * M <= r < 20 * M, rows
+        assert rows[("gpu", mm.GPU)] == (33 * M, 5 * M), rows
+        assert 24 * M <= rows[("heap", "large blocks (about 1 MB and more)")][1] < 32 * M and rows[("heap", "small blocks")][1] >= 78 * M, rows
+        assert m["guest"] == [[0x8000, M, M], [0x8001, 2 * M, 2 * M], [0x8002, 2 * M, 0]], m["guest"]
+        assert ("code", "ntdll.dll") in {(g, n.lower()) for g, n in rows}, rows
+
+    def test_memory(self):
+        # (the Memory view's figures of a run: the log's last budget line with each pool's highest, the process's line, the guest's
+        # blocks by the part of the game they are in, small rows folded; no figures: no view)
+        line = "[hos host] vk: budget: VRAM {} of 7802 MB ({} MB by the driver, {}): textures {}, staging 128, others 1; RAM 700 MB (the process's private memory 900 MB): imports 600, captures 100\n"
+        M = 1 << 20
+        with tempfile.TemporaryDirectory() as t:
+            run = Path(t)
+            assert um.memory(t) is None and um.memory(Path(t, "none")) is None
+            # (a run with no budget line: the totals of its load.json or its log are figures too)
+            (run / "load.json").write_text(json.dumps({"window_memory": {"rss_mb": 5}}), encoding="utf-8")
+            assert (m := um.memory(t))["sys"] == {"rss_mb": 5.0} and m["gpu"] is None and "rss 5" in um.memory_md(m) and 'no "vk: budget:"' in um.memory_md(m), m
+            (run / "load.json").unlink()
+            (run / "game.log").write_text("[hos host] vk: memory: working set 2000 MB (peak 2100), private 3000 MB, staging 1 MB\n", encoding="utf-8")
+            assert (m := um.memory(t))["proc"] == [2000, 2100, 3000] and "2000 in RAM (at most 2100), 3000 private" in um.memory_md(m) and m["specs"] == {}, m   # (not this PC's)
+            (run / "game.log").write_text("[hos a] mem: the game's mapped pages 360 MB (peak 360); heap 2 MB; the console's total 9 MB\n", encoding="utf-8")
+            assert "360 of pages it maps itself, and a heap of up to 2." in um.memory_md(um.memory(t))
+            (run / "game.log").write_text("[hos a] mem: the game's mapped pages 360 MB (peak 360); heap 2 MB; the console's total 9 MB\n[hos b] heap: 4 MB at 0x1000000000\n" + line.format(4129, 4500, "371 MB unaccounted", "4000, target pool 512")
+                                          + "[hos host] vk: memory: working set 2000 MB (peak 2100), private 3000 MB, staging 1 MB\n"
+                                          + line.format(3129, 3500, "unaccounted n/a", 3000) + "vk: budget: gave back 3 MB from staging at 9% of the allowance\n", encoding="utf-8")
+            m = um.memory(t)
+            assert m["gpu"] == {"allowed": 7802, "used": 3500, "left": None, "rows": [["textures", 3000, 4000], ["staging", 128, 128], ["others", 1, 1], ["target pool", 0, 512]]}, m["gpu"]   # (a pool empty by then: its peak)
+            assert m["ram"]["rows"] == [["imports", 600, 600], ["captures", 100, 100]] and m["proc"] == [2000, 2100, 3000] and m["map"] is None and m["own"] and m["sys"] is None, m
+            assert "no memory.json" in um.memory_md(m) and um.memory_md(None) == ""
+            (run / "memory.json").write_text(json.dumps({"system": "windows", "rows": [["code", "a.exe", 20 * M, 10 * M], ["code", "b.dll", 3 * M, 2 * M], ["code", "c.dll", M, M],
+                                                         ["files", "a-name.txt", 9 * M, 9 * M], ["files", "x.bin", 10 * M, M],
+                                                         ["shared", "a-name-shm", 8 * M, 8 * M], ["stacks", "thread stacks", M // 2, 0]],
+                                                         "guest": [[0x400, M, M], [0x8000, 2 * M, M], [0x8001, 2 * M, 0], [0x8002, 2 * M, 2 * M]]}), encoding="utf-8")
+            (run / "load.json").write_text(json.dumps({"window_memory": {"rss_mb": 5, "avail_mb": None, "swap_mb": 3}}), encoding="utf-8")
+            m = um.memory(t)
+            assert m["sys"] == {"rss_mb": 5.0} and m["specs"] == {"os": "Windows"}, m   # (memory.json's system, and nothing of this PC)
+            assert m["map"]["rows"] == [["code", "a.exe", 20.0, 10.0], ["files", "x.bin", 10.0, 1.0], ["files", "a-name.txt", 9.0, 9.0], ["shared", "a-name-shm", 8.0, 8.0], ["guest", "its heap", 4.0, 1.0],
+                                        ["code", "smaller ones", 4.0, 3.0], ["guest", "pages it maps itself", 2.0, 2.0], ["guest", "the program and its data", 1.0, 1.0], ["stacks", "thread stacks", 0.5, 0.0]], m["map"]
+            assert "| Programs and libraries | a.exe | 20 | 10 |" in um.memory_md(m)
+            # (the heap's size: the last line that says it, with or without a line of mapped pages)
+            log = (run / "game.log").read_text(encoding="utf-8")
+            parts = lambda: {n: h for g, n, h, _ in um.memory(t)["map"]["rows"] if g == "guest"}
+            (run / "game.log").write_text(log + "[hos a] mem: the game's mapped pages 620 MB (peak 620); heap 2 MB; the console's total 9 MB\n", encoding="utf-8")
+            assert parts() == {"its heap": 2.0, "pages it maps itself": 4.0, "the program and its data": 1.0}, parts()
+            (run / "game.log").write_text("[hos b] heap: 4 MB at 0x1000000000\n", encoding="utf-8")
+            assert parts()["its heap"] == 4.0 and um.memory(t)["game"] is None, parts()
+            # (the pools count more than the driver: the sign stays, and it is no pool of its own)
+            (run / "game.log").write_text(line.format(4129, 4000, "-129 MB unaccounted", 4000), encoding="utf-8")
+            assert (n := um.memory(t))["gpu"]["left"] == -129 and "count 129 MB more" in um.memory_md(n) and "| not the" not in um.memory_md(n), n["gpu"]
+            # (an exported report: no file's name in it, their sizes in one row)
+            D = um.demo()["samples"]
+            R = um.shareable({**D, "mem": m})["mem"]
+            assert "a-name" not in json.dumps(R) and ["files", "all of it", 19.0, 10.0] in R["map"]["rows"] and "a-name" in json.dumps(m), R["map"]
+            assert um.shareable({**D, "mem": None})["mem"] is None
+            assert um.shareable({**D, "mem": {**m, "specs": {"switches": "HOS_X=0x80001000"}}})["mem"]["specs"] == {"switches": "HOS_X=game code"}
+            # (code from a file that is not a program or a library: its name stays too; a.exe, a library, goes)
+            m2 = {**m, "map": {**m["map"], "rows": m["map"]["rows"] + [["code", "private-project.bin", 16.0, 8.0], ["code", "[Private Project]", 1.0, 1.0], ["code", "[vdso]", 0.1, 0.1],
+                                                                           ["direct", "Private Project", 16.0, 16.0], ["direct", "blocks of 16 to 256 MB each", 2.0, 1.0]]}}
+            R2 = um.shareable({**D, "mem": m2})["mem"]["map"]["rows"]
+            assert "rivate" not in json.dumps(R2) and "a.exe" not in json.dumps(R2) and ["code", "all of it", 41.1, 22.1] in R2, R2
+            assert ["direct", "named by a program", 16.0, 16.0] in R2 and ["direct", "blocks of 16 to 256 MB each", 2.0, 1.0] in R2, R2
+            m3 = {**m2, "map": {**m2["map"], "system": "linux", "rows": m2["map"]["rows"] + [["direct", "blocks Private Project", 1.0, 1.0]]}}
+            R3 = um.shareable({**D, "mem": m3})["mem"]["map"]["rows"]   # (on Linux a "blocks ..." name is a program's too)
+            assert "rivate" not in json.dumps(R3) and ["direct", "named by a program", 19.0, 18.0] in R3, R3
+            m3["map"]["rows"].append(["direct", mm.EDGE, 9.0, 0.0])
+            assert ["direct", mm.EDGE, 9.0, 0.0] in um.shareable({**D, "mem": m3})["mem"]["map"]["rows"]
+            # (what couldn't be placed is a row of its own however small)
+            small = um.mapped({"system": "linux", "rows": [["direct", n, M, M] for n in ("a", "b", mm.EDGE)], "guest": []}, None)["rows"]
+            assert ["direct", mm.EDGE, 1.0, 1.0] in small and ["direct", "smaller ones", 2.0, 2.0] in small, small
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_memory_view(self):
+        # (map.html's Memory view, of this PC's data and of the report exported from it: the memory's run was on another PC than the
+        # samples; what of the pools the process's RAM has, as REPORT.md says it; pools over the driver's count apart from the boxes;
+        # a run with no budget line)
+        html = (ROOT / "scripts/function_map/map.html").read_text(encoding="utf-8")
+        parts = "".join(html[(a := html.index(first)):html.index(end, a) + (end == "\n")] for first, end in PAGE_PARTS)
+        D = um.demo()["samples"]
+        with tempfile.TemporaryDirectory() as t:
+            def view(mem):
+                (Path(t) / "data.json").write_text(json.dumps({"samples": {**D, "mem": mem}, "report": um.shareable({**D, "mem": mem})}), encoding="utf-8")
+                (Path(t) / "page.js").write_text(PAGE % parts, encoding="utf-8")
+                r = subprocess.run([shutil.which("node"), str(Path(t) / "page.js"), str(Path(t) / "data.json")], capture_output=True, text=True, encoding="utf-8")
+                assert r.returncode == 0, r.stderr
+                return json.loads(r.stdout)
+            run = Path(t) / "run"
+            run.mkdir()
+            (run / "game.log").write_text("[hos host] report: cpu Other CPU\n[hos host] report: os Other OS\n[hos host] vk: textures: an integrated GPU\n"
+                                          "[hos host] vk: budget: VRAM 4129 of 7802 MB (4000 MB by the driver, -129 MB unaccounted): textures 4129; "
+                                          "RAM 700 MB (the process's private memory 900 MB): imports 600, captures 100\n", encoding="utf-8")
+            (run / "memory.json").write_text(json.dumps({"system": "linux", "rows": [["code", "a", 9 << 20, 9 << 20]], "guest": []}), encoding="utf-8")
+            (run / "process.json").write_text(json.dumps({"env": {"HOS_FPS_MAX": "77"}}), encoding="utf-8")
+            (run / "longshot_options.ini").write_text("quality_preset=5\n", encoding="utf-8")
+            m = um.memory(run)
+            assert m["note"] == um.RAM_NOTE["linux"] and m["note"] in um.memory_md(m) and not m["own"], m
+            for h, whose in zip(view(m), ("", "their PC: "), strict=True):
+                assert f"Measured on {whose}Other CPU, " in h and "Other OS" in h and "Demo CPU" not in h, h[:600]
+                assert "<dd>HOS_FPS_MAX=77</dd>" in h and "<dd>quality_preset=5</dd>" in h, h[:900]
+                assert m["note"] in h and "don't add" not in h, h
+                assert re.search(r'count <b class="num">129 MB</b> more', h) and "not the renderer's pools" not in h, h
+            (run / "game.log").write_text("[hos host] vk: memory: working set 2000 MB (peak 2100), private 3000 MB, staging 1 MB\n", encoding="utf-8")
+            assert "Measured on Linux<" in view(um.memory(run))[0]
+            (run / "memory.json").unlink()
+            for h, whose in zip(view(um.memory(run)), ("a PC the run doesn't name", "their PC"), strict=True):
+                assert f"Measured on {whose}<" in h and "HOS_FPS_MAX=77" in h and "2.0 GB" in h and 'no "vk: budget:" line' in h and "no memory.json" in h, h
+            for h in view(D["mem"]):   # (figures the driver counts past the pools: a box of their own)
+                assert "not the renderer's pools" in h and "more than the driver" not in h and "Demo CPU" in h, h
 
     def test_limit_of(self):
         # (only a thread every frame passes through is said to set the frame time; else what was seen, and that it isn't known)

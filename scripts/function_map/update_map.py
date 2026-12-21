@@ -10,7 +10,7 @@ build of the game; never commit, upload or post it. --demo writes made-up data o
 Sources: the build's work folder (gen/functions.txt, image/), the game's code index (scripts/re.py index), this
 checkout's --ref (game/sites/sites.toml, host/, assets/profiles/guest.profile.xz), the forge's open pull requests (../Tooling/scripts/forge.py), and claims.json in --out.
 """
-import argparse, bisect, collections, hashlib, itertools, json, lzma, os, platform, re, shutil, sqlite3, statistics, subprocess, sys, tempfile, time, tomllib
+import argparse, bisect, collections, hashlib, itertools, json, lzma, os, re, shutil, sqlite3, statistics, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 import numpy as np
 
@@ -143,6 +143,8 @@ def main():
                     "rewrite risk to claims.json as status target")
     ap.add_argument("--samples", nargs="+", metavar="RUN", help="sampled runs of this build (HOS_SAMPLE_ALL or HOS_PROFILE "
                     "folders, or their sample files): measured CPU time per function, per thread and per layer of overhead")
+    ap.add_argument("--memory", metavar="RUN", help="the run folder the Memory view is made from: its game.log, its memory.json "
+                    "(memory_map.py) and its load.json; default: the first of --samples with a memory.json, else with the log's lines")
     ap.add_argument("--maps", help="the linker maps of the build that ran (longshot-game.map, longshot_vk.map); default: "
                     "the work folder's build/")
     ap.add_argument("--rewrite-maps", metavar="DIR", help="the linker maps of another build whose native rewrites (lift_direct_<entry>.o) "
@@ -563,6 +565,14 @@ def main():
 
     # ---- measured: sampled runs, by function, thread and layer ----
     smp = read_samples(a.samples, a.maps or W / "build", a.readobj, fn_of, gaps, part=part, whole=whole) if a.samples else None
+    if a.memory and not smp:
+        sys.exit("update_map: --memory goes with --samples")
+    if smp:
+        mem = [m for r in ([a.memory] if a.memory else a.samples) if (m := memory(r))]
+        if a.memory and not mem:
+            sys.exit(f"update_map: no memory figures in {a.memory}: no memory.json, no \"vk: budget:\", \"vk: memory:\" or \"mem:\" line in its "
+                     "game.log and no window_memory in its load.json")
+        smp["mem"] = max(mem, key=lambda m: (bool(m["map"]), bool(m["gpu"])), default=None)   # (the first of those that say most)
 
     # ---- write ----
     libs = sorted(set(lib))
@@ -956,10 +966,109 @@ def per_frame(run, t0s, seen, ev, width):
             "fns": [[[ki[k], c] for k, c in f.most_common()] for f in fns]}
 
 
+# What the Memory view says of each part. The renderer's pools: docs/dev/reference/architecture.md, "The budget line"
+POOL_HINT = {
+    "textures": "the game's textures and the images it draws into", "sparse textures": "textures only partly in memory",
+    "textures in RAM": "textures the graphics card had no room for", "target pool": "images it no longer draws into, kept for the next of the same shape",
+    "dead images": "released, the GPU not done with them yet", "dead buffers": "released, the GPU not done with them yet",
+    "reaper": "released, being freed", "other images": "the upscaler's and frame generation's images, and the like",
+    "other buffers": "recorded commands, the table of the game's pages, mesh buffers and the like",
+    "blocks free": "free space inside blocks already taken from the driver", "mirrors": "copies of the game's buffers on the graphics card",
+    "shadows": "a second copy of what the GPU writes back", "staging": "uploads on their way to the GPU",
+    "captures": "copies of the game's pages as they were at a submit", "capture spares": "buffers for such copies, kept for the next",
+    "capture staging spares": "buffers for such copies, kept for the next", "capture table": "the list of the copied pages",
+    "imports": "the game's own memory the GPU reads in place: not memory on top", "retired imports": "the same, no longer used, not given back yet",
+    "retired records": "notes on the same", "others": "pools under 1 MB each",
+    # the process's kinds of memory (MAP_GROUPS)
+    "guest": "what the game itself uses, as on the console: its program, its heap and the pages it maps",
+    "code": "the compiled game, Longshot and every library in the process, with their data",
+    "heap": "what Longshot's and the libraries' own code (the graphics driver's too) allocates with malloc and new",
+    "gpu": "what the graphics driver has mapped into the process to fill or read. Some of it is on the card itself: a part is in the graphics memory below too, and the parts here can add up to more than the total above",
+    "direct": "taken from the system in whole blocks, past the C heap, by Longshot, the driver or a library: who took one isn't recorded",
+    "stacks": "one for each thread", "files": "files the process has mapped, such as shader caches: the system can drop them and read them again",
+    "shared": "shared with the driver, the window system or another process"}
+MAP_GROUPS = {"guest": "The game itself", "code": "Programs and libraries", "heap": "C and C++ heap", "gpu": "Mapped for the graphics card", "direct": "Other memory taken in blocks",
+              "stacks": "Thread stacks", "files": "Files read through memory", "shared": "Shared with the system or the driver"}
+# How the renderer's pools and the process's RAM go together (README.md says the same)
+RAM_NOTE = {"linux": "On Linux the process's RAM leaves the graphics driver's buffers out, and nearly all the renderer's pools are such buffers: they "
+                     "come on top of it. Already in it are only imports and retired imports (the game's own memory) and capture staging spares, "
+                     "capture table and retired records (Longshot's own).",
+            "windows": "On Windows the process's memory has the imports in it (the game's own memory), and of the driver's buffers those mapped into "
+                       "the process (Mapped for the graphics card), which Windows' own working set leaves out. Buffers that are not mapped are left "
+                       "out, and one that is mapped can be on the card itself: the process and the pools overlap, so don't add them up."}
+
+
+EDGE = "the game's or the host's, not known"   # (memory_map.py's row of what it can't place)
+SYS_KEYS = ("rss_mb", "avail_mb", "window_s")   # (load.json's window_memory, as scripts/perf.py report writes it)
+
+
+def memory(run):
+    """The Memory view's figures of one run, MB, each None when the run doesn't have it, or None when it has none: the renderer's
+    pools (its log's last "vk: budget:" line, each with its highest over the run), the process's totals, what memory_map.py saw
+    of the whole process (memory.json) and, where load.json has it (window_memory), the system's memory and swap over the window;
+    and that run's own PC and settings"""
+    from memtour import BUDGET_LINE
+    from profiling import cpu as pcpu
+    f = Path(run)
+    if not f.is_dir():
+        return None
+    log = pcpu.read_text(str(f / "game.log"))
+    lines = [m for line in log.splitlines() if "vk: budget: VRAM" in line and (m := BUDGET_LINE.search(line))]
+
+    def pools(g):   # [[pool, MB now, MB at most in the run]]
+        each = [{k: int(v) for k, v in re.findall(r"([A-Za-z][A-Za-z ]*) (\d+)(?=, |$)", m[g])} for m in lines]
+        return [[k, each[-1].get(k, 0), max(e.get(k, 0) for e in each)] for k in dict.fromkeys((*each[-1], *(k for e in each for k in e)))]
+    last = lambda pat: [int(x) for x in m[-1].groups()] if (m := list(re.finditer(pat, log))) else None
+    out = {"run": f.name, "specs": specs(run), "groups": MAP_GROUPS, "hints": POOL_HINT, "gpu": None, "ram": None, "map": None, "sys": None,
+           "proc": last(r"vk: memory: working set (\d+) MB \(peak (\d+)\), private (\d+) MB"),
+           "game": last(r"mem: the game's mapped pages (\d+) MB \(peak \d+\); heap (\d+) MB"),
+           "own": "an integrated GPU" not in log and "integrated GPU texture budget" not in log}   # (the graphics card has memory of its own)
+    heap = last(r"\bheap:? (\d+) MB(?: at 0x1000000000\b|; the console)")   # (said as the game sets it, and by the line above: the last one holds)
+    if out["game"] and heap:
+        out["game"][1] = heap[0]
+    if lines:
+        m = lines[-1]
+        out["gpu"] = {"allowed": int(m[2]), "used": int(m[3]), "left": None if m[4] is None else int(m[4]), "rows": pools(5)}   # (left: below 0 when the pools count more than the driver)
+        out["ram"] = {"sum": int(m[6]), "rows": pools(8)}
+    if (f / "memory.json").exists():
+        out["map"] = mapped(json.loads((f / "memory.json").read_text(encoding="utf-8")), heap and heap[0])
+    try:
+        w = json.loads((f / "load.json").read_text(encoding="utf-8")).get("window_memory")
+        out["sys"] = {k: float(w[k]) for k in SYS_KEYS if w.get(k) is not None} or None if w else None
+    except (OSError, ValueError):
+        pass
+    system = out["map"]["system"] if out["map"] else "windows" if "report: os Windows" in log else None
+    if out["map"]:
+        out["specs"].setdefault("os", system.capitalize())   # (a run with no log, or an older one's)
+    out["note"] = RAM_NOTE.get(system) or " ".join(RAM_NOTE.values())
+    return out if lines or out["map"] or out["proc"] or out["game"] or out["sys"] else None
+
+
+def mapped(m, heap):
+    """memory.json's rows for the view: [[group, name, MB held, MB in RAM]], the guest's 2 MB blocks by the part of the game's
+    address space they are in (heap: the size of the game's heap by its log, MB)"""
+    HEAP = 0x1000000000 >> 21   # (host/hos.h HOS_HEAP_BASE, in blocks; below it the system area, the program and its data)
+    end = HEAP + (heap + 1) // 2 if heap is not None else None
+    c = collections.defaultdict(lambda: [0, 0])
+    for b, h, r in m["guest"]:
+        k = "the program and its data" if b < HEAP else "memory above the program" if end is None else "its heap" if b < end else "pages it maps itself"
+        c[("guest", k)][0] += h
+        c[("guest", k)][1] += r
+    for g, n, h, r in m["rows"]:
+        c[(g, n)][0] += h
+        c[(g, n)][1] += r
+    rows, parts = collections.defaultdict(lambda: [0, 0]), collections.Counter(g for g, _ in c)
+    for (g, n), v in c.items():   # (the small ones of a group in one row)
+        k = (g, n if v[0] >= 8 << 20 or g == "guest" or n == EDGE or parts[g] == 1 else "smaller ones")
+        rows[k][0] += v[0]
+        rows[k][1] += v[1]
+    mb = lambda b: round(b / (1 << 20), 1)
+    return {"system": m["system"], "rows": sorted(([g, n, mb(h), mb(r)] for (g, n), (h, r) in rows.items()), key=lambda x: -x[2])}
+
+
 def specs(run):
     """The PC and settings of a run, for a report shared with others: hardware, driver, OS, version and settings;
-    no paths, user names or anything from the game. The CPU and OS are the run's own (its log's report: lines), else, from
-    an older log, this PC's (the one making the map)."""
+    no paths, user names or anything from the game. Only what the run itself says: the PC making the map can be another."""
     from profiling import cpu as pcpu
     log, out = pcpu.read_text(str(Path(run) / "game.log")), {}
     for k, pat in (("gpu", r"vk: device \d+: (.+?), Vulkan"), ("driver", r"vk: driver: (.+)"),
@@ -971,21 +1080,6 @@ def specs(run):
     out.update({k: m[k] for k in ("version", "switches", "menu", "options") if m.get(k)})
     if m.get("gpu"):   # (the device the renderer chose, with its driver; the first enumerated is another on a hybrid PC)
         out["gpu"] = m["gpu"].split(", Vulkan")[0]
-    if out.get("cpu") and out.get("os"):
-        return {k: v for k, v in out.items() if v}
-    cpu = platform.processor()
-    try:
-        if sys.platform == "win32":
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
-                cpu = winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
-        elif Path("/proc/cpuinfo").exists():
-            cpu = next((l.split(":", 1)[1].strip() for l in Path("/proc/cpuinfo").read_text().splitlines()
-                        if l.startswith("model name")), cpu)
-    except OSError:
-        pass
-    out.setdefault("cpu", cpu)
-    out.setdefault("os", platform.platform(terse=True))
     return {k: v for k, v in out.items() if v}
 
 
@@ -1102,6 +1196,21 @@ def risk_of(ninsn, feat):
     return np.clip(np.rint(risk), 0, 100).astype(np.int64)
 
 
+DEMO_SPECS = {"cpu": "Demo CPU (made up)", "cores": "8 cores, 16 logical", "gpu": "Demo GPU (made up)", "ram_mb": "32768", "os": "Demo OS"}
+
+
+def demo_memory():
+    """A made-up run's memory"""
+    return {"run": "demo-run-1", "specs": DEMO_SPECS, "note": RAM_NOTE["windows"], "groups": MAP_GROUPS, "hints": POOL_HINT, "own": True, "proc": [7400, 7600, 9800], "game": [2000, 5000], "sys": {"rss_mb": 7300.0, "avail_mb": 18000.0, "window_s": 45.0},
+            "gpu": {"allowed": 11000, "used": 4100, "left": 500, "rows": [["textures", 2300, 2500], ["mirrors", 700, 700], ["blocks free", 260, 400],
+                    ["staging", 130, 180], ["target pool", 110, 300], ["other buffers", 100, 100]]},
+            "ram": {"sum": 1700, "rows": [["imports", 1200, 1300], ["capture spares", 360, 400], ["captures", 120, 200], ["others", 20, 20]]},
+            "map": {"system": "windows", "rows": [["guest", "its heap", 3900.0, 3100.0], ["guest", "pages it maps itself", 2000.0, 1700.0],
+                    ["direct", "blocks of 16 to 256 MB each", 1500.0, 700.0], ["heap", "small blocks", 1100.0, 900.0], ["code", "demo-game.exe", 420.0, 400.0],
+                    ["heap", "large blocks (about 1 MB and more)", 400.0, 250.0], ["guest", "the program and its data", 160.0, 120.0], ["gpu", "buffers and images mapped by its driver", 900.0, 300.0],
+                    ["shared", "shared memory with no file", 150.0, 120.0], ["files", "demo_cache.bin", 90.0, 90.0], ["stacks", "thread stacks", 80.0, 20.0]]}}
+
+
 def demo(n=24000, seed=7):
     """Made-up data of map.json's shape: no game, build or forge involved (pictures, tests)"""
     rng = np.random.default_rng(seed)
@@ -1182,8 +1291,8 @@ def demo(n=24000, seed=7):
                "cats": [[c, layer_of(c), round(v, 4), [[k, round(x, 4), a2i.get(k, -1)] for k, x in catfn[c].most_common(8)]] for c, v in cat.most_common()],
                "fn": {str(i): round(v, 4) for i, v in fnp.items()}, "threads": th,
                "frames": [demo_frames(rng, r, th, [f"f_{addr[i]:08x}" for i in hotfn[:30]], a2i) for r in ("demo-run-1", "demo-run-2")],
-               "hot": demo_hot(np.random.default_rng(seed), th, addr),
-               "specs": {"cpu": "Demo CPU (made up)", "cores": "8 cores, 16 logical", "gpu": "Demo GPU (made up)", "ram_mb": "32768", "os": "Demo OS"}}
+               "hot": demo_hot(np.random.default_rng(seed), th, addr), "mem": demo_memory(),
+               "specs": DEMO_SPECS}
     return {"meta": {"made": time.strftime("%Y-%m-%d %H:%M"), "demo": True, "base": "demo", "main": "demo", "functions": n,
                      "profile": "made up (demo)", "forge": "not read (demo)", "claims": 0, "work": "none (demo)",
                      "gaps": ["Synthetic demo data: every function, name and number here is made up."],
@@ -1256,9 +1365,22 @@ def shareable(S):
                 fns.append([GAME_ROW, "game/lifted", -1, sum(H["fns"][j][3] or 0 for j, *_ in fs if mine[j]), grun, grun])
             rows.append([t and pub(t), n, p, gn, gp, ([[g, lines, cpu]] if lines else []) + [[to[j], m, v] for j, m, v in fs if not mine[j]], *sums])
         return {"fns": fns, "threads": rows}
-    return {**S, "hot": hot(S["hot"]), "runs": [pub(r) for r in S["runs"]], "cats": cats, "fn": {}, "threads": threads, "frames": [frames(F) for F in S["frames"]],
+    mem = S.get("mem")
+    if mem and mem["map"]:   # (a file's name, a program's or library's too, is the sender's own: each kind of file as one row)
+        win = mem["map"].get("system") == "windows"   # (memory_map.py's own labels; the blocks' sizes only on Windows: a Linux
+        own = lambda n: n in ("memory with no name", "smaller ones", EDGE) or win and n.startswith("blocks ")   # [anon:<name>] is a program's)
+        name = lambda g, n: ("all of it" if g in ("code", "files", "shared") else "named by a program" if g == "direct" and not own(n)
+                             else pub(n))
+        c = collections.defaultdict(lambda: [0.0, 0.0])
+        for g, n, h, r in mem["map"]["rows"]:
+            c[(g, name(g, n))][0] += h
+            c[(g, name(g, n))][1] += r
+        rows = [[g, n, round(h, 1), round(r, 1)] for (g, n), (h, r) in c.items()]
+        mem = {**mem, "map": {**mem["map"], "rows": rows}}
+    pc = lambda sp: {k: pub(str(v)) for k, v in sp.items()}
+    return {**S, "mem": mem and {**mem, "run": pub(mem["run"]), "specs": pc(mem["specs"])}, "hot": hot(S["hot"]), "runs": [pub(r) for r in S["runs"]], "cats": cats, "fn": {}, "threads": threads, "frames": [frames(F) for F in S["frames"]],
             "limit": limit_of(S["fps"], S["gpu_ms"], threads, S["gpu_share"]),   # (its text names waits: from the merged ones)
-            "specs": {k: pub(str(v)) for k, v in S["specs"].items()}}
+            "specs": pc(S["specs"])}
 
 
 def write(o, out, secs):
@@ -1399,6 +1521,37 @@ def code_sizes_md(o, top=20):
     return "".join(out)
 
 
+def memory_md(m):
+    """REPORT.md's memory section"""
+    if not m:
+        return ""
+    md = lambda x: str(x).replace("|", "/")
+    out = [f"\n## Memory\n\nFrom {md(m['run'])}, MB."]
+    if m["proc"]:
+        out.append(f" The process: {m['proc'][0]} in RAM (at most {m['proc'][1]}), {m['proc'][2]} private.")
+    if m["game"]:
+        out.append(f" Inside the game: {m['game'][0]} of pages it maps itself, and a heap of up to {m['game'][1]}.")
+    if m["sys"]:
+        out.append(" Over the measured window, MB: " + ", ".join(f"{k.removesuffix('_mb').replace('_', ' ')} {v:g}" for k, v in m["sys"].items() if k != "window_s") + ".")
+    if m["map"]:
+        out.append("\n\n| what takes the process's memory | part | held | in RAM |\n|---|---|---:|---:|\n")
+        out += [f"| {MAP_GROUPS.get(g, g)} | {md(n)} | {h:.0f} | {r:.0f} |\n" for g, n, h, r in m["map"]["rows"]]
+    else:
+        out.append("\n\nWhat else the process holds isn't known: this run has no memory.json (memory_map.py).\n")
+    if m["gpu"]:
+        g = m["gpu"]
+        out.append(f"\nGraphics memory: {g['used']} of {g['allowed']} MB allowed{'' if m['own'] else ', a part of the same RAM'}. {m['note']}\n\n"
+                   "| pool | memory | MB | at most | what it is |\n|---|---|---:|---:|---|\n")
+        out += [f"| {k} | {w} | {v} | {p} | {POOL_HINT.get(k, '')} |\n" for w, rs in (("graphics", g["rows"]), ("system", m["ram"]["rows"])) for k, v, p in rs]
+        if (g["left"] or 0) > 0:
+            out.append(f"| not the renderer's pools | graphics | {g['left']} | | the driver's own, pipelines, the picture on screen |\n")
+        elif g["left"]:
+            out.append(f"\nThe graphics pools count {-g['left']} MB more than the driver does: the two counts don't agree.\n")
+    else:
+        out.append("\nWhat the renderer's pools hold isn't known: this run's log has no \"vk: budget:\" line.\n")
+    return "".join(out)
+
+
 def measured(S):
     """REPORT.md's sections from sampled runs: time by layer and category, then by thread"""
     if not S:
@@ -1444,6 +1597,7 @@ def measured(S):
     for j, n, v in sorted(H["threads"][0][5], key=lambda r: -H["fns"][r[0]][4])[:40]:
         k, c, _, size, ran, *_ = H["fns"][j]
         out.append(f"| {md(k)} | {kb(ran)} | {kb(size) if size else '-'} | {kb(n * LINE)} | {c} | {v:.2f} |\n")
+    out.append(memory_md(S.get("mem")))
     if S.get("frames"):
         out.append("\n## Frames\n\nEach presented frame of a run, its samples on the CPU by thread. Slow: over 1.5 times the median. "
                    "Grew: the thread whose share of the time on the CPU grew most in the slow frames, pooled.\n\n"

@@ -101,6 +101,44 @@ beside `--readobj` or found as `perf.py` finds it. Time in percent is of one cor
 `load.json` gives its frame rate and its samples cover only that window (`sample-window.json` with `cut_ok`, as `run_profile.py --sample-window`
 writes it); otherwise only percentages.
 
+### Memory: what takes it
+
+The Memory view has boxes as large as what they hold: first the process's RAM, then the graphics memory.
+
+- **The process** (the game's own heap and pages, programs and libraries, the C and C++ heap, memory mapped for the graphics
+  card, other blocks, stacks, files)
+  comes from a snapshot, which a normal run doesn't take. While the game plays the scene, with its process id:
+  `python -I scripts/function_map/memory_map.py PID RUN_FOLDER/memory.json`. It only reads, from outside, but costs the
+  game some time: not inside a run that is timed. Without one the view has the totals alone. What of the game's memory is
+  "its heap" goes by the heap's size at the end of the run (the log's lines have no times): when the game changed that size
+  after the snapshot, some of its blocks are under the wrong one of "its heap" and "pages it maps itself".
+  On Linux, memory whose place the system doesn't tell is a row of its own ("place not known", "the game's or the host's, not
+  known"): shared pages in swap, and pages that may be the kernel's one page of zeros.
+- **The renderer's pools** come from the last `vk: budget:` line of the run's log, each with its highest over the run
+  ([what each pool is](../../docs/dev/reference/architecture.md#memory-budget)). When the pools count more than the driver
+  does, the view says by how much.
+- **The system** (the game's RAM and the RAM the system had to spare) is there when the run's `load.json` has
+  `window_memory`: `rss_mb` and `avail_mb`, medians over the measured window, and `window_s`. `scripts/perf.py report`
+  writes them from the run's `cpu.csv` (a `HOS_PROFILE=1` run, [the profiling mode](../../docs/dev/reference/profiling.md#the-profiling-mode)).
+
+`--memory RUN` takes another run of the same build than `--samples`' for this view, with that run's PC and settings above it
+(what its own files say of them).
+
+How the process's RAM and the renderer's pools go together, on a GPU without memory of its own (the Steam Deck's) too, where
+both are the same RAM:
+
+- **Linux** counts the driver's buffers (`/dev/dri` and `dmabuf:` mappings) as 0 in a process's RAM, so their rows are left
+  out, and nearly all the renderer's pools are such buffers: they come on top of the process box (about 2.4 GB on the Steam
+  Deck in the Market). Already in it are only *imports* and *retired imports* (the game's own memory) and *capture staging
+  spares*, *capture table* and *retired records* (Longshot's own): don't add those.
+- **Windows:** the process box has the imports in it, and of the driver's buffers those mapped into the process (*Mapped for
+  the graphics card*). Windows' own working set leaves those out, so the box is larger than it by them (832 MB in the Market).
+  Buffers that are not mapped are left out, and one that is mapped can be on the card itself: the two overlap, so don't add
+  them up.
+
+"Other memory taken in blocks" has sizes but no names: Windows doesn't record who took a block.
+An exported report has the view too, without the name of any file it maps (programs and libraries too) or that a program gave a block of memory.
+
 `--demo --out DIR` writes made-up data instead (no build, no forge): every function, name and number is invented.
 The pictures in this feature's pull request come from it.
 
@@ -174,6 +212,7 @@ raster 60.
 
 | Data | Source |
 |---|---|
+| Memory | `memory.json` (`memory_map.py`), the run's `game.log`, `load.json` |
 | Functions, sizes, lift units | the work folder's `gen/functions.txt` |
 | Compiled and rewritten sizes | the linker maps (`--maps`, `--rewrite-maps`): each `f_<entry>` symbol's code, wrapped bodies and cold parts with it, and all code of `lift_direct_<entry>.o` |
 | Modules, SDK names, HLE'd imports | `image/image.json` |

@@ -94,6 +94,11 @@
   .hot { max-width:1100px; margin-bottom:18px; } .hot th button { border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; text-decoration:underline dotted; }
   .hot th[aria-sort] button { color:var(--ink); font-weight:600; text-decoration:none; } .hot tr.on { background:var(--near); }
   .hot td:first-child button { border:0; background:none; padding:0; font:inherit; color:var(--link); cursor:pointer; text-align:left; }
+  .mmap { position:relative; height:clamp(220px, 38vh, 420px); max-width:1100px; margin:4px 0 12px; background:var(--soft); }
+  .mmap > div { position:absolute; overflow:hidden; border:1px solid var(--surf); padding:2px 6px; font-size:12px; line-height:1.25; color:var(--ink); cursor:help;
+    background:color-mix(in srgb, var(--c) 34%, var(--surf)); border-top:3px solid var(--c); }
+  .mmap b { display:block; font-weight:600; } .mmap span { color:var(--ink); }
+  .memc { max-width:1100px; } .memc h3 { font-size:16px; margin:18px 0 4px; }
   #mainview { position:absolute; inset:0; overflow:auto; background:var(--surf); border:1px solid var(--line); border-radius:4px; padding:14px 18px; }
   .verdict { border-left:4px solid var(--ink); background:var(--soft); padding:8px 12px; margin-bottom:12px; max-width:110ch; }
   .verdict.gpu { border-color:var(--gpu); } .verdict.thread, .verdict.pool { border-color:#c0392b; } .verdict.full { border-color:#e9a21d; }
@@ -206,7 +211,7 @@
 </section>
 
 <div id="crumbs"><div class="seg-btns" role="group" aria-label="View" id="viewsw" hidden>
-  <button data-v="map" aria-pressed="true" title="Every game function as a box">All functions</button><button data-v="sizes" aria-pressed="false" title="The game's code, what the lift compiled it to, and the native rewrites">Code sizes</button><button data-v="overhead" aria-pressed="false" title="Where the measured time goes, and which threads have no time left">Overhead</button><button data-v="frames" aria-pressed="false" title="Each frame's time, and what ran in the slow ones">Frames</button><button data-v="hot" aria-pressed="false" title="How much code runs, by thread and function">Hot code</button></div><div id="crumbtxt"></div><div id="rbanner" hidden></div><div id="tools"><button id="exportbtn" type="button" hidden title="Save the measured time by thread and layer, this PC's specs and your marked regions as one file to send: game code as one row, no game functions">Export report</button><button id="importbtn" type="button" title="Open a report someone exported on their PC">Import report</button><input type="file" id="importfile" accept=".json,application/json" hidden><button id="themebtn" type="button" title="Switch between a light and a dark page">Dark</button><button id="tourbtn" type="button" title="A short guided tour of this page"><b>?</b>Tour</button></div></div>
+  <button data-v="map" aria-pressed="true" title="Every game function as a box">All functions</button><button data-v="sizes" aria-pressed="false" title="The game's code, what the lift compiled it to, and the native rewrites">Code sizes</button><button data-v="overhead" aria-pressed="false" title="Where the measured time goes, and which threads have no time left">Overhead</button><button data-v="frames" aria-pressed="false" title="Each frame's time, and what ran in the slow ones">Frames</button><button data-v="hot" aria-pressed="false" title="How much code runs, by thread and function">Hot code</button><button data-v="mem" aria-pressed="false" title="What takes the memory: the process's parts and the renderer's pools">Memory</button></div><div id="crumbtxt"></div><div id="rbanner" hidden></div><div id="tools"><button id="exportbtn" type="button" hidden title="Save the measured time by thread and layer, this PC's specs and your marked regions as one file to send: game code as one row, no game functions">Export report</button><button id="importbtn" type="button" title="Open a report someone exported on their PC">Import report</button><input type="file" id="importfile" accept=".json,application/json" hidden><button id="themebtn" type="button" title="Switch between a light and a dark page">Dark</button><button id="tourbtn" type="button" title="A short guided tour of this page"><b>?</b>Tour</button></div></div>
 <div id="wrap"><canvas id="cv" aria-label="Treemap of the game's functions"></canvas><div id="mainview" hidden></div></div>
 
 <aside>
@@ -263,6 +268,7 @@ function start(M) {
     for (const e of document.querySelectorAll('[data-v="time"], #viewsw, #exportbtn')) e.hidden = false;
     for (const v of ["overhead", "frames"]) document.querySelector(`[data-v="${v}"]`).hidden = false;   // (hidden while there were no samples)
     document.querySelector('[data-v="hot"]').hidden = !S.hot;   // (a report made before it)
+    document.querySelector('[data-v="mem"]').hidden = !S.mem;
     $("exportbtn").hidden = !!S.imported;   // (someone else's report: its file is there to send on)
     if (S.imported) document.querySelector('[data-v="time"]').hidden = $("thrpick").hidden = true;   // (a report has no game functions to size the map by)
     $("thrpick").innerHTML = `<option value="-1">on all threads</option>` + S.threads.map((t, j) => `<option value="${j}">on ${esc(t.name)}</option>`).join(""); };
@@ -747,10 +753,62 @@ function start(M) {
     for (const b of $("mainview").querySelectorAll("button[data-i]")) b.onclick = () => locate(+b.dataset.i);
     if ($("zmore")) $("zmore").onclick = () => { zn += 1000; again("#zmore"); };
   }
-  function specsHtml() {   // the PC and settings the runs were on
-    const sp = S.specs || {}, row = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : "";
+  // ---- Memory: what the process and the renderer's pools hold (update_map.py, memory) ----
+  let mram = true;   // the process's boxes sized by what is in RAM (else by all it holds)
+  const MCOL = {guest:"#257de0", code:"#6a4ce2", heap:"#ee7fac", gpu:"#f47230", direct:"#f2a600", stacks:"#008a17", files:"#00b894", shared:"#8a8a8a"};
+  const PCOL = k => /texture|image|target/.test(k) ? "#f47230" : /^(mirrors|shadows|other buffers)$/.test(k) ? "#257de0" : /^(blocks free|reaper|dead)/.test(k) ? "#8a8a8a" :
+    /import|record/.test(k) ? "#00b894" : /staging|capture/.test(k) ? "#6a4ce2" : "#b8b8b8";
+  const MB = v => v >= 1024 ? (v / 1024).toFixed(1) + " GB" : v >= 10 ? Math.round(v) + " MB" : v.toFixed(1).replace(/\.0$/, "") + " MB";
+  function memView() {
+    const m = S.mem; if (!m) return setMode("overhead");
+    const hint = k => m.hints[k] || "", tot = (rs, c) => rs.reduce((a, r) => a + r[c], 0);
+    const boxes = (groups, all) => {   // [[name, colour, [[part, MB, hint]]]]: a group's boxes together, the largest first
+      const it = groups.map(([g, c, rs]) => ({g, c, rs: rs.filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]), w: tot(rs, 1)})).filter(x => x.w > 0).sort((a, b) => b.w - a.w);
+      const W = 1000, H = 360, out = [];
+      for (const [x, gx, gy, gw, gh] of squarify(it, 0, 0, W, H, tot(it.map(x => [0, x.w]), 1)))
+        for (const [r, bx, by, bw, bh] of squarify(x.rs.map(r => ({r, w: r[1]})), gx, gy, gw, gh, x.w)) {
+          const [k, v, h] = r.r, share = (100 * v / all).toFixed(all ? 1 : 0) + " %";
+          out.push(`<div style="--c:${x.c};left:${bx / W * 100}%;top:${by / H * 100}%;width:${bw / W * 100}%;height:${bh / H * 100}%${bw > 45 && bh > 22 ? "" : ";padding:0"}"` +
+            dt(`<b>${esc(x.g ? x.g + ": " + k : k)}</b><br>${MB(v)}, ${share}${h ? `<br><span class="muted">${esc(h)}</span>` : ""}`) + `>` +
+            (bw > 45 && bh > 22 ? `<b>${esc(k)}</b>${bh > 42 ? `<span class="num">${MB(v)}</span>` : ""}` : "") + `</div>`); }
+      return `<div class="mmap" role="img" aria-label="Memory by what holds it; the table below has the numbers">${out.join("")}</div>`; };
+    const num = v => `<td class="num">${v}</td>`, G = k => m.groups[k] || k, P = m.proc, A = m.map, g = m.gpu, s = m.sys || {};
+    const facts = [];
+    if (P) facts.push(`The game has <b class="num">${MB(P[0])}</b> in RAM (at most ${MB(P[1])} in this run). ` + (P[2] <= P[0] ? "" : `It asked the system for <b class="num">${MB(P[2])}</b> of its own; what isn't in RAM was never touched, is paged out or is on the graphics card.`));
+    const said = [["rss_mb", "the game in RAM"], ["avail_mb", "RAM the system had to spare"]].filter(x => s[x[0]] != null).map(x => `${x[1]} ${MB(s[x[0]])}`);
+    if (said.length) facts.push(`Over the measured window${s.window_s ? ` (${Math.round(s.window_s)} s)` : ""}: ${said.join(", ")}.`);
+    if (m.game) facts.push(`Inside the game: ${MB(m.game[0])} of pages it maps itself, and a heap of up to ${MB(m.game[1])}.`);
+    if (g) facts.push(`Graphics memory: <b class="num">${MB(g.used)}</b> of the ${MB(g.allowed)} the driver allows${g.left == null ? " (the allocator's own count, without what some pools hold: the driver gave none)" : ""}${m.own ? "" : ". This GPU has no memory of its own: it is a part of the same RAM"}. ${esc(m.note)}`);
+    if (g && g.left < 0) facts.push(`The graphics pools count <b class="num">${MB(-g.left)}</b> more than the driver does: the two counts don't agree, and the boxes add up to more than the driver's figure.`);
+    let html = specsHtml(m.specs) + `<div class="memc"><p class="note">From ${esc(m.run)}. Memory at one moment of play, not a leak test.</p><ul>${facts.map(f => `<li>${f}</li>`).join("")}</ul>`;
+    html += `<h3>What takes the RAM</h3>`;
+    if (A) {
+      const c = mram ? 3 : 2, by = Object.create(null); for (const r of A.rows) (by[r[0]] || (by[r[0]] = [])).push(r);
+      const held = A.system === "linux" ? "In RAM or swap" : "All it holds";
+      html += `<p class="note">Box size: <span class="seg-btns" id="memsw"><button data-r="1" aria-pressed="${mram}">In RAM</button><button data-r="" aria-pressed="${!mram}">${held}</button></span> ` +
+        `${MB(tot(A.rows, c))} in all. A colour is a kind of memory; point at a box for what it is.</p>` +
+        boxes(Object.entries(by).map(([k, rs]) => [G(k), MCOL[k] || "#b8b8b8", rs.map(r => [r[1], r[c], hint(k)])]), tot(A.rows, c)) +
+        `<table class="hot"><thead><tr><th>what</th><th class="num">in RAM</th><th class="num">${held.toLowerCase()}</th></tr></thead><tbody>` +
+        Object.entries(by).sort((a, b) => tot(b[1], c) - tot(a[1], c)).map(([k, rs]) => `<tr><td><i class="key" style="background:${MCOL[k] || "#b8b8b8"}"></i><b>${esc(G(k))}</b><div class="muted">${esc(hint(k))}</div></td>${num(`<b>${MB(tot(rs, 3))}</b>`)}${num(`<b>${MB(tot(rs, 2))}</b>`)}</tr>` +
+          (rs.length > 1 || rs[0][1] !== G(k).toLowerCase() ? [...rs].sort((a, b) => b[c] - a[c]).map(r => `<tr><td style="padding-left:3ch">${esc(r[1])}</td>${num(MB(r[3]))}${num(MB(r[2]))}</tr>`).join("") : "")).join("") + `</tbody></table>`;
+    } else html += `<p>This run has no memory.json, so only the totals above are known. While the game plays the scene, run <code>python -I scripts/function_map/memory_map.py PID RUN_FOLDER/memory.json</code>, then update the map.</p>`;
+    if (g) {
+      const rows = [...g.rows, ...(g.left > 0 ? [["not the renderer's pools", g.left, null]] : [])], note = k => k === "not the renderer's pools" ? "the driver's own memory, its pipelines, the picture on screen" : hint(k);
+      const table = rs => `<table class="hot"><thead><tr><th>pool</th><th class="num">now</th><th class="num">at most</th><th style="text-align:left;padding-left:2ch">what it is</th></tr></thead><tbody>` +
+        rs.map(([k, v, p]) => `<tr><td><i class="key" style="background:${PCOL(k)}"></i>${esc(k)}</td>${num(MB(v))}${num(p == null ? "" : MB(p))}<td style="text-align:left;padding-left:2ch">${esc(note(k))}</td></tr>`).join("") + `</tbody></table>`;
+      html += `<h3>What takes the graphics memory</h3>` + boxes(rows.map(([k, v]) => ["", PCOL(k), [[k, v, note(k)]]]), tot(rows, 1)) + table(rows) +
+        `<h3>What the renderer holds in system memory</h3><p class="note">By the renderer's own count. What of it is already in the process's RAM is said at the top.</p>` + table(m.ram.rows);
+    } else html += `<h3>What takes the graphics memory</h3><p>This run's log has no "vk: budget:" line, so what the renderer's pools hold isn't known.</p>`;
+    $("mainview").innerHTML = html + `</div>`;
+    for (const b of $("mainview").querySelectorAll("#memsw button")) b.onclick = () => { mram = !!b.dataset.r; const y = $("mainview").scrollTop; tip.style.display = "none"; memView(); $("mainview").scrollTop = y;
+      $("mainview").querySelector("#memsw [aria-pressed=true]").focus({preventScroll: true}); };
+    wire($("mainview"));
+  }
+
+  function specsHtml(sp = S.specs || {}) {   // the PC and settings the runs were on (the memory's run can be another)
+    const row = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : "";
     const head = [sp.cpu, sp.gpu, sp.ram_mb && Math.round(sp.ram_mb / 1024) + " GB RAM", sp.os].filter(x => x).map(esc).join(", ");
-    return head ? `<details class="specs"><summary>Measured on ${S.imported ? "their PC" : "this PC"}: ${head}</summary><dl class="kv">` +
+    return Object.values(sp).some(v => v) ? `<details class="specs"><summary>Measured on ${S.imported ? "their PC" + (head && ": " + head) : head || "a PC the run doesn't name"}</summary><dl class="kv">` +
       row("CPU", sp.cpu) + row("cores", sp.cores) + row("GPU", sp.gpu) + row("driver", sp.driver) + row("RAM", sp.ram_mb && sp.ram_mb + " MB") + row("OS", sp.os) +
       row("Longshot", sp.version) + row("switches", sp.switches) + row("menu", sp.menu) + row("as the run logged it", sp.options) + `</dl></details>` : "";
   }
@@ -932,6 +990,15 @@ function start(M) {
         arr(t[5]).filter(r => Array.isArray(r) && Number.isInteger(r[0]) && fns[r[0]]).map(r => [r[0], n(r[1]), n(r[2])]), n(t[6]), n(t[7])]);
       if (threads.length) X.hot = {fns, threads};
     }
+    const Q = D.mem;
+    if (Q && typeof Q === "object") {
+      const strs = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, str(v)])), three = v => Array.isArray(v) ? [n(v[0]), n(v[1]), n(v[2])] : null;
+      const prs = v => arr(v).filter(Array.isArray).map(r => [str(r[0]), n(r[1]), n(r[2])]);
+      X.mem = {run: str(Q.run), specs: strs(Q.specs), note: str(Q.note), groups: strs(Q.groups), hints: strs(Q.hints), own: !!Q.own, proc: three(Q.proc), game: three(Q.game),
+        gpu: Q.gpu && Q.ram ? {allowed: n(Q.gpu.allowed), used: n(Q.gpu.used), left: Q.gpu.left == null ? null : n(Q.gpu.left), rows: prs(Q.gpu.rows)} : null, ram: {rows: prs(Q.ram && Q.ram.rows)},
+        sys: Q.sys ? Object.fromEntries(Object.entries(Q.sys).map(([k, v]) => [k, n(v)])) : null,
+        map: Q.map ? {system: str(Q.map.system), rows: arr(Q.map.rows).filter(Array.isArray).map(r => [str(r[0]), str(r[1]), n(r[2]), n(r[3])])} : null};
+    }
     if (S === OWN) ownMarks = marks;
     S = X; marks = m2; hthr = 0; hall = hquiet = false;
     fr = 0; fsel = null; samplesReady();
@@ -1035,19 +1102,19 @@ function start(M) {
   segGroup("colour", () => { draw(); if (tab === "legend") panel(); });
   segGroup("metric", () => { $("thrpick").hidden = metric() !== "time"; rebuild(true); });
   $("thrpick").onchange = () => pickThread(+$("thrpick").value);
-  function setMode(m) {   // the main area: all functions (the map), code sizes, overhead, frames or hot code; the map's controls only on the map
+  function setMode(m) {   // the main area: all functions (the map), code sizes, overhead, frames, hot code or memory; the map's controls only on the map
     if (m === "sizes" ? !csize : m !== "map" && !S) m = "map";
     mode = m; document.body.classList.toggle("wide", m !== "map");
     for (const o of $("viewsw").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === m);
     for (const e of document.querySelectorAll(".mapctl")) e.hidden = m !== "map";
     cv.hidden = m !== "map"; $("mainview").hidden = m === "map"; $("crumbtxt").hidden = m !== "map";
     tip.style.display = "none";
-    if (m === "map") rebuild(true); else if (m === "sizes") sizeView(); else if (m === "overhead") threadView(); else if (m === "hot") hotView(); else frameView();
+    if (m === "map") rebuild(true); else if (m === "sizes") sizeView(); else if (m === "overhead") threadView(); else if (m === "hot") hotView(); else if (m === "mem") memView(); else frameView();
   }
   for (const b of $("viewsw").querySelectorAll("button")) b.onclick = () => setMode(b.dataset.v);
   if (csize && !S) {   // (code sizes without sampled runs: the views switch shows the map and Code sizes alone)
     $("viewsw").hidden = false;
-    for (const v of ["overhead", "frames", "hot"]) $("viewsw").querySelector(`[data-v="${v}"]`).hidden = true;
+    for (const v of ["overhead", "frames", "hot", "mem"]) $("viewsw").querySelector(`[data-v="${v}"]`).hidden = true;
   }
   $("viewsw").querySelector('[data-v="sizes"]').hidden = !csize;
 
@@ -1058,16 +1125,17 @@ function start(M) {
     ["#controls", "Change what you see", "Pick what colour and size mean, how boxes are grouped, and filter by status, size, risk or developer. Point at a control for a hint. Find takes an address, a name, a pull request (#3317) or a developer."],
     ["#sel", "Details", "Point at a box and its details show here: status, CPU, rewrite risk and why. Click a function to keep it."],
     [".tabs", "Lists", "Next targets: the busiest functions nobody has yet. Pull requests: open native work, by PR. Key: what the colours and outlines mean."],
-    ["#viewsw", "Views", "All functions is this map. Code sizes compares the game's code with what it compiles to. Overhead, Frames and Hot code come from sampled runs of the game.", "map", 3],
+    ["#viewsw", "Views", "All functions is this map. Code sizes compares the game's code with what it compiles to. Overhead, Frames, Hot code and Memory come from sampled runs of the game.", "map", 3],
     ["#wrap", "Code sizes: original, compiled, rewritten", "The game's code, what the lift compiled it to and the native rewrites, by what it does and by function. Filter by who has it, what it does, module or CPU work; click a column's heading to sort by it.", "sizes", 2],
     ["#wrap", "Overhead: where the time goes", "Each bar is one thread's time: coloured while it runs, grey while it waits. A thread past the dashed line has no time left; the box at the top says what the samples show about the limit. Below: the time by layer, from the game's code to the GPU driver.", "overhead", 1],
     ["#wrap", "Frames: why a frame was slow", "One bar a frame. Click a slow (orange) frame, drag across a stretch, or pool all the slow frames: the tables say which thread, layer and function took longer than in a typical frame. Mark a region and say what happens there.", "frames", 1],
     ["#wrap", "Hot code: what has to fit in the caches", "How much code each thread runs: all of it competes for the CPU's caches with the game's data. Click a thread for its functions; click a column's heading to sort by it.", "hot", 4],
+    ["#wrap", "Memory: what takes it", "What the game's process holds in RAM and what fills the graphics memory, each box as large as its share. Point at a box for what it is; the tables below have the numbers.", "mem", 5],
     ["#tools", "Share a report", "Export report saves the measured time by thread and layer, the PC's specs and your marks as one file. All game code is one row in it: the game's functions stay on this PC. Ask someone on other hardware for theirs and open it with Import report.", null, 1],
     ["#tourbtn", "That's it", "Take the tour again any time from this button."]];
   let tourAt = -1, tourFrom = "map";
   function tourShow() {
-    const steps = TOUR.filter(t => t[4] === 2 ? csize : t[4] === 3 ? S || csize : t[4] === 4 ? S && S.hot : S || !t[4]), [sel, h, text, m] = steps[tourAt];
+    const steps = TOUR.filter(t => t[4] === 2 ? csize : t[4] === 3 ? S || csize : t[4] === 4 ? S && S.hot : t[4] === 5 ? S && S.mem : S || !t[4]), [sel, h, text, m] = steps[tourAt];
     if (m && m !== mode) setMode(m);
     document.querySelector(sel).scrollIntoView({block: "nearest"});
     const r = document.querySelector(sel).getBoundingClientRect(), hole = $("tourhole"), card = $("tourcard");

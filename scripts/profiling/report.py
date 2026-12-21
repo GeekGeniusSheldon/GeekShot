@@ -106,6 +106,11 @@ def run(a):
 
     cpu_in = [c for c in cpu_rows if inside(c[0])]
     cores = (cpu_in[-1][1] - cpu_in[0][1]) / (cpu_in[-1][0] - cpu_in[0][0]) if len(cpu_in) > 1 else None
+    # (the process's memory and the system's to spare over the window, medians, MB: load.json's window_memory, read by the
+    # function map's Memory view)
+    rss, avail = [c[2] for c in cpu_in if c[2] > 0], [c[3] for c in cpu_in if c[3] > 0]   # (each read apart: one can fail alone)
+    window_memory = ({k: statistics.median(v) for k, v in (("rss_mb", rss), ("avail_mb", avail)) if v}
+                     | {"window_s": round((cpu_in[-1][0] - cpu_in[0][0]) / 1e9, 1)} if len(cpu_in) > 1 and (rss or avail) else None)
 
     # ---- the samples: streamed, one sweep (one ms) at a time
     windows = []   # (start_ns, end_ns, index) of the stutters
@@ -448,6 +453,6 @@ def run(a):
     if not os.path.exists(lj) and pres:
         first = pres[0][0] - int(pres[0][1] * 1e6)
         json.dump({"window_present_s": [(lo - first) / 1e9 if a.from_s else 0.0, (ft[-1][0] - first) / 1e9 if ft else 0.0],
-                   "window_cores": cores, "made_by": "scripts/perf.py report"}, open(lj, "w", encoding="utf-8"))
+                   "window_cores": cores, **({"window_memory": window_memory} if window_memory else {}),
+                   "made_by": "scripts/perf.py report"}, open(lj, "w", encoding="utf-8"))
     print(path)
-

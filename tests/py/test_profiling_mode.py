@@ -104,7 +104,7 @@ class ProfilingMode(unittest.TestCase):
                                       "sead::MainThread\n" % (wait_end, wait_end - 80_000_000), encoding="utf-8")
         cpu_at = list(range(t0, at, 1_000_000_000)) + [at]
         (d / "cpu.csv").write_text("t_ns,process_cpu_ns,rss_mb,available_mb\n" + "".join(
-            "%d,%d,%d,%d\n" % (c, (c - t0) * 2, 1000 + i, 8000 - i) for i, c in enumerate(cpu_at)), encoding="utf-8")
+            "%d,%d,%d,%d\n" % (c, (c - t0) * 2, 1000 + i, 8000 - i if i % 2 else 0) for i, c in enumerate(cpu_at)), encoding="utf-8")
         (d / "process.json").write_text(json.dumps({"env": {"HOS_PROFILE": "1", "HOS_SAMPLE_ALL": str(d / "all.txt")}}),
                                         encoding="utf-8")
         (d / "game.log").write_text("[hos host] prof: threads in 5 s: sead::MainThread 60%; ARes_Loading_0 12%;\n",
@@ -123,6 +123,9 @@ class ProfilingMode(unittest.TestCase):
         self.assertTrue(str(d) not in rep and t not in rep, "the report names this PC's folders")
         load = json.loads((d / "load.json").read_text(encoding="utf-8"))
         self.assertTrue(abs(load["window_cores"] - 2.0) < 0.01, "load.json's cores are not cpu.csv's: %r" % load)
+        # (cpu.csv's memory over the window, medians, each of its own rows: the window's two rows have 1001 and 1002 MB in RAM,
+        # the first 7999 MB to spare and the second no figure for it)
+        self.assertEqual(load.get("window_memory"), {"rss_mb": 1001.5, "avail_mb": 7999, "window_s": 0.1}, "load.json's window_memory")
         self.assertTrue("**Browse it:**" in rep, "the report does not point to the trace and the flame graphs")
         with gzip.open(d / "trace.json.gz", "rt", encoding="utf-8") as f:
             trace = json.load(f)["traceEvents"]
