@@ -63,8 +63,8 @@ pub const TENSION_FATIGUE_CAP: i32 = 4;
 
 // 2: Two-stage (half-pull aim / mode, break through to fire)
 pub const TWO_STAGE_START_ZONE: i32 = 3;
-pub const TWO_STAGE_END_ZONE: i32 = 5;
-pub const TWO_STAGE_STR: i32 = 6;
+pub const TWO_STAGE_END_ZONE: i32 = 7;
+pub const TWO_STAGE_STR: i32 = 8;
 
 // 3: Crisp shot (semi-auto firearm)
 pub const CRISP_SHOT_START_ZONE: i32 = 2;
@@ -121,7 +121,7 @@ pub const HEAVY_LOAD_FATIGUE_CAP: i32 = 3;
 
 // 12: Impact pulse (one-shot gear shift, collision, parry overlay)
 pub const IMPACT_START_ZONE: i32 = 0;
-pub const IMPACT_AMP: i32 = 8;
+pub const IMPACT_AMP: i32 = 5;
 pub const IMPACT_FREQ_HZ: i32 = 30;
 pub const IMPACT_DURATION_MS: u32 = 150;
 pub const IMPACT_COOLDOWN_MS: u32 = 80;
@@ -357,6 +357,8 @@ pub struct TriggerPreset {
     last_seen_ms: Option<u32>,
     off_since_ms: u32,
     off_reminders: u8,
+    /// Global force multiplier (`0.0..=1.0`, default 1.0 = unchanged). Scales level only, not timing.
+    strength: f32,
 }
 
 impl Default for TriggerPreset {
@@ -379,7 +381,13 @@ impl TriggerPreset {
             last_seen_ms: None,
             off_since_ms: 0,
             off_reminders: 0,
+            strength: 1.0,
         }
+    }
+
+    /// Global trigger strength in percent (clamped `1..=100`; 100 = unchanged). Survives `reset()`.
+    pub fn set_strength_percent(&mut self, percent: i32) {
+        self.strength = percent.clamp(1, 100) as f32 / 100.0;
     }
 
     /// Monotonic clock (ignores backwards timestamps; u32 ms wraps cleanly).
@@ -548,7 +556,7 @@ impl TriggerPreset {
 
     fn desired_effect(&mut self, now_ms: u32) -> [u8; DualSenseTriggerEffect::SIZE] {
         if let Some(pulse) = self.active_pulse {
-            return encode_preset(pulse.preset_id, pulse.level, None);
+            return encode_preset(pulse.preset_id, pulse.level * self.strength, None);
         }
 
         if let Some(rel) = self.soft_release {
@@ -563,7 +571,7 @@ impl TriggerPreset {
                 self.soft_release = None;
                 return OFF_BYTES;
             };
-            return encode_preset(rel.preset_id, rel.level * factor, rel.cap);
+            return encode_preset(rel.preset_id, rel.level * factor * self.strength, rel.cap);
         }
 
         if self.active_id != PRESET_OFF {
@@ -579,7 +587,11 @@ impl TriggerPreset {
                     } else {
                         SOFT_RELEASE_FACTORS[2]
                     };
-                    return encode_preset(PRESET_WHEELSPIN, self.active_level * factor, None);
+                    return encode_preset(
+                        PRESET_WHEELSPIN,
+                        self.active_level * factor * self.strength,
+                        None,
+                    );
                 }
                 return OFF_BYTES;
             }
@@ -587,7 +599,7 @@ impl TriggerPreset {
             if timed_out {
                 return OFF_BYTES;
             }
-            return encode_preset(eff_id, self.active_level, eff_cap);
+            return encode_preset(eff_id, self.active_level * self.strength, eff_cap);
         }
 
         OFF_BYTES
@@ -627,7 +639,10 @@ impl TriggerPreset {
 
     /// Resets back to the initial Off state.
     pub fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self {
+            strength: self.strength,
+            ..Self::new()
+        };
     }
 }
 
@@ -682,7 +697,7 @@ mod tests {
             ),
             (
                 PRESET_TWO_STAGE,
-                DualSenseTriggerEffect::weapon("t", 3, 5, 6).data,
+                DualSenseTriggerEffect::weapon("t", 3, 7, 8).data,
             ),
             (
                 PRESET_CRISP_SHOT,
@@ -722,7 +737,7 @@ mod tests {
             ),
             (
                 PRESET_IMPACT_PULSE,
-                DualSenseTriggerEffect::vibration("t", 0, 8, 30).data,
+                DualSenseTriggerEffect::vibration("t", 0, 5, 30).data,
             ),
             (
                 PRESET_ENGINE_ROUGH,
@@ -752,13 +767,59 @@ mod tests {
     }
 
     #[test]
+    fn strength_scales_force_only_and_100_is_unchanged() {
+        for id in 1..PRESET_COUNT {
+            let mut full = TriggerPreset::new();
+            let mut quarter = TriggerPreset::new();
+            let mut scaled = TriggerPreset::new();
+            quarter.set_strength_percent(25);
+            scaled.set_strength_percent(100);
+            full.set(id, 0.25, 0);
+            quarter.set(id, 1.0, 0);
+            scaled.set(id, 1.0, 0);
+            let mut plain = TriggerPreset::new();
+            plain.set(id, 1.0, 0);
+            // 25 % at level 1 == level 0.25 at 100 %; 100 % == never touched.
+            assert_eq!(tick_opt(&mut quarter, 0), tick_opt(&mut full, 0), "id {id}");
+            assert_eq!(tick_opt(&mut scaled, 0), tick_opt(&mut plain, 0), "id {id}");
+        }
+        // Jammed: 8 * 0.25 = 2; Empty soft keeps the floor of 1; zones / timing unchanged.
+        let mut p = TriggerPreset::new();
+        p.set_strength_percent(25);
+        p.set(PRESET_JAMMED, 1.0, 0);
+        assert_eq!(
+            tick_opt(&mut p, 0),
+            Some(DualSenseTriggerEffect::feedback("t", JAMMED_START_ZONE, 2).data)
+        );
+        p.set(PRESET_EMPTY_SOFT, 1.0, 10);
+        assert_eq!(
+            tick_opt(&mut p, 10),
+            Some(DualSenseTriggerEffect::feedback("t", EMPTY_SOFT_START_ZONE, 1).data)
+        );
+        // Survives reset(); out-of-range percent clamps.
+        p.reset();
+        p.set(PRESET_JAMMED, 1.0, 20);
+        assert_eq!(
+            tick_opt(&mut p, 20),
+            Some(DualSenseTriggerEffect::feedback("t", JAMMED_START_ZONE, 2).data)
+        );
+        p.set_strength_percent(-5);
+        p.set_strength_percent(10_000);
+        p.set(PRESET_JAMMED, 1.0, 30);
+        assert_eq!(
+            tick_opt(&mut p, 30),
+            Some(DualSenseTriggerEffect::feedback("t", JAMMED_START_ZONE, 8).data)
+        );
+    }
+
+    #[test]
     fn c_level_scaling_and_rounding() {
-        // Two-stage: str 6 * 0.5 = 3
+        // Two-stage: str 8 * 0.5 = 4
         let mut p = TriggerPreset::new();
         p.set(PRESET_TWO_STAGE, 0.5, 0);
         assert_eq!(
             tick_opt(&mut p, 0),
-            Some(DualSenseTriggerEffect::weapon("t", 3, 5, 3).data)
+            Some(DualSenseTriggerEffect::weapon("t", 3, 7, 4).data)
         );
 
         // Crisp shot: str 5 * 0.5 = 2.5 -> rounds to 3
@@ -903,7 +964,7 @@ mod tests {
         let mut p = TriggerPreset::new();
         let throttle =
             DualSenseTriggerEffect::zone_feedback("t", &[0, 1, 1, 2, 2, 3, 3, 3, 4, 4]).data;
-        let pulse = DualSenseTriggerEffect::vibration("t", 0, 8, 30).data;
+        let pulse = DualSenseTriggerEffect::vibration("t", 0, 5, 30).data;
 
         p.set(PRESET_THROTTLE, 1.0, 0);
         assert_eq!(tick_opt(&mut p, 0), Some(throttle));

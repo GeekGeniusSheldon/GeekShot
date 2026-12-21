@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RENHDRUM_VERSION 0x000701
+#define RENHDRUM_VERSION 0x000800
 
 #define RENHDRUM_OK 0
 #define RENHDRUM_ERR_NULL_PTR -1
@@ -60,7 +60,7 @@ typedef struct RenHdcConfig {
     int32_t dualsense_haptics_volume;
     bool dualsense_crisp_notes;
     bool dualsense_bt_crisp_notes;
-    bool dualsense_hd_haptics_off; /* false = HD Haptics on (default): DualSense USB speaker + trigger kick */
+    bool dualsense_hd_haptics_off; /* false = HD Haptics+ on (default): DualSense speaker + triggers (USB and Bluetooth 0x36) */
 } RenHdcConfig;
 
 typedef struct RenHdSideSample {
@@ -110,7 +110,7 @@ typedef struct RenHdcOption {
     const char *choices;  /* CHOICE kind: "Detailed (5 ms)|Compatible"; else empty */
     int32_t kind;         /* 0 BOOL, 1 PERCENT/INT, 2 CHOICE (value = index) */
     int32_t min, max, step, def;
-    uint32_t devices;     /* bit: 1 Switch, 2 DualSense, 4 Xbox, 8 Steam */
+    uint32_t devices;     /* bit: 1 Switch, 2 DualSense, 4 Xbox, 8 Steam, 16 DualShock 4 */
     int32_t tier;         /* 0 Basic, 1 Advanced */
     int32_t link;         /* 0 any, 1 USB only, 2 Bluetooth only */
     int32_t requires_row; /* (not "requires": C++20 keyword) row index that must be non-zero for this row to matter, -1 = none */
@@ -311,7 +311,7 @@ int32_t renhdrum_dualsense_dsp_set_half_target(
     float ah,
     float fh
 );
-/* Speaker channel (channel 1, USB) level 0..100 percent; 0 = off (default). */
+/* Speaker channel (USB channel 1 and Bluetooth 0x36 Opus) level 0..100 percent; 0 = off (default). */
 #define RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT 60
 int32_t renhdrum_dualsense_dsp_set_speaker(RenHdcDualSenseDsp *dsp, int32_t percent);
 /* out_interleaved_4ch must hold frame_count * 4 floats. */
@@ -332,7 +332,7 @@ int32_t renhdrum_dualsense_dsp_build_bt_report(
     uint8_t *out_report142
 );
 /* DualSense over Bluetooth, combined report 0x36 (rumble + adaptive triggers + speaker), one per
-   RENHDRUM_DS5_BT_PERIOD_NS. The speaker is one Opus frame (200 bytes) per report, on while HD Haptics is on
+   RENHDRUM_DS5_BT_PERIOD_NS. The speaker is one Opus frame (200 bytes) per report, on while HD Haptics+ is on
    (the core turns it on by itself if the host never called renhdrum_dualsense_dsp_set_speaker; hosts should
    call it on Bluetooth too). Layout after Enhanced-PS5-DualSense-Haptics-Bridge (MIT, ragnarok179).
    state47_or_null: 47-byte block (byte 0 bits 0x04 R2 / 0x08 L2, R2 effect [10..21], L2 [21..32]);
@@ -484,6 +484,19 @@ int32_t renhdrum_tri_trigger_update(
    a streak started with or after trigger hold (gap > 30 ms starts a new streak) mutes new pulses
    while held and for 500 ms after the last call. */
 void renhdrum_tri_trigger_note_action(RenHdcTriTrigger *h, uint32_t now_ms);
+/* Xbox trigger rumble from the same state machine (call instead of update on Xbox pads): writes the
+   level (0..65535, multiples of 655) to out_level every call; 1 = level changed, 0 = same, <0 = error. */
+int32_t renhdrum_tri_trigger_update_xbox(
+    RenHdcTriTrigger *h,
+    uint32_t now_ms,
+    uint8_t depth,
+    float amp_low,
+    float freq_low,
+    float amp_high,
+    float freq_high,
+    bool fresh,
+    uint16_t *out_level
+);
 /* Shared adaptive trigger presets (Tier 2, one handle per trigger).
    Priority rule (the core does not blend Tier 1 and Tier 2): while a preset is active and non-Off
    (out11[0] != 0x05), the host sends the preset's 11 bytes; when the preset is Off, the host falls
@@ -508,6 +521,8 @@ typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;
 RenHdcTriggerPreset *renhdrum_trigger_preset_create(void);
 void renhdrum_trigger_preset_destroy(RenHdcTriggerPreset *h);
 void renhdrum_trigger_preset_set(RenHdcTriggerPreset *h, uint8_t preset_id, float level, uint32_t now_ms);
+/* Global force multiplier, percent 1..100 (100 = unchanged). Scales force only, never timing. */
+void renhdrum_trigger_preset_set_strength(RenHdcTriggerPreset *h, int32_t percent);
 int32_t renhdrum_trigger_preset_tick(RenHdcTriggerPreset *h, uint32_t now_ms, uint8_t *out11);
 
 /* High-level adaptive trigger director (builds on Tier 2 presets, independent L2/R2 sides).
@@ -576,6 +591,8 @@ void renhdrum_trigger_director_game_rumble(
     float amp01,
     uint32_t now_ms
 );
+/* Global force multiplier for both triggers, percent 1..100 (100 = unchanged). Force only, never timing. */
+void renhdrum_trigger_director_set_strength(RenHdcTriggerDirector *d, int32_t percent);
 /* Returns 1 = preset bytes written to out11 (send out11; includes one-shot OFF [0x05,0..]),
    0 = nothing to send (if last sent was Off or never sent, host uses Tier 1 renhdrum_tri_trigger_update),
    < 0 = error. */
@@ -585,7 +602,7 @@ int32_t renhdrum_trigger_director_tick(
     uint32_t now_ms,
     uint8_t *out11
 );
-/* 47-byte DS5EffectsState_t USB blocks for HD Haptics (speaker open/release, single-trigger update/off).
+/* 47-byte DS5EffectsState_t blocks for HD Haptics+ (USB HID and Bluetooth 0x36 state47_or_null: speaker open/release, single-trigger update/off).
    Returns 0 on success, -1 (RENHDRUM_ERR_NULL_PTR) if out47 is NULL. */
 #define RENHDRUM_DS5_EFFECTS_SIZE 47
 int32_t renhdrum_hd_haptics_speaker_block(int32_t on, uint8_t *out47);
@@ -605,6 +622,8 @@ int32_t renhdrum_dualsense_evaluate_triggers(
 );
 
 RenHdcXboxRumble *renhdrum_xbox_rumble_create(bool is_bluetooth);
+/* motors: 2 = pad without trigger motors (triggers folded into grips), 4 = as _create. */
+RenHdcXboxRumble *renhdrum_xbox_rumble_create_motors(bool is_bluetooth, int32_t motors);
 void renhdrum_xbox_rumble_destroy(RenHdcXboxRumble *rumble);
 int32_t renhdrum_xbox_rumble_push_half_sample(
     RenHdcXboxRumble *rumble,
@@ -619,7 +638,8 @@ int32_t renhdrum_xbox_rumble_push_half_sample(
 int32_t renhdrum_xbox_rumble_tick(RenHdcXboxRumble *rumble, int64_t now_us, uint16_t *out_motors4);
 int32_t renhdrum_xbox_rumble_resend(RenHdcXboxRumble *rumble);
 
-/* Experimental: Switch 2 Pro Controller (USB only, 057E:2069) HD Rumble 2 report 0x02 builder.
+/* Experimental: Switch 2 Pro Controller (057E:2069) HD Rumble 2 report 0x02 builder. The core builds the 64-byte
+   report; the host sends it (SDL raw effect over USB, or its own Bluetooth link).
    build_report returns 1 when out_report64 must be sent, 0 when nothing to send, < 0 on error. */
 typedef struct RenHdcPro2 RenHdcPro2;
 #define RENHDRUM_PRO2_REPORT_SIZE 64
@@ -696,6 +716,86 @@ void renhdrum_test_meter_destroy(RenHdTestMeter *meter);
 void renhdrum_test_meter_record(RenHdTestMeter *meter, uint64_t t_us, bool ok);
 /* Formats "sent <ok>/<total>, <avg> ms avg, stuck <yes|no>" into out; returns bytes written (<0 on error). */
 int32_t renhdrum_test_meter_format(const RenHdTestMeter *meter, char *out, size_t cap);
+
+/* ---- Synthesized effects (renhdrum_fx_*) ----
+   The fx block has no output of its own: it makes RenHdSideSample every 5 ms and mixes it with the
+   game's HD Rumble sample; feed the result into the usual sink (DualSense DSP, engine, Xbox, Pro 2). */
+typedef struct RenHdcFx RenHdcFx;
+#define RENHDRUM_FX_DROPPED 0x7FFF0000 /* play/loop swallowed (cooldown, suspend, hands busy); not an error */
+#define RENHDRUM_FX_THUD 0u
+#define RENHDRUM_FX_TAP 1u
+#define RENHDRUM_FX_DOUBLE_TAP 2u
+#define RENHDRUM_FX_HIT_TAKEN 3u
+#define RENHDRUM_FX_HIT_DEALT 4u
+#define RENHDRUM_FX_SWEEP 5u
+#define RENHDRUM_FX_SLAM 6u
+#define RENHDRUM_FX_LAND 7u
+#define RENHDRUM_FX_STEP_LIGHT 8u
+#define RENHDRUM_FX_STEP_HEAVY 9u
+#define RENHDRUM_FX_GRIT 10u
+#define RENHDRUM_FX_CHAIN_PULL 11u
+#define RENHDRUM_FX_SNAP 12u
+#define RENHDRUM_FX_DRY 13u
+#define RENHDRUM_FX_PICKUP 14u
+#define RENHDRUM_FX_FANFARE 15u
+#define RENHDRUM_FX_HEAL 16u
+#define RENHDRUM_FX_HEARTBEAT 17u
+#define RENHDRUM_FX_SPLASH 18u
+#define RENHDRUM_FX_RUMBLE_DEEP 19u
+#define RENHDRUM_FX_SHIMMER 20u
+#define RENHDRUM_FX_CRACK 21u
+#define RENHDRUM_FX_COLLAPSE 22u
+#define RENHDRUM_FX_BUZZ 23u
+#define RENHDRUM_FX_LAND_SOFT 24u
+#define RENHDRUM_FX_KIND_COUNT 25u
+#define RENHDRUM_FX_LOOP_WIND 0u
+#define RENHDRUM_FX_LOOP_RAIN 1u
+#define RENHDRUM_FX_LOOP_WATER_PRESSURE 2u
+#define RENHDRUM_FX_LOOP_ENGINE 3u
+#define RENHDRUM_FX_LOOP_HEARTBEAT 4u
+#define RENHDRUM_FX_LOOP_TENSION 5u
+#define RENHDRUM_FX_LOOP_COUNT 6u
+#define RENHDRUM_FX_STATE_SUSPEND    1u /* menu, instrument, dialog, cutscene, loading, focus lost */
+#define RENHDRUM_FX_STATE_HANDS_BUSY 2u /* climbing, swimming, carrying: swallows SWEEP */
+#define RENHDRUM_FX_STATE_UNDERWATER 4u /* muffled: less high band, more low band */
+#define RENHDRUM_FX_STATE_HARD_MUTE  8u /* menu, focus lost, Effects off: silences curated FX and tone too */
+/* family: RENHDRUM_FAMILY_* (Xbox keeps only the low band). NULL on failure. */
+RenHdcFx *renhdrum_fx_create(int32_t family);
+void renhdrum_fx_destroy(RenHdcFx *fx); /* NULL is a no-op */
+/* One-shot. strength 0..1, pan -1 (left)..+1 (right), front -1 (behind)..+1 (ahead).
+   Returns voice id >= 0, RENHDRUM_FX_DROPPED, or < 0 on error (unknown kind = RENHDRUM_ERR_INVALID_ARG). */
+int32_t renhdrum_fx_play(RenHdcFx *fx, uint32_t kind, float strength, float pan, float front, uint32_t now_ms);
+/* Continuous layer: level 0 fades out. Call again to change level/pan. Returns 0, RENHDRUM_FX_DROPPED or < 0. */
+int32_t renhdrum_fx_loop(RenHdcFx *fx, uint32_t loop_kind, float level, float pan, uint32_t now_ms);
+/* Host state flags (RENHDRUM_FX_STATE_*), report every frame. */
+int32_t renhdrum_fx_state(RenHdcFx *fx, uint32_t flags, uint32_t now_ms);
+/* Mix once per 5 ms on the output thread. game_l / game_r may be NULL (= silence). */
+int32_t renhdrum_fx_mix(RenHdcFx *fx, uint32_t now_ms,
+    const RenHdSideSample *game_l, const RenHdSideSample *game_r,
+    RenHdSideSample *out_l, RenHdSideSample *out_r);
+/* Trigger pulse. Returns 1 and *out_level (0..1) when a new short kick is due for side (0 = L2, 1 = R2):
+   host then calls renhdrum_trigger_director_intent(d, side, RENHDRUM_INTENT_IMPACT, level, now_ms). 0 = none. */
+int32_t renhdrum_fx_take_trigger_pulse(RenHdcFx *fx, uint8_t side, uint32_t now_ms, float *out_level);
+/* Grab hold: on=1 starts (auto-release after 1500 ms; call on=0 before restarting), on=0 releases now.
+   Returns 1 if a hold is active after the call, 0 otherwise. */
+int32_t renhdrum_fx_grab(RenHdcFx *fx, int32_t on, float level, uint32_t now_ms);
+/* While a grab is held returns 1 + *out_level for both triggers (host sends RENHDRUM_INTENT_CHARGE). 0 = none. */
+int32_t renhdrum_fx_take_trigger_hold(RenHdcFx *fx, uint8_t side, uint32_t now_ms, float *out_level);
+/* Safety helpers, host-chosen keys (up to 64 each).
+   gate: 1 = allowed (starts cooldown_ms), 0 = still cooling down.
+   settle: returns the settled value (value must stay unchanged for hold_ms to be accepted). */
+int32_t renhdrum_fx_gate(RenHdcFx *fx, uint32_t key, uint32_t cooldown_ms, uint32_t now_ms);
+int32_t renhdrum_fx_settle(RenHdcFx *fx, uint32_t key, int32_t value, uint32_t hold_ms, uint32_t now_ms);
+/* Clean musical tone channel (e.g. Ocarina 5 notes): attack ~18 ms, release ~50 ms, auto-off after 1.8 s.
+   Silent on FAMILY_XBOX and STATE_HARD_MUTE; never triggers pulses. */
+int32_t renhdrum_fx_tone(RenHdcFx *fx, float lo_amp, float lo_hz, float hi_amp, float hi_hz, float pan, uint32_t now_ms);
+/* Curated effects that bypass STATE_SUSPEND (still stopped by STATE_HARD_MUTE) and never trigger pulses. */
+int32_t renhdrum_fx_play_curated(RenHdcFx *fx, uint32_t kind, float strength, float pan, uint32_t now_ms);
+int32_t renhdrum_fx_loop_curated(RenHdcFx *fx, uint32_t loop_kind, float level, float pan, uint32_t now_ms);
+
+/* Demo preset 3 for renhdrum_demo_sample: one pass over all RENHDRUM_FX_KIND_* (pan left / centre / right
+   in turn, ~1 s each, ends by itself; poll it with t_ms like the other presets). */
+#define RENHDRUM_DEMO_FX_TOUR 3
 
 #ifdef __cplusplus
 }

@@ -9,8 +9,11 @@ fn the_source_is_upstream_s_with_no_dependency() {
         assert!(root().join("third_party/renhdrum").join(f).is_file(), "{f}");
     }
     let note = read("third_party/renhdrum/PROVENANCE.md");
-    assert!(note.contains("upstream: https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.7.1.tar.gz"));
+    assert!(note.contains("upstream: https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.8.0.tar.gz"));
     assert!(regex::Regex::new(r"\nupstream-sha256: [0-9a-f]{64}\n").unwrap().is_match(&note));
+    for label in ["RENHDRUM_SPK_LABEL", "RENHDRUM_MOTOR_LABEL", "RENHDRUM_TRI_LABEL"] {
+        assert!(note.contains(label), "{label}");
+    }
     assert!(
         regex::Regex::new(r"(?m)^\[dependencies\]\n\s*(^\[|\z)")
             .unwrap()
@@ -24,9 +27,12 @@ fn the_game_builds_it_over_its_own_libopus() {
     let crate_toml = read("game/crates/renhdrum/Cargo.toml");
     let upstream = read("third_party/renhdrum/Cargo.toml");
     let version = regex::Regex::new(r#"(?m)^version = "([^"]+)""#).unwrap().captures(&upstream).unwrap()[1].to_string();
-    for n in
-        ["path = \"../../../third_party/renhdrum/src/lib.rs\"", "build = false", &format!("version = \"{version}\"")]
-    {
+    for n in [
+        "path = \"../../../third_party/renhdrum/src/lib.rs\"",
+        "build = false",
+        "test = false",
+        &format!("version = \"{version}\""),
+    ] {
         assert!(
             crate_toml.contains(n),
             "game/crates/renhdrum/Cargo.toml lacks {n} (upstream's build.rs would compile a second libopus)"
@@ -46,7 +52,7 @@ fn the_game_builds_it_over_its_own_libopus() {
 #[test]
 fn the_host_calls_what_the_header_declares_and_the_crate_defines() {
     let header = read("third_party/renhdrum/include/renhdrum.h");
-    assert!(header.contains("#define RENHDRUM_VERSION 0x000701"));
+    assert!(header.contains("#define RENHDRUM_VERSION 0x000800"));
     let module = read("host/rumble_renhdrum.c");
     assert!(module.contains("#include \"../third_party/renhdrum/include/renhdrum.h\""));
     let bound: Vec<String> = regex::Regex::new(r"(?m)^\s*X\([^,]+, (\w+), \(")
