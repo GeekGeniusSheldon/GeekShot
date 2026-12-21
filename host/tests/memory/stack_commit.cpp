@@ -25,10 +25,10 @@ TEST_CASE("a stack page refused at the commit limit") {
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         const auto c = cases[i];
         const SelfRun r = run_self(c.args);
-        CAPTURE(c.args);
+        CAPTURE(std::string(c.args));
         CAPTURE(r.out);
         // (the whole check skips, and only before anything was judged: a later case without a Job object fails)
-        if (r.status == 4 && i == 0) { std::printf("\nSKIP: no Job object with a commit limit\n"); return; }
+        if (r.status == 4 && i == 0) { std::printf("\nSKIP: stack setup failed\n%s", r.out.c_str()); return; }
         CHECK((unsigned)r.status == c.code);
         if (c.code == 0) CHECK(r.out.find("returned 0") != std::string::npos);
         if (c.oom) CHECK(r.out.find("mem: Windows is out of memory (RAM and page file)") != std::string::npos);

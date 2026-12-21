@@ -44,7 +44,7 @@ static void register_handlers(void) {
 
 /* ---- the case ---- */
 static void *ballast[8];
-static HANDLE go;
+static HANDLE go, ready;
 
 /* (16 KB frames: each probed a page at a time below a stack pointer that is still well above, as large frames are) */
 static int deep(int n) {
@@ -62,18 +62,30 @@ static int shallow(int n) {
     return shallow(n - 1) + buf[0];
 }
 static DWORD WINAPI grower(LPVOID depth) {
-    WaitForSingleObject(go, INFINITE);
+    if (SignalObjectAndWait(ready, go, INFINITE, FALSE) != WAIT_OBJECT_0) return 1;
     return (DWORD)deep((int)(intptr_t)depth) == 0xFFFFFFFF;
 }
 static DWORD WINAPI grower_small(LPVOID depth) {
-    WaitForSingleObject(go, INFINITE);
+    if (SignalObjectAndWait(ready, go, INFINITE, FALSE) != WAIT_OBJECT_0) return 1;
     return (DWORD)shallow((int)(intptr_t)depth) == 0xFFFFFFFF;
 }
 static DWORD WINAPI giver(LPVOID unused) {
     (void)unused;
-    WaitForSingleObject(go, INFINITE);
+    if (SignalObjectAndWait(ready, go, INFINITE, FALSE) != WAIT_OBJECT_0) return 1;
     Sleep(300);
     for (int i = 0; i < 8; i++) VirtualFree(ballast[i], 0, MEM_RELEASE);
+    return 0;
+}
+
+static int setup_error(const char *what, int code) {
+    hos_log("%s failed (error %lu)", what, GetLastError());
+    return code;
+}
+
+static int worker_ready(const char *name) {
+    const DWORD wait = WaitForSingleObject(ready, 10000);
+    if (wait == WAIT_OBJECT_0) return 1;
+    hos_log("FAIL: waiting for %s to start (wait %lu, error %lu)", name, wait, wait == WAIT_FAILED ? GetLastError() : 0UL);
     return 0;
 }
 
@@ -82,8 +94,12 @@ int stack_commit_case(int argc, char **argv) {
     register_handlers();
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     go = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!go) return setup_error("creating the go event", 1);
+    ready = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (!ready) return setup_error("creating the ready event", 1);
     if (!strcmp(c, "ran-out")) {
         HANDLE t = CreateThread(NULL, 1 << 20, grower, (LPVOID)(intptr_t)100000, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        if (!t) return setup_error("creating the 1 MB grower", 1);
         SetEvent(go);
         const DWORD waited = WaitForSingleObject(t, 20000);
         DWORD code = 0;
@@ -92,17 +108,25 @@ int stack_commit_case(int argc, char **argv) {
         return 1;
     }
     if (strcmp(c, "recovers") && strcmp(c, "never")) return 2;
-    /* the threads first (their first stack pages), then the process's commit filled to the limit */
+    /* CreateThread can return before the worker starts. Make sure both workers can reach their wait
+       before filling the job, or even the thread that gives commit back can get stuck starting. */
     const int small = argc > 2 && !strcmp(argv[2], "small");
     HANDLE t = small ? CreateThread(NULL, 64 << 20, grower_small, (LPVOID)(intptr_t)12800, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)
                      : CreateThread(NULL, 64 << 20, grower, (LPVOID)(intptr_t)400, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);   /* (6.4 MB) */
+    if (!t) return setup_error("creating the grower", 4);   /* (the same setup skip as before) */
+    if (!worker_ready("grower")) return 1;
     /* (the giver's 256 KB of stack committed now, not as it grows: at the limit it would need commit itself to give any back) */
-    HANDLE g = !strcmp(c, "recovers") ? CreateThread(NULL, 256 << 10, giver, NULL, 0, NULL) : NULL;
+    HANDLE g = NULL;
+    if (!strcmp(c, "recovers")) {
+        g = CreateThread(NULL, 256 << 10, giver, NULL, 0, NULL);
+        if (!g) return setup_error("creating the giver", 1);
+        if (!worker_ready("giver")) return 1;
+    }
     HANDLE job = CreateJobObjectA(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
     li.ProcessMemoryLimit = 256 << 20;
-    if (!t || !job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) ||
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) ||
         !AssignProcessToJobObject(job, GetCurrentProcess())) {
         hos_log("SKIP: no Job object with a commit limit here (error %lu)", GetLastError());
         return 4;
