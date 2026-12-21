@@ -591,14 +591,15 @@ fn spin_clock_rate_stored_and_used() {
 }
 
 /// Where the spin runs on the time-stamp counter, its rate counts time as `Instant` does (a tenth either way). A measure
-/// the thread was moved or preempted in the middle of may be off: any of 5 agreeing is enough.
+/// the thread was moved to another processor in the middle of is taken again (Windows moves even a lone busy thread every
+/// few milliseconds), up to 200 in all; one it was preempted in may be off: any of 5 kept agreeing is enough.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn spin_clock_keeps_time() {
     crate::prim::calibrate_tsc();
     let Some(per_ns) = crate::prim::tsc_per_ns() else { return };
     let mut seen = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..200 {
         let (start, (t0, cpu0)) = (Instant::now(), crate::prim::rdtscp());
         while start.elapsed() < Duration::from_millis(2) {
             std::hint::spin_loop();
@@ -612,8 +613,11 @@ fn spin_clock_keeps_time() {
             return;
         }
         seen.push(rate);
+        if seen.len() == 5 {
+            break;
+        }
     }
-    panic!("no measure of 5 within a tenth of {per_ns} ticks a ns: {seen:?}");
+    panic!("no measure within a tenth of {per_ns} ticks a ns; kept, of 5 wanted: {seen:?}");
 }
 
 /// A spin that nothing ends runs its length (the tests' 20 us); one whose thread's virtual core is waited for ends after
