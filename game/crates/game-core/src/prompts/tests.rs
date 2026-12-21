@@ -202,7 +202,7 @@ fn font() -> Vec<u8> {
     font_with(true)
 }
 
-/// [`font`], with the note line's disc codes (the last spare codes, [`NOTE_CODE_BASE`]) or without them.
+/// [`font`], with the note line's icon codes (the last spare codes, [`NOTE_CODE_BASE`]) or without them.
 fn font_with(note_codes: bool) -> Vec<u8> {
     let mut f = font_of(6);
     if note_codes {
@@ -224,12 +224,18 @@ fn font_of(slots: u32) -> Vec<u32> {
 }
 
 /// The fake font of these single codes ([`font`]).
-fn font_of_singles(mut singles: Vec<u32>) -> Vec<u8> {
+fn font_of_singles(singles: Vec<u32>) -> Vec<u8> {
+    font_of_singles_icons(singles, NOTE_ICONS as u32)
+}
+
+/// [`font_of_singles`] with only the first `icons` note icons' glyphs ([`DISC_BASE`]: 4, a font built before the N64's
+/// A).
+fn font_of_singles_icons(mut singles: Vec<u32>, icons: u32) -> Vec<u8> {
     singles.sort_unstable();
     // (start, end, delta, by the glyph array)
     let mut segs: Vec<(u32, u32, u32, bool)> = singles.iter().map(|&c| (c, c, 1, false)).collect();
     segs.push((0xF000, 0xF00F, 0, true));
-    segs.push((PAD_BASE, DISC_BASE + 3, 0x10000 - PAD_BASE + 100, false));
+    segs.push((PAD_BASE, DISC_BASE + icons - 1, 0x10000 - PAD_BASE + 100, false));
     segs.push((0xFFFF, 0xFFFF, 1, false));
     segs.sort_by_key(|s| s.1);
     let n = segs.len();
@@ -460,8 +466,8 @@ fn the_engine_callbacks_find_the_font_and_rewrite_the_texts() {
     assert!(font_point(&mut want, SLOT_BASE, KEY_BASE + 0x45));
     for c in 0..NOTE_CODES as u32 {
         assert!(
-            font_point(&mut want, NOTE_CODE_BASE + c, DISC_BASE + c % 4),
-            "the note line's codes too, on their discs"
+            font_point(&mut want, NOTE_CODE_BASE + c, DISC_BASE + c % NOTE_ICONS as u32),
+            "the note line's codes too, on their icons"
         );
     }
     assert_eq!(fake::read(font_at, f.len()), want);
@@ -519,7 +525,7 @@ fn the_codes_are_the_fonts_as_built() {
 
 /// What a text's code draws, as the font is built (build-assets' glyphs: a `BIND_BASE` code is its face's icon of its
 /// pad input, a `STICK_GAME` code the game's own stick icon, a slot the key it is pointed at, a note line code the disc
-/// it is pointed at).
+/// or the N64's A it is pointed at).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Shows {
     /// A face's icon of a pad input (`HOS_PAD_*`).
@@ -528,7 +534,8 @@ enum Shows {
     Stick(u32),
     /// A key's icon.
     Key(u32),
-    /// A note's disc on a way of the right stick (0 up, 1 down, 2 left, 3 right).
+    /// A note's disc on a way of the right stick (0 up, 1 down, 2 left, 3 right), or 4 the N64's A (N64 ocarina button
+    /// prompts').
     Disc(u32),
     /// Anything else: the code as it is.
     Code(u32),
@@ -543,10 +550,12 @@ fn shows(c: u32) -> Shows {
     if (STICK_GAME..STICK_GAME + 15).contains(&c) {
         return Shows::Stick(c - STICK_GAME);
     }
-    // (a note line code: the disc the font where the game keeps it draws there, if it is one)
+    // (a note line code: the icon the font where the game keeps it draws there, if it is one)
     if (NOTE_CODE_BASE..NOTE_CODE_BASE + NOTE_CODES as u32).contains(&c) {
         let g = guest_glyph(c);
-        return (0..4).find(|&w| g != 0 && guest_glyph(DISC_BASE + w) == g).map_or(Shows::Code(c), Shows::Disc);
+        return (0..NOTE_ICONS as u32)
+            .find(|&w| g != 0 && guest_glyph(DISC_BASE + w) == g)
+            .map_or(Shows::Code(c), Shows::Disc);
     }
     if (SLOT_BASE..SLOT_BASE + SLOTS as u32).contains(&c)
         && let Some(&(_, k)) = lock(&LIVE_FONT).slots.get((c - SLOT_BASE) as usize)
@@ -581,6 +590,12 @@ fn icons_of(t: &[u8]) -> Vec<u32> {
 fn stick_rows(bind: [i32; BINDS]) -> [i32; BINDS] {
     let a = bind[0];
     [(0, a), (1, 27), (2, 29), (3, 28), (4, 26)].into_iter().fold(bind, |b, (row, pad)| with_note_row(b, row, pad, 0))
+}
+
+/// `bind` with the Ocarina note rows' pad inputs as N64 ocarina button prompts show them (host/prompts_binds.c): the low
+/// D (L) the N64's A (host_sys N64_A, 30), the others as [`stick_rows`].
+fn n64_rows(bind: [i32; BINDS]) -> [i32; BINDS] {
+    with_note_row(stick_rows(bind), 0, host_sys::bindings::N64_A, 0)
 }
 
 /// The fake game's memory reset and [`font`] served and found where the game keeps it, as the engine callbacks' test
@@ -713,6 +728,15 @@ fn the_ocarina_note_line_follows_the_note_rows_on_the_right_stick() {
     assert_eq!(draw(&line[1..2]), [Shows::Disc(0)], "F on the stick's up");
     assert_ne!(code(line[1]), down, "F on another code: the one it had was drawn as the down disc");
     assert_eq!(shows(down), Shows::Disc(1), "the code it had still on the down disc");
+
+    // (N64 ocarina button prompts: host/prompts_binds.c shows the rows as the N64's A and C buttons, whatever plays them:
+    // the low D the N64's A, on a code of its own; the others their ways' discs. The other boxes still as bound)
+    install(xbox, &n64_rows(plain));
+    let mut want = vec![Shows::Disc(4), Shows::Disc(1), Shows::Disc(2), Shows::Disc(0), Shows::Disc(3)];
+    want.extend([as_bound(sw_b), as_bound(sw_l), as_bound(sw_a)]);
+    assert_eq!(draw(&all), want, "the low D the N64's A, the others the C buttons' arrows");
+    assert_eq!(note_code_button(code(line[0])), Some(sw_l), "the N64's A's code says L, the low D's button");
+    assert_eq!(draw(&all), want, "drawn again");
 
     // (the keyboard face: the rows have no key, so each note its button's key, as it plays there)
     install(KEYBOARD, &stick);
@@ -873,8 +897,47 @@ fn without_the_disc_codes_the_ocarina_note_line_shows_its_buttons_as_bound() {
 }
 
 #[test]
+fn a_font_without_the_n64_a_shows_the_low_d_as_bound() {
+    // (a font built before the N64's A: its four discs, no fifth icon. The low D then shows its button as bound and the
+    // other notes still their discs. The host shows every note as bound over textures that old (host/prompts_binds.c):
+    // this is the font's own guard)
+    crate::video::start_note_wait_for_tests();
+    let mut singles = font_of(6);
+    singles.extend((0..NOTE_CODES as u32).map(|i| NOTE_CODE_BASE + i));
+    let f = font_found_of(font_of_singles_icons(singles, 4));
+    let (boxes, apart, texts, names) = (0x30_0000u64, 0x260u64, 0x30_2000u64, 0x30_3000u64);
+    fake::map(boxes, 0x4000);
+    let notes = [6usize, 7, 3, 2, 0];
+    let line: Vec<u64> = (0..5).map(|k| boxes + k * apart).collect();
+    for (k, (&b, &button)) in line.iter().zip(&notes).enumerate() {
+        let (t, nm) = (texts + 16 * k as u64, names + 16 * k as u64);
+        fake::write(t, &utf8(SWITCH_CODE[button]));
+        fake::write(nm, format!("T_Icon_0{k}\0").as_bytes());
+        fake::write_u64(b + 0xf0, t);
+        fake::write_u32(b + 0x124, 3);
+        fake::write_u64(b + 0x108, nm);
+    }
+    let bind = n64_rows(default_bind());
+    let xbox = 1;
+    let mut installed = f.clone();
+    assert!(bind_font(&mut installed, xbox, &bind) > 0);
+    assert_eq!(font_write(&mut installed, xbox, &bind), FontWrite::Written);
+    assert_eq!(lock(&LIVE_FONT).note_icons, 0b1111, "the four discs, no N64's A");
+    let drawn: Vec<Shows> = line
+        .iter()
+        .map(|&b| {
+            text_draw(b);
+            shows(icons_of(&fake::read(guest_u64(b + 0xf0).unwrap(), 3))[0])
+        })
+        .collect();
+    let as_bound = shows(text_code(SWITCH_CODE[notes[0]], xbox, &bind, true, &[], |_, _| None).unwrap());
+    assert_eq!(drawn[0], as_bound, "the low D's button as bound");
+    assert_eq!(drawn[1..], [Shows::Disc(1), Shows::Disc(2), Shows::Disc(0), Shows::Disc(3)], "R Y X A their discs");
+}
+
+#[test]
 fn the_keys_leave_the_note_lines_codes_to_it() {
-    // (a font with every spare code, all but the note line's twenty given to keys)
+    // (a font with every spare code, all but the note line's twenty-five given to keys)
     let f = font_found_of(font_with_slots(SLOTS as u32));
     let bind = stick_rows(default_bind());
     let mut keyboard = f.clone();
@@ -886,15 +949,15 @@ fn the_keys_leave_the_note_lines_codes_to_it() {
     assert_eq!(key_slot(&mut live.slots, 0, 0x45, true), None, "the next key: no code left for it");
     assert_eq!(live.slots.len(), KEY_SLOTS);
     drop(live);
-    // (the next font written: the line's codes on their ways' discs still)
+    // (the next font written: the line's codes on their icons still)
     let mut again = f.clone();
     assert!(bind_font(&mut again, KEYBOARD, &bind) > 0);
     assert_eq!(font_write(&mut again, KEYBOARD, &bind), FontWrite::Written);
     for c in 0..NOTE_CODES as u32 {
         let g = guest_glyph(NOTE_CODE_BASE + c);
-        assert!(g != 0 && g == guest_glyph(DISC_BASE + c % 4), "the line's code {c} on its disc");
+        assert!(g != 0 && g == guest_glyph(DISC_BASE + c % NOTE_ICONS as u32), "the line's code {c} on its icon");
     }
-    assert!(lock(&LIVE_FONT).note_discs);
+    assert_eq!(lock(&LIVE_FONT).note_icons, 0b1_1111, "every icon");
     // (the codes given back: tests sharing a process find none given)
     lock(&LIVE_FONT).slots.clear();
 }

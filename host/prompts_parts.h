@@ -23,7 +23,13 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
    the textures and the layouts follow), then the first key of each way the keys move (HOS_KEY_MOVE_*'s order: the sticks'
    icons in texts), then each Ocarina note row's pad input (NOTE_ROW_PAD, -1 none) and first key (NOTE_ROW_KEY, 0 none), in
    HOS_KEY_OC_NOTE_*'s order L R A Y X: with Switch 2 a row set plays its note in place of the button (nn_hid.c oc_pad_word),
-   so the ocarina's note line shows it in texts and the layouts space the hint for it (hint_shift) */
+   so the ocarina's note line shows it in texts and the layouts space the hint for it (hint_shift); with N64 ocarina button
+   prompts on, the rows' pad inputs are the N64's A and C buttons' whatever plays the notes (prompts_binds.c n64_rows) */
+/* The N64's A, as the ocarina's notes are drawn with N64 ocarina button prompts on (prompts_binds.c: the low D's icon,
+   the other notes on the right stick's ways, the C buttons' arrows): a picture only, never a pad's input, so no control
+   binds it and no pad word holds it (game/crates/binds pad::N64_A) */
+enum { HOS_PAD_N64_A = 30 };
+_Static_assert(HOS_PAD_N64_A > HOS_PAD_RS_RIGHT && HOS_PAD_N64_A < HOS_PAD_TOUCHPAD, "past the pad's inputs and ways");
 #define BUTTON_BINDS (2 * HOS_SW_N)
 #define NOTE_ROW_PAD (BUTTON_BINDS + 4)
 #define NOTE_ROW_KEY (NOTE_ROW_PAD + 5)
@@ -51,6 +57,9 @@ int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_buil
 /* ---- prompts_binds.c */
 /* the controls now (BINDS of them, game_binding's) */
 void hos_prompts_current_binds(int *bind);
+/* whether this build can draw the notes as N64 ocarina button prompts, found once at the start (prompts.c choose_face): 0
+   for a runtime over a base whose textures are older than the N64's A (HOS_PAD_N64_A) */
+int hos_prompts_n64_a(void);
 /* The ordinary controls and the Guide's first assigned pad input per button, from one published table. */
 void hos_prompts_guide_binds(int *bind, int *guide_pads);
 

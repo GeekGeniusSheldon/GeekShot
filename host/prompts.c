@@ -117,6 +117,28 @@ int hos_pad_device(void) {
     return hos_xinput_pads() || hos_headset_gamepad() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;
 }
 
+static uint8_t *read_all(const char *path, const char *magic, long *n);
+/* whether a textures.bin (t, tn bytes: texture_runs) has the N64's A; 0 with no file (NULL): a build with the font alone
+   may be one from before the A, whose texts would show the low D's Switch button, not what plays it */
+static int bin_has_n64_a(const uint8_t *t, long tn) {
+    if (!t) return 0;
+    const uint32_t count = rd32le(t + 4);
+    size_t at = 8;
+    for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
+        if (t[at + 1] == HOS_PAD_N64_A) return 1;
+        const uint32_t nr = rd32le(t + at + 4);
+        at += 8;
+        for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
+            const uint32_t len = rd32le(t + at + 4);
+            if (len > (size_t)tn - at - 8) return 0;
+            at += 8 + len;
+        }
+    }
+    return 0;
+}
+static int n64_a_built;   /* (hos_prompts_n64_a, set by choose_face) */
+int hos_prompts_n64_a(void) { return n64_a_built; }
+
 /* HOS_PROMPT_* (faces[]) */
 static int choose_face(const char *dir) {
     char path[MAX_PATH];
@@ -126,6 +148,14 @@ static int choose_face(const char *dir) {
     game_prompts_keyboard_built(keyboard_built);   /* (the texts' sticks: game_core::prompts) */
     snprintf(path, sizeof path, "%sprompts/keyboard/textures.bin", dir);
     keyboard_textures = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    /* (the Switch face's, the smallest: every pad face has the same notes' pictures) */
+    snprintf(path, sizeof path, "%sprompts/%s/textures.bin", dir, faces[HOS_PROMPT_SWITCH]);
+    long tn = 0;
+    uint8_t *t = read_all(path, "HPTX", &tn);
+    n64_a_built = bin_has_n64_a(t, tn);
+    if (!n64_a_built)
+        hos_log("prompts: this build has no N64 A for the staff (made before it, or without the notes' textures): N64 ocarina button prompts show the notes as bound");
+    free(t);
     choice = HOS_SETTING_START(button_prompts, 0);   /* (the start's: the game's settings, host/game_settings.h) */
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     /* Auto: the first controller SDL opens (it scans every second: up to 1.5 s for one, at the game's start) */
@@ -939,12 +969,15 @@ static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint
 
 /* cache/prompts/Common.blarc.zs: the game's layouts (prompts/Common.blarc) with
    - the Talk ring's A B X Y where their pad inputs are (prompts/ring.bin, builder/crates/build-assets/src/prompts: "HPRG", u32 count; each: u8
-     group, u8 Switch button placed, u8 place, u8, u32 runs, the runs);
+     group, u8 Switch button placed, u8 place, u8, u32 runs, the runs); in the same file, the staff's notes' parts drawn
+     from their own note's picture: the blank notes whatever the controls (placed 0xff; the game draws L's from R's,
+     mirrored), a note's shadows, flash and ripple (placed 0xfe, group its Switch button) while it is on an input of
+     another shape than the game's (note_shape_kept) and the build has the notes' textures;
    - the ocarina hint's icons moved apart for the wide ones bound (prompts/<face>/hint.bin, builder/crates/build-assets/src/prompts HINTS: "HPHN",
      u32 count of pad inputs, each one's icon's extra width (f32), u32 panes; each: u32 offset, u8 slot, 3 bytes, f32 x): each
      icon the one before's extra further on, the last one where it is;
-   the game's own bytes when both are as the game has them (served all the same: a change while it runs is written where
-   the game keeps it, find_layouts) */
+   the ring and the hint the game's own when the controls have both as the game does (served all the same: a change while it
+   runs is written where the game keeps it, find_layouts) */
 static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     char dir[MAX_PATH];
     int face;
@@ -1066,6 +1099,19 @@ static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, 
     shift[5] = shift[0];   /* (the text with the first icon) */
 }
 
+/* whether an ocarina note on the staff (note: its Switch button) keeps the shape the game draws round it, on an input as a
+   face (texture_face's) draws it: a round one for A B X Y (not a stick's press: the Switch's is no disc), for L and R their
+   own shoulder buttons as the Switch's, whose outline no other face's has. No key does. Without an input (-1) the note is
+   the game's picture; a button that plays no note has nothing to keep (1: no change to the file) */
+static int note_shape_kept(int note, int input, int face) {
+    const int shoulder = note == HOS_SW_L ? HOS_PAD_LSHOULDER : note == HOS_SW_R ? HOS_PAD_RSHOULDER : -1;
+    if (note > HOS_SW_Y && shoulder < 0) return 1;
+    if (face == HOS_PROMPT_KEYBOARD) return 0;
+    if (input < 0) return 1;
+    if (shoulder >= 0) return face == HOS_PROMPT_SWITCH && input == shoulder;
+    return input <= HOS_PAD_NORTH || (input >= HOS_PAD_RS_UP && input <= HOS_PAD_RS_RIGHT);
+}
+
 /* the runs over the game's Common.blarc for this face and these controls (o: freed with layout_free); 0 without the file */
 static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     char path[MAX_PATH];
@@ -1080,16 +1126,24 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     size_t cap_runs = 64;
     o->runs = (Run *)malloc(cap_runs * sizeof *o->runs);
     o->h = fnv(0xcbf29ce484222325ull, o->place, sizeof o->place);
+    int own[HOS_SW_N], notes[HOS_SW_N], kept[HOS_SW_N];
+    note_binds(face, texture_bind(face, bind, own), bind, notes);
+    /* (a build without the notes' textures, the font alone: the staff has the game's own pictures, so their shapes too) */
+    snprintf(path, sizeof path, "%sprompts/%s/textures.bin", dir, faces[texture_face(face)]);
+    const int drawn = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    for (int b = 0; b < HOS_SW_N; b++) kept[b] = !drawn || note_shape_kept(b, notes[b], texture_face(face));
+    o->h = fnv(o->h, kept, sizeof kept);
     long tn = 0, hn = 0;
     snprintf(path, sizeof path, "%sprompts/ring.bin", dir);
-    uint8_t *t = o->ring = ring_moved ? read_all(path, "HPRG", &tn) : NULL;
+    uint8_t *t = o->ring = read_all(path, "HPRG", &tn);
     if (t) {
         const uint32_t count = rd32le(t + 4);
         size_t at = 8;
         for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
-            const int placed = t[at + 1], where = t[at + 2];
+            const int group = t[at], placed = t[at + 1], where = t[at + 2];
             const uint32_t nr = rd32le(t + at + 4);
-            const int on = placed < 4 && o->place[placed] == where;
+            const int on = placed == 0xff || (placed == 0xfe && group < HOS_SW_N && !kept[group]) ||
+                           (ring_moved && placed < 4 && o->place[placed] == where);
             at += 8;
             for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
                 const uint32_t off = rd32le(t + at), len = rd32le(t + at + 4);

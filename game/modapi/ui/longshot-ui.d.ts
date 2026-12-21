@@ -838,9 +838,10 @@ declare module "longshot/ui/kit" {
    *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
    *  or `padOff` shows that cell's value with no Keybind, in the warning colour with `warn` (it shares an input with
    *  another binding: a cell with a Keybind says so in its help); `wheel` lets the key's cell take a notch of the wheel;
-   *  `ways` lets the button's cell take a way of the right stick (an ocarina note's). */
+   *  `ways` lets the button's cell take a way of the right stick (an ocarina note's); `icon` is drawn in the label at
+   *  `iconAt`, in place of its `iconSpan` characters there (Field's). */
   export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
-    autoFocus?: boolean; keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
+    autoFocus?: boolean; icon?: UiNode; iconAt?: number; iconSpan?: number; keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
     keyOff?: boolean; padOff?: boolean;
     warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
     onMore?: () => void; style?: StyleRef }): UiNode;
@@ -906,9 +907,12 @@ declare module "longshot/ui/kit" {
    *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
    *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter).
    *  behind: what is drawn behind the row's label and control, across the row inside its edge, cut to its corners (a
-   *  bar of progress, a tint). */
-  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
-    behind?: UiNode; children?: UiNode }): UiNode;
+   *  bar of progress, a tint).
+   *  icon: drawn in the label's line, between its first `iconAt` characters and the rest (its end when left out:
+   *  "Note (L" icon ")" with iconAt 7), in place of the `iconSpan` characters there (none when left out: an icon that
+   *  draws its own, in a box of its own width); a row with no label has none. */
+  export function Field(props: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
+    compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

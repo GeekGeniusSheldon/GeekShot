@@ -8,8 +8,9 @@
 
 /// The keys' icons: `KEY_BASE` + a key code (`host/prompts.c`: `PAD_BASE + FACE_CODES x HOS_PROMPT_N`).
 pub const KEY_BASE: u32 = 0xF7C0;
-/// The codes a rewritten text gives out (U+EEC0..U+EFFF: in none of the game's fonts): the keys', and the last twenty the
-/// ocarina's note line's (a note and a way each), pointed at the ways' discs ([`DISC_BASE`]; game-core's prompts.rs `NOTE_CODE_BASE`).
+/// The codes a rewritten text gives out (U+EEC0..U+EFFF: in none of the game's fonts): the keys', and the last twenty-five
+/// the ocarina's note line's (a note and a note icon each), pointed at the note icons ([`DISC_BASE`]; game-core's
+/// prompts.rs `NOTE_CODE_BASE`).
 pub const SLOT_BASE: u32 = 0xEEC0;
 /// How many.
 pub const SLOTS: u32 = 320;
@@ -150,10 +151,14 @@ pub const STICKS: [(u32, Stick, &str); 15] = [
 pub const STICK_KEYS: u32 = 0xF8C0;
 /// The sticks' own icons, for the other faces.
 pub const STICK_GAME: u32 = 0xF8D0;
-/// A note on a way of the right stick (an Ocarina note row's), in texts: a disc with an arrow cut out pointing up, down,
-/// left, right (the ways' order, `HOS_PAD_RS_UP` on), as the staff's (textures.rs `WAYS`). Every build has them;
-/// game-core prompts.rs `font_write` points each note's code of the ocarina's hint at its way's.
+/// The note icons in texts ([`NOTE_ICONS`]): a note on a way of the right stick (an Ocarina note row's), a disc with an
+/// arrow cut out pointing up, down, left, right (the ways' order, `HOS_PAD_RS_UP` on), as the staff's (textures.rs
+/// `WAYS`), then a disc with the N64's A cut out (N64 ocarina button prompts' low D, `HOS_PAD_N64_A`; textures.rs
+/// `N64_A`). Every build has them; game-core prompts.rs `font_write` points each note's code of the ocarina's hint at
+/// its icon's.
 pub const DISC_BASE: u32 = 0xF8E0;
+/// How many note icons [`DISC_BASE`] has: the four ways, then the N64's A.
+pub const NOTE_ICONS: u32 = 5;
 
 /// The key of a way of the left stick (WASD).
 pub fn move_key(way: char) -> u32 {

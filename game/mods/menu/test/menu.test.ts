@@ -472,7 +472,8 @@ const PLACED: Record<string, readonly string[]> = {
     "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale", "reset_hud_placement",
   ],
   controls: [
-    "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "disable_camera_centering", "sprint", "# controller",
+    "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "ocarina_n64_prompts", "disable_camera_centering", "sprint",
+    "# controller",
     "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
     "invert_aim_y", "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
@@ -2899,6 +2900,56 @@ export default {
     assert.deepEqual(game.ui.hints().map((h: { label: string }) => h.label), ["Reset"], "its own page's hint");
     await press(game, "@back");
     assert.ok(drawnKeys(game).includes("bind_a:more"), "Back: the Bindings page");
+  },
+
+  "the Bindings page: each ocarina note row names its N64 button's disc in its label's brackets, the others none": async (
+    game: Game, assert: Assert) => {
+    const keys = ["bind_a", "bind_note_l", "bind_note_r", "bind_note_a", "bind_note_y", "bind_note_x"];
+    // (a translation's full-width bracket too, as Japanese and Chinese have it)
+    const labelOf = (key: string) => key === "bind_note_x" ? `${key}（X）` : `${key} (${key.slice(-1).toUpperCase()})`;
+    await started(game, [
+      { page: "", kind: "tab", key: "controls", label: "Controls", opens: "" },
+      ...keys.map((key) => ({ page: "controls_page", section: "bindings", kind: "binding", key, label: labelOf(key),
+        opens: "" })),
+    ]);
+    for (const key of keys)
+      game.menu.setBinding(key, { pad: [0, 1], keys: [0x20, 0] });
+    await showTabOf(game, "controls");
+    await press(game, "controls_page");
+    await reread(game);
+    // (a row's line up to its key's cell: its texts, and its disc as the hint's (a circle of the ink, the A's outline and
+    // its counter, or its arrow's triangle, whose tip says its way))
+    const nodes = page(game);
+    const lineOf = (key: string): string[] => {
+      const at = nodes.findIndex((n) => n.kind === "Text" && String(n.text).startsWith(key));
+      const cell = nodes.findIndex((n, i) => i > at && n.props?.focusKey === key);
+      return nodes.slice(at, cell).flatMap((n) => {
+        if (n.kind === "Text")
+          return [String(n.text)];
+        if (n.kind !== "Canvas")
+          return [];
+        const draws = game.ui.canvas(n);
+        // (a path's points as pairs, as the record keeps them pairs or flat)
+        const pairs = (ps: unknown[]): number[][] => typeof ps[0] === "number"
+          ? ps.flatMap((v, i) => i % 2 ? [] : [[v as number, ps[i + 1] as number]]) : ps as number[][];
+        const paths = draws.filter((d: Node) => d.op === "path").map((d: Node) => pairs(d.points as unknown[]));
+        if (draws[0]?.op !== "circle")
+          return ["no disc"];
+        if (paths.length === 2 && paths[0]!.length === 8 && paths[1]!.length === 3)
+          return ["(A)"];
+        const [x, y] = paths[0]![0]!, c = Number(draws[0].x);
+        return [paths.length !== 1 ? "?" : Math.abs(x! - c) > Math.abs(y! - c) ? (x! > c ? "(right)" : "(left)")
+          : (y! > c ? "(down)" : "(up)")];
+      });
+    };
+    assert.deepEqual(keys.map(lineOf), [
+      ["bind_a (A)"],
+      ["bind_note_l (", "L", " / ", "(A)", ")"],
+      ["bind_note_r (", "R", " / ", "(down)", ")"],
+      ["bind_note_a (", "A", " / ", "(right)", ")"],
+      ["bind_note_y (", "Y", " / ", "(left)", ")"],
+      ["bind_note_x（", "X", " / ", "(up)", "）"],
+    ], "the A for the low D, the C buttons' arrows for the others (L R A Y X), inside the bracket; none for A");
   },
 
   "the Bindings page: Left and Right go along a control's line, Down to the next control": async (

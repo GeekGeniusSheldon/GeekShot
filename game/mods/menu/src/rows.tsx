@@ -1,8 +1,8 @@
 // A page's rows, each drawn as the game declares it (longshot/settings-host), from the store's rows
 // (longshot/settings-host/store): a line reads its own row (useRow) and is drawn again only when that row changes.
 
-import { Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
-import type { StyleRef, UiNode } from "longshot/ui";
+import { Canvas, Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
+import type { Draw, StyleRef, UiNode } from "longshot/ui";
 import { BindingRow as KitBindingRow, Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
   TextInput } from "longshot/ui/kit";
 import type { ChecklistItem } from "longshot/ui/kit";
@@ -306,6 +306,59 @@ function bindSlot(d: SettingsHostDecl, go: Go, slot: number, input: number | str
 /** Whether a binding takes a way of the right stick as its button: an ocarina note's, the only control that does. */
 const takesWays = (key: string): boolean => key.startsWith("bind_note_");
 
+/** The N64's button an ocarina note row names in its label's brackets, as the N64 played the note (the Switch's L, R, A,
+ *  Y and X as its A and its C buttons' down, right, left and up), for the players who learnt the songs on it: the way
+ *  of its C button's arrow ([x, y], y down), or "a" for the A. Always shown, whatever N64 ocarina button prompts says. */
+const N64_NOTES: Readonly<Record<string, "a" | readonly [number, number]>> = {
+  bind_note_l: "a", bind_note_r: [0, 1], bind_note_a: [1, 0], bind_note_y: [-1, 0], bind_note_x: [0, -1],
+};
+
+/** The N64's A as a note's disc cuts it out (a copy of build-assets prompts/glyphs.rs N64_A and N64_A_COUNTER, kept
+ *  in step by hand: x right, y up, in the disc's radii from its centre). */
+const N64_A = [[-0.08, 0.55], [0.08, 0.55], [0.41, -0.55], [0.23, -0.55], [0.155, -0.3], [-0.155, -0.3], [-0.23, -0.55],
+  [-0.41, -0.55]] as const;
+const N64_A_COUNTER = [[0, 0.217], [0.107, -0.14], [-0.107, -0.14]] as const;
+
+/** A note's disc as the ocarina's hint and staff draw it (glyphs.rs `disc`): the row's ink, its C button's arrow or the
+ *  N64's A in the row's sunken colour (Draw cuts no holes: on a lit row, focused or under the pointer, the shape stays
+ *  the unlit row's colour, a little darker than the row round it). */
+function drawNote(d: Draw, note: "a" | readonly [number, number]) {
+  // (the disc inside the canvas by a pixel and a half: its rim drawn whole, not cut at the canvas's edge)
+  const c = (d.width ?? NOTE_SIDE) / 2, r = c - 1.5, side = 2 * r;
+  d.circle({ x: c, y: c, r, fill: "$ink" });
+  if (note === "a") {
+    const at = (ps: readonly (readonly [number, number])[]) => ps.map(([x, y]) => [c + x * r, c - y * r] as const);
+    d.path({ points: at(N64_A), closed: true, fill: "$surfaceSunken" });
+    d.path({ points: at(N64_A_COUNTER), closed: true, fill: "$ink" });
+    return;
+  }
+  // (a triangle toward its way, a little off centre toward its tip, as glyphs.rs's)
+  const [tx, ty] = note, a = side * 0.26, [sx, sy] = [-ty, tx], [ox, oy] = [c + tx * a / 6, c + ty * a / 6];
+  d.path({ points: [[ox + tx * a, oy + ty * a], [ox - tx * a + sx * a, oy - ty * a + sy * a],
+    [ox - tx * a - sx * a, oy - ty * a - sy * a]], closed: true, fill: "$surfaceSunken" });
+}
+
+/** A note disc's side, virtual px: a little over the label's text, in its line. */
+const NOTE_SIDE = 26;
+
+/** A note row's N64 button ([`N64_NOTES`]) after a slash, inside its label's closing bracket ("Ocarina note (L / "
+ *  disc ")"; a translation's full-width one too), else at its end; none for another row. Its button's letter before
+ *  the bracket is drawn in a box of one width (n64Letter), so the discs of the rows one under another line up whatever
+ *  the letters' widths. */
+function n64Note(key: string, label: string): { icon?: UiNode; iconAt?: number; iconSpan?: number } {
+  const n = N64_NOTES[key];
+  if (n === undefined)
+    return {};
+  const disc = <Canvas style={own.n64} onDraw={(d) => drawNote(d, n)} />;
+  if (!/[)）]$/.test(label) || label.length < 2)
+    return { icon: <><Text>{" / "}</Text>{disc}</>, iconAt: label.length };
+  const at = label.length - 2;
+  return {
+    icon: <><Text style={own.n64Letter}>{label.charAt(at)}</Text><Text>{" / "}</Text>{disc}</>,
+    iconAt: at, iconSpan: 1,
+  };
+}
+
 /** A binding's own page's address (bindingOf): its … opens it. */
 const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
   ({ kind: "open", id: `binding:${binding}`, label });
@@ -320,8 +373,8 @@ function BindingRow({ d, s, go, focus }: RowProps) {
     return null;
   const disabled = s.fixed || s.locked !== "";
   return (
-    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
-      keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
+    <KitBindingRow label={d.label} {...n64Note(d.key, d.label)} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)}
+      disabled={disabled} keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
       onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
       onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
       onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
@@ -785,7 +838,13 @@ function RowLineOf({ d, go, hasDlss, focus, custom, customFocus }: { d: Settings
 const RowLine = memo(RowLineOf);
 
 // (a heading's own room over it parts it from the rows before: a page that starts with one has none to part)
-const own = styles({ firstSection: { margin: { top: "$space.1" } } });
+// (a note row's N64 button, n64Note: the hint's disc, in the label's line)
+const own = styles({
+  firstSection: { margin: { top: "$space.1" } },
+  n64: { size: { width: NOTE_SIDE, height: NOTE_SIDE }, flexShrink: 0 },
+  // (a note row's button letter before its disc: one width for every letter, so the discs line up)
+  n64Letter: { size: { width: 18 }, textAlign: "center", flexShrink: 0 },
+});
 
 /** A page's rows, its headings made sections; a section with no row shown is left out. Laid out again only when
  *  `layout` (what of the rows is shown: the menu's useRows) or the microphone test changed; each line reads its own

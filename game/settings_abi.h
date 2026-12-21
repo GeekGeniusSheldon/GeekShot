@@ -40,6 +40,7 @@ typedef struct LsSettings {
     int32_t camera_speed;                    /* camera_speed (controls: host) */
     int32_t menu_confirm_button;             /* menu_confirm_button (controls: host) */
     int32_t menu_back_button;                /* menu_back_button (controls: host) */
+    int32_t ocarina_n64_prompts;             /* ocarina_n64_prompts (controls: host) */
     int32_t controller_in_background;        /* controller_in_background (controls: host) */
     int32_t keyboard;                        /* keyboard (controls: host) */
     int32_t stick_dead_zone_percent;         /* stick_dead_zone_percent (controls: host) */
@@ -380,6 +381,7 @@ typedef struct LsSettings {
     "camera_speed int32_t 0\n" \
     "menu_confirm_button int32_t 0\n" \
     "menu_back_button int32_t 0\n" \
+    "ocarina_n64_prompts int32_t 0\n" \
     "controller_in_background int32_t 0\n" \
     "keyboard int32_t 0\n" \
     "stick_dead_zone_percent int32_t 0\n" \
@@ -734,6 +736,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(camera_speed, "camera_speed") \
     X(menu_confirm_button, "menu_confirm_button") \
     X(menu_back_button, "menu_back_button") \
+    X(ocarina_n64_prompts, "ocarina_n64_prompts") \
     X(controller_in_background, "controller_in_background") \
     X(keyboard, "keyboard") \
     X(stick_dead_zone_percent, "stick_dead_zone_percent") \

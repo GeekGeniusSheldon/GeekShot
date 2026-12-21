@@ -223,6 +223,16 @@ abi = ["host"]
 place = { tab = "controls", section = "general", order = 12 }
 
 [[settings]]
+id = "ocarina_n64_prompts"
+type = "toggle"
+label = "N64 ocarina button prompts"
+help = "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "general", order = 13 }
+
+[[settings]]
 id = "controller_in_background"
 hintWhen = [
   { when = "value != 0", text = "Also behind other windows, for streaming or other apps. The keyboard and mouse still need the game's window." },

@@ -193,6 +193,7 @@ preset.
 | | Camera speed | 50% to 400%, in steps of 25 | 100% |
 | | Menu confirm button | Follow bindings, Bottom, Right, Left or Top | Follow bindings |
 | | Menu back button | Follow bindings, Bottom, Right, Left or Top | Follow bindings |
+| | N64 ocarina button prompts | Off, On (the instrument's notes shown as the N64's A and C buttons on a controller, on the staff and the line under it, whatever plays them; the icons only) | Off |
 | | Disable camera centering | Off, On | Off |
 | | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Bindings page's Sprint: Toggle, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
 | | Controller in background | Off, On; off, and locked, while Pause in background (Gameplay) is on | Off |
@@ -726,9 +727,12 @@ the right stick (RS up, down, left, right; no other control does), to play the n
 example the low D on A and F, A, B and the high D on RS down, right, left and up. While the instrument is out, a note on
 the stick takes the whole right stick from the camera. The notes on the staff and the line under it show each note's
 input: its key with the keyboard's prompts, its pad input with a controller's, a disc with an arrow for a stick
-direction. A profile that had the old Ocarina controls setting on N64 / GameCube gets those bindings once, where a note
-row has room: the low D on the inputs A was on then (they stay there if A moves later, with another controller on Layout
-preset Auto), F, A, B and the high D on the stick. The keyboard keeps each note on its button's key.
+direction. Each note row's name also shows, in its brackets, the N64 button that played its note (Ocarina note (L / A):
+A for the low D, the C buttons' arrows for the others). With **N64 ocarina button prompts** on (Controls), a
+controller's prompts show the notes that way on the staff and the line under it, whatever plays them; the notes still
+play on their rows' inputs or their buttons, and the keyboard's prompts still show keys. A profile that had the old Ocarina controls setting on N64 /
+GameCube gets N64 ocarina button prompts on, once; its bindings stay as they are, so bind the note rows to the stick
+yourself to play the notes there.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
 Point at an entry and left-click to choose it (A), right-click to go back (B); a click on a button prompt at the bottom

@@ -526,6 +526,8 @@
  "RS left": "RS links",
  "RS right": "RS rechts",
  "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera.": "Speelt deze ocarinanoot in plaats van zijn knop: een toets hier vervangt de toetsen van de knop, een controllerinvoer de controllerinvoer ervan. Een richting van de rechterstick speelt hem zoals de C-knoppen van de N64; zolang de ocarina in gebruik is, speelt de stick dan noten in plaats van de camera te draaien.",
+ "N64 ocarina button prompts": "N64-knopiconen voor de ocarina",
+ "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys.": "Toont de noten van de ocarina met de knoppen van de N64 op een controller: A voor de lage D, de pijlen van de C-knoppen voor de andere, op de notenbalk en in de notenhint. Alleen de iconen veranderen: de noten spelen nog steeds op de invoer van hun Ocarinanoot-rijen, of op hun knoppen. Het toetsenbord toont nog steeds zijn toetsen.",
  "Robust buffers": "Robuuste buffers",
  "Runs the game as the console docked or handheld. Applies after a restart.": "Laat het spel draaien als de console in tv- of handheldmodus. Geldt na een herstart.",
  "Sampler cache": "Samplercache",

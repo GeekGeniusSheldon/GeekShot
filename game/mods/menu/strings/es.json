@@ -536,6 +536,8 @@
  "RS left": "RS izquierda",
  "RS right": "RS derecha",
  "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera.": "Toca esta nota de ocarina en lugar de su botón: una tecla aquí sustituye a las teclas del botón y una entrada del mando sustituye a su entrada del mando. Una dirección del joystick derecho la toca como los botones C de la N64; mientras la ocarina está fuera, el joystick toca notas en vez de girar la cámara.",
+ "N64 ocarina button prompts": "Iconos de botones de N64 para la ocarina",
+ "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys.": "Muestra las notas de la ocarina con los botones de la N64 en un mando: A para el re grave y las flechas de los botones C para las demás, en el pentagrama y en la pista de notas. Solo cambian los iconos: las notas se siguen tocando con las entradas de sus filas Nota de ocarina, o con sus botones. El teclado sigue mostrando sus teclas.",
  "Robust buffers": "Búferes robustos",
  "Runs the game as the console docked or handheld. Applies after a restart.": "Ejecuta el juego como la consola en modo TV o portátil. Se aplica tras reiniciar.",
  "Sampler cache": "Caché de samplers",

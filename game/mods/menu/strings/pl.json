@@ -533,6 +533,8 @@
  "RS left": "RS w lewo",
  "RS right": "RS w prawo",
  "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera.": "Gra tę nutę okaryny zamiast jej przycisku: klawisz tutaj zastępuje klawisze przycisku, a wejście kontrolera jego wejście kontrolera. Kierunek prawej gałki gra ją jak przyciski C na N64; gdy okaryna jest wyjęta, gałka gra wtedy nuty zamiast obracać kamerę.",
+ "N64 ocarina button prompts": "Ikony przycisków N64 dla okaryny",
+ "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys.": "Pokazuje nuty okaryny z przyciskami N64 na kontrolerze: A dla niskiego D, strzałki przycisków C dla pozostałych, na pięciolinii i w podpowiedzi nut. Zmieniają się tylko ikony: nuty nadal grają na wejściach swoich wierszy Nuta okaryny albo na swoich przyciskach. Klawiatura nadal pokazuje swoje klawisze.",
  "Robust buffers": "Odporne bufory",
  "Runs the game as the console docked or handheld. Applies after a restart.": "Uruchamia grę jak konsolę w trybie TV lub przenośnym. Działa po ponownym uruchomieniu.",
  "Sampler cache": "Cache samplerów",

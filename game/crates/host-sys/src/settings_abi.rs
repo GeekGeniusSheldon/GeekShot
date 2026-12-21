@@ -33,6 +33,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "camera_speed int32_t 0\n",
     "menu_confirm_button int32_t 0\n",
     "menu_back_button int32_t 0\n",
+    "ocarina_n64_prompts int32_t 0\n",
     "controller_in_background int32_t 0\n",
     "keyboard int32_t 0\n",
     "stick_dead_zone_percent int32_t 0\n",
@@ -395,6 +396,7 @@ pub struct LsSettings {
     pub camera_speed: i32,
     pub menu_confirm_button: i32,
     pub menu_back_button: i32,
+    pub ocarina_n64_prompts: i32,
     pub controller_in_background: i32,
     pub keyboard: i32,
     pub stick_dead_zone_percent: i32,
@@ -706,7 +708,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 326] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -732,6 +734,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 326] = [
     ("camera_speed", "int", &["host"], false),
     ("menu_confirm_button", "int", &["host"], false),
     ("menu_back_button", "int", &["host"], false),
+    ("ocarina_n64_prompts", "int", &["host"], false),
     ("controller_in_background", "int", &["host"], false),
     ("keyboard", "int", &["host"], false),
     ("stick_dead_zone_percent", "int", &["host"], false),
@@ -1071,6 +1074,7 @@ impl LsSettings {
             camera_speed: 0,
             menu_confirm_button: 0,
             menu_back_button: 0,
+            ocarina_n64_prompts: 0,
             controller_in_background: 0,
             keyboard: 0,
             stick_dead_zone_percent: 0,
@@ -1411,6 +1415,7 @@ impl LsSettings {
             "camera_speed" => self.camera_speed = v,
             "menu_confirm_button" => self.menu_confirm_button = v,
             "menu_back_button" => self.menu_back_button = v,
+            "ocarina_n64_prompts" => self.ocarina_n64_prompts = v,
             "controller_in_background" => self.controller_in_background = v,
             "keyboard" => self.keyboard = v,
             "stick_dead_zone_percent" => self.stick_dead_zone_percent = v,
@@ -1745,6 +1750,7 @@ impl LsSettings {
             "camera_speed" => self.camera_speed,
             "menu_confirm_button" => self.menu_confirm_button,
             "menu_back_button" => self.menu_back_button,
+            "ocarina_n64_prompts" => self.ocarina_n64_prompts,
             "controller_in_background" => self.controller_in_background,
             "keyboard" => self.keyboard,
             "stick_dead_zone_percent" => self.stick_dead_zone_percent,

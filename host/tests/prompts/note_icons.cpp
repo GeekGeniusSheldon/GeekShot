@@ -8,6 +8,8 @@
 #include <vector>
 
 extern "C" int note_icon_chosen(const uint8_t (*entries)[4], const uint32_t* offs, int n, const int* bind, int face, uint32_t off);
+extern "C" int n64_a_built_in(const uint8_t (*entries)[4], const uint32_t* offs, int n, int cut);
+extern "C" int n64_a_after_runs(int input);
 extern "C" void set_keyboard_textures(int on);
 extern "C" int sw_count(void);
 extern "C" int binds_count(void);
@@ -15,7 +17,7 @@ extern "C" int note_row_pad(void);
 extern "C" int note_row_key(void);
 
 enum : uint8_t { SW_A = 0, SW_L = 6, SW_R = 7, SOUTH = 0, EAST = 1, LSHOULDER = 9, RSHOULDER = 10, RS_UP = 26, RS_DOWN = 27,
-                 ALWAYS = 0xFF };
+                 N64_A = 30, ALWAYS = 0xFF };
 enum { ROW_L = 0, ROW_R = 1, ROW_A = 2, XBOX = 1, KEYBOARD = 5 };
 // (button, pad input, flags as a u16): what textures.rs writes for a pad face, in its order; each with its run's offset
 static const uint8_t kPad[][4] = {{SW_L, LSHOULDER, 1, 0}, {SW_L, RSHOULDER, 1, 0}, {SW_R, RSHOULDER, 1, 0},   // (the notes)
@@ -52,4 +54,17 @@ TEST_CASE("the note icons follow the note rows, column by column") {
     set_keyboard_textures(0);
     CHECK((key(400) && !key(401)));
     set_keyboard_textures(1);
+}
+
+// (hos_prompts_n64_a: a base older than the N64's A has no picture for it, whatever else it has; one with the font alone
+// may be as old)
+TEST_CASE("a build has the N64's A when an entry of its textures is for it, and not with no textures") {
+    static const uint8_t kA[][4] = {{SW_L, LSHOULDER, 1, 0}, {SW_L, RS_UP, 1, 0}, {SW_L, N64_A, 1, 0}};
+    CHECK(n64_a_built_in(kA, kPadOffs, 3, 0));
+    CHECK(!n64_a_built_in(kPad, kPadOffs, 7, 0));
+    CHECK(!n64_a_built_in(kA, kPadOffs, -1, 0));
+    CHECK(!n64_a_built_in(kA, kPadOffs, 3, 17));   // (the file ends before the A's entry)
+    CHECK(!n64_a_built_in(kA, kPadOffs, 3, 18));   // (and inside the run before it)
+    CHECK(n64_a_after_runs(N64_A));
+    CHECK(!n64_a_after_runs(LSHOULDER));   // (a run's bytes are no entry)
 }

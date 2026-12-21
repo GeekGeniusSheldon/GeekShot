@@ -100,6 +100,9 @@ pub mod pad {
     pub const RS_LEFT: i32 = 28;
     /// The right stick pushed right, the last of its ways.
     pub const RS_RIGHT: i32 = 29;
+    /// The N64's A as an ocarina note's icon (`HOS_PAD_N64_A`, host/prompts_parts.h): a picture only, never an input,
+    /// so no control binds it (N64 ocarina button prompts, host/prompts_binds.c).
+    pub const N64_A: i32 = 30;
 }
 
 /// [`Table::faces`] over any reader of the gamepad slots (`pad(control, slot)`, -1 none).
@@ -621,30 +624,6 @@ impl Table {
         }
         self.set(Set::Key, button, 0, first);
         self.set(Set::Key, button, 1, second);
-    }
-
-    /// The ocarina's notes as the retired Ocarina controls row's N64 / GameCube played them (kingo's, #1303), for a
-    /// profile that had it on: the low D on the inputs the game's A is on, F, A, B and the high D on the right stick's
-    /// down, right, left and up, as the N64's A and C buttons. Each goes into its note's first empty gamepad slot, as
-    /// that row played them beside the note's own inputs; a note that has it already, or both slots taken, is left as it
-    /// is. Returns the notes left so (a bit each, from the low D), whose input the row played and the note now does not.
-    pub fn notes_n64(&mut self) -> u32 {
-        let a = [self.pad(A, 0), self.pad(A, 1)];
-        let layout: [&[i32]; 5] = [&a, &[pad::RS_DOWN], &[pad::RS_RIGHT], &[pad::RS_LEFT], &[pad::RS_UP]];
-        let mut left = 0;
-        for (n, codes) in layout.into_iter().enumerate() {
-            let note = NOTE_FIRST + n;
-            for &code in codes.iter().filter(|&&c| c >= 0) {
-                if (0..2).any(|k| self.pad(note, k) == code) {
-                    continue;
-                }
-                match (0..2).find(|&k| self.pad(note, k) < 0) {
-                    Some(k) => self.set(Set::Pad, note, k, code),
-                    None => left |= 1 << n,
-                }
-            }
-        }
-        left
     }
 
     /// Every control back to its defaults (the Controls page's Reset to defaults): with Sprint on, its layout again.

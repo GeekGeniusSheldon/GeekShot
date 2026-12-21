@@ -538,6 +538,8 @@
  "RS left": "RS左",
  "RS right": "RS右",
  "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera.": "用此輸入代替按鍵演奏這個陶笛音符：這裡的鍵盤按鍵代替該按鍵的鍵盤按鍵，控制器輸入代替其控制器輸入。右搖桿方向可像 N64 的 C 鍵一樣演奏；拿出陶笛時，搖桿演奏音符而不轉動鏡頭。",
+ "N64 ocarina button prompts": "陶笛 N64 按鍵提示",
+ "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys.": "在控制器上以 N64 的按鍵顯示陶笛音符：低音 D 顯示 A，其他音符顯示 C 鍵的箭頭，顯示在五線譜和音符提示中。只改變圖示：音符仍由各陶笛音符列的輸入或其按鍵演奏。鍵盤仍顯示其按鍵。",
  "Robust buffers": "穩健緩衝區",
  "Runs the game as the console docked or handheld. Applies after a restart.": "以主機的電視模式或掌機模式執行遊戲。重新啟動後生效。",
  "Sampler cache": "取樣器快取",

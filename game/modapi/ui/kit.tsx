@@ -225,6 +225,10 @@ const s = styles({
   },
   // (a Field's: its text in the room its control leaves (wrapping a word a line past it))
   fieldLabel: { flexShrink: 1, flexGrow: 1, minSize: { width: 0 }, color: "$ink" },
+  // (a label with an icon in its line (Field's iconAt): the label's room, its text before the icon cut first)
+  fieldLabelLine: { flexDirection: "row", alignItems: "center", flexShrink: 1, flexGrow: 1, minSize: { width: 0 } },
+  fieldLabelHead: { flexShrink: 1, minSize: { width: 0 }, color: "$ink" },
+  fieldLabelTail: { flexShrink: 0, color: "$ink" },
   // (the row's end: one width for every control, 55% of the row and at least 280, so every row's control starts and
   //  ends where its neighbours' do, whatever its label; the label takes the rest, cut with an ellipsis)
   fieldControl: {
@@ -755,8 +759,10 @@ export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; 
  *  with onReset puts the default back. Its focus keys are `focusKey` (the key's cell), `<focusKey>:pad` and
  *  `<focusKey>:more`; `keyOff` or `padOff` shows that cell's value, not focusable (a binding with no such input);
  *  `wheel` lets the key's cell take a notch of the wheel (a mod's action's keybind); `ways` lets the button's cell
- *  (`pad: "one"`) take a way of the right stick (an ocarina note's). */
+ *  (`pad: "one"`) take a way of the right stick (an ocarina note's); `icon` is drawn in the label at `iconAt`, in place
+ *  of its `iconSpan` characters there (Field's). */
 export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
+  icon?: UiNode; iconAt?: number; iconSpan?: number;
   keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean; keyOff?: boolean; padOff?: boolean;
   moreLabel?: string; warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
   onMore?: () => void; style?: StyleRef }): UiNode {
@@ -768,7 +774,7 @@ export function BindingRow(p: { label: string; focusKey: string; help?: string; 
   );
   // (a chord's names as their buttons' labels, as the cell that listens shows them)
   return (
-    <Field label={p.label} style={p.style}>
+    <Field label={p.label} icon={p.icon} iconAt={p.iconAt} iconSpan={p.iconSpan} style={p.style}>
       <Box style={s.bindCells}>
         {p.keyOff ? off(p.keyValue) : (
           <Keybind label={p.label} focusKey={p.focusKey} help={p.help} disabled={p.disabled} autoFocus={p.autoFocus}
@@ -819,9 +825,15 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
 /** A labelled row: the label at the start, the control at the end, the menu's row height. With no label, its control
  *  spans the row: from where the other rows' labels start to where their controls end. `behind`: what is drawn
  *  behind the row's label and control, across the row inside its edge and cut to its corners (a bar of progress, a
- *  tint), so a mod fills a row and keeps the kit's layout */
-export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; behind?: UiNode;
-  children?: UiNode }): UiNode {
+ *  tint), so a mod fills a row and keeps the kit's layout. `icon`: drawn in the label's line, between its first
+ *  `iconAt` characters and the rest (its end when left out: "Note (L" icon ")" with iconAt 7), in place of the
+ *  `iconSpan` characters there (none when left out: an icon that draws its own, in a box of its own width); a row
+ *  with no label has none */
+export function Field(p: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
+  compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode {
+  // (iconAt and iconSpan kept inside the label: a negative or NaN one would slice from its end or lose it)
+  const len = p.label?.length ?? 0, clamp = (v: number) => Number.isNaN(v) ? len : Math.max(0, Math.min(v, len));
+  const at = clamp(p.iconAt ?? len), past = clamp(at + Math.max(0, p.iconSpan || 0));
   const behind = p.behind === undefined || p.behind === null ? null : <Box style={s.fieldBehind}>{p.behind}</Box>;
   if (p.label === undefined)
     return (
@@ -833,7 +845,13 @@ export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; 
   return (
     <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
       {behind}
-      <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>
+      {p.icon === undefined || p.icon === null ? <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text> : (
+        <Box style={s.fieldLabelLine}>
+          <Text style={s.fieldLabelHead} maxLines={1}>{p.label.slice(0, at)}</Text>
+          {p.icon}
+          {past < p.label.length ? <Text style={s.fieldLabelTail} maxLines={1}>{p.label.slice(past)}</Text> : null}
+        </Box>
+      )}
       <Box style={p.compact ? s.fieldCompact : s.fieldControl}>{p.children}</Box>
     </Box>
   );

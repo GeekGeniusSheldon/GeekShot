@@ -538,6 +538,8 @@
  "RS left": "RS左",
  "RS right": "RS右",
  "Plays this ocarina note instead of its button: a key here replaces the button's keys, a controller input replaces its controller input. A right stick direction plays it like the N64's C buttons; while the ocarina is out, the stick then plays notes instead of turning the camera.": "このオカリナの音をボタンの代わりに鳴らします。ここのキーはボタンのキーの代わりに、コントローラーの入力はボタンのコントローラー入力の代わりになります。右スティックの方向ならN64のCボタンのように鳴らせます。オカリナを構えている間、スティックはカメラを回さず音を鳴らします。",
+ "N64 ocarina button prompts": "オカリナのN64ボタン表示",
+ "Shows the ocarina's notes with the N64's buttons on a controller: A for the low D, the C buttons' arrows for the others, on the staff and in the note hint. Only the icons change: the notes still play on their Ocarina note rows' inputs, or their buttons. The keyboard still shows its keys.": "コントローラーでオカリナの音をN64のボタンで表示します。低いレはA、ほかの音はCボタンの矢印で、譜面と音のヒントに表示されます。変わるのはアイコンだけで、音はこれまでどおり「オカリナの音」の各行の入力か、そのボタンで鳴らします。キーボードではキーを表示します。",
  "Robust buffers": "ロバストバッファー",
  "Runs the game as the console docked or handheld. Applies after a restart.": "本体のTVモードまたは携帯モードとしてゲームを動かします。再起動後に反映されます。",
  "Sampler cache": "サンプラーキャッシュ",

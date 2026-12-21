@@ -75,10 +75,10 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 }
 
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
-const FONT_RECIPE: &str = "prompts font 3"; // (3: the notes' discs) The Guide's stock stick aliases are in every pack.
+const FONT_RECIPE: &str = "prompts font 4"; // (4: the N64's A note) The Guide's stock stick aliases are in every pack.
 const PS5_MARK_RECIPE: &str = "larger face marks 1";
-const TEXTURES_RECIPE: &str = "prompts textures 3"; // (3: the notes on the right stick's ways, their discs)
-const LAYOUT_RECIPE: &str = "prompts layouts 5"; // (5: the System Guide outputs)
+const TEXTURES_RECIPE: &str = "prompts textures 7"; // (7: no round shadow for L and R; 4: the N64's A; 3: the stick's ways)
+const LAYOUT_RECIPE: &str = "prompts layouts 7"; // (7: the staff's notes' parts; 5: the System Guide outputs)
 
 /// Where the prompts' own inputs are (the repository's, not the game's).
 #[derive(Clone, Debug)]
@@ -253,6 +253,18 @@ pub fn make(
         let blarc = dicts()?.read(romfs, layout::LAYOUTS)?;
         let hint = layout::hint_panes(&blarc);
         let ring = layout::ring_entries(&blarc);
+        if ring.is_none() {
+            report.warn("prompts_ring", "The Talk ring keeps the Switch's places: its layout is not the one known.");
+        }
+        let notes = layout::note_entries(&blarc);
+        if notes.is_none() {
+            report.warn(
+                "prompts_notes",
+                "The staff's notes keep the shapes of the Switch's buttons round them: their layout is not the one known.",
+            );
+        }
+        // (one file for both)
+        let ring: Vec<_> = ring.into_iter().chain(notes).flatten().collect();
         let mut outputs = Vec::new();
         let mut guide = None;
         if o.textures
@@ -273,13 +285,13 @@ pub fn make(
         if guide.is_none() {
             fsx::remove_file(&guide_path)?;
         }
-        if ring.is_some() || hint.is_some() || guide.is_some() {
+        if !ring.is_empty() || hint.is_some() || guide.is_some() {
             // The header finds a candidate, and the tail distinguishes a fully unpacked copy.
             let mut ranges = vec![(0, 32)];
             if let Some(tail) = blarc.len().checked_sub(base::SAMPLE) {
                 ranges.push((tail, base::SAMPLE));
             }
-            for e in ring.iter().flatten() {
+            for e in &ring {
                 ranges.extend(e.runs.iter().map(|(o, d)| (*o, d.len())));
             }
             ranges.extend(hint.iter().flatten().map(|(at, _, _)| (*at, 4)));
@@ -289,16 +301,11 @@ pub fn make(
         } else {
             fsx::remove_file(&blarc_path)?;
         }
-        match &ring {
-            Some(r) => {
-                fsx::write_atomic(&ring_path, &layout::ring_bin(r))?;
-                outputs.push(ring_path.clone());
-            }
-            None => {
-                fsx::remove_file(&ring_path)?;
-                report
-                    .warn("prompts_ring", "The Talk ring keeps the Switch's places: its layout is not the one known.");
-            }
+        if ring.is_empty() {
+            fsx::remove_file(&ring_path)?;
+        } else {
+            fsx::write_atomic(&ring_path, &layout::ring_bin(&ring))?;
+            outputs.push(ring_path.clone());
         }
         for (path, w) in hint_paths.iter().zip(&widths) {
             match &hint {

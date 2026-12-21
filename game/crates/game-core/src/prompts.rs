@@ -8,7 +8,7 @@
 //! rewritten to codes of their own for the face and the pad input (`BIND_BASE..`: never drawn before with another icon;
 //! in UTF-8 three bytes, as the game's) as the game lays a box out or draws it, and the box is laid out and drawn anew.
 //! The keyboard face's keys take codes given out as they come (`SLOT_BASE..`), each pointed at its key's icon in the
-//! font where the game keeps it; the last twenty of those codes are the ocarina's note line's ([`NOTE_CODE_BASE`]). The
+//! font where the game keeps it; the last twenty-five of those codes are the ocarina's note line's ([`NOTE_CODE_BASE`]). The
 //! game's one-icon texts are shared (every text box showing a button's icon points at the same bytes), so a code
 //! written in a text says its Switch button wherever it is drawn, and each box makes it its own again (#4349).
 //!
@@ -54,19 +54,21 @@ const SLOT_BASE: u32 = 0xEEC0;
 const SLOTS: usize = 320;
 /// The spare codes the keyboard's keys are given ([`key_slot`]): all but the note line's.
 const KEY_SLOTS: usize = SLOTS - NOTE_CODES;
-/// The last spare codes, one per note of the ocarina's note line ([`NOTE_LINE`]'s order) and way of the right stick
-/// ([`note_code`]): the `j`th note's on way `w` at `NOTE_CODE_BASE + NOTE_WAYS * j + w`, pointed at that way's disc
-/// ([`DISC_BASE`]) by every [`font_write`], so a code is never drawn with another icon (the game keeps each code's glyph
-/// as first drawn), and saying its note's Switch button, so a text box outside the line that shares the text shows the
-/// button as bound (#4349). Never given to a key.
-const NOTE_CODES: usize = 5 * NOTE_WAYS;
-/// The right stick's ways (up, down, left, right: [`host_sys::bindings::RS_WAYS`]).
-const NOTE_WAYS: usize = 4;
+/// The last spare codes, one per note of the ocarina's note line ([`NOTE_LINE`]'s order) and note icon ([`note_code`]):
+/// the `j`th note's icon `i` at `NOTE_CODE_BASE + NOTE_ICONS * j + i`, pointed at that icon's glyph ([`DISC_BASE`]) by
+/// every [`font_write`], so a code is never drawn with another icon (the game keeps each code's glyph as first drawn),
+/// and saying its note's Switch button, so a text box outside the line that shares the text shows the button as bound
+/// (#4349). Never given to a key.
+const NOTE_CODES: usize = 5 * NOTE_ICONS;
+/// The note icons past the controllers' own: the right stick's ways (up, down, left, right:
+/// [`host_sys::bindings::RS_WAYS`]), then the N64's A ([`host_sys::bindings::N64_A`], N64 ocarina button prompts').
+const NOTE_ICONS: usize = 5;
 const NOTE_CODE_BASE: u32 = SLOT_BASE + KEY_SLOTS as u32;
 const STICK_KEYS: u32 = 0xF8C0;
 const STICK_GAME: u32 = 0xF8D0;
-/// A note on a way of the right stick, a disc with an arrow pointing that way: up, down, left, right (the ways' order,
-/// [`host_sys::bindings::RS_WAYS`]; build-assets keys.rs `DISC_BASE`).
+/// The note icons ([`NOTE_ICONS`]): a note on a way of the right stick, a disc with an arrow pointing that way (up,
+/// down, left, right: the ways' order, [`host_sys::bindings::RS_WAYS`]), then a disc with the N64's A cut out
+/// (build-assets keys.rs `DISC_BASE`).
 const DISC_BASE: u32 = 0xF8E0;
 const BIND_BASE: u32 = 0xF000;
 
@@ -283,13 +285,14 @@ fn note_box(box_: u64, code: u32, slots: &[(u8, u8)], lines: &mut NoteLines) -> 
 /// The code of the note line's `j`th icon ([`NOTE_LINE`]) for this face and these controls: the input that plays its
 /// note in the column the face shows (host/nn_hid.c oc_notes), its Ocarina note row's when the row has one there, else
 /// its Switch button's as bound: on the keyboard face the row's key, on a pad face the row's pad input, a way of the
-/// right stick shown as its disc ([`NOTE_CODE_BASE`]). Each code still says the note's Switch button, so every other
-/// text box drawing the same text shows the button as bound: the game's one-icon texts are shared (#4349). `discs`: the
-/// font written has the discs' codes; without them (a build without the keyboard face has no spare codes, one older
-/// than the discs no discs) a note on a way shows its button as bound.
+/// right stick shown as its disc and the N64's A (N64 ocarina button prompts', host/prompts_binds.c) as its own
+/// ([`NOTE_CODE_BASE`]). Each code still says the note's Switch button, so every other text box drawing the same text
+/// shows the button as bound: the game's one-icon texts are shared (#4349). `icons`: the note icons whose codes the font
+/// written has (bit `i` icon `i`, [`note_icon`]); without one (a build without the keyboard face has no spare codes, one
+/// older than an icon not that icon) a note on it shows its button as bound.
 fn note_code(
     j: usize,
-    discs: bool,
+    icons: u8,
     face: i32,
     bind: &[i32; BINDS],
     mut key_slot: impl FnMut(usize, i32) -> Option<u32>,
@@ -302,14 +305,14 @@ fn note_code(
         {
             return s;
         }
-    } else if host_sys::bindings::RS_WAYS.contains(&pad) {
-        if discs {
-            return NOTE_CODE_BASE + (NOTE_WAYS * j) as u32 + (pad - host_sys::bindings::RS_WAYS.start()) as u32;
+    } else if let Some(i) = note_icon(pad) {
+        if icons & 1 << i != 0 {
+            return NOTE_CODE_BASE + (NOTE_ICONS * j + i) as u32;
         }
         if !NOTE_DISCS_SAID.load(Ordering::Relaxed) && !NOTE_DISCS_SAID.swap(true, Ordering::Relaxed) {
             host_sys::log::info(
-                "prompts: this build's icon font has no codes for the ocarina's notes on the right stick (no keyboard \
-                 face, or built before them): the note line shows their buttons as bound",
+                "prompts: this build's icon font has no codes for some of the ocarina's note icons (no keyboard face, or \
+                 built before them): the note line shows those notes' buttons as bound",
             );
         }
     } else if pad >= 0 {
@@ -318,11 +321,22 @@ fn note_code(
     button_code(b, b, face, bind, key_slot)
 }
 
-/// The Switch button a note line disc's code says ([`NOTE_CODE_BASE`]), `None` for any other code.
+/// The note icon ([`NOTE_ICONS`]) of a note row's pad input: a way of the right stick's disc, or the N64's A, `None` for a
+/// controller's own input.
+fn note_icon(pad: i32) -> Option<usize> {
+    use host_sys::bindings::{N64_A, RS_WAYS};
+    if RS_WAYS.contains(&pad) {
+        usize::try_from(pad - RS_WAYS.start()).ok()
+    } else {
+        (pad == N64_A).then_some(NOTE_ICONS - 1)
+    }
+}
+
+/// The Switch button a note line icon's code says ([`NOTE_CODE_BASE`]), `None` for any other code.
 fn note_code_button(c: u32) -> Option<usize> {
     (NOTE_CODE_BASE..NOTE_CODE_BASE + NOTE_CODES as u32)
         .contains(&c)
-        .then(|| NOTE_LINE[(c - NOTE_CODE_BASE) as usize / NOTE_WAYS])
+        .then(|| NOTE_LINE[(c - NOTE_CODE_BASE) as usize / NOTE_ICONS])
 }
 
 /// A text's codes (UTF-8; the prompts' are 3 bytes from U+E000 to U+FFFF) each made what `code` says; `true` when one
@@ -568,8 +582,8 @@ struct LiveFont {
     slots: Vec<(u8, u8)>,
     /// The ocarina's note lines found ([`note_box`]).
     lines: NoteLines,
-    /// The font written has the note line's codes pointed at their discs ([`NOTE_CODE_BASE`]).
-    note_discs: bool,
+    /// The note icons whose codes the font written has pointed at them ([`NOTE_CODE_BASE`]; bit `i` icon `i`).
+    note_icons: u8,
 }
 
 /// The ocarina's note lines found in a wait ([`note_box`]): the wait (`None`: none on, nothing kept) and their first
@@ -584,7 +598,7 @@ static LIVE_FONT: Mutex<LiveFont> = Mutex::new(LiveFont {
     installed: None,
     slots: Vec::new(),
     lines: NoteLines { wait: None, first: [0; 2] },
-    note_discs: false,
+    note_icons: 0,
 });
 static SLOTS_FULL_SAID: AtomicBool = AtomicBool::new(false);
 static NOTE_DISCS_SAID: AtomicBool = AtomicBool::new(false);
@@ -730,9 +744,9 @@ fn text_update(box_: u64, apply: bool) -> bool {
     // (the ocarina's note line shows the inputs that play each note: its Ocarina note row's)
     let note =
         <[u8; 3]>::try_from(&s[..]).ok().and_then(icon_of).and_then(|c| note_box(box_, c, &slots, &mut live.lines));
-    let discs = live.note_discs;
+    let icons = live.note_icons;
     rewrite(&mut s, |c| match note {
-        Some(j) => Some(note_code(j, discs, face, &bind, |b, k| key_slot(&mut live.slots, b, k, apply))),
+        Some(j) => Some(note_code(j, icons, face, &bind, |b, k| key_slot(&mut live.slots, b, k, apply))),
         None => text_code(c, face, &bind, built, &slots, |b, k| key_slot(&mut live.slots, b, k, apply)),
     }) && (!apply || guest::write_bytes(text, &s).is_ok())
 }
@@ -831,7 +845,7 @@ pub enum FontWrite {
 }
 
 /// The host's new font (`otf`: decrypted, behind its header) written where the game keeps it, the keyboard's codes
-/// given out kept on their keys and the note line's codes on their notes' discs ([`NOTE_CODE_BASE`]), when the font is still
+/// given out kept on their keys and the note line's codes on their notes' icons ([`NOTE_CODE_BASE`]), when the font is still
 /// there (its tables' directory, which a binding leaves as is).
 pub fn font_write(otf: &mut [u8], face: i32, bind: &[i32; BINDS]) -> FontWrite {
     if !(0..FACES).contains(&face) {
@@ -852,16 +866,20 @@ pub fn font_write(otf: &mut [u8], face: i32, bind: &[i32; BINDS]) -> FontWrite {
     for (s, &(_, k)) in live.slots.iter().enumerate() {
         font_point(otf, SLOT_BASE + s as u32, KEY_BASE + u32::from(k));
     }
-    // (each note's codes on their ways' discs, the same in every font written: `discs` says the font has them all)
-    let mut discs = true;
+    // (each note's codes on their icons, the same in every font written: `icons` says which icons the font has for
+    // every note)
+    let mut icons = (1u8 << NOTE_ICONS) - 1;
     for c in 0..NOTE_CODES as u32 {
-        discs &= font_point(otf, NOTE_CODE_BASE + c, DISC_BASE + c % NOTE_WAYS as u32);
+        let i = c % NOTE_ICONS as u32;
+        if !font_point(otf, NOTE_CODE_BASE + c, DISC_BASE + i) {
+            icons &= !(1 << i);
+        }
     }
     if guest::write_bytes(at, otf).is_err() {
         return FontWrite::None;
     }
     live.installed = Some((face, *bind));
-    live.note_discs = discs;
+    live.note_icons = icons;
     live.lines.first = [0; 2];
     FONT_READY.store(true, Ordering::Release);
     FontWrite::Written

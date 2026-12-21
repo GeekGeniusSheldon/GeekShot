@@ -43,5 +43,7 @@ ls_test(prompts_layouts_live SOURCES layouts_live.c NO_DOCTEST CUTS prompts_live
 # (the Ocarina note rows in play: the font written live, the layouts again; the hint's spacing, #4349)
 ls_test(prompts_ocarina_row_live SOURCES ocarina_row_live.c NO_DOCTEST CUTS prompts_live INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(prompts_hint_shift SOURCES hint_shift.c NO_DOCTEST CUTS prompts_switch_buttons prompts_hint_shift FLAGS -std=c11 WARN)
+ls_test(prompts_layout_runs SOURCES layout_runs.c NO_DOCTEST CUTS prompts_switch_buttons prompts_run_type prompts_layout_type prompts_layout_runs
+        FLAGS -std=c11 WARN)
 ls_test(prompts_layouts_tail SOURCES layouts_tail.c NO_DOCTEST CUTS prompts_run_type prompts_layout_tail INCLUDES "${REPO}/host"
         FLAGS -std=c11 -Wno-unused-function WARN)

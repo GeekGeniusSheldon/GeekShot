@@ -1,10 +1,11 @@
 //! The places in the game's layouts (`UI/Layout2Archive/Common.*.blarc`, BFFH layouts) that follow the controls: the
-//! Talk ring's buttons (`ring.bin`) and the ocarina hint's icons (`<face>/hint.bin`). `host/prompts.c` writes what
-//! they say over the unpacked archive (`prompts/Common.blarc`) for the controls in use.
+//! Talk ring's buttons (`ring.bin`, with the staff's notes' parts) and the ocarina hint's icons (`<face>/hint.bin`).
+//! `host/prompts.c` writes what they say over the unpacked archive (`prompts/Common.blarc`) for the controls in use.
 //!
 //! ```text
 //! ring.bin: "HPRG", u32 count, then each: u8 group (HOS_SW_A..Y), u8 the Switch button placed, u8 place (east south
-//!           north west), u8 0, u32 runs, the runs (u32 offset, u32 length, the bytes)
+//!           north west), u8 0, u32 runs, the runs (u32 offset, u32 length, the bytes); placed 0xff: written whatever
+//!           the controls, 0xfe: while the group's ocarina note is on an input of another shape ([`note_entries`])
 //! hint.bin: "HPHN", u32 count of pad inputs, each one's icon's extra width (f32, layout units), u32 panes, then each:
 //!           u32 offset (of its x in Common.blarc), u8 slot (0-4 the notes' icons in the hint's order, 5 the text),
 //!           u8 0 x3, f32 its x
@@ -154,6 +155,83 @@ pub fn ring_entries(blarc: &[u8]) -> Option<Vec<RingEntry>> {
     Some(out)
 }
 
+/// The staff's note, one layout with every note in it.
+const NOTE: &str = "PaOcarinaSingleNote_00";
+/// Its blank notes (the note to play, in one colour) that the game draws from another note's picture, the same shape on
+/// the Switch: A's and Y's from X's, L's from R's mirrored. Each with its own note's pane.
+const BLANKS: [(&str, &str); 3] = [("P_Blank_01", "P_Y_00"), ("P_Blank_02", "P_A_00"), ("P_Blank_03", "P_L_00")];
+/// Each note's Switch button, its pane, and the panes round it that the game draws in its Switch button's shape: the
+/// shadows under the blank note and the played one, the melody's flash and the played note's ripple (`P_Sh_0n`,
+/// `P_Flash_0n`, `P_Flash_01_0n`, n the note's number here). One picture for L's and R's, one for the others'.
+const NOTE_SHAPES: [(&str, &str, &str); 7] = [
+    ("x", "P_X_00", "P_X_Sh_00"),
+    ("y", "P_Y_00", "P_Y_Sh_00"),
+    ("a", "P_A_00", "P_A_Sh_00"),
+    ("l", "P_L_00", "P_L_Sh_00"),
+    ("r", "P_R_00", "P_R_Sh_00"),
+    ("r", "P_R_02", "P_R_Sh_01"),
+    ("b", "P_B_00", "P_B_Sh_02"),
+];
+/// In a material's record: the index of its texture (u32).
+const TEXTURE_INDEX: usize = 0x14;
+/// `placed` of an entry written whatever the controls.
+const ALWAYS: u8 = 0xff;
+/// `placed` of an entry written while its group's ocarina note is on an input of another shape than its Switch button's
+/// (`host/prompts.c` `note_shape_kept`).
+const OTHER_SHAPE: u8 = 0xfe;
+
+/// Where a material's texture's scale is (f32 x, y): past a word, its translation and its rotation, where its record's
+/// first pointer leads. `None` when what is there is no scale of the game's notes (1, or -1 mirrored).
+fn texture_scale(lay: &[u8], material: usize) -> Option<usize> {
+    let at = u64_at(lay, u64_at(lay, material)?)?.checked_add(16)?;
+    let one = |at: usize| f32_at(lay, at).is_some_and(|v| v.abs() == 1.0);
+    (one(at) && one(at.checked_add(4)?)).then_some(at)
+}
+
+/// The staff's notes' parts drawn from their own note's picture, the way round that one is: the blank notes always, and
+/// each note's shadows, flash and ripple while it is on an input of another shape than its Switch button's. The game's
+/// would show round the note's icon as a second shape (L on the right stick over a shoulder button's). `None` when the
+/// layout is not the one known.
+pub fn note_entries(blarc: &[u8]) -> Option<Vec<RingEntry>> {
+    let mut blanks = Vec::new();
+    let mut shapes = vec![Vec::new(); NOTE_SHAPES.len()];
+    for (a, z) in layout_copies(blarc, NOTE) {
+        let lay = blarc.get(a..z)?;
+        // (the materials' names, their records and their count)
+        let materials = layout_table(lay, 0x138, 0x140, 0x150)?;
+        let of = |name: &str| materials.iter().find(|(n, _)| n == name).map(|m| m.1);
+        let as_note = |pane: &str, note: &str, runs: &mut Vec<Run>| {
+            let (to, from) = (of(pane)?, of(note)?);
+            let index = (to.checked_add(TEXTURE_INDEX)?, from.checked_add(TEXTURE_INDEX)?, 4);
+            for (to, from, len) in [index, (texture_scale(lay, to)?, texture_scale(lay, from)?, 8)] {
+                lay.get(to..to.checked_add(len)?)?;
+                runs.push((a + to, lay.get(from..from.checked_add(len)?)?.to_vec()));
+            }
+            Some(())
+        };
+        for (blank, note) in BLANKS {
+            as_note(blank, note, &mut blanks)?;
+        }
+        for (n, ((_, note, shadow), runs)) in NOTE_SHAPES.iter().zip(&mut shapes).enumerate() {
+            for pane in [format!("P_Sh_0{n}"), shadow.to_string(), format!("P_Flash_0{n}"), format!("P_Flash_01_0{n}")]
+            {
+                as_note(&pane, note, runs)?;
+            }
+        }
+    }
+    if blanks.is_empty() {
+        return None;
+    }
+    let mut out = vec![RingEntry { group: ALWAYS, placed: ALWAYS, place: 0, runs: blanks }];
+    out.extend(NOTE_SHAPES.iter().zip(shapes).map(|((s, _, _), runs)| RingEntry {
+        group: sw(s) as u8,
+        placed: OTHER_SHAPE,
+        place: 0,
+        runs,
+    }));
+    Some(out)
+}
+
 /// `ring.bin`'s bytes.
 pub fn ring_bin(entries: &[RingEntry]) -> Vec<u8> {
     let mut out = b"HPRG".to_vec();
@@ -187,8 +265,14 @@ const HINT_SCALE: f64 = 0.1;
 /// A BFFH layout's panes: (name, its record's offset); the header gives the names' table (+0x118), the records' table
 /// (+0x120) and the count (+0x130).
 pub(super) fn layout_panes(lay: &[u8]) -> Option<Vec<(String, usize)>> {
-    let (names, recs, n) = (u64_at(lay, 0x118)?, u64_at(lay, 0x120)?, u32_at(lay, 0x130)? as usize);
-    // (each pane is 8 bytes of each table: no more of them than the layout holds)
+    layout_table(lay, 0x118, 0x120, 0x130)
+}
+
+/// One of a BFFH layout's tables of named records: (name, its record's offset), from where the header has the names'
+/// table, the records' and their count.
+fn layout_table(lay: &[u8], names: usize, recs: usize, count: usize) -> Option<Vec<(String, usize)>> {
+    let (names, recs, n) = (u64_at(lay, names)?, u64_at(lay, recs)?, u32_at(lay, count)? as usize);
+    // (each record is 8 bytes of each table: no more of them than the layout holds)
     let n = n.min(lay.len() / 8);
     let mut out = Vec::with_capacity(n);
     for k in 0..n {
@@ -352,6 +436,92 @@ mod tests {
         let mut far = do_command();
         far[TEXT_TABLE..TEXT_TABLE + 8].copy_from_slice(&(usize::MAX as u64 - 4).to_le_bytes());
         assert!(ring_entries(&far).is_none(), "a text entry past the layout");
+    }
+
+    /// Every material [`note_entries`] reads.
+    fn note_materials() -> Vec<String> {
+        let mut all: Vec<String> = BLANKS.iter().map(|b| b.0.to_string()).collect();
+        for (n, (_, note, shadow)) in NOTE_SHAPES.iter().enumerate() {
+            all.extend([note.to_string(), shadow.to_string()]);
+            all.extend([format!("P_Sh_0{n}"), format!("P_Flash_0{n}"), format!("P_Flash_01_0{n}")]);
+        }
+        all
+    }
+
+    const NOTE_RECORDS: usize = 0x1000;
+
+    /// A made-up staff's note: each material its own texture's index, L's parts mirrored as the game has them.
+    fn single_note() -> Vec<u8> {
+        let mut b = b"BFFH\0PaOcarinaSingleNote_00\0RootPane\0".to_vec();
+        b.resize(0x3000, 0);
+        let put = |b: &mut Vec<u8>, at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        let all = note_materials();
+        for (at, v) in [(0x138, 0x200u64), (0x140, 0x400), (0x150, all.len() as u64)] {
+            put(&mut b, at, &v.to_le_bytes());
+        }
+        for (i, name) in all.iter().enumerate() {
+            let (text, rec) = (0x600 + 0x20 * i, NOTE_RECORDS + 0x80 * i);
+            put(&mut b, text, name.as_bytes());
+            put(&mut b, 0x200 + 8 * i, &(text as u64).to_le_bytes());
+            put(&mut b, 0x400 + 8 * i, &(rec as u64).to_le_bytes());
+            put(&mut b, rec, &(rec as u64 + 0x40).to_le_bytes());
+            put(&mut b, rec + 0x40, &(rec as u64 + 0x48).to_le_bytes());
+            put(&mut b, rec + TEXTURE_INDEX, &(i as u32).to_le_bytes());
+            let mirrored = ["P_Blank_03", "P_L_Sh_00", "P_Flash_03", "P_Flash_01_03"].contains(&name.as_str());
+            put(&mut b, rec + 0x58, &(if mirrored { -1.0f32 } else { 1.0 }).to_le_bytes());
+            put(&mut b, rec + 0x5c, &1.0f32.to_le_bytes());
+        }
+        b
+    }
+
+    /// Every blank note of every copy draws its own note's picture, the way round that one is, whatever the controls;
+    /// each note's shadows, flash and ripple do with that note's own entry alone.
+    #[test]
+    fn a_note_s_parts_draw_its_own_picture() {
+        let all = note_materials();
+        let rec = |name: &str| NOTE_RECORDS + 0x80 * all.iter().position(|n| n == name).unwrap();
+        let one = single_note();
+        let mut two = one.clone();
+        two.extend_from_slice(&one);
+        let entries = note_entries(&two).expect("the layout known");
+        let want = |e: &RingEntry| -> Vec<(String, &str)> {
+            match e.placed {
+                ALWAYS => BLANKS.iter().map(|b| (b.0.to_string(), b.1)).collect(),
+                _ => NOTE_SHAPES
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| u32_at(&e.runs[0].1, 0) == u32_at(&one, rec(n.1) + TEXTURE_INDEX))
+                    .flat_map(|(n, &(s, note, shadow))| {
+                        assert_eq!((e.placed, e.group), (OTHER_SHAPE, sw(s) as u8));
+                        [format!("P_Sh_0{n}"), shadow.into(), format!("P_Flash_0{n}"), format!("P_Flash_01_0{n}")]
+                            .map(|p| (p, note))
+                    })
+                    .collect(),
+            }
+        };
+        assert_eq!(entries.len(), 1 + NOTE_SHAPES.len());
+        for e in &entries {
+            let (mut got, mut expected) = (two.clone(), two.clone());
+            for (o, v) in &e.runs {
+                got[*o..*o + v.len()].copy_from_slice(v);
+            }
+            let parts = want(e);
+            assert!(!parts.is_empty());
+            for copy in [0, one.len()] {
+                for (pane, note) in &parts {
+                    for (at, len) in [(TEXTURE_INDEX, 4), (0x58, 8)] {
+                        let (to, from) = (copy + rec(pane) + at, copy + rec(note) + at);
+                        expected.copy_within(from..from + len, to);
+                    }
+                }
+            }
+            assert!(got == expected, "entry {} {:#x}", e.group, e.placed);
+        }
+        assert!(note_entries(&one[..NOTE_RECORDS + 0x100]).is_none(), "a copy cut short");
+        let mut other = one.clone();
+        other[NOTE_RECORDS + 0x58..NOTE_RECORDS + 0x5c].fill(0);
+        assert!(note_entries(&other).is_none(), "no scale where one should be");
+        assert!(note_entries(b"BFFH\0Other\0RootPane\0").is_none());
     }
 
     #[test]
