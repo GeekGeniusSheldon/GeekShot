@@ -232,16 +232,29 @@ system mods the program embeds, at which version ([system mods](../../modding/sy
 No version field, dependencies, catalog or per-mod save folders. Code modules (`exefs/subsdk0` .. `subsdk9`) are
 built in when their mod is on, where the console's loader puts them: by file name in the loader's order (rtld, main,
 subsdk0..9, sdk), so a mod's `subsdk9` loads after the game's `subsdk0` and before `sdk`, which moves up
-(`builder/crates/game-files/src/modules.rs`, listed in `exefs_modules.txt`). A mod's `subsdk0` loads after the game's,
-not in its place. A `BL` in a module's code whose return address no path from its target reads (a helper that jumps back
-into its caller's way out instead of returning) is built as a `B`, which runs as that `BL` does on the console: nothing
-reads the X30 it sets. Lifted as a call, the caller would run its way out twice. The helper stays an entry of the lift,
-which tail-calls it from the `B`. The build log says where (`builder/crates/game-files/src/links.rs`). Of two mods'
-modules of one name the later in the list loads; the earlier one's module and its mod's code patches are left out, with
-why. One the build cannot take is left out, with why: it is not a module the loader reads, its
-layout or a relocation cannot be placed, it uses a system call the host does not have (including one that makes code
-memory at its start-up), or it imports a symbol nothing placed before it exports. `svcQueryMemory` reports each
-module's code, read-only data and data, so a module finds the game's `main` by walking down from its own address. A
-walk up meets `sdk`, as on the console. `HOS_QUERY_MEMORY_OLD=1` answers the whole image as one
-executable region, and that walk gives up. Removing a mod does not undo what was saved with it, and an ExeFS patch
-stays in the game until it is built again.
+(`builder/crates/game-files/src/modules.rs`, listed in `exefs_modules.txt` with where each one is in the image, from
+which a game that stops in a module's code [names its mod](crash-window.md#how-it-runs)). A mod's `subsdk0` loads after
+the game's, not in its place. A `BL` in a module's code whose return address no path from its target reads (a helper
+that jumps back into its caller's way out instead of returning) is built as a `B`, which runs as that `BL` does on the
+console: nothing reads the X30 it sets. Lifted as a call, the caller would run its way out twice. The helper stays an
+entry of the lift, which tail-calls it from the `B`. The build log says where
+(`builder/crates/game-files/src/links.rs`). A function the module only takes the address of (a hook it stores in one of
+the game's pointers) is found by that address, however far apart the code makes its two halves
+([discovery](builder.md#the-whole-lift)).
+
+A module may point one of the game's import slots at a function of its own as it starts. The lift follows a slot as it
+builds the game where the stub that reads it is a function of its own (a `BL`'s target); a stub that is part of the
+function that branches into it reads its slot as the game runs. A change of a slot of the first kind would do nothing,
+and the mod would run half on, so the game is stopped with the mod named: `gen/image.c` lists those slots in a build
+with a mod's module (`bound_slot`), and `host/mod_slots.h` compares what they hold after each module's `DT_INIT` with
+what they held before the game's first instruction (a mod's patch may have the game's own start routines call its
+module), so before `nnMain` and before the game reads any save. A slot changed after the last of them is not caught.
+
+Of two mods' modules of one name the later in the list loads; the earlier one's module and its mod's code patches are
+left out, with why. One the build cannot take is left out, with why: it is not a module the loader reads, its layout or
+a relocation cannot be placed, it uses a system call the host does not have (including one that makes code memory at
+its start-up), or it imports a symbol nothing placed before it exports. `svcQueryMemory` reports each module's code,
+read-only data and data, so a module finds the game's `main` by walking down from its own address. A walk up meets
+`sdk`, as on the console. `HOS_QUERY_MEMORY_OLD=1` answers the whole image as one executable region, and that walk
+gives up. Removing a mod does not undo what was saved with it, and an ExeFS patch stays in the game until it is built
+again.

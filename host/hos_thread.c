@@ -12,6 +12,7 @@
 #include "game_settings.h"   /* (HOS_SETTING_START: the thread settings as the run started) */
 #include "hos_crash_record.h"
 #include "hos_report_prefixes.h"
+#include "mod_module.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -712,9 +713,10 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     ExitProcess(3);
 }
 
-/* Traps from the lifted code (rt/a64_rt.c): name the thread, then stop. */
+/* Traps from the lifted code (rt/a64_rt.c): name the thread, and the mod when it is its code module's, then stop. */
 void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why) {
-    hos_fatal(c, "%s at %#llx (insn %08x)", why, (unsigned long long)pc, insn);
+    char module[HOS_MOD_MODULE_CAP];
+    hos_fatal(c, "%s at %#llx (insn %08x)%s", why, (unsigned long long)pc, insn, hos_mod_module_at(pc, module, sizeof module));
 }
 
 static void setup_guest(HosThread *t) {

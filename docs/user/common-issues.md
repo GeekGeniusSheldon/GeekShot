@@ -94,6 +94,16 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 [Search crash reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=crash) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)
 
+### The crash window names a mod
+
+- **"The game stopped in the code of the mod"**: turn the mod off in the launcher or look for an update of it, then
+  build the game again: a mod's code stays in the game until the next build. If the mod is up to date, report it with
+  the log, since Longshot may have built the mod's code wrong.
+- **"replaces functions of the game in a way Longshot doesn't support"**: the mod can't work here yet, and the game was
+  stopped before it opened your save. Turn the mod off and build the game again.
+
+[Search mod reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=mod)
+
 ### Windows, Intel: the game closes in the first scene
 
 The log names `igvk64.dll`, Intel's driver.

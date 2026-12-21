@@ -202,6 +202,23 @@ class Update(unittest.TestCase):
         self.assertEqual(self.read(EXE), "old game")
         self.assertFalse(os.path.exists(os.path.join(self.game, update.MARK)))   # (it had none before)
 
+    def test_rollback_of_the_code_modules_list(self):
+        """The list goes back with the image it says the places in, and goes when the folder had none"""
+        path = os.path.join(self.game, "exefs_modules.txt")
+        for before in ("old list", None):
+            with self.subTest(before=before):
+                if before:
+                    with open(path, "w") as f:
+                        f.write(before)
+                with self.fake_build():
+                    update.cmd_update(args(game=self.game, force=True))
+                with open(path, "w") as f:
+                    f.write("new list")
+                update.cmd_update(args(rollback=True))
+                self.assertEqual(self.read("exefs_modules.txt") if os.path.exists(path) else None, before)
+                if before:
+                    os.remove(path)
+
     def test_settings_remembered(self):
         with self.fake_build():
             update.cmd_update(args(game=self.game, branch="main"))

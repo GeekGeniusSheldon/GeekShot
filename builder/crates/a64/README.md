@@ -14,6 +14,7 @@ file and depends on no other crate.
 - [`src/kind.rs`](src/kind.rs): `Kind`, an instruction as discovery and the sites see it (a branch with its absolute
   target, or a plain operation).
 - [`src/bitmask.rs`](src/bitmask.rs): `decode_bit_masks`, the logical immediates (the Arm ARM's DecodeBitMasks).
+- [`src/pairs.rs`](src/pairs.rs): `page_adds`, the ADDs that finish an ADRP's address, wherever the code goes from it.
 - [`src/print.rs`](src/print.rs), [`src/print/simd.rs`](src/print/simd.rs): `Display`, the text LLVM's disassembler
   writes with `-M no-aliases` (a register offset as without it: for an X index, the LSL form, `-M no-aliases` shows a
   shift whether or not the instruction has one), for the check against llvm-mc, the listings people read and the

@@ -218,7 +218,7 @@ pub fn show(s: &Shown, ui: &mut dyn Pages, desk: &mut Desk) -> Choice {
     let mut choice = Choice::Close;
     loop {
         let offered = s.send_offered();
-        let mut message = crate::facts::message(s.verdict, s.stage, s.cause, offered);
+        let mut message = crate::facts::message(s.verdict, s.stage, &s.cause, offered);
         // (what was turned off, in its own paragraph after what went wrong)
         let cause = format!("{}\n\n", s.cause.text());
         message = message.replacen(&cause, &format!("{cause}{}", s.turned_off_text("\n\n")), 1);

@@ -22,3 +22,14 @@ why = "HOS_CRASH_WATCH is gone (players may still set it); HOS_CRASH_TEST keeps 
 file = "host/hos_crash_test.c"
 has = ["void hos_crash_test_arm(void) {", 'getenv("HOS_CRASH_TEST")']
 why = "HOS_CRASH_TEST is read and armed"
+
+# (a stop in a mod's code module: the trap's line and the build's list, whose name is the builder's modules::LIST)
+[[rule]]
+file = "host/hos_thread.c"
+has = ["hos_mod_module_at(pc, module, sizeof module)"]
+why = "a stop at an address in a mod's code module names the mod"
+
+[[rule]]
+file = "host/mod_module.h"
+has = ['L"exefs_modules.txt"', '"exefs_modules.txt")']
+why = "the build's list of the mods' code modules, as builder/crates/game-files/src/modules.rs names it"

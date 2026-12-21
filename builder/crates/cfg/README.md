@@ -51,6 +51,8 @@ cargo test -p cfg
 `tests/discovery.rs` runs discovery on a made-up image (instructions assembled by hand, nothing from the game): a
 bounded jump table, a call to `setjmp`, a PLT stub through a GOT slot; an entry inside a function cuts its walk; an
 unbounded table reads until a target leaves the function; an index masked to two bits bounds its table at four.
+`tests/mod_address_pairs.rs`: a mod's module with no unwind table, whose functions are known only by addresses its code
+makes with an ADRP and an ADD far apart.
 `src/plan.rs`'s own tests: `from_pcs` makes the runs from scattered addresses; an address belongs to the function that
 holds it. On a
 work folder, `longshot-builder dev discover --image <dir>/image` gives its counts and time.

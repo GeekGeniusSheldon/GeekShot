@@ -171,7 +171,9 @@ pub fn take_modules(
             ));
         }
         defined_names(&nso, &mut exports);
-        mods_room += eden_size(&nso);
+        let size = eden_size(&nso);
+        file.place = Some((base, size));
+        mods_room += size;
         total += len;
         index += 1;
         taken.push(nso);
@@ -816,6 +818,7 @@ mod tests {
         let base = |n: &str| img.modules.iter().find(|m| m.nso.name == n).unwrap().base;
         assert_eq!(base("mod0.subsdk9"), base("subsdk0") + size, "right after the game's subsdk0");
         assert_eq!(base("sdk"), base("mod0.subsdk9") + size, "the game's sdk after it");
+        assert_eq!(files[0].place, Some((base("mod0.subsdk9"), size)), "the list says where it is");
 
         // (two mods: by file name, as the loader takes them, whatever the list's order; a mod's subsdk0 after the
         // game's)
@@ -831,6 +834,10 @@ mod tests {
             "{:?}",
             files.iter().map(|f| &f.note).collect::<Vec<_>>()
         );
+        let img = Image::build(modules, &[], &Options::default()).unwrap();
+        let base = |n: &str| img.modules.iter().find(|m| m.nso.name == n).unwrap().base;
+        let placed: Vec<u64> = files.iter().map(|f| f.place.unwrap().0).collect();
+        assert_eq!(placed, [base("mod2.subsdk9"), base("mod1.subsdk2"), base("mod0.subsdk0")]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

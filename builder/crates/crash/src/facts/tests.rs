@@ -394,18 +394,20 @@ fn crash_unclean_quit_clean_and_failed_starts() {
         ],
     );
     assert_eq!(v(&crash, &plain, None), (Verdict::Crash, Cause::Unknown));
-    let m = message(Verdict::Crash, Stage::Start, Cause::Unknown, false);
+    let m = message(Verdict::Crash, Stage::Start, &Cause::Unknown, false);
     assert!(m.starts_with("Longshot closed unexpectedly during the start.") && m.contains("An unexpected error."));
     assert!(m.contains("Report manually copies") && m.contains("Longshot itself sends nothing"));
-    let m = message(Verdict::Crash, Stage::Start, Cause::Unknown, true);
+    let m = message(Verdict::Crash, Stage::Start, &Cause::Unknown, true);
     assert!(
         m.contains("Report automatically shows you what would go") && m.contains("sends it only when you press Send")
     );
     assert!(m.contains("Report manually itself sends nothing") && !m.contains("Longshot itself sends nothing"));
-    assert!(message(Verdict::Crash, Stage::Play, Cause::Unknown, false).contains("while you were playing"));
-    assert!(message(Verdict::Crash, Stage::Preparing, Cause::Unknown, false).contains("while it prepared the shaders"));
+    assert!(message(Verdict::Crash, Stage::Play, &Cause::Unknown, false).contains("while you were playing"));
     assert!(
-        message(Verdict::Crash, Stage::Unknown, Cause::Unknown, false).starts_with("Longshot closed unexpectedly.\n"),
+        message(Verdict::Crash, Stage::Preparing, &Cause::Unknown, false).contains("while it prepared the shaders")
+    );
+    assert!(
+        message(Verdict::Crash, Stage::Unknown, &Cause::Unknown, false).starts_with("Longshot closed unexpectedly.\n"),
         "no log: nothing about when"
     );
     assert_eq!(v(&crash, &plain, Some(0)).0, Verdict::Crash, "a crash record shows whatever the exit code");
@@ -493,6 +495,64 @@ fn crash_unclean_quit_clean_and_failed_starts() {
         Cause::Unknown
     );
     assert_eq!(v(&crash, &facts(&["[hos host] [error] vk: FATAL: x: VK_ERROR_DEVICE_LOST"]), None).1, Cause::GpuDriver);
+}
+
+/// The game stopped in a mod's code module (host/hos_thread.c, `a64_on_trap`): the window names the mod, and what to do
+/// about it. The same line for an address of the game's own is an unexpected error, as before.
+#[test]
+fn a_stop_in_a_mod_s_code_names_the_mod() {
+    let crash = record("crash", &[("reason", "fatal error")]);
+    let line = |module: &str| {
+        format!(
+            "[hos MainThread] FATAL: indirect jump to an address with no function at 0x84fa1234 (insn 00000000){module} \
+             (lr 0x80001000 sp 0x90000000)"
+        )
+    };
+    let named = |name: &str| line(&format!(", in the code module subsdk9 of the mod \"{name}\""));
+    for name in ["A mod", "Bigger \"swords\" (lr 0x1", "Épées"] {
+        let f = facts(&[&named(name)]);
+        assert_eq!(f.stopped_in_mod, name);
+        let (verdict, cause) = v(&crash, &f, None);
+        assert_eq!((verdict, &cause), (Verdict::Crash, &Cause::Mod(name.into())));
+        assert!(cause.text().contains(name) && cause.text().contains("Turn the mod off"), "{}", cause.text());
+        assert!(message(verdict, Stage::Play, &cause, true).contains(&*cause.text()));
+    }
+    let by_hand = Cause::Mod("local/My mod".into()).text();
+    assert!(by_hand.contains("the mod \"My mod\""), "{by_hand}");
+    // (over what else the log says: it is what stopped the game)
+    let low = facts(&["[hos host] mem: Windows is out of memory (RAM and page file)", &named("A mod")]);
+    assert_eq!(v(&crash, &low, None).1, Cause::Mod("A mod".into()));
+    let game = facts(&[&line("")]);
+    assert_eq!((game.stopped_in_mod.as_str(), v(&crash, &game, None).1), ("", Cause::Unknown));
+    // (another line that says the words is not the game's stop)
+    let said = named("A mod").replace("FATAL: ", "mod: FATAL: ");
+    assert_eq!(facts(&[&said]).stopped_in_mod, "");
+}
+
+/// A mod's code module that replaces the game's functions where the build does not follow it (host/hos_main.c,
+/// `mod_slots_stop`): a start that failed, the mod named, and no crash to report.
+#[test]
+fn a_mod_the_start_was_stopped_for_is_named() {
+    let line = |module: &str| {
+        format!(
+            "[hos MainThread] [error] mods: not started: functions of the game are replaced in a way Longshot does not \
+             support (17 import slot(s) the build has already followed, the first at 0x84cdf6b0), {module}"
+        )
+    };
+    // (a clean end leaves no record)
+    let none = Record::default();
+    let f = facts(&[&line("in the code module subsdk9 of the mod \"local/My \"best\" mod\"")]);
+    let (verdict, cause) = v(&none, &f, Some(1));
+    assert_eq!((verdict, &cause), (Verdict::Start, &Cause::ModRefused("local/My \"best\" mod".into())));
+    let text = cause.text();
+    assert!(
+        text.starts_with("The mod \"My \"best\" mod\" replaces functions") && text.contains("Turn the mod off"),
+        "{text}"
+    );
+    // (the slot points into no mod's module, or the build's list is missing: no mod named)
+    let (verdict, cause) = v(&none, &facts(&[&line("after the start routine of main")]), Some(1));
+    assert_eq!((verdict, &cause), (Verdict::Start, &Cause::ModRefused(String::new())));
+    assert!(cause.text().starts_with("One of your mods replaces functions"), "{}", cause.text());
 }
 
 #[test]

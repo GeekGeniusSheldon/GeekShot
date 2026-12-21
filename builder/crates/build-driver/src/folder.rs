@@ -581,7 +581,7 @@ pub fn noted(out: &Path) -> (Vec<Noted>, Vec<String>) {
 }
 
 /// The files the finish writes itself after the swap, noted by [`note_written`].
-pub const WRITTEN: [&str; 2] = ["exefs_patches.txt", "longshot_version.txt"];
+pub const WRITTEN: [&str; 3] = ["exefs_patches.txt", "exefs_modules.txt", "longshot_version.txt"];
 
 /// Files the finish wrote itself after the swap ([`WRITTEN`]), noted as the builder's with their hash, so `verify`
 /// checks them too; one that is not there taken out of the note. Best effort, as the note is: why it could not be

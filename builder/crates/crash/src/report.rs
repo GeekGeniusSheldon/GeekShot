@@ -305,7 +305,7 @@ impl Shown {
              this into the issue form, and attach the game folder's logs/longshot_log.txt if you can.\n\n### What happened\n\n",
             names::utc(now)
         );
-        let message = facts::message(self.verdict, self.stage, self.cause, false);
+        let message = facts::message(self.verdict, self.stage, &self.cause, false);
         b.push_str(&format!("{}\nWhat went wrong: {}\n", message.split('\n').next().unwrap_or(""), self.cause.text()));
         let r = Record::parse(self.record.as_deref().unwrap_or(""));
         if !r.uptime.is_empty() && r.uptime != "unknown" {

@@ -445,6 +445,45 @@ fn a_devirtualised_blr_compares_the_address_it_was_seen_with_and_calls_the_funct
     assert!(!f.to_string().contains("usually"), "{f}");
 }
 
+/// What an import slot holds as the game runs matters only to a stub that code branches into: one that is a function of
+/// its own (a BL's target) is followed as the game is built, so a slot rewritten later is not looked at
+/// (host/mod_slots.h stops a mod that does).
+#[test]
+fn a_called_import_stub_does_not_read_its_slot_and_a_branched_to_one_does() {
+    const ADRP_X16: u32 = 0x9000_0010; // adrp x16, the page
+    const LDR_X17_38: u32 = 0xf940_1e11; // ldr x17, [x16, #0x38]
+    const ADD_X16_38: u32 = 0x9100_e210; // add x16, x16, #0x38
+    const BR_X17: u32 = 0xd61f_0220;
+    const BL_12: u32 = 0x9400_0003; // bl #12
+    const B_12: u32 = 0x1400_0003; // b #12
+    // (f0 at 0; the stub at +12, its slot at +0x38 holding the function at +28)
+    let program = |first: u32| {
+        let mut words = vec![first, RET, RET, ADRP_X16, LDR_X17_38, ADD_X16_38, BR_X17, RET];
+        words.resize(0x38 / 4, 0);
+        words.extend([(BASE + 28) as u32, 0]);
+        image(&words)
+    };
+    let discovered = |img: &Image, entries: &[u64]| {
+        let inputs = cfg::Inputs { entries: entries.iter().map(|e| BASE + e).collect(), ..Default::default() };
+        cfg::discover(img, inputs)
+    };
+    let loads = |f: &Function| f.to_string().contains("load");
+
+    let img = program(BL_12);
+    let p = discovered(&img, &[0, 12, 28]);
+    assert_eq!(p.plt.get(&(BASE + 12)).map(|s| (s.target, s.slot)), Some((BASE + 28, BASE + 0x38)));
+    let caller = lifted(&img, &p, &NONE, BASE).body;
+    assert!(caller.to_string().contains(&format!("call f_{:08x}", BASE + 28)) && !loads(&caller), "{caller}");
+    let stub = lifted(&img, &p, &NONE, BASE + 12).body;
+    assert!(!loads(&stub), "the stub itself, called through a pointer: {stub}");
+
+    let img = program(B_12);
+    let p = discovered(&img, &[0, 28]);
+    assert!(p.plt.is_empty());
+    let f = lifted(&img, &p, &NONE, BASE).body;
+    assert!(loads(&f) && !f.to_string().contains(&format!("f_{:08x}", BASE + 28)), "{f}");
+}
+
 #[test]
 fn a_replaced_blr_sets_its_return_address() {
     let img = image(&[BLR_X8, RET]);

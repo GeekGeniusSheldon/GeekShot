@@ -13,7 +13,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let message = crash::facts::message(crash::Verdict::Crash, crash::Stage::Play, crash::Cause::GpuDriver, true);
+    let message = crash::facts::message(crash::Verdict::Crash, crash::Stage::Play, &crash::Cause::GpuDriver, true);
     let report = "Client: Longshot\nVersion: v3.1.0\nRelease build: Yes\nOperating system: CachyOS (Linux 7.3.3), KDE (wayland)\n\
                   Renderer: Vulkan\nGraphics card: AMD Radeon RX 7800 XT, radv Mesa 26.0\nCPU and RAM: Ryzen 7 7700 (16 threads), 32 GB\n\
                   Map: Kokiri Forest\nSettings: 84 (3 changed from the defaults)\n\nThe crash:\n\

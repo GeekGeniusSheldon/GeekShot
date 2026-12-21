@@ -123,7 +123,7 @@ pub fn after_run(paths: &Paths, run: &Run) -> Option<Shown> {
         verdict = if run.end.seen.is_some() { Verdict::Crash } else { Verdict::Unclean };
     }
     let cause = facts::cause(verdict, &r, &log.facts, run.exit);
-    let recovered = recover(paths, run, verdict, cause, failed, &log);
+    let recovered = recover(paths, run, verdict, &cause, failed, &log);
     if verdict == Verdict::Quiet {
         if let Some((name, _)) = &record {
             store::ledger_add(paths, Some(name), false);
@@ -155,7 +155,7 @@ fn note(line: &str) {
 }
 
 /// The settings that could stop every start turned off in the settings file, for the next one.
-fn recover(paths: &Paths, run: &Run, verdict: Verdict, cause: Cause, failed: bool, log: &store::RunLog) -> Recovered {
+fn recover(paths: &Paths, run: &Run, verdict: Verdict, cause: &Cause, failed: bool, log: &store::RunLog) -> Recovered {
     let mut done = Recovered::default();
     if paths.keep_settings {
         if failed {

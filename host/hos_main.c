@@ -35,6 +35,8 @@ void hos_tracy_start(void) {
 #include "prepare_args.h"   /* (the supervised --prepare-shaders run's arguments) */
 #include "hos_wide_size.h"   /* (HOS_ASPECT's shape: game/crates/wide-size, shared with the Insert menu) */
 #include "game_settings.h"   /* (the Aspect ratio as the run started: HOS_SETTING_START) */
+#include "mod_module.h"      /* (a mod's code module by its address, for the line that stops it) */
+#include "mod_slots.h"       /* (the import slots a mod's code module may not change) */
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
 #include "longshot_profile.h"
@@ -280,6 +282,27 @@ static void call_guest_args(Ctx *c, uint64_t addr, uint64_t sp, const char *what
 static void call_guest(Ctx *c, uint64_t addr, uint64_t sp, const char *what) {
     c->x[0] = c->x[1] = 0;
     call_guest_args(c, addr, sp, what);
+}
+
+/* Stops the game, the mod named, when an import slot of the game that the build has already followed no longer holds what
+   it did before the game's first instruction (host/mod_slots.h, `was`). The mod is the one whose module the slot now
+   points into, since a mod's patch may have the game's own start routines call its module before that one starts; else
+   the one whose start routine has just returned (module `i`). The crash window reads this line
+   (builder/crates/crash/src/facts.rs). */
+static void mod_slots_stop(const A64Image *im, int i, const uint64_t *was) {
+    uint64_t first = 0;
+    const int32_t n = hos_mod_slots_changed(im->bound_slot, im->bound_count, was, &first);
+    if (!n) return;
+    char module[HOS_MOD_MODULE_CAP];
+    hos_mod_module_at(G64(first), module, sizeof module);
+    if (!module[0]) hos_mod_module_at(im->module_init[i], module, sizeof module);
+    if (!module[0]) snprintf(module, sizeof module, ", after the start routine of %s", im->module_name[i]);
+    hos_log_at(HOS_LOG_ERROR, "mods: not started: functions of the game are replaced in a way Longshot does not support (%d import "
+               "slot(s) the build has already followed, the first at %#llx)%s", (int)n, (unsigned long long)first, module);
+    hos_log_flush();
+    void hos_crash_clean_end(void);
+    hos_crash_clean_end();
+    ExitProcess(1);
 }
 
 /* (longshot) The user folder: the builder's choice, said in its hello (build_core::user_folder, every start, confined or
@@ -1013,6 +1036,12 @@ static int game_main(int argc, char **argv) {
     void hos_display_start(void);
     hos_display_start();  /* the game's window; HOS_HEADLESS=1 for none */
     hos_start_mark("display");
+    uint64_t *slots = NULL;   /* (what the import slots hold before the game's first instruction: host/mod_slots.h) */
+    if (im->bound_count > 0) {
+        slots = malloc((size_t)im->bound_count * sizeof *slots);
+        if (!slots) hos_fatal(c, "out of memory");
+        hos_mod_slots_keep(im->bound_slot, im->bound_count, slots);
+    }
     /* nn::init::Start's order (sdk+0xfa060), with rtld's three callbacks done here: f1 only marks rtld initialized,
        f2 is every module's DT_INIT, f3 the DT_FINIs (not needed: we never return from nnMain to unload). */
     call_guest(c, im->entry_init_libc0, sp, "_init_libc0");
@@ -1035,7 +1064,9 @@ static int game_main(int argc, char **argv) {
         char what[64];
         snprintf(what, sizeof what, "%s DT_INIT", im->module_name[i]);
         call_guest(c, im->module_init[i], sp, what);
+        if (slots) mod_slots_stop(im, i, slots);
     }
+    free(slots);
     hos_start_mark("module_init");   /* (nnMain entered next) */
     call_guest(c, im->entry_nnMain, sp, "nnMain");
     /* (longshot) the game is over: RenHDrum's backends stop and let go of the pads (host/rumble_renhdrum.c) */

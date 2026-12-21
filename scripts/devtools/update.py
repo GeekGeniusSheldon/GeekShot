@@ -65,8 +65,8 @@ KEEP = 3
 RECORDS = ("longshot_build.json", "longshot_builder.json", "longshot.json")
 GAME_EXE = common.GAME_EXE
 BACKED_UP = (GAME_EXE, "longshot_vk.dll" if common.WINDOWS else "longshot_vk.so", "image.bin", "longshot_env.txt",
-             "longshot_options.ini", "language.txt", "exefs_patches.txt", "longshot_pipeline_states_shipped.bin", MARK,
-             PICKS, OPEN,
+             "longshot_options.ini", "language.txt", "exefs_patches.txt", "exefs_modules.txt",
+             "longshot_pipeline_states_shipped.bin", MARK, PICKS, OPEN,
              # (longshot-builder's notes: what it installed, which a rollback must put back with the files, or the next build
              # takes the folder's old files for the new ones; and what `update` builds the folder from)
              ".longshot_installed.json", *RECORDS, "longshot_version.txt")
@@ -75,8 +75,8 @@ PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 PICKER = ["-c", "user.name=dev.py update", "-c", "user.email=dev-update@localhost"]   # (the picks' committer: local only)
 # (what --logs takes from the game folder: (path, a folder's files at most this many newest, a file at most this many MB))
 LOG_PARTS = (("logs", 12, 64), ("bug-reports", 40, 8), ("longshot_env.txt", 1, 1), ("longshot_options.ini", 1, 1),
-             ("language.txt", 1, 1), ("exefs_patches.txt", 1, 1), ("cache/longshot_driver_env.txt", 1, 1), (MARK, 1, 1),
-             (PICKS, 1, 1), (OPEN, 1, 1))
+             ("language.txt", 1, 1), ("exefs_patches.txt", 1, 1), ("exefs_modules.txt", 1, 1),
+             ("cache/longshot_driver_env.txt", 1, 1), (MARK, 1, 1), (PICKS, 1, 1), (OPEN, 1, 1))
 DIAGNOSTICS = ("logs", "bug-reports")   # (LOG_PARTS' folders a folder longshot-builder organized keeps in diagnostics/)
 NEVER_SHARED = ("local-only",)   # (bug-reports/local-only: HOS_CRASH_MINIDUMP's minidumps hold game and private data)
 
@@ -336,7 +336,7 @@ def put_back(d):
         src, dst = os.path.join(d, f), os.path.join(game, f)
         if os.path.isfile(src):
             shutil.copy2(src, dst)
-        elif f in (MARK, PICKS, OPEN) and os.path.isfile(dst):   # (the folder had none then: it has none again)
+        elif f in ("exefs_modules.txt", MARK, PICKS, OPEN) and os.path.isfile(dst):   # (the folder had none then: it has none again)
             os.remove(dst)
     for sub in BACKED_UP_DIRS:
         if os.path.isdir(os.path.join(d, sub)):

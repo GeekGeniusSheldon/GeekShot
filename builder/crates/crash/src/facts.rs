@@ -1,6 +1,8 @@
 //! What the run's log and its record say, and what the window says from them: whether it was a crash
 //! ([`verdict`]), when ([`Stage`]) and why where that is known ([`Cause`]). Ported from host/hos_crash_dialog.h.
 
+use std::borrow::Cow;
+
 /// The names of the time before the first map (the crash report's and the performance summary's).
 pub const TITLE_AND_INTRO: &str = "Title and intro";
 /// The shaders' preparation, as the report's map says it.
@@ -102,6 +104,10 @@ pub struct LogFacts {
     pub crash: String,
     /// The renderer's own `report: gpu` line.
     pub gpu_report: String,
+    /// The mod whose code module the game stopped in ("" none).
+    pub stopped_in_mod: String,
+    /// The mod whose code module the start was stopped for, before the game ran ("" a mod not named; `None` none).
+    pub mod_refused: Option<String>,
 }
 
 /// The crash in one line, as the report's summary says it: "0xc0000005 (write) at longshot-game+0x1a5b9928" from
@@ -261,6 +267,21 @@ impl LogFacts {
         if has("] vk: FATAL: ") && has(", out of host memory)") {
             self.memory = true;
         }
+        // (hos_thread.c a64_on_trap: `<why> at <address> (insn ..), in the code module <file> of the mod "<name>" (lr ..`,
+        // host/mod_module.h; the name may have any of those characters itself)
+        let named = |rest: &str, end: &str| {
+            let (_, rest) = rest.split_once(", in the code module ")?;
+            let (_, rest) = rest.split_once(" of the mod \"")?;
+            rest.rfind(end).map(|at| rest[..at].to_owned())
+        };
+        if let Some(name) = after("] FATAL: ").and_then(|a| named(a, "\" (lr ")) {
+            self.stopped_in_mod = name;
+        }
+        // (hos_main.c mod_slots_stop, the same words at its end; no name when the slot points into no mod's module, or the
+        // build's list is missing)
+        if let Some(rest) = after("] mods: not started: ") {
+            self.mod_refused = Some(named(rest, "\"").unwrap_or_default());
+        }
         // (graphics memory is the card's: more RAM or a page file does not give it back)
         if has("] vk: FATAL: ") && has(", out of graphics memory)") {
             self.gpu_memory = true;
@@ -361,7 +382,7 @@ impl LogFacts {
 
     /// A start that stopped before play for a reason the log names.
     pub fn start_failed(&self) -> bool {
-        !self.map && (self.files || self.vulkan || self.window || self.reserve)
+        !self.map && (self.files || self.vulkan || self.window || self.reserve || self.mod_refused.is_some())
     }
 
     /// The graphics card with its driver, as the report sends it ("NVIDIA GeForce RTX 3090, NVIDIA 580.95.05"): the
@@ -542,7 +563,7 @@ pub fn verdict(r: &Record, f: &LogFacts, exit: Exit, replaced: bool) -> Verdict 
 }
 
 /// Why, where the record or the log says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
     /// Not known.
     Unknown,
@@ -568,11 +589,22 @@ pub enum Cause {
     NvidiaUnloaded,
     /// NVIDIA loaded, no Vulkan device.
     NvidiaVulkan,
+    /// The code of this mod.
+    Mod(String),
+    /// This mod ("" not named) replaces functions of the game where the build does not follow it.
+    ModRefused(String),
 }
 
-/// Why: the first that holds of the game's files, Vulkan, the window (before play), memory, the graphics driver; an
-/// unclean end with nothing else known was ended from outside (or out of memory, when the start warned of it).
+/// Why: the first that holds of a mod's code, the game's files, Vulkan, the window (before play), memory, the graphics
+/// driver; an unclean end with nothing else known was ended from outside (or out of memory, when the start warned of
+/// it).
 pub fn cause(v: Verdict, r: &Record, f: &LogFacts, exit: Exit) -> Cause {
+    if let Some(name) = &f.mod_refused {
+        return Cause::ModRefused(name.clone());
+    }
+    if !f.stopped_in_mod.is_empty() {
+        return Cause::Mod(f.stopped_in_mod.clone());
+    }
     if f.files && !f.map {
         return Cause::Files;
     }
@@ -618,10 +650,31 @@ pub fn headline(what: &str, stage: Stage) -> String {
     if when.is_empty() { what.to_string() } else { format!("{what} {when}") }
 }
 
+/// A mod's name for the player: one added by hand is known by its folder's name, before which the lists' id has `local/`.
+fn shown(name: &str) -> &str {
+    name.strip_prefix("local/").unwrap_or(name)
+}
+
 impl Cause {
     /// As the window says it.
-    pub fn text(self) -> &'static str {
-        match self {
+    pub fn text(&self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Cause::Mod(name) => {
+                return Cow::Owned(format!(
+                    "The game stopped in the code of the mod \"{}\". Turn the mod off or update it, then build the game \
+                     again with the Longshot Launcher: a mod's code stays in the game until it is built again. If the mod \
+                     is up to date, report this: Longshot may have built its code wrong.",
+                    shown(name)
+                ));
+            }
+            Cause::ModRefused(name) => {
+                let who =
+                    if name.is_empty() { "One of your mods".into() } else { format!("The mod \"{}\"", shown(name)) };
+                return Cow::Owned(format!(
+                    "{who} replaces functions of the game in a way Longshot doesn't support. The game was stopped before it \
+                     opened your save. Turn the mod off, then build the game again with the Longshot Launcher."
+                ));
+            }
             Cause::Files => {
                 "Longshot's game files are missing or don't match each other. Build the game again with the Longshot Launcher."
             }
@@ -665,13 +718,13 @@ impl Cause {
                  stopped it, often for running out of memory."
             }
             Cause::Unknown => "An unexpected error.",
-        }
+        })
     }
 }
 
 /// The window's text: what happened and when, why, and what Report manually (and Report automatically, when `send`)
 /// does.
-pub fn message(v: Verdict, stage: Stage, cause: Cause, send: bool) -> String {
+pub fn message(v: Verdict, stage: Stage, cause: &Cause, send: bool) -> String {
     let headline =
         headline(if v == Verdict::Start { "Longshot stopped" } else { "Longshot closed unexpectedly" }, stage);
     format!(

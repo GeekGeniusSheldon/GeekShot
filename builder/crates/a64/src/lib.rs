@@ -18,12 +18,14 @@
 mod bitmask;
 mod decode;
 mod kind;
+mod pairs;
 pub mod print;
 mod simd;
 
 pub use bitmask::decode_bit_masks;
 pub use decode::decode;
 pub use kind::Kind;
+pub use pairs::page_adds;
 pub use simd::*;
 
 /// A general register number, 0 to 31. What 31 means (SP or the zero register) is the instruction's: each field says.

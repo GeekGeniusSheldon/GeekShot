@@ -373,17 +373,24 @@ The other unsafe code route is the one emulator mods already use, and it needs n
   game's `subsdk0` and before `sdk`, which moves up; a mod's `subsdk0` loads after the game's, not in its place),
   relocated and bound as the game's, translated, and started in that order. A module made for the console, linked at
   its address there, works unchanged. A `BL` in it whose return address nothing reads (a helper that jumps back into its
-  caller instead of returning) is built as a `B`, as it runs on the console; the build log names it. Two mods that are
-  on with a module of one name (`subsdk9` twice): the later in the list loads, as the console loads one file of a name;
-  the earlier one's module is left out, and its mod's code patches with it, since they branch to that place. A module is
-  **left out**, with why, when the build cannot take it: it is not a
-  module the loader reads, its layout or a relocation cannot be placed, it uses a system call the host does not have,
+  caller instead of returning) is built as a `B`, as it runs on the console; the build log names it. The build finds the
+  module's functions by its calls, symbols, relocations, unwind table and the addresses its code makes (`adr`, or `adrp`
+  and an `add` of the register it wrote); an address worked out any other way, such as from a table of offsets or with
+  the `add` past a switch, may have no code, and the game stops when it is called ("an address with no function").
+  Replacing a function the game imports by writing its import slot works only for a slot the translated code still
+  reads as it runs: most are followed when the game is built, and a module that changes one of those as it starts stops
+  the game there, with the mod named. Two mods that are on with a module of one name (`subsdk9` twice): the later in
+  the list loads, as the console loads one file of a name; the earlier one's module is left out, and its mod's code
+  patches with it, since they branch to that place. A module is **left out**, with why, when the build cannot take it:
+  it is not a module the loader reads, its layout or a relocation cannot be placed, it uses a system call the host does
+  not have,
   or it imports a symbol nothing placed before it exports. One that makes or maps code memory at its start-up
   (exlaunch and the like write branches into the game's code then, and translated code has none to write into) is one
   of those. Running such a start-up at build time is deferred: the module is left out with that reason, in the build's
   log and on the Mods tab. A replacement `main`, `sdk` or `rtld`
   is never loaded. The mod's page in the Mods tab says for each module, on its Code modules line, "built in", "waits
-  for a build" or "left out" (`exefs_modules.txt` in the game folder).
+  for a build" or "left out" (`exefs_modules.txt` in the game folder). When the game stops at an address in a module,
+  the crash window and the log's `FATAL:` line name the mod.
 
 The game presents them as it presents a mod's own sites: the same warning, the same acceptance by hash, the same
 "Waits for a build" and Restart to apply ([the loader's contract](../dev/reference/mods.md)). A mod that

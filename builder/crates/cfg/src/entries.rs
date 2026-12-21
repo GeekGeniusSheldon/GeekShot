@@ -2,13 +2,14 @@
 //! relocated code addresses, BL targets, init array, the targets of a mod module's BLs the image builder wrote as B,
 //! and a mod module's MOVZ+MOVK constant added to another register and called or jumped to, when it is a 4-aligned
 //! offset in main), the code addresses the code takes with ADR or ADRP+ADD outside the unwind-covered functions, the
-//! host's functions (the image's hooks), the `.eh_frame_hdr` starts and the symbol names.
+//! host's functions (the image's hooks), the `.eh_frame_hdr` starts and the symbol names. A mod module's ADRP and ADD
+//! are paired as far apart as the code goes from one to the other (`far_address_refs`).
 
 use crate::classify::{Kind, adr, adrp, bl_target, writes};
 use crate::module::{self, ModuleInfo, RelocKind};
 use crate::walk::Inputs;
 use image::Image;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 /// The modules' tables could not be read.
@@ -23,8 +24,10 @@ pub fn modules(image: &Image) -> Result<Vec<ModuleInfo>, Error> {
 pub fn inputs(image: &Image) -> Result<Inputs, Error> {
     let modules = modules(image)?;
     let mut entries = candidates(image, &modules);
-    entries.extend(module_address_refs(image, &modules));
-    let hooks = image.hooks().iter().map(|h| (h.addr, h.name.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let spans = unwind_spans(image, &modules);
+    entries.extend(code_address_refs(image, &spans));
+    entries.extend(far_address_refs(image, &modules, &spans));
+    let hooks = image.hooks().iter().map(|h| (h.addr, h.name.clone())).collect::<BTreeMap<_, _>>();
     entries.extend(hooks.keys().copied());
     let mut eh_starts: Vec<u64> = modules.iter().flat_map(|m| m.eh_funcs.iter().map(|f| m.base + f)).collect();
     eh_starts.sort_unstable();
@@ -33,9 +36,36 @@ pub fn inputs(image: &Image) -> Result<Inputs, Error> {
 
 /// The code addresses taken with ADR or ADRP+ADD, using the modules' unwind spans to exclude interior labels.
 pub fn module_address_refs(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
+    code_address_refs(image, &unwind_spans(image, modules))
+}
+
+/// Every module's unwind spans, by start.
+fn unwind_spans(image: &Image, modules: &[ModuleInfo]) -> Vec<Range<u64>> {
     let mut spans: Vec<_> = modules.iter().flat_map(|m| module::fde_spans(image, m)).collect();
     spans.sort_by_key(|r| (r.start, r.end));
-    code_address_refs(image, &spans)
+    spans
+}
+
+/// The 4-aligned code addresses the mods' modules make with an ADRP and an ADD anywhere the code goes from it but past
+/// a switch ([`a64::page_adds`]), without the ones strictly inside one of `spans`, as [`code_address_refs`]. A
+/// module without an unwind table may have no other sign of a function it only takes the address of. The code of the
+/// game's own modules, which have theirs, is not read for them.
+fn far_address_refs(image: &Image, modules: &[ModuleInfo], spans: &[Range<u64>]) -> BTreeSet<u64> {
+    let mut found = BTreeSet::new();
+    for m in modules.iter().filter(|m| is_mod_module(&m.name)) {
+        let word = |at: u64| if m.text.contains(&at) { image.word(at) } else { None };
+        for pc in m.text.clone().step_by(4) {
+            let Some(w) = word(pc) else { continue };
+            let Some(page) = adrp(w, pc) else { continue };
+            let adds = a64::page_adds(pc, a64::Reg((w & 31) as u8), word);
+            found.extend(adds.into_iter().map(|add| page.wrapping_add(add)));
+        }
+    }
+    found.retain(|&t| image.in_code(t));
+    if !found.is_empty() {
+        drop_inside(&mut found, spans);
+    }
+    found
 }
 
 /// The image builder's entry candidates (each module's code start, DT_INIT and DT_FINI, its unwind starts, its
@@ -80,7 +110,7 @@ pub fn candidates(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
 
 /// A mod's module, named `mod<digits>.<file>` by [`game_files::modules::load`]. The game's own code is not scanned: a
 /// constant there would cut one of its functions.
-fn is_mod_module(name: &str) -> bool {
+pub fn is_mod_module(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("mod") else { return false };
     let Some((digits, tail)) = rest.split_once('.') else { return false };
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && !tail.is_empty()

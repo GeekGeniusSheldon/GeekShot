@@ -1379,7 +1379,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         Some(p) => {
             let npdm =
                 files::Npdm::parse(&std::fs::read(p).at(p)?).map_err(|e| Error::format(p.display().to_string(), e))?;
-            out.push(("image.c".into(), files::image_c(&s.image, &npdm)));
+            out.push(("image.c".into(), files::image_c(&s.image, &npdm, &s.plan)));
         }
         None => {
             fsx::remove_file(&o.gen_dir.join("image.c"))?;

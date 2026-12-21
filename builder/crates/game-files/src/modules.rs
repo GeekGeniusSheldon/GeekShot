@@ -28,7 +28,8 @@
 //! A replacement `main`, `sdk` or `rtld` is never loaded: it would be the game's own code.
 //!
 //! What became of each is `exefs_modules.txt` in the game folder ([`list_text`]), which the game reads for the Mods
-//! tab: "built in", "waits for a build" (a file the list does not have with these bytes), or "left out" with why.
+//! tab: "built in", "waits for a build" (a file the list does not have with these bytes), or "left out" with why; and
+//! as it stops, for which module an address is in (host/mod_module.h).
 
 use crate::nso::Nso;
 use crate::patches::{self, fnv32};
@@ -76,6 +77,9 @@ pub struct ModuleFile {
     pub built: bool,
     /// Why not, when it is not.
     pub note: String,
+    /// Where the image has it: its base and its size, in bytes (`image::build::take_modules`; `None` before that, and
+    /// for one left out). The game names the mod by it when it stops in the module's code (`host/mod_module.h`).
+    pub place: Option<(u64, u64)>,
     /// The file.
     pub path: PathBuf,
 }
@@ -287,6 +291,7 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
                 hash: format!("{:08x}", fnv32(&raw)),
                 built,
                 note,
+                place: None,
                 path: p,
             });
         }
@@ -349,15 +354,17 @@ pub fn one_of_a_name(
     left
 }
 
-/// `exefs_modules.txt`: a line a module file (mod, file, FNV-1a, `built` or `left`, note).
+/// `exefs_modules.txt`: a line a module file (mod, file, FNV-1a, `built` or `left`, note, and where the image
+/// has it: base and size, empty for one left out).
 pub fn list_text(files: &[ModuleFile]) -> String {
     let mut out = String::from(
         "# The mods' code modules this game was built with (longshot-builder): mod, file, FNV-1a of its bytes, built or \
-         left, note\n",
+         left, note, its base and size in the image\n",
     );
     for f in files {
+        let (base, size) = f.place.map_or_else(Default::default, |(b, s)| (format!("{b:x}"), format!("{s:x}")));
         out.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{base}\t{size}\n",
             f.mod_name,
             f.file,
             f.hash,
@@ -395,6 +402,7 @@ mod tests {
             hash: "0".into(),
             built,
             note: if built { String::new() } else { "its own reason".into() },
+            place: None,
             path: PathBuf::from(m).join("exefs").join(file),
         };
         let patch = |m: &str, kind: patches::Kind| patches::PatchFile {
@@ -463,6 +471,11 @@ mod tests {
         assert_eq!(loaded[0].name, "mod0.subsdk9");
         let text = list_text(&got);
         assert!(text.lines().nth(1).unwrap().starts_with("a\tsubsdk9\t") && text.contains("\tbuilt\t"));
+        // (where the image has it, for the line the game stops with: none before the image places it)
+        assert!(text.lines().nth(1).unwrap().ends_with("\tbuilt\t\t\t"), "{text}");
+        let mut got = got;
+        got[0].place = Some((0x84fa_0000, 0x3_f000));
+        assert!(list_text(&got).lines().nth(1).unwrap().ends_with("\tbuilt\t\t84fa0000\t3f000"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -124,19 +124,20 @@ fn relocated(nso: &Nso) -> impl Iterator<Item = u64> + '_ {
 }
 
 /// The addresses the ADR or ADRP `insn` at `pc` takes, each with whether it is ADRP's page alone: ADR's, ADRP's page,
-/// and its sum with an ADD of the page's register in the next four instructions.
+/// and its sum with each ADD of the page's register the code reaches with it ([`a64::page_adds`]) or in the next four
+/// instructions, whatever is between (code that breaks the calling convention may still have the page after a call).
 fn adr_refs(nso: &Nso, text: &Range<u64>, pc: u64, insn: &Insn) -> Vec<(u64, bool)> {
     let (Some(v), Insn::Adr { page, rd, .. }) = (insn.adr_target(pc), insn) else { return Vec::new() };
     let mut refs = vec![(v, *page)];
     if *page {
-        for next in (pc + 4..text.end.min(pc + 20)).step_by(4) {
-            if let Some(Insn::AddSubImm { sub: false, rn, imm12, shift12, .. }) =
-                a64::decode(le32(&nso.image, next as usize))
-                && rn == *rd
-            {
-                refs.push((v.wrapping_add(u64::from(imm12) << if shift12 { 12 } else { 0 }), false));
+        let word = |at: u64| (text.contains(&at) && at.is_multiple_of(4)).then(|| le32(&nso.image, at as usize));
+        let near = (pc + 4..=pc + 16).step_by(4).filter_map(|at| match a64::decode(word(at)?)? {
+            Insn::AddSubImm { sub: false, rn, imm12, shift12, .. } if rn == *rd => {
+                Some(u64::from(imm12) << if shift12 { 12 } else { 0 })
             }
-        }
+            _ => None,
+        });
+        refs.extend(a64::page_adds(pc, *rd, word).into_iter().chain(near).map(|add| (v.wrapping_add(add), false)));
     }
     refs
 }
@@ -305,6 +306,49 @@ mod tests {
         // 16); add x8, x8, #0x780 (the field at bit 16); and x8, x8, #0x7fffffff (bit 10's); ldr x9, [sp, #0xf0]
         // (bit 10's); b -0x18)
         assert_eq!(unlinked(&[0x529e_7808, 0x911e_0108, 0x9240_7908, 0xf940_7be9, 0x17ff_fffa]).0, [8]);
+    }
+
+    /// A module that makes `address` with an ADD six after its ADRP: `adrp x0, #0`, five nops, `add x1, x0, #address`,
+    /// `ret`, then the hook at +0x20 (its call at +0x28, its way out at +0x30) and the helper at +0x38, which jumps back
+    /// into that way out.
+    fn far_address(address: u32) -> Nso {
+        started([0x9000_0000, NOP, NOP, NOP, NOP, NOP, 0x9100_0001 | address << 10, RET])
+    }
+
+    /// [`far_address`]'s module with this code before the hook.
+    fn started(start: [u32; 8]) -> Nso {
+        let mut m = module(&[]);
+        let hook = [STP, 0x9100_03fd, BL_HELPER, NOP, 0xa8c1_7bfd, RET, 0x17ff_fffe];
+        let words = start.into_iter().chain(hook);
+        let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();
+        m.image[..bytes.len()].copy_from_slice(&bytes);
+        m
+    }
+
+    #[test]
+    fn an_address_made_far_apart_counts_as_one_made_together() {
+        // (the hook only that address reaches: its call is jumped to as any other hook's)
+        assert_eq!(unlink(&mut far_address(0x20)), [0x28]);
+        // (the address after the call taken: the call stays)
+        let mut m = far_address(0x2c);
+        m.eh_funcs = vec![0x20];
+        assert_eq!(unlink(&mut m), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn an_address_a_system_call_comes_between_is_none() {
+        // (adrp x0, #0; svc #0x2c, which answers in x0; add x1, x0, #0x2c: no address of the code, so the hook's call goes)
+        let mut m = started([0x9000_0000, NOP, 0xd400_0581, NOP, NOP, NOP, 0x9100_0001 | 0x2c << 10, RET]);
+        m.eh_funcs = vec![0x20];
+        assert_eq!(unlink(&mut m), [0x28]);
+    }
+
+    #[test]
+    fn an_address_whose_page_a_call_should_have_lost_counts_too() {
+        // (adrp x0, #0; blr x9; add x1, x0, #0x2c: the address after the hook's call, for code that knows x0 is kept)
+        let mut m = started([0x9000_0000, 0xd63f_0120, 0x9100_0001 | 0x2c << 10, NOP, NOP, NOP, NOP, RET]);
+        m.eh_funcs = vec![0x20];
+        assert_eq!(unlink(&mut m), Vec::<u64>::new());
     }
 
     #[test]
