@@ -618,14 +618,14 @@ fits a steady square around the slice's bounding sphere on whole texels. The log
 cascade is <n> m a side` when the size changes.
 
 The shadow maps' depth bias and the tree shadows' smoothing are the same mod's settings for the run, through
-`gfx.programs` (the renderer adds no bias of its own and knows no program): `LONGSHOT_SET=system/shadows:<key>=<value>`.
+`gfx.programs` (the renderer knows no program, and adds one bias of its own: `RX_VK_SUN_JITTER_BIAS`, where no mod sets one): `LONGSHOT_SET=system/shadows:<key>=<value>`.
 They were the switches `RX_VK_SHADOW_BIAS`, `RX_VK_CASCADE_BIAS` (and its log, `RX_VK_LOG_CASCADE_BIAS`),
 `RX_VK_MASK_BLEND` and `RX_VK_MASK_RADIUS`, which are gone.
 
 | Setting | What it does |
 |---|---|
 | `character_shadow_bias=<units>,<slope>` | The bias added to the characters' own shadow maps (square, depth only, 768 and less): 250000,0 by default, or Link and the ferns shadow themselves black in the shade. Units 0 or less: the game's alone |
-| `sun_shadow_bias=<units>,<slope>` | The bias added to every sun cascade (square, depth only, past 768). Unset: 3,4 on cascades past 4096 only (Highest on a picture wider than 16:9, issue 2274); `0,0`: the game's alone |
+| `sun_shadow_bias=<units>,<slope>` | The bias added to every sun cascade (square, depth only, past 768). Unset: 3,4 on cascades past 4096 only (Highest on a picture wider than 16:9, issue 2274), and on the others the renderer's 0,2 (at 960 internal lines, more at fewer) on solid casters while a temporal upscaler's camera jitter is on (`RX_VK_SUN_JITTER_BIAS`); `0,0`: the game's alone |
 | `tree_shadow_smoothing=<percent>` | The tree-shadow mask's G and B blended with their last result at that share (0 to 95; 85 was the old default), smoothing the streaks over sunlit grass. Off by default: with it on, the GPU hung near Hyrule Castle (2026-11-11) |
 | `tree_shadow_radius=<r>` | Bounds that history by the mask's (2r+1)^2 neighbourhood, 1 to 4; 0 (the default) unbounded. 1 kept nothing |
 

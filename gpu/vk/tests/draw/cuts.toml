@@ -213,6 +213,66 @@ parts = [
   { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
 ]
 
+[sun_fns]
+source = "gpu/vk/vk_draw.cpp"
+block = "float sun_bias_slope("
+
+[[sun_fns.mutant]]
+name = "cut-out casters get the sun bias"
+replace = [
+  ["d.cut_out = true;", ";"],
+]
+
+[sun_state_head]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    const float sun = sun_bias_slope(", "\n"] },
+  { between = ["    if (!dump_on() && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },
+]
+
+[[sun_state_head.mutant]]
+name = "the fast path ignores the sun decision"
+replace = [
+  ["cb.dyn_fast.sun == sun && ", ""],
+]
+
+[sun_gen_hit]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] void dyn_fast_note_gen(" },
+  { block = "inline bool dynamic_state_gen_hit(" },
+]
+
+[[sun_gen_hit.mutant]]
+name = "the generations' fast path ignores the sun decision"
+replace = [
+  ["if (cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)) return false;", ""],
+]
+
+[[sun_gen_hit.mutant]]
+name = "the generations' fast path asks for a bias, not its slope"
+replace = [
+  ["cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)", "(cb.dyn_fast.sun != 0.0f) != (sun_bias_slope(s, at, p, hooks, pipeline_hooks) != 0.0f)"],
+]
+
+[sun_state_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    d.bias[0] = s.poly_offset[1]", "    // (longshot) the mods' depth bias"] },
+  { between = ["    if (sun != 0.0f) d.bias[0]", "    d.cull = "] },
+  { between = [
+    "    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(",
+    "    if (!cb.dyn_valid) vkCmdSetLineWidth",
+  ] },
+  { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
+]
+
+[[sun_state_tail.mutant]]
+name = "the sun bias is never set"
+replace = [
+  ["if (sun != 0.0f) d.bias[0]", "if (false) d.bias[0]"],
+]
+
 [mask_retire]
 source = "gpu/vk/vk_draw.cpp"
 between = [

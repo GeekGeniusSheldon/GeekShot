@@ -89,6 +89,7 @@ void draw(const NvnState& s, const Targets& at) {   // (the same packed state ea
     const program_hooks::Table* hooks = nullptr;
     const bool pipeline_hooks = false;
     const uint64_t hooks_gen = 0;
+    const float sun = 0.0f;   // (sun_jitter_bias.cpp)
 #include "cut/tie_state_head.inc"
     DynState d;
     std::memset(&d, 0, sizeof d);

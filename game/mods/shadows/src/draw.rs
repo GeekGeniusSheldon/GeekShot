@@ -47,10 +47,6 @@ impl Bias {
         };
         (parts.next().is_none() && units.is_finite() && slope.is_finite()).then_some(Self { units, slope })
     }
-
-    fn is_none(self) -> bool {
-        self.units == 0.0 && self.slope == 0.0
-    }
 }
 
 /// The settings that make the hooks, read.
@@ -102,7 +98,8 @@ fn pipeline(target: Value, b: Bias) -> Request {
 }
 
 /// The hooks for the settings, and a line for the log for each setting it could not read (that one's default kept).
-/// One owner for each bias: the renderer adds none of its own.
+/// The renderer adds one of its own to the sun's maps, while an upscaler's camera jitter is on and no hook here matches
+/// them (`gpu/vk/sun_jitter_bias.h`).
 #[must_use]
 pub fn requests(s: &DrawSettings) -> (Vec<Request>, Vec<String>) {
     let mut out = Vec::new();
@@ -135,8 +132,8 @@ pub fn requests(s: &DrawSettings) -> (Vec<Request>, Vec<String>) {
     };
     match sun {
         None => out.push(pipeline(square_depth(Some(SUN_WIDE_PAST + 1), None), SUN_BIAS_WIDE)),
-        Some(b) if !b.is_none() => out.push(pipeline(square_depth(Some(CHARACTER_MAP_MAX + 1), None), b)),
-        Some(_) => {}
+        // (0,0 is hooked too: a bias of a mod's, even none, keeps the renderer's own for the upscalers' jitter off the maps)
+        Some(b) => out.push(pipeline(square_depth(Some(CHARACTER_MAP_MAX + 1), None), b)),
     }
     (out, notes)
 }
@@ -207,8 +204,8 @@ mod tests {
         assert_eq!(target(&r[1]), &json!({ "colors": 0, "depth": true, "square": true, "minSide": 769 }));
         assert_eq!(r[1], pipeline(square_depth(Some(769), None), Bias { units: 1.5, slope: 2.0 }));
         let (r, _) = requests(&DrawSettings { sun_bias: "0,0".into(), ..DrawSettings::default() });
-        assert_eq!(r.len(), 1, "0,0: the game's bias alone, on every cascade");
-        assert_eq!(target(&r[0])["maxSide"], json!(768));
+        assert_eq!(r.len(), 2, "0,0: hooked as no bias, so the renderer adds none for the jitter either");
+        assert_eq!(r[1], pipeline(square_depth(Some(769), None), Bias { units: 0.0, slope: 0.0 }));
     }
 
     #[test]

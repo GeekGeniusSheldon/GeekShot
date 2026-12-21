@@ -955,7 +955,8 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    mod, hiding mist leaves fluid simulation and simulated turf running. The mod retries the batch while
    Hide ground mist is on and slots are unavailable.
    A *pipeline* hook: a depth bias, by program or by the targets' shape, added to the game's (or in its place); the
-   renderer adds no shadow bias of its own (the Shadows system mod's are
+   renderer adds one shadow bias of its own, on the sun's maps no hook matches while an upscaler's camera jitter is on
+   (`gpu/vk/sun_jitter_bias.h`; the Shadows system mod's are
    hooks by shape: the characters' maps, square and depth only up to 768; the sun's past 4096, or past 768 when set). A
    *constant* hook adjusts one positive, finite float in the GPU copy of a program's uniform buffer (3 to 18) during `uniform_range`. A power of 1 multiplies by the factor and −1 divides by it. Native system mods can also set a minimum (power 0). Grass uses this for the flower update so it can leave the shared foliage view alone. An *after-draw* effect is a
    screen effect at `GAME_PASS_AFTER_DRAW` with its program (`GamePass.program`): at the end of each of that program's

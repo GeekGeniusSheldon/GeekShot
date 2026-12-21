@@ -86,6 +86,7 @@
 #include "vk_fsr3.h"          // (AMD FSR 3.1 in the gameplay upscale's place)
 #include "vk_fsr3_inputs.h"
 #include "jitter_tie_bias.h"   // (dynamic_state: the see-through effects laid on a surface, with the jitter on)
+#include "sun_jitter_bias.h"   // (dynamic_state: the sun's shadow maps, with the jitter on)
 #include "reactive_policy.h"
 #include "upscaler_rows.h"
 #include "linux_pressure.h"
@@ -9559,6 +9560,7 @@ struct DynFast {
     uint32_t wm0 = 0, wm_n = 0;
     uint64_t hooks_gen = 0;   // (the pipeline hooks' generation it was made under; 0 none)
     bool tie = false;         // (the tie bias was on for it: tie_bias_wanted)
+    float sun = 0.0f;         // (the sun maps' jitter bias it had, 0 none: sun_bias_slope)
     uint64_t dyn_gen = 0;
     uint64_t rt_serial = ~0ull;
     uint64_t tex_dgen = 0;
@@ -9911,6 +9913,35 @@ bool tie_bias_wanted(const NvnState& s, const Targets& at, const Program& p, con
     return jitter_tie::wanted(t);
 }
 
+/// (longshot) The slope of the sun maps' jitter bias for the draw, 0 for none (sun_jitter_bias.h). As tie_bias_wanted: the packed state holds
+/// neither the jitter nor the program, so the fast path compares it too. The targets' shape first: few draws pass it
+float sun_bias_slope(const NvnState& s, const Targets& at, const Program& p, const program_hooks::Table* hooks,
+                     bool pipeline_hooks) {
+    if (!sun_jitter::sun_map(at.n, at.depth && at.depth_format == VK_FORMAT_D16_UNORM, at.width, at.height)) return 0.0f;
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_SUN_JITTER_BIAS");
+        return !(e && env_value_off(e));
+    }();
+    if (!on) return 0.0f;
+    struct Seen { uint64_t frame; uint32_t lines; };   // (the jittered scene's height, 0 with no jitter)
+    static thread_local Seen seen{~0ull, 0};
+    if (const uint64_t now = texture_frame_no(); seen.frame != now) {   // (once a frame on each thread: the samples take a lock)
+        const uint32_t chain = temporal_jitter_sample().height;
+        seen = {now, chain ? chain : fsr3_inputs::jitter_sample().height};
+    }
+    sun_jitter::Draw d;
+    d.jittered = seen.lines != 0;
+    if (!d.jittered) return 0.0f;
+    d.own_bias = s.poly.offset_en != 0 && (s.poly_offset[0] != 0.0f || s.poly_offset[1] != 0.0f);
+    if (pipeline_hooks && !d.own_bias) {   // (a mod's bias for it: the mod's choice stands, a zero one too)
+        program_hooks::Bias b{0.0f, 0.0f, 0.0f, false};
+        d.own_bias = hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b);
+    }
+    for (const Stage& st : p.stages)
+        if (st.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT && !st.info.texture_descriptors.empty()) d.cut_out = true;
+    return sun_jitter::wanted(d) ? sun_jitter::slope(seen.lines) : 0.0f;
+}
+
 /// (longshot) Whether a draw restarts its primitives: the game's primitive restart, for the topologies Vulkan restarts (a
 /// list, points or patches restart nothing: their restart is left off). The dynamic state's, and the widening of 8-bit indices
 /// keeps 0xFF a restart (0xFFFF) by it (u8_indices_widened), so a widened draw restarts where the 8-bit one does
@@ -9946,6 +9977,7 @@ inline bool dynamic_state_gen_hit(const NvnState& s, const Targets& at, VkPrimit
     const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
     if (cb.dyn_fast.hooks_gen != hooks_gen) return false;
     if (cb.dyn_fast.tie != tie_bias_wanted(s, at, p, hooks, pipeline_hooks)) return false;
+    if (cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)) return false;
     Pass& ps = pass();
     ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
     FINE_N(FC_DYN_FAST, 1);
@@ -9968,8 +10000,9 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     const bool pipeline_hooks = hooks && !hooks->pipelines.empty();
     const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
     const bool tie = tie_bias_wanted(s, at, p, hooks, pipeline_hooks);   // (the packed state does not hold it: compared too)
+    const float sun = sun_bias_slope(s, at, p, hooks, pipeline_hooks);   // (the same)
     if (!dump_on() && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
-        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.nb == nb &&
+        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.sun == sun && cb.dyn_fast.nb == nb &&
         dyn_same(df, kDynF, du, kDynU, db, nb, cb.dyn_fast.fp, cb.dyn_fast.up, cb.dyn_fast.raw)) {
         ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;   // (the pass trace still sees the masks)
         FINE_N(FC_DYN_FAST, 1);
@@ -10016,6 +10049,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
             d.bias[0] = b.constant, d.bias[1] = b.clamp, d.bias[2] = b.slope, d.bias_en = b.on;
     }
+    if (sun != 0.0f) d.bias[0] = 0.0f, d.bias[1] = 0.0f, d.bias[2] = sun, d.bias_en = VK_TRUE;
     d.cull = sw().no_cull ? VK_CULL_MODE_NONE
            : s.poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT
            : s.poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT
@@ -10139,7 +10173,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     }
     cb.dyn = d;
     cb.dyn_valid = true;
-    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen, cb.dyn_fast.tie = tie;
+    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen, cb.dyn_fast.tie = tie, cb.dyn_fast.sun = sun;
     std::memcpy(cb.dyn_fast.fp, df, sizeof df);
     std::memcpy(cb.dyn_fast.up, du, sizeof du);
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);

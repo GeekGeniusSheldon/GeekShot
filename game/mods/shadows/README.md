@@ -22,7 +22,8 @@ through `gfx.programs` (`src/draw.rs`; they were the renderer's switches `RX_VK_
 
 - `character_shadow_bias` (text, `250000,0`): a depth bias `<units>,<slope>` on the characters' shadow maps (square,
   depth only, 768 and less).
-- `sun_shadow_bias` (text, empty): the same on the sun's cascades (past 768); empty is 3,4 past 4096 only, `0,0` none.
+- `sun_shadow_bias` (text, empty): the same on the sun's cascades (past 768); empty is 3,4 past 4096 only (the renderer adds a slope on
+  the others while an upscaler's camera jitter is on), `0,0` none.
 - `tree_shadow_smoothing` (slider 0 to 95 %, 0): the tree-shadow pass's mask (`3427a1dbefd5e02c`, its G and B) blended
   with its last result. Off by default (a GPU hang near Hyrule Castle with it on, 2026-11-11).
 - `tree_shadow_radius` (slider 0 to 4, 0): that history bounded by a (2r+1)^2 neighbourhood.
