@@ -523,6 +523,20 @@ void run(const std::string& test) {
         dev.null_descriptor = true;
         nvn_view v{44}; assert(!get(tex, &v)); assert(!get(tex, &v, true));
         assert(creates == 0 && lookups == 0 && writes == 0);
+    } else if (test == "unsupported-carrier") {   // (the view's format is the one checked: RGB32F has no texel buffers here, its
+        // R32_UINT carrier has, and the carrier's plan gets its view, uniform and storage, with or without nullDescriptor;
+        // the view RGB32F itself, 12 bytes a texel as the carrier's 3 elements)
+        nvn_view v{VK_FORMAT_R32G32B32_SFLOAT};
+        for (const bool null_descriptor : {true, false})
+            for (const bool storage : {false, true}) {
+                dev.null_descriptor = null_descriptor;
+                texel_codec::Plan p{};   // (the plan TexelDesc's rule 5 makes on such a device: the 4-byte carrier, 3 a texel)
+                p.view = VK_FORMAT_R32_UINT, p.codec = texel_codec::carrier_codec(VK_FORMAT_R32G32B32_SFLOAT);
+                p.elements = 3, p.element_bytes = 4;
+                const VkBufferView a = texel_buffer_view(&tex, &v, storage, p);
+                assert(a && live.at(a).format == VK_FORMAT_R32_UINT && live.at(a).buffer != handle<VkBuffer>(9));
+            }
+        assert(dummy_buffers == 0 && writes == 2);
     } else if (test == "unsupported-dummy") {   // (no nullDescriptor: a valid view, never VK_NULL_HANDLE, VUID 02995)
         nvn_view v{44}; const VkBufferView a = get(tex, &v), s = get(tex, &v, true);
         assert(a && a == s && live.at(a).format == VK_FORMAT_R32_SFLOAT && live.at(a).buffer == handle<VkBuffer>(9));
@@ -602,7 +616,8 @@ static int run_case(const char* name) { return fixture::run(name), 0; }
 TEST_CASE("texel buffer views: cached by binding, released with their import, failures not cached for good") {
   for (const char* c : {"healthy", "remap", "offset", "format", "range", "liveness", "late-map", "host-oom", "device-oom", "other-error",
                         "registry-commit", "view-commit", "cached-after-failure", "independent", "retirement", "eviction", "reuse-handle",
-                        "storage", "alignment", "zero-limit", "clamped-range", "invalid", "unsupported", "unsupported-dummy", "concurrent"}) {
+                        "storage", "alignment", "zero-limit", "clamped-range", "invalid", "unsupported", "unsupported-carrier", "unsupported-dummy",
+                        "concurrent"}) {
     const SelfRun r = run_self(c);
     CHECK_MESSAGE(r.status == 0, c, ": ", r.out);
   }

@@ -8012,12 +8012,13 @@ VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage
     uint64_t size = 0;
     if (!texel_buffer_extent(t, v, &f, &bpb, &size)) return VK_NULL_HANDLE;
     {   // (a format the device has no texel buffers of, e.g. some 3-component ones: no view rather than an invalid one; a
-        // dummy view where the device has no null descriptor)
-        if (!(format_props(f).bufferFeatures & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
+        // dummy view where the device has no null descriptor. The format checked is the view's: a carrier or an alias can be
+        // viewed where the texture's own format (f) cannot, as RGB32F's R32_UINT carrier; without codecs the two are one)
+        if (!(format_props(plan.view).bufferFeatures & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
             static std::atomic<int> logged{0};
             if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-                logf("vk: texel buffer of format %d (%s) not supported by the device: unbound", (int)f, storage ? "storage" : "uniform");
-            return dev.null_descriptor ? VK_NULL_HANDLE : dummy_texel_view(f);
+                logf("vk: texel buffer of format %d (%s) not supported by the device: unbound", (int)plan.view, storage ? "storage" : "uniform");
+            return dev.null_descriptor ? VK_NULL_HANDLE : dummy_texel_view(plan.view);
         }
     }
     // (a formatted store into it: textures over that memory are uploaded again once the GPU is done)

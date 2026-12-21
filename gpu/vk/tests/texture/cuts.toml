@@ -409,6 +409,10 @@ block = "void release_texel_buffer_views("
 source = "gpu/vk/vk_texture.cpp"
 block = "VkBufferView texel_buffer_view("
 
+[[tbo_view.mutant]]
+name = "the texture's own format checked for texel buffers, not the view's"
+replace = [["if (!(format_props(plan.view).bufferFeatures", "if (!(format_props(f).bufferFeatures"]]
+
 [tbo_dead_import]
 source = "gpu/vk/vk_memory.cpp"
 block = "struct DeadImport {"
