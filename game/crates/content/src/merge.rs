@@ -636,6 +636,8 @@ struct PutOne {
     data: Vec<u8>,
     /// A member the pack lacks is not added (a carrier other than the archive a member file names).
     only_replace: bool,
+    /// The layer of the member file whose bytes these are (`None`: a patch's).
+    layer: Option<usize>,
 }
 
 /// Members as [`sarc::put`] takes them.
@@ -828,10 +830,17 @@ impl Step<'_, '_, '_> {
         sarc::find(&served.0, member.as_bytes()).ok()?.first().map(|d| d.to_vec())
     }
 
-    fn put(&mut self, pack: &str, member: &str, data: Vec<u8>, only_replace: bool) {
+    fn put(&mut self, pack: &str, member: &str, data: Vec<u8>, only_replace: bool, layer: Option<usize>) {
         let e = self.puts.entry(layers::key(pack)).or_insert_with(|| (pack.to_owned(), BTreeMap::new()));
-        let only_replace = e.1.get(member).map_or(only_replace, |p| p.only_replace && only_replace);
-        e.1.insert(member.to_owned(), PutOne { data, only_replace });
+        let prev = e.1.get(member);
+        let only_replace = prev.map_or(only_replace, |p| p.only_replace && only_replace);
+        let layer = layer.or_else(|| prev.and_then(|p| p.layer));
+        e.1.insert(member.to_owned(), PutOne { data, only_replace, layer });
+    }
+
+    /// The member put in a pack this step already: its member file's layer, and whether it is only replaced.
+    fn put_one(&mut self, pack: &str, member: &str) -> Option<&mut PutOne> {
+        self.puts.get_mut(&layers::key(pack))?.1.get_mut(member)
     }
 
     /// The top layer of a pack, when it is a mod's copy that changes `member` from the game's (a mod lower in the list
@@ -1216,28 +1225,33 @@ impl Step<'_, '_, '_> {
     }
 
     /// The member files: each member's last layer's file into the archive it names (added there when it lacks it) and
-    /// into every game pack that carries it.
+    /// into every game pack that carries it. Two mods' files of one member through different archives: the lower
+    /// one's goes into each pack both reach, whichever archive each names (the archive the upper one names still has
+    /// the member added, with the lower one's bytes).
     fn members(&mut self, parts: &Parts) {
         let mut by: BTreeMap<(String, String), Vec<&MemberFile>> = BTreeMap::new();
         for m in &parts.members {
             self.count(m.layer).members += 1;
             by.entry((layers::key(&m.archive), m.member.clone())).or_default().push(m);
         }
-        for ((_, member), mut files) in by {
-            files.sort_by_key(|m| m.layer);
+        let mut groups: Vec<_> = by
+            .into_iter()
+            .map(|(k, mut files)| {
+                files.sort_by_key(|m| m.layer);
+                (k, files)
+            })
+            .collect();
+        // (the lowest in the list first; a pack a lower layer put the member in is not given a higher one's)
+        groups.sort_by_key(|(_, files)| std::cmp::Reverse(files.last().map_or(0, |m| m.layer)));
+        for ((_, member), files) in groups {
             let Some(&last) = files.last() else { continue };
-            for lost in &files[..files.len() - 1] {
-                self.count(lost.layer).members_unused += 1;
-                let line = format!(
-                    "{}'s {}/{member} is not used: {} (lower in the list) puts its own in",
-                    (self.names)(lost.layer),
-                    lost.archive,
-                    (self.names)(last.layer)
-                );
-                self.say(&line);
-            }
+            let lost = &files[..files.len() - 1];
             let Some(data) = self.rom.host(&last.host, false) else {
                 self.count(last.layer).members_unused += 1;
+                if !lost.is_empty() {
+                    let own = format!("{} (lower in the list) puts its own in", (self.names)(last.layer));
+                    self.say_lost(lost, &member, &own);
+                }
                 continue;
             };
             let mut packs: Vec<(String, bool)> = Vec::new();
@@ -1248,17 +1262,45 @@ impl Step<'_, '_, '_> {
             let carriers = self.carriers().get(&member).cloned().unwrap_or_default();
             packs.extend(carriers.into_iter().filter(|p| layers::key(p) != named).map(|p| (p, true)));
             let mut used = false;
+            // (the layers lower in the list that won a pack it would go into, and those packs)
+            let mut won: BTreeMap<usize, Vec<String>> = BTreeMap::new();
             for (pack, only_replace) in packs {
-                // (a mod lower in the list whose whole copy of the pack changes the member wins)
-                if self.pack_changes(&pack, &member).is_some_and(|top| top > last.layer) {
+                // (a mod lower in the list whose whole copy of the pack changes the member wins; so does one whose
+                // member file, through another archive, put the member in this pack: its bytes stay, and the archive
+                // this one names still has the member added when it lacks it. The higher of the two is the one whose
+                // bytes the pack writer ends up writing)
+                let whole = self.pack_changes(&pack, &member).filter(|&top| top > last.layer);
+                let queued = self.put_one(&pack, &member).and_then(|p| {
+                    let top = p.layer.filter(|&top| top > last.layer)?;
+                    p.only_replace &= only_replace;
+                    Some(top)
+                });
+                if let Some(top) = whole.max(queued) {
+                    won.entry(top).or_default().push(pack);
                     continue;
                 }
-                self.put(&pack, &member, data.clone(), only_replace);
+                self.put(&pack, &member, data.clone(), only_replace, Some(last.layer));
                 used = true;
             }
+            let who = if used || won.is_empty() {
+                // (built only when a file of the group lost)
+                if lost.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} (lower in the list) puts its own in", (self.names)(last.layer))
+                }
+            } else {
+                self.winners(&won)
+            };
+            // (the group's other files lost to its last one, or to the layers that beat it in every pack)
+            self.say_lost(lost, &member, &who);
             let c = self.count(last.layer);
             if used {
                 c.members_used += 1;
+            } else if !won.is_empty() {
+                c.members_unused += 1;
+                let line = format!("{}'s {}/{member} is not used: {who}", (self.names)(last.layer), last.archive);
+                self.say(&line);
             } else {
                 c.members_unused += 1;
                 let line = format!(
@@ -1269,6 +1311,27 @@ impl Step<'_, '_, '_> {
                 self.say(&line);
             }
         }
+    }
+
+    /// Member files that lost (`who`: to whom): counted unused, each said.
+    fn say_lost(&mut self, lost: &[&MemberFile], member: &str, who: &str) {
+        for m in lost {
+            self.count(m.layer).members_unused += 1;
+            let line = format!("{}'s {}/{member} is not used: {who}", (self.names)(m.layer), m.archive);
+            self.say(&line);
+        }
+    }
+
+    /// The mods lower in the list that won a member's packs, each with the packs it won.
+    fn winners(&self, won: &BTreeMap<usize, Vec<String>>) -> String {
+        if won.len() == 1
+            && let Some((layer, packs)) = won.iter().next()
+        {
+            return format!("{} (lower in the list) puts its own in {}", (self.names)(*layer), packs.join(", "));
+        }
+        let each: Vec<String> =
+            won.iter().map(|(layer, packs)| format!("{} in {}", (self.names)(*layer), packs.join(", "))).collect();
+        format!("mods lower in the list put their own in: {}", each.join("; "))
     }
 
     /// The patches of one target applied to `base` (a BYML document, a text archive or an event flow): the bytes
@@ -1562,7 +1625,7 @@ impl Step<'_, '_, '_> {
                 self.apply(member, &base, &kept, parts)
             };
             if let Some(made) = made {
-                self.put(&pack, member, made, true);
+                self.put(&pack, member, made, true, None);
             }
         }
     }
@@ -1598,10 +1661,12 @@ impl Step<'_, '_, '_> {
                 }
             }
             let Some(archive) = out.archive else { continue };
-            let mut key = mix_str(mix(SEED, b"longshot pack put 1"), &pack);
+            // (2: whether a member is only replaced is in the key, since it decides whether one the base lacks is added)
+            let mut key = mix_str(mix(SEED, b"longshot pack put 2"), &pack);
             key = mix(key, &mix(SEED, base).to_le_bytes());
             for q in &list {
                 key = mix(mix_str(key, q.name), &mix(SEED, q.data).to_le_bytes());
+                key = mix(key, &[u8::from(q.only_replace)]);
             }
             self.serve(&pack, key, &archive);
         }
@@ -2609,18 +2674,7 @@ mod tests {
         ask: &[&str],
         names: &dyn Fn(usize) -> String,
     ) -> Vec<Option<Vec<u8>>> {
-        let layers = Layers::new();
-        let mut b = layers.builder();
-        for (rel, layer, host) in copies {
-            b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, *layer);
-        }
-        merge(&mut b, parts, rom, Path::new("/g/modcache"), names);
-        ask.iter()
-            .map(|rel| {
-                let e = b.find(&layers::key(rel))?;
-                e.made().map(|m| rom.host(m, false).unwrap())
-            })
-            .collect()
+        run_out(rom, parts, copies, ask, names).1
     }
 
     const OCTOROK: &str = "Param/Octorok.bgyml";
@@ -2816,6 +2870,178 @@ mod tests {
             let pack = p.expect("made");
             assert_eq!(sarc::find(&pack, member.as_bytes()).unwrap()[0], &new[..]);
         }
+    }
+
+    /// Two mods put one member in through two archives that both carry it: the mod lower in the list wins it in every
+    /// pack, whatever the archives' names (either one first by name), and the other's file is said not used.
+    #[test]
+    fn a_member_file_of_the_mod_lower_in_the_list_wins_whichever_archive_it_names() {
+        let member = "Component/Drop/Shared.bgyml";
+        let upper = byml(&[("Drop", Node::Int(5))]);
+        let lower = byml(&[("Drop", Node::Int(9))]);
+        let file = |layer: usize, archive: &str| MemberFile {
+            layer,
+            archive: archive.into(),
+            member: member.into(),
+            host: format!("/mods/{layer}/romfs/{archive}/{member}").into(),
+        };
+        // (the archive the mod above names, the one the mod below names)
+        for (above, below) in
+            [("Pack/Actor/B.pack.zs", "Pack/Actor/A.pack.zs"), ("Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs")]
+        {
+            let mut rom = MemRom::default();
+            let old = byml(&[("Drop", Node::Int(1))]);
+            rom.game.insert("Pack/Actor/A.pack.zs".into(), sarc::build(&[(member, &old)]).unwrap());
+            rom.game.insert("Pack/Actor/B.pack.zs".into(), sarc::build(&[(member, &old)]).unwrap());
+            rom.put(file(0, above).host.to_str().unwrap(), &upper);
+            rom.put(file(1, below).host.to_str().unwrap(), &lower);
+            let parts = Parts { members: vec![file(0, above), file(1, below)], ..Parts::default() };
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            for rel in ["Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs"] {
+                let made = rom.host(b.find(&layers::key(rel)).unwrap().made().unwrap(), false).unwrap();
+                assert_eq!(
+                    sarc::find(&made, member.as_bytes()).unwrap()[0],
+                    &lower[..],
+                    "{above}: {rel}: the lower mod's"
+                );
+            }
+            let counts = |l: usize| (out.counts[&l].members_used, out.counts[&l].members_unused);
+            assert_eq!(counts(0), (0, 1), "{above}: the upper mod's is not used");
+            assert_eq!(counts(1), (1, 0), "{above}");
+        }
+    }
+
+    /// A member file of `layer` naming `archive`, of `member`, at its place under `/mods/<layer>/romfs/`.
+    fn member_file(layer: usize, archive: &str, member: &str) -> MemberFile {
+        MemberFile {
+            layer,
+            archive: archive.into(),
+            member: member.into(),
+            host: format!("/mods/{layer}/romfs/{archive}/{member}").into(),
+        }
+    }
+
+    /// The merge of `parts` over the whole copies `copies`, each layer's mod named by `names`: its counts, and the
+    /// archives served at `ask`.
+    fn run_out(
+        rom: &MemRom,
+        parts: &Parts,
+        copies: &[(&str, usize, &str)],
+        ask: &[&str],
+        names: &dyn Fn(usize) -> String,
+    ) -> (Merged, Vec<Option<Vec<u8>>>) {
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        for (rel, layer, host) in copies {
+            b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, *layer);
+        }
+        let out = merge(&mut b, parts, rom, Path::new("/g/modcache"), names);
+        let served =
+            ask.iter().map(|rel| b.find(&layers::key(rel))?.made().map(|m| rom.host(m, false).unwrap())).collect();
+        (out, served)
+    }
+
+    /// The member files of two mods through two archives, under a mod above both whose whole copy of one of them leaves
+    /// the member out: the upper mod's file is not used, but the archive it names still gets the member added (as on
+    /// `main`), with the lower mod's bytes.
+    #[test]
+    fn a_member_file_that_loses_still_has_the_member_added_to_the_archive_it_names() {
+        let (a, b) = ("Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs");
+        let mut rom = MemRom::default();
+        rom.game.insert(a.into(), sarc::build(&[("x", b"X0"), ("y", b"Y0")]).unwrap());
+        rom.game.insert(b.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        rom.put("/mods/0/A.pack.zs", &sarc::build(&[("y", b"Y0")]).unwrap());
+        rom.put("/mods/1/romfs/Pack/Actor/A.pack.zs/x", b"X1");
+        rom.put("/mods/2/romfs/Pack/Actor/B.pack.zs/x", b"X2");
+        let parts = Parts { members: vec![member_file(1, a, "x"), member_file(2, b, "x")], ..Parts::default() };
+        let (out, served) = run_out(&rom, &parts, &[(a, 0, "/mods/0/A.pack.zs")], &[a, b], &name);
+        for (rel, pack) in [a, b].iter().zip(&served) {
+            let pack = pack.as_ref().unwrap_or_else(|| panic!("{rel} made"));
+            assert_eq!(sarc::find(pack, b"x").unwrap(), [&b"X2"[..]], "{rel}: the lower mod's member");
+        }
+        assert_eq!((out.counts[&1].members_used, out.counts[&1].members_unused), (0, 1));
+    }
+
+    /// The same files made one start with a member added to a pack, the next with it only replaced (its mod names another
+    /// archive): the next start does not serve the first one's archive from the cache.
+    #[test]
+    fn a_pack_whose_member_is_no_longer_added_is_not_taken_from_the_cache() {
+        let (a, b) = ("Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs");
+        let mut rom = MemRom::default();
+        rom.game.insert(a.into(), sarc::build(&[("x", b"X0"), ("y", b"Y0")]).unwrap());
+        rom.game.insert(b.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        // (a whole copy of A without x, and a mod below it that changes y: A is made at both starts)
+        rom.put("/mods/0/A.pack.zs", &sarc::build(&[("y", b"Y0")]).unwrap());
+        rom.put("/mods/3/romfs/Pack/Actor/A.pack.zs/y", b"Y3");
+        rom.put("/mods/1/romfs/Pack/Actor/A.pack.zs/x", b"X1");
+        rom.put("/mods/1/romfs/Pack/Actor/B.pack.zs/x", b"X1");
+        let copies = [(a, 0, "/mods/0/A.pack.zs")];
+        let first = Parts { members: vec![member_file(1, a, "x"), member_file(3, a, "y")], ..Parts::default() };
+        let (_, served) = run_out(&rom, &first, &copies, &[a], &name);
+        assert_eq!(sarc::find(served[0].as_ref().unwrap(), b"x").unwrap(), [&b"X1"[..]], "named: added");
+        let next = Parts { members: vec![member_file(1, b, "x"), member_file(3, a, "y")], ..Parts::default() };
+        let (_, served) = run_out(&rom, &next, &copies, &[a], &name);
+        let pack = served[0].as_ref().unwrap();
+        assert!(sarc::find(pack, b"x").unwrap().is_empty(), "only replaced in a copy without it: not added");
+        assert_eq!(sarc::find(pack, b"y").unwrap(), [&b"Y3"[..]]);
+    }
+
+    /// A member file whose pack is also served whole by a mod lower in the list, while a mod lower still puts the member
+    /// in through another archive: the mod whose bytes are written is credited, not the whole copy's.
+    #[test]
+    fn a_member_file_credits_the_mod_whose_bytes_are_written() {
+        let (a, b) = ("Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs");
+        host_sys::fake::reset();
+        let mut rom = MemRom::default();
+        rom.game.insert(a.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        rom.game.insert(b.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        // (mod1 ships a whole copy of A with x changed; mod2's file for B wins both packs)
+        rom.put("/mods/1/A.pack.zs", &sarc::build(&[("x", b"X1")]).unwrap());
+        rom.put("/mods/0/romfs/Pack/Actor/A.pack.zs/x", b"X0");
+        rom.put("/mods/2/romfs/Pack/Actor/B.pack.zs/x", b"X2");
+        let parts = Parts { members: vec![member_file(0, a, "x"), member_file(2, b, "x")], ..Parts::default() };
+        let (_, served) = run_out(&rom, &parts, &[(a, 1, "/mods/1/A.pack.zs")], &[a, b], &name);
+        for pack in &served {
+            assert_eq!(sarc::find(pack.as_ref().unwrap(), b"x").unwrap(), [&b"X2"[..]]);
+        }
+        let lines: Vec<String> = host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect();
+        let want = format!("mods: mod0's {a}/x is not used: mod2 (lower in the list) puts its own in {a}, {b}");
+        assert!(lines.contains(&want), "{lines:#?}");
+    }
+
+    /// A member file that loses its packs to two mods lower in the list (one's whole copy, one's member file) is said
+    /// lost to both, each with the pack it won, and so is a file of its group it beat; one that loses every pack to one
+    /// mod is said lost to it, with those packs.
+    #[test]
+    fn a_member_file_that_loses_to_two_mods_names_both() {
+        let (a, b) = ("Pack/Actor/A.pack.zs", "Pack/Actor/B.pack.zs");
+        host_sys::fake::reset();
+        let mut rom = MemRom::default();
+        rom.game.insert(a.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        rom.game.insert(b.into(), sarc::build(&[("x", b"X0")]).unwrap());
+        rom.put("/mods/3/A.pack.zs", &sarc::build(&[("x", b"X3")]).unwrap());
+        rom.put("/mods/1/romfs/Pack/Actor/A.pack.zs/x", b"X1");
+        rom.put("/mods/2/romfs/Pack/Actor/B.pack.zs/x", b"X2");
+        rom.put("/mods/0/romfs/Pack/Actor/A.pack.zs/x", b"X0");
+        let members = vec![member_file(0, a, "x"), member_file(1, a, "x"), member_file(2, b, "x")];
+        let parts = Parts { members, ..Parts::default() };
+        run_out(&rom, &parts, &[(a, 3, "/mods/3/A.pack.zs")], &[a, b], &name);
+        let lines: Vec<String> = host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect();
+        for m in ["mod0", "mod1"] {
+            let want = format!(
+                "mods: {m}'s {a}/x is not used: mods lower in the list put their own in: mod2 in {b}; mod3 in {a}"
+            );
+            assert!(lines.contains(&want), "{m}: {lines:#?}");
+        }
+        // (no whole copy: mod2's file wins both packs)
+        host_sys::fake::reset();
+        let parts = Parts { members: vec![member_file(1, a, "x"), member_file(2, b, "x")], ..Parts::default() };
+        run_out(&rom, &parts, &[], &[a, b], &name);
+        let lines: Vec<String> = host_sys::fake::log_lines().into_iter().map(|(_, t)| t).collect();
+        let want = format!("mods: mod1's {a}/x is not used: mod2 (lower in the list) puts its own in {a}, {b}");
+        assert!(lines.contains(&want), "{lines:#?}");
     }
 
     #[test]
