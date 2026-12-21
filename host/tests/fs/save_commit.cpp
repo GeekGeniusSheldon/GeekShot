@@ -5,6 +5,11 @@
 #include "self_run.h"
 #include "a64.h"
 #include "../../../game/game.h"
+extern "C" {
+#include "../../romfs.h"
+#include "../../romfs_index.h"
+}
+#include <cerrno>
 #include <csignal>
 #include <fcntl.h>
 #include <functional>
@@ -85,6 +90,11 @@ void test_pause_next_save_lock(void);
 void test_wait_for_save_pause(void);
 void test_resume_save(void);
 extern int test_pause_publish, test_hold_clock;
+extern HosRomfsIndex *hos_romfs_index;
+extern int test_fail_pread, test_pread_first;
+extern pthread_t test_box_thread;
+extern volatile int test_boxes;
+extern char test_box[];
 extern int64_t test_next_clock;
 int64_t hos_now_ns();
 int test_save_lock_free(void);
@@ -304,6 +314,116 @@ TEST_CASE("counted RomFS reads distinguish a failed block from end of file") {
   f.close(h);
   f.unmount();
   hos_romfs_dir = nullptr;
+}
+
+// (the game's file as a player has it: a .nup and its index, builder/crates/game-files/src/romfs.rs, with a file stored as it
+// is and one as a zstd frame. Told in the log alone: no memory for a read is not the drive's fault.
+// The "alone:" cases are run by the one after them, each in a process of its own: what is logged and told is counted a run)
+TEST_CASE("alone: a refused read of the nup" * doctest::skip()) {
+  Fs f = fresh("romfs-nup");
+  auto le = [](std::string& to, uint64_t v, int n) { for (; n--; v >>= 8) to += (char)(v & 255); };
+  const std::string nup = std::string("NUP\x01", 4) + std::string(252, 'n'), names = "packed.binraw.bin";
+  const std::string path = (f.root / "game.nup").string();
+  wr(f.root / "game.nup", nup);
+  std::string idx = "LSRI";
+  le(idx, 1, 4), le(idx, 2, 4), le(idx, 0, 4), le(idx, nup.size(), 8);
+  idx += nup.substr(0x18, 32);
+  le(idx, path.size(), 4), le(idx, names.size(), 4);
+  idx += path;
+  idx.resize((idx.size() + 7) / 8 * 8);
+  le(idx, 200, 8), le(idx, 3, 8), le(idx, 12, 8), le(idx, 0, 4), le(idx, 10, 2), le(idx, 1, 2);   // packed.bin
+  le(idx, 160, 8), le(idx, 3, 8), le(idx, 3, 8), le(idx, 10, 4), le(idx, 7, 2), le(idx, 0, 2);    // raw.bin
+  wr(f.root / "longshot_romfs.idx", idx + names);
+  char why[512] = "";
+  hos_romfs_dir = "/no/such/folder";
+  hos_romfs_index = hos_romfs_index_open((f.root / "longshot_romfs.idx").c_str(), why, sizeof why);
+  CAPTURE(why);
+  REQUIRE(hos_romfs_index);
+  REQUIRE(f.call(H_rom, {f.put(64, "rom", 4)}) == 0);
+  REQUIRE(f.call(H_open, {1024, f.put(256, "rom:/raw.bin", 13), 1}) == 0);
+  uint64_t h;
+  memcpy(&h, test_guest + 1024, 8);
+  CHECK(f.call(H_counted, {2048, h, 1, 8192, 2, 0}) == 0);
+  test_fail_pread = ENOMEM;
+  CHECK(f.call(H_counted, {2048, h, 1, 8192, 2, 0}) == ERROR);
+  CHECK(f.said("(2 bytes at 161)") == 1);
+  CHECK(f.call(H_open, {1024, f.put(256, "rom:/packed.bin", 16), 1}) != 0);
+  CHECK(f.said("(12 bytes at 200)") == 1);
+  char head[2];
+  uint64_t size;
+  hos_romfs_head("packed.bin", head, sizeof head, &size);
+  CHECK(f.said("bytes at 200)") == 3);   // (its first bytes, then the whole file tried)
+  test_fail_pread = 0;
+  f.close(h);
+  f.unmount();
+  hos_romfs_index_close(hos_romfs_index);
+  hos_romfs_index = nullptr;
+  hos_romfs_dir = nullptr;
+}
+
+// (issue 4227: a drive that cannot read the .nup left the game on a white screen, and the log had no reason)
+TEST_CASE("alone: a game file the drive cannot read" * doctest::skip()) {
+  Fs f = fresh("romfs-drive");
+  const std::string dir = f.root.string();
+  hos_romfs_dir = dir.c_str();
+  wr(f.root / "data.bin", "abc");
+  REQUIRE(f.call(H_rom, {f.put(64, "rom", 4)}) == 0);
+  REQUIRE(f.call(H_open, {1024, f.put(256, "rom:/data.bin", 14), 1}) == 0);
+  uint64_t h;
+  memcpy(&h, test_guest + 1024, 8);
+  auto refused = [&](int error) {
+    test_fail_pread = error;
+    const auto r = f.call(H_counted, {2048, h, 1, 8192, 2, 0});
+    test_fail_pread = 0;
+    return r;
+  };
+  auto boxes = [](int want) {   // (the notice is on a thread of its own: a wait for it, and for one too many)
+    auto shown = [] { return __atomic_load_n(&test_boxes, __ATOMIC_ACQUIRE); };   // (with the text and the thread it was shown on)
+    for (int i = 0; i < 200 && shown() < want; i++) usleep(10000);
+    usleep(50000);
+    return shown();
+  };
+  CHECK(f.call(H_counted, {2048, h, 1, 8192, 2, 0}) == 0);
+  for (int i = 0; i < 20; i++) CHECK(refused(ENOMEM) == ERROR);   // (not the drive's fault: the log alone, and not each time)
+  CHECK(f.said("there was no memory for it (error 12)") == 8);
+  CHECK(f.said("RomFS read failed for rom:/data.bin at 1, 2 bytes") == 8);
+  CHECK(boxes(0) == 0);
+  fflush(stdout);
+  const pid_t headless = fork();
+  if (!headless) {   // (a headless run has nobody to tell)
+    setenv("HOS_HEADLESS", "1", 1);
+    refused(EIO);
+    _exit(boxes(1));
+  }
+  int st = 0;
+  REQUIRE(waitpid(headless, &st, 0) == headless);
+  CHECK(st == 0);
+  hos_romfs_dir = "/no/such/folder";   // (a drive unplugged in play: the folder is gone too, and the player is still told)
+  CHECK(refused(EIO) == ERROR);
+  hos_romfs_dir = dir.c_str();
+  CHECK(f.said("the drive reported an I/O error (error 5)"));
+  REQUIRE(boxes(1) == 1);
+  CHECK_FALSE(pthread_equal(test_box_thread, pthread_self()));   // (the game's thread goes on while it is up)
+  CHECK(std::string(test_box).find("the drive reported an I/O error") != std::string::npos);
+  CHECK(std::string(test_box).find("another drive") != std::string::npos);
+  test_pread_first = 1;   // (one byte read, the next refused: the place is the refused one's)
+  CHECK(refused(EIO) == ERROR);
+  CHECK(f.said("(1 bytes at 2)"));
+  test_logs[0] = 0;
+  for (int i = 0; i < 1000; i++) refused(EIO);   // (a game that asks for the file again and again)
+  CHECK(boxes(1) == 1);
+  CHECK(strlen(test_logs) < 8192);
+  f.close(h);
+  f.unmount();
+  hos_romfs_dir = nullptr;
+}
+
+TEST_CASE("a game file that cannot be read: the log says where and why, and the player is told once") {
+  for (const char* name : {"alone: a refused read of the nup", "alone: a game file the drive cannot read"}) {
+    const SelfRun r = run_self(name);
+    CHECK_MESSAGE(r.status == 0, r.out);
+    CHECK_MESSAGE(r.out.find(" 1 passed | 0 failed |") != std::string::npos, r.out);   // (one was there to run)
+  }
 }
 
 // (the workers are forks of this process)
@@ -1788,6 +1908,13 @@ static int run_case(const char* name) {
   dup2(1, 2);   // (its failures in the output the case reads)
   signal(SIGXFSZ, SIG_IGN);
   int bad = 0;
+  if (!strncmp(name, "alone: ", 7)) {
+    doctest::Context ctx;
+    ctx.addFilter("test-case", name);
+    ctx.setOption("no-skip", true);
+    ctx.setOption("no-colors", true);
+    return ctx.run();
+  }
   const std::string n = name, user = getenv("TEST_USER") ? getenv("TEST_USER") : "", dir = getenv("TEST_DIR") ? getenv("TEST_DIR") : "";
   if (n == "close-paired" || n == "close-failed") {
     const bool fail = n == "close-failed";

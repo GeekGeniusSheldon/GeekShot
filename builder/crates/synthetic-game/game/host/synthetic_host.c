@@ -17,6 +17,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+void hos_log(const char *fmt, ...);
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) {
+    hos_log("romfs: %llu bytes at %llu could not be read (error %lu)", (unsigned long long)n, (unsigned long long)at, error);
+}
+
 /* the game module's table (rt/a64.h A64Module, the lift's gen/image.c behind it): what the runtime reads of the lifted
    game, as host/game_module.c does; and the runtime's side of the page marks, the module's tables by pointer */
 static const A64Module *game;

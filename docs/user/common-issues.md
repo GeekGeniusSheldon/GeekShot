@@ -210,6 +210,31 @@ SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 
 ## In game: performance and freezes
 
+### "Longshot could not read part of your game file", or a black, white or loading screen that never ends
+
+The game reads its files from your `.nup` while you play. When the drive can't read a part of it, the game can wait for
+good at the place that needs that part, the same place each time. The log has a line starting
+`romfs: the game file could not be read`, with the reason.
+
+1. **Check that the drive that holds the `.nup` is connected.** If it had come loose, reconnect it and start Longshot
+   again.
+2. **If the message comes back, copy the `.nup` to another drive**, then choose the copy in the launcher (**Settings →
+   Game**, **Change** beside **Your original game**). The next **Play** builds the game again from it.
+3. **If the copy fails with the drive connected, the drive may be failing.** Back up your saves and other files from that
+   drive first, then dump the game again onto another one.
+
+When the message gives another reason:
+
+- **Another program has the file locked:** close backup, sync and antivirus programs that may be using it, and start
+  Longshot again.
+- **The drive is not ready:** reconnect the drive that holds the `.nup`, and start Longshot again.
+- **The data there is damaged** (an `.nx` whose contents fail their own check): dump the game again, and build again from
+  the new file.
+- **The system refused the read:** close any program that may be using the file, and start Longshot again. If it comes
+  back, copy the `.nup` to another drive as above.
+
+[Search .nup reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=nup) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)
+
 ### It stutters the first time you see something
 
 The build prepares every pipeline on the game's list of known ones. One not on it yet is built the first time the game

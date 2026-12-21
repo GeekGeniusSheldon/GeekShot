@@ -10,7 +10,9 @@
        romfs_test <index> <unpacked romfs folder> <list of the files, one a line> */
 #include "../../../../host/romfs.h"
 #include "../../../../host/romfs_index.h"
+#define ZSTD_STATIC_LINKING_ONLY   /* (ZSTD_estimateDCtxSize) */
 #include "zstd.h"
+#include <errno.h>
 #include <pthread.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -118,6 +120,22 @@ static void pass(const char *mode) {
     if (!hos_romfs_ready()) failed("ready", mode);
 }
 
+/* (told: blocks read and not what their checksums say, reads the system refused, blocks there was no memory for, and all) */
+static int damaged, refused, no_memory, told;
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) {
+    told++;
+    damaged += error == ROMFS_DAMAGED && at && n;
+    refused += error == EISDIR;
+    no_memory += error == ENOMEM;
+}
+
+/* (glibc: the allocations of refuse bytes refused, every other as it is) */
+#ifdef __GLIBC__
+static size_t refuse;
+void *__libc_malloc(size_t n);
+void *malloc(size_t n) { return refuse && n == refuse ? NULL : __libc_malloc(n); }
+#endif
+
 int main(int argc, char **argv) {
     char why[512];
     if (argc == 3 && !strcmp(argv[1], "nx-stale")) {
@@ -126,13 +144,28 @@ int main(int argc, char **argv) {
         return ix || strncmp(why, "nup_moved:", 10);
     }
     if (argc == 3 && (!strcmp(argv[1], "nx") || !strcmp(argv[1], "nx-bad"))) {
+        const int folder = open("/", O_RDONLY), nx = open("/", O_RDONLY);
+        close(nx);   /* (the lowest free number: the .nx's, opened next and kept) */
         hos_romfs_index = hos_romfs_index_open(argv[2], why, sizeof why);
         if (!hos_romfs_index) { fprintf(stderr, "%s\n", why); return 1; }
         HosRomfsEntry e;
         unsigned char data[8];
         if (hos_romfs_index_find(hos_romfs_index, "big.bin", &e) != 1) return 1;
         const int64_t got = hos_romfs_index_read(hos_romfs_index, &e, 131068, data, sizeof data);
-        const int ok = !strcmp(argv[1], "nx-bad") ? got == -1 : got == 8 && !memcmp(data, "\7\7\7\7tail", 8);
+        int ok = !strcmp(argv[1], "nx-bad") ? got == -1 && damaged == 1
+                                           : got == 8 && !damaged && !memcmp(data, "\7\7\7\7tail", 8);
+#ifdef __GLIBC__
+        if (!strcmp(argv[1], "nx")) {   /* (no memory for the decoder of the last block, a frame: not damage) */
+            refuse = ZSTD_estimateDCtxSize();
+            ok = ok && hos_romfs_index_read(hos_romfs_index, &e, 131068, data, sizeof data) == -1 && no_memory == 1 && told == 1;
+            refuse = 0;
+        }
+#endif
+        /* (a folder in its place: every read of it is refused, which is told as that and not as damage) */
+        const int before = told;
+        ok = ok && !refused && dup2(folder, nx) == nx && hos_romfs_index_read(hos_romfs_index, &e, 131068, data, sizeof data) == -1 &&
+             refused == 1 && told == before + 1;
+        close(folder);
         hos_romfs_index_close(hos_romfs_index);
         return !ok;
     }

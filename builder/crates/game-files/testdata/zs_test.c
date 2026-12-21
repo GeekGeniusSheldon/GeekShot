@@ -16,6 +16,7 @@ const char *hos_romfs_dir = "/no/such/romfs";
 HosRomfsIndex *hos_romfs_index;
 void hos_log(const char *fmt, ...);
 void hos_log(const char *fmt, ...) { (void)fmt; }
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) { (void)at, (void)n, (void)error; }
 int MoveFileExA(const char *from, const char *to, unsigned flags);
 int MoveFileExA(const char *from, const char *to, unsigned flags) { (void)from, (void)to, (void)flags; return 0; }   /* (hos_zs_write's: not called) */
 

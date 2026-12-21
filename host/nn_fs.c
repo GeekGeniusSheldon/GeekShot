@@ -1271,6 +1271,92 @@ static int save_publish(Save *s, SaveMount access) {
     return ok;
 }
 
+/* ---- the game's own file unreadable (longshot, issue 4227). The .nup is read in place, so a bad block of its drive is met
+   only when the game asks for what is there: the game then waited for good on a black, white or loading screen, with nothing
+   in the log on why. The log has the place and the system's error, and the player is told what to do, once a run */
+/* (whose fault it is. OURS: the process's own, such as no memory for the read, where nothing is wrong with the file: the log
+   alone. Every other error is told, OTHER with the words for one not known here) */
+enum { FAULT_OURS, FAULT_DRIVE, FAULT_AWAY, FAULT_LOCKED, FAULT_DAMAGED, FAULT_OTHER, FAULTS };
+/* error in words, and whose fault; windows: one of GetLastError's, else errno's. The words are the builder's
+   (builder/crates/game-files/src/nup.rs), with the errors a drive has in play: a time out, unplugged */
+static const char *game_file_fault(int windows, unsigned long error, int *fault) {
+    *fault = FAULT_DAMAGED;
+    if (error == ROMFS_DAMAGED) return "the data there is damaged";
+    *fault = FAULT_DRIVE;
+    if (windows) switch (error) {
+        case 23: return "a read failed its data check";
+        case 27: return "the drive could not find a sector";
+        case 30: return "the drive could not read";
+        case 31: return "the drive stopped responding";
+        case 121: return "the drive did not answer in time";
+        case 483: case 1117: return "the drive reported an I/O error";
+        case 1392: return "the file is corrupted and unreadable";
+        case 21: case 433: case 1006: case 1167: *fault = FAULT_AWAY; return "the drive is not ready (unplugged, or asleep)";
+        case 32: case 33: *fault = FAULT_LOCKED; return "another program has that part of the file locked";
+        /* (ERROR_NOT_ENOUGH_MEMORY, _OUTOFMEMORY, _COMMITMENT_LIMIT) */
+        case 8: case 14: case 1455: *fault = FAULT_OURS; return "there was no memory for it";
+        /* (ERROR_INVALID_HANDLE, _INVALID_PARAMETER, _OPERATION_ABORTED, _NOACCESS, _NO_SYSTEM_RESOURCES, _WORKING_SET_QUOTA,
+           _NOT_ENOUGH_QUOTA) */
+        case 6: case 87: case 995: case 998: case 1450: case 1453: case 1816: *fault = FAULT_OURS; break;
+        default: *fault = FAULT_OTHER;
+    }
+    else switch (error) {
+        case 5: return "the drive reported an I/O error";   /* (EIO) */
+        case 6: case 19: *fault = FAULT_AWAY; return "the drive is not ready (unplugged, or asleep)";   /* (ENXIO, ENODEV) */
+        case 12: *fault = FAULT_OURS; return "there was no memory for it";   /* (ENOMEM) */
+        case 4: case 9: case 14: case 22: *fault = FAULT_OURS; break;   /* (EINTR, EBADF, EFAULT, EINVAL) */
+        default: *fault = FAULT_OTHER;
+    }
+    return "the system refused the read";
+}
+/* the notice's text for error */
+static void game_file_text(char *out, size_t cap, int windows, unsigned long error) {
+    int fault;
+    const char *why = game_file_fault(windows, error, &fault), *todo;
+    char code[32] = "";
+    if (error != ROMFS_DAMAGED) snprintf(code, sizeof code, " (error %lu)", error);
+    if (fault == FAULT_LOCKED) todo = "Close backup, sync and antivirus programs that may be using the file, then start Longshot again.";
+    else if (fault == FAULT_AWAY) todo = "Reconnect the drive that holds the game file, then start Longshot again.";
+    else if (fault == FAULT_DAMAGED) todo = "Dump the game again, then build Longshot again from the new file.";
+    else if (fault == FAULT_DRIVE)   /* (EIO, and some of Windows', come from a drive unplugged too) */
+        todo = "Close Longshot and check that the drive that holds the game file is connected. Then copy the game file to another "
+               "drive, and build Longshot again from the copy.\n\n"
+               "If the copy fails with the drive connected, the drive may be failing: back up your saves and other files from it, "
+               "and dump the game again onto another drive.";
+    else todo = "Close any program that may be using the file, then start Longshot again. If this comes back, copy the game file to "
+                "another drive and build Longshot again from the copy.";
+    snprintf(out, cap, "Longshot could not read part of your game file: %s%s. The game may now stay on a black, white or "
+                       "loading screen.\n\n%s", why, code, todo);
+}
+#ifdef _WIN32
+enum { ON_WINDOWS = 1 };
+#else
+enum { ON_WINDOWS = 0 };
+#endif
+static char told_text[768];   /* (the notice's: written by the one thread that shows it, before it starts) */
+static DWORD WINAPI game_file_notice(LPVOID unused) {
+    (void)unused;
+    MessageBoxA(NULL, told_text, "Longshot: the game file can't be read", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    return 0;
+}
+/* the times a line about a failing read is written: the first 8, then one in 256 (the game may ask many times a second) */
+static int say_failed(LONG n) { return n <= 8 || (n & 255) == 0; }
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) {
+    static volatile LONG times[FAULTS], told;   /* (each kind counted alone: many of one leave another's first in the log) */
+    int fault;
+    const char *why = game_file_fault(ON_WINDOWS, error, &fault);
+    const LONG k = InterlockedIncrement(&times[fault]);
+    if (say_failed(k))
+        hos_log("romfs: the game file could not be read at %llu MB (%llu bytes at %llu): %s (error %lu) (%ld so far)",
+                (unsigned long long)(at >> 20), (unsigned long long)n, (unsigned long long)at, why, error, (long)k);
+    if (fault == FAULT_OURS || env_on("HOS_HEADLESS") || InterlockedCompareExchange(&told, 1, 0)) return;
+    game_file_text(told_text, sizeof told_text, ON_WINDOWS, error);
+    /* (on a thread of its own, as the out-of-memory notice: mkw_glue.c) */
+    HANDLE t = CreateThread(NULL, 0, game_file_notice, NULL, 0, NULL);
+    hos_log("romfs: %s", t ? "the player is told that the game file can't be read" : "no thread to tell the player that the game file can't be read");
+    if (t) CloseHandle(t);
+}
+
 /* ---- mounts --------------------------------------------------------------------------------------------------- */
 HLE(_ZN2nn2fs22QueryMountRomCacheSizeEPm) { G64(ARG(0)) = 0x10000; RET(0); }
 HLE(_ZN2nn2fs8MountRomEPKcPvm) {
@@ -1847,7 +1933,9 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
         const int64_t got = hos_romfs_file_read(fh->rom, (uint64_t)off, GP(buf), size);
         if (got < 0) {
             *error = 0x2EE202;
-            hos_log("fs: RomFS read failed for %s at %lld, %llu bytes", fh->path, (long long)off, (unsigned long long)size);
+            static volatile LONG failed;
+            if (say_failed(InterlockedIncrement(&failed)))
+                hos_log("fs: RomFS read failed for %s at %lld, %llu bytes", fh->path, (long long)off, (unsigned long long)size);
         } else done = (uint64_t)got;
     }
     if (fh->save) AcquireSRWLockShared(&save_lock);

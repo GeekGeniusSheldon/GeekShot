@@ -3,6 +3,7 @@
 #include <stddef.h>
 void hos_log(const char *fmt, ...);
 void hos_log(const char *fmt, ...) { (void)fmt; }
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error) { (void)at, (void)n, (void)error; }
 const char *hos_romfs_dir;
 struct HosRomfsIndex;
 struct HosRomfsIndex *hos_romfs_index;

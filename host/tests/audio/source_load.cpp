@@ -35,6 +35,7 @@ void hos_log(const char* fmt, ...) {
   va_end(ap);
   strcat(logged, "\n");
 }
+void hos_romfs_unreadable(uint64_t, uint64_t, unsigned long) {}
 int hos_mem_region(uint64_t addr, uint64_t size) {
   if (size > asked_most) asked_most = size;
   if (size > 0x280) far_asks++;

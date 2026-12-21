@@ -60,6 +60,19 @@ uint32_t hos_romfs_index_count(const HosRomfsIndex *ix);
    from its header alone (nothing checked but the header's own form): 1 with it in out (UTF-8), 0 none */
 int hos_romfs_index_nup_of(const char *index_path, char *out, size_t cap);
 
+/* A read of the game's data that failed, told on the reading thread, any of them (nn_fs.c; a check that has this file
+   without nn_fs.c has its own). Not a read of the index or of the .nup's header at the start, whose failure ends it with
+   its own words (hos_romfs_index_open): the bytes [at, at + n) of the file, and the system's error (GetLastError, errno), or
+   ROMFS_DAMAGED: read, and not what the .nx's checksums say. ROMFS_NO_MEMORY, the system's own number: no memory to read or
+   decode them */
+#define ROMFS_DAMAGED 0ul
+#ifdef _WIN32
+#define ROMFS_NO_MEMORY 8ul   /* (ERROR_NOT_ENOUGH_MEMORY) */
+#else
+#define ROMFS_NO_MEMORY 12ul   /* (ENOMEM) */
+#endif
+void hos_romfs_unreadable(uint64_t at, uint64_t n, unsigned long error);
+
 /* ---- the files of the OS, opened read-only and read at an offset (romfs.c reads a romfs folder with them too) */
 #ifdef _WIN32
 typedef void *RomfsFile;   /* (a HANDLE) */
@@ -71,6 +84,7 @@ typedef int RomfsFile;
 #endif
 RomfsFile romfs_os_open(const char *path);
 int64_t romfs_os_read(RomfsFile f, uint64_t off, void *buf, uint64_t n);
+int64_t romfs_game_read(RomfsFile f, uint64_t off, void *buf, uint64_t n);   /* the game's data: a refused read is told (hos_romfs_unreadable) */
 int64_t romfs_os_size(RomfsFile f);
 void romfs_os_close(RomfsFile f);
 #endif

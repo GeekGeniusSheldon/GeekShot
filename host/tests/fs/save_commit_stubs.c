@@ -2,6 +2,7 @@
    injection at the Win32 boundary (linked with --wrap) and a count of save_lock's takes. */
 #include "hos.h"
 #include <windows.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -179,6 +180,29 @@ BOOL __wrap_CloseHandle(HANDLE handle) {
     test_fail_close = 0;
     SetLastError(ERROR_ACCESS_DENIED);
     return FALSE;
+}
+
+/* (a read the system refuses: test_fail_pread the error, after test_pread_first bytes; the notices shown, counted, the last
+   one's text and its thread) */
+int test_fail_pread, test_pread_first;
+pthread_t test_box_thread;
+volatile int test_boxes;
+char test_box[2048];
+ssize_t __real_pread(int fd, void *buf, size_t n, off_t off);
+ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t off) {
+    if (test_fail_pread && test_pread_first) {
+        n = (size_t)test_pread_first, test_pread_first = 0;
+        return __real_pread(fd, buf, n, off);
+    }
+    if (test_fail_pread) return errno = test_fail_pread, -1;
+    return __real_pread(fd, buf, n, off);
+}
+int __wrap_MessageBoxA(HWND w, LPCSTR text, LPCSTR caption, UINT type) {
+    (void)w, (void)caption, (void)type;
+    snprintf(test_box, sizeof test_box, "%s", text);
+    test_box_thread = pthread_self();
+    __atomic_add_fetch(&test_boxes, 1, __ATOMIC_SEQ_CST);
+    return 1;
 }
 
 /* (hos_close_finish's other calls: what it waits for is nn_fs.c's) */

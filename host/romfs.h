@@ -21,6 +21,11 @@
 /* c's letter folded to lower case, ASCII only: how a RomFS path matches in any case (Windows' file names fold so) */
 static inline int hos_romfs_fold(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
+/* one zstd frame (src, n) decoded into dst (cap bytes): the bytes it holds, HOS_ZS_NO_MEMORY when the decoder had none, or
+   (size_t)-1 (zs.c: the host's libzstd) */
+#define HOS_ZS_NO_MEMORY ((size_t)-2)
+size_t hos_zs_frame(void *dst, size_t cap, const void *src, size_t n);
+
 /* the bytes of zstd-stored files decoded in memory now, open or kept */
 uint64_t hos_romfs_decoded_bytes(void);
 

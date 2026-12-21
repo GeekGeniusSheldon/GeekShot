@@ -42,3 +42,22 @@ replace = [["int hos_zs_keep(const char *path, const uint8_t *data, size_t n) { 
 [fs_close_finish]
 source = "host/hos_close.c"
 block = "void hos_close_finish(void) {"
+
+# (read_refused: whose fault a refused read of the game's file is, and what the player is told)
+[fs_fault]
+source = "host/nn_fs.c"
+parts = [{between = ["enum { FAULT_OURS, FAULT_DRIVE", "/* error in words"]},
+         {block = "static const char *game_file_fault(int windows, unsigned long error, int *fault) {"},
+         {block = "static void game_file_text(char *out, size_t cap, int windows, unsigned long error) {"}]
+
+[[fs_fault.mutant]]
+name = "Linux's errors read as Windows'"
+replace = [["if (windows) switch (error) {", "if (windows || 1) switch (error) {"]]
+
+[[fs_fault.mutant]]
+name = "an error not known here told to nobody"
+replace = [["default: *fault = FAULT_OTHER;\n    }\n    else", "default: *fault = FAULT_OURS;\n    }\n    else"]]
+
+[[fs_fault.mutant]]
+name = "a locked file's advice for a drive unplugged"
+replace = [["if (fault == FAULT_LOCKED) todo", "if (fault == FAULT_LOCKED || fault == FAULT_AWAY) todo"]]
