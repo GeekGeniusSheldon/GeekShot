@@ -59,10 +59,11 @@ pub fn store_name(s: Store) -> &'static str {
 }
 
 /// One declared setting, in the one-setting format: `{id, type, label, help, default, store, scope, restart, place,
-/// presetExempt, shownIf, hints, defaultText, secret}` and its type's own fields (a choice's `options`; a slider's or a
-/// number's `min`, `max`, `step`, `unit`, unscaled, and `displayScale`, `null` for none; a text's `maxLength`).
-/// `default` is its canonical value; `place` is `{tab, section, after, before, order}` or `null` (the mod's own page
-/// alone).
+/// presetExempt, shownIf, lockedBy, hints, defaultText, secret, group, developer, experimental, heading, readOnly}` and
+/// its type's own fields (a choice's `options`; a slider's or a number's `min`, `max`, `step`, `unit`, unscaled, and
+/// `displayScale`, `null` for none; a text's `maxLength`). `default` is its canonical value; `place` is `{tab, section,
+/// after, before, order}` or `null` (the mod's own page alone); `group` its launcher tab's name and `heading` its
+/// heading in that tab, or `null`.
 #[must_use]
 pub fn setting(s: &SettingSpec) -> J {
     let place = s.place.as_ref().map(|p| {
@@ -86,6 +87,11 @@ pub fn setting(s: &SettingSpec) -> J {
         "hints": s.hints,
         "defaultText": s.default_text,
         "secret": s.secret(),
+        "group": s.layout.group,
+        "developer": s.layout.developer,
+        "experimental": s.layout.experimental,
+        "heading": s.layout.heading,
+        "readOnly": s.layout.read_only,
     });
     if !s.renamed_from.is_empty() {
         o["renamedFrom"] = json!(s.renamed_from);
@@ -276,6 +282,37 @@ mod tests {
         assert_eq!(s[1]["displayScale"].as_f64(), Some(10.0));
         assert_eq!(s[2]["displayScale"], J::Null);
         assert!(s[2].as_object().unwrap().contains_key("displayScale"));
+    }
+
+    /// A launcher lays a mod's settings page out by each row's `group`, `developer` and `experimental`: given for every
+    /// setting, `null` and `false` for a row without them.
+    #[test]
+    fn a_setting_gives_its_layout() {
+        let m = parse(
+            br#"{"id": "me/a", "name": "A", "version": "1.0.0", "api": "0.1", "runtime": "js", "entry": "main.js",
+                "settings": [{"id": "doors", "type": "toggle", "label": "Doors", "group": "World",
+                              "experimental": true},
+                             {"id": "plan", "type": "number", "label": "Plan", "group": "World", "developer": true},
+                             {"id": "plain", "type": "toggle", "label": "Plain"}]}"#,
+            Reader::Player,
+        )
+        .unwrap();
+        let j = to_json(&m);
+        let s = &j["settings"];
+        assert_eq!(
+            (&s[0]["group"], &s[0]["developer"], &s[0]["experimental"]),
+            (&json!("World"), &json!(false), &json!(true))
+        );
+        assert_eq!(
+            (&s[1]["group"], &s[1]["developer"], &s[1]["experimental"]),
+            (&json!("World"), &json!(true), &json!(false))
+        );
+        assert_eq!(
+            (&s[2]["group"], &s[2]["developer"], &s[2]["experimental"]),
+            (&J::Null, &json!(false), &json!(false))
+        );
+        assert!(s[2].as_object().unwrap().contains_key("group"), "said, as null");
+        assert_eq!((&s[2]["heading"], &s[2]["readOnly"]), (&J::Null, &json!(false)), "said, as null and false");
     }
 
     #[test]

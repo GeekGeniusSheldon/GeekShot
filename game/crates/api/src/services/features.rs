@@ -789,6 +789,14 @@ mod tests {
         assert!(is_stage_declaration(name));
     }
 
+    /// A mod whose settings page needs a launcher's layout (`group`, `developer`, `experimental`) names it in `requires`:
+    /// every build that reads those fields has it, whatever the game placed.
+    #[test]
+    fn a_settings_layout_is_a_manifest_requirement() {
+        let name = "settings.get.layout";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
+    }
+
     #[test]
     fn a_content_declaration_is_absent_until_a_stage_begins() {
         assert!(is_stage_declaration("content.item") && is_stage_declaration("content.patch"));

@@ -629,16 +629,16 @@ impl Services {
             if let Some(m) = self.manifest(id.as_str()) {
                 // (its labels in the menu's language, from its strings; the debug page's key the Mods tab words)
                 let words = self.manifest_words(id, None);
-                let mut keys: Vec<(String, String)> = m
+                let mut keys: Vec<(String, String, bool)> = m
                     .settings
                     .iter()
                     .filter(|s| s.kind == SettingType::Keybind)
-                    .map(|s| (s.id.clone(), words.of(&s.label)))
+                    .map(|s| (s.id.clone(), words.of(&s.label), !s.layout.read_only))
                     .collect();
                 if m.asks(Permission::UiSettings) && self.ui_has_debug(id) {
-                    keys.push((DEBUG_KEY.to_owned(), "Open debug page".to_owned()));
+                    keys.push((DEBUG_KEY.to_owned(), "Open debug page".to_owned(), true));
                 }
-                for (key, label) in keys {
+                for (key, label, editable) in keys {
                     if let Ok(Some((k, p))) = settings.keybind(&storage, id.as_str(), &m, &key) {
                         own.push(key.clone());
                         out.push(KeyBinding {
@@ -647,7 +647,8 @@ impl Services {
                             label,
                             key: k,
                             pad: p,
-                            setting: true,
+                            // (a `readOnly` one is the mod's to write: shown, as a native one is, not rebound here)
+                            setting: editable,
                             clashes: Vec::new(),
                         });
                     }

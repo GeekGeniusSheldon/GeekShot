@@ -767,11 +767,15 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
   `needs_build` a build would change what it has in the game.
 - `settings`: `{"format", "id", "version", "settings", "changed"}`, `changed` the keys `--set` and `--reset` gave. Each
   setting: `{"id", "type", "label", "help", "default", "store", "scope", "restart", "place", "presetExempt",
-  "shownIf", "lockedBy", "hints", "defaultText", "secret", "value", "text", "is_default", "editable"}` and its type's own (`options`;
+  "shownIf", "lockedBy", "hints", "defaultText", "secret", "group", "developer", "experimental", "heading", "readOnly", "value", "text", "is_default",
+  "editable"}` and its type's own (`options`;
   `min`, `max`, `step`, `unit`, `displayScale`; `maxLength`). A slider's or a number's `min`, `max`, `step`, `default` and
   `value` are unscaled; its `text` is the value times its `displayScale` (`null`: none), with its `unit`, as the menu's row shows it, except at its default when the setting has a `defaultText`, which the row shows instead. `store` is `options` (a line of the player's settings file: the profile's
   `settings/settings.toml`, under the mod's id), `run`, or its scope's (`global`, `profile`, `save`: the mod's settings store in the game's user
-  folder); `place` is `{"tab", "section", "after", "before", "order"}` or `null`. A choice setting's `value` is
+  folder); `place` is `{"tab", "section", "after", "before", "order"}` or `null`; `group` is the tab the row goes in on
+  a launcher's page and `heading` its heading there, or `null`, and `developer`, `experimental` and `readOnly` are `true`
+  or `false` (a `readOnly` row is not `editable`, and its `--set` is refused) ([A launcher's
+  layout](settings.md#a-launchers-layout)). A choice setting's `value` is
   the index of its option (0 for the first), and `text` is that option's label, read-only; every other setting's `text`
   is its value as the menu shows it (a slider's or a number's at its default aside, as above). A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),
   else text; a choice takes the same form as its `value`, the option's index (`--set mode=1`), never its label. Refused: `bad_args` (not one of its values), `not_found`,

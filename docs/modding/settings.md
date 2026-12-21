@@ -92,6 +92,11 @@ At most 512 settings. Every setting has:
 | `hints` | no | (choice, options as labels) a line of help an option, shown under its row in the Insert menu: as many as `options` (an empty one for none); each may have [line breaks](manifest.md#line-breaks). [`setHints`](#setting-the-hints) changes them while the mod runs |
 | `defaultText` | no | (slider, number) its row's text at its default, over the number: `"100% (original)"` |
 | `displayScale` | no | (slider, number) its row shows the value times this, with as many decimals as it has (at most 4): `0.1` with `unit = "x"` shows a multiplier kept in tenths, `10`, as `1.0x`. The value kept, read and set stays the unscaled one |
+| `group` | no | The tab a launcher shows its row in, on the mod's settings page: one line of 1 to 64 characters (`"World"`). Rows keep their declared order within a tab, and the tabs the order of their first rows ([A launcher's layout](#a-launchers-layout)) |
+| `developer` | no | `true`: a developer's or a test's row, which a launcher shows only when the player asks for those rows (not `hidden`, the built-in area mods' own field: a setting with no row) |
+| `experimental` | no | `true`: not yet well tested; a launcher's row carries a badge saying so |
+| `heading` | no | A small heading inside its tab on a launcher's page, one line of 1 to 64 characters (`"Doors"`), drawn before the first of a run of rows with it |
+| `readOnly` | no | `true`: the mod writes it (`settings.set`) and the player only reads it: a launcher shows its value to copy, the Mods tab's row is greyed out, and the player's changes are refused (`mod settings` too). Not with `place` |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
 | `legacyId` | no | (Longshot's own system mods only, until input movies name settings by key) its old option number, which an input movie recorded before holds |
 | `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `confirm`, `closesMenu`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
@@ -409,6 +414,41 @@ face button is saved by the game's letter on it (`a`), any other button by its o
 the mod's [action](input.md) at once. Every mod's keybinds are also on **Controls → Bindings**, under Mods, beside the
 game's controls and the menu's shortcuts: the same value, so a change on one page is one on the other; there, one whose
 key or chord another binding uses says so in its help.
+
+### A launcher's layout
+
+A mod with many settings can sort them for a launcher's settings page with fields of each setting: `group` puts
+its row in a tab of that name, `heading` puts a small heading over a run of rows inside it, `developer` keeps a
+developer's or a test's row out of sight until the player asks for those rows (a launcher's "Show test settings"),
+`experimental` marks a row not yet well tested with a badge, so its help needs not say so, and `readOnly` marks a row
+the mod writes for the player to read and copy (a code to share).
+
+```toml
+[[settings]]
+id = "door_of_time"
+type = "choice"
+label = "Door of Time"
+options = ["Closed", "Open"]
+group = "World"
+experimental = true
+
+[[settings]]
+id = "show_plan"
+type = "toggle"
+label = "Show the plan"
+group = "World"
+heading = "Testing"
+developer = true
+```
+
+A launcher reads them in `mod settings` ([tools](tools.md)): the tabs in the order their first rows are declared, each
+tab's rows in declared order, and the rows with no `group` as today's single list (in a tab of their own when some rows
+have one). The game's own rows (the Mods tab's, the Insert menu's) read only `readOnly`. They change nothing the mod
+reads, and a Longshot older than them ignores them (fields the reader does not know are kept), so the page is simply one
+list there. A mod whose page needs them names `settings.get.layout` in its `requires`; that keeps it off a Longshot
+older than them (it does not have the feature), so a mod that should still be playable there leaves the requirement
+out and is shown as one list. `group` and `heading` are counted in characters, as the schema counts them. A
+`readOnly` row takes no change of the player's anywhere; on an older Longshot it is an ordinary row.
 
 ### In the player's language
 

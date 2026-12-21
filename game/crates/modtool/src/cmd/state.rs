@@ -734,11 +734,13 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     let mut service = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
     let mut changes: Vec<(String, Option<Value>)> = sets.into_iter().map(|(k, v)| (k, Some(v))).collect();
     if a.has("--reset") {
-        // (every key: those this changes, a save's and a run's left to the game; a key named of theirs is refused)
+        // (every key: those this changes, a save's and a run's left to the game and a read-only one to the mod; a key
+        // named of theirs is refused)
         let named: Vec<String> = if keys.is_empty() {
             m.settings
                 .iter()
                 .filter(|s| !matches!(s.store, api::settings::Store::Save | api::settings::Store::Run))
+                .filter(|s| !s.layout.read_only)
                 .map(|s| s.id.clone())
                 .collect()
         } else {
@@ -756,6 +758,9 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
             api::settings::Store::Save => refuse("a setting of scope save follows the save slot: the game changes it")?,
             api::settings::Store::Run => refuse("kept for a run alone: there is nothing to change")?,
             _ => {}
+        }
+        if spec.layout.read_only {
+            refuse("read-only: the mod writes it")?;
         }
         if let Some(v) = value
             && let Err(why) = api::manifest::setting::value_ok(spec, v)

@@ -40,7 +40,7 @@ use super::options::OptionsFile;
 use crate::bindings::Permission;
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::json;
-use crate::manifest::setting::{self, LockedBy, SettingScope, SettingSpec, SettingType};
+use crate::manifest::setting::{self, LockedBy, SettingLayout, SettingScope, SettingSpec, SettingType};
 use crate::manifest::{ModManifest, Version};
 use crate::storage::{Refused, Storage};
 use crate::value::{Json, Value};
@@ -196,6 +196,7 @@ fn host_row() -> SettingSpec {
         legacy_id: None,
         renamed_from: Vec::new(),
         native: crate::settings::NativeUse::default(),
+        layout: SettingLayout::default(),
     }
 }
 
@@ -263,6 +264,7 @@ pub fn spec_of(d: &SettingDecl) -> SettingSpec {
         legacy_id: d.legacy_id,
         renamed_from: d.renamed_from.clone(),
         native: d.native.clone(),
+        layout: SettingLayout::default(),
     }
 }
 
@@ -1396,7 +1398,7 @@ impl Settings {
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it
     /// is not one of its values, or not editable now (a locked row takes no change of the player's, as the Insert
-    /// menu's takes none).
+    /// menu's takes none; a `readOnly` row is the mod's to write).
     pub fn player_set(
         &mut self,
         storage: &mut Storage,
@@ -1406,7 +1408,8 @@ impl Settings {
         json: Option<&str>,
         editable: bool,
     ) -> bool {
-        let locked = row_spec(m, key).is_some() && !self.row_state(storage, id, key).locked.is_empty();
+        let Some(s) = row_spec(m, key) else { return false };
+        let locked = s.layout.read_only || !self.row_state(storage, id, key).locked.is_empty();
         !locked && self.player_kept(storage, id, m, key, json, editable)
     }
 
@@ -1512,7 +1515,9 @@ impl Settings {
         SettingRow {
             value: setting::json_of(&s, shown.as_ref().unwrap_or(&v)),
             is_default: !stored,
-            editable: (s.scope != SettingScope::Save || (running && save_open)) && locked.is_empty(),
+            editable: (s.scope != SettingScope::Save || (running && save_open))
+                && locked.is_empty()
+                && !s.layout.read_only,
             hint,
             locked,
             spec: s,

@@ -271,6 +271,25 @@ fn the_keybinds_page_lists_every_mods_keys_and_their_clashes() {
     assert_eq!(listed(&s.shared_view()), rows);
 }
 
+/// A keybind setting the mod writes (`readOnly`) is listed with the mods' keys but is not the page's to rebind or
+/// clear (`setting` false, as a native system mod's is), while an ordinary one beside it still is.
+#[test]
+fn a_read_only_keybind_is_on_the_keybinds_page_but_not_rebound_there() {
+    let main = MainThread::for_tests();
+    let mut s = two_mods(&main);
+    let m = manifest(
+        r#"{"id":"app/fixed","name":"Fixed","version":"1.0.0","settings":[
+            {"id":"locked","type":"keybind","label":"Locked","default":"F7","readOnly":true},
+            {"id":"free","type":"keybind","label":"Free","default":"F8"}]}"#,
+        Reader::Player,
+    );
+    s.mod_starting(&main, &ModId::new("app/fixed"), &m, &Grants::default(), false);
+    let v = s.shared_view();
+    let of = |a: &str| v.keybinds.iter().find(|b| b.mod_id == "app/fixed" && b.action == a).expect("listed");
+    assert_eq!((of("locked").key.as_deref(), of("locked").setting), (Some("F7"), false));
+    assert_eq!((of("free").key.as_deref(), of("free").setting), (Some("F8"), true));
+}
+
 /// A native system mod's keybind setting (the game's settings menu's row) is on the Keybinds page with the mods' keys,
 /// and clashes with theirs; the page does not rebind it (`setting` false: the game's settings menu does).
 #[test]

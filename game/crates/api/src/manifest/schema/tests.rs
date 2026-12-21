@@ -20,7 +20,8 @@ fn why(validator: &jsonschema::Validator, v: &J) -> String {
 }
 
 /// The refused vectors a schema cannot say: a value twice across lists or objects, a mod naming itself, a default
-/// against its own bounds, a pad's button names (case-insensitive), the reserved owners, all the origins together.
+/// against its own bounds, a read-only row's place, a pad's button names (case-insensitive), the reserved owners, all
+/// the origins together.
 const NOT_FOR_A_SCHEMA: [&str; 22] = [
     "an id under longshot/",
     "an id under system/ (Longshot's own system mods: never one a player installs)",

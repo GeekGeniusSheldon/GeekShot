@@ -171,6 +171,9 @@ fn setting() -> J {
                "then": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_:-]{{0,{}}}$", ID_MAX - 1)}}},
                "else": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_]{{0,{}}}$", ID_MAX - 1)}}}}),
         json!({"if": {"required": ["store"]}, "then": {"not": {"required": ["scope"]}}}),
+        // (a read-only setting is no Insert-menu row: the player cannot change it)
+        json!({"if": {"properties": {"readOnly": {"const": true}}, "required": ["readOnly"]},
+               "then": {"not": {"required": ["place"]}}}),
     ]);
     let number = |d: &str| json!({"type": "number", "description": d});
     let place = json!({
@@ -303,6 +306,38 @@ fn setting() -> J {
                                                       defaultText) are the setting's own"}),
         ),
         ("defaultText", bounded(LABEL_MAX, "(slider, number) its row's text at its default (\"100% (original)\")")),
+        (
+            "group",
+            bounded(
+                crate::manifest::setting::GROUP_MAX,
+                "The tab a launcher shows its row in, on the mod's settings page (\"World\"); rows keep their order \
+                 within it. Not read by the game's own rows",
+            ),
+        ),
+        (
+            "developer",
+            json!({"type": "boolean", "description": "A developer's or a test's row: a launcher shows it only when the \
+                                                       player asks for those rows. Not read by the game's own rows"}),
+        ),
+        (
+            "experimental",
+            json!({"type": "boolean", "description": "Not yet well tested: a launcher's row carries a badge saying so. \
+                                                       Not read by the game's own rows"}),
+        ),
+        (
+            "heading",
+            bounded(
+                crate::manifest::setting::GROUP_MAX,
+                "A small heading inside its tab on a launcher's settings page (\"Doors\"), drawn before the first of \
+                 a run of rows with it. Not read by the game's own rows",
+            ),
+        ),
+        (
+            "readOnly",
+            json!({"type": "boolean", "description": "The mod writes it and the player only reads it: a launcher shows \
+                                                       its value to copy, the Mods tab's row is greyed out, and the \
+                                                       player's changes are refused. Not with a place"}),
+        ),
         (
             "displayScale",
             json!({"type": "number", "exclusiveMinimum": 0, "maximum": crate::manifest::setting::DISPLAY_SCALE_MAX,

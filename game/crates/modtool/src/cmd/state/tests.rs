@@ -415,6 +415,86 @@ fn settings_give_a_slider_s_display_scale() {
     assert_eq!(r["settings"][0].get("displayScale"), Some(&Value::Null), "a slider with none: null");
 }
 
+/// A launcher lays a mod's page out from `mod settings`: each setting's `group` (a tab), `developer` (a developer's or a
+/// test's row) and `experimental` (a badge), `null` and `false` when it has none.
+#[test]
+fn settings_give_a_rows_layout() {
+    let (s, b) = fixture("state-settings-layout");
+    s.write(
+        "profile/mods/laid/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/laid", "name": "Laid out", "version": "1.0.0",
+            "settings": [{"id": "doors", "type": "toggle", "label": "Doors", "group": "World", "experimental": true},
+                         {"id": "plan", "type": "number", "label": "Plan", "group": "World", "developer": true},
+                         {"id": "fast", "type": "toggle", "label": "Fast"}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/laid", "--user", &user]);
+    let rows = &r["settings"];
+    let layout = |i: usize| (rows[i]["group"].clone(), rows[i]["developer"].clone(), rows[i]["experimental"].clone());
+    assert_eq!(layout(0), (Value::from("World"), Value::from(false), Value::from(true)));
+    assert_eq!(layout(1), (Value::from("World"), Value::from(true), Value::from(false)));
+    assert_eq!(layout(2), (Value::Null, Value::from(false), Value::from(false)));
+    assert_eq!((rows[2]["heading"].clone(), rows[2]["readOnly"].clone()), (Value::Null, Value::from(false)));
+}
+
+/// A row's `heading` and `readOnly` reach a launcher; a read-only row is no row the player edits: `editable` false, and
+/// a `--set` of it refused (the mod writes it).
+#[test]
+fn settings_give_a_rows_heading_and_refuse_a_read_only_rows_change() {
+    let (s, b) = fixture("state-settings-read-only");
+    s.write(
+        "profile/mods/laid/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/laid", "name": "Laid out", "version": "1.0.0",
+            "settings": [{"id": "paste", "type": "text", "label": "Paste", "group": "Seed", "heading": "Share"},
+                         {"id": "before", "type": "text", "label": "Before", "group": "Seed", "heading": "Share",
+                          "readOnly": true}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/laid", "--user", &user]);
+    let rows = &r["settings"];
+    assert_eq!((rows[0]["heading"].clone(), rows[0]["readOnly"].clone()), (Value::from("Share"), Value::from(false)));
+    assert_eq!((rows[1]["readOnly"].clone(), rows[1]["editable"].clone()), (Value::from(true), Value::from(false)));
+    assert_eq!(rows[0]["editable"], Value::from(true));
+    let (r, text) = b.run(&["settings", "me/laid", "--user", &user, "--set", "before=x"]);
+    assert!(r.is_err(), "{text}");
+    let doc: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(doc["error"]["code"], "refused", "{text}");
+}
+
+/// A read-only row's stored value (the mod's own, written while it was an ordinary row here) is the mod's to change: a
+/// named `--reset` of it is refused, and a bare `--reset` puts back the ordinary rows and leaves it.
+#[test]
+fn settings_reset_leaves_a_read_only_rows_value_and_refuse_to_reset_it_by_name() {
+    let (s, b) = fixture("state-settings-read-only-reset");
+    let manifest = |read_only: bool| {
+        crate::testing::toml_of(&format!(
+            r#"{{"id": "me/laid", "name": "Laid out", "version": "1.0.0",
+            "settings": [{{"id": "seed", "type": "text", "label": "Seed", "default": "", "readOnly": {read_only}}},
+                         {{"id": "note", "type": "text", "label": "Note", "default": ""}}]}}"#
+        ))
+    };
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    s.write("profile/mods/laid/mod.toml", manifest(false));
+    for kv in ["seed=abc", "note=hi"] {
+        let _ = result(&b, &["settings", "me/laid", "--user", &user, "--set", kv]);
+    }
+    s.write("profile/mods/laid/mod.toml", manifest(true));
+    let (r, text) = b.run(&["settings", "me/laid", "--user", &user, "--reset", "seed"]);
+    assert!(r.is_err(), "{text}");
+    let doc: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(doc["error"]["code"], "refused", "{text}");
+    let r = result(&b, &["settings", "me/laid", "--user", &user, "--reset"]);
+    let rows = &r["settings"];
+    assert_eq!((rows[0]["value"].as_str(), rows[0]["is_default"].as_bool()), (Some("abc"), Some(false)), "{r}");
+    assert_eq!((rows[1]["value"].as_str(), rows[1]["is_default"].as_bool()), (Some(""), Some(true)), "{r}");
+    let changed = r["changed"].as_array().unwrap();
+    assert!(changed.contains(&json!("note")) && !changed.contains(&json!("seed")), "{r}");
+}
+
 #[test]
 fn settings_refuse_what_the_game_would_not_take() {
     let (s, b) = fixture("state-settings-refused");

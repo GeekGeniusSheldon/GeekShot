@@ -1887,6 +1887,25 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "readOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "readOnly"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "place"
+                ]
+              }
+            }
           }
         ],
         "properties": {
@@ -2001,17 +2020,39 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "type": "string"
           },
+          "developer": {
+            "description": "A developer's or a test's row: a launcher shows it only when the player asks for those rows. Not read by the game's own rows",
+            "type": "boolean"
+          },
           "displayScale": {
             "description": "(slider, number) its value shown times this, with as many decimals as it has (at most 4): 0.1 shows a value kept in tenths, 40, as 4.0; kept and set unscaled",
             "exclusiveMinimum": 0,
             "maximum": 1000000.0,
             "type": "number"
           },
+          "experimental": {
+            "description": "Not yet well tested: a launcher's row carries a badge saying so. Not read by the game's own rows",
+            "type": "boolean"
+          },
           "first": {
             "description": "(Longshot's own area mods only; choice) the first option's value in the file and the snapshot: the value is first plus the index",
             "maximum": 1000,
             "minimum": -1000,
             "type": "integer"
+          },
+          "group": {
+            "description": "The tab a launcher shows its row in, on the mod's settings page (\"World\"); rows keep their order within it. Not read by the game's own rows",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "heading": {
+            "description": "A small heading inside its tab on a launcher's settings page (\"Doors\"), drawn before the first of a run of rows with it. Not read by the game's own rows",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
           },
           "headings": {
             "description": "(Longshot's own system mods only; choice) the headings of its options on a picking button's page: each a title and the index of the first option under it, in order",
@@ -2460,6 +2501,10 @@
             "maxItems": 1023,
             "minItems": 1,
             "type": "array"
+          },
+          "readOnly": {
+            "description": "The mod writes it and the player only reads it: a launcher shows its value to copy, the Mods tab's row is greyed out, and the player's changes are refused. Not with a place",
+            "type": "boolean"
           },
           "renamedFrom": {
             "anyOf": [

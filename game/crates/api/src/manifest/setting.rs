@@ -31,6 +31,8 @@ pub const TEXT_DEFAULT: usize = 256;
 pub const KEY_MAX: usize = 32;
 /// A slider's steps from its min to its max, at most (the menu moves it a step a press).
 pub const STEPS_MAX: f64 = 10_000.0;
+/// The most characters of a setting's `group` (a launcher's tab name) and its `heading`.
+pub const GROUP_MAX: usize = 64;
 
 /// Where a setting's value is kept: the mod's storage scopes, in storage's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -190,6 +192,28 @@ pub struct SettingSpec {
     pub renamed_from: Vec<String>,
     /// (Longshot's own area mods only) who reads it natively and how it is written: [`NativeUse`].
     pub native: NativeUse,
+    /// How a launcher lays its row out on the mod's settings page: [`SettingLayout`].
+    pub layout: SettingLayout,
+}
+
+/// How a launcher lays a setting's row out on the mod's settings page (`"group"`, `"heading"`, `"developer"`,
+/// `"experimental"`, `"readOnly"`). The game's own rows (the Insert menu's, the Mods tab's) read only `read_only`;
+/// `mod settings` gives it all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingLayout {
+    /// The tab its row is in (`"group"`: `"World"`), rows keeping their declared order within it; `None` for none.
+    pub group: Option<String>,
+    /// A small heading inside its tab (`"heading"`: `"Doors"`), drawn before the first of a run of rows with it; `None`
+    /// for none.
+    pub heading: Option<String>,
+    /// A developer's or a test's row (`"developer"`), shown only when the player asks for those rows. (Not `"hidden"`:
+    /// that is the built-in area mods' own field, a setting with no row, refused in a player's mod.)
+    pub developer: bool,
+    /// Not yet well tested (`"experimental"`): its row carries a badge saying so.
+    pub experimental: bool,
+    /// The mod writes it and the player only reads it (`"readOnly"`): a launcher shows its value to copy, the Mods tab's
+    /// row is greyed out, and the player's changes are refused. No `"place"`: nothing in the Insert menu to change.
+    pub read_only: bool,
 }
 
 /// A setting's `"lockedBy"`: `{ setting = <id, or "owner/name:id">, why = <text>, value? = <a value of the setting> }`.
@@ -749,6 +773,24 @@ fn read_fields(f: &Fields, system: bool, store: Option<Store>, id: String) -> Re
         }
     }
     let unit = f.short("unit", UNIT_MAX)?;
+    // (a launcher's names counted in characters, as the schema's maxLength counts them: an editor and the game agree)
+    let name = |field: &str| {
+        f.text(
+            field,
+            |s| !s.is_empty() && s.chars().count() <= GROUP_MAX && setting_text_ok(s, usize::MAX),
+            || format!("\"{field}\" is one line of 1 to {GROUP_MAX} characters"),
+        )
+    };
+    let layout = SettingLayout {
+        group: name("group")?,
+        heading: name("heading")?,
+        developer: f.flag("developer")?,
+        experimental: f.flag("experimental")?,
+        read_only: f.flag("readOnly")?,
+    };
+    if layout.read_only && place.is_some() {
+        return Err("a \"readOnly\" setting has no \"place\": the Insert menu's rows are the player's to change".into());
+    }
     let mut spec = SettingSpec {
         id,
         label,
@@ -768,6 +810,7 @@ fn read_fields(f: &Fields, system: bool, store: Option<Store>, id: String) -> Re
         legacy_id,
         renamed_from,
         native: NativeUse::default(),
+        layout,
     };
     (spec.kind, spec.default) = kind_of(f, ty, &mut spec, unit, secret)?;
     spec.native = native_of(f, system, &spec)?;
@@ -1394,6 +1437,81 @@ mod tests {
         }
         let b = read(&json!({"id": "b", "type": "button", "label": "B", "legacyId": 4}), true).unwrap();
         assert_eq!((b.kind, b.default, b.legacy_id), (SettingType::Button, J::Null, Some(4)));
+    }
+
+    /// A launcher lays a mod's settings page out by its rows' `group` (a tab), `developer` (a developer's or a test's row)
+    /// and `experimental` (a badge): read on any type, absent ones the plain row's.
+    #[test]
+    fn a_rows_layout_its_group_developer_and_experimental() {
+        let s = spec(json!({"id": "t", "type": "toggle", "label": "T", "group": "World", "developer": true,
+                            "experimental": true}))
+        .unwrap();
+        let world =
+            SettingLayout { group: Some("World".into()), developer: true, experimental: true, ..Default::default() };
+        assert_eq!(s.layout, world);
+        let k = spec(json!({"id": "go", "type": "keybind", "label": "Go", "group": "Controls"})).unwrap();
+        assert_eq!(k.layout, SettingLayout { group: Some("Controls".into()), ..Default::default() });
+        let plain = spec(json!({"id": "t", "type": "toggle", "label": "T"})).unwrap();
+        assert_eq!(plain.layout, SettingLayout::default());
+        // (`hidden` stays the built-in area mods' own: no row at all, refused in a player's mod, as in every release)
+        assert!(spec(json!({"id": "t", "type": "toggle", "label": "T", "hidden": true})).is_err());
+        let long = "g".repeat(GROUP_MAX + 1);
+        for bad in [
+            json!({"group": ""}),
+            json!({"group": long}),
+            json!({"group": "Two\nlines"}),
+            json!({"group": 3}),
+            json!({"developer": "yes"}),
+            json!({"experimental": 1}),
+        ] {
+            let mut x = json!({"id": "t", "type": "toggle", "label": "T"});
+            for (k, v) in bad.as_object().unwrap() {
+                x[k] = v.clone();
+            }
+            let e = spec(x).expect_err(&bad.to_string());
+            assert!(e.starts_with("\"t\": "), "{e}");
+        }
+    }
+
+    /// A row's `heading` (a small heading inside its tab) and `readOnly` (the mod writes it, the player reads it); a
+    /// `group` and a `heading` are counted in characters, as the schema's `maxLength` counts them, so the editor and the
+    /// game agree on a name in any script. A read-only row has no place in the Insert menu: nothing there to change.
+    #[test]
+    fn a_rows_heading_and_read_only_and_names_counted_in_characters() {
+        let s = spec(json!({"id": "t", "type": "text", "label": "T", "group": "Seed", "heading": "Share",
+                            "readOnly": true}))
+        .unwrap();
+        let want = SettingLayout {
+            group: Some("Seed".into()),
+            heading: Some("Share".into()),
+            read_only: true,
+            ..Default::default()
+        };
+        assert_eq!(s.layout, want);
+        // (64 characters of three bytes each: taken; one more: refused, in the schema too)
+        let wide = "\u{9580}".repeat(GROUP_MAX);
+        let wider = "\u{9580}".repeat(GROUP_MAX + 1);
+        for field in ["group", "heading"] {
+            let mut ok = json!({"id": "t", "type": "toggle", "label": "T"});
+            ok[field] = json!(wide);
+            assert!(spec(ok.clone()).is_ok(), "{field}: 64 characters, 192 bytes");
+            ok[field] = json!(wider);
+            assert!(spec(ok).is_err(), "{field}: 65 characters");
+        }
+        for bad in [
+            json!({"heading": ""}),
+            json!({"heading": "Two\nlines"}),
+            json!({"heading": 3}),
+            json!({"readOnly": "yes"}),
+            json!({"readOnly": true, "place": {"tab": "gameplay"}}),
+        ] {
+            let mut x = json!({"id": "t", "type": "toggle", "label": "T"});
+            for (k, v) in bad.as_object().unwrap() {
+                x[k] = v.clone();
+            }
+            let e = spec(x).expect_err(&bad.to_string());
+            assert!(e.starts_with("\"t\": "), "{e}");
+        }
     }
 
     #[test]

@@ -163,6 +163,7 @@ mod tests {
                 legacy_id: None,
                 renamed_from: Vec::new(),
                 native: api::settings::NativeUse::default(),
+                layout: api::manifest::setting::SettingLayout::default(),
             },
             value: value.into(),
             is_default: false,

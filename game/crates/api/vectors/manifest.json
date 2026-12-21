@@ -1109,6 +1109,211 @@
    }
   },
   {
+   "name": "a setting's layout for a launcher: its group, developer and experimental",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "hearts",
+      "type": "toggle",
+      "label": "Hearts",
+      "group": "Display",
+      "experimental": true
+     },
+     {
+      "id": "debug_plan",
+      "type": "number",
+      "label": "Plan",
+      "group": "Display",
+      "developer": true
+     },
+     {
+      "id": "fast",
+      "type": "toggle",
+      "label": "Fast",
+      "developer": false,
+      "experimental": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's heading and read-only, a group and a heading of 64 characters (192 bytes)",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "paste",
+      "type": "text",
+      "label": "Paste",
+      "group": "門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門",
+      "heading": "門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門"
+     },
+     {
+      "id": "before",
+      "type": "text",
+      "label": "Before",
+      "group": "Seed",
+      "heading": "Share",
+      "readOnly": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's group of 65 characters",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "group": "門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門門"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's heading of two lines",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "heading": "Two\nlines"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's readOnly not true or false",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "readOnly": "yes"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a read-only setting with a place in the Insert menu",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "readOnly": true,
+      "place": {
+       "tab": "gameplay"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's group empty",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "group": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's group of two lines",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "group": "World\nDoors"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's developer not true or false",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "developer": "yes"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a setting's experimental not true or false",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "experimental": 1
+     }
+    ]
+   }
+  },
+  {
    "name": "a choice's hints not one an option",
    "valid": false,
    "field": "settings",
