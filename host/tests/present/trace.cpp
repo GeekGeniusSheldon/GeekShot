@@ -1,21 +1,51 @@
-// HOS_PRESENT_TRACE (host/nn_vi.c over nvnQueuePresentTexture): each returned frame's phases, an 8 s stall's row flushed
-// at once, every row kept through each way out (Windows' window, bridge and windowless stops); off or empty, no clock.
+// HOS_PRESENT_TRACE (host/nn_vi.c over nvnQueuePresentTexture): each returned frame's phases, an 8 s stall's row out at
+// once, written by a thread of its own and never by the presenting thread (it holds a guest core: a write to a busy disk held
+// it 99-372 ms), every row kept through each way out (Windows' window, bridge and windowless stops, the C runtime's exit);
+// off or empty, no clock.
 #define _CRT_SECURE_NO_WARNINGS
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include "self_run.h"
 #include <stdint.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <condition_variable>
 #include <mutex>
 typedef long long LONG64;
+typedef unsigned long DWORD;
+typedef void* HANDLE;
+#define WINAPI
+#define INFINITE 0xffffffffu
 static int64_t InterlockedIncrement64(volatile LONG64* p) { const LONG64 v = *p + 1; *p = v; return v; }
 using SRWLOCK = std::mutex;
 #define SRWLOCK_INIT {}
 static void AcquireSRWLockExclusive(SRWLOCK* lock) { lock->lock(); }
 static void ReleaseSRWLockExclusive(SRWLOCK* lock) { lock->unlock(); }
+struct CONDITION_VARIABLE { std::condition_variable_any* cv = new std::condition_variable_any; };   // (never destroyed: the writer still waits on it at the exit)
+#define CONDITION_VARIABLE_INIT {}
+static int SleepConditionVariableSRW(CONDITION_VARIABLE* cv, SRWLOCK* lock, DWORD, unsigned long) { cv->cv->wait(*lock); return 1; }
+static void WakeConditionVariable(CONDITION_VARIABLE* cv) { cv->cv->notify_one(); }
+static HANDLE CreateThread(void*, size_t, DWORD (*fn)(void*), void* arg, DWORD, DWORD*) {
+    std::thread(fn, arg).detach();
+    return (HANDLE)1;
+}
+static int CloseHandle(HANDLE) { return 1; }
 #endif
+static thread_local bool presenting;           // (run_case's thread inside nvnQueuePresentTexture)
+static std::atomic<int> writes_presenting{0};  // (the trace file written or flushed by it meanwhile)
+// (the writer held in its write, as by a busy disk, until the presents after it are done; a watchdog lets it go after 3 s)
+static std::atomic<bool> writer_hold{false}, writer_held{false}, writer_released{false}, writer_stuck{false};
+static void writer_gate() {
+    if (presenting) return;
+    while (writer_hold) {
+        writer_held = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
 static volatile int present_interval = 1;
 static int64_t next_frame_at, window_start, frames_in_window, shown_at[16];
 static volatile LONG64 presents, shown_count;
@@ -59,7 +89,11 @@ static uint64_t hos_ticks(void) { return 0; }
 #include "cut/trace_pacing_type.inc"
 static ViPacing fps_refresh(void) { return {60, 0, 0, 0, 0}; }
 static void hos_vi_game_pause_notice(void) {}   // (the renderer told the game's pause: no renderer here)
+#define fflush(f) (writes_presenting += presenting, writer_gate(), fflush(f))
+#define fwrite(p, size, n, f) (writes_presenting += presenting, writer_gate(), fwrite(p, size, n, f))
 #include "cut/trace_vi.inc"
+#undef fflush
+#undef fwrite
 #include "cut/trace_present.inc"
 #ifdef _WIN32
 static HANDLE stop_requested;
@@ -95,21 +129,41 @@ static int run_case(const std::string& name) {   // "<on|off> <route>": five pre
         hos_vi_present_trace_end();
         return 0;
     }
+    writer_hold = on;
     for (int i = 0; i < 5; ++i) {
+        if (on && i == 3)   // (from the stall's present on: the writer is held, the watchdog runs)
+            std::thread([] {
+                for (int wait = 0; wait < 300 && !writer_released; ++wait) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (!writer_released) writer_stuck = true;
+                writer_hold = false;
+            }).detach();
         has_vcore = i != 4;
         renderer_work = i == 3 ? 300000000 : 7000000;
         back_work = i == 2 ? 40000000 : 3000000;
         clock_now = times[i] - 3000000 - renderer_work - (has_vcore ? back_work : 0);
+        presenting = true;
         nvnQueuePresentTexture();
-        if (on && i == 3) {   // (the stall's row is out already: a header and four rows)
-            FILE* probe = fopen(path, "rb");
-            if (!probe) return 1;
-            int lines = 0, c;
-            while ((c = fgetc(probe)) != EOF) lines += c == '\n';
-            fclose(probe);
+        presenting = false;
+        if (on && i == 3)   // (the stall's row goes to the writer at once, which is held in its write: the next present goes on)
+            for (int wait = 0; wait < 300 && !writer_held; ++wait) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (on && i == 4) {   // (then the writer let go: a header and four rows)
+            if (!writer_held || writer_stuck) return 7;
+            writer_released = true;
+            writer_hold = false;
+            int lines = 0;
+            for (int wait = 0; wait < 500 && lines != 5; ++wait) {
+                if (wait) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                FILE* probe = fopen(path, "rb");
+                if (!probe) continue;
+                int c;
+                lines = 0;
+                while ((c = fgetc(probe)) != EOF) lines += c == '\n';
+                fclose(probe);
+            }
             if (lines != 5) return 2;
         }
     }
+    if (writes_presenting) return 4;   // (the presenting thread wrote the file)
     if (presents != 5 || shown_count != 5 || scans != 5 || steps != 5 || sleeps != 0 || reads != (on ? 25 : 5) ||
         window.presents != 5 || hos_present_count != 5) return 3;
     printf("STATE %lld %lld %lld %d %d %d\n", (long long)presents, (long long)shown_count, (long long)next_frame_at, scans, steps, sleeps);
@@ -139,7 +193,7 @@ static void check_csv(const std::string& text) {
     CHECK(no_cr(line) == "frame,return_ns,interval_ns,present_begin_ns,renderer_begin_ns,renderer_end_ns,vcore_back_ns");
     const long long interval[] = {0, 16666667, 50000000, 8000000000LL, 16666667};
     int i = 0;
-    for (; std::getline(in, line) && i < 5; i++) {
+    for (; i < 5 && std::getline(in, line); i++) {
         long long f, ret, iv, begin, rb, re, back;
         REQUIRE(std::sscanf(line.c_str(), "%lld,%lld,%lld,%lld,%lld,%lld,%lld", &f, &ret, &iv, &begin, &rb, &re, &back) == 7);
         const long long renderer = i == 3 ? 300000000 : 7000000, vb = i == 4 ? 0 : i == 2 ? 40000000 : 3000000;
@@ -153,6 +207,7 @@ static void check_csv(const std::string& text) {
         CHECK(back == times[i]);
     }
     CHECK(i == 5);
+    CHECK(!std::getline(in, line));   // (no row after the end: a present after it is rejected)
 }
 
 TEST_CASE("the present trace") {

@@ -48,6 +48,8 @@ void hos_close_finish(void) {
     game_shutdown();
     void hos_net_finish(void);   /* (longshot) host/net_link.c: the mods' network link closed, its engine waited for (2 s) */
     hos_net_finish();
+    void hos_vi_present_trace_end(void);   /* (nn_vi.c, HOS_PRESENT_TRACE: its last rows written, its file closed; ExitProcess runs no atexit) */
+    hos_vi_present_trace_end();
     hos_log("stop: close work done (host tail %.0f ms; a file being written and a save being committed waited for, at most 3 s each)",
             (double)(hos_now_ns() - t0) / 1e6);
     hos_ab_end();   /* (longshot) HOS_AB: the sides' sums in the log (host/hos_ab.c) */

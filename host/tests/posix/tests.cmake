@@ -14,6 +14,9 @@ endif()
 # (batch 40: the futexes under condition variables and guest atomics)
 ls_test(posix_cv_wake SOURCES cv_wake.c NO_DOCTEST CUTS posix_cv_wake INCLUDES "${REPO}/host/posix" FLAGS -std=gnu11 -O2
         NEEDS linux TIMEOUT 30)
+# (the exit's hooks: the log's queue and the present trace's rows, before _exit)
+ls_test(posix_exit_hooks SOURCES exit_hooks.c "${REPO}/host/posix/win32_posix.c" NO_DOCTEST INCLUDES "${REPO}/host/posix"
+        LIBS dl DEFINES _GNU_SOURCE FLAGS -std=gnu11 -w NEEDS linux)
 # (the SRW lock's futex word: exclusion, sharing, no starved writer, condition variables over it)
 ls_test(posix_srw SOURCES srw.c NO_DOCTEST CUTS posix_srw INCLUDES "${REPO}/host/posix" FLAGS -std=gnu11 -O2
         NEEDS linux TIMEOUT 60)

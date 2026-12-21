@@ -707,6 +707,8 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();
+    void hos_vi_present_trace_end(void);
+    hos_vi_present_trace_end();   /* (HOS_PRESENT_TRACE's rows still held: ExitProcess runs no atexit) */
     ExitProcess(3);
 }
 

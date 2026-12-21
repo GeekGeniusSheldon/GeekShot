@@ -29,6 +29,7 @@ void hos_fs_hold_saves(void) { assert(order == 1 && writes_waited == saves_held 
 void hos_input_movie_close(void) { assert(order == 1); }   /* (an input recording's end, before the log's flush) */
 void game_shutdown(void) { assert(order == 1); }   /* (game/game.h: the mods' stores written, in the close work) */
 void hos_net_finish(void) { assert(order == 1); }   /* (host/net_link.c: the mods' network link closed, in the close work) */
+void hos_vi_present_trace_end(void) { assert(order == 1); }   /* (host/nn_vi.c: the present trace's last rows, in the close work) */
 void hos_ab_end(void) { assert(order == 2); }   /* (host/hos_ab.c: the A/B's sums after the close work, before the flush) */
 static jmp_buf ended;   /* (ExitProcess does not return: back to the case's ENDS) */
 static void ExitProcess(unsigned code) { assert(order == 4 && (int)code == exit_code); exited++; longjmp(ended, 1); }

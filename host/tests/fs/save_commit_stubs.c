@@ -188,5 +188,6 @@ void hos_pad_speaker_shutdown(void) {}
 void hos_sdl_vibration_shutdown(void) {}
 void hos_ab_end(void) {}
 void hos_net_finish(void) {}
+void hos_vi_present_trace_end(void) {}
 void hos_crash_clean_end(void) {}
 #include "cut/fs_close_finish.inc"

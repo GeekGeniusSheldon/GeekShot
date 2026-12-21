@@ -19,6 +19,15 @@ parts = [{between = ["int hos_vi_present_trace_enabled(", "void hos_vi_native_pr
          {between = ["static int64_t present_period(", "\nstatic int64_t present_slack("]},
          {between = ["static int64_t present_slack(", "\n"]}, {block = "void hos_vi_native_presented("}]
 
+[[trace_vi.mutant]]
+name = "the presenting thread writes the rows"
+replace = [["write_now |= write_here;", "write_now = 1;"]]
+
+[[trace_vi.mutant]]
+name = "the trace's lock held through the write"
+replace = [["    ReleaseSRWLockExclusive(&present_trace_lock);\n    if (f && n) fwrite(rows, 1, n, f);", "    if (f && n) fwrite(rows, 1, n, f);"],
+           ["    free(rows);   /* (inside", "    ReleaseSRWLockExclusive(&present_trace_lock);\n    free(rows);   /* (inside"]]
+
 [trace_present]
 source = "host/nvn_native.c"
 block = "NV(nvnQueuePresentTexture) {"

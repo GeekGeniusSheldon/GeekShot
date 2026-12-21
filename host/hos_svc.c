@@ -437,6 +437,8 @@ void a64_svc(Ctx *c, uint32_t imm) {
         hos_log("svcExitProcess");
         void hos_sdl_vibration_shutdown(void);
         hos_sdl_vibration_shutdown();   /* (no trigger, speaker or grip mode left on: ExitProcess skips atexit) */
+        void hos_vi_present_trace_end(void);
+        hos_vi_present_trace_end();   /* (HOS_PRESENT_TRACE's rows still held, for the same reason) */
         hos_log_flush();
         void hos_crash_clean_end(void);
         hos_crash_clean_end();
