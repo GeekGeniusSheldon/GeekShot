@@ -152,13 +152,14 @@ file the game doesn't have gets an estimate unless a mod's table gives it. Two m
 The table is written to `modcache/rsizetable.zs` in the game folder. A mod file whose path is in another case than the
 game's takes the game's entry. A mod's table for another game version only raises the entries of its own mod's files.
 
-A pack a mod serves (a path ending in `.pack.zs`, including one made in `modcache/` from member files or from several
-mods' copies) is compared with the game's copy, member by member. The game loads each member as a resource of its own,
-and the stock entries fit to the byte. A member that grew has its entry raised the way a grown file's is; one the
-game's copy lacks gets an estimate; the others are left alone. The pack's own entry is raised as any file's is. A pack
-that cannot be read is named in the log, which says whether the mod's copy or the game's failed, and its members keep
-their entries. That includes a zstd frame that records no content size (some compressors write those): it cannot be
-decoded. The log names at most 16 raised members and 4 unreadable packs. The summary line counts the members and packs.
+A pack a mod serves (a path ending in `.pack.zs`, including one made in `modcache/` from member files, from another
+whole pack's changes or from several mods' copies) is compared with the game's copy, member by member. The game loads
+each member as a resource of its own, and the stock entries fit to the byte. A member that grew has its entry raised the
+way a grown file's is; one the game's copy lacks gets an estimate; the others are left alone. The pack's own entry is
+raised as any file's is. A pack that cannot be read is named in the log, which says whether the mod's copy or the game's
+failed, and its members keep their entries. That includes a zstd frame that records no content size (some compressors
+write those): it cannot be decoded. The log names at most 16 raised members and 4 unreadable packs. The summary line
+counts the members and packs.
 
 If the table can't be made, the last enabled mod's own table is served, with `host/prompts.c` merging the button
 prompts' entries into it (the larger size of each), keyed by the game's own table name; a table it cannot merge is
@@ -182,7 +183,11 @@ size of the RomFS's files.
 switches) is <file>`, `mods: <mod>: ExeFS <file>: <state>`, `mods: resource size table: ...`,
 `mods: <path> is a link to a folder: left out`, `mods: archives several mods have: ...` (how many were served as one
 archive, how many as the lowest mod's own file), `mods: <path>: <n> mods' copies served as one archive, ...`,
-`mods: <path>: <member> is changed by both <a> and <b>: <b>'s is used (lower in the list)`. A member name with a
+`mods: <path>: <member> is changed by both <a> and <b>: <b>'s is used (lower in the list)`. What a whole pack changes in
+the game's other packs: `mods: <pack>: <mod>'s changes inside it are put into the other packs that have the same files
+(...)`, `... are not put into <n> packs that lack, or cannot take, <members>: ...`, `... are not used: <mod> (lower in
+the list) puts its own in (...)`, `mods: <member> is changed by both <a> (in <pack>) and <b> (in <pack>): ...`,
+`mods: <mod> changes <member> one way in <pack> and another in <pack>: ...` (10 lines a start). A member name with a
 control character is still that one line: each such byte is `?`, and the name is cut at 160 bytes.
 
 ## The checked example

@@ -71,6 +71,32 @@ mods/
   of the pack are made one, the copy that changed the member decides, not the lowest copy.
 - A member file whose archive no mod and not the game has goes nowhere; the Mods tab says so.
 
+**A mod that ships a whole pack** (a mod made for emulators, usually) gets the same: each file its pack changes from the
+game's goes into the game's other packs that carry that file, so the mod works whichever of them the game reads first.
+For example, adult and child Link share most of their behaviour files: a mod that ships `Player_Adult.pack.zs` with one
+of those changed changes it for both.
+
+- A file goes only into the packs whose copy in the unmodified game is the same as the one the mod changed. A file the
+  mod adds, or leaves out, stays its own pack's.
+- A mod's changed files go into a pack together or not at all, since they may need each other. They stay out of a pack
+  that has its own copy of one of them or that a mod took one of them out of, and of one that lacks a file of the mod's
+  pack or the game's packs that one of them now names (by its path or its name) and the game's copy does not: the game
+  can stop loading for good at a file that is not there. Nor do they go where one of them lost to a mod lower in the
+  list whose changes stay out for such a reason. The log says so. To have the changes in such a pack too, ship it whole
+  as well, with every file they need.
+- That includes the mod's own packs: one that still has the game's copy of the file gets the changed one.
+- A pack a `romfs_ext/<path>.ips` patch is applied to gets no file from other packs, and what the patch changes stays
+  in it.
+- A mod with a pack that Longshot cannot read (see the end of this page) has none of its changes put into other packs,
+  since what that pack changes is not known.
+- Of two mods that change one such file, through whichever packs, member files or patches, the mod lower in the list
+  wins it in all of those packs. When a whole pack's change loses, the log names both mods.
+- A mod whose own packs change a file in different ways has them served as they are, and the log says so. No whole
+  pack's change of that file by a mod above it in the list goes into other packs either. The game still keeps the copy
+  it reads first.
+- The log names the packs whose changes went into others. It says the first ten such lines, the changes that lost first,
+  and how many more there are.
+
 Longshot writes each changed pack on your PC, in `modcache/files/`, and serves it in the game's pack's place. The first
 start after a change looks into the game's packs once to find which carry the members (a few seconds), and keeps what it
 found in `modcache/members.txt`. A start with the same files makes nothing again.

@@ -161,8 +161,8 @@ Restart the game to see all of a change.
 **Removed while the layers are held.** While the Mods tab's order or a waiting switch differs from what the layers
 serve, they are not built again. A file of theirs that is removed (its mod's folder deleted) is served as the game's
 own at once; what else changed applies once they are built. When the removed file went into a merged one (a member, a
-patch, one copy of an archive several mods have), every merged file is the game's own until then: which of them hold
-something of it is not kept.
+patch, one copy of an archive several mods have, a whole pack whose changes went into others), every merged file is the
+game's own until then: which of them hold something of it is not kept.
 
 **A file the game had loaded.** When a rebuild changes a file the game opened since it started (a skin, a model, an
 enemy's parameters), the Mods tab says **Parts of this change may need a restart to show**, with nothing to press, until

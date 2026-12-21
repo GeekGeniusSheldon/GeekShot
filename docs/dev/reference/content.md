@@ -255,12 +255,13 @@ the list were on.
   read of a path; the last `view::RECENT` made are kept (not every file of the run: a module reading every map would
   hold them all), and a table is indexed once and kept for the module's run. A copy that cannot be read serves nothing,
   as in the merge (`patch_file`: its patches are not applied, the layers serve the copy). Not in the view: `romfs_ext/`
-  (IPS patches and stubs), and member files, archives several mods ship whole and new packs, which change archives the
-  sync reads do not read. `Banc/`'s folders and `RSDB/`'s tables are the game's and those the layers above add, found
-  by `served::banc_folders` and `served::table_files` over the reader's `Served::folder`, as the game's reader finds
-  them over the served layers (a new table a mod adds is read by both). A file is there where the merge serves one: a
-  whole copy, or the game's own file (an asset patch alone makes none, and one that does not apply leaves the game's);
-  a path whose asset patch serves nothing is noted itself, so a repaired patch reads otherwise.
+  (IPS patches and stubs), and member files, archives several mods ship whole, what a whole pack changes in other packs
+  and new packs, which change archives the sync reads do not read. `Banc/`'s folders and `RSDB/`'s tables are the game's
+  and those the layers above add, found by `served::banc_folders` and `served::table_files` over the reader's
+  `Served::folder`, as the game's reader finds them over the served layers (a new table a mod adds is read by both). A
+  file is there where the merge serves one: a whole copy, or the game's own file (an asset patch alone makes none, and
+  one that does not apply leaves the game's); a path whose asset patch serves nothing is noted itself, so a repaired
+  patch reads otherwise.
 - **The read set.** Every file the view serves, and the `Banc/` and `RSDB/` listings, is noted with the hash of its
   inputs (`StageView::identity`): the game's build (`Rom::game_build`, the main module's build id: a game update that
   keeps a file's size still reads otherwise), each layer copy's and asset patch's mod, path, size and last write (its

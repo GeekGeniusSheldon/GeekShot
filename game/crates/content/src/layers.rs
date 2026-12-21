@@ -219,8 +219,8 @@ impl Clone for Served {
 pub struct Table {
     paths: BTreeMap<String, Entry>,
     served: Vec<Served>,
-    /// The mods' files a made file may hold something of that no path's copies name: member files, patch files and
-    /// pack specs ([`Builder::made_from`]).
+    /// The mods' files a made file may hold something of that its own path's copies do not name: member files, patch
+    /// files, pack specs, and whole packs whose changes went into others ([`Builder::made_from`]).
     inputs: Vec<PathBuf>,
     /// The folders an emulator mod's `romfs_ext/<folder>.stub` removes ([`Builder::remove`]), by key, each with the
     /// host path served for every path under it (one that never exists).
@@ -620,7 +620,7 @@ impl Builder<'_> {
         }
     }
 
-    /// A mod's file the made files are made with, which no path's copies name.
+    /// A mod's file the made files are made with, which their own paths' copies do not name.
     pub fn made_from(&mut self, host: &Path) {
         self.table.inputs.push(host.to_owned());
     }

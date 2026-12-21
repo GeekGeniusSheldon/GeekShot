@@ -19,7 +19,8 @@
 //! the plan at a later start only while every one hashes the same ([`StageView::changed`]), which reads no game file.
 //!
 //! Not in the view: an emulator mod's `romfs_ext/` (IPS patches and stubs), and member files, archives several mods
-//! ship whole and new packs, which change archives only (the sync reads read none).
+//! ship whole, what a whole pack changes in other packs and new packs, which change archives only (the sync reads read
+//! none).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};

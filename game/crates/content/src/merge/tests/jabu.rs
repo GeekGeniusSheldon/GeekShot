@@ -229,6 +229,39 @@ fn jabu_uses_the_current_layer_on_each_open_and_preserves_other_members() {
     assert_eq!(read(), Some(base));
 }
 
+/// What another pack of a mod's changes goes into Jabu-Jabu's pack at the start, and the correction into that at the open.
+#[test]
+fn jabu_corrects_the_pack_a_whole_packs_change_went_into() {
+    const OTHER: &str = "Pack/Actor/Other.pack.zs";
+    let mut rom = MemRom::default();
+    let tree = head().write().unwrap();
+    let game = sarc::build(&[(TREE, &tree), ("Shared", b"S0")]).unwrap();
+    rom.game.insert(PACK.into(), game.clone());
+    rom.game.insert(OTHER.into(), game);
+    let mut custom = head();
+    custom.nodes[4].rec[0x30] = 1;
+    let custom = custom.write().unwrap();
+    // (a mod's own tree is left as it is, from whichever pack it came)
+    for (tree, shared, corrected) in [(&tree, b"S1", true), (&custom, b"S0", false)] {
+        rom.put("/mods/1/Other.pack.zs", &sarc::build(&[(TREE, tree), ("Shared", shared)]).unwrap());
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        b.add(&layers::key(OTHER), Path::new("/mods/1/Other.pack.zs"), OTHER, 1, 1, false, 1);
+        merge(&mut b, &Parts::default(), &rom, Path::new("/g/modcache"), &name);
+        b.publish();
+        let made = layers.resolve(PACK).expect("the change went into Jabu-Jabu's pack");
+        let bytes = rom.host(&made, true).unwrap();
+        assert_eq!(sarc::find(&bytes, TREE.as_bytes()).unwrap(), [&tree[..]]);
+        let opened = open(&rom, Some(&made));
+        assert_eq!(opened.is_some(), corrected);
+        if let Some(opened) = opened {
+            assert_eq!(sarc::find(&opened, b"Shared").unwrap(), [b"S1"]);
+            let held = crate::ainb::jabu::hold_until_ready(tree).unwrap();
+            assert_eq!(sarc::find(&opened, TREE.as_bytes()).unwrap(), [&held[..]]);
+        }
+    }
+}
+
 #[test]
 fn jabu_logs_a_game_fix_only_on_open() {
     host_sys::fake::reset();

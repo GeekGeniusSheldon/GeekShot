@@ -24,14 +24,14 @@
 //!
 //! **Pack members.** The game loads each file inside an actor pack (`Pack/Actor/<name>.pack.zs`) as a resource of its
 //! own, into a heap sized by that file's own entry (its path inside the pack), and the stock entries fit to the byte.
-//! For every `.pack.zs` a mod serves, a layer's copy or one made in the cache from member files or from several mods'
-//! copies, the fit compares it with the game's copy member by member. A member that grew is raised as a grown file is,
-//! one the game's copy lacks gets an estimate, and the others are left alone. The pack's own entry is still raised as
-//! any file's is. A pack that cannot be read, or a game copy that is there but cannot, is named in the log (which copy)
-//! and its members keep their entries. A zstd frame that records no content size cannot be decoded, so such a pack is
-//! one of those; a `.zs` member inside a pack that did decode is sized by the content size its own frame records, or
-//! by four times its bytes when that frame records none. The comparison follows valentderah/totk-pc-recomp
-//! `runtime/restbl.c` (`restbl_pack_raise`), as [`crate::sarc`] follows its archive walk.
+//! For every `.pack.zs` a mod serves, a layer's copy or one made in the cache from member files, from another whole
+//! pack's changes or from several mods' copies, the fit compares it with the game's copy member by member. A member
+//! that grew is raised as a grown file is, one the game's copy lacks gets an estimate, and the others are left alone.
+//! The pack's own entry is still raised as any file's is. A pack that cannot be read, or a game copy that is there but
+//! cannot, is named in the log (which copy) and its members keep their entries. A zstd frame that records no content
+//! size cannot be decoded, so such a pack is one of those; a `.zs` member inside a pack that did decode is sized by the
+//! content size its own frame records, or by four times its bytes when that frame records none. The comparison follows
+//! valentderah/totk-pc-recomp `runtime/restbl.c` (`restbl_pack_raise`), as [`crate::sarc`] follows its archive walk.
 //!
 //! From valentderah/totk-pc-recomp `runtime/restbl.c` and `runtime/mods.c` (MIT):
 //!
