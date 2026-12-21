@@ -677,6 +677,13 @@ impl Perms {
         self.runners.keys().next().map(String::as_str)
     }
 
+    /// The mod whose tests the runner runs, while the runner is made and not gone ([`Perms::runner_of`] to
+    /// [`Perms::gone`], or the next runner made); `None` for any other id.
+    #[must_use]
+    pub fn runner_parent(&self, runner: &str) -> Option<&str> {
+        self.runners.get(runner).map(|r| r.of.as_str())
+    }
+
     /// The runner's setup calls the game (`true`) or no longer: whether it did before.
     pub fn runner_setup(&mut self, runner: &str, on: bool) -> bool {
         let Some(r) = self.runners.get_mut(runner) else { return false };

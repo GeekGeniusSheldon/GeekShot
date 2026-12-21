@@ -383,6 +383,14 @@ impl Services {
         self.running.borrow().contains_key(id)
     }
 
+    /// Whether a write to the game queued by `id` is made: it runs, or it is the live test runner of a mod that runs
+    /// (`tests:<id>`, which holds its mod's grants). A runner is live from its start to its stop, to a start that
+    /// failed, or to the next runner made ([`crate::perms::Perms::runner_parent`]).
+    #[must_use]
+    pub fn writes_from(&self, id: &ModId) -> bool {
+        self.runs(id) || self.perms.borrow().runner_parent(id.as_str()).is_some_and(|of| self.runs_id(of))
+    }
+
     /// The ids of the mods that run now, in id order.
     #[must_use]
     pub fn running_ids(&self) -> Vec<ModId> {

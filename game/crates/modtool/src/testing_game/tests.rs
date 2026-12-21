@@ -1467,6 +1467,145 @@ export default {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A mod with no code of its own, its manifest listing `permissions`, and one test file (test/t.test.js).
+fn a_mod_granted(name: &str, permissions: &str, tests: &str) -> Scratch {
+    let s = a_mod(name, "", tests);
+    let manifest = MANIFEST
+        .replace(r#"["state.read", "ui.hud"]"#, permissions)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    s
+}
+
+/// A test's own write to the game is made as its mod's would be (it was refused at the frame's end: the test runs as
+/// `tests:<id>`, which is no running mod).
+#[test]
+fn a_tests_own_flag_write_is_made() {
+    let s = a_mod_granted(
+        "test-writes",
+        r#"["state.read", "state.write"]"#,
+        r#"import { flags } from "longshot/game";
+export default {
+  "the write": async (game, assert) => {
+    game.enterMap("test-field").setFlag("Test.Count", 1, { kind: "int" });
+    await game.frames(1);
+    assert.equal(flags.set("Test.Count", 5), true);
+    await game.frames(2);
+    assert.equal(game.flag("Test.Count"), 5, JSON.stringify(game.writes));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the write").status, Status::Passed, "{r:#?}");
+}
+
+/// A test's own answer hook is asked as its mod's would be; an actor it does not match keeps the game's answer.
+#[test]
+fn a_tests_own_answer_reaches_the_game() {
+    let s = a_mod_granted(
+        "test-answers",
+        r#"["state.read", "actors.read", "actors.write"]"#,
+        r#"import { answer } from "longshot/actors";
+export default {
+  "the answer": async (game, assert) => {
+    game.enterMap("test-field")
+      .setActor("k", { type: "Enemy_Keese", life: 2, maxLife: 2, position: { x: 1, y: 0, z: 0 } })
+      .setActor("k2", { type: "Enemy_Keese", life: 2, maxLife: 2, position: { x: 3, y: 0, z: 0 } })
+      .setActor("o", { type: "Enemy_Octorok", life: 8, maxLife: 8, position: { x: 2, y: 0, z: 0 } });
+    await game.frames(1);
+    answer("isDead", { type: "Enemy_Keese" }, () => true);
+    await game.frames(2);
+    assert.deepEqual(game.answers("isDead"), { k: true, k2: true });
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the answer").status, Status::Passed, "{r:#?}");
+}
+
+/// An actor a test spawned itself is made and stays, as its mod's would (it was removed in the frame it was asked for,
+/// and its Promise never settled).
+#[test]
+fn a_tests_own_spawned_actor_is_made_and_stays() {
+    let s = a_mod_granted(
+        "test-spawns",
+        r#"["state.read", "actors.read", "actors.spawn"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "the spawn": async (game, assert) => {
+    game.enterMap("HyruleField_Child").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    let key;
+    actors.spawn({ type: "Enemy_Octorok", position: { x: 0, y: 0, z: 6 } }).then((k) => { key = k; });
+    await game.frames(130);
+    assert.equal(typeof key, "string", "its Promise settled with its key");
+    assert.deepEqual(game.spawned.live.map((a) => a.type), ["Enemy_Octorok"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the spawn").status, Status::Passed, "{r:#?}");
+}
+
+/// A test whose mod stops while its spawn waits is told at once (null), and goes on; the actor is not made.
+#[test]
+fn a_tests_spawn_is_settled_when_its_mod_stops() {
+    let s = a_mod_granted(
+        "test-spawn-stop",
+        r#"["state.read", "actors.read", "actors.spawn"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "the spawn": async (game, assert) => {
+    game.enterMap("HyruleField_Child").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    let key = "waits";
+    actors.spawn({ type: "Enemy_Octorok", position: { x: 0, y: 0, z: 6 } }).then((k) => { key = k; });
+    await game.turnOff();
+    await game.frames(3);
+    assert.equal(key, null);
+    assert.deepEqual(game.spawned.live, []);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the spawn").status, Status::Passed, "{r:#?}");
+}
+
+/// A test names its mod's own actor as the mod does (`:id`): to spawn it, in a list's filter and in an answer's.
+#[test]
+fn a_test_names_its_mods_own_actor() {
+    let s = a_mod_granted(
+        "test-own-actor",
+        r#"["state.read", "actors.read", "actors.write", "actors.spawn", "content.add"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "its own actor": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const red = game.content.names.Red;
+    game.setActor("red", { type: red, file: red, life: 2, maxLife: 2, position: { x: 1, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.deepEqual(actors.list({ type: ":Red" }).map((a) => a.type), [red]);
+    assert.deepEqual(actors.list({ file: ":Red" }).map((a) => a.file), [red]);
+    actors.answer("isDead", { type: ":Red" }, () => true);
+    await game.frames(2);
+    assert.deepEqual(game.answers("isDead"), { red: true });
+    void actors.spawn({ type: ":Red", position: { x: 0, y: 0, z: 6 } });
+    assert.throws(() => void actors.spawn({ type: ":Blue", position: { x: 0, y: 0, z: 6 } }), /this mod's content/);
+  },
+};"#,
+    );
+    let toml = std::fs::read_to_string(s.path().join("mod.toml")).expect("the mod.toml");
+    s.write("mod.toml", toml.replacen("entry = ", "content = \"src/content.js\"\nentry = ", 1));
+    s.write(
+        "src/content.js",
+        r#"import { actor } from "longshot/content"; actor({ id: "Red", from: "Enemy_Octorok" });"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "its own actor").status, Status::Passed, "{r:#?}");
+}
+
 /// Willow Woods report, part 4: a grant of a name the game has no pouch content of settles `dropped` when its turn
 /// comes, with a line in the log (the game's add finishes having added nothing, as for a pouch with no room, and the
 /// grant waited for room for ever); a name the game has (its PouchActorInfo row, or a running mod's content item) whose
@@ -5738,6 +5877,7 @@ throw new Error("at load");"#,
     assert_eq!(session.services().grants_of("local/t"), [], "the failed run's grant is gone");
     let perms = session.services().perms.borrow();
     assert!(!perms.delivers("tests:local/t", api::bindings::Permission::ItemsGrant), "no runner left");
+    assert!(!session.services().writes_from(&api::ModId::new("tests:local/t")), "nor any write of its made");
 }
 
 /// A Promise of `game.give`'s is the runner's: the mod turned off and on again before it is given, it is still

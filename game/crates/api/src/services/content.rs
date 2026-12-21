@@ -297,15 +297,15 @@ impl Services {
         out
     }
 
-    /// A mod's own item or actor by its id (`"owner/name:id"`, `":id"` the caller's own): its game name. `None` for one
-    /// the merged files left out.
+    /// A mod's own item or actor by its id (`"owner/name:id"`, `":id"` the caller's own, its tests' their mod's): its
+    /// game name. `None` for one the merged files left out.
     #[must_use]
     pub fn content_resolve(&self, caller: &ModId, reference: &str) -> Option<String> {
         let (owner, id) = reference.split_once(':')?;
         if id.is_empty() {
             return None;
         }
-        let owner = if owner.is_empty() { caller.clone() } else { ModId::new(owner) };
+        let owner = ModId::new(if owner.is_empty() { super::items::owner_of(caller) } else { owner });
         let s = self.content.borrow();
         let names = s.names.read().unwrap_or_else(PoisonError::into_inner);
         names.get(&owner)?.get(id).filter(|n| !s.not_added.contains(n.as_str())).cloned()

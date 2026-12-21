@@ -790,9 +790,9 @@ impl Granting<'_> {
     }
 }
 
-/// The mod whose grants a caller's are: a mod's tests (`tests:<id>`) grant as their mod, which is the one that runs (a
-/// grant queued for `tests:<id>` would wait for ever).
-fn owner_of(id: &ModId) -> &str {
+/// The mod whose grants and content a caller's are: a mod's tests (`tests:<id>`) grant as their mod, which is the one
+/// that runs (a grant queued for `tests:<id>` would wait for ever) and the one that declared its items and actors.
+pub(super) fn owner_of(id: &ModId) -> &str {
     id.as_str().strip_prefix("tests:").unwrap_or(id.as_str())
 }
 
@@ -807,7 +807,7 @@ impl Services {
     /// as its game name; any other text as it is.
     fn item_name(&self, id: &ModId, item: &str) -> String {
         if item.contains(':')
-            && let Some(n) = self.content_resolve(&ModId::new(owner_of(id)), item)
+            && let Some(n) = self.content_resolve(id, item)
         {
             return n;
         }

@@ -145,6 +145,9 @@ struct Pending {
     first: bool,
     /// The call it was made by: a `player.set`'s writes are all made or none.
     batch: u32,
+    /// The test runner's run whose setup queued it ([`crate::perms::Perms::setup_run`]): the write of Link's life
+    /// component that goes with it is that setup's too.
+    setup: Option<u64>,
 }
 
 /// The writes' state: the frame's queue, the trace, Link's life hold, each mod's count of writes taken.
@@ -475,7 +478,7 @@ impl Services {
                 format!("{value} is not a whole number of hearts: {MAX_LIFE_FLAG} is a multiple of 4 (quarter hearts)");
             return fail(a, ApiError::argument(m));
         }
-        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0 }))
+        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0, setup: None }))
     }
 
     /// A bounding flag's value as this frame's queue leaves it: its last queued write (made before the write checked
@@ -499,8 +502,9 @@ impl Services {
         }
         w.batches += 1;
         let batch = w.batches;
+        let setup = self.perms.borrow().setup_run(cx.mod_id.as_str());
         for mut p in ps {
-            p.batch = batch;
+            (p.batch, p.setup) = (batch, setup);
             let n = w.taken.entry(cx.mod_id.clone()).or_default();
             p.first = *n == 0;
             *n += 1;
@@ -603,7 +607,7 @@ impl Services {
     /// Why one call's writes cannot all be made now (checked against the game as the earlier writes left it, before any
     /// of them is made), or `None`.
     fn call_refusal(&self, main: &MainThread, call: &[Pending]) -> Option<&'static str> {
-        if !self.runs(&call[0].attempt.mod_id) {
+        if !self.writes_from(&call[0].attempt.mod_id) {
             return Some("its mod stopped before the write was made");
         }
         let hearts = call.iter().find(|p| p.hash == flag_hash(MAX_LIFE_FLAG)).map(|p| p.attempt.value);
@@ -691,7 +695,14 @@ impl Services {
             if !flag_write(life_hash, FlagKind::Int, a.value) {
                 return Err(p);
             }
-            made.push(Pending { attempt: a, hash: life_hash, kind: FlagKind::Int, first: false, batch: p.batch });
+            made.push(Pending {
+                attempt: a,
+                hash: life_hash,
+                kind: FlagKind::Int,
+                first: false,
+                batch: p.batch,
+                setup: p.setup,
+            });
         }
         let counters = &mut self.writes.get_mut().counters;
         // (a counter's value before is the one its difference is taken from: what this frame queued, else live)
@@ -750,9 +761,9 @@ impl Services {
         if p.hash == flag_hash(LIFE_FLAG) {
             // (Link's life: his life component too, checked ready for it by `call_refusal`; 0 is his defeat)
             let home = if defeat {
-                self.kill_link(main, &id).unwrap_or(false)
+                self.kill_link(main, &id, p.setup).unwrap_or(false)
             } else {
-                self.actor_player_life(main, &id, p.attempt.value)
+                self.actor_player_life(main, &id, p.setup, p.attempt.value)
             };
             if !home {
                 host_sys::log::warn(&format!(
@@ -1108,6 +1119,51 @@ mod tests {
         assert!(!flag_write(COUNTER, FlagKind::Int, i64::from(i32::MAX) + 1), "no i32: refused");
     }
 
+    /// A queued write of `value` to [`COUNTER`] by `id`, its live value 1 when it was asked.
+    fn counter_write(id: &ModId, value: i64) -> Pending {
+        let attempt = WriteAttempt {
+            mod_id: id.clone(),
+            call: "game.flags.set",
+            flag: "Counter".into(),
+            value,
+            before: 1,
+            status: WriteStatus::Ok,
+        };
+        Pending { attempt, hash: COUNTER, kind: FlagKind::Int, first: false, batch: 0, setup: None }
+    }
+
+    #[test]
+    fn a_running_mods_tests_writes_are_made() {
+        // (a mod's tests run as "tests:<id>", which is never in the running mods: their writes were all refused in the
+        // game as a stopped mod's)
+        use crate::perms::Grants;
+        let added = fake_counter(1);
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::default()));
+        // (another mod runs throughout, so each write is looked at)
+        for id in ["app/w", "app/other"] {
+            s.running.get_mut().insert(ModId::new(id), false);
+        }
+        let runner = ModId::new("tests:app/w");
+        let write = |s: &mut Services| {
+            s.writes.get_mut().queue.push(counter_write(&runner, 5));
+            s.writes_apply_step(&main);
+            s.write_trace()[0].status
+        };
+        let refused = WriteStatus::Refused(ErrorClass::WriteRefused);
+        assert_eq!(write(&mut s), refused, "a running mod that has no runner now");
+        s.perms.get_mut().runner_of(runner.as_str(), "app/w", Grants::default());
+        assert_eq!(write(&mut s), WriteStatus::Ok, "its tests write as it does");
+        assert_eq!(added.take(), [4], "1 -> 5");
+        assert_eq!(s.journal.get_mut().flag_writes(&runner), [(1, 5)], "the runner's own to undo at its stop");
+        s.perms.get_mut().runner_of("tests:app/other", "app/other", Grants::default());
+        assert_eq!(write(&mut s), refused, "another mod's runner was made since");
+        s.perms.get_mut().runner_of(runner.as_str(), "app/w", Grants::default());
+        s.running.get_mut().remove(&ModId::new("app/w"));
+        assert_eq!(write(&mut s), refused, "its mod stopped");
+        assert!(added.take().is_empty(), "no refused write reached the game");
+    }
+
     #[test]
     fn writes_to_one_counter_in_one_frame_follow_each_other_through_the_apply_pass() {
         // (the review of #3766, F5 and F2: two mods' writes to one counter in a frame, the live value left at 1 by the
@@ -1118,21 +1174,7 @@ mod tests {
         let (a, b) = (ModId::new("a/x"), ModId::new("b/y"));
         for (id, value) in [(&a, 3), (&b, 1)] {
             services.running.get_mut().insert(id.clone(), false);
-            let attempt = WriteAttempt {
-                mod_id: id.clone(),
-                call: "game.flags.set",
-                flag: "Counter".into(),
-                value,
-                before: 1,
-                status: WriteStatus::Ok,
-            };
-            services.writes.get_mut().queue.push(Pending {
-                attempt,
-                hash: COUNTER,
-                kind: FlagKind::Int,
-                first: false,
-                batch: 0,
-            });
+            services.writes.get_mut().queue.push(counter_write(id, value));
         }
         services.writes_apply_step(&main);
         assert_eq!(added.take(), [2, -2], "1 -> 3, then 3 -> 1");
@@ -1270,7 +1312,7 @@ mod tests {
             before: 0,
             status: WriteStatus::Ok,
         };
-        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0 });
+        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0, setup: None });
         w.gone(&id);
         assert!(w.queue.is_empty());
         assert_eq!(w.trace[0].status, WriteStatus::Refused(ErrorClass::WriteRefused));

@@ -335,6 +335,13 @@ whatever your manifest lists; what it subscribes to (its pad filter, the events 
 This keeps a test from passing on a permission its mod lacks; it is no sandbox against a test's own code, which can
 reach those permissions through the setup API.
 
+What your tests' code writes to the game (`flags.set`, `player.set`, `player.setPosition`, an actor's fields, an
+`actors.answer` hook, `actors.spawn`) is made as your mod's own, while the mod runs and holds the permission; what the
+setup API writes is made with its own permissions. When the run ends, its actors are removed, and a flag it wrote is put
+back unless the game has saved it or something else (the game, your mod) has changed it since; Link stays where a test
+put him, and a life of 0 a test wrote is his defeat, which is not undone. Three things do nothing from a test's code, so
+test them through your mod: `memory.write`, a timer (`time.after`, `time.every`) and a rule (`longshot/rules`).
+
 A grant your tests make (`items.grant`, `game.give`) is your mod's, as if the mod had made it: counted in
 `items.pending()`, its keys the mod's (a key the mod used settles your test's grant `known`; one only your tests used
 never stops the mod's own grant), given while the mod runs and holds `items.grant`. One `game.give` made is given while
