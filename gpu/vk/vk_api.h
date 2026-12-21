@@ -44,6 +44,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
    LsSettings.dlss, LsCapabilities.auto_upscaler, and LsRendererStatus.running_upscaler use dense Upscaler enum 0..=7
    with 100% Native AA unified on resolution=12; LsRendererStatus.picture_size[2] replaces render_size[10][2], and
    running_upscaler is active upscaler ID + 1 (0 unknown). */
+/* Semantic contract: GAME_HOOK_CONSTANT accepts power 0 to set a minimum on a positive uniform word. */
 #ifndef MKWVK_API_VERSION
 #define MKWVK_API_VERSION 0u
 #endif

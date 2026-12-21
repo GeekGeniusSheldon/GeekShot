@@ -210,7 +210,7 @@ struct MkwUiOutput;
 // A curve put in place of the one the fragment programs it finds write.
 #define GAME_HOOK_CURVE 3
 
-// A word of a program's uniform buffer scaled as it is uploaded.
+// A word of a program's uniform buffer adjusted as it is uploaded.
 #define GAME_HOOK_CONSTANT 4
 
 // A program's first colour target blended with its own last result.
@@ -457,6 +457,7 @@ typedef struct GameProgramHook {
     uint32_t buffer;
     uint32_t word;
     float factor;
+    // For CONSTANT hooks, multiply (1), divide (-1), or set a minimum (0).
     int32_t power;
     float history_weight;
     uint32_t history_radius;

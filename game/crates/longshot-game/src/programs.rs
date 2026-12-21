@@ -18,7 +18,7 @@ pub const GAME_HOOK_WATCH: u32 = 1;
 pub const GAME_HOOK_PIPELINE: u32 = 2;
 /// A curve put in place of the one the fragment programs it finds write.
 pub const GAME_HOOK_CURVE: u32 = 3;
-/// A word of a program's uniform buffer scaled as it is uploaded.
+/// A word of a program's uniform buffer adjusted as it is uploaded.
 pub const GAME_HOOK_CONSTANT: u32 = 4;
 /// A program's first colour target blended with its own last result.
 pub const GAME_HOOK_HISTORY: u32 = 5;
@@ -106,6 +106,7 @@ pub struct GameProgramHook {
     buffer: u32,
     word: u32,
     factor: f32,
+    /// For CONSTANT hooks, multiply (1), divide (-1), or set a minimum (0).
     power: i32,
     history_weight: f32,
     history_radius: u32,

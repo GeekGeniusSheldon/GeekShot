@@ -17,6 +17,7 @@
 //! with the renderer's page that had them.
 
 use api::mods::{Mod, ModCx, ModError};
+use api::services::LogLevel;
 use api::settings::Publish;
 use game_core::mem;
 use game_sites::SiteCx;
@@ -30,6 +31,12 @@ pub const ID: &str = "system/grass";
 
 /// Grass distance's key.
 pub const GRASS_DISTANCE: &str = "grass_distance";
+
+// The flower update applies the same blend twice around a length limit and feeds the result into the next
+// frame. Short steps weaken the correction until the flowers lie flat. Keep the 60 Hz minimum in this
+// program's copy of the foliage view. Other plants share the view, and damping still follows elapsed time.
+const FLOWER_UPDATE: u64 = 0x7650_519f_88e5_9b19;
+const FLOWER_BLEND_60: f32 = 1.0 - 0.866;
 
 /// The mod's site, where the foliage view has made the radius and the fades for a view (its `sites.toml`).
 pub const SITE: &str = "foliage.grassReach";
@@ -118,6 +125,9 @@ impl Mod for Grass {
             answer
         };
         let _ = cx.api.site_handler(SITE, 0, Arc::new(handler))?;
+        if let Err(e) = cx.api.gfx().constant_minimum(FLOWER_UPDATE, 3, 42, FLOWER_BLEND_60) {
+            cx.api.log(LogLevel::Warn, &format!("could not correct flower motion above 60 FPS: {e}"));
+        }
         Ok(())
     }
 

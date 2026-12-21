@@ -494,8 +494,7 @@ pub enum ProgramHookKind {
         /// The curve, `game.h`'s words (4 an operation, [`super::curve::encode`]).
         ops: Arc<[u32]>,
     },
-    /// One float word of a uniform buffer of the program scaled where positive, by `factor` (`power` 1) or its
-    /// reciprocal (-1), as it is uploaded (`gfx.programs.scaleConstant`).
+    /// Adjust one positive float in the program's uniform buffer during upload.
     Constant {
         /// Its key.
         program: u64,
@@ -503,9 +502,9 @@ pub enum ProgramHookKind {
         buffer: u32,
         /// The word in it.
         word: u32,
-        /// The factor.
+        /// The scale factor or minimum.
         factor: f32,
-        /// 1, or -1 for a word holding a reciprocal.
+        /// Multiply (1), divide (-1), or enforce a minimum (0, native system mods only).
         power: i32,
     },
     /// The program's first colour target blended with its own last result after each of its draws

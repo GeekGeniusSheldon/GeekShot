@@ -72,7 +72,11 @@ TEST_CASE("draw skips follow the current hooks") {
 TEST_CASE("a constant word is scaled where it is positive") {
     constexpr uint64_t radius = 0x1111, fade = 0x2222, other = 0x3333;
     const auto t = table({constant(radius, 3, 75, 4.0f, 1), constant(fade, 3, 46, 4.0f, -1), constant(fade, 3, 47, 4.0f, -1)});
-    T(t->has_constants(radius) && t->has_constants(fade) && !t->has_constants(other));
+    T(t->has_constants(radius, 3, 400) && t->has_constants(fade, 3, 400) && !t->has_constants(other, 3, 400));
+    T(!t->has_constants(radius, 4, 400));
+    T(!t->has_constants(radius, 3, 75 * sizeof(float)));
+    T(t->has_constants(radius, 3, 76 * sizeof(float)));
+    T(t->has_constants(fade, 3, 47 * sizeof(float)));
     for (uint64_t key : {radius, fade, other}) {
         float data[100];
         for (float& v : data) v = 12.0f;
@@ -92,6 +96,26 @@ TEST_CASE("a constant word is scaled where it is positive") {
     T(data[46] == -4.0f && data[47] == 8.0f && data[75] == 8.0f);
     data[75] = INFINITY;
     T(t->patch(radius, 3, data, sizeof data, never) == 0);
+}
+
+TEST_CASE("the flower update keeps its 60 Hz blend on short frames, even as the frame rate changes") {
+    constexpr uint64_t flowers = 7, other = 8;
+    constexpr float blend = 1.0f - 0.866f;
+    const auto t = table({constant(flowers, 3, 42, blend, 0)});
+    for (float fps : {60.f, 90.f, 97.f, 120.f, 144.f, 240.f, 30.f, 60.f}) {
+        float data[44] = {};
+        const float step = 60.f / fps;
+        const float original = data[42] = 1.f - std::pow(0.866f, step);
+        const float damping = data[43] = std::pow(0.99f, step);
+        const auto patch = [&](uint64_t key) {
+            return t->patch(key, 3, data, sizeof data, [](uint32_t, float, float) {});
+        };
+        T(patch(other) == 0 && data[42] == original);
+        T(patch(flowers) == (fps > 60.f ? 1 : 0));
+        T(data[42] == (fps > 60.f ? blend : original));
+        T(data[43] == damping);
+        T(patch(flowers) == 0);
+    }
 }
 
 TEST_CASE("two hooks on a word both apply in order") {

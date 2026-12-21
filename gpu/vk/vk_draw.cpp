@@ -6560,8 +6560,8 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         // (longshot) the mods' constant hooks (gfx.programs.scaleConstant; program_hooks.h): the copy the GPU reads, never the
         // game's memory
         if (const program_hooks::Table* hooks = ub_prog_key ? program_hooks_now() : nullptr;
-            hooks && hooks->has_constants(ub_prog_key) && stream_reserve(n, align)) {
-            uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align);
+            hooks && hooks->has_constants(ub_prog_key, index, n) && stream_reserve(n, align)) {
+            uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align, false);
             if (at == UINT64_MAX) {
                 at = stream_alloc(n, align);
                 if (at == UINT64_MAX) return bi;

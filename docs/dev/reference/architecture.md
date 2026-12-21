@@ -957,8 +957,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    A *pipeline* hook: a depth bias, by program or by the targets' shape, added to the game's (or in its place); the
    renderer adds no shadow bias of its own (the Shadows system mod's are
    hooks by shape: the characters' maps, square and depth only up to 768; the sun's past 4096, or past 768 when set). A
-   *constant* hook: one float word of a program's uniform buffer (3 to 18) scaled in the stream copy the GPU reads
-   (`uniform_range`), only where it is positive and finite. An *after-draw* effect is a
+   *constant* hook adjusts one positive, finite float in the GPU copy of a program's uniform buffer (3 to 18) during `uniform_range`. A power of 1 multiplies by the factor and −1 divides by it. Native system mods can also set a minimum (power 0). Grass uses this for the flower update so it can leave the shared foliage view alone. An *after-draw* effect is a
    screen effect at `GAME_PASS_AFTER_DRAW` with its program (`GamePass.program`): at the end of each of that program's
    draws, the pass is ended and `fx_run_after` runs it on the draw's first colour target (level 0, layer 0), with the
    effects' own images (`img[2]`) and budget. A *history* hook: at the end of each of its program's draws, the draw's

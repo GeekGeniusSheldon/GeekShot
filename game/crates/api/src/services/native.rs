@@ -390,6 +390,14 @@ impl ModGfx<'_, '_> {
         a.services.program_constant(a.main, a.id, program, options)
     }
 
+    /// Keep a positive uniform above or at the given minimum in this program's copy only.
+    pub fn constant_minimum(&mut self, program: u64, buffer: u32, word: u32, minimum: f32) -> ApiResult<Handle> {
+        self.api.system_only("setting a uniform minimum")?;
+        self.api.require(Permission::GfxConstants)?;
+        let a = &mut *self.api;
+        a.services.program_constant_minimum(a.main, a.id, program, buffer, word, minimum)
+    }
+
     /// `ProgramHook.setFactor(factor)` (`gfx.constants`).
     pub fn set_factor(&mut self, hook: Handle, factor: f64) -> ApiResult<()> {
         self.api.require(Permission::GfxConstants)?;

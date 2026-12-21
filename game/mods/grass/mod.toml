@@ -2,11 +2,11 @@
 id = "system/grass"
 name = "Grass"
 version = "1.0.0"
-description = "How far the short grass blades reach."
+description = "Controls decorative grass distance and keeps flowers upright at high frame rates."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
-permissions = ["hooks.unsafe"]
+permissions = ["hooks.unsafe", "gfx.constants"]
 system = { enabled = "always" }
 sites = ["foliage.grassReach"]
 

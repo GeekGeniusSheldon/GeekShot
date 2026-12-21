@@ -432,6 +432,25 @@ impl Services {
         self.program_hook_add(main, id, kind, format!("a constant of program {program:016x} scaled"))
     }
 
+    /// Apply a minimum to the word the renderer receives, even when the frame step changes between draws.
+    pub(crate) fn program_constant_minimum(
+        &self,
+        main: &MainThread,
+        id: &ModId,
+        program: u64,
+        buffer: u32,
+        word: u32,
+        minimum: f32,
+    ) -> ApiResult<Handle> {
+        self.sink_ok()?;
+        if program == 0 || !(3..=18).contains(&buffer) || word >= 16384 {
+            return Err(ApiError::argument("invalid program or uniform buffer word"));
+        }
+        let factor = factor_ok(f64::from(minimum))?;
+        let kind = ProgramHookKind::Constant { program, buffer, word, factor, power: 0 };
+        self.program_hook_add(main, id, kind, format!("minimum for program {program:016x} c{buffer} word {word}"))
+    }
+
     /// `gfx.programs.blendHistory`: one a program.
     pub fn program_history(
         &self,

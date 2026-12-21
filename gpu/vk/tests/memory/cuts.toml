@@ -666,6 +666,14 @@ block = "struct UbUpdate {"
 source = "gpu/vk/vk_replay.cpp"
 parts = [{block = "bool ub_gap("}, {between = ["struct UbGapCache {", "bool ub_read("]}]
 
+[[ds_ub_overlay.mutant]]
+name = "a private overlay reuses a shared stream copy"
+replace = [["if (cache_copy && ub_copy_hit(", "if (ub_copy_hit("]]
+
+[[ds_ub_overlay.mutant]]
+name = "a private overlay enters the shared stream cache"
+replace = [["if (cache_copy) ub_copy_keep(", "ub_copy_keep("]]
+
 [ds_desc_writer]
 source = "gpu/vk/vk_draw.cpp"
 block = "struct DescWriter {"

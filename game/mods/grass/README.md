@@ -11,7 +11,9 @@ sets double distance for one run.
 
 ## API and permissions
 
-A Rust system mod with a hook site of its own (`sites.toml`), so it holds **`hooks.unsafe`**.
+The mod uses **`hooks.unsafe`** for the grass distance site in `sites.toml` and **`gfx.constants`** for flower motion.
+
+Above 60 FPS, purple flowers can bend all the way to the ground. The flower update uses the same blend twice around a length limit and carries the result into the next frame. The mod sets a minimum of `1 - 0.866`, the blend for a 60 Hz step, on word 42 of the flower program's c3 buffer. The renderer applies it to the uploaded copy, so other programs still read the original foliage view. Damping and grass distance remain independent.
 
 The game's foliage view makes the short blades' radius (22 m, 30 m in Zora's Domain) and their two fades for each
 view every frame, in a block it then copies to the view's constants: the radius is word 75 there, the fades'

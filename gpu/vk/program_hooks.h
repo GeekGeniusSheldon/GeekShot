@@ -225,14 +225,15 @@ struct Table {
         return any;
     }
 
-    bool has_constants(uint64_t key) const {
-        const auto it = std::lower_bound(constants.begin(), constants.end(), key,
-                                         [](const Constant& c, uint64_t k) { return c.program < k; });
-        return it != constants.end() && it->program == key;
+    bool has_constants(uint64_t key, uint32_t buffer, size_t size) const {
+        auto it = std::lower_bound(constants.begin(), constants.end(), key,
+                                   [](const Constant& c, uint64_t k) { return c.program < k; });
+        for (; it != constants.end() && it->program == key; ++it)
+            if (it->buffer == buffer && size_t(it->word) * 4 + 4 <= size) return true;
+        return false;
     }
 
-    /// Program key's uniform buffer `buffer` as uploaded, size bytes at data: each hook's word times its factor^power
-    /// where it is positive (and finite). changed(word, was, now) for each word changed. The words changed
+    /// Apply hooks to positive, finite words in the uploaded copy. Power zero sets a minimum.
     template <class Changed>
     int patch(uint64_t key, uint32_t buffer, void* data, size_t size, Changed changed) const {
         int n = 0;
@@ -246,7 +247,8 @@ struct Table {
             float was;
             std::memcpy(&was, bytes + at, 4);
             if (!(was > 0.0f) || !std::isfinite(was)) continue;
-            const float now = it->power >= 0 ? was * it->factor : was / it->factor;
+            if (it->power == 0 && was >= it->factor) continue;
+            const float now = it->power == 0 ? it->factor : it->power > 0 ? was * it->factor : was / it->factor;
             if (!std::isfinite(now)) continue;
             std::memcpy(bytes + at, &now, 4);
             changed(it->word, was, now);
@@ -308,7 +310,7 @@ inline const char* refuse(const GameProgramHook& h) {
         if (h.buffer < 3 || h.buffer >= 3 + 16) return "its buffer is not one of the program's uniform buffers (3 to 18)";
         if (h.word >= 65536 / 4) return "its word is past a uniform buffer's 64 KiB";
         if (!(h.factor >= 1.0f / kFactorMax && h.factor <= kFactorMax)) return "its factor is out of range";
-        if (h.power != 1 && h.power != -1) return "its power is neither 1 nor -1";
+        if (h.power < -1 || h.power > 1) return "its power must be -1, 0 or 1";
         return nullptr;
     case GAME_HOOK_HISTORY:
         if (!h.program) return "it names no program";
