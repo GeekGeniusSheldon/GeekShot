@@ -396,7 +396,25 @@ replace = [["    memory_submit_refused();\n", ""]]
 # (page_table_flush: the replay's page-table transfers)
 [memory_table_flush]
 source = "gpu/vk/vk_memory.cpp"
-block = "bool memory_table_flush()"
+parts = [{block = "static void entries_put("}, {block = "static void table_put("}, {block = "bool memory_table_flush()"}]
+[[memory_table_flush.mutant]]
+name = "the host copy kept when a write into the table crosses a submission's transfers"
+replace = [["                if (table_copy_on.exchange(false))", "                if (false)"]]
+[[memory_table_flush.mutant]]
+name = "the flush does not write the host copy"
+replace = [["            for (const TableRun& r : table_pending) entries_put(guest_pages_cpu, r.first, r.count, r.address);\n", ""]]
+[[memory_table_flush.mutant]]
+name = "a write into the table crossing a transfer still written into the host copy"
+replace = [["                return;\n            }\n    entries_put(guest_pages_cpu", "            }\n    entries_put(guest_pages_cpu"]]
+[[memory_table_flush.mutant]]
+name = "a submission's transfers dropped from the crossing check before the GPU has made them"
+replace = [["return f.value <= mem_completed;", "return true;"]]
+[[memory_table_flush.mutant]]
+name = "a submission's transfers kept in the crossing check once the GPU has made them"
+replace = [["return f.value <= mem_completed;", "return f.value < mem_completed;"]]
+[[memory_table_flush.mutant]]
+name = "the host copy kept on when transfers the GPU may not have made leave the crossing check"
+replace = [["            if (table_copy_on.exchange(false))\n                logf(\"vk: page table: more", "            if (false)\n                logf(\"vk: page table: more"]]
 
 # (pool_span: the pool span cache's rule)
 [guest_span_covers]

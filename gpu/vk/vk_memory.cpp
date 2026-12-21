@@ -1024,6 +1024,11 @@ bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {
 // (longshot) guest memory's page table, for the pointers shaders follow (spirv_emit_context.cpp): a page's device address, 0 for none. Written as
 // pools come and go, before the submissions that can reach them
 uint64_t* guest_pages = nullptr;
+// (longshot, RX_VK_TABLE_HOST_COPY) the table as the host last wrote it or handed it to the GPU, in host memory, for
+// memory_table_cover's reads: the table itself is in memory the CPU does not cache on most cards, where a virtual binding's
+// check read its ~1000 entries at ~160 ns each, 0.17 ms of the render thread a frame in the Market (PC 1). Zero pages: memory
+// only where the table is written. nullptr, or table_copy_on false: the cover reads the table itself
+uint64_t* guest_pages_cpu = nullptr;
 uint64_t guest_pages_address = 0;
 VkBuffer guest_pages_buffer = VK_NULL_HANDLE;
 // (longshot, 11-07) A change to the table made while a submission is recorded goes into that submission's upload commands, after
@@ -1034,22 +1039,53 @@ VkBuffer guest_pages_buffer = VK_NULL_HANDLE;
 // after pool merges, 2 s after the GPU stopped)
 using TableRun = PageTableRun;   // (page_table_census.h: its host check reads them too)
 thread_local std::vector<TableRun> table_pending;
-// (RX_VK_GP_TABLE's cover) the runs of the last submissions' table writes: memory_table_flush hands them to the GPU as transfers into
-// the table, which the host's view of it shows only once those have run. The cover reads the table as the GPU will: the host's
-// entries, these after them (the oldest first), then its own recording's pending ones. Eight submissions: more than are ever in flight
+// (RX_VK_GP_TABLE's cover) the runs of the submissions' table writes the GPU may not have made yet: memory_table_flush hands them to
+// the GPU as transfers into the table, which the host's view of it shows only once those have run. The cover reads the table as the
+// GPU will: the host's entries, these after them (the oldest first), then its own recording's pending ones. Each kept until
+// mem_completed reaches its recording's value (BeanBot's F1 on #4427: the last eight were kept, and the replay has 48 recording
+// slots, so a write could cross a transfer still to run that had left the list)
+struct TableFlushed { uint64_t value; std::vector<TableRun> runs; };
 std::mutex table_flushed_mu;
-std::deque<std::vector<TableRun>> table_flushed;
+std::deque<TableFlushed> table_flushed;
+// (RX_VK_TABLE_HOST_COPY) off for good once a write straight into the table crosses runs of submissions' transfers into it the
+// GPU may not have made yet: which of the two the table keeps is the GPU's timing, which the copy cannot know (the table itself
+// shows it). Off too once more of those are held than are ever in flight (memory_table_flush): a crossing could go unseen
+std::atomic<bool> table_copy_on{false};
+/// count entries from first, for the pages from at (0: none), into t (the table, or its host copy under table_flushed_mu)
+static void entries_put(uint64_t* t, uint64_t first, uint64_t count, uint64_t at) {
+    for (uint64_t i = 0; i < count; i++) t[first + i] = at ? at + (i << 12) : 0;
+}
+/// count entries from first, for the pages from at (0: none), into the table now, and into its host copy
+static void table_put(uint64_t first, uint64_t count, uint64_t at) {
+    if (!table_copy_on.load(std::memory_order_acquire)) return entries_put(guest_pages, first, count, at);
+    std::lock_guard lk(table_flushed_mu);   // (the table and its copy written in one order with the flushes and other writers)
+    entries_put(guest_pages, first, count, at);
+    for (const TableFlushed& f : table_flushed)
+        for (const TableRun& r : f.runs)
+            if (r.first < first + count && first < r.first + r.count) {
+                if (table_copy_on.exchange(false))
+                    logf("vk: page table: a write into it crosses a submission's writes the GPU may not have made yet: the cover reads the table itself from now on");
+                return;
+            }
+    entries_put(guest_pages_cpu, first, count, at);
+}
 thread_local bool table_defer = false;
 // (longshot, RX_VK_GP_TABLE) where the table changed: a generation stamped on each 64 KB of entries a write touches (16 entries), and
 // the highest of those on each 16 MB (4096 entries). memory_table_cover looks again only at what changed since it last found a
 // binding's entries right: an unchanged binding is a few reads, whatever its size
 std::atomic<uint32_t> table_generation{1};
 std::vector<std::atomic<uint32_t>> table_changed_64k((kPageTableEntries + 15) / 16), table_changed_16m((kPageTableEntries + 4095) / 4096);
+// (the marks being stored: a generation is counted before its pieces show it, and a cover that remembered a binding at it
+// while a background import was still marking would skip that import's pieces for good (BeanBot's F2 on #4427). Not 0: the
+// cover remembers nothing, and looks at all of the binding next time)
+std::atomic<uint32_t> table_marking{0};
 void table_mark_changed(uint64_t first, uint64_t count) {
     if (!count) return;
-    const uint32_t g = table_generation.fetch_add(1, std::memory_order_relaxed) + 1;
+    table_marking.fetch_add(1);
+    const uint32_t g = table_generation.fetch_add(1) + 1;
     for (uint64_t r = first / 16; r <= (first + count - 1) / 16; r++) table_changed_64k[r].store(g, std::memory_order_relaxed);
     for (uint64_t r = first / 4096; r <= (first + count - 1) / 4096; r++) table_changed_16m[r].store(g, std::memory_order_relaxed);
+    table_marking.fetch_sub(1);   // (after the marks: a cover that reads 0 after the generation sees them)
 }
 void guest_pages_set(uint64_t lo, uint64_t hi, uint64_t address) {
     if (!guest_pages) return;
@@ -1058,12 +1094,13 @@ void guest_pages_set(uint64_t lo, uint64_t hi, uint64_t address) {
     // the runs' spread, not this)
     // (its windows, as spirv_emit_context.cpp reads them: page_table_census.h)
     page_table_runs(lo, hi, address, [](uint64_t first, uint64_t count, uint64_t at) {
-        table_mark_changed(first, count);
         if (table_defer) {
+            table_mark_changed(first, count);
             table_pending.push_back({first, count, at});
             return;
         }
-        for (uint64_t i = 0; i < count; i++) guest_pages[first + i] = at ? at + (i << 12) : 0;
+        table_put(first, count, at);
+        table_mark_changed(first, count);   // (after the write: a cover that looked before it read an older generation, and looks again)
     });
 }
 namespace {   // (below: the pools, and a buffer's device address)
@@ -1084,23 +1121,32 @@ TableCover memory_table_cover(uint64_t gpu, uint64_t n, uint64_t address) {
     // (a virtual pool's pages are looked at every time: their entries are the memory behind them, which changes with that memory's
     // own entries, not theirs)
     const bool known = m.gpu == gpu && m.n == n && m.address == address && m.generation && gpu < (1ull << 40);
-    const uint32_t now = table_generation.load(std::memory_order_relaxed);
+    const uint32_t counted = table_generation.load();
+    const uint32_t now = table_marking.load() ? 0 : counted;   // (0 while a change is marked: remembered at nothing, as above)
     if (known && (m.how == TableCover::Outside || m.how == TableCover::Copy)) return m.how;   // (as before: it cannot be covered)
     // (the pieces to look at: all of them the first time, else those written since m.generation)
     PageCover c;
     bool looked = false;
     const uint64_t end = gpu + n;
     if (end < gpu) return TableCover::Outside;
-    // (the table as the GPU will read it: the last submissions' writes not yet seen by the host, then this recording's)
+    // (the table as the GPU will read it: the submissions' writes not yet seen by the host, then this recording's. The host copy
+    // has the submissions' writes already, and is read under table_flushed_mu, as its writers write it and turn it off (BeanBot's
+    // F2 on #4427: a background import's direct write raced the read). Taken at the first look, released before pools_mu)
+    std::unique_lock lk(table_flushed_mu, std::defer_lock);
+    bool ready = false, copy = false;
     static thread_local std::vector<TableRun> runs;
-    runs.clear();
-    {
-        std::lock_guard lk(table_flushed_mu);
-        for (const std::vector<TableRun>& f : table_flushed) runs.insert(runs.end(), f.begin(), f.end());
-    }
-    runs.insert(runs.end(), table_pending.begin(), table_pending.end());
     const auto look = [&](uint64_t lo, uint64_t hi) {
-        const PageCover k = page_table_cover(guest_pages, runs.data(), runs.size(), lo, hi - lo, address + (lo - gpu));
+        if (!ready) {
+            ready = true;
+            lk.lock();
+            copy = table_copy_on.load(std::memory_order_relaxed);
+            runs.clear();
+            if (!copy)
+                for (const TableFlushed& f : table_flushed) runs.insert(runs.end(), f.runs.begin(), f.runs.end());
+            runs.insert(runs.end(), table_pending.begin(), table_pending.end());
+            if (!copy) lk.unlock();   // (the table itself: read as before, the runs copied)
+        }
+        const PageCover k = page_table_cover(copy ? guest_pages_cpu : guest_pages, runs.data(), runs.size(), lo, hi - lo, address + (lo - gpu));
         c.pages += k.pages, c.wrong += k.wrong, c.conflicts += k.conflicts, c.outside |= k.outside;
         looked = true;
     };
@@ -1122,6 +1168,7 @@ TableCover memory_table_cover(uint64_t gpu, uint64_t n, uint64_t address) {
             at += 64ull << 10;
         }
     }
+    if (lk.owns_lock()) lk.unlock();
     if (c.outside) {
         m = {gpu, n, address, now, TableCover::Outside};
         return TableCover::Outside;
@@ -1151,7 +1198,7 @@ void memory_table_begin() {
     if (!table_pending.empty()) {   // (left by a recording that never ended: written now)
         table_defer = false;
         for (const TableRun& r : table_pending)
-            for (uint64_t i = 0; i < r.count; i++) guest_pages[r.first + i] = r.address ? r.address + (i << 12) : 0;
+            table_put(r.first, r.count, r.address);
         table_pending.clear();
     }
     table_defer = guest_pages != nullptr;
@@ -1163,6 +1210,10 @@ bool memory_table_flush() {
     HT_SCOPE("memory_table_flush");
 #endif
     table_defer = false;
+    {   // (the transfers the GPU has made: the host's view of the table has them)
+        std::lock_guard lk(table_flushed_mu);
+        std::erase_if(table_flushed, [](const TableFlushed& f) { return f.value <= mem_completed; });
+    }
     if (table_pending.empty()) return false;
     VkCommandBuffer cmd = upload_command_buffer();
     GprofSpan gp(cmd, "ptable update (guest page table)");
@@ -1229,8 +1280,14 @@ bool memory_table_flush() {
     if (!batch.empty()) emit();
     {
         std::lock_guard lk(table_flushed_mu);
-        table_flushed.push_back(table_pending);
-        if (table_flushed.size() > 8) table_flushed.pop_front();
+        if (table_copy_on.load(std::memory_order_acquire))   // (in order: a page's last run decides, as the GPU's writes)
+            for (const TableRun& r : table_pending) entries_put(guest_pages_cpu, r.first, r.count, r.address);
+        table_flushed.push_back({mem_rec_value, table_pending});
+        if (table_flushed.size() > 64) {   // (more than the replay's recording slots: the GPU's progress not seen, never so far)
+            table_flushed.pop_front();
+            if (table_copy_on.exchange(false))
+                logf("vk: page table: more submissions' writes into it than are ever in flight: the cover reads the table itself from now on");
+        }
     }
     table_pending.clear();
     return true;
@@ -1258,6 +1315,8 @@ uint64_t memory_guest_pages() {
         return 0;
     }
     std::memset(mapped, 0, bytes);
+    if (!host_cached(a) && env_on_or("RX_VK_TABLE_HOST_COPY", 1)) guest_pages_cpu = (uint64_t*)std::calloc(kPageTableEntries, 8);
+    table_copy_on = guest_pages_cpu != nullptr;
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = b;
     guest_pages_address = vkGetBufferDeviceAddress(dev.device, &da);
