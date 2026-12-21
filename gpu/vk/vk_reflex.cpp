@@ -2,16 +2,17 @@
 //
 // While Reflex is on in effect (the Insert menu's NVIDIA Reflex row Off / On / On + Boost, at least On while the renderer's
 // frame generation runs; RX_VK_REFLEX=0 / 1 / 2 over both: decide_mode), the swapchain is made with latency mode on
-// (VkSwapchainLatencyCreateInfoNV) and its sleep mode set from that mode at each frame's sleep. With RX_VK_REFLEX_OFF_PACED
-// on (the default) the swapchain is in latency mode with Off too, so a change of the mode is the next sleep's; with it at 0
-// a change between Off and on makes the swapchain again (reflex_swapchain_stale, at the next present). Off is NVIDIA's Off (its Reflex programming guide:
-// the sleep and the markers "must always be called even when Reflex Low Latency mode is Off"): the swapchain in latency mode,
-// the markers, the present ids and the sleep each frame as with the row on, the sleep mode with low latency and boost off.
-// Without them NVIDIA's driver held a present for up to ~200 ms with frame generation on (an RTX 4070 SUPER, DLSS FG or the
-// built-in one), with the queue's lock held: the replay's submits waited behind it. RX_VK_REFLEX_OFF_PACED=0: Off as before,
-// the game as without Reflex (no latency mode, no markers, no sleep, no present ids). The device's extensions are enabled
-// whenever it has them, so the row needs no restart: enabled alone they do nothing (with RX_VK_REFLEX_OFF_PACED=0 nothing of
-// them is used until the row is on). Each frame the driver gets markers with the present's id: the game's simulation start
+// (VkSwapchainLatencyCreateInfoNV) and its sleep mode set from that mode at each frame's sleep. Off is off: the game as
+// without Reflex (no latency mode, no markers, no sleep, no present ids), and a change between Off and on makes the
+// swapchain again (reflex_swapchain_stale, at the next present). RX_VK_REFLEX_OFF_PACED=1 makes Off NVIDIA's Off (its Reflex
+// programming guide: the sleep and the markers "must always be called even when Reflex Low Latency mode is Off"): the
+// swapchain in latency mode, the markers, the present ids and the sleep each frame as with the row on, the sleep mode with
+// low latency and boost off. It was the default from #3254: without the calls NVIDIA's driver held a present for up to
+// ~200 ms with frame generation on (an RTX 4070 SUPER, DLSS FG or the built-in one), with the queue's lock held. Frame
+// generation keeps Reflex at least On since #3482 (decide_mode), so with the row Off the calls only cost: the driver's sleep
+// held the render thread each frame, which is often the frame's limit (a Ryzen 9 7950X and an RTX 5080 in the Market with
+// draw-ahead's helper, #4233: 155 fps against 163 without the calls). The device's extensions are enabled whenever it has
+// them, so the row needs no restart: enabled alone they do nothing. Each frame the driver gets markers with the present's id: the game's simulation start
 // (and input) once the sleep returns, its end and the rendering's submission start
 // at the game's present (do_present), the submission's end before the present's submit, and the present's start and end
 // around vkQueuePresentKHR. vkLatencySleepNV after the present waits until the driver wants the next frame to start: with
@@ -83,6 +84,8 @@ struct Reflex {
     uint64_t pid_value = 0;              // (the present id the present carries: the frame it shows)
     uint64_t presenting = 0;             // (the frame of the present in progress: its end marker)
     uint64_t last_present_id = 0;        // (present ids only go up)
+    uint64_t handed = 0;                 // (the presenter's last present id on this swapchain, as the presents handed out say)
+    bool latency_seen = false;           // (the last swapchain made was in latency mode: the Off line's)
     std::mutex mu;
 };
 Reflex& rx() {
@@ -95,6 +98,8 @@ Reflex& rx() {
 std::atomic<int> mode_now{-1};
 /// Frame generation holds Reflex at On over the row's Off (the row's hint, once the driver took it: reflex_fg_holds_on)
 std::atomic<bool> fg_holds{false};
+/// The renderer's frame generation runs, as decide_mode last saw it (off_paced)
+std::atomic<bool> fg_runs{false};
 /// The sleep mode the driver last took on the current swapchain (apply_mode on VK_SUCCESS); -1: none yet, or no swapchain
 std::atomic<int> mode_taken{-1};
 /// The NVIDIA Reflex row as the settings owner applied it (reflex_row_publish); its default, Off
@@ -110,14 +115,15 @@ int decide_mode() {
     static const char* e = getenv("RX_VK_REFLEX");
     int mode;
     bool holds = false;
+    const bool fg = framegen_on();
     if (e && *e) {
         mode = std::clamp(atoi(e), 0, 2);
     } else {
         const int row = std::clamp(reflex_row.load(std::memory_order_acquire), 0, 2);
-        const bool fg = framegen_on();
         holds = fg && row == 0;
         mode = fg ? std::max(1, row) : row;
     }
+    fg_runs.store(fg, std::memory_order_release);
     fg_holds.store(holds, std::memory_order_relaxed);
     mode_now.store(mode, std::memory_order_release);
     return mode;
@@ -125,10 +131,13 @@ int decide_mode() {
 /// The sleep mode decide_mode last published (any thread); Off before the first
 int wanted_mode() { return std::max(0, mode_now.load(std::memory_order_acquire)); }
 
-/// Whether Reflex's calls are made with the row Off: NVIDIA's Off (the file's top). RX_VK_REFLEX_OFF_PACED=0: none while Off
+/// Whether Reflex's calls are made with Reflex off in effect: NVIDIA's Off (the file's top). RX_VK_REFLEX_OFF_PACED=1 always,
+/// =0 never; unset, only while the renderer's frame generation runs (only RX_VK_REFLEX=0 turns Reflex off then: without the
+/// calls the driver held its presents, #3254)
 bool off_paced() {
-    static const bool v = env_on_or("RX_VK_REFLEX_OFF_PACED", 1);
-    return v;
+    static const char* e = getenv("RX_VK_REFLEX_OFF_PACED");
+    static const bool v = env_on_or("RX_VK_REFLEX_OFF_PACED", 0);
+    return e && *e ? v : fg_runs.load(std::memory_order_acquire);
 }
 /// The swapchain in latency mode and the calls made: the row on, or Off with off_paced
 bool engaged() { return wanted_mode() > 0 || off_paced(); }
@@ -282,7 +291,7 @@ void reflex_swapchain_info(VkSwapchainCreateInfoKHR& ci) {
     Reflex& r = rx();
     decide_mode();   // (the render thread, as at each sleep: the mode this swapchain is made for)
     r.latency_next = r.ready && engaged();
-    if (!r.latency_next) return;   // (Off with RX_VK_REFLEX_OFF_PACED=0: the swapchain as without Reflex)
+    if (!r.latency_next) return;   // (Off, without RX_VK_REFLEX_OFF_PACED=1: the swapchain as without Reflex)
     r.latency_info.pNext = ci.pNext;
     r.latency_info.latencyModeEnable = VK_TRUE;
     ci.pNext = &r.latency_info;
@@ -298,11 +307,11 @@ void reflex_swapchain_created(VkSwapchainKHR swapchain) {
     Reflex& r = rx();
     if (!r.ready) return;
     std::lock_guard lk(r.mu);
-    const bool was = r.latency;
+    const bool was = r.latency_seen;   // (not r.latency: reflex_swapchain_destroyed cleared it when the old one went)
     ++r.swapchain_generation;
-    r.swapchain = swapchain, r.mode = -1, r.frame_marked = false, r.latency = r.latency_next;
+    r.swapchain = swapchain, r.mode = -1, r.frame_marked = false, r.latency = r.latency_seen = r.latency_next;
     mode_taken.store(-1, std::memory_order_release);
-    r.last_present_id = r.presenting = 0;   // (a new swapchain's present ids start again)
+    r.last_present_id = r.presenting = r.handed = 0;   // (a new swapchain's present ids start again, the presenter's too)
     if (r.latency) apply_mode(r.interval_us);   // (the next frame's sleep sets the minimum for this chain)
     else if (was) logf("vk: NVIDIA Reflex: off");
 }
@@ -375,13 +384,18 @@ const void* reflex_present_id(const void* next) {
     Reflex& r = rx();
     std::lock_guard lk(r.mu);
     r.presenting = 0;
+    // (every present comes here, in the order the presenter takes them: one without our id gets the presenter's own, the one
+    // after its last (vk_replay.cpp presenter_loop); one with ours, ours when it goes up from that, else its own too)
+    const uint64_t before = r.handed;
+    r.handed = before + 1;
     if (!on()) return next;
     uint64_t id = reflex_present_frame;
     if (id == kReflexThisFrame) {   // (the frame being made, presented as it is: no frame generation)
-        if (!r.frame_marked) return next;
+        if (!r.frame_marked || r.id <= before) return next;   // (the presenter would give it its own id: it goes up from ours)
         id = r.id;
     }
     if (!id || id <= r.last_present_id) return next;   // (a made frame; or an id that would not go up: frame generation turned on or off)
+    r.handed = id;
     mark(VK_LATENCY_MARKER_PRESENT_START_NV, id);
     r.presenting = r.last_present_id = r.pid_value = id;
     r.pid.pNext = next, r.pid.swapchainCount = 1, r.pid.pPresentIds = &r.pid_value;
@@ -422,6 +436,10 @@ void reflex_sleep() {
         generation = r.swapchain_generation;
         apply_mode(minimum);   // (the menu's row, or the minimum, may have changed)
         if (r.frame_marked) log_timings(), r.id++;
+        // (past the ids the presenter gave presents without ours: a swapchain made when the row turned on, after frames
+        // presented unmarked, has them from 1, and the frame's id would not go up there. Not with frame generation: its
+        // display thread shows the game frame after made frames, its ids as before)
+        if (!fg_runs.load(std::memory_order_relaxed) && r.id <= r.handed) r.id = r.handed + 1;
         VkLatencySleepInfoNV s{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
         s.signalSemaphore = r.wake, s.value = ++r.wake_value;
         value = s.value;

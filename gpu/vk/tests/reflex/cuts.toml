@@ -22,8 +22,25 @@ parts = [{block = "bool off_paced()"}, {block = "bool engaged()"}, {block = "boo
          {block = "void reflex_swapchain_destroyed()"}, {block = "void reflex_present_begins()"}, {block = "void reflex_submit_ends()"},
          {block = "const void* reflex_present_id("}, {block = "void reflex_presented()"}, {block = "void reflex_sleep()"},
          {block = "uint64_t reflex_frame()"}, {block = "void reflex_game_submitted()"}, {block = "const void* reflex_submit_id("}]
-replace = [["static const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 1);", "const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 1);"]]
+replace = [["static const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 0);", "const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 0);"],
+           ["static const char* e = getenv(\"RX_VK_REFLEX_OFF_PACED\");", "const char* e = getenv(\"RX_VK_REFLEX_OFF_PACED\");"]]
 
 [[reflex_consumers.mutant]]
 name = "a destroyed swapchain is still marked and slept on"
 replace = [["    r.swapchain = VK_NULL_HANDLE;\n    r.latency = false;", "    r.latency = false;"]]
+
+[[reflex_consumers.mutant]]
+name = "the row Off still makes Reflex's calls by default (main before this fix)"
+replace = [["return e && *e ? v : fg_runs.load(std::memory_order_acquire);", "return e && *e ? v : true;"]]
+
+[[reflex_consumers.mutant]]
+name = "RX_VK_REFLEX=0 under frame generation makes no calls"
+replace = [["return e && *e ? v : fg_runs.load(std::memory_order_acquire);", "return e && *e ? v : false;"]]
+
+[[reflex_consumers.mutant]]
+name = "a frame's id does not go past the presenter's own"
+replace = [["if (!fg_runs.load(std::memory_order_relaxed) && r.id <= r.handed) r.id = r.handed + 1;", ""]]
+
+[[reflex_consumers.mutant]]
+name = "the Off line reads the destroyed swapchain's state"
+replace = [["const bool was = r.latency_seen;", "const bool was = r.latency;"]]
