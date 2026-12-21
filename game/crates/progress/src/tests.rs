@@ -710,6 +710,27 @@ fn the_windmills_top_chest_needs_the_longshot() {
     assert_eq!(state(&[(long, 1)]), State::Locked, "a child with the Longshot");
 }
 
+/// The chest of Lake Hylia's grotto appears once its three torches are lit (found in play), in the child's map as in
+/// the adult's: either fire source makes it feasible, with no Master Sword; the Bow alone does not.
+#[test]
+fn the_lake_hylia_grottos_chest_needs_a_fire_source() {
+    let c = shipped();
+    let (_, chest) = c.line("chest.lake_hylia.grotto_chest").unwrap();
+    let opened = hash(format!("IsTreasureBoxOpen.{}", placed("HyruleField_Adult:Obj_TBox_A_01_NoBake", 2)).as_bytes());
+    let (master, bow, din, arrows) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Weapon_Range_Bow"),
+        hash(b"IsGet.Item_DinFire"),
+        hash(b"IsGet.Item_Arrow_Fire"),
+    );
+    let state = |flags: &[(u32, u32)]| chest.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (bow, 1)]), State::Locked, "without fire");
+    assert_eq!(state(&[(din, 1)]), State::Available, "a child with Din's Fire");
+    assert_eq!(state(&[(master, 1), (din, 1)]), State::Available, "an adult with Din's Fire");
+    assert_eq!(state(&[(master, 1), (bow, 1), (arrows, 1)]), State::Available, "with Fire Arrows");
+    assert_eq!(state(&[(opened, 1)]), State::Done, "opened");
+}
+
 /// A placement id [`test_placements`] gives a reference: `map:actor`'s rank-th.
 fn placed(map_actor: &str, rank: u64) -> u64 {
     (u64::from(hash(map_actor.as_bytes())) << 16) + rank * 4
