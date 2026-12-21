@@ -173,6 +173,18 @@ fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
     }
 }
 
+/// The corner panel shows a hint on one line of 278 px (companions.tsx) and cuts the rest: what a player misses must not
+/// be what is cut. A limit in characters is a heuristic, not a width: the hints of this length, measured in the panel's
+/// font, fit. What a hint has no room for goes in the detail.
+#[test]
+fn every_hint_has_at_most_43_characters() {
+    for (n, l) in LANGUAGES.iter().enumerate() {
+        for (key, hint) in STRINGS[n].iter().filter(|(k, _)| k.ends_with(".needs")) {
+            assert!(hint.chars().count() <= 43, "{key} in {l}: {hint:?} is too long");
+        }
+    }
+}
+
 /// The kinds, rewards and areas are API too, in the order the Progress lists show them (the launcher's page takes it
 /// from the game), with the names it showed.
 #[test]
@@ -873,17 +885,25 @@ fn the_hammer_only_rocks_need_the_hammer() {
     assert_eq!(state(&[(master, 1), (hammer, 1)]), State::Available, "the hammer");
 }
 
-/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony (the game's Echo Gem) finds: without the
-/// Stone it stays locked.
+/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony (the game's Echo Gem) finds, and that crate
+/// holds it only once, as a child, the grotto's note was read and its wall Skulltula killed (the two switches the
+/// adult map's logic for that crate reads): without any of them it stays locked.
 #[test]
-fn the_marsh_grottos_skulltula_needs_the_stone_of_agony() {
+fn the_marsh_grottos_skulltula_needs_the_stone_of_agony_the_note_and_the_childs_kill() {
     let c = shipped();
     let (_, gs) = c.line("skulltula.hyrule_field.southeast_marsh_grotto").unwrap();
-    let (master, bombs, stone) =
-        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_BombBag_Small"), hash(b"IsGet.Item_AgonyStone"));
+    let (master, bombs, stone, note, kill) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Item_BombBag_Small"),
+        hash(b"IsGet.Item_AgonyStone"),
+        hash(b"HaveReadHrlField_Note12_3"),
+        hash(b"HaveReadHrlField_Note12_Enemy"),
+    );
     let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
-    assert_eq!(state(&[(master, 1), (bombs, 1)]), State::Locked, "without the Stone");
-    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1)]), State::Available, "with it");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (note, 1), (kill, 1)]), State::Locked, "without the Stone");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (note, 1)]), State::Locked, "without the child's kill");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (kill, 1)]), State::Locked, "without the note");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (note, 1), (kill, 1)]), State::Available, "with all");
 }
 
 /// The Lost Woods' Skulltula near the theater is reached by the plant of the bean soil beside it (rank 1), not the
