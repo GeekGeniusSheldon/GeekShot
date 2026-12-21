@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -330,7 +331,9 @@ static double field(const std::string& line, const char* after) {
 }
 
 static void t1_timeline() {
-    pl::Timeline tl;
+    // Four timelines need over 3 MiB. The Windows test has a 1 MiB stack.
+    std::unique_ptr<pl::Timeline[]> timelines(new pl::Timeline[4]);
+    auto& tl = timelines[0];
     pl::Calibration c;
     c.ok = true, c.gpu = 1000000, c.host = 5000000000, c.period = 1.0;   // (ticks of 1 ns; the GPU's 1,000,000 is the CPU's 5 s)
     tl.calibrate(c);
@@ -400,11 +403,11 @@ static void t1_timeline() {
     CHECK(r[4].find("#0 pass 2048x1152 f97 1c+d first prog 000000000000aaaa: 3.000 ms") != std::string::npos);
     CHECK(r[5].find("#1 dispatch prog 0000000000001234: 0.500 ms") != std::string::npos);
     // (a new period: empty; not calibrated: the CPU fields n/a)
-    pl::Timeline t2;
+    auto& t2 = timelines[1];
     const std::vector<std::string> r2 = t2.report(1, 120);
     CHECK(r2.size() == 1 && r2[0].find("not calibrated") != std::string::npos && r2[0].find(" 0 frames") != std::string::npos);
     // (frame types: more than kTypes kept: the rest counted together)
-    pl::Timeline t3;
+    auto& t3 = timelines[2];
     t3.calibrate(c);
     for (int f = 0; f < pl::Timeline::kTypes + 3; f++) {
         pl::Shape s;
@@ -417,7 +420,7 @@ static void t1_timeline() {
     const std::vector<std::string> r3 = t3.report(1, 120);
     CHECK(r3.back().find("frames of the types past these 8: 3") != std::string::npos);
     // (a slot begun again before its last part was read back: that frame finishes without it, not held up behind it)
-    pl::Timeline t4;
+    auto& t4 = timelines[3];
     t4.calibrate(c);
     t4.part_begin(5);   // (frame 1: slot 5, never read back)
     t4.part_begin(6);

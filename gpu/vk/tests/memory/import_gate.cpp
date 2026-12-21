@@ -23,7 +23,7 @@ namespace {
 using import_gate::Gate;
 using import_gate::Turn;
 
-void pause() { std::this_thread::sleep_for(std::chrono::milliseconds(60)); }
+void pause_briefly() { std::this_thread::sleep_for(std::chrono::milliseconds(60)); }
 
 // (a synchronous import's ask is in the gate's count: looked at under the gate's lock, as the gate reads it, for up to 5 s. A
 // pause instead assumed the thread had run and asked within it: on a loaded machine it had not, and the gate's turn then went to
@@ -56,7 +56,7 @@ void ask_between(Gate& g) {
         Turn t(g, false, true);
         took("sync");
     });
-    pause();                          // (time enough for it to ask, were the look and the turn apart)
+    pause_briefly();                  // (time enough for it to ask, were the look and the turn apart)
     asked_between = g.asking != 0;    // (the gate's lock is held here)
 }
 }  // namespace
@@ -69,7 +69,7 @@ TEST_CASE("a background import waits while a synchronous one holds the turn") {
         Turn t(g, true, true);
         bg_in = true;
     });
-    pause();
+    pause_briefly();
     CHECK(!bg_in);
     sync.reset();
     bg.join();
@@ -84,7 +84,7 @@ TEST_CASE("a synchronous import that asks while the background's is under way wa
         Turn t(g, false, true);
         sync_in = true;
     });
-    pause();
+    pause_briefly();
     CHECK(!sync_in);
     bg_turn.reset();
     sync.join();
@@ -101,18 +101,18 @@ TEST_CASE("the background thread takes no turn while any synchronous import asks
         Turn t(g, true, true);
         took("bg");
     });
-    pause();   // (the background thread waits for none asking)
+    pause_briefly();   // (the background thread waits for none asking)
     std::thread b([&] {
         // (a thread slow to ask, as one on a loaded machine is: the release below waits for its ask, not for a pause)
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         Turn t(g, false, true);
         took("b");
-        pause();   // (held a while: the background thread must still wait)
+        pause_briefly();   // (held a while: the background thread must still wait)
     });
     // (b asks, and waits for a's turn: waited for in the gate's own count, not assumed from a pause. Released before it had
     // asked, a's turn went to the background thread, which saw nobody asking)
 #if LS_MUTANT == 1   // (the ask assumed from a pause, as before BeanBot's F4)
-    pause();
+    pause_briefly();
     const bool asked = true;
 #else
     const bool asked = wait_asking(g);
@@ -133,7 +133,7 @@ TEST_CASE("a replay import that asks just after the background thread looked wai
     std::thread bg([&] {
         Turn t(g, true, true);
         took("bg");
-        pause();   // (the import under way: the replay's waits for it)
+        pause_briefly();   // (the import under way: the replay's waits for it)
     });
     bg.join();
     late_sync.join();
