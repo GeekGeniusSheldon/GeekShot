@@ -59,12 +59,23 @@ static int resolve_path(const char *g, char *out, size_t cap, int *writable, Sav
     return path_ok;
 }
 int hos_ultrawide_redirect(const char *guest, char *out, size_t cap) { (void)guest, (void)out, (void)cap; return 0; }
+static int pack_checks, held_in_pack, offer_pack, pack_exists, overlay_on;
+int hos_fix_pack(const char *g, const char *p, char *out, size_t n) {
+    (void)g; (void)p;
+    snprintf(out, n, "cached.pack.zs");
+    pack_checks++;
+    held_in_pack = held;
+    return offer_pack;
+}
+static HANDLE hos_fs_open_read(const char *p) {
+    return pack_exists && !strcmp(p, "cached.pack.zs") ? (HANDLE)(intptr_t)0x5678 : INVALID_HANDLE_VALUE;
+}
 int hos_stand_in_damaged(const char *guest, char *path, size_t cap) { (void)guest, (void)path, (void)cap; return 0; }
 /* the movies told to the widescreen mod (game.h): how many, and the last */
 static int movies_told;
 static char movie_told[256];
 void hos_movie_opened(const char *guest) { movies_told++; snprintf(movie_told, sizeof movie_told, "%s", guest); }
-static void fs_overlay_path(const char *guest, char *path, size_t cap) { (void)guest, (void)path, (void)cap; }
+static int fs_overlay_path(const char *guest, char *path, size_t cap) { (void)guest, (void)path, (void)cap; return overlay_on; }
 static int hos_blank_cached_icon(const char *guest, const char *host) { (void)guest, (void)host; return blank; }
 static DWORD GetFileAttributesA(const char *p) { (void)p; return INVALID_FILE_ATTRIBUTES; }
 static HANDLE CreateFileA(const char *p, DWORD a, DWORD s, void *sa, DWORD d, DWORD f, HANDLE t) {
@@ -108,6 +119,7 @@ static uint64_t open_file(const char *path, int mode, int core) {
     Ctx c;
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&handle, c.x[1] = (uint64_t)(uintptr_t)path, c.x[2] = (uint64_t)mode;
+    pack_checks = 0, held_in_pack = -1;
     held = core, takes = 0, held_in_path = held_in_create = held_in_rom = -1;
     lock_touches = locked = checked_locked = 0, locked_in_path = locked_in_create = locked_in_rom = -1;
     imp__ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci(&c);
@@ -126,6 +138,7 @@ int main(void) {
     path_ok = 1, path_writable = 0, create_ok = 1, blank = 0;
     uint64_t r = open_file("rom:/UI/LayoutArchive/Common.bntx.zs", 1, 1);
     check(r == 0, "a file of the game opens");
+    check(pack_checks == 1 && held_in_pack == 0, "read-only file corrections run without holding a core");
     check(lock_touches == 0, "an open on a RomFS mount does not touch save_lock");
     check(held_in_path == 0, "host_path (where a prompt file is built at its first open) runs without the core");
     check(held_in_create == 0, "CreateFileA runs without the core");
@@ -164,6 +177,16 @@ int main(void) {
     r = open_file("rom:/UI/LayoutArchive/Common.bntx.zs", 1, 1);
     check(r == 0 && held_in_rom == 0 && held_in_create == -1, "an open in the .nup's index: hos_romfs_open without the core, no CreateFileA");
     check(held == 1 && takes == 1 && lock_touches == 0, "an open in the .nup's index: the core back, no save_lock");
+    offer_pack = pack_exists = 1;
+    r = open_file("rom:/Pack/Test.pack.zs", 1, 1);
+    check(r == 0 && held_in_rom == -1 && held_in_create == -1, "the corrected pack opened");
+    overlay_on = 1;
+    r = open_file("rom:/Pack/Test.pack.zs", 1, 1);
+    check(r == 0 && !pack_checks, "developer overlays take precedence");
+    overlay_on = pack_exists = 0;
+    r = open_file("rom:/Pack/Test.pack.zs", 1, 1);
+    check(r == 0 && held_in_rom == 0, "an evicted pack falls back to the original RomFS entry");
+    offer_pack = 0;
     rom_found = 0;
     r = open_file("rom:/missing.bin", 1, 1);
     check(r == R_PATH_NOT_FOUND && held_in_rom == 0 && held == 1 && held_in_create == -1, "a file the index lacks: the core back");
@@ -171,6 +194,7 @@ int main(void) {
 
     path_ok = 2, path_writable = 1;
     r = open_file("save:/option.sav", 1, 1);
+    check(!pack_checks, "a save never goes through the pack correction");
     check(r == 0 && locked_in_path == 0, "a staged read-only open resolves before taking save_lock");
     check(lock_touches == 2 && checked_locked == 1 && locked_in_create == 1 && locked == 0,
           "a staged read-only open checks and opens under save_lock, then releases it");

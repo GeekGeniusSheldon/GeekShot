@@ -27,7 +27,7 @@ TEST_CASE("hos_zs_keep writes only what changed") {
         uint8_t* back = hos_zs_decode((const uint8_t*)z.data(), z.size(), &dn, n + 16);
         CHECK((back && dn == n && !memcmp(back, d.data(), n)));   // (the file decodes to the data)
         free(back);
-        CHECK(!fs::exists(out + ".new"));
+        if (!always) CHECK(!fs::exists(out + ".new"));
     };
     auto aged = [&] { fs::last_write_time(out, old); };
     auto rewritten = [&] { return fs::last_write_time(out) != old; };
@@ -67,6 +67,8 @@ TEST_CASE("hos_zs_keep writes only what changed") {
     CHECK(rewritten());
     aged(), write(11, 0);
     CHECK(!rewritten());
-    aged(), write(11, 0, true);   // (hos_zs_write: content's and the mod cache's, always written)
+    write_file(out + ".new", "other writer", 12);
+    aged(), write(11, 0, true);
     CHECK(rewritten());
+    CHECK(read_file(out + ".new") == "other writer");
 }

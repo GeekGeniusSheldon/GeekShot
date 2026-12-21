@@ -14,9 +14,11 @@
 void hos_log(const char *fmt, ...);
 #endif
 #include "romfs.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #ifdef _WIN32
@@ -381,14 +383,41 @@ static int zs_there(const char *path) {
 #endif
 }
 
+/* Each writer owns a sibling until it publishes or removes it. The cache sweep leaves recent writes alone. */
+static FILE *zs_temp(const char *path, char *tmp, size_t cap) {
+    const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(path, '\\');
+    if (backslash && (!slash || backslash > slash)) slash = backslash;
+#endif
+    const size_t dir = slash ? (size_t)(slash - path) + 1 : 0;
+    if (dir >= cap) return NULL;
+    /* A sweep can still have yesterday's name after another process removed it and the PID was reused. */
+    struct timespec now;
+    if (!timespec_get(&now, TIME_UTC)) return NULL;
+    const unsigned long long stamp = (unsigned long long)now.tv_sec * 1000000000 + now.tv_nsec;
+    for (unsigned slot = 0; slot < 256; ++slot) {
+        const int len = snprintf(tmp, cap, "%.*s.zs-%lu-%llu.new", (int)dir, path, (unsigned long)GetCurrentProcessId(), stamp + slot);
+        if (len < 0 || (size_t)len >= cap) return NULL;
+        FILE *f = fopen(tmp, "wbx");
+        if (f || errno != EEXIST) return f;
+    }
+    return NULL;
+}
+
 /* data as a zstd frame of raw blocks of 128 KB, written beside path and moved over it; with keep, nothing written when
    path holds that already (zs_same) and no .new is beside it (one a write stopped before its rename left: written, the
    write takes it) */
 static int zs_write(const char *path, const uint8_t *data, size_t n, int keep) {
-    char tmp[4096 + 8];   /* (HOS_PATH_CAP and ".new": a path that does not fit is refused, never cut) */
-    if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
-    if (keep && !zs_there(tmp) && zs_same(path, data, n)) return 1;
-    FILE *f = fopen(tmp, "wb");
+    char tmp[4096 + 48];
+    FILE *f;
+    if (keep) {
+        if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
+        if (!zs_there(tmp) && zs_same(path, data, n)) return 1;
+        f = fopen(tmp, "wb");
+    } else {
+        f = zs_temp(path, tmp, sizeof tmp);
+    }
     if (!f) return 0;
     int ok = zs_raw_head(f, n);
     size_t at = 0;
@@ -405,7 +434,9 @@ static int zs_write(const char *path, const uint8_t *data, size_t n, int keep) {
 #endif
     ok &= fclose(f) == 0;
     if (!ok) return remove(tmp), 0;
-    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok && !keep) remove(tmp);
+    return ok;
 }
 int hos_zs_write(const char *path, const uint8_t *data, size_t n) { return zs_write(path, data, n, 0); }
 /* hos_zs_write, but nothing written when path holds data already (1 then too): for the button prompts' font and size

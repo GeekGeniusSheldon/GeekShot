@@ -672,7 +672,7 @@ impl Model {
 
     /// Node `i`'s immediate (`which` < 6: of type `which`) or io (6 + j: array j) entries as a range of their array,
     /// with the array; `None` when outside it.
-    fn range_of(&self, i: usize, which: usize) -> Option<&[u8]> {
+    pub(super) fn range_of(&self, i: usize, which: usize) -> Option<&[u8]> {
         let nd = &self.nodes[i];
         let pair = if which < 6 { 8 * which } else { 0x30 + 8 * (which - 6) };
         let (first, count) = (u32_at(&nd.body, pair)? as usize, u32_at(&nd.body, pair + 4)? as usize);

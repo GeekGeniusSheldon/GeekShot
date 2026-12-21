@@ -1796,6 +1796,12 @@ impl Loader {
         self.files_from = self.files_sources();
         self.archives = archives;
         self.not_added = merged.as_ref().map(|m| m.not_added.clone()).unwrap_or_default();
+        // Read-time pack fixes can leave interrupted writes even without file mods.
+        if layer == 0
+            && let Some(rom) = rom
+        {
+            content::merge::sweep_temps(rom, &self.cfg.cache_dir.join(content::merge::FILES_DIR));
+        }
         if layer == 0 && sizes.is_some() {
             // (the game reads its own size table: what a mod switched on later is checked against)
             self.start_sizes = Some(None);

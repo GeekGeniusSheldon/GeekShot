@@ -28,6 +28,8 @@
 //! schema; the changes are then made in place over that file, and may name the new nodes by their ids.
 
 pub mod add;
+#[cfg(feature = "runtime")]
+pub mod jabu;
 pub mod model;
 pub mod title;
 

@@ -1612,6 +1612,13 @@ int hos_mods_replaces_any(const char *const *paths, size_t n);
 // `rel` null or NUL-terminated; `visit` callable with `arg_ptr` for the call's length.
 int hos_mods_dir_extras(const char *rel, int all, GameDirVisit visit, void *arg_ptr);
 
+// A corrected pack for a read-only open, if the selected source still has the original behavior.
+//
+// # Safety
+//
+// `guest` and `source` are NUL-terminated and `out` is writable for `cap` bytes.
+int hos_fix_pack(const char *guest, const char *source, char *out, size_t cap);
+
 // OpenFile's host path for a game file: one of the damaged textures of an incomplete dump becomes its whole stand-in
 // (`game_core::fixes::damaged_files`): 1 with `path` rewritten, 0 left as it is. The calling thread's.
 //

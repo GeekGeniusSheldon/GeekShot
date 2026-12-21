@@ -140,6 +140,25 @@ pub unsafe extern "C" fn hos_mods_dir_extras(
     c_int::try_from(extras.len()).unwrap_or(c_int::MAX)
 }
 
+/// A corrected pack for a read-only open, if the selected source still has the original behavior.
+///
+/// # Safety
+///
+/// `guest` and `source` are NUL-terminated and `out` is writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_fix_pack(
+    guest: *const c_char,
+    source: *const c_char,
+    out: *mut c_char,
+    cap: usize,
+) -> c_int {
+    // SAFETY: the caller supplies both strings and the output buffer for this call.
+    let (Some(guest), Some(host)) = (unsafe { arg(guest) }, unsafe { arg(source) }) else { return 0 };
+    let Some(file) = content::ainb::jabu::open(guest, host) else { return 0 };
+    // SAFETY: the caller supplies a buffer writable for cap bytes.
+    c_int::from(unsafe { put(&file, out, cap) })
+}
+
 // ---- the damaged files (host/nn_fs.c) ----
 
 /// OpenFile's host path for a game file: one of the damaged textures of an incomplete dump becomes its whole stand-in

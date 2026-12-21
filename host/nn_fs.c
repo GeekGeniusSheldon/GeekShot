@@ -1617,7 +1617,7 @@ HANDLE hos_fs_open_read(const char *path) {
     return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
-static void fs_overlay_path(const char *guest, char *path, size_t cap) {
+static int fs_overlay_path(const char *guest, char *path, size_t cap) {
     static const char *overlay = "";
     const char *ov = __atomic_load_n(&overlay, __ATOMIC_RELAXED);
     if (ov && !*ov) {
@@ -1632,8 +1632,10 @@ static void fs_overlay_path(const char *guest, char *path, size_t cap) {
             GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES) {
             hos_log("fs: OpenFile(%s): from the overlay", guest);
             snprintf(path, cap, "%s", alt);
+            return 1;
         }
     }
+    return 0;
 }
 
 /* Resolve a stand-in with the same mod, overlay and mounted game-file precedence. */
@@ -1684,7 +1686,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
       char alt[HOS_FS_PATH];
       if (!want_write && hos_ultrawide_redirect(g, alt, sizeof alt)) snprintf(path, sizeof path, "%s", alt); }
     if (!want_write && hos_blank_cached_icon(g, path)) { if (away) hos_vcore_back(); RET(R_PATH_NOT_FOUND); return; }
-    if (!want_write) fs_overlay_path(g, path, sizeof path);
+    const int overlay = !want_write && fs_overlay_path(g, path, sizeof path);
     { int hos_stand_in_damaged(const char *guest, char *path, size_t cap);   /* (game-core's fixes/damaged_files.rs: an incomplete dump) */
       if (!want_write) hos_stand_in_damaged(g, path, sizeof path); }
     Save *save = resolved == 2 ? access.owner : NULL;
@@ -1696,7 +1698,13 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         if (away) hos_vcore_back();
         RET(R_PATH_NOT_FOUND); return;
     }
-    const char *in_romfs = !want_write && !access.owner ? romfs_rel(path) : NULL;
+    // Another instance may evict a cached pack. Keep the original path until the replacement opens.
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if (!want_write && !writable && !access.owner && !saving && !overlay) {
+        char fixed[HOS_FS_PATH];
+        if (hos_fix_pack(g, path, fixed, sizeof fixed)) h = hos_fs_open_read(fixed);
+    }
+    const char *in_romfs = h == INVALID_HANDLE_VALUE && !want_write && !access.owner ? romfs_rel(path) : NULL;
     HosRomfsFile *rom = in_romfs ? hos_romfs_open(in_romfs) : NULL;   /* (longshot) the RomFS: romfs.h */
     if (in_romfs && !rom) {
         if (away) hos_vcore_back();
@@ -1704,8 +1712,10 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         RET(R_PATH_NOT_FOUND);
         return;
     }
-    HANDLE h = rom ? NULL : CreateFileA(path, GENERIC_READ | (want_write ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (rom) h = NULL;
+    else if (h == INVALID_HANDLE_VALUE)
+        h = CreateFileA(path, GENERIC_READ | (want_write ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     const int aliased = h != INVALID_HANDLE_VALUE && want_write && access.owner && !save &&
                         (save_path_aliased(access.owner, relative) || save_file_aliased(h));
     if (!saving && away) hos_vcore_back();

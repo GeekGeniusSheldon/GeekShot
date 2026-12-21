@@ -168,7 +168,7 @@ pub struct HostFile {
     pub name: String,
     /// Its bytes.
     pub size: u64,
-    /// Its last write, in any unit that orders (0 not known).
+    /// Its last write in nanoseconds since the Unix epoch (0 if unknown).
     pub mtime: u64,
 }
 
@@ -2236,6 +2236,32 @@ fn walk_packs(rom: &dyn Rom, rel: &str, depth: usize, out: &mut Vec<(String, u64
 /// `modcache/files/` at most, beyond what this start uses: about 1 GiB.
 pub const FILES_MAX: u64 = 1 << 30;
 
+/// The compressed writer in host/zs.c shares this directory with other running games.
+/// Only collect its temporary files after a day without writes.
+fn stale_zs_temp(file: &HostFile, now: std::time::SystemTime) -> bool {
+    use std::time::{Duration, UNIX_EPOCH};
+    let Some((pid, slot)) =
+        file.name.strip_prefix(".zs-").and_then(|s| s.strip_suffix(".new")).and_then(|s| s.split_once('-'))
+    else {
+        return false;
+    };
+    file.mtime != 0
+        && [pid, slot].iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && now
+            .duration_since(UNIX_EPOCH + Duration::from_nanos(file.mtime))
+            .is_ok_and(|age| age >= Duration::from_secs(24 * 60 * 60))
+}
+
+/// Remove only stale compressed writes directly in this directory.
+pub fn sweep_temps(rom: &dyn Rom, dir: &Path) {
+    let now = std::time::SystemTime::now();
+    for file in rom.host_files(dir) {
+        if stale_zs_temp(&file, now) {
+            rom.remove(&dir.join(file.name));
+        }
+    }
+}
+
 /// The sweep of `modcache/files/` (the C's `modcache_trim`), at the end of a start: half-written files (`.new`) and
 /// records whose file is gone are removed; then, while the folder holds more than `cap` bytes, the files this start
 /// does not use (`used`, [`Merged::used`]), oldest first, each with its record. A file this start serves is never
@@ -2243,12 +2269,16 @@ pub const FILES_MAX: u64 = 1 << 30;
 pub fn sweep(rom: &dyn Rom, cache_dir: &Path, used: &BTreeSet<PathBuf>, cap: u64) -> usize {
     let dir = cache_dir.join(FILES_DIR);
     let files = rom.host_files(&dir);
+    let now = std::time::SystemTime::now();
     let names: BTreeSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
     let mut total: u64 = 0;
     let mut stale: Vec<&HostFile> = Vec::new();
     for f in &files {
         let path = dir.join(&f.name);
         if f.name.starts_with('.') {
+            if stale_zs_temp(f, now) {
+                rom.remove(&path);
+            }
             continue;
         }
         if f.name.ends_with(".new") {
@@ -2464,6 +2494,8 @@ pub fn merge(
 
 #[cfg(test)]
 mod tests {
+    mod jabu;
+
     use std::cell::{Cell, RefCell};
 
     use super::*;
@@ -2484,6 +2516,8 @@ mod tests {
         game_reads: Cell<usize>,
         /// The next [`Rom::write`] fails and leaves the file as it was.
         fail_write: Cell<bool>,
+        /// Another process publishes these bytes and wins the rename.
+        lost_race: Cell<bool>,
         /// [`Rom::host`] and [`Rom::host_hash`] of this path are counted in `reads`.
         trap: RefCell<Option<PathBuf>>,
         reads: Cell<usize>,
@@ -2619,7 +2653,7 @@ mod tests {
             self.stamp(path);
             let data = if zs && self.framed.get() { raw_frame(data) } else { data.to_vec() };
             self.host.borrow_mut().insert(path.to_owned(), data);
-            true
+            !self.lost_race.get()
         }
         fn host_files(&self, dir: &Path) -> Vec<HostFile> {
             let times = self.times.borrow();
@@ -4375,6 +4409,44 @@ mod tests {
         assert!(ainb_schema(&rom, Path::new("/g/modcache")));
         assert_eq!(rom.writes.get(), 3, "another build of the game: made again");
         assert!(!ainb_schema(&MemRom::default(), Path::new("/g/modcache")), "a RomFS with no trees makes none");
+    }
+
+    #[test]
+    fn interrupted_table_and_guide_writes_are_swept_in_their_own_directories() {
+        let rom = MemRom::default();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        for dir in [Path::new("/g/modcache"), Path::new("/g/cache/prompts")] {
+            let old = dir.join(".zs-12-0.new");
+            let fresh = dir.join(".zs-12-1.new");
+            rom.put(old.to_str().unwrap(), b"partial");
+            rom.put(fresh.to_str().unwrap(), b"writing");
+            rom.times.borrow_mut().insert(fresh.clone(), now.as_nanos() as u64);
+            sweep_temps(&rom, dir);
+            assert!(!rom.exists(&old), "stale write in {}", dir.display());
+            assert!(rom.exists(&fresh));
+        }
+    }
+
+    #[test]
+    fn sweep_only_removes_old_compressed_writer_temps() {
+        let rom = MemRom::default();
+        let dir = Path::new("/g/modcache/files");
+        for name in [".zs-12-0.new", ".zs-12-1.new", ".zs-12-2.new", ".zs-12-3.new", ".zs-other.new", ".hidden"] {
+            rom.put(dir.join(name).to_str().unwrap(), b"partial");
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        for (slot, time) in [(1, now.as_nanos() as u64), (2, u64::MAX), (3, 0)] {
+            rom.times.borrow_mut().insert(dir.join(format!(".zs-12-{slot}.new")), time);
+        }
+        let cache = dir.parent().unwrap();
+        rom.put("/g/modcache/files/mod.pack.zs.new", b"another writer");
+        sweep_temps(&rom, dir);
+        assert!(rom.exists(&dir.join("mod.pack.zs.new")));
+        assert!(!rom.exists(&dir.join(".zs-12-0.new")));
+        rom.put("/g/modcache/files/.zs-12-0.new", b"partial");
+        sweep(&rom, cache, &BTreeSet::new(), 0);
+        assert!(!rom.exists(&dir.join(".zs-12-0.new")));
+        assert_eq!(rom.host.borrow().len(), 5, "keep fresh, future, undated and unrelated files");
     }
 
     #[test]
