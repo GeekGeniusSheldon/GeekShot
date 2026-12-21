@@ -13,3 +13,8 @@ replace = [["if (!__atomic_load_n(&cv->waiters, __ATOMIC_SEQ_CST)) return;", ""]
 [[posix_cv_wake.mutant]]
 name = "a guest atomic's single wake wakes them all"
 replace = [["all ? INT_MAX : 1", "INT_MAX"]]
+
+# (srw: condition variables over the futex SRW lock, without cv_wake's unrelated mutants)
+[posix_srw]
+source = "host/posix/win32_posix.c"
+parts = [{between = ["static struct timespec rel_ms(", "/* (any size:"]}]

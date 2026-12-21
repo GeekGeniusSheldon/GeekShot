@@ -174,6 +174,9 @@ size_t ZSTD_decompress(void* dst, size_t dst_cap, const void* src, size_t src_si
 }
 bool ZSTD_isError(size_t code) { return code == ~size_t{0}; }
 
+static bool faulted_program = false;   // (driver_faulted_program: the driver faulted on it, its module never made)
+bool driver_faulted_program(uint64_t) { return faulted_program; }
+thread_local bool program_cache_module_missed = false;   // (vk_progcache.cpp: a module the driver did not make)
 VkShaderModule make_module(const std::vector<uint32_t>& spirv, uint64_t /*program*/ = 0, bool* /*busy*/ = nullptr) {
     if (fail_make_module || spirv.empty()) return VK_NULL_HANDLE;
     const VkShaderModule h = ++next_module_id;

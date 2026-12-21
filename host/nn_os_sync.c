@@ -967,7 +967,7 @@ static void spin_until_set(Obj *o, volatile int *flag) {
             }
             _mm_pause();
         }
-        if (hos_now_ns() >= end) {
+        if (hos_now_ns() >= end || hos_vcore_has_waiter()) {   /* (a thread waits for this one's core: sleep, it is given up) */
             spin_end(o, misses, 0);
             return;
         }
@@ -985,7 +985,7 @@ static void spin_until_free(Obj *o) {
             }
             _mm_pause();
         }
-        if (hos_now_ns() >= end) {
+        if (hos_now_ns() >= end || hos_vcore_has_waiter()) {
             spin_end(o, misses, 0);
             return;
         }

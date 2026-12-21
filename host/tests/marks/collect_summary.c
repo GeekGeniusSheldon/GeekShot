@@ -176,6 +176,9 @@ static inline int seam_marks_any(uint64_t p, uint64_t p1) {
     return any;
 }
 #define marks_any seam_marks_any
+#ifndef YieldProcessor
+#define YieldProcessor() ((void)0)   /* (collect_sum's wait for another walk: <windows.h>'s pause) */
+#endif
 #include "cut/summary_collect_sum.inc"
 #undef marks_any
 /* (the host's callbacks, as rx_backend.c has them: the GPU's ranges here one, pages [0, 64)) */

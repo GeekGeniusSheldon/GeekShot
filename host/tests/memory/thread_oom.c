@@ -10,6 +10,7 @@
 
 typedef unsigned long DWORD;
 typedef size_t SIZE_T;
+typedef uintptr_t DWORD_PTR;
 typedef void *HANDLE;
 typedef int pid_t_fake;
 typedef DWORD (*LPTHREAD_START_ROUTINE)(void *);

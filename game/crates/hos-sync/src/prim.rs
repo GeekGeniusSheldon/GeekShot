@@ -9,6 +9,10 @@
 use crate::hooks::{self, Chain};
 use crate::table::{Kind, Obj, Slow, lock};
 use std::sync::MutexGuard;
+#[cfg(target_arch = "x86_64")]
+use std::sync::Once;
+#[cfg(target_arch = "x86_64")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::{Relaxed, Release, SeqCst};
 use std::time::{Duration, Instant};
 
@@ -38,10 +42,131 @@ fn deadline(ns: i64) -> Option<Instant> {
     Instant::now().checked_add(Duration::from_nanos(ns.max(0) as u64))
 }
 
+/// The time-stamp counter's ticks a nanosecond (an `f64`'s bits), for a spin's clock ([`SpinEnd`]); 0 until
+/// [`calibrate_tsc`] has stored a rate, and for good where it found none: the spin keeps [`Instant`] then, so no wait
+/// ever measures the counter itself.
+#[cfg(target_arch = "x86_64")]
+static TSC_PER_NS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn tsc_per_ns() -> Option<f64> {
+    rate_in(&TSC_PER_NS)
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn rate_in(cell: &AtomicU64) -> Option<f64> {
+    let bits = cell.load(Relaxed);
+    (bits != 0).then(|| f64::from_bits(bits))
+}
+
+/// Measures the counter's rate once ([`crate::configure`], before the first wait: ~600 us): none where CPUID does not say
+/// the counter runs at one rate whatever the clock and sleep states (invariant TSC) or that RDTSCP is there, or where
+/// three 200 us measures against [`Instant`] do not agree ([`agreed_rate`]). A measure the thread was moved to another
+/// processor in the middle of, or whose counter went back, is thrown away: the counters of two processors need not read
+/// the same (sockets, a virtual machine's moves), only run at one rate.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn calibrate_tsc() {
+    use std::arch::x86_64::__cpuid;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if __cpuid(0x8000_0000).eax < 0x8000_0007
+            || __cpuid(0x8000_0001).edx & 1 << 27 == 0
+            || __cpuid(0x8000_0007).edx & 1 << 8 == 0
+        {
+            return;
+        }
+        let rate = agreed_rate([(); 3].map(|()| {
+            let (start, (t0, cpu0)) = (Instant::now(), rdtscp());
+            while start.elapsed() < Duration::from_micros(200) {
+                std::hint::spin_loop();
+            }
+            let ((t1, cpu1), took) = (rdtscp(), start.elapsed());
+            (cpu1 == cpu0 && t1 > t0).then(|| (t1 - t0) as f64 / took.as_nanos() as f64)
+        }));
+        install_rate(&TSC_PER_NS, rate);
+    });
+}
+
+/// A measured rate stored in `cell` (none: `cell` left as it is, 0 the spin on [`Instant`]).
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn install_rate(cell: &AtomicU64, rate: Option<f64>) {
+    if let Some(r) = rate {
+        cell.store(r.to_bits(), Relaxed);
+    }
+}
+
+/// The counter's rate from its measures (`None`: one thrown away): their mean where at least two were kept and they agree
+/// within 5 %, else `None` (the spin keeps [`Instant`]).
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn agreed_rate(rates: [Option<f64>; 3]) -> Option<f64> {
+    let kept: Vec<f64> = rates.into_iter().flatten().filter(|r| r.is_finite() && *r > 0.0).collect();
+    let (low, high) = kept.iter().fold((f64::MAX, 0.0f64), |(l, h), &r| (l.min(r), h.max(r)));
+    (kept.len() >= 2 && high <= low * 1.05).then(|| kept.iter().sum::<f64>() / kept.len() as f64)
+}
+
+/// The time-stamp counter and the processor it was read on (RDTSCP's IA32_TSC_AUX: the system's number for it).
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+pub(crate) fn rdtscp() -> (u64, u32) {
+    let mut cpu = 0;
+    // SAFETY: only called once CPUID has said RDTSCP is there (calibrate_tsc); it writes `cpu` and reads nothing of ours.
+    let ticks = unsafe { std::arch::x86_64::__rdtscp(&mut cpu) };
+    (ticks, cpu)
+}
+
+/// When a spin ends: `ticks` on the time-stamp counter after `start`, read on processor `cpu`, where [`tsc_per_ns`] has
+/// the counter's rate (one instruction a look, where `Instant::now` is a call into the system's clock); else at an
+/// [`Instant`].
+pub(crate) enum SpinEnd {
+    #[cfg(target_arch = "x86_64")]
+    Tsc {
+        start: u64,
+        ticks: u64,
+        cpu: u32,
+    },
+    At(Instant),
+}
+
+impl SpinEnd {
+    pub(crate) fn after(ns: u64) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        return Self::after_at(ns, tsc_per_ns());
+        #[cfg(not(target_arch = "x86_64"))]
+        SpinEnd::At(Instant::now() + Duration::from_nanos(ns))
+    }
+
+    /// As [`SpinEnd::after`], with the counter's rate given (`None`: on [`Instant`]).
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn after_at(ns: u64, per_ns: Option<f64>) -> Self {
+        if let Some(per_ns) = per_ns {
+            let (start, cpu) = rdtscp();
+            return SpinEnd::Tsc { start, ticks: (ns as f64 * per_ns) as u64, cpu };
+        }
+        SpinEnd::At(Instant::now() + Duration::from_nanos(ns))
+    }
+
+    pub(crate) fn reached(&self) -> bool {
+        match *self {
+            #[cfg(target_arch = "x86_64")]
+            SpinEnd::Tsc { start, ticks, cpu } => tsc_reached(start, ticks, cpu, rdtscp()),
+            SpinEnd::At(end) => Instant::now() >= end,
+        }
+    }
+}
+
+/// A counter spin's end (`ticks` after `start` on processor `cpu`) at the reading `now` from processor `on`: also as soon
+/// as the thread has moved to another processor, or the counter reads behind `start`, as two processors' counters need not
+/// agree: a move ends the spin early (a wait that sleeps), never makes it longer.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn tsc_reached(start: u64, ticks: u64, cpu: u32, (now, on): (u64, u32)) -> bool {
+    on != cpu || now < start || now - start >= ticks
+}
+
 /// A short spin before a wait sleeps, until `ready` (spin_begin to spin_until_set): the thread's own length
-/// (hos_spin_ns), and skipped on an object whose last four spins all ran out, but for one wait in 32. x86-64 only, as
-/// the C.
-fn spin(o: &Obj, ready: impl Fn() -> bool) {
+/// (hos_spin_ns), and skipped on an object whose last four spins all ran out, but for one wait in 32. It ends early,
+/// as one that ran out, when another guest thread waits for the virtual core this one holds: that thread runs once this
+/// one sleeps. x86-64 only, as the C.
+pub(crate) fn spin(o: &Obj, ready: impl Fn() -> bool) {
     if !cfg!(target_arch = "x86_64") || ready() {
         return;
     }
@@ -54,7 +179,7 @@ fn spin(o: &Obj, ready: impl Fn() -> bool) {
     {
         return;
     }
-    let end = Instant::now() + Duration::from_nanos(ns as u64);
+    let end = SpinEnd::after(ns as u64);
     loop {
         for _ in 0..16 {
             if ready() {
@@ -63,7 +188,7 @@ fn spin(o: &Obj, ready: impl Fn() -> bool) {
             }
             std::hint::spin_loop();
         }
-        if Instant::now() >= end {
+        if end.reached() || hooks::vcore_has_waiter() {
             if misses < 4 {
                 o.spin_misses.store(misses + 1, Relaxed);
             }

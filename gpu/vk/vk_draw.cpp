@@ -4207,6 +4207,22 @@ const ComputePlan& compute_warm_plan() {
     }();
     return plan;
 }
+/// (longshot) Whether the warm builds the mesh fallback's compute stages too: a --prepare-shaders run on every driver that runs
+/// the fallback (RADV and the Steam Deck's Automatic compiled them at their first start instead), and not where the cache's
+/// files are not used (MoltenVK's pcache_files_unused: what they compiled would be let go unsaved)
+static bool warm_takes_fallback() {
+    const ComputePlan& plan = compute_warm_plan();
+    return env_on("LONGSHOT_PREPARE_ONLY") && dev.uses_mesh_fallback(true) && !plan.none && !plan.learned_only &&
+           !pcache_files_unused();
+}
+/// The marker's compute coverage word: the plan's (ComputePlan::coverage), xored with kFallbackWarmed where the warm built the
+/// fallback's stages too (every bit of a plan's word is its hash's: no bit is free for a flag). A marker from a warm that did
+/// not build them does not cover one that does (precompile_covers_notes); an older build's marker, of the plan's word alone,
+/// still covers a warm that builds none
+static constexpr uint64_t kFallbackWarmed = 0x46414c4c4241434eull;   // (even: a plan of every program, 1, stays odd)
+static uint64_t warm_coverage() {
+    return compute_warm_plan().coverage() ^ (warm_takes_fallback() ? kFallbackWarmed : 0);
+}
 std::mutex state_mu;
 FILE* state_file = nullptr;
 std::unordered_set<uint64_t> state_seen;
@@ -13623,12 +13639,17 @@ void mesh_batch_member(VkCommandBuffer cmd) {
     mesh_batch_tally.members++;
 }
 
+/// (longshot) What this thread's last fallback_compute_pipelines that made nothing came to: the driver's VkResult, or
+/// VK_ERROR_UNKNOWN for one refused before the driver (left out for good, too big for the compiler, no compute stage). The
+/// preparation's warm reads it as it reads build_graphics_result (warm_bounded.h failure_passes)
+thread_local VkResult fallback_compute_result = VK_SUCCESS;
 /// (fallback_compute_pipelines: its last false on this thread was not for good: the compile waited for a turn and was stopped,
 /// or Metal's compiler service was out of reach (service_skipped). Not put in its failed set; the caller sets the program's
 /// compute_state back to 0, so that its next draw builds it again: fallback_state_after)
 thread_local bool fallback_retry = false;
 bool fallback_compute_pipelines(Program& p) {
     fallback_retry = false;
+    fallback_compute_result = VK_ERROR_UNKNOWN;
     static std::mutex mu;
     // (the programs whose compute pipeline the driver refused or faulted on, by key and variant: not tried again. Each try
     // is one more driver fault, on every draw of the program: thousands a run, the frame down to a few fps on RADV, and on
@@ -13749,6 +13770,7 @@ bool fallback_compute_pipelines(Program& p) {
         tag.words = st.words;
         const Tagged tagged(tag);
         if (const VkResult r = cached_compute(&ci, &made[i]); r != VK_SUCCESS) {
+            fallback_compute_result = r;
             // (stopped while it waited for a turn, or the compiler service out of reach: not refused, built again later)
             if (compute_turn_cancelled || service_skipped) {
                 for (VkPipeline m : made)
@@ -13774,6 +13796,7 @@ bool fallback_compute_pipelines(Program& p) {
         pcache_built_since_save++;
     }
     if (!any) return false;
+    fallback_compute_result = VK_SUCCESS;
     std::lock_guard lk(mu);
     p.fallback_compute = std::move(made);
     return true;
@@ -19727,12 +19750,10 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                        computes.end());
     // A compute mesh program is listed as graphics. Its note builds only its graphics pipeline.
     [[maybe_unused]] const size_t ordinary = computes.size();
-    if (env_on("LONGSHOT_PREPARE_ONLY") && dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && dev.uses_mesh_fallback(true) &&
-        !plan.none && !plan.learned_only)
-        program_cache_add_fallback_keys(computes);
+    if (warm_takes_fallback()) program_cache_add_fallback_keys(computes);
     const size_t all_n = total + computes.size();
     std::atomic<size_t> done{0}, built{0}, failed{0}, no_program{0};
-    std::atomic<size_t> passing{0};   // (of failed and computes_failed: those another try may make, warm_bounded.h failure_passes)
+    std::atomic<size_t> passing{0};   // (of failed and computes_failed: those another try may make, warm_bounded.h failure_passes, or Metal's compiler service out of reach)
     const std::string notes_path = pipe_notes_path();
     auto log_at = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     std::chrono::steady_clock::time_point save_at{};   // (warm_save_tick: the cache written as it goes)
@@ -19759,10 +19780,11 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                 if (r->variant != p.variant || prepare_stopped() || !pipe_note_at(in, r->at, note.get())) continue;
                 found++;
                 const Tagged tagged(graphics_tag(p));   // (what a slow compile's line names: compiler_service, RX_VK_SLOW_COMPILE_S)
+                service_skipped = false;
                 const VkPipeline made = build_graphics(p, note->s, note_targets(*note), (VkPrimitiveTopology)note->topo);
                 if (made) vkDestroyPipeline(dev.device, made, nullptr);   // (it is in the cache now: that is all it was built for)
                 (made ? built : failed)++;
-                if (!made && warm_bounded::failure_passes(build_graphics_result)) passing++;
+                if (!made && (warm_bounded::failure_passes(build_graphics_result) || service_skipped)) passing++;
             }
         });
         no_program += list.size() - std::min(found, list.size());
@@ -19786,6 +19808,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         const worker_caches::Scope own_cache(caches.get());
         static thread_local bool off = (ub_thread_off(), true);
         (void)off;
+        program_cache_module_missed = false;
         program_cache_borrow(computes[i], [&](Program& p) {
             const BorrowTplGuard tpl_guard{p};
             if (i >= ordinary) {
@@ -19793,6 +19816,8 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                 ensure_layout(p);
                 if (p.failed || !p.layout || !fallback_compute_pipelines(p)) {
                     mesh_failed++;
+                    // (memory short, the device lost, a compiler busy: no marker, as for an ordinary compute pipeline below)
+                    if (!p.failed && (!p.layout || warm_bounded::failure_passes(fallback_compute_result) || fallback_retry)) passing++;
                     return;
                 }
                 for (VkPipeline made : p.fallback_compute)
@@ -19815,9 +19840,11 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                 computes_built++;
             } else {
                 computes_failed++;
-                if (warm_bounded::failure_passes(r)) passing++;
+                if (warm_bounded::failure_passes(r) || service_skipped) passing++;
             }
         });
+        // (a variant whose module the driver did not make, memory short, is not borrowed and not built: play would make it)
+        if (program_cache_module_missed) passing++;
         computes_done++;
     }, [] { return prepare_stopped(); }, [&](size_t) {
         if (progress) progress(total + computes_done.load(), all_n);
@@ -19852,7 +19879,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                  "which play would make: no marker, the first start of the game builds the notes again", passing.load());
         const bool owed = left_out != 0 || passing != 0;
         if (warm_bounded::leaves_marker(prepare_only, prepare_leaves, all, prepare_stopped(), saved, owed)) {
-            precompile_built_write(total, compute_warm_plan().coverage(), prepare_only);
+            precompile_built_write(total, warm_coverage(), prepare_only);
             if (saved && !prepare_only) precompile_built_whole();
         }
         driver_env_note();
@@ -22487,10 +22514,12 @@ bool precompile_covers_notes() {
     const size_t n = fread(rec, sizeof(*rec), 3, f);
     fclose(f);
     if (n < 2 || !pipelines_stamp_ok(rec[0])) return false;
-    if (n == 3 && rec[2] == ComputePlan::every) return true;
+    // (a warm of every compute program covers any; for a Builder's that builds the fallback's stages, only one that built them)
+    if (n == 3 && (rec[2] == (ComputePlan::every ^ kFallbackWarmed) || (rec[2] == ComputePlan::every && !warm_takes_fallback())))
+        return true;
     // Play learns more keys as it dispatches them. Its usual start needn't repeat the warm
     // each time that happens. A Builder must cover its current list, including a Most -> All upgrade.
-    if (env_on("LONGSHOT_PREPARE_ONLY")) return n == 3 && rec[2] == compute_warm_plan().coverage();
+    if (env_on("LONGSHOT_PREPARE_ONLY")) return n == 3 && rec[2] == warm_coverage();
     return n == 2 || !compute_warm_plan().all;
 }
 void log_rgba16f_preparation_status() {

@@ -149,10 +149,10 @@ static void cv_wake(CONDITION_VARIABLE *cv, int count) {
 }
 void WakeConditionVariable(CONDITION_VARIABLE *cv) { cv_wake(cv, 1); }
 void WakeAllConditionVariable(CONDITION_VARIABLE *cv) { cv_wake(cv, INT_MAX); }
-static BOOL cv_wait(CONDITION_VARIABLE *cv, DWORD ms, void (*unlock)(void *), void (*relock)(void *, ULONG), void *l, ULONG flags) {
+static BOOL cv_wait(CONDITION_VARIABLE *cv, DWORD ms, void (*unlock)(void *, ULONG), void (*relock)(void *, ULONG), void *l, ULONG flags) {
     __atomic_add_fetch(&cv->waiters, 1, __ATOMIC_SEQ_CST);
     const uint32_t seq = __atomic_load_n(&cv->seq, __ATOMIC_SEQ_CST);
-    unlock(l);
+    unlock(l, flags);
 #if defined(__APPLE__)
     const long r = darwin_wait_word(&cv->seq, seq, ms);
 #else
@@ -165,20 +165,16 @@ static BOOL cv_wait(CONDITION_VARIABLE *cv, DWORD ms, void (*unlock)(void *), vo
     if (timed_out) { last_error = ERROR_TIMEOUT; return FALSE; }
     return TRUE;
 }
-#if defined(__APPLE__)
-static void srw_unlock(void *l) { pthread_rwlock_unlock(&((SRWLOCK *)l)->lock); }
+/* (the cv's seq is read before the lock is let go, so a wake after that, under the lock or not, changes it: none lost) */
+static void srw_unlock(void *l, ULONG flags) {
+    if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) ReleaseSRWLockShared((SRWLOCK *)l);
+    else ReleaseSRWLockExclusive((SRWLOCK *)l);
+}
 static void srw_relock(void *l, ULONG flags) {
     if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) AcquireSRWLockShared((SRWLOCK *)l);
     else AcquireSRWLockExclusive((SRWLOCK *)l);
 }
-#else
-static void srw_unlock(void *l) { pthread_rwlock_unlock((pthread_rwlock_t *)l); }
-static void srw_relock(void *l, ULONG flags) {
-    if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) pthread_rwlock_rdlock((pthread_rwlock_t *)l);
-    else pthread_rwlock_wrlock((pthread_rwlock_t *)l);
-}
-#endif
-static void cs_unlock(void *l) { pthread_mutex_unlock((pthread_mutex_t *)l); }
+static void cs_unlock(void *l, ULONG flags) { (void)flags; pthread_mutex_unlock((pthread_mutex_t *)l); }
 static void cs_relock(void *l, ULONG flags) { (void)flags; pthread_mutex_lock((pthread_mutex_t *)l); }
 BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *l, DWORD ms, ULONG flags) {
     return cv_wait(cv, ms, srw_unlock, srw_relock, l, flags);
@@ -283,6 +279,7 @@ typedef struct HThread {
     pthread_cond_t cv;
     int done, priority;
     int pinned;   /* (SetThreadAffinityMask set its affinity: thread_entry leaves it; under mu) */
+    DWORD_PTR asked;   /* (the mask SetThreadAffinityMask last asked the kernel for, 0 none; under mu) */
     DWORD code;
     volatile int refs;
     LPTHREAD_START_ROUTINE fn;
@@ -672,18 +669,24 @@ DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask) {
     last_error = ERROR_NOT_SUPPORTED;   /* Darwin affinity tags are cache hints, not logical-CPU masks. */
     return 0;
 #else
+    /* (the old mask read from the kernel each time, never kept here: Linux intersects a new mask with the thread's cpuset and
+       the online CPUs without saying so, and a cpuset change, a CPU going offline or taskset rewrites it behind this. Only a
+       set to the mask this asked the kernel for last, which the thread still has, is skipped: the replay's pin at every
+       submission, ReplayPin in gpu/vk/vk_replay.cpp, when its undo left it so. Not a first ask for a mask the thread has
+       only through its cpuset: the kernel keeps the mask asked for, and puts it back when the cpuset grows) */
     cpu_set_t old, want;
     CPU_ZERO(&old);
-    pthread_getaffinity_np(t->th, sizeof old, &old);
     CPU_ZERO(&want);
     for (int i = 0; i < 64; i++) if (mask >> i & 1) CPU_SET(i, &want);
     pthread_mutex_lock(&t->mu);   /* (with thread_entry's reset to the process's affinity: whichever comes first, this one stays) */
-    const int failed = pthread_setaffinity_np(t->th, sizeof want, &want);
+    const int unread = pthread_getaffinity_np(t->th, sizeof old, &old);
+    const int failed = (unread || t->asked != mask || !CPU_EQUAL(&old, &want)) && pthread_setaffinity_np(t->th, sizeof want, &want);
     if (!failed) t->pinned = 1;
+    t->asked = failed ? 0 : mask;
     pthread_mutex_unlock(&t->mu);
     if (failed) { last_error = ERROR_INVALID_PARAMETER; return 0; }
     DWORD_PTR r = 0;
-    for (int i = 0; i < 64; i++) if (CPU_ISSET(i, &old)) r |= (DWORD_PTR)1 << i;
+    if (!unread) for (int i = 0; i < 64; i++) if (CPU_ISSET(i, &old)) r |= (DWORD_PTR)1 << i;
     return r ? r : 1;
 #endif
 }

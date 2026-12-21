@@ -86,6 +86,9 @@ static size_t active_modules = 0;
 static size_t make_module_calls = 0;
 static uint64_t last_make_module_program = 0;
 static bool fail_make_module = false;
+static bool faulted_program = false;   // (driver_faulted_program: the driver faulted on it, its module never made)
+bool driver_faulted_program(uint64_t) { return faulted_program; }
+thread_local bool program_cache_module_missed = false;   // (vk_progcache.cpp: a module the driver did not make)
 static std::unordered_map<VkShaderModule, std::vector<uint32_t>> module_words;
 
 void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {

@@ -250,6 +250,9 @@ void hos_chain_note(int kind, uint64_t key, uint64_t lr);
 void hos_note_slept(int64_t ns);
 /* The calling thread's spin before a wait sleeps, in nanoseconds (HOS_SPIN_US, HOS_SPIN_OTHER_US; host/hos_thread.c). */
 int64_t hos_spin_ns(void);
+/* 1 while the calling guest thread holds a virtual core and another guest thread waits for one: a spin ends then, and the
+   wait sleeps with the core given up. */
+int hos_vcore_has_waiter(void);
 /* A lock of the guest mutex `key` has waited 10 s: the log line naming the waiter and the holder `owner`
    (host/nn_os_sync_native_hle.h). `owner` is any number: the host names it only when it is one of its live threads'
    (hos_thread_name_live), and reads nothing through it until then. */

@@ -3596,8 +3596,11 @@ std::atomic<uint64_t> mem_rec_part{0}, mem_in_place_part{0};
 uint64_t rec_part() { return mem_rec_part.load(std::memory_order_relaxed); }
 void note_in_place_read(bool outside = false) {
     const uint64_t part = rec_part() + (outside ? 1 : 0);
-    uint64_t seen = mem_in_place_part.load();
-    while (seen < part && !mem_in_place_part.compare_exchange_weak(seen, part)) {}
+    // (every buffer bind with no mirror: a relaxed look, the raise only when this part is newer. A lone counter, no data
+    // published through it)
+    uint64_t seen = mem_in_place_part.load(std::memory_order_relaxed);
+    while (seen < part &&
+           !mem_in_place_part.compare_exchange_weak(seen, part, std::memory_order_release, std::memory_order_relaxed)) {}
 }
 } // namespace
 void memory_recording_part(uint64_t part) { mem_rec_part.store(part); }

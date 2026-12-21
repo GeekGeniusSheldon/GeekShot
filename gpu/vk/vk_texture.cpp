@@ -6096,7 +6096,8 @@ void texture_ahead_run() {
         upload_defer_ok = prev_defer_ok;
     }
     // Priority 3: Bulk loading-screen ahead queue (existing RX_VK_TEX_AHEAD behavior).
-    if (!ahead_on() || ahead_spent_ns >= ahead_allow_ns) return;
+    // (longshot: not while Linux is short of memory, linux_pressure_shortfall: these are guesses, made in the room it lacks)
+    if (!ahead_on() || ahead_spent_ns >= ahead_allow_ns || linux_pressure_shortfall()) return;
     const auto t0 = std::chrono::steady_clock::now();
     const auto spent = [&] {
         return ahead_spent_ns +

@@ -529,6 +529,18 @@ replace = [["std::vector<uint64_t> computes = program_cache_compute_keys();", "s
 name = "builder ignores mesh fallback stages"
 replace = [["program_cache_add_fallback_keys(computes);", "(void)computes;"]]
 
+[warm_coverage]
+source = "gpu/vk/vk_draw.cpp"
+between = ["static bool warm_takes_fallback() {", "std::mutex state_mu;"]
+
+[[warm_coverage.mutant]]
+name = "fallback stages warmed where the cache's files are not used"
+replace = [["!pcache_files_unused()", "true"]]
+
+[[warm_coverage.mutant]]
+name = "the marker does not say the fallback's stages were built"
+replace = [["^ (warm_takes_fallback() ? kFallbackWarmed : 0)", "^ 0"]]
+
 [warm_fallback_keys]
 source = "gpu/vk/vk_progcache.cpp"
 block = "void program_cache_add_fallback_keys("
@@ -545,9 +557,25 @@ block = "if (i >= ordinary) {"
 name = "the fallback stages are never created"
 replace = [["!fallback_compute_pipelines(p)", "false"]]
 
+[[warm_fallback_stage.mutant]]
+name = "a fallback stage short of memory leaves the marker"
+replace = [["passing++;", ";"]]
+
+[[warm_fallback_stage.mutant]]
+name = "every failed fallback stage holds the marker back"
+replace = [["warm_bounded::failure_passes(fallback_compute_result)", "true"]]
+
+[[warm_fallback_stage.mutant]]
+name = "a fallback stage the compiler service was not asked for leaves the marker"
+replace = [[" || fallback_retry", ""]]
+
 [warm_built]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
+
+[[warm_built.mutant]]
+name = "a play warm of every compute program covers a Builder that builds the fallback's stages"
+replace = [["(rec[2] == ComputePlan::every && !warm_takes_fallback())", "rec[2] == ComputePlan::every"]]
 
 [[warm_built.mutant]]
 name = "every writer leaves the marker in a --prepare-shaders run"

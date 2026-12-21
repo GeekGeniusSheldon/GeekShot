@@ -252,7 +252,8 @@ static int repeated() {
 }
 static int cleanup(const std::string& c) {   // a record failing part way lets go of every module it made, once
     save_graphics(7, c == "empty", c == "answer_stage" ? 1 : c == "answer_desc" ? 2 : 0);
-    fail_at = c == "first" ? 1 : c == "second" || c == "mixed" ? 2 : 0;
+    fail_at = c == "first" || c == "faulted" ? 1 : c == "second" || c == "mixed" ? 2 : 0;
+    faulted_program = c == "faulted";   // (the driver faulted on it before: make_module does not ask it again)
     if (c == "truncated") --disk_records.at(7).back().size;
     if (c == "mixed") save_graphics(7, false, 0, 2), save_graphics(9);   // (a good variant after the bad one, and another key;
                                                                           // another answer: the same program is kept once)
@@ -260,7 +261,9 @@ static int cleanup(const std::string& c) {   // a record failing part way lets g
     program_cache_load(7, programs);
     const unsigned accepted = c == "valid" || c == "mixed" || c == "compressed";
     NEED(programs.size() == accepted && st_cache_hits == accepted);
-    const unsigned want = c == "first" || c == "truncated" ? 0 : c == "second" || c == "empty" ? 1 : c == "mixed" ? 3 : 2;
+    // (a module the driver did not make, short of memory, is told to the preparation's warm: no marker; a faulted program's is not)
+    NEED(program_cache_module_missed == (c == "first" || c == "second" || c == "mixed"));
+    const unsigned want = c == "first" || c == "faulted" || c == "truncated" ? 0 : c == "second" || c == "empty" ? 1 : c == "mixed" ? 3 : 2;
     NEED(created == want && active_modules == accepted * 2);
     if (c == "mixed") {
         program_cache_load(9, programs);
@@ -294,7 +297,7 @@ static int run_case(const char* name) {   // "<case>" or "<case>+store"
 }
 
 TEST_CASE("a record that fails part way lets go of its modules") {
-    for (const char* c : {"second", "first", "truncated", "empty", "valid", "compressed", "mixed", "answer_stage", "answer_desc"})
+    for (const char* c : {"second", "first", "faulted", "truncated", "empty", "valid", "compressed", "mixed", "answer_stage", "answer_desc"})
         for (const char* store : {"", "+store"}) {
             CAPTURE(c);
             CAPTURE(store);

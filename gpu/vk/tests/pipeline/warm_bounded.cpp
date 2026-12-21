@@ -99,16 +99,20 @@ TEST_CASE("precompile_warm builds, destroys and keeps nothing; precompile_run wa
                         "const size_t left_out = prepare_only ? journal_left_out_for_now() : 0;",
                         "const bool owed = left_out != 0 || passing != 0;",
                         "if (warm_bounded::leaves_marker(prepare_only, prepare_leaves, all, prepare_stopped(), saved, owed)) {",
-                        "precompile_built_write(total, compute_warm_plan().coverage(), prepare_only);",
+                        "precompile_built_write(total, warm_coverage(), prepare_only);",
                         "if (saved && !prepare_only) precompile_built_whole();"});
     CHECK(src_count(warm, "precompile_built_write(") == 2);
     CHECK(src_count(warm, "precompile_built_whole(") == 1);
     // (each pipeline the warm could not make counted as passing by why it failed: a graphics one by what build_graphics came to on
     // this thread, a compute one by cached_compute's answer)
-    src_in_order(warm, {"(made ? built : failed)++;",
-                        "if (!made && warm_bounded::failure_passes(build_graphics_result)) passing++;",
+    src_in_order(warm, {"service_skipped = false;", "build_graphics(p, note->s,", "(made ? built : failed)++;",
+                        "if (!made && (warm_bounded::failure_passes(build_graphics_result) || service_skipped)) passing++;",
                         "const VkResult r = cached_compute(&ci, &made);", "computes_failed++;",
-                        "if (warm_bounded::failure_passes(r)) passing++;"});
+                        "if (warm_bounded::failure_passes(r) || service_skipped) passing++;"});
+    // (and a compute variant whose module the driver did not make, which the borrow left out: program_cache_module_missed)
+    src_in_order(warm, {"program_cache_module_missed = false;", "program_cache_borrow(computes[i],",
+                        "if (warm_bounded::failure_passes(r) || service_skipped) passing++;",
+                        "if (program_cache_module_missed) passing++;", "computes_done++;"});
     const std::string build = src_block(draw, "VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, "
                                               "VkPrimitiveTopology topo, int part, bool* cold) {");
     src_in_order(build, {"build_graphics_result = VK_ERROR_UNKNOWN;", "if (at.n < 0 || at.n > 8) return VK_NULL_HANDLE;",

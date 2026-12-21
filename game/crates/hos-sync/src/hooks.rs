@@ -14,7 +14,9 @@ pub(crate) enum Chain {
 }
 
 #[cfg(not(test))]
-use host_sys::ffi::{hos_spin_ns, hos_sync_native_drop_c, hos_sync_native_store_word, hos_sync_native_stuck};
+use host_sys::ffi::{
+    hos_spin_ns, hos_sync_native_drop_c, hos_sync_native_store_word, hos_sync_native_stuck, hos_vcore_has_waiter,
+};
 
 /// The calling guest thread gives its virtual core up for a sleep: `true` when it held one.
 pub(crate) fn vcore_away() -> bool {
@@ -53,6 +55,17 @@ pub(crate) fn spin_ns() -> i64 {
     {
         20_000
     }
+}
+
+/// Whether another guest thread waits for a virtual core while the calling thread holds one (a spin ends for it).
+pub(crate) fn vcore_has_waiter() -> bool {
+    #[cfg(not(test))]
+    {
+        // SAFETY: a call on the calling thread's own state.
+        unsafe { hos_vcore_has_waiter() != 0 }
+    }
+    #[cfg(test)]
+    testing::WAITER.get()
 }
 
 /// A lock of the mutex `key` has waited 10 s for `owner`: the thread a lock gave as itself ([`crate::ffi`]), which
@@ -98,6 +111,11 @@ pub(crate) fn made(key: u64) {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    std::thread_local! {
+        /// [`super::vcore_has_waiter`]'s answer on this thread.
+        pub(crate) static WAITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     /// Every word marked so far, by its address.
     static MARKS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 

@@ -155,14 +155,65 @@ void SetLastError(DWORD e);
 #if defined(__APPLE__)
 #include "darwin_cpu.h"
 #define YieldProcessor() darwin_cpu_pause()
-#else
+#elif defined(__x86_64__) || defined(__i386__)
 #define YieldProcessor() __builtin_ia32_pause()
+#elif defined(__aarch64__)
+#define YieldProcessor() __asm__ __volatile__("yield" ::: "memory")
+#else
+#define YieldProcessor() ((void)0)
 #endif
 
 #if defined(__APPLE__)
 /* SRW storage can start at zero, but the native lock must be initialized before use. */
 typedef DarwinSRWLock SRWLOCK, *PSRWLOCK;
 #define SRWLOCK_INIT DARWIN_SRWLOCK_INIT
+#elif defined(__linux__) && !defined(HOS_SRW_PTHREAD)
+/* ---- locks: SRW locks are one futex word, 4 bytes as on Windows' 8 (a pthread rwlock is 56): taken and let go
+   uncontended by one compare-and-swap inline. The word: HOS_SRW_W a writer holds it; HOS_SRW_P someone sleeps on it
+   (whoever lets it go free wakes them all); HOS_SRW_WW a writer waits (new readers wait behind it, so readers coming
+   and going never starve it; a writer that takes the lock clears it, its other waiters set it again); readers count
+   from bit 3. Every waiter sets P in the word it sleeps on, so a release after that changes the word and sees P: no
+   wake is lost. HOS_SRW_PTHREAD: the pthread rwlock instead (fs_save_commit wraps its calls) ---- */
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#define HOS_SRW_FUTEX 1
+typedef struct { uint32_t state; } SRWLOCK, *PSRWLOCK;
+#define SRWLOCK_INIT {0}
+enum { HOS_SRW_W = 1, HOS_SRW_P = 2, HOS_SRW_WW = 4, HOS_SRW_R = 8 };
+/* (the lock taken if it is free for this mode: no writer, and for a reader no waiting writer either) */
+static inline int hos_srw_try(SRWLOCK *l, int shared) {
+    uint32_t s = 0;
+    while (shared ? !(s & (HOS_SRW_W | HOS_SRW_WW)) : !(s & ~(uint32_t)(HOS_SRW_P | HOS_SRW_WW)))
+        if (__atomic_compare_exchange_n(&l->state, &s, shared ? s + HOS_SRW_R : HOS_SRW_W | (s & HOS_SRW_P), 1,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return 1;
+    return 0;
+}
+/* ponytail: wakes every sleeper on a release (they race again), a handoff queue if a lock ever has many waiters */
+static __attribute__((__noinline__, __cold__, __unused__)) void hos_srw_wait(SRWLOCK *l, int shared) {
+    for (unsigned spin = 0;; spin++) {
+        if (hos_srw_try(l, shared)) return;
+        const uint32_t s = __atomic_load_n(&l->state, __ATOMIC_RELAXED);
+        if (shared ? !(s & (HOS_SRW_W | HOS_SRW_WW)) : !(s & ~(uint32_t)(HOS_SRW_P | HOS_SRW_WW))) continue;   /* (free now) */
+        if (spin < 100) {
+            YieldProcessor();
+            continue;
+        }
+        uint32_t want = s | HOS_SRW_P | (shared ? 0 : HOS_SRW_WW), seen = s;
+        if (want != s && !__atomic_compare_exchange_n(&l->state, &seen, want, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) continue;
+        syscall(SYS_futex, &l->state, FUTEX_WAIT_PRIVATE, want, NULL, NULL, 0);
+    }
+}
+/* (the lock let go to free with P set: P cleared and every sleeper woken, unless someone took it again, whose release
+   wakes them then) */
+static __attribute__((__noinline__, __cold__, __unused__)) void hos_srw_wake(SRWLOCK *l) {
+    uint32_t s = __atomic_load_n(&l->state, __ATOMIC_RELAXED);
+    while (!(s & ~(uint32_t)(HOS_SRW_P | HOS_SRW_WW)) && (s & HOS_SRW_P))
+        if (__atomic_compare_exchange_n(&l->state, &s, s & ~(uint32_t)HOS_SRW_P, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            syscall(SYS_futex, &l->state, FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0);
+            return;
+        }
+}
 #else
 /* ---- locks: SRW locks are POSIX rwlocks (zero-initialised is valid, as on Windows); condition variables a futex
    word, so they wait with either an SRW lock or a critical section ---- */
@@ -181,6 +232,26 @@ static inline void AcquireSRWLockShared(SRWLOCK *l) { pthread_rwlock_rdlock(darw
 static inline void ReleaseSRWLockShared(SRWLOCK *l) { pthread_rwlock_unlock(&l->lock); }
 static inline BOOL TryAcquireSRWLockExclusive(SRWLOCK *l) { return darwin_srw_trylock(l, 0); }
 static inline BOOL TryAcquireSRWLockShared(SRWLOCK *l) { return darwin_srw_trylock(l, 1); }
+#elif defined(HOS_SRW_FUTEX)
+static inline void InitializeSRWLock(SRWLOCK *l) { l->state = 0; }
+static inline void AcquireSRWLockExclusive(SRWLOCK *l) {
+    if (!hos_srw_try(l, 0)) hos_srw_wait(l, 0);
+}
+static inline void ReleaseSRWLockExclusive(SRWLOCK *l) {
+    uint32_t w = HOS_SRW_W;
+    if (!__atomic_compare_exchange_n(&l->state, &w, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED) &&
+        (__atomic_exchange_n(&l->state, 0, __ATOMIC_RELEASE) & HOS_SRW_P))   /* (WW cleared too: the readers get a turn) */
+        syscall(SYS_futex, &l->state, FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0);
+}
+static inline void AcquireSRWLockShared(SRWLOCK *l) {
+    if (!hos_srw_try(l, 1)) hos_srw_wait(l, 1);
+}
+static inline void ReleaseSRWLockShared(SRWLOCK *l) {
+    const uint32_t s = __atomic_sub_fetch(&l->state, HOS_SRW_R, __ATOMIC_RELEASE);
+    if (s < HOS_SRW_R && (s & HOS_SRW_P)) hos_srw_wake(l);   /* (the last reader, with sleepers) */
+}
+static inline BOOL TryAcquireSRWLockExclusive(SRWLOCK *l) { return hos_srw_try(l, 0); }
+static inline BOOL TryAcquireSRWLockShared(SRWLOCK *l) { return hos_srw_try(l, 1); }
 #else
 static inline void InitializeSRWLock(SRWLOCK *l) { pthread_rwlock_init(l, NULL); }
 static inline void AcquireSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_wrlock(l); }

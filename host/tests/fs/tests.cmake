@@ -18,13 +18,14 @@ ls_test(zs_write_same SOURCES zs_keep.cpp zs_keep.c "${REPO}/host/romfs.c" "${RE
         INCLUDES "${REPO}/host" "${zs_zstd}" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix>
         DEFINES ZSTD_DISABLE_ASM $<$<NOT:$<PLATFORM_ID:Windows>>:_GNU_SOURCE>
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> $<$<NOT:$<PLATFORM_ID:Windows>>:dl> FLAGS -O1 -w $<$<COMPILE_LANGUAGE:C>:-std=gnu11> TIMEOUT 120)
-# (left-3: staged save commits through nn_fs.c whole, over the Linux Win32 layer, with failure injection by --wrap)
+# (left-3: staged save commits through nn_fs.c whole, over the Linux Win32 layer, with failure injection by --wrap; its SRW
+#  locks the pthread rwlocks, HOS_SRW_PTHREAD, whose calls it wraps to count save_lock's takes)
 set(sc_wraps)
 foreach(w hos_romfs_file_read MoveFileExA DeleteFileA CloseHandle FlushFileBuffers pthread_rwlock_wrlock pthread_rwlock_rdlock Sleep)
   list(APPEND sc_wraps "-Wl,--wrap=${w}")
 endforeach()
 ls_test(fs_save_commit SOURCES save_commit.cpp save_commit_stubs.c "${REPO}/host/nn_fs.c" "${REPO}/host/romfs.c"
         "${REPO}/host/romfs_index.c" "${REPO}/host/posix/win32_posix.c" CUTS fs_close_finish
-        INCLUDES "${REPO}/tests/support/a64_stub" "${REPO}/host" "${REPO}/host/posix" DEFINES _GNU_SOURCE A64_WRITE_TRACK
+        INCLUDES "${REPO}/tests/support/a64_stub" "${REPO}/host" "${REPO}/host/posix" DEFINES _GNU_SOURCE A64_WRITE_TRACK HOS_SRW_PTHREAD
         LIBS ${sc_wraps} dl FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-parameter
         NO_DOCTEST ENV HOS_FS_TRACE=1 NEEDS linux TIMEOUT 300)

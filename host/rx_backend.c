@@ -361,8 +361,7 @@ static int marks_any(uint64_t p, uint64_t p1) {
 }
 static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **pages) {
     static char busy;
-    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) {
-    }
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) YieldProcessor();
     /* (under busy: the parts to walk and the groups taken, kept between walks) */
     static uint64_t (*part)[2];
     static uint64_t *taken;
@@ -448,7 +447,9 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
         }
     }
     n = collect_in((const uint64_t (*)[2])part, (int)nparts, pages);
-    /* (a mark left in a window it took: the byte back, after the read that saw it) */
+    /* (a mark left in a window it took: the byte back, after the read that saw it. Read for every window, also one
+       collect_in walked whole, where a mark set since has its writer's byte after it anyway: that skip would lean on every
+       writer's order at the window's edges, which no check pins, to save a few vector loads a taken group) */
     for (size_t i = 0; i < ntaken; i++) {
         const uint64_t w0 = taken[i] << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1 : A64_DIRTY_PAGES;
         if (marks_any(w0, w1)) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 1, __ATOMIC_RELEASE);

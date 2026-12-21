@@ -235,6 +235,18 @@ int main(void) {
     vc_take(&t, 0);
     check(t.tls_slots[0] == 1, "the pinned thread's cell is its core + 1");
 
+    /* a queued waiter's mask change moves its count in vc_core_waiters to its new cores; leaving the queue clears it */
+    thread(&t, "queued", 16, 1);
+    memset(vc_owner, 0, sizeof vc_owner);
+    memset(vc_core_waiters, 0, sizeof vc_core_waiters);
+    vc_nq = 1, vc_queue[0] = &t, t.vc_queued = 1;
+    vc_count(&t, vc_allowed(&t));
+    check(vc_core_waiters[0] == 1 && vc_core_waiters[1] == 0, "a queued waiter counts on its core");
+    hos_thread_affinity(&t, -1, 2);
+    check(vc_core_waiters[0] == 0 && vc_core_waiters[1] == 1, "a mask change moves the count to the new core");
+    vc_dequeue(&t);
+    check(vc_core_waiters[0] == 0 && vc_core_waiters[1] == 0 && t.vc_counted == 0, "leaving the queue uncounts it");
+
     if (!bad) puts("ok");
     return bad;
 }

@@ -183,6 +183,14 @@ parts = [{between = ["void put_bytes(", "void program_cache_save("]}, {block = "
          {block = "bool program_cache_payload("}, {block = "void program_cache_read("}]
 
 [[pc_io_kept.mutant]]
+name = "a module the driver did not make is not told to the preparation's warm"
+replace = [["            if (!st.module && !driver_faulted_program(key)) program_cache_module_missed = true;\n", ""]]
+
+[[pc_io_kept.mutant]]
+name = "a program that faulted the driver holds the preparation's marker back"
+replace = [[" && !driver_faulted_program(key)) program_cache_module_missed", ") program_cache_module_missed"]]
+
+[[pc_io_kept.mutant]]
 name = "a program the cache has already kept again"
 replace = [["    if (!kept_id_add(id)) return;   // (in the cache already: kept_ids)\n", ""]]
 

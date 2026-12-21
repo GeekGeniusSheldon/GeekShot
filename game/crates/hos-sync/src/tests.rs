@@ -550,6 +550,113 @@ fn wait_any_polls_claim_one_ready_object() {
     assert_eq!(poll(), None);
 }
 
+// ---- the spin before a wait sleeps -----------------------------------------------------------------------------------
+/// The counter's rate is kept only from two or more measures that agree within 5 %; a spin on it ends at its length, or as
+/// soon as a look finds the thread on another processor or the counter behind where the spin began.
+#[test]
+fn spin_clock_rate_and_end() {
+    use crate::prim::{agreed_rate, tsc_reached};
+    assert_eq!(agreed_rate([Some(2.0), Some(3.0), Some(4.0)]), None, "far apart");
+    assert!(agreed_rate([Some(3.0), Some(3.0), Some(3.09)]).is_some_and(|r| (r - 3.03).abs() < 1e-9), "3 % apart");
+    assert_eq!(agreed_rate([Some(3.0), None, Some(3.0)]), Some(3.0));
+    assert_eq!(agreed_rate([Some(3.0), Some(3.0), Some(3.2)]), None, "6 % apart");
+    assert_eq!(agreed_rate([Some(3.0), None, None]), None, "one kept");
+    assert_eq!(agreed_rate([Some(3.0), Some(f64::INFINITY), Some(0.0)]), None);
+    assert!(!tsc_reached(100, 50, 2, (149, 2)));
+    assert!(tsc_reached(100, 50, 2, (150, 2)));
+    assert!(tsc_reached(100, 50, 2, (101, 3)), "moved");
+    assert!(tsc_reached(100, 50, 2, (99, 2)), "behind its start: never a wrap to a long spin");
+    assert!(tsc_reached(u64::MAX - 10, 50, 2, (5, 2)));
+}
+
+/// A measured rate is stored and read back, and a spin given a rate ends on the counter, by that rate's ticks, and one given
+/// none at an `Instant`; where this process's calibration stored a rate, its spins end on the counter.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn spin_clock_rate_stored_and_used() {
+    use crate::prim::{SpinEnd, install_rate, rate_in, tsc_per_ns};
+    let cell = std::sync::atomic::AtomicU64::new(0);
+    install_rate(&cell, None);
+    assert_eq!(rate_in(&cell), None);
+    install_rate(&cell, Some(3.0));
+    assert_eq!(rate_in(&cell), Some(3.0));
+    use std::arch::x86_64::__cpuid;
+    if __cpuid(0x8000_0000).eax >= 0x8000_0001 && __cpuid(0x8000_0001).edx & 1 << 27 != 0 {
+        // (RDTSCP read only where CPUID has it, as calibrate_tsc asks)
+        assert!(matches!(SpinEnd::after_at(1000, rate_in(&cell)), SpinEnd::Tsc { ticks: 3000, .. }));
+    }
+    assert!(matches!(SpinEnd::after_at(1000, None), SpinEnd::At(_)));
+    crate::prim::calibrate_tsc();
+    assert_eq!(matches!(SpinEnd::after(1000), SpinEnd::Tsc { .. }), tsc_per_ns().is_some());
+}
+
+/// Where the spin runs on the time-stamp counter, its rate counts time as `Instant` does (a tenth either way). A measure
+/// the thread was moved or preempted in the middle of may be off: any of 5 agreeing is enough.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn spin_clock_keeps_time() {
+    crate::prim::calibrate_tsc();
+    let Some(per_ns) = crate::prim::tsc_per_ns() else { return };
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let (start, (t0, cpu0)) = (Instant::now(), crate::prim::rdtscp());
+        while start.elapsed() < Duration::from_millis(2) {
+            std::hint::spin_loop();
+        }
+        let ((t1, cpu1), took) = (crate::prim::rdtscp(), start.elapsed().as_nanos() as f64);
+        if cpu1 != cpu0 || t1 <= t0 {
+            continue; // (moved: another processor's counter)
+        }
+        let rate = (t1 - t0) as f64 / took;
+        if (per_ns * 0.9..=per_ns * 1.1).contains(&rate) {
+            return;
+        }
+        seen.push(rate);
+    }
+    panic!("no measure of 5 within a tenth of {per_ns} ticks a ns: {seen:?}");
+}
+
+/// A spin that nothing ends runs its length (the tests' 20 us); one whose thread's virtual core is waited for ends after
+/// its first round of looks. Both count as run out. (The longest of three: a spin moved to another processor ends early.)
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn spin_runs_its_length_unless_its_core_is_waited_for() {
+    let spun = (0..3)
+        .map(|_| {
+            let o = table::obj(keys(), Kind::Event);
+            let start = Instant::now();
+            crate::prim::spin(o, || false);
+            assert_eq!(o.spin_misses.load(Relaxed), 1);
+            start.elapsed()
+        })
+        .max()
+        .unwrap();
+    assert!(spun >= Duration::from_micros(19), "spun {spun:?}");
+    let o = table::obj(keys(), Kind::Event);
+    let looks = std::cell::Cell::new(0);
+    crate::hooks::testing::WAITER.set(true);
+    crate::prim::spin(o, || {
+        looks.set(looks.get() + 1);
+        false
+    });
+    crate::hooks::testing::WAITER.set(false);
+    assert_eq!(looks.get(), 1 + 16, "the look before the spin, then one round");
+    assert_eq!(o.spin_misses.load(Relaxed), 1);
+}
+
+/// Off x86-64 a wait never spins (as the C): not one look, no miss counted.
+#[cfg(not(target_arch = "x86_64"))]
+#[test]
+fn spin_is_x86_64_only() {
+    let o = table::obj(keys(), Kind::Event);
+    let looks = std::cell::Cell::new(0);
+    crate::prim::spin(o, || {
+        looks.set(looks.get() + 1);
+        false
+    });
+    assert_eq!((looks.get(), o.spin_misses.load(Relaxed)), (0, 0));
+}
+
 // ---- semaphores ------------------------------------------------------------------------------------------------------
 #[test]
 fn semaphore_counts_between_zero_and_its_maximum() {

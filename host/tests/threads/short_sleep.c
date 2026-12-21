@@ -1,5 +1,7 @@
 /* hos_thread.c's short sleeps over stubs counting yields and timer waits: with few processors the game's sleeps under a
-   millisecond wait on the timer, HOS_SHORT_SLEEP_TIMER overrides, and HOS_SHORT_SLEEP_POLLERS caps the game's yielders. */
+   millisecond wait on the timer, HOS_SHORT_SLEEP_TIMER overrides, and HOS_SHORT_SLEEP_POLLERS caps the game's yielders; a
+   yielding sleep spins between its yields (HOS_OS_YIELD=1: yields at every look), and the game's sleep of 0 keeps the
+   processor unless HOS_OS_YIELD=1 or the virtual cores are off. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdint.h>
 #include <stdio.h>
@@ -22,11 +24,14 @@ typedef int SRWLOCK;
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 2
 #define TIMER_ALL_ACCESS 0x1F0003
 static int64_t now_ns = 1000, timer_due;
+static int vcores_on = 1;   /* (HOS_VCORES) */
+static int hos_vcores_on(void) { return vcores_on; }
 static int yields, timer_waits, sleeps, logged, threads, groups, affinity_calls, core_yields, aways, backs, closed, serial;
 static int64_t hos_now_ns(void) { return now_ns; }
 #define HOS_CHAIN(kind, key) ((void)(key))
-static BOOL SwitchToThread(void) { yields++; now_ns += 3000; return 1; }
-static void YieldProcessor(void) { now_ns += 100; }
+static int switch_fails, spins;   /* (SwitchToThread: nothing else to run) */
+static BOOL SwitchToThread(void) { yields++; now_ns += 3000; return !switch_fails; }
+static void YieldProcessor(void) { spins++; now_ns += 100; }
 static void Sleep(DWORD ms) { sleeps++; now_ns += (int64_t)ms * 1000000; }
 static HANDLE GetCurrentProcess(void) { return (HANDLE)1; }
 static unsigned short GetActiveProcessorGroupCount(void) { return (unsigned short)groups; }
@@ -55,21 +60,26 @@ static BOOL SetWaitableTimerEx(HANDLE t, const LARGE_INTEGER *due, LONG p, void 
 static DWORD WaitForSingleObject(HANDLE h, DWORD ms) { (void)h, (void)ms; timer_waits++; now_ns += timer_due + 500000; return 0; }
 static BOOL CloseHandle(HANDLE h) { (void)h; closed++; return 1; }
 static void hos_log(const char *fmt, ...) { (void)fmt; logged++; }
-static void hos_vcore_yield(void) { core_yields++; }
+static int core_held = 1;   /* (0: the thread escaped its virtual core) */
+static int hos_vcore_yield(void) { core_yields++; return vcores_on && core_held; }
 static int hos_vcore_away(void) { aways++; return 1; }
 static void hos_vcore_back(void) { backs++; }
+static int os_yield_on;   /* (HOS_OS_YIELD) */
+static int os_yield(void) { return os_yield_on; }
+
 static void sleep_ns(int64_t ns, int guest);
 #include "cut/short_sleep.inc"
 _Static_assert(SHORT_SLEEP_TIMER_THREADS == 6, "the cases name 6 and 7 processors");
 
-/* one sleep: whether it waited on the timer; never back early, and back at its time when it yields */
+/* one sleep: whether it waited on the timer; never back early, and back at its time when it yields, offering the processor
+   at most every 5 us (SwitchToThread: 3 us here) */
 static int short_sleep(int guest, int64_t ns) {
     const int64_t t0 = now_ns;
     const int waits = timer_waits, y = yields;
     if (guest) hos_sleep_logged(ns, 0x8009a478); else hos_sleep_ns(ns);
     CHECK(now_ns - t0 >= ns);
     if (timer_waits == waits) {
-        CHECK(yields > y && now_ns - t0 < ns + 100000);
+        CHECK(yields > y && yields - y <= 1 + ns / 5000 && now_ns - t0 < ns + 100000);
         return 0;
     }
     CHECK(timer_waits == waits + 1 && yields == y);
@@ -121,13 +131,38 @@ int short_sleep_case(int procs, int how, int group_count, int cap) {
     CHECK(closed == 1 && sleep_timer_handle == NULL);
     hos_sleep_thread_cleanup();
     CHECK(closed == 1);
-    waits = timer_waits, y = yields;   /* (a sleep of 0: the core to a waiter, the processor to another thread) */
+    waits = timer_waits, y = yields;   /* (a sleep of 0: the core to a waiter; the processor to another thread for the host's,
+                                          and for the game's with HOS_OS_YIELD=1) */
     const int a = aways;
     hos_sleep_logged(0, 0x8009a478);
-    CHECK(core_yields == 1 && yields == y + 1 && timer_waits == waits && aways == a);
+    CHECK(core_yields == 1 && yields == y && timer_waits == waits && aways == a);
+    hos_sleep_ns(0);
+    os_yield_on = 1;
+    hos_sleep_logged(0, 0x8009a478);
+    os_yield_on = 0;
+    vcores_on = 0;   /* (no virtual cores: the game's gives the processor up whatever HOS_OS_YIELD) */
+    hos_sleep_logged(0, 0x8009a478);
+    vcores_on = 1;
+    core_held = 0;   /* (nor a thread that escaped its virtual core: no core to give) */
+    hos_sleep_logged(0, 0x8009a478);
+    core_held = 1;
+    CHECK(core_yields == 5 && yields == y + 4 && timer_waits == waits && aways == a);
     CHECK(aways == 9 && backs == aways);
     CHECK(affinity_calls == (groups == 1));
     CHECK(logged == (how || cap ? 1 : 0));
+    if (how < 2) {   /* (HOS_OS_YIELD=1: a yielding sleep offers the processor at every look, as before: 3 us each here) */
+        const int64_t t0 = now_ns;
+        y = yields, os_yield_on = 1;
+        hos_sleep_ns(20000);
+        os_yield_on = 0;
+        CHECK(yields == y + 7 && timer_waits == waits && now_ns - t0 >= 20000);
+        /* (and where the processor is not taken, one spin between its offers, as before, not the 5 us cadence's 16) */
+        const int s = spins;
+        y = yields, os_yield_on = 1, switch_fails = 1;
+        hos_sleep_ns(20000);
+        os_yield_on = 0, switch_fails = 0;
+        CHECK(spins - s == yields - y && yields > y);
+    }
     if (how == 0) pollers(cap);
     return 0;
 }

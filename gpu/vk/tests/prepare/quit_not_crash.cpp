@@ -59,6 +59,7 @@ std::string predict_pending_path() { return pipe_notes_path() + ".predicting"; }
 std::string prepared_path() { return dir + "/longshot_prepared.bin"; }
 struct Plan { uint64_t coverage() const { return 1; } };
 Plan compute_warm_plan() { return {}; }
+static uint64_t warm_coverage() { return compute_warm_plan().coverage(); }   // (vk_draw.cpp: the warm plan's coverage, without the fallback bit)
 void precompile_built_write(size_t n, uint64_t, bool = false) {
   if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) fprintf(f, "%u\n", (unsigned)n), fclose(f);
 }

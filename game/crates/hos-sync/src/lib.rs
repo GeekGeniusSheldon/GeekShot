@@ -54,6 +54,8 @@ static CONFIG: AtomicU32 = AtomicU32::new(0);
 /// The host's switches for the run (`NO_HANDOFF` ...), set once before the first object is made.
 pub fn configure(flags: u32) {
     CONFIG.store(flags, Ordering::Relaxed);
+    #[cfg(target_arch = "x86_64")]
+    prim::calibrate_tsc(); // (here, not in a wait: a spin only reads the rate)
 }
 
 fn config(flag: u32) -> bool {

@@ -1166,6 +1166,8 @@ bool program_cache_payload(const uint8_t* stored, size_t stored_size, uint32_t k
 
 /// The kept variants of key read from the file (in: a handle on it, used under mu when given) and made ready, to variants, each
 /// once (record_repeats)
+bool driver_faulted_program(uint64_t key);   // (vk_draw.cpp)
+thread_local bool program_cache_module_missed = false;
 void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vector<DiskRecord>& recs,
                         std::vector<std::unique_ptr<Program>>& variants) {
     for (const DiskRecord& d : recs) {
@@ -1251,6 +1253,8 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
             }
             if (keep_code) kept_code.push_back(spirv);
             st.module = make_module(spirv, key, nullptr);
+            // (not made, memory short: the preparation's warm leaves no marker; not one that faulted the driver, never made)
+            if (!st.module && !driver_faulted_program(key)) program_cache_module_missed = true;
             st.phis = fallback_size::spirv_phis(spirv.data(), spirv.size());
             st.calls = fallback_size::spirv_calls(spirv.data(), spirv.size());
             st.lane_free = fallback_lanes::spirv_lane_free(spirv.data(), spirv.size());

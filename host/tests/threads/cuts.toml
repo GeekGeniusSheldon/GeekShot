@@ -144,6 +144,26 @@ replace = [["guest && poll_cap && !hos_thread_serial(hos_self())", "guest && pol
 name = "leak: a poller never counted out"
 replace = [["if (counted) InterlockedDecrement(&short_pollers);", ""]]
 
+[[short_sleep.mutant]]
+name = "core-less: the game's sleep of 0 keeps the processor with no virtual core to give"
+replace = [["if (!hos_vcore_yield() || !guest || os_yield())", "hos_vcore_yield(); if (!guest || os_yield())"]]
+
+[[short_sleep.mutant]]
+name = "escaped: the game's sleep of 0 keeps the processor with virtual cores on, held or not"
+replace = [["if (!hos_vcore_yield() || !guest || os_yield())", "hos_vcore_yield(); if (!guest || !hos_vcores_on() || os_yield())"]]
+
+[[short_sleep.mutant]]
+name = "always: the game's sleep of 0 gives the processor up whatever HOS_OS_YIELD"
+replace = [["if (!hos_vcore_yield() || !guest || os_yield())", "hos_vcore_yield(); if (1)"]]
+
+[[short_sleep.mutant]]
+name = "sixteen: HOS_OS_YIELD=1 spins 16 times between offers, not once as before"
+replace = [["i < (every ? 16 : 1)", "i < 16"]]
+
+[[short_sleep.mutant]]
+name = "spaced: HOS_OS_YIELD=1's yielding sleep still offers the processor only every 5 us"
+replace = [["os_yield() ? 0 : 5000", "5000"]]
+
 # (spin_always: nn_os_sync.c's spin_begin and the cached switch it reads)
 [spin_begin]
 source = "host/nn_os_sync.c"

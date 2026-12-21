@@ -228,6 +228,9 @@ struct KeptProgram {
     std::vector<std::pair<VkShaderStageFlagBits, std::vector<uint32_t>>> stages;
 };
 void program_cache_each(const std::function<void(const KeptProgram&)>& fn);   // (fn: on several threads at once, in no order)
+/// (set, never cleared, by a record read on this thread whose module the driver did not make, short of memory: the preparation's
+/// warm clears it before each borrow, and leaves no marker after one that set it. Not by a program that faulted the driver)
+extern thread_local bool program_cache_module_missed;
 void program_cache_borrow(uint64_t key, const std::function<void(Program&)>& fn);   // (made for fn, then let go; still kept)
 void program_cache_borrow_all(uint64_t key, const std::function<void(std::vector<std::unique_ptr<Program>>&)>& fn);   // (every variant at once)
 /// (longshot) A compute program read from the cache at its key's first pick has no code yet (vk_progcache.cpp

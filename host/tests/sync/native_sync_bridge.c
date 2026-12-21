@@ -115,6 +115,7 @@ int hos_thread_name_live(const HosThread *t, char *out, size_t cap) {
 void hos_vcore_checkpoint(void) {}
 int hos_vcore_away(void) { return 0; }
 void hos_vcore_back(void) {}
+int hos_vcore_has_waiter(void) { return 0; }
 int nvn_detached_take_present_wait(void) { return 0; }
 void nvn_detached_present_wait(const int *length, SRWLOCK *queue_lock, const unsigned *life) { (void)length, (void)queue_lock, (void)life; }
 void nvn_detached_present_received(SRWLOCK *queue_lock, unsigned instance) { (void)queue_lock, (void)instance; }

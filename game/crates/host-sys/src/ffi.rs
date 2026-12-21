@@ -171,6 +171,9 @@ unsafe extern "C" {
     pub fn hos_note_slept(ns: i64);
     /// The calling thread's spin before a wait sleeps, in nanoseconds (HOS_SPIN_US, HOS_SPIN_OTHER_US; host/hos_thread.c).
     pub fn hos_spin_ns() -> i64;
+    /// 1 while the calling guest thread holds a virtual core and another guest thread waits for one: a spin ends then, and the
+    /// wait sleeps with the core given up.
+    pub fn hos_vcore_has_waiter() -> c_int;
     /// A lock of the guest mutex `key` has waited 10 s: the log line naming the waiter and the holder `owner`
     /// (host/nn_os_sync_native_hle.h). `owner` is any number: the host names it only when it is one of its live threads'
     /// (hos_thread_name_live), and reads nothing through it until then.
@@ -770,6 +773,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_chain_note(_: c_int, _: u64, _: u64) {}
     pub unsafe extern "C" fn hos_note_slept(_: i64) {}
     pub unsafe extern "C" fn hos_spin_ns() -> i64 { 0 }
+    pub unsafe extern "C" fn hos_vcore_has_waiter() -> c_int { 0 }
     pub unsafe extern "C" fn hos_sync_native_stuck(_: u64, _: u64, _: u32) {}
     pub unsafe extern "C" fn hos_sync_native_store_word(_: *mut u32, _: u32) {}
     pub unsafe extern "C" fn hos_sync_native_drop_c(_: u64) {}
