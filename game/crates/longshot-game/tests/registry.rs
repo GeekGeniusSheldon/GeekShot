@@ -62,7 +62,7 @@ fn the_cargo_lists_are_the_mods_folders() {
 /// Only the registry constructs native mods. List each bridge to a mod crate here.
 #[test]
 fn the_game_reaches_the_mods_crates_through_the_registry() {
-    const BRIDGES: [(&str, &[&str]); 6] = [
+    const BRIDGES: [(&str, &[&str]); 7] = [
         ("cheats.rs", &["cheats"]),
         ("input.rs", &["cheats", "damage", "save_slots"]),
         ("mods_host.rs", &["cheats"]),
