@@ -165,6 +165,9 @@ fn write_tree(tree: &Path) {
     // (the checkout's runtime header, whose game module ABI the build checks: a tree named by --root without one is refused)
     std::fs::create_dir_all(tree.join("builder/rt")).unwrap();
     std::fs::copy(repo.join("builder/rt/a64.h"), tree.join("builder/rt/a64.h")).unwrap();
+    // (the renderer interface's header, which every build hashes for the interface's version, one with no renderer too)
+    std::fs::create_dir_all(tree.join("gpu/vk")).unwrap();
+    std::fs::copy(repo.join("gpu/vk/vk_api.h"), tree.join("gpu/vk/vk_api.h")).unwrap();
     // (the checkout's build tools, where a builder's bundle has them: the build compiles with them as a player's does)
     if repo.join("tools").is_dir() {
         std::os::unix::fs::symlink(repo.join("tools"), tree.join("tools")).unwrap();
