@@ -49,6 +49,13 @@ pub fn request() {
     }
 }
 
+/// The power menu's request was withdrawn before the game wrote anything for it.
+pub fn withdrawn() {
+    if let Some(notes) = notes() {
+        notes.note_on(Note::Withdrawn, host_sys::files::save_mount());
+    }
+}
+
 fn slot_note(kind: i32, rel: &str) -> Option<Note> {
     match kind {
         READ => slot_of(rel, true).map(Note::Read),
@@ -66,6 +73,7 @@ fn slot_note(kind: i32, rel: &str) -> Option<Note> {
 /// `uid` is null or a NUL-terminated account identifier valid until this call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn game_save_mount(mount: u64, uid: *const core::ffi::c_char) {
+    game_core::save_now::mount_changed();
     if let Some(notes) = notes() {
         // SAFETY: The host keeps uid valid through this call.
         notes.mounted(mount, unsafe { account_id(uid) });

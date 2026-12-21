@@ -307,7 +307,9 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n);
 /* host/nn_fs.c: the save folder's host path into `out`, held until `hos_fs_save_end`: 1, or 0 before the game
    mounted it. */
 int hos_fs_save_root(char *out, size_t cap);
-/* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
+/* host/nn_fs.c: pin the active game save folder for slot inspection, including an in-place mount. */
+int hos_fs_game_save_root(char *out, size_t cap);
+/* host/nn_fs.c: release either successful save root lookup. */
 void hos_fs_save_end(void);
 /* host/nn_fs.c: the 32-character UID of the last writable account save mount, available during shutdown. */
 int hos_fs_save_user(char *out, size_t cap);

@@ -25,13 +25,13 @@ import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf,
   tabShown } from "./view.ts";
-import type { View } from "./view.ts";
+import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
 import { lay, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
 import { BindingPage, ChecklistRows, POWER_KEYS, PageRows, PickRows } from "./rows.tsx";
-import { Asked, PowerQuestion, askSave, gameQuestion } from "./questions.tsx";
+import { Asked, PowerQuestion, gameQuestion, usePowerSave } from "./questions.tsx";
 import { ABOUT, AboutPage } from "./about.tsx";
 import { TabSearch, searchQuery, setSearch, useSearching } from "./search.tsx";
 
@@ -85,7 +85,7 @@ const own = styles({
 
 /** The banner's power menu: its word Exit, then Save, Restart and Quit; its declaration read when picked. Save saves at
  *  once; Restart and Quit ask first, with or without a save (questions.tsx PowerQuestion). */
-function PowerMenu({ go }: { go: Go }) {
+function PowerMenu({ go, submit }: { go: Go; submit: (p: Power) => void }) {
   // (drawn again at a new generation: the menu's language changed, its word and its list's with it)
   useMenu();
   const pick = (i: number) => {
@@ -98,7 +98,7 @@ function PowerMenu({ go }: { go: Go }) {
     if (key === "restart" || key === "quit")
       go({ kind: "power", power: { then: key, question: d.confirm, run: null } });
     else
-      go({ kind: "power", power: { then: null, question: "", run: askSave() } });
+      submit({ then: null, question: "", run: null });
   };
   const options = [t("Save"), t("Restart"), t("Quit")];
   return (
@@ -231,6 +231,7 @@ function Menu() {
   const searching = useSearching();
   const { menuOpen } = useMenu();
   const status = useStatus();
+  const save = usePowerSave(view.power, menuOpen, status, go);
   // (the Command palette shortcut pressed in play opened the menu: its palette, the Mods tab's Commands page)
   const paletteSeen = useRef(status.palette);
   useEffect(() => {
@@ -252,16 +253,10 @@ function Menu() {
     last.current = chosen;
   const next = menuOpen && whole.includes(chosen) ? TABS.find((tab) => !whole.includes(tab.key))?.key : undefined;
   const question = gameQuestion(status);
-  // Never mount the power dialog's effect while closed or while a game question takes priority.
   const power = menuOpen && !question ? view.power : null;
   const q = question
-    ?? (power ? <PowerQuestion p={power} save={status.save} go={go} /> : null)
+    ?? (power ? <PowerQuestion p={power} {...save} /> : null)
     ?? (view.asking ? <Asked a={view.asking} go={go} /> : null);
-  // (the menu closed: the power menu's dialog is over, and nothing follows its save)
-  useEffect(() => {
-    if (!menuOpen && view.power)
-      go({ kind: "power", power: null });
-  }, [menuOpen]);
   // (the menu closed: the search and where it led are over)
   useEffect(() => {
     if (!menuOpen && (searchQuery() || view.target))
@@ -286,7 +281,7 @@ function Menu() {
             </Box>
           ))}
         </Tabs>
-        <PowerMenu go={go} />
+        <PowerMenu go={go} submit={save.submit} />
       </Box>
       {q}
     </Page>

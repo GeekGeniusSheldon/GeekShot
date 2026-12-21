@@ -78,6 +78,100 @@ signature_offset = 0x4
 signature = "37100008/fff8001f b9415808"
 builds.e0f3ccfa = { fn = "f_80bc72d0" }
 
+# The game's own requests that set the job's pending bit without going through save.request, each before its store.
+[[site]]
+name = "save.sideRequest"
+engine = "hos_site_save_siderequest"
+doc = "The game is setting the save job's pending bit for a save of its own."
+at = "before"
+shape = "data"
+thread = "worker"
+signature_offset = 0x3b4
+signature = "f9409a68 39401509 32000129 39001509 910683ff"
+builds.e0f3ccfa = { fn = "f_82d12910", offset = 0x3b8 }
+
+[[site]]
+name = "save.managerRequest"
+engine = "hos_site_save_managerrequest"
+doc = "The save manager is setting the save job's pending bit for a save of its own."
+at = "before"
+shape = "data"
+thread = "worker"
+signature_offset = 0x228
+signature = "f9409a68 39401509 32000129 39001509 b9400288"
+builds.e0f3ccfa = { fn = "f_832962b0", offset = 0x22c }
+
+[[site]]
+name = "save.otherRequest"
+engine = "hos_site_save_otherrequest"
+doc = "Another caller in the game is setting the save job's pending bit."
+at = "before"
+shape = "data"
+thread = "worker"
+signature_offset = 0x124
+signature = "f9409aa8 39401509 32000129 39001509"
+builds.e0f3ccfa = { fn = "f_832a57b0", offset = 0x128 }
+
+# The power menu's save (game_core::save_now): its request may pass the scheduler's waits while it holds.
+[[site]]
+name = "save.pauseWaitEarly"
+engine = "hos_site_save_pausewaitearly"
+doc = "A revoked paused request can return before the scheduler tests readiness."
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:job"]
+signature_offset = 0x1f4
+signature = "7940a008 52800909 6a28013f 54000b20 39401668 36080b48"
+# The words the other four sites rely on, and the way out the two jumps take.
+guards = [
+    { offset = 0x2e0, signature = "7104051f 54000460" },
+    { offset = 0x348, signature = "39401668 aa1303e0 321d0108 39001668" },
+    { offset = 0x370, signature = "a9444ff4 a94357f6 a9425ff8 a9417bfd" },
+]
+builds.e0f3ccfa = { fn = "f_806a31b0", offset = 0x204, to = 0x370 }
+
+[[site]]
+name = "save.readinessWait"
+engine = "hos_site_save_readinesswait"
+doc = "An owned paused request can pass the scheduler's readiness wait."
+at = "allow"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:job"]
+builds.e0f3ccfa = { fn = "f_806a31b0", within = "save.pauseWaitEarly", offset = 0x208 }
+
+[[site]]
+name = "save.autoPauseWait"
+engine = "hos_site_save_autopausewait"
+doc = "An owned paused request can pass the scheduler's AutoSave pause wait."
+at = "allow"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:job"]
+builds.e0f3ccfa = { fn = "f_806a31b0", within = "save.pauseWaitEarly", offset = 0x2e4 }
+
+[[site]]
+name = "save.pauseWaitLate"
+engine = "hos_site_save_pausewaitlate"
+doc = "The scheduler rechecks paused request ownership before marking the job as choosing."
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:job"]
+builds.e0f3ccfa = { fn = "f_806a31b0", within = "save.pauseWaitEarly", offset = 0x348, to = 0x370 }
+
+[[site]]
+name = "save.pauseRelease"
+engine = "hos_site_save_pauserelease"
+doc = "The pause manager is asked to release a pause type by name hash."
+at = "entry"
+shape = "data"
+thread = "worker"
+args = ["w0:u32:typeHash"]
+signature = "90021ce9 2a0003e8 f9471d20 b4000640"
+builds.e0f3ccfa = { fn = "f_80b1ba70" }
+
 # Camera speed (the Insert menu's Camera speed, game_core::video over host/nn_vi.c hos_camera_scale).
 [[site]]
 name = "camera.yawSpeed"
@@ -4808,6 +4902,12 @@ builds.e0f3ccfa = { data = 0x84c9e178 }
 name = "saves.managerOf"          # (the save manager: (holder, 12))
 builds.e0f3ccfa = { fn = "f_80bc7880" }
 [[location]]
+name = "saves.safetyManager"      # System Save resolves GameSafetyMgr from the manager holder and component 28.
+builds.e0f3ccfa = { fn = "f_829819d0" }
+[[location]]
+name = "saves.restricted"         # Whether GameSafetyMgr disables saving in the current state.
+builds.e0f3ccfa = { fn = "f_832a6460" }
+[[location]]
 name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
 builds.e0f3ccfa = { fn = "f_80bc7730" }
 
@@ -4844,3 +4944,7 @@ builds.e0f3ccfa = { fn = "f_80b4a5f0" }
 [[location]]
 name = "map.floorTab" # A floor tab of the pause map chosen or not (tab, chosen, animated)
 builds.e0f3ccfa = { fn = "f_80b49190" }
+
+[[location]]
+name = "saves.pausedReady"
+builds.e0f3ccfa = { fn = "f_80facc10" }

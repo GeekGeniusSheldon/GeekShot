@@ -1,15 +1,8 @@
 # Storage: keeping a mod's data
 
-> **Preview, API 0.x: written and tested without the game, not yet confirmed in it.** How `save` follows the
-> game's save slots rests on what the game does with its save files ([what a game run must
-> confirm](#what-a-game-run-must-confirm)). While the API is 0.x, a new minor version may change anything here.
+> **Preview, API 0.x.** A new minor version may change this API.
 
-A script mod keeps its own data through the module `"longshot/storage"`: a key-value store with string keys and
-structured values, in three scopes, `global`, `profile` and `save`. Each scope is a **`Store`**: the same eight
-functions, written once. There are no paths: a mod reaches only its own data, and nothing it stores ever lands in the
-game's own save files, which stay as the unmodded game writes them. It needs the `storage` permission ("Can keep its
-own data on this PC", low risk). The members are listed in [the reference](reference.md#longshotstorage) and the
-`Store` once in [its own entry](reference.md#store-interface); this page says how they behave.
+A script mod uses `longshot/storage` to store its own values under string keys. The three scopes, `global`, `profile` and `save`, expose the same `Store` functions. Each mod can access only its own data. Even when a mod saves data to a slot, Longshot keeps that data in separate mod files alongside the game's files. The API requires the `storage` permission ("Can keep its own data on this PC", low risk). See the [storage reference](reference.md#longshotstorage) and the [`Store` interface](reference.md#store-interface).
 
 **Contents:** [The three scopes](#the-three-scopes) · [Values and keys](#values-and-keys) · [Quotas](#quotas) ·
 [save and the game's saves](#save-and-the-games-saves) · [Migrating your data](#migrating-your-data) ·
@@ -96,43 +89,33 @@ cleaned up.
 
 ## save and the game's saves
 
-`save` holds the data of the playthrough that is running. The game's save is the truth, and the mod's data
-follows it:
+`save` holds mod data for the current playthrough.
 
-- **Changes are kept in memory** until the game saves. Nothing of `save` is on the disk before that.
-- **When the game asks to save**, Longshot takes a snapshot of the mod data on the next frame. When the game successfully commits both save files, Longshot queues that snapshot for the same slot. The mod files are written separately, so an interruption can leave them behind the game save.
-- **When the game loads a slot** (the file select), `save` holds that slot's committed data, `slot()` says which,
-  and `save.loaded` fires.
-- **When the game goes back to its save** (reading the slot's save file again, as loading it does), changes since the
-  last save are dropped with the game's: a tracker never gets ahead of the save. `save.loaded` fires.
-- **On the title screen** there is no playthrough: `save` is empty, `slot()` is `null`, `save.loaded` fires with
-  `slot: null`, and a new game starts empty. The title screen is the one `game.state()` reports as its `mode`
-  (`"title"`).
-- **A new game** has no slot until its first save: `slot()` is `null`, and the data is kept until then.
-- **A save into a new slot** the game makes with no request of its own (the pause menu's Save) while a playthrough is
-  open, the title screen already seen, carries the playthrough's data to that slot, as a copy. Before any title screen
-  was seen since the storage started, or after a frame where the game could not report its state, the game making a
-  slot different from the current one with no save asked for is a new game: `save` starts empty. When `slot()` is
-  `null` the creation keeps the working data, so the first save writes what was set before the playthrough had a slot.
-  The game's autosave into a new slot keeps the data too.
-- **A slot deleted** takes its mod data along, and **a slot copied** by the launcher too ([For the
-  launcher](#for-the-launcher)). A copy the game makes by reading one slot and saving it as another carries the data
-  as a load and a save do.
+- **While playing**, changes are kept in memory until a game save captures them.
+- **When the game loads or reloads a slot**, `save` takes that slot's stored data and discards unsaved changes. `slot()` gives the slot number.
+- **On the title screen**, there is no active playthrough, so `save` is empty and `slot()` returns `null`. A new game starts with empty data and keeps any changes in memory before it has a slot.
+- **When the game saves the current playthrough into a different slot**, its mod data follows it. The first save of a new game also includes data set before it had a slot.
+- **Copying or deleting a slot** in the launcher also copies or deletes its mod data. A copy the game makes by reading one slot and saving it as another follows the same load and save rules. [Launcher file operations](#for-the-launcher)
 
-So data that must survive belongs in `save` only if it should also go back with the game; a count that must never go
-back (how many times anything happened on this PC) belongs in `global`.
+Use `save` for data that should roll back when the player reloads. Use `global` for records across playthroughs, such as a lifetime count.
 
-**`save.loaded`** (an event, needing `storage`) fires whenever `save`'s data becomes another slot's or none: a slot
-loaded or read again, a new game started in a slot while another was loaded, the title screen. Its payload is
-`{ slot: number | null }`. It fires at the acquire phase of that frame, after `frame` and before `update`, so a listener
-can migrate or re-read the data and that frame's `update` already sees the result. It does not fire for a save: saving
-keeps the data as it is. The data is current from the start of that frame: a read in `frame` sees it too.
+**`save.loaded`** fires when the working data changes because the game loads or reloads a slot, starts a new game in a slot, or returns to the title screen. It carries `{ slot: number | null, playthroughId: string }`. A reload creates a new `playthroughId` even for the same slot. The new data is available when `frame` runs, and `save.loaded` follows before `update`, so the listener can migrate the data before `update` reads it. Saving can move the working data to another slot without firing `save.loaded`.
 
 ```js
 import { save } from "longshot/storage";
 let cache = save.get("seen") ?? {};
-save.loaded.on(() => { cache = save.get("seen") ?? {}; });   // another slot: drop what was kept
+save.loaded.on(() => { cache = save.get("seen") ?? {}; });
 ```
+
+### Save timing
+
+When Longshot processes a save request at the start of a frame, the storage service takes a snapshot before it runs script callbacks such as `frame` or `update`. This timing applies to power menu saves during play and while paused. Keep data current as play progresses. The [`saveWriting` event](game-events.md#savewriting) reports the observation. A successful save depends on the later write and publication.
+
+The snapshot waits up to ten seconds for the game to open the slot's `progress.sav`, then goes with that write however long it takes. The game can capture progress at a different time from the mod snapshot. A change made while saving can appear in one and reach the other on a later save.
+
+If no request snapshot is waiting, it takes the working data when it handles the successful close of `progress.sav`. This is how the game's built-in System Save can keep mod data without an observed request. If a load or return to the title screen happens first, Longshot preserves the outgoing playthrough's data before replacing it.
+
+Once the host publishes the matching `progress.sav` and `caption.sav`, Longshot queues the mod files for that slot on a separate storage worker. An interruption or a mod storage write failure can leave the mod files behind the published game files.
 
 ## Save flags
 
@@ -173,10 +156,7 @@ save.flags.set("kills", Math.min(999, save.flags.get("kills") + 1));
 - **`get(id)`** reads the value, **`set(id, value)`** changes it at once (a value outside its kind or range is
   `ArgumentError` and nothing changes; an id mod.toml does not declare is `UnknownNameError`), **`has(id)`** says
   whether it is declared, **`names()`** lists the ids in mod.toml's order.
-- **They are `save`'s data**: committed with the game's save, back to the slot's values when the game reads it again,
-  none on the title screen (every flag reads its default), copied and deleted with the slot, counted in `save`'s quota
-  and refused with it (`NewerDataError`). `save.keys()` never lists them; on the disk they are the data's entry of the
-  empty key, an object of the flags set so far by id (`"":{"kills":12,"metSaria":1}`), which no key of yours can be.
+- **They are part of `save`.** They follow the same save snapshots, reloads, slot copies, quota and version checks (`NewerDataError`). On the title screen they read their defaults. `save.keys()` omits them. On disk they are stored under the reserved empty key, with each set flag listed by ID (`"":{"kills":12,"metSaria":1}`).
 - A value stored outside a flag's range now (a later version narrowed it) reads its default; a stored flag mod.toml no
   longer declares is kept as it is.
 - **Only the mod reads them.** The game's own code never sees them. A flag the game itself reads for the session is a
@@ -368,24 +348,10 @@ never overwritten, and the folders emptied are removed. The profile's game saves
 
 ## What a game run must confirm
 
-Written and tested without the game. These rest on the game's own save code and need a run in the game:
+These checks depend on the game's save and load paths.
 
-- **Which file calls are a load and a save.** The game's slot moments are seen where it reads and writes
-  `slot_NN/progress.sav`: an open for reading is a load, and a write that closes and is committed is a save. Making
-  a slot folder during a pending save request keeps the current playthrough. Deleting a slot folder removes its mod data. If the file select
-  reads every slot's `progress.sav` to show it (rather than `caption.sav`), or the game loads a slot it read earlier
-  without reading it again, `slot()` would name the wrong slot, and `save.loaded` would fire for a slot that was only shown.
-- **Going back after a game over.** The data goes back exactly when the game reads its save file again. If the game
-  restores from a copy in memory instead, the mod's data would not go back with it.
-- **Copies in the game.** Saving the loaded playthrough into another slot carries its data there, including when
-  autosave or Save as New makes the destination folder after asking for the save. `save.loaded` does not fire for
-  that save. Save on the System tab can also copy the current playthrough into a new slot without a request.
-  If Longshot missed the title screen and sees a new folder for a different slot without a pending request or write,
-  it treats the folder as a new game and starts with empty data.
-- **The save request.** The game can suppress a request, especially after a load or another save. Longshot keeps the latest request snapshot for up to 10 seconds. A `progress.sav` write that opens within that time keeps the snapshot through close and commit. A save without a waiting request, such as Save on the System tab, uses the data at close. If a load or return to title intervenes first, Longshot keeps the outgoing data before switching playthroughs. Test hosts that omit file opens use the first close or completion to check the deadline.
-- **The title screen.** It is seen through `game.state()`'s `mode` (`"title"`). If that mode is late or missed at the
-  title, a new game started after playing another slot, without a restart and in a slot the game does not make anew,
-  begins with that slot's data.
+- **Reads and reloads.** Opening a slot's `progress.sav` for reading tells the storage service to load that slot. File select previews normally read `caption.sav`. A path that restores a game from memory without reading `progress.sav`, such as a game-over recovery, would leave the working mod data unchanged.
+- **Slot creation.** Longshot uses the title screen to recognize a new playthrough. If the game cannot report its state for a frame, Longshot may have missed the title screen. Until Longshot sees it for the first time or sees it again after such a gap, creating a different slot while one is loaded can start a new game with empty mod data. A pending save for that slot or an active write for the current playthrough keeps the working data.
 - **Save profiles.** With a `saves = "separate"` mod on, the log says `fs: the saves are kept in ...` with the
   profile's folder before any save is read, the file select shows no slot of the player's own, and a save made there
   lands in `save/.profiles/<profile>/save/<user id>/` while the player's own `save/<user id>/` keeps its bytes. The

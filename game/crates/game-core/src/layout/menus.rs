@@ -27,6 +27,16 @@ pub const HUD_SCREEN_VTABLE: u64 = 0x84c0_8300;
 /// the pause menu.
 pub const TITLE_SCREEN_VTABLE: u64 = 0x84c1_06e8;
 
+/// The native Save/Load confirmation (SystemSaveLoad_00).
+pub const SAVE_CONFIRM_VTABLE: u64 = 0x84c0_f840;
+/// The confirmation's mode (0 Save, 1 Load).
+pub const SAVE_CONFIRM_MODE: Field<u32> = Field::new(0x2ac);
+
+/// The loaded screens in the UI module's screen directory.
+pub const SCREEN_MGR_COUNT: Field<u32> = Field::new(8);
+/// The directory's screen pointers.
+pub const SCREEN_MGR_SCREENS: Field<u64> = Field::new(16);
+
 // ---- a screen ----
 
 /// A screen's list of entries: its head node (a node equal to it ends the list).

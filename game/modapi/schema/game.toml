@@ -85,10 +85,7 @@ permission = "state.read"
 phase = "acquire"
 order = 22
 payload = "SaveWriting"
-doc = """The game asked for a save: the player's, an autosave, or a Transition autosave the Insert menu leaves on. Told \
-at the first frame after the request, while the game writes it. `storage.save`'s data went with the save as it was \
-when that frame began, so what belongs in this save is put there before (at `update`), not here. Whether the write \
-then succeeds is not told."""
+doc = """Signals an observed save request, including power menu saves during play and while paused. Fires at the next event poll, once per observation, even if the save never reaches disk. The game's built-in System Save can write without this event. The storage service snapshots `storage.save` separately when it processes the request before script callbacks. Keep per-save data current during play. See [save timing](storage.md#save-timing)."""
 
 [[event]]
 name = "flagChanged"

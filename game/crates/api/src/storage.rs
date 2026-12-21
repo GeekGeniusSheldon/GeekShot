@@ -45,7 +45,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use game_sites::MainThread;
@@ -81,7 +81,7 @@ pub const STAGED_MAX: usize = 4;
 /// How long a request can wait for a progress file to open. Once claimed, its snapshot follows
 /// that write through close and commit. Hosts without identified opens use the first close or
 /// completion. Compare event times so a late frame cannot make a timely request expire (#3718).
-pub const REQUEST_WAIT_NS: i64 = game_core::save_now::WAIT_NS;
+pub const REQUEST_WAIT_NS: i64 = game_core::save_now::CONFIRM_TIMEOUT_NS;
 /// A data version's highest.
 pub const DATA_VERSION_MAX: i64 = 2_147_483_647;
 /// A value's JSON text, at most (`LSAPI_VALUE_BYTES`).
@@ -116,6 +116,8 @@ pub fn file_max(s: Scope) -> usize {
 pub enum Note {
     /// Take each mod's `storage.save` snapshot when the next frame handles this request.
     Request,
+    /// The latest request was withdrawn before any write: its snapshot must not go to another save.
+    Withdrawn,
     /// The game opened a slot's `progress.sav` to read it: it loads that slot.
     Read(i32),
     /// Progress opened through an alias, so the host cannot identify its slot.
@@ -715,6 +717,8 @@ struct WriterShared {
     /// The global and profile scopes whose write failed, (mod, scope): made dirty again at the next hand-over, so
     /// a failed write is tried again (a second later), not lost until the mod's next change.
     failed: Mutex<Vec<(String, Scope)>>,
+    /// Per-save writes and removals that failed.
+    save_failures: AtomicU32,
 }
 
 /// A job done: `false` when a write failed.
@@ -755,13 +759,16 @@ fn run_job(disk: &dyn Disk, j: &Job) -> bool {
 impl WriterShared {
     /// A job run; a global or profile write that failed noted for the next hand-over.
     fn ran(&self, j: &Job) {
-        if !run_job(self.disk.as_ref(), j)
-            && let Job::Write { id, sc: sc @ (Scope::Global | Scope::Profile), .. } = j
-        {
-            let mut f = self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !f.iter().any(|(i, s)| i == id && s == sc) {
-                f.push((id.clone(), *sc));
-            }
+        if run_job(self.disk.as_ref(), j) {
+            return;
+        }
+        let Job::Write { id, sc: sc @ (Scope::Global | Scope::Profile), .. } = j else {
+            self.save_failures.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let mut f = self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !f.iter().any(|(i, s)| i == id && s == sc) {
+            f.push((id.clone(), *sc));
         }
     }
 
@@ -831,6 +838,11 @@ impl WriterShared {
         self.work.notify_one();
     }
 
+    fn idle(&self) -> bool {
+        let q = self.lock();
+        !q.busy && q.jobs.is_empty()
+    }
+
     /// What the writer will leave in `path`, when a job for it waits: `Some(Some(data))` a write, `Some(None)` a
     /// delete, `None` nothing waits (the disk has it).
     fn peek(&self, path: &Path) -> Option<Option<Data>> {
@@ -872,6 +884,8 @@ struct Inner {
     waiting: Option<(i64, Snapshot)>,
     writes: Vec<Attempt>,
     last_started: u64,
+    /// The highest write whose commit was handled.
+    published: u64,
     /// Pin the account for all file paths derived from this batch, even if the mount changes mid-frame.
     account: Option<String>,
     mount: u64,
@@ -1189,11 +1203,24 @@ impl Inner {
         self.writes[i].staged = true;
     }
 
+    /// A save was committed without the mods' data of it.
+    fn lost_save(&self, writer: &WriterShared) {
+        if !self.stores.is_empty() {
+            writer.save_failures.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     fn publish(&mut self, writer: &Arc<WriterShared>, write: u64, slot: i32, journal: Option<&mut Journal>) {
-        let Some(i) = self.writes.iter().position(|w| w.write == write && w.slot == slot) else { return };
+        self.published = self.published.max(write);
+        let Some(i) = self.writes.iter().position(|w| w.write == write && w.slot == slot) else {
+            // (its open was lost: the mods' data of this save was not kept)
+            self.lost_save(writer);
+            return;
+        };
         let mut attempt = self.writes.remove(i);
         if !attempt.staged {
             host_sys::log::warn("mod storage: ignoring publication without the matching close");
+            self.lost_save(writer);
             return;
         }
         let Some(snapshot) = attempt.snapshot.take() else { return };
@@ -1230,6 +1257,7 @@ impl Inner {
             Note::Request => {
                 self.waiting = Some((at_ns, self.snapshot(journal)));
             }
+            Note::Withdrawn => self.waiting = None,
             // Only act_on_notes switches accounts. A stray mount cannot change the loaded slot.
             Note::Mount(_) => (),
             Note::Read(slot) => {
@@ -1518,6 +1546,7 @@ impl Storage {
             #[cfg(test)]
             synchronous: false,
             failed: Mutex::default(),
+            save_failures: AtomicU32::new(0),
         });
         let inner = Inner {
             cfg,
@@ -1527,6 +1556,7 @@ impl Storage {
             waiting: None,
             writes: Vec::new(),
             last_started: 0,
+            published: 0,
             account: None,
             mount: 0,
             title_was: false,
@@ -1578,6 +1608,15 @@ impl Storage {
     /// every mod (a mod that only writes flags has no store, and its writes are kept when a save takes them).
     pub fn watch(&self, _main: &MainThread) {
         self.notes.shared.watching.store(true, Ordering::Relaxed);
+    }
+
+    /// How far the mods' part of the game's saves has come, for the power menu ([`game_core::save_now`]).
+    pub fn save_receipt(&mut self) -> game_core::save_now::StorageReceipt {
+        let write = self.lock().published;
+        // (the failures after the queue: the worker counts one before it is idle again)
+        let idle = self.writer.idle();
+        let failures = self.writer.save_failures.load(Ordering::Relaxed);
+        game_core::save_now::StorageReceipt { write, idle, failures }
     }
 
     /// At the acquire phase, before the mods' frame event: the title screen seen (`on_title`: the game's state says
@@ -2096,6 +2135,68 @@ mod tests {
         n.host_write(Published, 2, 5, 20, 6);
         s.flush_handle().flush(SECOND, None);
         assert_eq!(disk.text(&path).as_deref(), Some(original));
+    }
+
+    #[test]
+    fn the_receipt_follows_the_commit_and_the_mods_files() {
+        use SaveWriteKind::{Published, Staged, Started};
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        s.watch(&main);
+        let mut j = Journal::new();
+        let n = s.notes();
+        n.mounted(10, Some(1));
+        n.note_on(Note::Read(4), 10);
+        let mut save = |s: &mut Storage, write, slot, kinds: &[SaveWriteKind]| {
+            for &kind in kinds {
+                n.host_write(kind, write, slot, 10, write as i64);
+            }
+            at(s, &main, &mut j, 0);
+            let r = s.save_receipt();
+            (r.write, r.idle, r.failures)
+        };
+        assert_eq!(save(&mut s, 1, 5, &[Started, Staged]), (0, true, 0), "not committed");
+        assert_eq!(save(&mut s, 1, 5, &[Published]), (1, true, 0), "no mod has data");
+        assert_eq!(save(&mut s, 2, 5, &[Published]), (2, true, 0), "nor loses any");
+
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        assert_eq!(save(&mut s, 3, 5, &[Started, Staged, Published]), (3, true, 0), "no file to remove");
+        s.set(&main, "a/b", Scope::Save, "k", "101").unwrap();
+        assert_eq!(save(&mut s, 4, 5, &[Started, Staged, Published]), (4, true, 0));
+        assert_eq!(save(&mut s, 5, 5, &[Published]), (5, true, 1), "its open was never seen");
+        // (a file stands where the slot's folder goes)
+        disk.put(format!("/u/modstore/save/{:032x}/slot_07", 1), b"x".to_vec());
+        assert_eq!(save(&mut s, 6, 7, &[Started, Staged, Published]), (6, true, 2));
+    }
+
+    #[test]
+    fn a_withdrawn_request_leaves_no_old_data_to_the_next_save() {
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let mut j = Journal::new();
+        let n = s.notes();
+        n.mounted(10, Some(1));
+        n.note_on(Note::Read(4), 10);
+        at(&mut s, &main, &mut j, 0);
+        s.set(&main, "a/b", Scope::Save, "k", "101").unwrap();
+        n.note_on(Note::Request, 10);
+        at(&mut s, &main, &mut j, 0);
+        n.note_on(Note::Withdrawn, 10);
+        s.set(&main, "a/b", Scope::Save, "k", "202").unwrap();
+        // (the pause menu's Save, which asks for nothing)
+        for kind in [Started, Staged, Published] {
+            n.host_write(kind, 1, 5, 10, 1);
+        }
+        at(&mut s, &main, &mut j, 0);
+        let kept = disk.text(format!("/u/modstore/save/{:032x}/slot_05/a~b.json", 1)).unwrap();
+        assert!(kept.contains("202") && !kept.contains("101"), "{kept}");
     }
 
     #[test]

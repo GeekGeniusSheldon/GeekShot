@@ -623,6 +623,49 @@ const NOT_ROWS: Record<string, string> = {};
  *  section, every mod's together, and on its mod's page (a placed one, a shortcut, is a row of its own). */
 const NOT_ROW_KINDS = new Set(["keybind"]);
 
+async function closeDuringSave(game: Game, assert: Assert, sameFrame: boolean) {
+  await started(game, [
+    { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+    { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+    { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+    { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+  ]);
+  game.ui.click(game.ui.find({ focusKey: "@power" }));
+  await game.frames(2);
+  game.ui.pick(1);
+  await game.frames(3);
+  await press(game, "@save");
+  assert.equal(game.menu.asked.at(-1), "press save_power");
+  game.menu.status({ save: { run: 1, state: "saving" } });
+  await game.frames(2);
+  if (sameFrame) game.menu.status({ save: { run: 1, state: "saved" } });
+  game.menu.open(false);
+  await game.frames(3);
+  assert.equal(game.menu.asked.at(-1), "press cancel_save_power/1", "closing the menu disarms the pending exit");
+  if (!sameFrame) {
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+  }
+  game.menu.open(true);
+  await game.frames(3);
+  assert.ok(!game.menu.asked.includes("press restart"), "a closed menu cannot restart the game");
+}
+
+const saveFailures: [string, string][] = [
+  ["busy", "Saving is taking longer than expected. The game may still finish saving."],
+  ["pending", "Another save is pending. Please try again shortly."],
+  ["no_slot", "Couldn't find a safe autosave slot."],
+  ["mod_storage_failed", "Longshot couldn't save mod data. Your game progress may still have been saved."],
+  ["published_unconfirmed", "Game progress was saved. Check the save list before trying again."],
+  ["unconfirmed", "Longshot couldn't confirm the save. The game may still finish saving."],
+  ["cutscene", "You can't save during a conversation or cutscene."],
+  ["loading", "You can't save while the game is loading."],
+  ["title", "You can't save on the title screen."],
+  ["paused", "Wait for the pause menu to open fully or return to the game, then try again."],
+  ["restricted", "The game has disabled saving for now."],
+  ["", "Couldn't save the game. Please try again."],
+];
+
 export default {
   "layout: every tab draws its rows, headings and links in the menu's own order, each with its label": async (game: Game,
     assert: Assert) => {
@@ -2184,10 +2227,24 @@ export default {
     const question = dialog();
     await press(game, "@save");
     const saving = dialog();
-    assert.ok(saving.width < question.width && saving.height < question.height, "Saving shrinks both ways");
+    assert.ok(saving.height < question.height, "Saving has fewer buttons");
+    assert.ok(saving.width >= 1920 * 0.3 && saving.width <= question.width,
+      `Saving keeps about the question's width: ${saving.width} of ${question.width}`);
     game.menu.status({ save: { run: 1, state: "failed", why: "busy" } });
     await drawn(game);
     assert.ok(dialog().width > saving.width, "a longer message has room");
+    game.ui.click(input(game, "@no"));
+    await drawn(game);
+    await pick(0);
+    game.menu.status({ save: { run: 2, state: "failed", why: "unconfirmed" } });
+    await drawn(game);
+    assert.ok(shows(game, "Longshot couldn't confirm the save. The game may still finish saving."));
+    assert.ok(dialog().width > saving.width, "the confirmation warning has room");
+    game.menu.setLang("de");
+    await reread(game);
+    assert.ok(dialog().height > saving.height, "the longer German confirmation warning wraps above the button");
+    game.menu.setLang("en");
+    await reread(game);
     game.ui.click(input(game, "@no"));
     await drawn(game);
     await pick(1);
@@ -2202,10 +2259,27 @@ export default {
     game.ui.nav("back");
     await drawn(game);
     assert.ok(game.ui.query({ focusKey: "@power" }), "Back returns to the menu");
+    assert.deepEqual(game.menu.asked, ["press save_power", "press cancel_save_power/1", "press save"]);
+  },
+
+  "standalone Save reports its own commit and leaves the game running": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+    ]);
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(0);
+    await game.frames(3);
+    assert.ok(shows(game, "Saving…"));
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+    assert.ok(shows(game, "Game saved."));
+    await press(game, "@no");
     assert.deepEqual(game.menu.asked, ["press save"]);
   },
 
-  "the power menu's Save and Quit quits only once the save is written, and not when it fails": async (game: Game,
+  "Save and Quit or Restart waits for its matching native save request": async (game: Game,
     assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
@@ -2213,42 +2287,58 @@ export default {
       { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
       { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
     ]);
-    const quit = async () => {
+    for (const [index, [action, pick]] of ([
+      ["quit", 2], ["restart", 1],
+    ] as const).entries()) {
       game.ui.click(game.ui.find({ focusKey: "@power" }));
       await game.frames(2);
-      game.ui.pick(2);
+      game.ui.pick(pick);
       await game.frames(3);
       await press(game, "@save");
-    };
-    await quit();
-    assert.deepEqual(game.menu.asked, ["press save"], "not quit before the save");
-    game.menu.status({ save: { run: 1, state: "failed" } });
-    await game.frames(3);
-    assert.ok(shows(game, "The game couldn't be saved now."));
-    await press(game, "@no");
-    // (the menu closed in the update that brings the save: nothing quits)
-    await quit();
-    game.menu.status({ save: { run: 1, state: "saved" } });
-    game.menu.open(false);
-    await game.frames(3);
-    game.menu.open(true);
-    await game.frames(3);
-    assert.deepEqual(game.menu.asked, ["press save", "press save"]);
-    // (cancelled, then asked again while the first save goes: the first one's end is not the second's)
-    game.menu.status({ save: { run: 2, state: "saving" } });
-    await quit();
-    await press(game, "@no");
-    game.menu.status({ save: { run: 3, state: "saving" } });
-    await quit();
-    game.menu.status({ save: { run: 3, state: "saved" } });
-    await game.frames(3);
-    assert.ok(!game.menu.asked.includes("press quit"), `quit on an earlier request: ${JSON.stringify(game.menu.asked)}`);
-    game.menu.status({ save: { run: 4, state: "saved" } });
-    await game.frames(3);
-    assert.equal(game.menu.asked.at(-1), "press quit");
+      const run = index + 1;
+      assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: submit through the native power-save path`);
+      game.menu.status({ save: { run: run - 1, state: "saved" } });
+      await game.frames(3);
+      assert.notEqual(game.menu.asked.at(-1), `press ${action}`, `${action}: ignore a previous request's success`);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), `press ${action}`, `${action}: act after its own request commits`);
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(3);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.filter((asked: string) => asked === `press ${action}`).length, 1,
+        `${action}: a repeated success cannot repeat the action`);
+    }
   },
 
-  "a delayed save does not restart or quit after the player dismisses the message": async (game: Game, assert: Assert) => {
+  "a newer save ends the power dialog and disarms the superseded exit": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    for (const [action, pick, before, state] of [
+      ["quit", 2, 0xffff_fffe, "saving"], ["restart", 1, 7, "saved"],
+    ] as const) {
+      game.menu.status({ save: { run: before, state: "saved" } });
+      game.ui.click(input(game, "@power"));
+      await game.frames(2);
+      game.ui.pick(pick);
+      await drawn(game);
+      await press(game, "@save");
+      const run = (before + 1) >>> 0;
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(3);
+      assert.ok(shows(game, "Saving…"));
+      game.menu.status({ save: { run: (run + 1) >>> 0, state } });
+      await game.frames(3);
+      assert.ok(shows(game, "Couldn't save the game. Please try again."), action);
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.ok(!game.menu.asked.includes(`press ${action}`), "late success cannot revive the exit");
+      await press(game, "@no");
+    }
+  },
+
+  "cancelling a pending power save disarms it before a late success": async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
       { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
@@ -2262,13 +2352,141 @@ export default {
       game.ui.pick(action === "restart" ? 1 : 2);
       await game.frames(3);
       await press(game, "@save");
+      assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: native power-save request`);
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(2);
+      assert.equal(game.ui.text(input(game, "@no")), "Cancel", `${action}: pending request can be cancelled`);
+      await press(game, "@no");
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`, `${action}: disarm native power request`);
       game.menu.status({ save: { run, state: "failed", why: "busy" } });
       await game.frames(3);
-      assert.ok(shows(game, "Saving is delayed. The game may save once Link reaches a safe position."), `a delay cancels ${action}`);
-      await press(game, "@no");
+      assert.ok(!shows(game, "Saving is taking longer than expected. The game may still finish saving."),
+        `a cancelled ${action} stays dismissed`);
       game.menu.status({ save: { run, state: "saved" } });
       await game.frames(3);
-      assert.deepEqual(game.menu.asked, Array(run).fill("press save"), `a late save must not trigger ${action}`);
+      assert.ok(!game.menu.asked.includes(`press ${action}`), `a late save must not trigger ${action}`);
+    }
+  },
+
+  "closing the menu cancels a power save that succeeds in the same frame": (game: Game, assert: Assert) =>
+    closeDuringSave(game, assert, true),
+
+  "closing the menu cancels a power save that succeeds later": (game: Game, assert: Assert) =>
+    closeDuringSave(game, assert, false),
+
+  "a power save can wrap the request number and retry before the status catches up": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    game.menu.status({ save: { run: 0xffff_ffff, state: "saved" } });
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(2);
+    await game.frames(3);
+    await press(game, "@save");
+    await press(game, "@no");
+    assert.equal(game.menu.asked.at(-1), "press cancel_save_power/0", "the wrapped Quit request is disarmed");
+
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(1);
+    await game.frames(3);
+    await press(game, "@save");
+    assert.equal(game.menu.asked.at(-1), "press save_power", "the Restart request replaces the cancelled request");
+    game.menu.status({ save: { run: 0, state: "saved" } });
+    await game.frames(3);
+    assert.ok(!game.menu.asked.includes("press quit") && !game.menu.asked.includes("press restart"),
+      "the cancelled request's late success triggers neither action");
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+    assert.equal(game.menu.asked.at(-1), "press restart", "only the new request triggers its action");
+  },
+
+  "power-save refusals explain the reason and never trigger the requested power action": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    let run = 0;
+    for (const [why, text] of saveFailures) {
+      for (const [action, pick] of [["quit", 2], ["restart", 1]] as const) {
+        game.ui.click(game.ui.find({ focusKey: "@power" }));
+        await game.frames(2);
+        game.ui.pick(pick);
+        await game.frames(3);
+        await press(game, "@save");
+        run++;
+        assert.equal(game.menu.asked.at(-1), "press save_power", `${why}/${action}: native power-save request`);
+        game.menu.status({ save: { run, state: "failed", why } });
+        await game.frames(3);
+        assert.ok(shows(game, text), `${why}/${action}: its message is shown`);
+        assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`,
+          `${why}/${action}: failure is disarmed immediately`);
+        game.menu.status({ save: { run, state: "saved" } });
+        await game.frames(3);
+        assert.ok(!game.menu.asked.includes("press quit") && !game.menu.asked.includes("press restart"),
+          `${why}/${action}: late success cannot trigger either exit`);
+        assert.ok(shows(game, text), `${why}/${action}: failure stays visible until dismissed`);
+        await press(game, "@no");
+      }
+    }
+  },
+
+  "restricted saving keeps a safe focus order and each exit attempt checks again": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    for (const [index, [action, pick]] of ([["quit", 2], ["restart", 1]] as const).entries()) {
+      const start = game.menu.asked.length;
+      const restricted = index * 3 + 1;
+      const cancelled = restricted + 1;
+      const completed = cancelled + 1;
+      const attempt = async () => {
+        game.ui.click(input(game, "@power"));
+        await game.frames(2);
+        game.ui.pick(pick);
+        await game.frames(3);
+        assert.equal(game.ui.focused().control, input(game, "@no").id, `${action}: Cancel receives focus first`);
+        game.ui.nav("down");
+        await game.frames(2);
+        assert.equal(game.ui.focused().control, input(game, "@save").id, `${action}: Down reaches Save`);
+        game.ui.nav("confirm");
+        await game.frames(3);
+        assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: ask the core on activation`);
+      };
+
+      await attempt();
+      game.menu.status({ save: { run: restricted, state: "failed", why: "restricted" } });
+      await game.frames(3);
+      assert.ok(shows(game, "The game has disabled saving for now."), `${action}: explain the restriction`);
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${restricted}`);
+      await press(game, "@no");
+
+      await attempt();
+      game.menu.status({ save: { run: cancelled, state: "saving" } });
+      await game.frames(3);
+      await press(game, "@no");
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${cancelled}`);
+
+      await attempt();
+      for (const run of [restricted, cancelled]) {
+        game.menu.status({ save: { run, state: "saved" } });
+        await game.frames(3);
+        assert.ok(shows(game, "Saving…"), `${action}: await the current request`);
+        assert.ok(!game.menu.asked.slice(start).includes(`press ${action}`), `${action}: an earlier save cannot exit`);
+      }
+      game.menu.status({ save: { run: completed, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), `press ${action}`, `${action}: the current request can exit`);
     }
   },
 
@@ -2277,24 +2495,17 @@ export default {
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
       { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
     ]);
-    const reasons: [string, string][] = [
-      ["cutscene", "You can't save during a conversation or cutscene."],
-      ["loading", "You can't save while the game is loading."],
-      ["title", "You can't save on the title screen."],
-      ["paused", "Close the game's pause menu and try again."],
-      ["busy", "Saving is delayed. The game may save once Link reaches a safe position."],
-      ["", "The game couldn't be saved now."],
-    ];
-    for (const [i, [why, text]] of reasons.entries()) {
+    for (const [i, [why, text]] of saveFailures.entries()) {
       game.ui.click(game.ui.find({ focusKey: "@power" }));
       await game.frames(2);
       game.ui.pick(0);
       await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), "press save", "standalone Save requests no exit");
       game.menu.status({ save: { run: i + 1, state: "failed", why } });
       await game.frames(3);
       assert.ok(shows(game, text), `the reason "${why}" shows: ${text}`);
       if (why)
-        assert.ok(!shows(game, "The game couldn't be saved now."), `the reason "${why}" is not the generic line`);
+        assert.ok(!shows(game, "Couldn't save the game. Please try again."), `the reason "${why}" is not the generic line`);
       await press(game, "@no");
     }
   },

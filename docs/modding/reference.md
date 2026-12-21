@@ -255,7 +255,7 @@ An [event](#event). A map finished loading, with its name: the first frame the g
 saveWriting.on(listener: (e: SaveWriting) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). The game asked for a save: the player's, an autosave, or a Transition autosave the Insert menu leaves on. Told at the first frame after the request, while the game writes it. `storage.save`'s data went with the save as it was when that frame began, so what belongs in this save is put there before (at `update`), not here. Whether the write then succeeds is not told.
+An [event](#event). Signals an observed save request, including power menu saves during play and while paused. Fires at the next event poll, once per observation, even if the save never reaches disk. The game's built-in System Save can write without this event. The storage service snapshots `storage.save` separately when it processes the request before script callbacks. Keep per-save data current during play. See [save timing](storage.md#save-timing).
 
 | | |
 |---|---|
@@ -1159,7 +1159,7 @@ JavaScript Longshot ships (`modapi/ui/kit.tsx`), not schema functions: its expor
 import storage from "longshot/storage";
 ```
 
-The mod's own data: a key-value store with string keys and [structured values](reference.md#values), in three scopes that are each a `Store` (the same functions). `global` lives with the mod, `profile` with the mod list it was started with, and `save` with the game's save slot: it is committed when the game writes its save, and goes back with the game's when the game loads it again. There are no paths: a mod reaches only its own data. Writes go to the disk in the background; nothing here waits for the disk but the reads of the mod's data when it starts and of a slot's data when the game loads that slot. A key is 1 to 256 bytes of UTF-8 text; a scope holds at most 8192 keys and its quota of bytes (each key's bytes and its value's JSON text, added up). See the [storage guide](storage.md). Since 0.1.
+The mod's key-value store with string keys and [structured values](reference.md#values). All three scopes use the same `Store` functions. `global` lives with the mod, `profile` with its mod list, and `save` with the game's save slot. Longshot queues per-save mod files after it publishes the game's save files, and reads the slot's stored mod data when the game loads it again. A mod can access only its own data by key. Writes run in the background. The mod's data is read from disk as needed when it starts or the game loads a slot. Keys are 1 to 256 bytes of UTF-8 text. A scope holds at most 8192 keys, up to its quota in bytes. The size includes the keys and the values' JSON text. See the [storage guide](storage.md). Since 0.1.
 
 Exports: `global`, `profile`, `save`, `saves`, and `default`.
 
@@ -1177,7 +1177,7 @@ A [Store](#store-interface): `profile.get()`, `profile.has()`, `profile.set()`, 
 
 ### save
 
-A namespace: `save` and its members. Data that lives with the game's save slot, for anything that is part of a playthrough (Modding API spec 9.6). Changes are kept in memory and **committed when the game writes its save**: the data as it was when the game asked to save goes to that slot together with the game's own file. When the game reads a slot's save (loading it from the file select, or reading it again to go back to it), the mod sees that slot's committed data, and changes made since the last save are dropped with the game's; `loaded` says so. Copied and deleted with the slot. Kept beside the save folder, never in the game's own files, which stay as the unmodded game writes them. Quota: 4 MB (4194304 bytes) a mod and a slot. Since 0.1. Feature `storage.save`.
+A namespace: `save` and its members. The mod's working data for the current playthrough (Modding API spec 9.6). Longshot takes a snapshot when it processes a save request before script callbacks. This includes power menu saves during play and while paused. If the write has no matching request snapshot, Longshot uses the data when it processes the progress file's close, or preserves the outgoing data if a load or return to title comes first. After the game files are published, Longshot queues the mod files for the destination slot. A save into another slot carries the playthrough's data there. When the game loads or reloads a slot, the mod sees that slot's stored data. Slot copies and deletions include the mod files. Longshot stores them beside the game's files. Each mod has a quota of 4 MB (4194304 bytes) per slot. See [save timing](storage.md#save-timing). Since 0.1. Feature `storage.save`.
 
 A [Store](#store-interface): `save.get()`, `save.has()`, `save.set()`, `save.remove()`, `save.keys()`, `save.usedBytes()`, `save.dataVersion()`, `save.setDataVersion()`, each with its own feature (`storage.save.get`...).
 
@@ -1187,7 +1187,7 @@ A [Store](#store-interface): `save.get()`, `save.has()`, `save.set()`, `save.rem
 save.slot() -> int?
 ```
 
-Which save slot the data belongs to: the one the game loaded or last saved to. Null on a new game the game has not saved yet, and on the title screen (`game.state()`'s mode `title`), where the data starts empty.
+The current playthrough's slot, which the game loaded or last saved to. Null on the title screen or until a new playthrough's first save.
 
 | | |
 |---|---|
@@ -1204,7 +1204,7 @@ Which save slot the data belongs to: the one the game loaded or last saved to. N
 save.loaded.on(listener: (e: SaveLoaded) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). A slot's data became current: the game loaded a slot (from the file select, or again to go back to its last save), a new game started in a slot, or the game went back to the title screen (no slot: the data is empty). Fires at the acquire phase of the frame it happened in, after `frame` and before `update`, so a mod migrates or reads the slot's data here and its `update` sees the result. Not fired when the game saves: saving keeps the data as it is.
+An [event](#event). The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. Saving preserves the working data, so the event only reports loads and playthrough changes.
 
 | | |
 |---|---|
@@ -1217,7 +1217,7 @@ An [event](#event). A slot's data became current: the game loaded a slot (from t
 
 ### flags
 
-A namespace: `flags` and its members. The mod's own flags, kept with the save slot: switches (0 or 1) and counters (whole numbers in a range) the mod declares in mod.toml's `saveFlags`, read and written by name as the game's own flags are (`game.flags`). They are part of `storage.save`'s data: committed when the game writes its save, back to the slot's values when the game reads it again, empty on the title screen, counted in its quota, and refused with it (`NewerDataError`). A flag never set reads its declared default. The game's own code never reads them: a flag of the game's own save is a content module's saved flag, under the permission `save.flags` (docs/modding/content.md#saved-flags). Since 0.1. Feature `storage.save.flags`.
+A namespace: `flags` and its members. The mod's own switches and counters, declared in mod.toml's `saveFlags` and stored as part of `storage.save`. They use the same snapshots, slot copies, quota and version checks (`NewerDataError`) as the rest of that store. Each flag reads its declared default until set in the current playthrough. The mod reads and writes these flags by name. The game's state uses a separate flag API (`game.flags`). See the [storage guide](storage.md#save-flags). Since 0.1. Feature `storage.save.flags`.
 
 ### flags.get()
 
@@ -1261,7 +1261,7 @@ Whether mod.toml's `saveFlags` declares a flag of that id.
 flags.set(name: string, value: int) -> void
 ```
 
-Changes a declared flag in the current slot's data, at once: `get` reads it back in the same frame, and the game's next save commits it with the rest of `storage.save`. A switch takes 0 or 1, a counter a whole number within its declared `min` and `max`; anything else is refused (`ArgumentError`), never clamped, and nothing changes.
+Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged.
 
 | | |
 |---|---|

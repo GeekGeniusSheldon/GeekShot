@@ -5,12 +5,7 @@
 [namespace]
 name = "storage.save.flags"
 since = "0.1"
-doc = """The mod's own flags, kept with the save slot: switches (0 or 1) and counters (whole numbers in a range) the \
-mod declares in mod.toml's `saveFlags`, read and written by name as the game's own flags are (`game.flags`). They are \
-part of `storage.save`'s data: committed when the game writes its save, back to the slot's values when the game reads \
-it again, empty on the title screen, counted in its quota, and refused with it (`NewerDataError`). A flag never set \
-reads its declared default. The game's own code never reads them: a flag of the game's own save is a content \
-module's saved flag, under the permission `save.flags` (docs/modding/content.md#saved-flags)."""
+doc = """The mod's own switches and counters, declared in mod.toml's `saveFlags` and stored as part of `storage.save`. They use the same snapshots, slot copies, quota and version checks (`NewerDataError`) as the rest of that store. Each flag reads its declared default until set in the current playthrough. The mod reads and writes these flags by name. The game's state uses a separate flag API (`game.flags`). See the [storage guide](storage.md#save-flags)."""
 
 [[function]]
 name = "get"
@@ -37,9 +32,7 @@ name = "set"
 since = "0.1"
 permission = "storage"
 contexts = ["mod"]
-doc = """Changes a declared flag in the current slot's data, at once: `get` reads it back in the same frame, and the \
-game's next save commits it with the rest of `storage.save`. A switch takes 0 or 1, a counter a whole number within \
-its declared `min` and `max`; anything else is refused (`ArgumentError`), never clamped, and nothing changes."""
+doc = """Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged."""
 params = [
   { name = "name", type = "string", doc = "The flag's id." },
   { name = "value", type = "int", doc = "The new value: 0 or 1 for a switch; for a counter, within its range." },

@@ -305,10 +305,12 @@ pub fn is_transition_autosave(caller: u64, parent: u64, reason: u32, mode: u32) 
 /// Who is told of a save request that goes on, beside the item service and the game watch: the script mods'
 /// storage, from [`crate::engine::Wiring`] at the start. Any thread; it must be cheap.
 static SAVE_LISTENER: OnceLock<fn()> = OnceLock::new();
+static SAVE_WITHDRAWN: OnceLock<fn()> = OnceLock::new();
 
 /// The start's wiring taken ([`crate::engine::install`]).
 pub(crate) fn wire(w: crate::engine::Wiring) {
     let _ = SAVE_LISTENER.set(w.save_request);
+    let _ = SAVE_WITHDRAWN.set(w.save_withdrawn);
 }
 
 /// save.request (`hos_game_trace_save`): a save request before the save manager queues it, traced, and dropped when it
@@ -340,7 +342,15 @@ pub fn trace_save(g: &mut GuestCtx<'_>) -> bool {
     }
     crate::items::note_save();
     crate::watch::note_save();
+    crate::save_now::requested();
     false
+}
+
+/// The power menu's request will write nothing ([`crate::engine::Wiring::save_withdrawn`]).
+pub(crate) fn save_withdrawn() {
+    if let Some(f) = SAVE_WITHDRAWN.get() {
+        f();
+    }
 }
 
 /// save.request (entry, can return): non-zero drops the request (x0 = 0 set by [`trace_save`]).

@@ -5,10 +5,4 @@
 [namespace]
 name = "storage"
 since = "0.1"
-doc = """The mod's own data: a key-value store with string keys and [structured values](reference.md#values), in three \
-scopes that are each a `Store` (the same functions). `global` lives with the mod, `profile` with the mod list it was \
-started with, and `save` with the game's save slot: it is committed when the game writes its save, and goes back with \
-the game's when the game loads it again. There are no paths: a mod reaches only its own data. Writes go to the disk in \
-the background; nothing here waits for the disk but the reads of the mod's data when it starts and of a slot's data \
-when the game loads that slot. A key is 1 to 256 bytes of UTF-8 text; a scope holds at most 8192 keys and its quota of \
-bytes (each key's bytes and its value's JSON text, added up). See the [storage guide](storage.md)."""
+doc = """The mod's key-value store with string keys and [structured values](reference.md#values). All three scopes use the same `Store` functions. `global` lives with the mod, `profile` with its mod list, and `save` with the game's save slot. Longshot queues per-save mod files after it publishes the game's save files, and reads the slot's stored mod data when the game loads it again. A mod can access only its own data by key. Writes run in the background. The mod's data is read from disk as needed when it starts or the game loads a slot. Keys are 1 to 256 bytes of UTF-8 text. A scope holds at most 8192 keys, up to its quota in bytes. The size includes the keys and the values' JSON text. See the [storage guide](storage.md)."""

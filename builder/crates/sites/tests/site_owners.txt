@@ -23,6 +23,14 @@ opening.timeline	core
 opening.skipQuery	core
 event.skip	core
 save.request	core
+save.sideRequest	core
+save.managerRequest	core
+save.otherRequest	core
+save.pauseWaitEarly	core
+save.readinessWait	core
+save.autoPauseWait	core
+save.pauseWaitLate	core
+save.pauseRelease	core
 camera.yawSpeed	core
 camera.pitchSpeed	core
 camera.yawSpeedLevel2	core

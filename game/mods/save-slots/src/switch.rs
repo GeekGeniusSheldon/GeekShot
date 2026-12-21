@@ -19,6 +19,7 @@
 use std::sync::Mutex;
 
 use game_core::call;
+use game_core::layout::menus::{SAVE_CONFIRM_MODE, SCREEN_MGR_COUNT, SCREEN_MGR_SCREENS};
 use game_core::locations::Location;
 use game_core::mem;
 use guest::{GameFn, GuestCtx};
@@ -97,9 +98,9 @@ pub fn screen(g: &mut GuestCtx<'_>, hash: u32) -> u64 {
     let Some(i) = call_addr(g, virt(index, l::INDEX_FIND), &[index, u64::from(hash)], "the screens' index") else {
         return 0;
     };
-    let count = mem::read::<u32>(m, l::MGR_COUNT).unwrap_or(0);
+    let count = SCREEN_MGR_COUNT.read(m).unwrap_or(0);
     let i = if (i as u32) < count { u64::from(i as u32) } else { 0 };
-    mem::read_ptr(m, l::MGR_SCREENS).and_then(|s| mem::read_ptr(s, 8 * i)).unwrap_or(0)
+    SCREEN_MGR_SCREENS.read_ptr(m).and_then(|s| mem::read_ptr(s, 8 * i)).unwrap_or(0)
 }
 
 /// One frame of a screen's close and unload: true once it is gone.
@@ -135,7 +136,7 @@ fn load(g: &mut GuestCtx<'_>, hash: u32) {
 fn confirm_setup(g: &mut GuestCtx<'_>, s: u64) -> bool {
     let mode = mode_word();
     mode != 0
-        && mem::write::<u32>(s, l::CONFIRM_MODE, 0)
+        && SAVE_CONFIRM_MODE.write(s, 0)
         && mem::write::<u8>(s, l::CONFIRM_IS_TITLE, 0)
         && call::at(g, Location::saves_confirmSetup, &[s, mode, 0]).is_ok()
 }

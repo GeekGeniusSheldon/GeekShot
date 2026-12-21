@@ -367,7 +367,7 @@ fn now_actor() -> Option<u64> {
 /// [`now_actor`] in copies that never fault (`Field::copy`): for the reads made at any moment, which may meet his
 /// records given back by a map change within the presence window ([`target`], [`attention`]); on Windows a plain read
 /// of a decommitted page would commit it.
-fn now_actor_copied() -> Option<u64> {
+pub(crate) fn now_actor_copied() -> Option<u64> {
     now_actor_by(|f, base| f.copy(base))
 }
 

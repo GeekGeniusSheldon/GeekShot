@@ -225,13 +225,11 @@ A script never runs on the game's own threads. It runs only at the frame's **ser
 callback at a time, in the same order every frame: no locks, and no mod can race another or the game. In each game
 frame (in play, menus, pauses, loading and movies; frames the renderer generates do not count):
 
-1. `frame`, then the save slot's `loaded`, then the timers that are due;
-2. `update`, then the items', the actors' and the settings' and permissions' events, then input (actions and filters);
-3. calls and events between mods, the network and workers;
-4. the UI's changes, then the frame's writes to the game (`player.set`, `flags.set`, the actors'), attachments, the
-   sounds and the data rules;
-5. reloads and the Mods tab's switches (`stopping`), then the game's moments (`mapLoaded`, `saveWriting`,
-   `flagChanged`, `paused`).
+1. Longshot handles reloads and the Mods tab's switches, including `stopping`.
+2. Storage processes save observations before `frame`. The save slot's `loaded` event and timers follow `frame`.
+3. `update` runs before item, actor, settings, permission and input events.
+4. Game events such as `mapLoaded`, `saveWriting`, `flagChanged` and `paused` run before calls between mods, network events and worker messages. [Save timing](storage.md#save-timing) explains when a request captures mod data.
+5. Longshot applies queued writes to the game and finishes the frame, including sounds and data rules.
 
 Within an event, mods are called in load order and each mod's listeners in the order it subscribed. A write is made
 after every mod's `update`, so reads within a frame see that frame's state. Promises settle at the same serial point.

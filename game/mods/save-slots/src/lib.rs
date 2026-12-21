@@ -63,6 +63,15 @@ impl Mod for SaveSlots {
         });
         Ok(())
     }
+
+    fn frame(&mut self, _cx: &mut ModCx<'_>) {
+        newsave::observe_pause();
+    }
+}
+
+/// Give the power menu the autosave policy at engine startup, including on runs with the game's six slots.
+pub fn install_power_save() {
+    game_core::save_now::install(slots::power::preflight);
 }
 
 api::native_mod!(SaveSlots, keys: [config::AUTOSAVES]);

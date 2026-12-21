@@ -83,6 +83,22 @@ A second mount of the same account keeps the working playthrough. If the storage
 
 The observation order places file events relative to requests and grants. A write number identifies a file operation. It cannot prove which native request caused the write, which rewards the game serialized or whether the mod data reached disk.
 
+Opening a file on a staged or in-place save mount takes the same exclusive lock as Commit. A read can therefore wait for a slow commit. Files named `progress.sav` or `caption.sav` outside a canonical slot directory can open normally, but they cannot confirm a slot write.
+
+### How the power menu confirms a save
+
+The power menu asks the game's autosave scheduler for a save, during play and while the pause menu is open ([`game_core::save_now`](../../../game/crates/game-core/src/save_now.rs)). The game chooses the slot, captures the picture, prepares the caption and writes both files as for any autosave. A power-menu save is refused with `paused` while the game's native Save confirmation is loaded. Confirm or cancel it first, since the autosave would replace its prepared manual caption.
+
+**Any save begun after the request counts.** Longshot asks only when the save manager has nothing left of an earlier save: its job is idle, nothing is asked of it and every file write has finished. It notes the last write number after that check. The game serializes progress only once it has queued a write, so a write with a higher number holds the player's progress from the request or later, whether the menu or the game asked for it. The request succeeds once the host has committed such a write and [mod storage](../../../game/crates/api/src/storage.rs) has handled the commit and written its files, with no failed per-save write since the request. Quit and Restart follow only then. Longshot doesn't wait for the save's card to refresh in the list.
+
+**The waits it may pass.** [A permit](../../../game/crates/game-core/src/save_now/request.rs) applies only to the menu's request. During play, the same Link actor in the same scene can use the last recovery point while the game waits for a fresh position (a ladder, a vine, a vase). During a pause, the same pause can also pass the autosave's pause wait. The scene, temporary storage and safety checks stay the game's.
+
+**When the permit ends** (the pause closes, the map, the save folder or Link changes, or two seconds pass), Longshot clears the pending bit, with the job idle, where the scheduler itself would discard a request. Once the chooser has started, a refusal sets the job's stage back to idle: otherwise the game would run the chooser again every frame and refuse every later save. If the game has asked for a save of its own since, it shares the pending bit, so the job is left as it is and only the permit ends.
+
+**The slot.** While the menu's request waits, the save-slots mod chooses and checks the slot even when the game has its stock six, and the game's own chooser never runs for it, since that one can replace a second manual save. A free slot's folder may be there already as long as it holds no save. Any other autosave with no slot to take gets the game's own answer, slot -1.
+
+Two seconds without a new write give `busy`, ten without a commit `unconfirmed`, and a commit whose mod data isn't written by then `published_unconfirmed`. The log names the cause of a failure the menu has no reason for (`save now: ...`). The game may still finish a save the menu gave up on. It never triggers the exit.
+
 ## The script
 
 ```sh

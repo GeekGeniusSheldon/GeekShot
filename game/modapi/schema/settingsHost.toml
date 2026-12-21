@@ -89,18 +89,21 @@ export interface SettingsHostStatus {
   readonly question: "" | "restart" | "keep";
   /** The Output resolution preview's seconds left before it goes back by itself (0: none). */
   readonly previewSeconds: number;
-  /** The latest save request, numbered from 1. The state is empty before the first request.
-   *  "saved" means the host committed the save. On failure, `why` identifies the title screen, loading,
-   *  a conversation or cutscene ("cutscene"), or the game's pause menu ("paused").
-   *  The menu checks once per frame. If it still sees no new write after two seconds, it reports "busy"
-   *  and cancels any pending quit or restart. The game may still save later. Until the write starts,
-   *  otherwise valid retries report "busy" immediately. While the game writes progress.sav, the menu
-   *  rejects new requests with an empty `why`.
-   *  For other failures and whenever the state is not "failed", `why` is empty. */
+  /** The latest Longshot power menu save request, numbered from 1. The state is empty before the first request.
+   *
+   *  `"saved"` means a save begun after the request is on disk and the per-save mod data of it is written. The game files and mod data are written separately.
+   *
+   *  The menu checks for a write once per frame. If no write starts within two seconds of submission, it reports `"busy"`. The game may still save later. If confirmation times out after ten seconds, `"published_unconfirmed"` means the game files were published but mod storage had not finished. Otherwise the reason is `"unconfirmed"`. Neither timeout permits a restart or quit.
+   *
+   *  `"pending"` means earlier save work is still outstanding. `"no_slot"` means no safe autosave slot is available. `"restricted"` means the game's own save restriction is active.
+   *
+   *  `"mod_storage_failed"` means a per-save mod data update failed while Longshot waited for confirmation. The game files may already have been published. The failure counter covers all per-save updates during that interval.
+   *
+   *  `"title"`, `"loading"`, `"cutscene"` and `"paused"` describe the game state when saving is unavailable. A conversation counts as `"cutscene"`. An open native Save confirmation counts as `"paused"`. The reason is empty for other failures, and whenever the state is other than `"failed"`. */
   readonly save: {
     readonly run: number;
     readonly state: "" | "saving" | "saved" | "failed";
-    readonly why: "" | "cutscene" | "loading" | "title" | "paused" | "busy";
+    readonly why: "" | "cutscene" | "loading" | "title" | "paused" | "busy" | "pending" | "no_slot" | "restricted" | "unconfirmed" | "published_unconfirmed" | "mod_storage_failed";
   };
   /** While the question is `"restart"`: the labels of the settings a restart applies, in the menu's order ("the mods"
    *  for the mods' order or switches); else empty. */

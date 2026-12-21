@@ -2,7 +2,7 @@
 // changes? and its countdown, from its status), and the menu's asking (a row's `confirm`, a binding another control
 // uses: Rebind or Cancel); and the power menu's dialog (Save, Restart, Quit).
 
-import { Scroll, Text, styles, useEffect } from "longshot/ui";
+import { Scroll, Text, styles, useEffect, useRef, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
 import { Button, Card, Column, Note, Page, PageBody, Row, Section } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
@@ -16,7 +16,8 @@ import type { Go } from "./shared.ts";
 
 const own = styles({
   answers: { margin: { top: "$space.3" } },
-  dialog: { alignSelf: "end", maxSize: "100%",
+  // (a short answer, Saving… or Game saved., keeps about the width of the question before it)
+  dialog: { alignSelf: "end", minSize: { width: "32%" }, maxSize: { width: "48%", height: "100%" },
     padding: { left: "$space.2", right: "$space.2", top: "$space.5", bottom: "$space.5" } },
   content: { margin: { top: 0 }, flexShrink: 0 },
 });
@@ -81,45 +82,129 @@ export function Asked({ a, go }: { a: Asking; go: Go }) {
   );
 }
 
-/** A save asked of the game: its request, which `status().save` answers (each press is a new one). */
-export function askSave(): number {
-  const before = host.status().save;
-  settle("save", host.press("save"));
-  return before.run + 1;
+type SaveStatus = SettingsHostStatus["save"];
+type SaveResult = SaveStatus | { state: "failed"; why: "superseded" };
+
+export function usePowerSave(power: Power | null | undefined, open: boolean, status: SettingsHostStatus, go: Go) {
+  const lastRun = useRef<number | null>(null);
+  const pending = useRef<Power | null>(null);
+  const [result, setResult] = useState<SaveResult | null>(null);
+  const cancel = () => {
+    const p = pending.current;
+    pending.current = null;
+    if (p?.then && p.run !== null) {
+      const key = `cancel_save_power/${p.run}`;
+      settle("cancel_save_power", host.press(key));
+    }
+  };
+  const dismiss = () => {
+    cancel();
+    go({ kind: "power", power: null });
+  };
+  const submit = (p: Power) => {
+    if (pending.current)
+      return;
+    const key = p.then ? "save_power" : "save";
+    const before = host.status().save?.run;
+    const pressed = host.press(key);
+    const after = host.status().save?.run;
+    const last = lastRun.current;
+    // The status may still show an earlier request. Order request numbers across the unsigned wrap.
+    const base = last !== null && (before === undefined || ((before - last) >>> 0) >= 0x80000000)
+      ? last : before ?? 0;
+    const run = after !== undefined && after !== before ? after : (base + 1) >>> 0;
+    const requested = { ...p, run };
+    lastRun.current = run;
+    pending.current = requested;
+    setResult(null);
+    go({ kind: "power", power: requested });
+    const refused = () => {
+      if (pending.current !== requested)
+        return;
+      pending.current = null;
+      lastRun.current = last;
+      setResult({ run, state: "failed", why: "" });
+    };
+    settle(key, pressed);
+    void pressed.then((ok) => {
+      if (!ok)
+        refused();
+    }, refused);
+  };
+  const save = status.save;
+  useEffect(() => {
+    if (!power) {
+      cancel();
+      return;
+    }
+    if (!open) {
+      dismiss();
+      return;
+    }
+    if (pending.current !== power || !save || power.run === null)
+      return;
+    if (save.run !== power.run) {
+      // The host reports only its latest request. An older frame can still arrive across a u32 wrap.
+      if (((save.run - power.run) >>> 0) < 0x80000000) {
+        cancel();
+        setResult({ state: "failed", why: "superseded" });
+      }
+      return;
+    }
+    if (save.state === "failed")
+      cancel();
+    else if (save.state === "saved" && !status.question)
+      pending.current = null;
+    else
+      return;
+    setResult(save);
+    if (save.state === "saved" && power.then) {
+      dismiss();
+      settle(power.then, host.press(power.then));
+    }
+  }, [power, open, status.question, save?.run, save?.state, save?.why]);
+  return { submit, dismiss, result };
 }
 
-function failure(why: SettingsHostStatus["save"]["why"]): string {
+// Group failures by what the player can do next. The save log keeps the underlying reason.
+function failure(why: SaveResult["why"]): string {
   switch (why) {
     case "cutscene": return t("You can't save during a conversation or cutscene.");
     case "loading": return t("You can't save while the game is loading.");
     case "title": return t("You can't save on the title screen.");
-    case "paused": return t("Close the game's pause menu and try again.");
-    case "busy": return t("Saving is delayed. The game may save once Link reaches a safe position.");
-    default: return t("The game couldn't be saved now.");
+    case "paused": return t("Wait for the pause menu to open fully or return to the game, then try again.");
+    // An earlier request can block submission even when Link is standing on safe ground.
+    case "pending": return t("Another save is pending. Please try again shortly.");
+    case "busy": return t("Saving is taking longer than expected. The game may still finish saving.");
+    case "no_slot": return t("Couldn't find a safe autosave slot.");
+    case "restricted": return t("The game has disabled saving for now.");
+    // Call out mod data separately because game progress can commit even when mod storage fails.
+    case "mod_storage_failed": return t("Longshot couldn't save mod data. Your game progress may still have been saved.");
+    // The game's files are on disk, the mods' data was not in time.
+    case "published_unconfirmed": return t("Game progress was saved. Check the save list before trying again.");
+    // Folder access is one possible cause. A timeout alone tells us nothing about permissions.
+    case "unconfirmed": return t("Longshot couldn't confirm the save. The game may still finish saving.");
+    // Superseded requests share the fallback because the player has no more specific action than retrying.
+    default: return t("Couldn't save the game. Please try again.");
   }
 }
 
-/** The power menu's dialog. Restart and Quit ask first: Cancel, save then act, or act without a save. Then, and for
- *  Save alone, how the save goes: what follows it is pressed only once the game's save is written. */
-export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostStatus["save"]; go: Go }) {
-  const state = p.run === null ? null : save.run === p.run ? save.state : "saving";
-  const done = () => go({ kind: "power", power: null });
+export function PowerQuestion({ p, result, submit, dismiss }: { p: Power; result: SaveResult | null;
+  submit: (p: Power) => void; dismiss: () => void }) {
+  const state = p.run === null ? null : result?.state ?? "saving";
   const act = () => {
-    done();
+    dismiss();
     if (p.then)
       settle(p.then, host.press(p.then));
   };
-  useEffect(() => {
-    if (state === "saved" && p.then)
-      act();
-  }, [state]);
   const title = t(p.then === "restart" ? "Restart" : p.then === "quit" ? "Quit" : "Save");
   if (state === null) {
     const restart = p.then === "restart";
     return (
       <Question title={title} text={p.question} banner>
-        <Button focusKey="@no" autoFocus onPress={done}>{t("Cancel")}</Button>
-        <Button focusKey="@save" onPress={() => go({ kind: "power", power: { ...p, run: askSave() } })}>
+        <Button focusKey="@no" autoFocus onPress={dismiss}>{t("Cancel")}</Button>
+        {/* Keep Save reachable from Cancel. Each press asks the game to check again. */}
+        <Button focusKey="@save" onPress={() => submit(p)}>
           {t(restart ? "Save and Restart" : "Save and Quit")}
         </Button>
         <Button focusKey="@yes" onPress={act}>
@@ -129,10 +214,10 @@ export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostSta
     );
   }
   const text = state === "saved" ? t("Game saved.")
-    : state === "failed" ? failure(save.why) : t("Saving…");
+    : state === "failed" ? failure(result?.why ?? "") : t("Saving…");
   return (
     <Question title={title} text={text} banner>
-      <Button focusKey="@no" autoFocus onPress={done}>{t(state === "saving" && p.then ? "Cancel" : "OK")}</Button>
+      <Button focusKey="@no" autoFocus onPress={dismiss}>{t(state === "saving" && p.then ? "Cancel" : "OK")}</Button>
     </Question>
   );
 }

@@ -2,7 +2,7 @@
 // the state every frame.
 //
 //  - mapLoading and mapLoaded: a line for each map entered, with the map left and how long the load took;
-//  - saveWriting: a line when the game saves, naming the maps entered since the last save;
+//  - saveWriting: a line for each observed save request, listing maps entered since the previous request;
 //  - flagChanged: Link's life and rupees watched by name (the game reads only the flags some listener names, once a
 //    frame), a line when he loses a heart or more at once, or gains 50 rupees or more: the flags, the change each is
 //    told for and its line are data/watch.json's, a JSON module (docs/modding/scripting.md#the-script);
@@ -26,7 +26,7 @@ frame.on((f) => {
 
 /** When the load under way began (real seconds), or null. */
 let loadStart: number | null = null;
-/** The maps entered since the last save. */
+/** The maps entered since the previous observed save request. */
 let since: string[] = [];
 
 mapLoading.on(() => {
@@ -43,7 +43,7 @@ mapLoaded.on((e) => {
 if (has("game.saveWriting"))
   saveWriting.on(() => {
     const n = since.length;
-    log.info(`saved: ${n} map${n === 1 ? "" : "s"} since the last save${n ? `: ${since.join(", ")}` : ""}`);
+    log.info(`save request: ${n} map${n === 1 ? "" : "s"} entered${n ? ` (${since.join(", ")})` : ""}`);
     since = [];
   });
 

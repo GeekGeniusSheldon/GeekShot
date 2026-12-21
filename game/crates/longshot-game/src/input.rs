@@ -93,6 +93,7 @@ pub extern "C" fn game_menu_input(
         reorder != 0,
         crate::menu_input::has_ui_ticks(),
     );
+    let buttons = sysmod_save_slots::newsave::route_buttons(buttons, left);
     GameMenuInput { buttons, consume_left: c_int::from(consumed) }
 }
 

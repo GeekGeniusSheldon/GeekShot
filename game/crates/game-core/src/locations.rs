@@ -457,8 +457,14 @@ locations! {
     saves_managerHolder = "saves.managerHolder",
     /// The save manager.
     saves_managerOf = "saves.managerOf",
+    /// Resolve the safety manager used by System Save.
+    saves_safetyManager = "saves.safetyManager",
+    /// Whether the game currently disables saving.
+    saves_restricted = "saves.restricted",
     /// An autosave asked of the save manager.
     saves_request = "saves.request",
+    /// The native readiness check before the manual save writes.
+    saves_pausedReady = "saves.pausedReady",
     // ---- the map screens (crate::map) ----
     /// Plays one of Navi's voice lines (her voice object, a cell holding the line's name, the mode; x8 a 16-byte
     /// handle back).

@@ -1,48 +1,64 @@
-//! The power menu's Save: the save manager asked for an autosave (`saves.request`, with [`REASON`]), then watched
-//! until the host has committed a save the game began after the request ([`host_sys::files::save_progress`]). Asked
-//! from any thread; made on the main thread at the frame's end ([`step`]). Only such a save counts: what follows it
-//! (Quit, Restart) must never lose progress.
+//! The power menu's saves. The save manager is asked for an autosave on the main thread at a frame's end ([`step`]),
+//! in play and while the game's pause menu is up, then watched until the host has committed a save the game began
+//! after the request ([`host_sys::files::save_progress`]) and the mods' data of it is stored.
+//!
+//! Any such save counts, the menu's own or one the game made meanwhile: [`manager::ready_manager`] found nothing of an
+//! earlier one left, so it holds the progress the player had when they asked, or newer. What follows it (Quit, Restart)
+//! must never lose progress.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use host_sys::files::SaveProgress;
 
-use crate::call::{self, Caller};
-use crate::locations::Location;
+mod manager;
+mod request;
+pub use manager::{Check, Failure, ready_manager, restricted};
+pub use request::{choosing, chosen, declined, mount_changed};
+pub(crate) use request::{pause_allow, pause_release, pause_wait, requested};
+
+use crate::call;
 use crate::lock;
-use crate::mem;
 use crate::pause::PauseType;
 
-/// How long a save may take to be committed before it counts as not made.
-pub const WAIT_NS: i64 = 10_000_000_000;
+/// Time from the request to the save's commit, and to a Quit or Restart after it.
+pub const CONFIRM_TIMEOUT_NS: i64 = 10_000_000_000;
 /// Normal saves started in 254–424 ms in tests on one CPU core, including a run with writes capped at 1 MB/s.
-/// Allow two seconds before reporting a delay. The host sees file opens, so the cause is an estimate.
-pub const HOLD_NS: i64 = 2_000_000_000;
+/// Report a delay if the host still has not seen a new write when it checks at or after this deadline.
+const START_TIMEOUT_NS: i64 = 2_000_000_000;
 
-/// The request's reason. The save manager holds every other one back while its timer runs (shortly after a load or a
-/// save); this one is the player's own, so it is not.
-const REASON: u64 = 0;
-/// The component of the holder the save manager is (`saves.managerOf`).
-const MANAGER: u64 = 12;
 /// The pause types the game's pause menu holds while it is up.
 const PAUSE_MENU: u32 = PauseType::PreGame.bit() | PauseType::Game.bit() | PauseType::PostGame.bit();
 
-/// The reason the menu gives when a save fails. Each value indexes [`WHYS`] in the published status.
+/// Why a save failed, by its place in [`WHYS`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
 enum Why {
-    /// None of the others (a timeout, a build or a moment with no save manager).
+    /// None of the others: the log says what.
     #[default]
-    Other = 0,
+    Other,
     /// The title screen or the file select is up.
-    Title = 1,
-    Loading = 2,
-    /// A conversation, cutscene or movie is playing.
-    Cutscene = 3,
-    /// The game's pause menu is up: it holds its autosaves.
-    Paused = 4,
-    /// No new save started before the menu stopped waiting. The game may still save later.
-    Busy = 5,
+    Title,
+    /// The game is loading.
+    Loading,
+    /// An event or movie is active. Events include conversations and cutscenes.
+    Cutscene,
+    /// The pause menu is opening or closing, the native Save confirmation is open, or the paused request was revoked.
+    Paused,
+    /// No new write has started. The game may still save later.
+    StartTimedOut,
+    /// The save manager is still handling an earlier save.
+    Pending,
+    /// No slot can safely accept an autosave.
+    NoSlot,
+    /// Game Over is active or the game's safety check blocks saving.
+    Restricted,
+    /// No save was committed in time.
+    Unconfirmed,
+    /// The game's files were committed, but a mod's data of the save was not written.
+    ModStorageFailed,
+    /// The game's files were committed, but the mods' data was not written in time.
+    PublishedUnconfirmed,
 }
 
 /// Where the save under way is.
@@ -53,90 +69,159 @@ enum At {
     Idle,
     /// Asked for, the game not yet told.
     Asked,
-    /// `before` is the last save number at request time. Check for a missing write from `hold` onward.
-    /// The host must commit by `until`.
-    Waiting { before: u64, until: i64, hold: i64 },
+    /// The game told, as `Wait` has it.
+    Waiting(Wait),
     /// Committed.
     Saved,
     /// The menu stopped waiting without confirming a save.
     Failed(Why),
 }
 
+/// What a request waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Wait {
+    /// The last write the host knew when the game was asked: only a later one counts.
+    before: u64,
+    /// The per-save mod writes that had failed by then.
+    failures: u32,
+    mount: u64,
+    /// A write must have begun by this time...
+    hold: i64,
+    /// ... and be committed by this one.
+    until: i64,
+}
+
+/// The mods' per-save data as the storage has it ([`step`]).
+#[derive(Clone, Copy, Default, Debug)]
+pub struct StorageReceipt {
+    /// The highest host write number whose commit the storage has handled, its mod files handed to the worker.
+    pub write: u64,
+    /// The worker has written everything it was given.
+    pub idle: bool,
+    /// Per-save writes and removals that failed so far.
+    pub failures: u32,
+}
+
+/// What a frame sees of a save.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    now: i64,
+    saves: SaveProgress,
+    storage: StorageReceipt,
+    mount: u64,
+    /// The request ended before the game chose a slot.
+    ended: Option<Why>,
+}
+
+/// The menu keeps the specific action to run after a successful save.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Intent {
+    /// Report the result and keep playing.
+    #[default]
+    Save,
+    /// The player can cancel the exit while the write finishes.
+    SaveThenExit,
+}
+
 #[derive(Debug, Default)]
-struct Save {
+struct SaveRequest {
     /// Which request is the latest, counted from 1.
     run: u32,
     at: At,
     /// The latest request came while an earlier one's save was being made: it is made after that one.
     again: bool,
-    /// Last write number before a request whose write has yet to start.
-    pending_before: Option<u64>,
+    /// Only Save and Quit or Save and Restart can have a pending exit to cancel.
+    intent: Intent,
+    cancelled: bool,
 }
 
-impl Save {
-    fn busy(&self) -> bool {
-        matches!(self.at, At::Asked | At::Waiting { .. })
+impl SaveRequest {
+    fn awaiting_result(&self) -> bool {
+        matches!(self.at, At::Asked | At::Waiting(_))
     }
 
     /// A save asked for: always a new one, of the game as it is now or later.
-    fn ask(&mut self) {
+    fn ask(&mut self, intent: Intent) {
+        self.intent = intent;
+        self.cancelled = false;
         self.run = self.run.wrapping_add(1);
-        if matches!(self.at, At::Waiting { .. }) {
+        if matches!(self.at, At::Waiting(_)) {
             self.again = true;
         } else {
             self.at = At::Asked;
         }
     }
 
-    /// Check for a refusal before calling the save manager. On later frames, check the host's write progress.
-    fn step(
-        &mut self,
-        now: i64,
-        saves: SaveProgress,
-        refusal: impl FnOnce() -> Option<Why>,
-        request: impl FnOnce() -> bool,
-    ) {
-        // Once the write starts, a retry records its number in `before`. A late commit of that
-        // write cannot satisfy the retry, and a discarded write may never commit.
-        if self.pending_before.is_some_and(|before| saves.begun > before) {
-            self.pending_before = None;
+    fn cancel(&mut self, run: u32) {
+        if run != self.run || self.intent != Intent::SaveThenExit || !self.awaiting_result() {
+            return;
         }
+        self.cancelled = true;
+        self.again = false;
+        if self.at == At::Asked {
+            self.at = At::Failed(Why::Other);
+        }
+    }
+
+    /// A frame: the game asked (`submit`), or what became of the save it was asked for.
+    fn step(&mut self, seen: Seen, submit: impl FnOnce() -> Result<Wait, Why>) {
         let over = match self.at {
-            At::Asked => {
-                if let Some(why) = refusal() {
-                    At::Failed(why)
-                } else if self.pending_before.is_some() {
-                    // The game can combine requests made before the first write starts.
-                    At::Failed(Why::Busy)
-                } else if saves.writing {
-                    // The completion counter alone cannot distinguish this write from a new request.
-                    At::Failed(Why::Other)
-                } else if request() {
-                    self.pending_before = Some(saves.begun);
-                    self.at = At::Waiting {
-                        before: saves.begun,
-                        until: now.saturating_add(WAIT_NS),
-                        hold: now.saturating_add(HOLD_NS),
-                    };
+            At::Asked => match submit() {
+                Ok(wait) => {
+                    self.at = At::Waiting(wait);
                     return;
-                } else {
-                    At::Failed(Why::Other)
                 }
-            }
-            At::Waiting { before, until, .. } if saves.done > before && saves.done_ns <= until => At::Saved,
-            // Leave the request with the game. Clearing it can stall the save manager and block every
-            // subsequent save until the game restarts.
-            At::Waiting { before, hold, .. } if now >= hold && saves.begun == before => At::Failed(Why::Busy),
-            At::Waiting { until, .. } if now >= until => At::Failed(Why::Other),
+                Err(why) => At::Failed(why),
+            },
+            At::Waiting(wait) => match self.outcome(wait, seen) {
+                Some(over) => over,
+                None => return,
+            },
             _ => return,
         };
-        self.at = if std::mem::take(&mut self.again) { At::Asked } else { over };
+        self.at = if std::mem::take(&mut self.again) {
+            At::Asked
+        } else if self.cancelled {
+            At::Failed(Why::Other)
+        } else {
+            over
+        };
+    }
+
+    /// `None` while the save may still come.
+    fn outcome(&self, wait: Wait, seen: Seen) -> Option<At> {
+        let Seen { now, saves, storage, mount, ended } = seen;
+        let failed = |why| Some(At::Failed(why));
+        if mount != wait.mount {
+            return failed(other("the save folder changed"));
+        }
+        if saves.done > wait.before && saves.done_ns <= wait.until {
+            return if storage.failures != wait.failures {
+                failed(Why::ModStorageFailed)
+            } else if storage.write >= saves.done && storage.idle && (self.intent == Intent::Save || now <= wait.until)
+            {
+                Some(At::Saved)
+            } else if now >= wait.until {
+                failed(Why::PublishedUnconfirmed)
+            } else {
+                None
+            };
+        }
+        if saves.begun == wait.before {
+            if now >= wait.hold {
+                return failed(Why::StartTimedOut);
+            }
+            if let Some(why) = ended {
+                return failed(why);
+            }
+        }
+        if now >= wait.until { failed(Why::Unconfirmed) } else { None }
     }
 
     fn state(&self) -> u8 {
         match self.at {
             At::Idle => 0,
-            At::Asked | At::Waiting { .. } => 1,
+            At::Asked | At::Waiting(_) => 1,
             At::Saved => 2,
             At::Failed(_) => 3,
         }
@@ -151,29 +236,54 @@ impl Save {
     }
 }
 
-/// The state's names, by [`Save::state`].
+/// The state's names, by [`SaveRequest::state`].
 const STATES: [&str; 4] = ["", "saving", "saved", "failed"];
-/// The failures' reasons, by [`Save::why`]: `""` for any other.
-const WHYS: [&str; 6] = ["", "title", "loading", "cutscene", "paused", "busy"];
+/// The failures' reasons, by [`SaveRequest::why`]: `""` for any other.
+const WHYS: [&str; 12] = [
+    "",
+    "title",
+    "loading",
+    "cutscene",
+    "paused",
+    "busy",
+    "pending",
+    "no_slot",
+    "restricted",
+    "unconfirmed",
+    "mod_storage_failed",
+    "published_unconfirmed",
+];
 
-static SAVE: Mutex<Save> = Mutex::new(Save { run: 0, at: At::Idle, again: false, pending_before: None });
+static SAVE: Mutex<SaveRequest> =
+    Mutex::new(SaveRequest { run: 0, at: At::Idle, again: false, intent: Intent::Save, cancelled: false });
 /// [`status`] without the lock, read every frame: the run, then the reason in the second byte and the state in the low
 /// byte.
 static STATUS: AtomicU64 = AtomicU64::new(0);
 
-fn save() -> MutexGuard<'static, Save> {
+fn save() -> MutexGuard<'static, SaveRequest> {
     lock(&SAVE)
 }
 
-fn publish(s: &Save) {
+fn publish(s: &SaveRequest) {
     STATUS.store(u64::from(s.run) << 16 | u64::from(s.why()) << 8 | u64::from(s.state()), Ordering::Release);
 }
 
-/// A save asked for.
-pub fn ask() {
+/// Submit a menu request. The main thread rechecks availability before telling the game.
+pub fn ask(intent: Intent) {
     let mut s = save();
-    s.ask();
+    s.ask(intent);
     publish(&s);
+}
+
+/// Cancel only the matching exit. The game still makes the save it was asked for.
+pub fn cancel_power(run: u32) {
+    let mut s = save();
+    let cancelled = s.cancelled;
+    s.cancel(run);
+    publish(&s);
+    if !cancelled && s.cancelled {
+        host_sys::log::info("save now: cancelled");
+    }
 }
 
 /// A test's status in place of the real one, until `None`.
@@ -187,7 +297,7 @@ pub fn set_for_tests(said: Option<(u32, &str, &str)>) {
 }
 
 /// The latest request: which, its state (`""` none yet, `"saving"`, `"saved"` or `"failed"`), and when it failed, why
-/// (`"title"`, `"loading"`, `"cutscene"`, `"paused"`, `"busy"`, else `""`).
+/// (one of the entries in `WHYS`).
 #[must_use]
 pub fn status() -> (u32, &'static str, &'static str) {
     #[cfg(feature = "fake")]
@@ -201,6 +311,14 @@ pub fn status() -> (u32, &'static str, &'static str) {
         STATES.get((v & 0xff) as usize).copied().unwrap_or(""),
         WHYS.get(((v >> 8) & 0xff) as usize).copied().unwrap_or(""),
     )
+}
+
+/// Where a save is asked from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Gameplay,
+    /// The game's pause menu is fully open.
+    Paused,
 }
 
 /// What of the game says whether there is progress to save now.
@@ -218,16 +336,33 @@ struct Game {
 }
 
 impl Game {
-    fn now() -> Self {
+    fn now(held: Option<u32>) -> Self {
         let mgr = crate::flags::GameData::current();
+        let loading = mgr.and_then(crate::state::loading);
+        let event = crate::state::event();
         Self {
             title: crate::menus::title_up(),
-            loading: mgr.and_then(crate::state::loading) == Some(true),
-            event: crate::state::event() == Some(true),
+            loading: loading == Some(true),
+            event: event == Some(true),
             movie: crate::video::movie_playing(),
-            paused: pause_menu_up(crate::pause::types(), crate::menus::pause_up),
-            played: mgr.and_then(crate::state::map).is_some_and(|m| !m.is_empty())
+            paused: pause_menu_up(held, crate::menus::pause_up),
+            played: loading.is_some()
+                && event.is_some()
+                && mgr.and_then(crate::state::map).is_some_and(|m| !m.is_empty())
                 && crate::player::seen_ns().is_some(),
+        }
+    }
+
+    /// Only a stable game pause can qualify for the scheduler exception.
+    fn availability(self, held: Option<u32>) -> Result<Route, Why> {
+        // Game Over can keep the last map and player visible without holding a menu pause.
+        if held.is_some_and(|types| types & PauseType::GameOver.bit() != 0) {
+            return Err(Why::Restricted);
+        }
+        match self.refusal() {
+            None => Ok(Route::Gameplay),
+            Some(Why::Paused) if self.played && held == Some(PauseType::Game.bit()) => Ok(Route::Paused),
+            Some(why) => Err(why),
         }
     }
 
@@ -254,313 +389,111 @@ fn pause_menu_up(types: Option<u32>, recent_menu: impl FnOnce() -> bool) -> bool
     types.map_or_else(recent_menu, |held| held & PAUSE_MENU != 0)
 }
 
-/// The game asked to save: false when this build or this moment has no save manager.
-fn request(caller: &mut impl Caller) -> bool {
-    let holder = mem::read_ptr(Location::saves_managerHolder.addr(), 0).and_then(|p| mem::read_ptr(p, 0));
-    let Some(holder) = holder else { return false };
-    let manager = match call::at(caller, Location::saves_managerOf, &[holder, MANAGER]) {
-        Ok(m) if m != 0 => m,
-        _ => return false,
-    };
-    call::at(caller, Location::saves_request, &[manager, REASON, 0]).is_ok()
+/// The autosave's slot chosen as the game's chooser will, so that a request with none is never made.
+type Preflight = fn(&mut call::OwnThread) -> Check<()>;
+static PREFLIGHT: OnceLock<Preflight> = OnceLock::new();
+
+/// Install the game's slot policy at startup.
+pub fn install(preflight: Preflight) {
+    let _ = PREFLIGHT.set(preflight);
+}
+
+/// [`Why::Other`], its cause in the log.
+fn other(detail: &str) -> Why {
+    host_sys::log::warn(&format!("save now: {detail}"));
+    Why::Other
+}
+
+impl From<Failure> for Why {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Pending => Self::Pending,
+            Failure::Restricted => Self::Restricted,
+            Failure::Event => Self::Cutscene,
+            Failure::NoSlot(detail) => {
+                host_sys::log::info(&format!("save now: {detail}"));
+                Self::NoSlot
+            }
+            Failure::Unavailable(detail) => other(detail),
+        }
+    }
+}
+
+/// The game asked for a save.
+fn submit(caller: &mut call::OwnThread, failures: u32) -> Result<Wait, Why> {
+    let held = crate::pause::types();
+    let paused = Game::now(held).availability(held)? == Route::Paused;
+    if paused {
+        match crate::menus::manual_save_confirmation() {
+            Some(true) => {
+                host_sys::log::info("save now: the game's Save confirmation is open");
+                return Err(Why::Paused);
+            }
+            None => return Err(Why::Paused),
+            Some(false) => {}
+        }
+    }
+    manager::check_safety(caller)?;
+    let mount = host_sys::files::save_mount();
+    if mount == 0 {
+        return Err(other("no writable save folder"));
+    }
+    (PREFLIGHT.get().ok_or_else(|| other("no slot policy"))?)(caller)?;
+    let manager = ready_manager(caller)?;
+    // (after the manager was found ready: a write the host knows by now may hold older progress, a later one cannot)
+    let before = host_sys::files::save_progress();
+    if before.writing {
+        return Err(Why::Pending);
+    }
+    let now = host_sys::time::now_ns();
+    let permit = request::Permit::now(paused, now);
+    if paused && permit.is_none() {
+        return Err(Why::Paused);
+    }
+    manager::ask(caller, manager, paused, permit)?;
+    let (hold, until) = (now.saturating_add(START_TIMEOUT_NS), now.saturating_add(CONFIRM_TIMEOUT_NS));
+    Ok(Wait { before: before.begun, failures, mount, hold, until })
+}
+
+/// Why the request under way ended before the game chose a slot.
+fn ended(caller: &mut call::OwnThread) -> Option<Why> {
+    request::refusal().or_else(|| {
+        request::discarded().then(|| match restricted(caller) {
+            Some(true) => Why::Restricted,
+            _ => other("the game dropped the request (a scene change, or a restriction of its own)"),
+        })
+    })
 }
 
 /// A frame's end, on the main thread.
-pub fn step(caller: &mut impl Caller) {
+pub fn step(caller: &mut call::OwnThread, storage: impl FnOnce() -> StorageReceipt) {
     // (idle: one atomic read)
     if STATUS.load(Ordering::Acquire) & 0xff != 1 {
         return;
     }
     let mut s = save();
-    if !s.busy() {
+    if !s.awaiting_result() {
         return;
     }
     let before = s.at;
-    s.step(host_sys::time::now_ns(), host_sys::files::save_progress(), || Game::now().refusal(), || request(caller));
+    let saves = host_sys::files::save_progress();
+    let storage = storage();
+    let ended = matches!(before, At::Waiting(w) if saves.begun == w.before).then(|| ended(caller)).flatten();
+    let seen = Seen { now: host_sys::time::now_ns(), saves, storage, mount: host_sys::files::save_mount(), ended };
+    s.step(seen, || submit(caller, storage.failures));
     publish(&s);
-    if s.at != before {
-        let (state, why) = (STATES[usize::from(s.state())], WHYS[usize::from(s.why())]);
-        if why.is_empty() {
-            host_sys::log::info(&format!("save now: {state}"));
-        } else {
-            host_sys::log::info(&format!("save now: {state} ({why})"));
+    if s.at == before || s.cancelled {
+        return;
+    }
+    let (state, why) = (STATES[usize::from(s.state())], WHYS[usize::from(s.why())]);
+    match s.at {
+        At::Failed(Why::Unconfirmed | Why::PublishedUnconfirmed | Why::ModStorageFailed) => {
+            host_sys::log::warn(&format!("save now: {state} ({why})"));
         }
+        At::Failed(reason) if reason != Why::Other => host_sys::log::info(&format!("save now: {state} ({why})")),
+        _ => host_sys::log::info(&format!("save now: {state}")),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn saves(begun: u64, done: u64, done_ns: i64) -> SaveProgress {
-        SaveProgress { begun, done, done_ns, ..SaveProgress::default() }
-    }
-
-    fn told(s: &mut Save, begun: u64) {
-        s.step(0, saves(begun, 0, 0), || None, || true);
-    }
-
-    fn look(s: &mut Save, now: i64, p: SaveProgress) {
-        s.step(now, p, || unreachable!(), || unreachable!());
-    }
-
-    #[test]
-    fn only_a_save_begun_after_the_request_counts() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 3);
-        // (one begun before the request, committed after it)
-        look(&mut s, 1, saves(3, 3, 1));
-        assert_eq!((s.run, s.state()), (1, 1));
-        look(&mut s, 2, saves(4, 4, 2));
-        assert_eq!((s.run, s.state()), (1, 2));
-    }
-
-    #[test]
-    fn the_deadline_is_the_commit_s_not_the_look_s() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, WAIT_NS + 5, saves(1, 1, WAIT_NS + 1));
-        assert_eq!(s.state(), 3, "committed too late");
-        s.ask();
-        told(&mut s, 1);
-        look(&mut s, WAIT_NS + 5, saves(2, 2, WAIT_NS - 1));
-        assert_eq!(s.state(), 2, "in time, seen late");
-    }
-
-    #[test]
-    fn a_request_during_a_save_is_made_after_it() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        s.ask();
-        look(&mut s, 1, saves(1, 1, 1));
-        assert_eq!((s.run, s.state()), (2, 1), "the first save does not answer the second request");
-        told(&mut s, 1);
-        look(&mut s, 2, saves(1, 1, 1));
-        assert_eq!(s.state(), 1);
-        look(&mut s, 3, saves(2, 2, 3));
-        assert_eq!((s.run, s.state()), (2, 2));
-    }
-
-    #[test]
-    fn refused_or_never_committed_fails() {
-        let mut s = Save::default();
-        s.ask();
-        s.step(0, saves(0, 0, 0), || None, || false);
-        assert_eq!((s.state(), s.why()), (3, 0), "the game did not take the request");
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, WAIT_NS, saves(1, 0, 0));
-        assert_eq!((s.run, s.state(), s.why()), (2, 3, 0));
-        s.ask();
-        s.step(WAIT_NS + 1, saves(1, 0, 0), || None, || true);
-        look(&mut s, WAIT_NS + 2, saves(1, 1, WAIT_NS + 2));
-        assert_eq!((s.run, s.state()), (3, 1), "the timed-out write cannot answer the retry");
-        look(&mut s, WAIT_NS + 3, saves(2, 2, WAIT_NS + 3));
-        assert_eq!(s.at, At::Saved);
-    }
-
-    #[test]
-    fn a_retry_can_save_after_a_discarded_write() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        // The host opened progress.sav but discarded the write. Its number never becomes done.
-        look(&mut s, HOLD_NS, saves(1, 0, 0));
-        look(&mut s, WAIT_NS, saves(1, 0, 0));
-        assert_eq!(s.at, At::Failed(Why::Other));
-
-        // Storage is writable again. No other save has committed in the meantime.
-        let retry = 60_000_000_000;
-        s.ask();
-        let mut requested = false;
-        s.step(
-            retry,
-            saves(1, 0, 0),
-            || None,
-            || {
-                requested = true;
-                true
-            },
-        );
-        assert!(requested, "the retry never reached the save manager");
-        look(&mut s, retry + 1, saves(2, 0, 0));
-        assert_eq!(s.state(), 1);
-        look(&mut s, retry + 2, saves(2, 2, retry + 2));
-        assert_eq!((s.run, s.at), (2, At::Saved));
-    }
-
-    #[test]
-    fn a_retry_cannot_replace_the_mod_snapshot_before_the_progress_file_closes() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        let open = SaveProgress { writing: true, ..saves(1, 0, 0) };
-        look(&mut s, WAIT_NS, open);
-        s.ask();
-        s.step(WAIT_NS + 1, open, || None, || unreachable!("the first write still needs its snapshot"));
-        assert_eq!(s.at, At::Failed(Why::Other));
-
-        s.ask();
-        s.step(WAIT_NS + 2, saves(1, 0, 0), || None, || true);
-        look(&mut s, WAIT_NS + 3, saves(2, 2, WAIT_NS + 3));
-        assert_eq!(s.at, At::Saved);
-    }
-
-    #[test]
-    fn only_the_pause_menu_blocks_a_save_by_pause_type() {
-        for kind in PauseType::ALL {
-            let menu = matches!(kind, PauseType::PreGame | PauseType::Game | PauseType::PostGame);
-            assert_eq!(pause_menu_up(Some(kind.bit()), || unreachable!()), menu, "{kind:?}");
-        }
-        assert!(!pause_menu_up(Some(0), || true));
-        assert!(pause_menu_up(None, || true));
-        assert!(!pause_menu_up(None, || false));
-    }
-
-    #[test]
-    fn the_title_screen_is_known_before_game_data_exists() {
-        use host_sys::fake;
-
-        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        fake::reset();
-        crate::locations::fake::reset();
-        fake::set_now(1);
-        crate::menus::forget_screens();
-        crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
-        assert!(crate::flags::GameData::current().is_none());
-        assert_eq!(Game::now().refusal(), Some(Why::Title));
-        crate::menus::forget_screens();
-    }
-
-    #[test]
-    fn without_the_pause_manager_only_the_pause_screen_counts() {
-        use crate::layout::menus::{KEY_ITEMS_VTABLE, PANEL_FRAME_VTABLE, PAUSE_SCREEN_VTABLE, THREADS_VTABLE};
-        use host_sys::fake;
-
-        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        fake::reset();
-        crate::locations::fake::reset();
-        fake::set_now(1);
-        crate::menus::forget_screens();
-        assert!(crate::pause::types().is_none());
-        for screen in [PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE, PAUSE_SCREEN_VTABLE] {
-            crate::menus::note_screen(screen);
-            assert!(crate::menus::up_now());
-            assert_eq!(Game::now().paused, screen == PAUSE_SCREEN_VTABLE, "screen {screen:#x}");
-        }
-        fake::advance(200_000_000);
-        assert!(!Game::now().paused);
-        crate::menus::forget_screens();
-    }
-
-    #[test]
-    fn a_refusal_says_why() {
-        let play = Game { played: true, ..Game::default() };
-        assert_eq!(play.refusal(), None);
-        // (back on the title, the map flag kept)
-        assert_eq!(Game { title: true, loading: true, ..play }.refusal(), Some(Why::Title));
-        assert_eq!(Game { loading: true, ..play }.refusal(), Some(Why::Loading));
-        assert_eq!(Game { event: true, ..play }.refusal(), Some(Why::Cutscene));
-        assert_eq!(Game { movie: true, ..play }.refusal(), Some(Why::Cutscene));
-        assert_eq!(Game { paused: true, ..play }.refusal(), Some(Why::Paused));
-        assert_eq!(Game::default().refusal(), Some(Why::Other));
-        for (why, name) in
-            [(Why::Title, "title"), (Why::Loading, "loading"), (Why::Cutscene, "cutscene"), (Why::Paused, "paused")]
-        {
-            let mut s = Save::default();
-            s.ask();
-            s.step(0, saves(0, 0, 0), || Some(why), || unreachable!());
-            assert_eq!((s.state(), WHYS[usize::from(s.why())]), (3, name));
-        }
-    }
-
-    #[test]
-    fn a_late_commit_does_not_revive_a_busy_request() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, HOLD_NS - 1, saves(0, 0, 0));
-        assert_eq!(s.state(), 1, "before the hold");
-        look(&mut s, HOLD_NS, saves(0, 0, 0));
-        assert_eq!((s.state(), WHYS[usize::from(s.why())]), (3, "busy"), "no save begun by then");
-        look(&mut s, HOLD_NS + 1, saves(1, 1, HOLD_NS + 1));
-        assert_eq!(s.at, At::Failed(Why::Busy), "a late commit must not trigger Quit or Restart");
-        s.ask();
-        s.step(HOLD_NS + 2, saves(1, 1, HOLD_NS + 1), || None, || true);
-        look(&mut s, HOLD_NS + 3, saves(2, 2, HOLD_NS + 3));
-        assert_eq!((s.run, s.at), (2, At::Saved));
-    }
-
-    #[test]
-    fn a_retry_after_a_delay_needs_a_separate_write() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, HOLD_NS, saves(0, 0, 0));
-        assert_eq!(s.at, At::Failed(Why::Busy));
-
-        s.ask();
-        s.step(HOLD_NS + 1, saves(0, 0, 0), || None, || unreachable!());
-        assert_eq!((s.run, s.at), (2, At::Failed(Why::Busy)));
-        look(&mut s, HOLD_NS + 3, saves(1, 1, HOLD_NS + 3));
-        assert_eq!((s.run, s.at), (2, At::Failed(Why::Busy)));
-
-        s.ask();
-        s.step(HOLD_NS + 4, saves(1, 1, HOLD_NS + 3), || None, || true);
-        look(&mut s, HOLD_NS + 5, saves(1, 1, HOLD_NS + 3));
-        assert_eq!((s.run, s.state()), (3, 1));
-        look(&mut s, HOLD_NS + 6, saves(2, 2, HOLD_NS + 6));
-        assert_eq!((s.run, s.at), (3, At::Saved));
-    }
-
-    #[test]
-    fn a_retry_during_the_hold_cannot_use_the_delayed_write() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        s.ask();
-        look(&mut s, HOLD_NS, saves(0, 0, 0));
-        assert_eq!((s.run, s.at), (2, At::Asked));
-        s.step(HOLD_NS + 1, saves(1, 0, 0), || None, || true);
-        look(&mut s, HOLD_NS + 2, saves(1, 1, HOLD_NS + 2));
-        assert_eq!((s.run, s.state()), (2, 1), "the delayed write cannot answer the retry");
-        look(&mut s, HOLD_NS + 3, saves(2, 2, HOLD_NS + 3));
-        assert_eq!(s.at, At::Saved);
-    }
-
-    #[test]
-    fn a_write_seen_after_a_frame_stall_still_counts() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, HOLD_NS - 1, saves(0, 0, 0));
-        look(&mut s, HOLD_NS + 2, saves(1, 1, HOLD_NS + 1));
-        assert_eq!(s.at, At::Saved);
-    }
-
-    #[test]
-    fn a_save_in_progress_has_until_the_commit_deadline() {
-        let mut s = Save::default();
-        s.ask();
-        told(&mut s, 0);
-        look(&mut s, HOLD_NS, saves(1, 0, 0));
-        assert_eq!(s.state(), 1);
-        look(&mut s, WAIT_NS - 1, saves(1, 1, WAIT_NS - 1));
-        assert_eq!(s.state(), 2);
-    }
-
-    #[test]
-    fn the_status_carries_the_reason() {
-        let mut s = Save::default();
-        s.ask();
-        s.step(0, saves(0, 0, 0), || Some(Why::Cutscene), || unreachable!());
-        publish(&s);
-        assert_eq!(status(), (1, "failed", "cutscene"));
-        s.ask();
-        publish(&s);
-        assert_eq!(status(), (2, "saving", ""), "a new request has no reason yet");
-    }
-}
+mod tests;

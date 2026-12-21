@@ -11,6 +11,8 @@
 
 include!(concat!(env!("OUT_DIR"), "/registry.rs"));
 
+pub(crate) use sysmod_save_slots::install_power_save;
+
 #[cfg(test)]
 mod tests {
     use super::*;

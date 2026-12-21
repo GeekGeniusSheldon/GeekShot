@@ -87,6 +87,7 @@ fn install_native_engine() {
             game_sites::chain::install_engine(id, game_sites::Handler::Fn(f));
         }
     }
+    registry::install_power_save();
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -111,7 +112,10 @@ pub extern "C" fn game_init() -> c_int {
     if STARTED.swap(true, Ordering::AcqRel) {
         return 0;
     }
-    game_core::engine::install(game_core::engine::Wiring { save_request: save_notes::request });
+    game_core::engine::install(game_core::engine::Wiring {
+        save_request: save_notes::request,
+        save_withdrawn: save_notes::withdrawn,
+    });
     install_native_engine();
     fog_palettes::install();
     // (the vslot sites: a thunk in each one's vtable slot, before the guest's first instruction)
@@ -221,7 +225,61 @@ mod native_engine_tests {
     }
 
     #[test]
-    fn the_mods_engine_callbacks_cover_their_outcomes_and_the_shared_pause_renderer() {
+    fn power_save_checks_gameplay_without_save_slots_running() {
+        use game_core::layout::{flags, state};
+        use game_core::locations::{Location, fake as locations};
+        use game_core::{call::OwnThread, mem, save_now};
+        use host_sys::{call::CallResult, fake};
+
+        fake::reset();
+        locations::reset();
+        const ROOT: u64 = 0x8600_0000;
+        const FLAGS: u64 = ROOT + 0x100;
+        const EVENTS: u64 = ROOT + 0x1000;
+        const SAVE: u64 = ROOT + 0x2000;
+        fake::map(ROOT, 0x4000);
+        for (location, slot, value) in [
+            (Location::flags_manager, ROOT, FLAGS),
+            (Location::state_eventMgr, ROOT + 0x10, EVENTS),
+            (Location::saves_managerHolder, ROOT + 0x20, SAVE),
+        ] {
+            locations::set(location, slot);
+            fake::write_u64(slot, slot + 8);
+            fake::write_u64(slot + 8, value);
+        }
+        for (i, (container, hash)) in
+            [(flags::BOOL, state::FLAG_LOADING_BANC), (flags::TEXT, state::FLAG_CURRENT_BANC)].into_iter().enumerate()
+        {
+            let entry = ROOT + 0x3000 + i as u64 * 0x200;
+            let header = FLAGS + container.at;
+            assert!(flags::HEADER_COUNT.write(header, 1) && flags::HEADER_SIZE.write(header, 1));
+            assert!(flags::HEADER_ENTRIES.write(header, entry) && flags::HEADER_TABLE.write(header, entry + 0x180));
+            fake::write_u32(entry + 0x180, hash);
+        }
+        let text = ROOT + 0x3400;
+        fake::write_u64(ROOT + 0x3200 + flags::TEXT.value, text);
+        assert!(mem::write_bytes(text, 0, b"Village\0"));
+        for (location, addr, result) in
+            [(Location::saves_safetyManager, SAVE, SAVE), (Location::saves_restricted, SAVE + 8, 1)]
+        {
+            locations::set(location, addr);
+            fake::add_function(addr, move |_| CallResult { x0: result, ..CallResult::default() });
+        }
+        fake::set_now(1_000_000_000);
+        fake::set_own_sp(Some(ROOT + 0x4000));
+        game_core::player::seen(ROOT);
+
+        assert!(!api::system::loads_at_start("system/save-slots"));
+        assert_eq!(save_now::restricted(&mut OwnThread), Some(true));
+        super::install_native_engine();
+        save_now::ask(save_now::Intent::Save);
+        save_now::step(&mut OwnThread, save_now::StorageReceipt::default);
+        let (_, status, reason) = save_now::status();
+        assert_eq!((status, reason), ("failed", "restricted"));
+    }
+
+    #[test]
+    fn the_mods_engine_callbacks_cover_outcomes_and_shared_pause_services() {
         let mut ours: Vec<&str> = NATIVE_ENGINE.iter().flat_map(|l| l.iter()).map(|(s, _)| *s).collect();
         ours.sort_unstable();
         let mut want = game_core::engine::MOD_OUTCOME_SITES.to_vec();

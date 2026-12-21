@@ -38,7 +38,7 @@ fn step() -> f32 {
 fn a_full_screen_text_read_aloud_keeps_the_games_pace() {
     fake::reset();
     fake::map(NAMES, 0x1000);
-    game_core::engine::install(game_core::engine::Wiring { save_request: || {} });
+    game_core::engine::install(game_core::engine::Wiring { save_request: || {}, save_withdrawn: || {} });
     let site = SiteId::by_name("text.letterStep").expect("the site");
     chain::add(site, chain::order::MOD as i32 + 0x1_0000, Handler::Fn(instant)).expect("a handler");
 

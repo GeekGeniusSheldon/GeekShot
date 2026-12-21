@@ -12,6 +12,19 @@ pub const SAVE_PARENT: Field<u64> = Field::new(24);
 /// well as the transition's.
 pub const TRANSITION_SITES: [(u64, u32); 3] = [(0x80bc_7710, 6), (0x80bc_7864, 2), (0x832a_9764, 1)];
 
+/// The manager's scheduled save job. Native writer readiness ignores its pending bit.
+pub const SAVE_JOB: Field<u64> = Field::new(0x130);
+/// Read stage and flags together. The low byte holds the stage and bit 8 means pending.
+pub const SAVE_JOB_STATE: Field<u16> = Field::new(4);
+/// The scheduler retries slot selection while this byte remains at stage two.
+pub const SAVE_JOB_STAGE: Field<u8> = Field::new(4);
+/// The flags byte read and written by the scheduler's pending clear.
+pub const SAVE_JOB_FLAGS: Field<u8> = Field::new(5);
+/// The bit cleared when the scheduler consumes or discards a pending request.
+pub const SAVE_JOB_PENDING: u8 = 1;
+/// A nonzero stage or pending request blocks a new save.
+pub const SAVE_JOB_BUSY: u16 = 0x01ff;
+
 // ---- Link ----
 
 /// The vtable the player's record has (other actors share it: the resource name tells Link).

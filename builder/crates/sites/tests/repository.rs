@@ -121,6 +121,47 @@ fn each_site_s_symbols_are_its_own_and_the_values_are_read() {
     );
 }
 
+#[test]
+fn paused_save_checkpoints_guard_native_wait_and_selection() {
+    use sites::Form;
+    let tables = Tables::new(game());
+    let host = tables.host().unwrap().unwrap();
+    let all = load(&tables, SUPPORTED, Some(&host)).unwrap().unwrap().sites;
+    let site = |name: &str| all.iter().find(|s| s.name == name).unwrap().code().unwrap();
+    let anchor = site("save.pauseWaitEarly");
+    let native_word = |offset| {
+        let own = (anchor.signature_offset as u64, anchor.signature.as_ref().unwrap().words());
+        let (at, words) = std::iter::once(own)
+            .chain(anchor.guards.iter().map(|g| (g.offset, g.signature.words())))
+            .find(|(at, words)| *at <= offset && offset < at + words.len() as u64 * 4)
+            .unwrap();
+        let word = words[((offset - at) / 4) as usize];
+        assert_eq!(word.mask, u32::MAX);
+        word.value
+    };
+
+    for (name, offset) in [("save.pauseWaitEarly", 0x204), ("save.pauseWaitLate", 0x348)] {
+        let check = site(name);
+        assert_eq!(check.inside.as_deref(), (name != "save.pauseWaitEarly").then_some("save.pauseWaitEarly"));
+        assert_eq!((check.form, check.offset, check.to), (Form::Jump, Some(offset), Some(0x370)));
+        assert_eq!(native_word(offset), 0x3940_1668);
+    }
+    assert_eq!(native_word(0x370), 0xa944_4ff4);
+
+    for (name, offset, opcode) in
+        [("save.readinessWait", 0x208, 0x3608_0008), ("save.autoPauseWait", 0x2e4, 0x5400_0000)]
+    {
+        let branch = site(name);
+        assert_eq!(branch.inside.as_deref(), Some("save.pauseWaitEarly"));
+        assert_eq!((branch.form, branch.offset), (Form::Allow, Some(offset)));
+        assert_eq!(native_word(offset), opcode | (((0x370 - offset) / 4) as u32) << 5);
+    }
+
+    let release = site("save.pauseRelease");
+    assert_eq!((release.function, release.form, release.can_return), (0x80b1_ba70, Form::Entry, false));
+    assert_eq!(release.signature.as_ref().unwrap().words()[1].value, 0x2a00_03e8);
+}
+
 // ---- the drive target's two sites (tests/test_drive_target.py checks their callbacks)
 
 const DRIVE_ENTRY: u64 = 0x804f_5030; // (f_804f5030)

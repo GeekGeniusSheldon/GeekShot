@@ -512,7 +512,7 @@ pub fn hud_frame(_main: &MainThread) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::locations::fake as locations;
     use host_sys::call::CallResult;
@@ -525,7 +525,7 @@ mod tests {
     const SLOT: u64 = 0x8004_0000;
 
     /// A pause manager with `types` (hash, count) entries, and the Camera row at bit `camera_bit`.
-    fn make_manager(types: &[(u32, u32)], camera_bit: u8) {
+    pub(crate) fn make_manager(types: &[(u32, u32)], camera_bit: u8) {
         fake::reset();
         locations::reset();
         for a in [MGR, ENTRIES, KEYS, BITS, SLOT] {
@@ -547,6 +547,20 @@ mod tests {
         let slot = u64::from(layout::ROW_CAMERA % cap);
         fake::write_u32(KEYS + 4 * slot, layout::ROW_CAMERA);
         fake::write(BITS + slot, &[camera_bit]);
+    }
+
+    /// A game whose pause manager holds the type of that name, as [`types`] reads it.
+    pub(crate) fn hold(name: &[u8]) {
+        make_manager(&[(crate::flags::hash(name), 1)], 40);
+        for (location, addr) in [(Location::pause_request, 0x8100_0000), (Location::pause_release, 0x8100_0010)] {
+            fake::add_function(addr, |_| CallResult::default());
+            locations::set(location, addr);
+        }
+    }
+
+    /// The count of [`make_manager`]'s entry `i`, changed.
+    pub(crate) fn set_count(i: u64, count: u32) {
+        fake::write_u32(ENTRIES + 0x20 * i + 0x1c, count);
     }
 
     #[test]

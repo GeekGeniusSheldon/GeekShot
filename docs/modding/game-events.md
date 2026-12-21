@@ -13,19 +13,13 @@ import log from "longshot/log";
 
 mapLoading.on((e) => log.info(`leaving ${e.from ?? "the title screen"}`));
 mapLoaded.on((e) => log.info(`in ${e.map}`));
-saveWriting.on(() => log.info("the game is saving"));
+saveWriting.on(() => log.info("save request observed"));
 flagChanged.on((e) => log.info(`life ${e.previous} -> ${e.value}`), { flag: "PlayerStatus.Life" });
 ```
 
 ## When they come
 
-Each is seen at the frame's serial point after it happened, as the actors' and the items' events are, and they come
-last in the frame: after `update`, the other events, the frame's writes, `dev.reloading` and `stopping`
-(orders 20 to 24, 29 for songPlayed and 33 for flagsChanged, [the frame's order](api-schema.md#the-frames-order)). So:
-
-- a write a listener makes (`flags.set`, `player.set`) is made at the next frame's writes, one frame later than one
-  made in `update`;
-- a UI change a listener makes is drawn from the next frame on.
+The watched events run at the frame's event poll, after `update`. The game applies state writes queued by their listeners, such as `flags.set` and `player.set`, in the write phase after the script callbacks. The `textShown` filter runs earlier, before `update`. [The frame's order](api-schema.md#the-frames-order)
 
 ## mapLoading and mapLoaded
 
@@ -42,13 +36,9 @@ name list exists.
 
 ## saveWriting
 
-The game asked for a save: the player's, an autosave, or a Transition autosave the Insert menu leaves on (one it turns
-off is no save). It is told the frame after the request, while the game writes; whether the write succeeds is not
-told. Two requests in a frame are two events.
+`saveWriting` fires at the next event poll for each observed save request, including the player's, an autosave or a Transition autosave enabled in the Insert menu. The power menu uses the same request during play and while paused. The event carries only `{ frame }`. A request can be held back or discarded, so the event gives no confirmation that a write began or succeeded. The game's built-in System Save can write without an observed request.
 
-`storage.save`'s data goes with the save as it was when that frame began ([Storage](storage.md)): what belongs in this
-save must be in `storage.save` before, at `update`. `saveWriting` is for telling the player, or starting what comes
-after a save.
+Keep per-save data current in `storage.save` as the game changes, for example in an `update` listener. The storage service handles request snapshots before that frame's script callbacks, so data written in a `saveWriting` listener can miss the save that prompted it. [Save timing](storage.md#save-timing) describes which snapshot Longshot writes to the slot.
 
 ## paused
 
@@ -198,7 +188,7 @@ Ask `has()` first, as above.
 | A map loads | `game.setState({ mode: "loading" })`, frames, then `game.enterMap(map)`: `mapLoading` at the frame the mode became `loading`, `mapLoaded` at the frame after `enterMap` |
 | A map changes with no load | `game.enterMap(map)` alone: both in one frame |
 | The title screen | `game.toTitle()`: the next load's `from` is `null` |
-| A save | `game.saveGame(slot)`: `saveWriting` at the next frame |
+| A simulated save | `game.saveGame(slot)` reports a request and a completed save. The next frame delivers `saveWriting`. |
 | A flag changes | `game.setFlag(name, value)`: `flagChanged` at the next frame, for a listener that named it, and `flagsChanged` for a listener whose list (or prefix) names it (the flags set in one frame in one call); set the flag before the mod starts, or `on()` refuses the name, as the game does |
 | A song | `game.playSong(song, { source })` (`source` `"buttons"`, the default, or `"microphone"`): the running mods' flags bound to `"ocarina.sung"` set at once (the fake game has a content flag once a test sets it: `game.setFlag(name, false, { kind: "bool" })`), `songPlayed` at the next frame |
 | The game's pause | `game.setGamePaused(true)` (and `false`): `paused` with `game: true` (`false`) at the next frame; `state().mode` is set apart, with `game.setState` |

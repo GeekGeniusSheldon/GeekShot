@@ -29,6 +29,8 @@ use crate::layout as l;
 use crate::log;
 use game_core::lock;
 
+pub mod power;
+
 // ---- the caption manager, made for N slots (engine callbacks: the game makes it as it boots)
 
 /// `save.captionMgrSize` (replace `mov w0, #0xb8`): the size the manager is allocated with, room for two arrays of N
@@ -637,7 +639,7 @@ fn frame(g: &GuestCtx<'_>) -> u64 {
 }
 
 /// The current place's string (`saves.placeNow`), `None` when the call was refused.
-fn place_now(g: &mut GuestCtx<'_>, frame: u64) -> Option<String> {
+fn place_now(g: &mut impl call::Caller, frame: u64) -> Option<String> {
     let buf = frame + l::FRAME_PLACE;
     let data = frame + l::FRAME_PLACE_DATA;
     if !(mem::write::<u64>(buf, 0, data)
@@ -654,7 +656,7 @@ fn place_now(g: &mut GuestCtx<'_>, frame: u64) -> Option<String> {
 
 /// The clock's now as calendar fields (`saves.clockNow`, then `saves.calendar` over 1970-01-01, a Thursday, as the
 /// game fills it).
-fn clock_now(g: &mut GuestCtx<'_>, frame: u64) -> Option<[u32; 6]> {
+fn clock_now(g: &mut impl call::Caller, frame: u64) -> Option<[u32; 6]> {
     let secs = frame + l::FRAME_SECS;
     let cal = frame + l::FRAME_CAL;
     mem::write::<u64>(secs, 0, 0).then_some(())?;
@@ -715,7 +717,7 @@ fn auto_choice(
         let slot = if limit < 1 {
             -1 // (one slot with a heap: the manual save's)
         } else {
-            choose::choose_auto(recs, rq, now, usize::try_from(limit).unwrap_or(1), many_manual)
+            choose::choose_auto(recs, rq, now, usize::try_from(limit).unwrap_or(1), true)
         };
         Auto { slot, autos, limit }
     };
@@ -745,7 +747,7 @@ fn auto_choice(
             // With no free overflow slot, rotate an eligible existing autosave
             // across both pools. A protected list returns -1 and leaves the
             // first manual record intact, even below the configured limit.
-            if total == 0 { -1 } else { choose::choose_auto(&recs, rq, now, total, many_manual) }
+            if total == 0 { -1 } else { choose::choose_auto(&recs, rq, now, total, true) }
         });
     }
     if all.slot >= 0 && !in_room(all.slot) {
@@ -760,32 +762,58 @@ fn auto_choice(
 /// the game writes it (`req+0`, `req+4 = 3`), and the function returns. The game's own while the run's counts are the
 /// game's, or the manager is not ready, or a call is refused.
 pub fn on_choose_auto(cx: &mut SiteCx<'_, '_>) -> i32 {
-    if !config::on() {
+    let g = cx.guest();
+    let (req, fr) = (g.x(0), frame(g));
+    let watching = game_core::save_now::choosing(req);
+    if !config::on() && !watching {
         return 0;
     }
-    let g = cx.guest();
-    let req = g.x(0);
+    choose_for(g, req, fr, watching)
+}
+
+/// [`on_choose_auto`] for the request `req`, the game's functions called at `fr`: 1 when it is answered here.
+fn choose_for(g: &mut impl call::Caller, req: u64, fr: u64, watching: bool) -> i32 {
+    let store = |slot: i32| {
+        mem::write::<u32>(req, l::REQ_SLOT, slot as u32) && mem::write::<u8>(req, l::REQ_STATE, l::REQ_CHOSEN)
+    };
+    // No slot fits. The game asks again every frame until the request is answered, and refuses every later save
+    // meanwhile. The menu's own request is withdrawn; any other gets the game's own answer, -1.
+    let decline = || {
+        let withdrawn = watching && game_core::save_now::declined(req);
+        i32::from(withdrawn || store(-1) || watching)
+    };
+    // No answer from here: the game's own chooser, but never for the menu, since it can replace a second manual save.
+    let stand_aside = || if watching { decline() } else { 0 };
     let mgr = mem::read_ptr(Location::saves_manager.addr(), 0).unwrap_or(0);
     if req == 0 || !ready(mgr) {
-        return 0;
+        return stand_aside();
     }
     let n = config::slot_count() as usize;
     let many_manual = n as i32 > l::GAME_SLOTS;
-    let fr = frame(g);
-    let Some(place) = place_now(g, fr) else { return 0 };
-    let Some(date) = clock_now(g, fr) else { return 0 };
+    let Some(place) = place_now(g, fr) else { return stand_aside() };
+    let Some(date) = clock_now(g, fr) else { return stand_aside() };
     let now = Now { date, place };
     let rq = AutoReq {
-        near_place: mem::read::<u8>(req, l::REQ_FLAGS).unwrap_or(0) >> 4 & 1 != 0,
+        near_place: mem::read::<u8>(req, l::REQ_FLAGS).unwrap_or(0) & l::REQ_NEAR_PLACE != 0,
         window: mem::read::<u32>(req, l::REQ_WINDOW).unwrap_or(0),
     };
     let later = |a: u64| call::at_sp(g, Location::saves_dateLater, fr, &[a]).ok().map(|v| v & 1 != 0);
     let Some(Auto { slot, autos, limit }) = auto_choice(mgr, n, rq, &now, config::auto_limit(), many_manual, later)
     else {
-        return 0;
+        return stand_aside();
     };
-    if !(mem::write::<u32>(req, l::REQ_SLOT, slot as u32) && mem::write::<u8>(req, l::REQ_STATE, l::REQ_CHOSEN)) {
-        return 0; // (the request cannot be written: the game's own choice)
+    if !(0..n as i32).contains(&slot) {
+        return decline();
+    }
+    if watching {
+        if power::validate(mgr, slot).is_err() {
+            return decline();
+        }
+        if !game_core::save_now::chosen(req, || store(slot)) {
+            return 1;
+        }
+    } else if !store(slot) {
+        return 0;
     }
     log::say(format!(
         "save slots: an autosave into slot_{slot:02} ({autos} autosaves of {limit} kept, {n} slots; same-place {}, window {} s)",
@@ -797,17 +825,34 @@ pub fn on_choose_auto(cx: &mut SiteCx<'_, '_>) -> i32 {
 
 /// The slot the save list's player picked for the next manual save (-1: none, the game's rule). It stays until set
 /// again: the query can be asked more than once for one save. Any thread.
+#[cfg(not(test))]
 static PICKED: AtomicU32 = AtomicU32::new(u32::MAX);
+
+#[cfg(test)]
+thread_local! {
+    static PICKED: AtomicU32 = const { AtomicU32::new(u32::MAX) };
+}
+
+fn with_picked<T>(f: impl FnOnce(&AtomicU32) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        f(&PICKED)
+    }
+    #[cfg(test)]
+    {
+        PICKED.with(f)
+    }
+}
 
 /// Sets the picked slot (negative: none).
 pub fn set_picked(slot: i32) {
-    PICKED.store(if slot < 0 { u32::MAX } else { slot as u32 }, Ordering::Relaxed);
+    with_picked(|picked| picked.store(if slot < 0 { u32::MAX } else { slot as u32 }, Ordering::Relaxed));
 }
 
 /// The picked slot, -1 for none.
 #[must_use]
 pub fn picked() -> i32 {
-    match PICKED.load(Ordering::Relaxed) {
+    match with_picked(|picked| picked.load(Ordering::Relaxed)) {
         u32::MAX => -1,
         s => s as i32,
     }
@@ -1011,6 +1056,178 @@ mod tests {
     fn auto_slot(auto_limit: i32) -> i32 {
         let now = Now::default();
         auto_choice(MGR, 50, AutoReq::default(), &now, auto_limit, true, |_| Some(false)).expect("chosen").slot
+    }
+
+    mod power_rotation {
+        use super::*;
+        use game_core::{locations::fake as locations, save_now::Failure};
+        use host_sys::{call::CallResult, fake};
+
+        const SAVE_MGR: u64 = MGR + 0x4_8000;
+        const JOB: u64 = SAVE_MGR + 0x200;
+        const HOLDER: u64 = JOB + 0x100;
+        const PLACE: u64 = JOB + 0x200;
+        const COUNT: i32 = l::GAME_SLOTS;
+
+        fn bind(at: Location, offset: u64, f: impl Fn(&[u64]) -> CallResult + 'static) {
+            let addr = HOLDER + offset;
+            locations::set(at, addr);
+            fake::add_function(addr, f);
+        }
+
+        fn fixture(protect: bool) {
+            let mut lay: Vec<_> = (0..COUNT as u32).map(boot).collect();
+            lay[0].save = Some(0);
+            lay[1].save = Some(1);
+            lay[1].protect = protect;
+            manager(&lay);
+            locations::reset();
+            fake::set_own_sp(Some(SAVE_MGR + 0x1000));
+            locations::set(Location::saves_managerHolder, HOLDER);
+            assert!(mem::write(HOLDER, 0, HOLDER + 8));
+            assert!(mem::write(HOLDER, 8, HOLDER + 16));
+            assert!(mem::write(SAVE_MGR, 0x130, JOB));
+            bind(Location::saves_managerOf, 0x20, |args| {
+                assert_eq!(args[0], HOLDER + 16);
+                CallResult { x0: SAVE_MGR, ..CallResult::default() }
+            });
+            bind(Location::saves_pausedReady, 0x30, |args| {
+                assert_eq!(args[0], SAVE_MGR);
+                CallResult { x0: 1, ..CallResult::default() }
+            });
+            bind(Location::saves_placeNow, 0x40, |args| {
+                assert!(mem::write_bytes(mem::read_ptr(args[0], 0).unwrap(), 0, b"Village\0"));
+                CallResult::default()
+            });
+            bind(Location::saves_clockNow, 0x50, |_| CallResult::default());
+            bind(Location::saves_dateLater, 0x60, |_| CallResult::default());
+            let record = rec_at(1);
+            for (i, field) in [2026_u32, 12, 15, 12, 1, 40].into_iter().enumerate() {
+                assert!(mem::write(record, l::REC_DATE + i as u64 * 4, field));
+            }
+            assert!(mem::write(record, l::REC_PLACE, PLACE));
+            assert!(mem::write(record, l::REC_PLACE_CAP, 16_u32));
+            assert!(mem::write_bytes(PLACE, 0, b"Village\0"));
+        }
+
+        fn clock(hour: u32, minute: u32, second: u32) {
+            bind(Location::saves_calendar, 0x70, move |args| {
+                for (i, field) in [2026, 12, 15, 2, hour, minute, second].into_iter().enumerate() {
+                    assert!(mem::write(args[1], i as u64 * 4, field));
+                }
+                CallResult::default()
+            });
+        }
+
+        fn select() -> game_core::save_now::Check<i32> {
+            power::choose_slot(&mut call::OwnThread, MGR, COUNT, 6).map(|(slot, _)| slot)
+        }
+
+        #[test]
+        fn live_window_reuses_a_recent_autosave_before_using_a_free_slot() {
+            fixture(false);
+            for (window, hour, minute, second, slot) in [
+                (30_u32, 12, 2, 9, 1),
+                (30, 12, 2, 10, 2),
+                (5, 12, 1, 44, 1),
+                (5, 12, 1, 45, 2),
+                (0, 12, 1, 40, 2),
+                (3600, 13, 1, 41, 2),
+            ] {
+                assert!(mem::write(JOB, l::REQ_WINDOW, window));
+                clock(hour, minute, second);
+                assert_eq!(select(), Ok(slot), "{window}s at {hour:02}:{minute:02}:{second:02}");
+            }
+        }
+
+        #[test]
+        fn live_window_reuses_a_recent_autosave_when_the_free_slot_is_reserved() {
+            fixture(false);
+            set_picked(2);
+            assert!(mem::write(JOB, l::REQ_WINDOW, 30_u32));
+
+            clock(12, 2, 9);
+            let reused = select().unwrap();
+            assert_eq!(reused, 1);
+            assert_eq!(power::destination(MGR, reused, COUNT), Ok((1, true)));
+
+            clock(12, 2, 10);
+            let free = select().unwrap();
+            assert_eq!(free, 2);
+            assert_eq!(power::validate(MGR, free), Err(Failure::NoSlot("slot reserved for a manual save")));
+        }
+
+        #[test]
+        fn same_place_bit_can_reuse_a_protected_autosave_with_a_zero_window() {
+            fixture(true);
+            clock(12, 1, 45);
+            assert_eq!(select(), Ok(2));
+            assert!(mem::write(JOB, l::REQ_FLAGS, 0x10_u8));
+            assert_eq!(select(), Ok(1));
+        }
+
+        /// The scheduler runs the chooser again each frame while the request stays at stage two, and every later save
+        /// waits behind it.
+        #[test]
+        fn an_autosave_with_no_eligible_slot_is_answered_as_the_game_answers_it() {
+            fixture(false);
+            clock(12, 2, 0);
+            locations::set(Location::saves_manager, HOLDER + 0x18);
+            assert!(mem::write(HOLDER, 0x18, MGR));
+            for slot in 0..COUNT as u64 {
+                assert!(
+                    mem::write(rec_at(slot), l::REC_USABLE, 1_u8) && mem::write(rec_at(slot), l::REC_AUTOSAVE, 0_u8)
+                );
+            }
+            assert!(mem::write(JOB, l::REQ_STATE, 2_u8));
+            assert_eq!(choose_for(&mut call::OwnThread, JOB, SAVE_MGR + 0x400, false), 1);
+            assert_eq!(mem::read::<u32>(JOB, l::REQ_SLOT), Some(u32::MAX));
+            assert_eq!(mem::read::<u8>(JOB, l::REQ_STATE), Some(l::REQ_CHOSEN));
+        }
+
+        #[test]
+        fn unreadable_or_busy_native_jobs_cannot_choose_a_power_save_slot() {
+            fixture(false);
+            clock(12, 2, 0);
+            assert!(mem::write(JOB, l::REQ_FLAGS, 1_u8));
+            assert_eq!(select(), Err(Failure::Pending));
+            const SHORT_JOB: u64 = MGR + 0x6_0000;
+            fake::map(SHORT_JOB, 8);
+            assert!(mem::write(SAVE_MGR, 0x130, SHORT_JOB));
+            assert!(matches!(select(), Err(Failure::Unavailable(_))));
+        }
+    }
+
+    #[test]
+    fn a_manual_save_is_never_the_menu_s_destination() {
+        for (n, slot) in [(6, 2), (50, 6)] {
+            for master in [false, true] {
+                let mut lay = (0..n).map(boot).collect::<Vec<_>>();
+                let file = crate::files::file_slot(master, slot as u32);
+                for (save, want) in [(None, Some(false)), (Some(1), Some(true)), (Some(0), None)] {
+                    lay[slot].save = save;
+                    manager_in(&lay, master);
+                    assert_eq!(power::destination(MGR, slot as i32, n as i32).ok(), want.map(|e| (file, e)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_six_slot_autosave_preserves_every_manual_record() {
+        for mq in [false, true] {
+            let mut lay = (0..6).map(boot).collect::<Vec<_>>();
+            for r in &mut lay {
+                r.save = Some(0);
+            }
+            manager_in(&lay, mq);
+            let select =
+                || auto_choice(MGR, 6, AutoReq::default(), &Now::default(), 6, false, |_| Some(false)).unwrap().slot;
+            assert_eq!(select(), -1);
+            lay[3].save = None;
+            manager_in(&lay, mq);
+            assert_eq!(select(), 3);
+        }
     }
 
     #[test]

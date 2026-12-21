@@ -18,15 +18,13 @@ is [Game events](../../modding/game-events.md) in the modding docs.
 ## Reads and events
 
 Every read is bounded (game-core's, never a fault), made on the main thread at the acquire phase, and carries the frame it was
-made in. The events are polled once a frame while a mod listens; with no listener every watch is off and nothing of the
-game is read.
+made in. While a mod listens, the service polls the corresponding watch once per frame. The storage service handles saves independently of the script event watches.
 
 - **A map load** is the game's flag `Sequence_IsLoadingBanc` going on and off again, the map being
   `Sequence_CurrentBanc` (both read by `game_core::state`). The map left is the last one read while nothing loaded and the
   game was not on the title screen. A load that starts and ends between two polls, or a map changed with no load
   seen, is told as both events.
-- **A save request** is the save manager's, at the site `save.request` (past the Transition autosave's suppression):
-  counted on the game's thread (`game_core::watch::note_save`) and taken at the next poll.
+- **`saveWriting`** counts the save manager's requests, at its `save.request` hook after the Transition autosave check. A power menu save is one of them, during play and while paused. `game_core::watch::note_save` counts each observation while the watch is on. `Services::game_events_step` emits one event per count at the next poll. The count can include requests that never reach a write. Saves through the game's built-in System tab can write without incrementing it.
 - **A watched flag** (up to 1,024, `game_core::watch::FLAGS_MAX`, `flagChanged`'s and `flagsChanged`'s together) is
   read by its hash through `game_core::flags` once a poll and compared with the last read. The game's flags have many
   writers on many threads, so no writer is hooked: a change and its change back between two polls are not seen. The
@@ -35,6 +33,12 @@ game is read.
   with a payload of its own, the changes of its list (`ScriptHost::fire_each`).
 - **`paused`** reads the game's pause manager: the pause menu's types and the game over screen's are what its `game`
   means. Loads, warps and cutscenes pause too, and are not `paused`.
+
+## Save storage
+
+The storage service processes request and file observations before the frame's script callbacks. A request supplies a snapshot for ten seconds, which the progress file's open within that time claims. Without one, storage uses the working data at the successful close of `progress.sav`, preserving outgoing data first if a load or return to title intervenes. A power menu request that is withdrawn before any write takes its snapshot back.
+
+The host distinguishes closing `progress.sav` from publishing that write with its matching `caption.sav`. Storage queues the separate mod file writes for the destination slot after publication. The frame's `saveWriting` callbacks run independently of this queue and its worker. [Save timing](../../modding/storage.md#save-timing) describes the behavior mods can rely on.
 
 ## The time of day, the wallet and Link's velocity
 

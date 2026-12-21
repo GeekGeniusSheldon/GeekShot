@@ -38,19 +38,24 @@ pub fn zs_write(path: &Path, data: &[u8]) -> bool {
     unsafe { crate::host::hos_zs_write(p.as_ptr(), data.as_ptr(), data.len()) != 0 }
 }
 
-/// The save folder's host path (`/` separators), `None` before the game mounted it. Acquires the shared save lock.
-#[must_use]
-pub fn save_root() -> Option<String> {
+/// Inspect the active game save folder while other save changes wait.
+pub fn with_save_root<T>(inspect: impl FnOnce(&Path) -> T) -> Option<T> {
+    struct Held;
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // SAFETY: pairs with the successful lookup on this thread.
+            unsafe { crate::host::hos_fs_save_end() };
+        }
+    }
     let mut buf = vec![0 as core::ffi::c_char; 4096];
-    // SAFETY: buf is writable for its length; the host holds the save folder until hos_fs_save_end.
-    if unsafe { crate::host::hos_fs_save_root(buf.as_mut_ptr(), buf.len()) } == 0 {
+    // SAFETY: buf is writable for its length.
+    if unsafe { crate::host::hos_fs_game_save_root(buf.as_mut_ptr(), buf.len()) } == 0 {
         return None;
     }
+    let _held = Held;
     // SAFETY: the host wrote a NUL-terminated path into buf.
     let root = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().replace('\\', "/");
-    // SAFETY: pairs the hos_fs_save_root above.
-    unsafe { crate::host::hos_fs_save_end() };
-    Some(root)
+    Some(inspect(Path::new(&root)))
 }
 
 /// Generation of the active writable save mount. Zero means no mount has been identified.

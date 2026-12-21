@@ -4,7 +4,7 @@ Keeps a journal in the log of the game's moments ([The game's moments](../../gam
 when it happens rather than found by reading the state every frame:
 
 - each map entered, with the map left and how long the load took (`mapLoading`, `mapLoaded`);
-- each save, with the maps entered since the last one (`saveWriting`);
+- each observed save request, with the maps entered since the previous request (`saveWriting`);
 - a heart or more lost at once, and 50 rupees or more gained (`flagChanged` on `PlayerStatus.Life` and
   `PlayerStatus.CurrentRupee`, one listener each: the game reads only the flags a listener names). The flags, how much
   each must change and the line it gives are [data/watch.json](data/watch.json)'s, which the script imports as a JSON

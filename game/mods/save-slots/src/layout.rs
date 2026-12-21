@@ -101,6 +101,8 @@ pub const REQ_STATE: u64 = 4;
 pub const REQ_CHOSEN: u8 = 3;
 /// Bit 4: the same-place rule.
 pub const REQ_FLAGS: u64 = 5;
+/// The autosave request can reuse a protected save at the current place.
+pub const REQ_NEAR_PLACE: u8 = 1 << 4;
 /// Seconds within the same hour that a save counts as the same one.
 pub const REQ_WINDOW: u64 = 12;
 
@@ -223,10 +225,6 @@ pub const TITLE_PATH: &str = "T_Title_00";
 pub const MGR_INDEX: u64 = 0x48;
 /// The index's find (vtable byte offset): (index, hash) to a screen's number.
 pub const INDEX_FIND: u64 = 0x50;
-/// The manager's screen count (u32).
-pub const MGR_COUNT: u64 = 0x8;
-/// The manager's screens (a pointer each).
-pub const MGR_SCREENS: u64 = 0x10;
 /// A screen's open (vtable byte offset): (screen, 1), as SeqExecuteOpenScreen's enter calls it.
 pub const SCREEN_OPEN: u64 = 0x28;
 /// A screen's close (vtable byte offset): (screen, -1), as SeqExecuteCloseAndUnloadScreen's update calls it.
@@ -237,8 +235,6 @@ pub const SCREEN_HELD: u64 = 0x1ae;
 pub const SCREEN_HELD_BIT: u16 = 0x200;
 /// The UI module's screen loader.
 pub const UI_LOADER: u64 = 0xf0;
-/// The confirm's mode (u32: 0 save, 1 load), as SetSaveLoadScreen sets it.
-pub const CONFIRM_MODE: u64 = 0x2ac;
 /// Whether the confirm is the title's (u8), as SetSaveLoadScreen sets it.
 pub const CONFIRM_IS_TITLE: u64 = 0x2b0;
 

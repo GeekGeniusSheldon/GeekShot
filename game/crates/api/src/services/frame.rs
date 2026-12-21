@@ -128,7 +128,10 @@ impl Services {
         // (the frame's end)
         game_sites::cost_step!("services.rules", self.rules_step(main));
         game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));
-        game_sites::cost_step!("services.save_now", game_core::save_now::step(&mut game_core::call::OwnThread));
+        game_sites::cost_step!(
+            "services.save_now",
+            game_core::save_now::step(&mut game_core::call::OwnThread, || self.storage.get_mut().save_receipt())
+        );
         game_sites::cost_step!("services.world", self.world_step(main));
         // (the map layers that changed this frame handed to the game side)
         game_sites::cost_step!("services.map_layers", self.map_frame_end(main));

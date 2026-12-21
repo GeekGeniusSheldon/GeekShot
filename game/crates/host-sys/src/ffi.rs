@@ -228,7 +228,9 @@ unsafe extern "C" {
     /// host/nn_fs.c: the save folder's host path into `out`, held until `hos_fs_save_end`: 1, or 0 before the game
     /// mounted it.
     pub fn hos_fs_save_root(out: *mut c_char, cap: usize) -> c_int;
-    /// host/nn_fs.c: lets go of what `hos_fs_save_root` held.
+    /// host/nn_fs.c: pin the active game save folder for slot inspection, including an in-place mount.
+    pub fn hos_fs_game_save_root(out: *mut c_char, cap: usize) -> c_int;
+    /// host/nn_fs.c: release either successful save root lookup.
     pub fn hos_fs_save_end();
     /// host/nn_fs.c: the 32-character UID of the last writable account save mount, available during shutdown.
     pub fn hos_fs_save_user(out: *mut c_char, cap: usize) -> c_int;
@@ -790,6 +792,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_zs_content_size(_: *const c_char) -> u64 { 0 }
     pub unsafe extern "C" fn hos_zs_write(_: *const c_char, _: *const u8, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_fs_save_root(_: *mut c_char, _: usize) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_fs_game_save_root(_: *mut c_char, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_fs_save_end() {}
     pub unsafe extern "C" fn hos_fs_save_user(_: *mut c_char, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_fs_save_mount() -> u64 { 0 }

@@ -422,6 +422,24 @@ mod tests {
         Now { date: [2026, 5, 10, 12, 30, 0], place: "Kakariko".to_owned() }
     }
 
+    #[test]
+    fn reuse_window_is_evaluated_when_the_chooser_runs() {
+        let slots = [rec(0, 1, 9, 0, 0, 0), rec(1, 0, 9, 0, 0, 0), rec(2, 1, 10, 12, 30, 0), none(3), none(4), none(5)];
+        let choose = |age, window| {
+            let mut time = now();
+            time.date[5] = age;
+            choose_auto(&slots, AutoReq { near_place: false, window }, &time, 5, true)
+        };
+        assert_eq!(choose(4, 0), 3);
+        assert_eq!(choose(4, 30), 2);
+        assert_eq!(choose(29, 30), 2);
+        assert_eq!(choose(30, 30), 3);
+        assert_eq!(choose(35, 30), 3);
+        assert_eq!(choose(35, 40), 2);
+        // A request held for two seconds crosses the boundary.
+        assert_eq!((choose(29, 30), choose(31, 30)), (2, 3));
+    }
+
     /// The game's answer at 6: the port with the game's parameters, checked against the model.
     fn game_auto(r: &[Rec], near: bool, window: u32, now: &Now) -> i32 {
         let q = AutoReq { near_place: near, window };

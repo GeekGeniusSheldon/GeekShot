@@ -9,16 +9,17 @@
 //! (the label's pane set through `saves.layoutSetText`). Stock tabs set their own counts. Registered pages borrow
 //! System's overlay state, so the mod puts the guide count back while one of their pages owns the controls.
 //!
-//! X on the tab (the pad as the game was given it): a flag for the next Save, the focus put on the System page's Save
-//! button (the game's focus setter), and A tapped: the game's Save starts. The System page's buttons are `Pa_Button_00`
-//! (Save), `01` (Load), ... 0x2c8 bytes apart, and none of them is in the pause menu's list of entries: the Save button
-//! is found from the one the pause menu focuses on the System tab (`menu.focus`, the core's), by its name. At its start ([`crate::menu`]'s
-//! `save.listBegin`) the flag skips the list and picks the lowest free slot for the confirm to save into.
+//! On System, X focuses Save. While the player still holds X, the input filter routes it to the focused Save
+//! button as Select. Only that activation can pick a free slot when the Save sequence begins. An ordinary Select
+//! cancels the shortcut, including when the game declined to start Save on the same page.
+//!
+//! The System buttons are consecutive objects named Pa_Button_00 (Save), Pa_Button_01 (Load) and so on. They
+//! do not appear in the pause menu's list of entries. The focus handler finds Save from a known button by name.
 //!
 //! With every slot of the quest held there is no new save to make: the prompt is not shown and X does nothing (Save,
 //! with its list, saves over one).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use game_core::call;
 use game_core::locations::Location;
@@ -48,8 +49,12 @@ const SAVE_BUTTON: &str = "Pa_Button_00";
 /// Between two of the System page's buttons.
 const BUTTON_STRIDE: u64 = 0x2c8;
 
-/// The next Save is a Save as New (set at X, taken at the Save's start).
-static ASKED: AtomicBool = AtomicBool::new(false);
+/// The menu thread focuses Save. Only a subsequent read of that same X press can select it.
+const IDLE: u8 = 0;
+const FOCUSED: u8 = 1;
+const SELECTED: u8 = 2;
+const RELEASED: u8 = 3;
+static SHORTCUT: AtomicU8 = AtomicU8::new(IDLE);
 /// X as the last look saw it.
 static X_BEFORE: AtomicBool = AtomicBool::new(false);
 /// The pause overlay's state at its last update (u32::MAX none), for the tab's own X.
@@ -64,7 +69,30 @@ static SAVE: AtomicU64 = AtomicU64::new(0);
 /// Takes the Save as New asked for the Save that begins now.
 #[must_use]
 pub fn take_asked() -> bool {
-    ASKED.swap(false, Ordering::AcqRel)
+    matches!(SHORTCUT.swap(IDLE, Ordering::AcqRel), SELECTED | RELEASED)
+}
+
+fn cancel() {
+    SHORTCUT.store(IDLE, Ordering::Release);
+}
+
+/// Route the held shortcut only while it owns System's controls. Never queue a press.
+/// A fresh Select or Back belongs to the player even if the previous Save never opened.
+pub fn route_buttons(buttons: u64, left: u64) -> u64 {
+    let state = SHORTCUT.load(Ordering::Acquire);
+    if state == IDLE {
+        return buttons;
+    }
+    let x = 1 << l::PAD_X;
+    let next = match (state, buttons | left) {
+        (FOCUSED | SELECTED, held) if held == x => SELECTED,
+        (SELECTED | RELEASED, 0) => RELEASED,
+        _ => IDLE,
+    };
+    if SHORTCUT.compare_exchange(state, next, Ordering::AcqRel, Ordering::Acquire).is_ok() && next == SELECTED {
+        return 1 << l::PAD_A;
+    }
+    buttons
 }
 
 fn text(a: u64, max: usize) -> Option<String> {
@@ -107,6 +135,19 @@ fn room() -> bool {
     crate::slots::has_free(crate::slots::caption_manager()) != Some(false)
 }
 
+fn available(g: &mut GuestCtx<'_>) -> bool {
+    game_core::save_now::restricted(g) == Some(false) && game_core::state::event() == Some(false)
+}
+
+/// A menu can close without the game ever starting Save.
+pub(super) fn observe_pause() {
+    if SHORTCUT.load(Ordering::Acquire) != IDLE
+        && game_core::pause::types() != Some(game_core::pause::PauseType::Game.bit())
+    {
+        cancel();
+    }
+}
+
 /// Whether the overlay's third guide is shown (its pane's flags, bit 0).
 fn prompt_shown(overlay: u64) -> bool {
     mem::read_ptr(overlay, OVERLAY_GUIDES)
@@ -137,8 +178,10 @@ fn show_prompt(g: &mut GuestCtx<'_>, overlay: u64) {
 
 fn update_prompt(g: &mut GuestCtx<'_>, overlay: u64, state: u32) {
     if state != STATE_SYSTEM {
+        cancel();
         let _ = PROMPT_OVERLAY.compare_exchange(overlay, 0, Ordering::Relaxed, Ordering::Relaxed);
-    } else if pause_pages::custom_controls_active() {
+    } else if pause_pages::custom_controls_active() || !available(g) {
+        cancel();
         if PROMPT_OVERLAY.load(Ordering::Relaxed) == overlay
             && (pause_pages::footer_replaced(overlay)
                 || !prompt_shown(overlay)
@@ -179,6 +222,9 @@ pub fn on_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
         if mem::read::<u64>(screen, 0) == Some(Location::saves_pauseMenuVtable.addr())
             && let Some(save) = button_name(button).and_then(|name| save_from(button, &name))
         {
+            if button != save {
+                cancel();
+            }
             SAVE.store(save, Ordering::Relaxed);
         }
     }
@@ -197,20 +243,30 @@ pub fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
                 STATE.store(state, Ordering::Relaxed);
                 update_prompt(g, screen, state);
             }
-            Some(vt) if vt == Location::saves_pauseMenuVtable.addr() && vt != 0 => x_on_tab(g, screen),
+            Some(vt) if vt == Location::saves_pauseMenuVtable.addr() && vt != 0 => {
+                x_on_tab(g, screen, host_sys::input::buttons_given());
+            }
             _ => {}
         }
     }
     cx.next()
 }
 
-fn x_on_tab(g: &mut GuestCtx<'_>, menu: u64) {
-    let x = host_sys::input::buttons_given() >> l::PAD_X & 1 != 0;
+fn x_on_tab(g: &mut GuestCtx<'_>, menu: u64, buttons: u64) {
+    let x = buttons & (1 << l::PAD_X) != 0;
     let pressed = x && !X_BEFORE.swap(x, Ordering::Relaxed);
-    if !x {
+    if !x && SHORTCUT.load(Ordering::Acquire) != SELECTED {
         X_BEFORE.store(false, Ordering::Relaxed);
     }
-    if !pressed || STATE.load(Ordering::Relaxed) != STATE_SYSTEM || pause_pages::custom_controls_active() {
+    if !pressed
+        || buttons != 1 << l::PAD_X
+        || STATE.load(Ordering::Relaxed) != STATE_SYSTEM
+        || pause_pages::custom_controls_active()
+    {
+        return;
+    }
+    cancel();
+    if !available(g) {
         return;
     }
     if !room() {
@@ -226,8 +282,60 @@ fn x_on_tab(g: &mut GuestCtx<'_>, menu: u64) {
         log::say("save as new: the Save button did not take the focus".to_owned());
         return;
     }
-    ASKED.store(true, Ordering::Release);
-    // (A once the focus has landed, as the menus' mouse taps it after moving the focus)
-    host_sys::input::tap("0.05:A/80");
+    SHORTCUT.store(FOCUSED, Ordering::Release);
     log::say("save as new: asked (X on the System tab)".to_owned());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_shortcut_cannot_redirect_the_next_ordinary_save() {
+        use host_sys::{call::CallResult, fake};
+
+        fake::reset();
+        game_core::locations::fake::reset();
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = GuestCtx::new(&mut raw);
+
+        // X requested a new slot, but the game never entered the Save sequence.
+        SHORTCUT.store(SELECTED, Ordering::Release);
+        update_prompt(&mut g, 0x8600_0000, 0);
+        assert!(!take_asked(), "an ordinary Save after leaving System inherited the earlier X");
+
+        // The button can take focus even when we cannot establish that Save is available.
+        let button = 0x8600_1000;
+        fake::map(button, 256);
+        fake::write_u64(button + 0x18, button + 128);
+        assert!(mem::write_bytes(button, 128, b"Pa_Button_00\0"));
+        fake::add_function(game_core::layout::menus::FOCUS_SET.0, |_| CallResult { x0: 1, ..CallResult::default() });
+        STATE.store(STATE_SYSTEM, Ordering::Relaxed);
+        SAVE.store(button, Ordering::Relaxed);
+        x_on_tab(&mut g, button + 64, 1 << l::PAD_X);
+        assert!(!take_asked());
+        assert!(fake::taps().is_empty());
+
+        let x = 1 << l::PAD_X;
+        let a = 1 << l::PAD_A;
+        let b = 1 << l::PAD_B;
+        for other in [0, a, b, x | a] {
+            SHORTCUT.store(FOCUSED, Ordering::Release);
+            assert_eq!(route_buttons(other, 0), other);
+            assert!(!take_asked());
+        }
+        for other in [a, b] {
+            SHORTCUT.store(FOCUSED, Ordering::Release);
+            assert_eq!(route_buttons(x, 0), a);
+            assert_eq!(route_buttons(0, 0), 0);
+            assert_eq!(route_buttons(other, 0), other);
+            assert!(!take_asked(), "the game refused X on the same page");
+        }
+        SHORTCUT.store(FOCUSED, Ordering::Release);
+        assert_eq!(route_buttons(x, 0), a);
+        assert_eq!(route_buttons(0, 0), 0);
+        assert!(take_asked());
+        assert!(!take_asked());
+        assert!(fake::taps().is_empty());
+    }
 }

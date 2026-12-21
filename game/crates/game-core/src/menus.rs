@@ -1766,6 +1766,31 @@ pub fn pause_page_covered() -> bool {
     })
 }
 
+/// The manual Save confirmation owns the game's prepared caption until the screen is unloaded.
+/// An autosave in the meantime would replace that caption, including its manual-save marker.
+/// None while the loaded screen directory cannot be read.
+pub(crate) fn manual_save_confirmation() -> Option<bool> {
+    // The directory and screens can be released on another guest thread.
+    let ptr = |base, offset| mem::copy::<u64>(base, offset).filter(|&p| p != 0 && p.is_multiple_of(8));
+    let holder = ptr(crate::locations::Location::saves_screenMgrRef.addr(), 0)?;
+    let manager = ptr(holder, 0)?;
+    let count = layout::SCREEN_MGR_COUNT.copy(manager).filter(|&n| n <= 256)?;
+    if count == 0 {
+        return Some(false);
+    }
+    let screens = ptr(manager, layout::SCREEN_MGR_SCREENS.offset())?;
+    for i in 0..u64::from(count) {
+        let screen = mem::copy::<u64>(screens, 8 * i)?;
+        if screen != 0
+            && mem::copy::<u64>(screen, 0)? == layout::SAVE_CONFIRM_VTABLE
+            && layout::SAVE_CONFIRM_MODE.copy(screen)? == 0
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 impl Screens {
     /// The screen's place, or the place of the one gone longest, made anew for it.
     fn place(&mut self, screen: u64, now: i64) -> usize {

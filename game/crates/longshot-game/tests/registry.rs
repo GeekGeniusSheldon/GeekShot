@@ -59,18 +59,16 @@ fn the_cargo_lists_are_the_mods_folders() {
     assert_eq!(deps, mods, "longshot-game's [dependencies]");
 }
 
-/// The game makes no native mod but through the registry: its sources name a mod's crate only for that mod's own
-/// bridge to the host (the controllers' reads, the widescreen picture and the scene's world, the sun shadows' size for the render targets' pool, the cheats' commands and Mods tab rows, the button
-/// prompts' files and memory pool from the host, the HDR curve for shader preparation, the old option numbers),
-/// never its constructor; a new bridge is added here.
+/// Only the registry constructs native mods. List each bridge to a mod crate here.
 #[test]
 fn the_game_reaches_the_mods_crates_through_the_registry() {
     const BRIDGES: [(&str, &[&str]); 6] = [
         ("cheats.rs", &["cheats"]),
-        ("input.rs", &["cheats", "damage"]),
+        ("input.rs", &["cheats", "damage", "save_slots"]),
         ("mods_host.rs", &["cheats"]),
         ("programs.rs", &["hdr"]),
         ("prompts.rs", &["prompts"]),
+        ("registry.rs", &["save_slots"]),
         ("sysmods.rs", &["controls", "scene", "shadows", "sprint_walk", "widescreen"]),
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -90,9 +88,20 @@ fn the_game_reaches_the_mods_crates_through_the_registry() {
         for c in named(&text, "sysmod_") {
             assert!(allowed.contains(&c.as_str()), "src/{rel} names sysmod_{c}: reach it through the registry");
             assert!(
-                !text.contains(&format!("sysmod_{c}::new")),
+                !named(&text, &format!("sysmod_{c}::")).contains("new"),
                 "src/{rel}: sysmod_{c}'s constructor is the registry's"
             );
+            if c == "save_slots" {
+                let bridge = match rel.as_str() {
+                    "input.rs" => "::newsave::route_buttons(",
+                    "registry.rs" => "::install_power_save;",
+                    _ => unreachable!("the Save Slots bridges are listed above"),
+                };
+                assert!(
+                    text.split("sysmod_save_slots").skip(1).all(|s| s.starts_with(bridge)),
+                    "src/{rel} may only use the declared Save Slots bridge"
+                );
+            }
             seen.push(rel.clone());
         }
     }

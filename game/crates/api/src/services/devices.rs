@@ -255,7 +255,14 @@ impl Devices {
                 host_sys::movies::record(!recording);
             }
             // (asked after the options file is written and the pipeline cache saved: settings-host's restart_now)
-            "save" => game_core::save_now::ask(),
+            "save" => game_core::save_now::ask(game_core::save_now::Intent::Save),
+            "save_power" => game_core::save_now::ask(game_core::save_now::Intent::SaveThenExit),
+            key if key.starts_with("cancel_save_power/") => {
+                let Some(run) = key.strip_prefix("cancel_save_power/").and_then(|id| id.parse().ok()) else {
+                    return false;
+                };
+                game_core::save_now::cancel_power(run);
+            }
             "restart" => host::window_restart(),
             "quit" => host::window_quit(),
             _ => return false,

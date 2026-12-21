@@ -7,10 +7,7 @@ script may. A player who keeps one save sees nothing change.
 
 ## What the player sees
 
-- **Pause > System tab**: beside the game's prompts, **X Save as New** (Space on the keyboard), shown whenever the tab
-  is open and a new save has a slot to go into (while some caption records have no heap, below, the slots with one and
-  the autosaves' room kept). X saves the game into a new slot through the game's own Save (its confirm, its picture).
-  With no such slot there is no prompt and X does nothing: Save, with its list, saves over one.
+- **Pause > System tab** shows **X Save as New** (Space on the keyboard) when the safety check passes, no event is active and a manual slot is available. X opens the game’s own confirmation for a free slot. If the game refuses the shortcut, the next ordinary Save still uses the usual manual save or list.
 - **Pause > Save** with none or one manual save is the game's own: the confirm, the one save overwritten. With two or
   more it opens the save list: the manual saves, newest first, the cursor on the newest. Its prompts are the System
   tab's, in its order: **A Select** on a save, **B Back**, **X Save as New** while a new save has a slot. A and X open the
@@ -91,6 +88,7 @@ largest output) none of this limits anything: every slot is the choosers'.
 | The list's background kept in place as the cards scroll | [`src/pin.rs`](src/pin.rs) |
 | Save as New on the pause menu's System tab: its prompt, X | [`src/newsave.rs`](src/newsave.rs) |
 | Which folder each slot is | [`src/files.rs`](src/files.rs) |
+| Power menu slot checks | [`src/slots/power.rs`](src/slots/power.rs) |
 | What runs at each site | [`src/hooks.rs`](src/hooks.rs) |
 | The build's fields, hashes and numbers | [`src/layout.rs`](src/layout.rs) |
 
@@ -99,12 +97,11 @@ a caption heap are engine callbacks (installed at the game side's start, `longsh
 manager's read the autosave count from the options file as the game side read it
 (`api::settings::options::early_line`) and only when the loader's scan loads the mod in this run
 (`api::system::loads_at_start`). The three folder sites are engine callbacks for the same reason: the game names its
-files from its boot on. The choosers and the refresh are engine callbacks too (outcome sites); they stand
-aside while the run's counts are the game's. The save list's sites take the mod's handlers while it runs.
+files from its boot on. The choosers and caption refresh also run as engine callbacks. Even with the default slot count, the autosave chooser checks power menu requests so the game cannot overwrite a second manual save. The save list uses the mod's handlers while the mod runs.
 
 ## The game's functions it touches (build e0f3ccfa)
 
-The sites, all the mod's own ([`sites.toml`](sites.toml), each row's comment says how it is found):
+The mod declares these sites in [`sites.toml`](sites.toml).
 
 | Site | The game's function | Form | What the mod does there | Why |
 |---|---|---|---|---|
@@ -129,13 +126,15 @@ The sites, all the mod's own ([`sites.toml`](sites.toml), each row's comment say
 | `save.listAnimSkip` | `f_832e88f0`, SeqExecuteWaitScreenAnimEnd's update | entry, can return (engine) | a wait for the confirm's animations ends while the list is open | the list plays none of them |
 | `save.listWaitUpdate` | `f_832e8e10`, SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's update | entry, can return (engine) | held while the list and the confirm change places in the one Save, then the wait entered again on the new screen (`src/switch.rs`); the confirm's Back starts the change back | Save.module waits on one screen and has no way back from its confirm |
 | `save.listClose` | `f_832dc130`, SeqExecuteCloseAndUnloadScreen's update | after its hash's load (handler) | the list's hash; the Save is over, the prompts with it; the confirm the list handed over to, closing after its save, ends it the same way | |
+| `save.fileSlot` | `f_811f4910` | replace the slot store | Store the mapped folder number. | The writer needs a folder number. |
+| `save.fileSlotOther` and `save.fileSlotThird` | `f_80cdc350` and `f_832e1db0` | replace the slot store | Store the mapped folder number and clear the quest flag used by the next store. | The mapped number already includes the quest offset. |
 
 The core's sites it handles too (for the list's background and Save as New):
 
 | Site | The game's function | What the mod does there | Why |
 |---|---|---|---|
 | `menu.update` | `f_802f1380`, every menu screen's update | on a list screen first seen, finds its panel `P_ListBg_00` by name and keeps its own y at rest | the layout moves the panel with the scroll (its own y 1320 plus ~436 an entry): no code of the list's names it |
-| `menu.update` (the pause menu) | `f_802f1380` | on the pause overlay at the System tab (its state 8), the third guide shown and filled: X, "Save as New"; on the pause menu, X there: the focus on Save, A tapped, the next Save a new one | the System tab's prompts are the pause overlay's guides (`MenuOverlay_00`, up to 5; the tab shows 2) |
+| `menu.update` (the pause menu) | `f_802f1380` | Check the game’s save restriction and event state before showing the X prompt and again on activation. Focus Save and route the held X press to Select. | A queued press could reach a different screen or redirect a later ordinary Save. |
 | `menu.focus` | `f_802ed660`, the pause menu's handler of a button getting the focus | the System page's Save button kept (`Pa_Button_00`, found from any `Pa_Button_NN`, 0x2c8 bytes apart) | its buttons are not in the pause menu's list of entries |
 | `ui.paneDirty` | `f_8154caa0`, a pane's transform about to be remade (the core's since the save slots mod uses it beside the Widescreen mod, whose handler runs first) | that panel's own y put back to rest, its layout's and its own name checked first | the panel is made for the game's few saves: past them the list scrolled beyond its bottom edge |
 

@@ -40,7 +40,7 @@ export default {
     assert.match(info(game)[0], /^entered ExampleField \(/);
   },
 
-  "a save names the maps entered since the last one": async (game, assert) => {
+  "a save request names the maps entered since the previous request": async (game, assert) => {
     flags(game).enterMap("ExampleField");
     await game.frames(1);
     game.enterMap("ExampleVillage");
@@ -51,8 +51,8 @@ export default {
     await game.frames(1);
     game.saveGame(0);
     await game.frames(1);
-    assert.deepEqual(info(game).slice(2), ["saved: 2 maps since the last save: ExampleVillage, ExampleCave",
-      "saved: 0 maps since the last save"]);
+    assert.deepEqual(info(game).slice(2), ["save request: 2 maps entered (ExampleVillage, ExampleCave)",
+      "save request: 0 maps entered"]);
   },
 
   "the flags it names, told on a change: a heart lost at once, 50 rupees gained": async (game, assert) => {

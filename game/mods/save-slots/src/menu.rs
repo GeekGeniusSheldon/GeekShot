@@ -820,13 +820,19 @@ pub fn on_list_anim_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
     1
 }
 
+// Save as New from the System tab reserves a slot without opening our list. The game
+// owns that confirmation, so the list stays idle until the screen closes.
+fn closes_confirm(state: State, pick: i32, screen: u32) -> bool {
+    screen == l::H_CONFIRM && (state == State::Confirm || (state == State::Idle && pick >= 0))
+}
+
 /// `save.listClose` (the close and unload's update, after its hash's load; x0 the node, w1 the hash): the list closed in
 /// the confirm's place, kept in the node for its later frames; the Save is over, and the pick with it. The confirm the
 /// list handed over to closing (after its save) ends the Save the same way.
 pub fn on_list_close(cx: &mut SiteCx<'_, '_>) -> i32 {
     let s = now();
     let g = cx.guest();
-    if s == State::Confirm && g.w(1) == l::H_CONFIRM && in_save_module(g.x(0)) {
+    if closes_confirm(s, slots::picked(), g.w(1)) && in_save_module(g.x(0)) {
         set(State::Idle);
         slots::set_picked(-1);
         NEW_SLOT.store(-1, Ordering::Relaxed);
@@ -948,6 +954,15 @@ mod tests {
             assert!(mem::write_bytes(TEXT + 64 * i, 0, &b) && mem::write::<u64>(NAMES, 8 * i, TEXT + 64 * i));
             assert!(mem::write::<u64>(PANES + l::PANE_SIZE * i, l::PANE_TABLE, TABLE));
         }
+    }
+
+    #[test]
+    fn closing_save_as_new_releases_its_pick_even_without_a_list() {
+        assert!(closes_confirm(State::Idle, 0, l::H_CONFIRM));
+        assert!(closes_confirm(State::Confirm, 2, l::H_CONFIRM));
+        assert!(!closes_confirm(State::Idle, -1, l::H_CONFIRM));
+        assert!(!closes_confirm(State::Idle, 0, l::H_LIST));
+        assert!(!closes_confirm(State::Open, 0, l::H_CONFIRM));
     }
 
     #[test]

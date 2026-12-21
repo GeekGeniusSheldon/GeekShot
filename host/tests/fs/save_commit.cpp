@@ -90,6 +90,7 @@ int64_t hos_now_ns();
 int test_save_lock_free(void);
 int hos_fs_save_progress(uint64_t* begun, int32_t* begun_slot, uint64_t* done, int32_t* done_slot, int64_t* done_ns);
 int hos_fs_save_root(char* out, size_t cap);
+int hos_fs_game_save_root(char* out, size_t cap);
 void hos_fs_save_end(void);
 int hos_save_dir_choose(void);
 const char* hos_save_dir_refused(void);
@@ -717,7 +718,7 @@ TEST_CASE("an older save can publish after a newer save on another account") {
   CHECK(second_publication.at_ns == done_ns);
   CHECK(done_slot == 72);
   a.call(H_unmount, {other});
-  CHECK(hos_fs_save_mount() == second_mount);
+  CHECK(hos_fs_save_mount() == first_mount);
   a.unmount();
 }
 
@@ -1916,4 +1917,32 @@ TEST_CASE("shutdown sees the final successful publication and leaves a failed Co
     const SelfRun r = run_self(name);
     CHECK_MESSAGE(r.status == 0, r.out);
   }
+}
+
+TEST_CASE("a slot check pins the active writable mount and follows the surviving account") {
+  Fs f = fresh("inspect-mounted-save");
+  f.mount();
+  const auto first = hos_fs_save_mount();
+  const auto alias = f.put(4096, "second", 7);
+  test_guest[128] = 2;
+  const auto result = f.call(H_mount, {alias, 128});
+  test_guest[128] = 1;
+  REQUIRE(result == 0);
+  REQUIRE(hos_fs_save_mount() != first);
+  char root[2048], user[33];
+  REQUIRE(hos_fs_game_save_root(root, sizeof root) == 1);
+  CHECK(std::string(root).ends_with("00000000000000000000000000000002"));
+  CHECK(waits_for_save_lock([&] { f.call(H_unmount, {alias}); }, [] { hos_fs_save_end(); }));
+  CHECK(hos_fs_save_mount() == first);
+  CHECK((hos_fs_save_user(user, sizeof user) && std::string(user) == UID));
+  REQUIRE(hos_fs_game_save_root(root, sizeof root) == 1);
+  hos_fs_save_end();
+  std::string mounted = root;
+  std::replace(mounted.begin(), mounted.end(), '\\', '/');
+  CHECK(mounted == f.c.string());
+  f.unmount();
+  const int stale = hos_fs_game_save_root(root, sizeof root);
+  if (stale) hos_fs_save_end();
+  CHECK(stale == 0);
+  CHECK(test_save_lock_free());
 }

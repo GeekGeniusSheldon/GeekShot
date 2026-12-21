@@ -696,11 +696,11 @@ over any gameplay action on the same key or button.
 
 **Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
 <kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Save, Restart or Quit.
-**Save** requests an autosave. You can't save on the title screen, while the game is loading, or during a conversation or cutscene. If the game's pause menu is open, close it and try again.
+**Save** requests an autosave. You can leave the game's pause menu or its Save submenu open. The game can disable saving during play. Power menu saves are unavailable on the title screen, during loading and during events such as conversations and cutscenes.
 
-**Restart** and **Quit** let you cancel, save first, or continue without saving. If you choose to save first, the game waits for the save to finish. If saving fails, the menu explains why and cancels the restart or quit.
+**Restart** and **Quit** let you cancel, save first, or continue without saving. If you choose to save first, Longshot waits for the autosave and any per-save mod data. Cancelling stops the restart or quit. A save already in progress can still finish.
 
-If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
+If saving takes longer than expected, the game may still finish the save. Check the save list before trying again. A late save won't restart or quit the game. If you saved while climbing, swimming or falling, the game may return Link to an earlier safe position when you load the save.
 
 **Change a binding** on the Controls tab's **Bindings** page. Every binding is there, a row each: the game's controls
 (Game), the menu's shortcuts (Shortcuts), each running mod's keybinds (Mods), and last the keys that always work

@@ -190,16 +190,58 @@ static uint64_t mount_serial;
 /* Retain the last writable account mount through shutdown so its queued events can still be consumed. */
 static SaveMount active_save;
 static SRWLOCK mount_lock = SRWLOCK_INIT;
+
+/* The caller checks that access is live under mount_lock. The account generation stays
+   current even if its newest name closes while an older writable name is still in use. */
+static int save_active_owner(SaveMount access) {
+    return active_save.serial && access.mode == active_save.mode &&
+           access.owner == active_save.owner;
+}
+
 static void slot_unmount(SaveMount access);
 static const char *save_mount_uid(SaveMount access);
 
-static int mount_entry(const char *name, const char *root, int writable, Save *owner, int mode) {
-    AcquireSRWLockExclusive(&mount_lock);
+static int mount_index(const char *name) {
     int i;
     for (i = 0; i < nmounts && strcmp(mounts[i].name, name); i++) {}
+    return i;
+}
+
+/* Keep the account generation while a writable name survives. After the last name closes,
+   resume the newest surviving account or retain the identity for the shutdown drain. */
+static void save_resume(SaveMount removed) {
+    if (!removed.serial || !save_active_owner(removed)) return;
+    SaveMount newest = {0};
+    for (int i = 0; i < nmounts; i++) {
+        SaveMount m = mounts[i].access;
+        if (m.serial && save_active_owner(m)) return;
+        if (m.mode != MOUNT_PLAIN && m.serial > newest.serial) newest = m;
+    }
+    if (newest.serial) {
+        active_save = newest;
+        game_save_mount(active_save.serial, save_mount_uid(active_save));
+    }
+}
+
+static int mount_entry(const char *name, const char *root, int writable, Save *owner, int mode, int save_held) {
+    AcquireSRWLockExclusive(&mount_lock);
+    int i = mount_index(name);
+    /* A plain mount can replace an account name. Wait in the same lock order as unmount. */
+    const int wait = !save_held && i < nmounts && mounts[i].access.owner;
+    int away = 0;
+    if (wait) {
+        ReleaseSRWLockExclusive(&mount_lock);
+        away = hos_vcore_away();
+        AcquireSRWLockExclusive(&save_lock);
+        AcquireSRWLockExclusive(&mount_lock);
+        i = mount_index(name);
+    }
+    SaveMount previous = i < nmounts ? mounts[i].access : (SaveMount){0};
     if (i == nmounts) {
         if (nmounts == 16) {
             ReleaseSRWLockExclusive(&mount_lock);
+            if (wait) ReleaseSRWLockExclusive(&save_lock);
+            if (away) hos_vcore_back();
             hos_log("fs: %s: not mounted (16 mounts already)", name);
             return 0;
         }
@@ -218,8 +260,10 @@ static int mount_entry(const char *name, const char *root, int writable, Save *o
         const char *uid = save_mount_uid(active_save);
         unidentified = !uid;
         game_save_mount(active_save.serial, uid);
-    }
+    } else save_resume(previous);
     ReleaseSRWLockExclusive(&mount_lock);
+    if (wait) ReleaseSRWLockExclusive(&save_lock);
+    if (away) hos_vcore_back();
     if (unidentified)
         hos_log("fs: save: cannot verify the account folder for %s: mod save data unavailable on this mount", name);
     if (writable && mode == MOUNT_PLAIN) CreateDirectoryA(root, NULL);
@@ -227,7 +271,7 @@ static int mount_entry(const char *name, const char *root, int writable, Save *o
     return 1;
 }
 
-static int mount(const char *name, const char *root, int writable) { return mount_entry(name, root, writable, NULL, MOUNT_PLAIN); }
+static int mount(const char *name, const char *root, int writable) { return mount_entry(name, root, writable, NULL, MOUNT_PLAIN, 0); }
 
 static int mount_contains(SaveMount access) {   /* mount_lock is held */
     for (int i = 0; i < nmounts; i++)
@@ -235,6 +279,11 @@ static int mount_contains(SaveMount access) {   /* mount_lock is held */
     return 0;
 }
 
+static int save_active_mounted(void) {
+    for (int i = 0; i < nmounts; i++)
+        if (mounts[i].access.serial && save_active_owner(mounts[i].access)) return 1;
+    return 0;
+}
 
 static int mount_current(SaveMount access) {
     if (!access.serial) return 1;
@@ -423,12 +472,6 @@ static int slot_part(const char *path) {
 }
 
 enum { SAVE_READ = 1, SAVE_CREATED = 3, SAVE_DELETED = 4, SAVE_UNKNOWN_LOAD = 5 };
-/* The caller checks that access is live under mount_lock. The account generation stays
-   current even if its newest name closes while an older writable name is still in use. */
-static int save_active_owner(SaveMount access) {
-    return active_save.serial && access.mode == active_save.mode &&
-           access.owner == active_save.owner;
-}
 
 static void save_slot_note(SaveMount access, int kind, const char *relative) {
     AcquireSRWLockShared(&mount_lock);
@@ -1250,17 +1293,21 @@ static Save *save_current_staged(void) {
     return s;
 }
 
-int hos_fs_save_root(char *out, size_t cap) {
+static int save_root_held(char *out, size_t cap, int gameplay) {
     AcquireSRWLockShared(&save_lock);
     AcquireSRWLockShared(&mount_lock);
-    Save *s = save_current_staged();
+    Save *s = gameplay && active_save.mode == MOUNT_DIRECT ? active_save.owner : save_current_staged();
     DWORD at;
-    const int have = s && save_attr(s->journal, &at) && at == INVALID_FILE_ATTRIBUTES && strlen(s->committed) < cap;
+    const int have = s && (!gameplay || (save_active_mounted() && save_mount_uid(active_save) &&
+                     save_attr(s->committed, &at) && at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY))) &&
+                     save_attr(s->journal, &at) && at == INVALID_FILE_ATTRIBUTES && strlen(s->committed) < cap;
     if (have) snprintf(out, cap, "%s", s->committed);
     ReleaseSRWLockShared(&mount_lock);
     if (!have) ReleaseSRWLockShared(&save_lock);
     return have;
 }
+int hos_fs_save_root(char *out, size_t cap) { return save_root_held(out, cap, 0); }
+int hos_fs_game_save_root(char *out, size_t cap) { return save_root_held(out, cap, 1); }
 void hos_fs_save_end(void) { ReleaseSRWLockShared(&save_lock); }
 
 static const char *save_mount_uid(SaveMount access) {
@@ -1331,7 +1378,7 @@ static int user_mount(const char *name, const char *sub) {
     Save *owner = NULL;
     if (is_save && snprintf(work, sizeof work, "%s\\save-work\\%s", hos_saves_root(), sub + 5) < (int)sizeof work)
         owner = save_record(root, work);
-    const int ok = mount_entry(name, root, 1, owner, MOUNT_PLAIN);
+    const int ok = mount_entry(name, root, 1, owner, MOUNT_PLAIN, is_save);
     if (is_save) ReleaseSRWLockExclusive(&save_lock);
     return ok;
 }
@@ -1371,7 +1418,7 @@ static int save_mount(const char *name, const char *uid) {
     ReleaseSRWLockShared(&mount_lock);
     if (s && s->handles) live = 1;
     if (direct && !live) {
-        int mounted = mount_entry(name, committed, 1, s, MOUNT_DIRECT);
+        int mounted = mount_entry(name, committed, 1, s, MOUNT_DIRECT, 1);
         ReleaseSRWLockExclusive(&save_lock);
         return mounted;
     }
@@ -1434,7 +1481,7 @@ static int save_mount(const char *name, const char *uid) {
     if (!owned) pending = 1;
     if (busy) hos_log("fs: save: another running copy of the game has this save; refusing mount");
     else if (!ok) hos_log("fs: save: work copy unavailable%s", pending ? "; journal recovery must finish before mounting" : "; using the committed folder");
-    int mounted = !pending && mount_entry(name, ok ? work : committed, 1, s, ok ? MOUNT_STAGED : MOUNT_DIRECT);
+    int mounted = !pending && mount_entry(name, ok ? work : committed, 1, s, ok ? MOUNT_STAGED : MOUNT_DIRECT, 1);
     if (mounted && !ok && s) {
         AcquireSRWLockExclusive(&mount_lock);
         s->direct = 1;
@@ -1518,6 +1565,7 @@ HLE(_ZN2nn2fs7UnmountEPKc) {
             if (access.serial != mounts[j].access.serial || access.owner != mounts[j].access.owner) continue;
             slot_unmount(access);
             mounts[j] = mounts[--nmounts];
+            save_resume(access);
             break;
         }
         ReleaseSRWLockExclusive(&mount_lock);
