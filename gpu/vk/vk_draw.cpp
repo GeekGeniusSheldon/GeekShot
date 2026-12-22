@@ -23409,8 +23409,7 @@ void pipeline_cache_save(bool force) {
             return;
         }
         if (!force) return;
-        while (busy.load()) Sleep(1);   // (the one under way, then this one)
-        busy = true;
+        while (busy.exchange(true)) Sleep(1);   // (the one under way, then this one)
     }
     auto save = [force, between, built] {
         struct Done { ~Done() { busy = false; } } done;
