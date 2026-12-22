@@ -89,6 +89,8 @@ pub struct Keys<'a> {
     pub ir: Option<IrSource>,
     /// How long one compile may run before it is stopped ([`UNIT_LIMIT`]).
     pub limit: Duration,
+    /// When these were made, before any file was hashed for them: a file written since may not be what its hash says.
+    since: std::time::SystemTime,
     headers: Mutex<HashMap<String, Option<String>>>,
 }
 
@@ -109,6 +111,7 @@ impl<'a> Keys<'a> {
             compilers,
             ir: None,
             limit: UNIT_LIMIT,
+            since: std::time::SystemTime::now(),
             headers: Mutex::new(HashMap::new()),
         }
     }
@@ -389,8 +392,6 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
     let tmp = u.object.with_extension(format!("o.{}.out", std::process::id()));
     let dep = u.object.with_extension("d");
     let _ = std::fs::remove_file(&dep);
-    // (what the compile read must not have changed while it ran, or the object is not stored under their keys)
-    let started = std::time::SystemTime::now();
     // (the text a clang older than the writer's denormal attribute reads, in that attribute's place: fed it whole)
     let made_text = match made_text {
         Some(t) => Some(for_compiler(t, &u.compiler)),
@@ -473,10 +474,12 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
         }
         return Ok(Made::Failed { text, killed: killed.is_some(), made: text_key });
     }
-    let headers = if changed_since(&u.source, started) {
+    // (what the compile read must not have changed since the keys were worked out, while the unit waited for its turn or
+    // while it was compiled, or the object is not stored under them)
+    let headers = if changed_since(&u.source, keys.since) {
         None
     } else if u.depfile {
-        depfile_headers(&dep, &u.source, keys, started)
+        depfile_headers(&dep, &u.source, keys)
     } else {
         Some(Vec::new())
     };
@@ -504,7 +507,7 @@ pub fn compile(u: &Unit, base: Option<&str>, keys: &Keys, ticket: Option<&Ticket
 
 /// Whether the file at `p` was written at or after `t` (its time; a file not there has not).
 ///
-/// What this can miss, by the clocks it compares: `t` is this PC's clock when the compiler started, a file's time is
+/// What this can miss, by the clocks it compares: `t` is this PC's clock when the keys were made, a file's time is
 /// the one its writer's file system set. A write within the file system's time resolution before `t` (2 s on FAT,
 /// 100 ns on NTFS, 1 ns on ext4 and btrfs, coarser where the kernel's tick is), a file written by another PC whose
 /// clock is behind (a network drive), or an editor that sets a file's time back (a `touch -d`, a restored backup) is
@@ -516,14 +519,9 @@ fn changed_since(p: &Path, t: std::time::SystemTime) -> bool {
 }
 
 /// The headers a compile read, named and hashed, from its depfile (the source itself left out, each once); `None` when
-/// the depfile is missing, a header cannot be read now, or one was written since the compile `started` (its hash now
-/// is not what the compiler read).
-fn depfile_headers(
-    dep: &Path,
-    source: &Path,
-    keys: &Keys,
-    started: std::time::SystemTime,
-) -> Option<Vec<(String, String)>> {
+/// the depfile is missing, a header cannot be read now, or one was written since the keys were made (its hash there may
+/// not be of what the compiler read).
+fn depfile_headers(dep: &Path, source: &Path, keys: &Keys) -> Option<Vec<(String, String)>> {
     let text = std::fs::read_to_string(dep).ok()?;
     let src = key::path_text(&std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf()));
     let mut seen = std::collections::HashSet::new();
@@ -534,7 +532,7 @@ fn depfile_headers(
             continue;
         }
         let named = keys.anchors.name(&abs.to_string_lossy());
-        if changed_since(&abs, started) {
+        if changed_since(&abs, keys.since) {
             return None;
         }
         if seen.insert(named.clone()) {
@@ -636,13 +634,12 @@ mod tests {
         std::fs::write(&h, "#define A 1\n").unwrap();
         std::fs::write(&dep, format!("a.o: {} {}\n", d.join("a.c").display(), h.display())).unwrap();
         let (state, store) = (crate::state::State::load(&d), Store::open(&d.join("store")));
-        let keys = Keys::new(crate::key::Anchors::new(), &state, &store, None, HashMap::new());
         std::thread::sleep(Duration::from_millis(20));
-        let started = std::time::SystemTime::now();
-        assert!(depfile_headers(&dep, &d.join("a.c"), &keys, started).is_some(), "unchanged: stored");
+        let keys = Keys::new(crate::key::Anchors::new(), &state, &store, None, HashMap::new());
+        assert!(depfile_headers(&dep, &d.join("a.c"), &keys).is_some(), "unchanged: stored");
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&h, "#define A 2\n").unwrap();
-        assert!(depfile_headers(&dep, &d.join("a.c"), &keys, started).is_none(), "written meanwhile: not stored");
+        assert!(depfile_headers(&dep, &d.join("a.c"), &keys).is_none(), "written meanwhile: not stored");
     }
 
     #[cfg(unix)]

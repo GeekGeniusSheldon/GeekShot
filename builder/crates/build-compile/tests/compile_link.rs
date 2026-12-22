@@ -28,12 +28,26 @@ fn clang() -> Option<PathBuf> {
     tool("clang")
 }
 
+/// The reporter's output, and what to save (a file, its text) once the keys are made and nothing is compiled yet.
 #[derive(Clone, Default)]
-struct Buf(Arc<Mutex<Vec<u8>>>);
+struct Buf(Arc<Mutex<Vec<u8>>>, Option<(PathBuf, String)>);
 
 impl std::io::Write for Buf {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(b);
+        if let Some((file, text)) = &self.1
+            && String::from_utf8_lossy(b).contains("compile_plan")
+        {
+            // (again until its time is past the keys': the file system's clock may run behind this one, by a tick)
+            let keyed = std::time::SystemTime::now();
+            loop {
+                std::fs::write(file, text)?;
+                if std::fs::metadata(file)?.modified()? >= keyed {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
         Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -43,6 +57,17 @@ impl std::io::Write for Buf {
 
 /// The JSON lines of one compile of `src`'s files into `work`, with `store`; the object keys.
 fn build(cc: &Path, src: &Path, work: &Path, store: &Path) -> (Vec<serde_json::Value>, Vec<Option<String>>, PathBuf) {
+    build_while(cc, src, work, store, None)
+}
+
+/// [`build`] with a file saved while the units wait for their turn.
+fn build_while(
+    cc: &Path,
+    src: &Path,
+    work: &Path,
+    store: &Path,
+    saved: Option<(PathBuf, String)>,
+) -> (Vec<serde_json::Value>, Vec<Option<String>>, PathBuf) {
     let obj = work.join("obj");
     std::fs::create_dir_all(&obj).unwrap();
     let unit = |name: &str| Unit {
@@ -68,7 +93,7 @@ fn build(cc: &Path, src: &Path, work: &Path, store: &Path) -> (Vec<serde_json::V
     compilers.insert(cc.to_path_buf(), state.compiler(cc, || key::compiler_identity(cc)).unwrap());
     let id = compilers[cc].clone();
     let keys = Keys::new(anchors, &state, &store, None, compilers);
-    let buf = Buf::default();
+    let buf = Buf(Arc::default(), saved);
     let r = Reporter::to(Format::Json, Box::new(buf.clone()));
     let c =
         compile_all(&units, &keys, &Session { jobs: 1, gate: None, reporter: &r, compdb: None, early: None }).unwrap();
@@ -110,6 +135,30 @@ fn write_old(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
     std::fs::File::options().write(true).open(path).unwrap().set_modified(past).unwrap();
+}
+
+#[test]
+fn a_source_saved_while_it_waits_is_not_stored_as_what_it_was() {
+    let Some(cc) = clang() else { return };
+    if tool("ld.lld").is_none() {
+        return;
+    }
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compile_link_saved");
+    let _ = std::fs::remove_dir_all(&d);
+    let src = d.join("src");
+    std::fs::create_dir_all(src.join("include")).unwrap();
+    write_old(&src.join("main.c"), "int other(void);\nint main(void) { return other(); }\n");
+    let was = "int other(void) { return 2; }\n";
+    write_old(&src.join("other.c"), was);
+    let store = d.join("store");
+
+    let saved = (src.join("other.c"), "int other(void) { return 9; }\n".to_string());
+    let (_, _, exe) = build_while(&cc, &src, &d.join("work"), &store, Some(saved));
+    assert_eq!(run(&exe), 9, "the build has the source as it was compiled");
+
+    write_old(&src.join("other.c"), was);
+    let (_, _, exe) = build(&cc, &src, &d.join("work2"), &store);
+    assert_eq!(run(&exe), 2, "the store has no object of the saved source for the source it was");
 }
 
 #[test]
