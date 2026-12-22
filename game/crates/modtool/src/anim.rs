@@ -7,7 +7,7 @@
 //! The file's layout is the game's own animation files' (docs/dev/reference/assets.md says which parts and how sure):
 //! the header `FRES    ` 10.4.0 with no model; skeletal animations (FSKA, 0x50 bytes each: flags 0x2200, quaternion
 //! rotations; bones bound by name, the bind index 0xffff) of bone animations (0x38 bytes: base values scale, rotation,
-//! translation; curves); curves of 0x30 bytes, frames as 1/32 frames (16 bits), keys floats: a value and its slope a
+//! translation; curves; a bone with a rotation marked as a quaternion's, which the game otherwise reads as Euler angles); curves of 0x30 bytes, frames as 1/32 frames (16 bits), keys floats: a value and its slope a
 //! key for scale and translation (Hermite), a quaternion a key for rotation; the names in a string pool, the
 //! animations by name in a dictionary (`nn::util::ResDic`'s radix tree) and every pointer in the relocation table.
 //! Nothing here comes from the game. Numbers are worked in `f64` and written as `f32`, as the JavaScript did.
@@ -399,6 +399,9 @@ fn res_dic(names: &[&str]) -> Result<Vec<Node>, String> {
 
 // ---- the file ----
 
+/// A bone's flag: its rotation is a quaternion (the base value and one curve of four values a key). Without it the game
+/// reads the rotation as Euler angles, as its own files' bones of three curves have it.
+const QUATERNION: u32 = 1 << 20;
 const SCALE_ONE: u32 = 1 << 24;
 const VOLUME_ONE: u32 = 1 << 25;
 const ROTATE_ZERO: u32 = 1 << 26;
@@ -532,8 +535,9 @@ pub(crate) fn write_anim_file(anims: &[Anim], name: &str, looping: bool) -> Resu
                     }
                 }
             }
+            // (a bone's rotation is a quaternion, its base value and its curve: marked, or the game reads it as Euler angles)
             let mut flags = (if bone.s.is_some() { 0x08 } else { 0 })
-                | (if bone.r.is_some() { 0x10 } else { 0 })
+                | (if bone.r.is_some() { 0x10 | QUATERNION } else { 0 })
                 | (if bone.t.is_some() { 0x20 } else { 0 });
             for c in &list {
                 flags |= 1 << c.bit;
@@ -784,6 +788,29 @@ mod tests {
         let pool = b.windows(4).position(|w| w == b"_STR").expect("the pool");
         assert!(pool > 0xffff);
         assert_eq!(usize::from(u16::from_le_bytes([b[0x16], b[0x17]])), pool & 0xffff);
+        assert_eq!(content::assets::anim_check(&b, None).expect("the game's reader takes it").count, 1);
+    }
+
+    #[test]
+    fn a_rotation_is_marked_as_a_quaternion() {
+        // (one bone turning, one held turned, one only moving: the first two are quaternions, the third has no rotation)
+        let frames = 4;
+        let turning = (0..=frames).map(|f| vec![0.0, (f as f64 / 10.0).sin(), 0.0, (f as f64 / 10.0).cos()]).collect();
+        let held = vec![vec![0.6, 0.0, 0.0, 0.8]; frames + 1];
+        let moving = (0..=frames).map(|f| vec![0.25 * f as f64, 0.5, 0.75]).collect();
+        let bones = vec![
+            Bone { name: "Turning".into(), s: None, r: Some(turning), t: None },
+            Bone { name: "Held".into(), s: None, r: Some(held), t: None },
+            Bone { name: "Moving".into(), s: None, r: None, t: Some(moving) },
+        ];
+        let b = write_anim_file(&[Anim { name: "Wait".into(), frames, bones }], "marks", true).expect("written");
+        let at = |o: usize| usize::try_from(u64::from_le_bytes(b[o..o + 8].try_into().unwrap())).unwrap();
+        let first = at(at(0x58) + 0x28);
+        let flags: Vec<u32> =
+            (0..3).map(|i| u32::from_le_bytes(b[first + 0x38 * i + 0x28..][..4].try_into().unwrap())).collect();
+        assert_ne!(flags[0] & QUATERNION, 0, "the turning bone");
+        assert_ne!(flags[1] & QUATERNION, 0, "the bone held turned");
+        assert_eq!(flags[2] & QUATERNION, 0, "the bone with no rotation");
         assert_eq!(content::assets::anim_check(&b, None).expect("the game's reader takes it").count, 1);
     }
 

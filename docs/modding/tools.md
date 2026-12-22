@@ -320,6 +320,9 @@ defaults to the glTF's name with `.anim.bfres`, `--name` (the name in the file's
 to 60, the frames a second the game plays a clip at. Keep the glTF beside the file under the same name: `check` makes
 the file again from it, at 60 or 30, to see it is your own. A file an earlier `mod anim` wrote at its old default, 30,
 plays twice as fast: write it again.
+Older animations containing rotation channels may play with their bones turned the wrong way. Regenerate them before
+packing your mod, since `check` no longer recognizes them as your own. The rotation fix leaves animations without
+rotations unchanged.
 
 Result: `{"file", "size", "animations": [{"name", "frames", "bones"}]}`.
 
