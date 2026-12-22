@@ -82,7 +82,7 @@ RomfsFile romfs_os_open(const char *path) {
 /* (an overlapped read on a handle others read too waits on an event of its own: one a call, made and closed with it, a
    few microseconds against the read; a thread's own kept one would outlive its thread) */
 static int64_t os_read(RomfsFile f, uint64_t off, void *buf, uint64_t n, uint64_t *read, unsigned long *error) {
-    *read = 0;
+    *read = 0, *error = 0;
     HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!ev) {
         *error = GetLastError();
@@ -116,6 +116,7 @@ void romfs_os_close(RomfsFile f) { CloseHandle(f); }
 #else
 RomfsFile romfs_os_open(const char *path) { return open(path, O_RDONLY | O_CLOEXEC); }
 static int64_t os_read(RomfsFile f, uint64_t off, void *buf, uint64_t n, uint64_t *read, unsigned long *error) {
+    *read = 0, *error = 0;
     uint64_t done = 0;
     while (done < n) {
         const ssize_t got = pread(f, (uint8_t *)buf + done, (size_t)(n - done > 0x40000000 ? 0x40000000 : n - done), (off_t)(off + done));
