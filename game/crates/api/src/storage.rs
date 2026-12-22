@@ -880,6 +880,9 @@ struct Inner {
     cfg: StorageConfig,
     stores: Vec<Store>,
     cur_slot: Option<i32>,
+    /// The working data is a slot's read (a load) since the playthrough began; a slot the game only saved to, as a
+    /// new game's first save on the title screen, is not.
+    slot_read: bool,
     unknown_load: bool,
     waiting: Option<(i64, Snapshot)>,
     writes: Vec<Attempt>,
@@ -1271,6 +1274,7 @@ impl Inner {
                     self.work_from_slot(writer, k, slot);
                 }
                 self.cur_slot = Some(slot);
+                self.slot_read = true;
                 self.loaded(Some(slot), observed_at);
             }
             Note::Write(event) => {
@@ -1318,6 +1322,7 @@ impl Inner {
                     self.work_empty(k);
                 }
                 self.cur_slot = None;
+                self.slot_read = false;
                 self.loaded(None, observed_at);
             }
             Note::AccountDeleted(uid, slot) => {
@@ -1336,6 +1341,7 @@ impl Inner {
                 }
                 if self.cur_slot == Some(slot) {
                     self.cur_slot = None;
+                    self.slot_read = false;
                 }
             }
         }
@@ -1377,6 +1383,7 @@ impl Inner {
             self.work_empty(k);
         }
         self.cur_slot = None;
+        self.slot_read = false;
         self.waiting = None;
         self.loaded(None, order);
     }
@@ -1552,6 +1559,7 @@ impl Storage {
             cfg,
             stores: Vec::new(),
             cur_slot: None,
+            slot_read: false,
             unknown_load: false,
             waiting: None,
             writes: Vec::new(),
@@ -1633,6 +1641,43 @@ impl Storage {
             inner.title_seen = false;
         }
         if let Some(title) = on_title {
+            if !title && inner.title_was && !inner.slot_read {
+                // (the title left with no slot loaded: a new game, whose data starts empty. What a mod set on the
+                // title belongs to no playthrough and is not carried into it; a load from the title has made the
+                // working data its slot's, and a load noted only now replaces it below. A slot the new game's first
+                // save made while the title was still reported is not a load: what that save wrote of the mods' data
+                // was the title's, so it goes, as a save of empty data leaves none)
+                for k in 0..inner.stores.len() {
+                    inner.work_empty(k);
+                }
+                if let Some(slot) = inner.cur_slot {
+                    let dir = inner.slot_dir(slot);
+                    for st in &mut inner.stores {
+                        st.base.take_if(|b| b.0 == slot);
+                        st.base_refused.take_if(|b| b.0 == slot);
+                        self.writer.enqueue(Job::DeleteFile(dir.join(&st.file)));
+                    }
+                }
+                // (a save asked while the title was still reported keeps no snapshot of the title's data: one still
+                // open takes the new game's at its close, as a save without a request does; one already closed takes
+                // the emptied data now, the new game's as it starts. A write of the playthrough before the title keeps
+                // that one's, frozen as the title came. And the new game's data is new to the mods: `save.loaded` with
+                // no slot, as a load tells it, so a mod sets its data up there, its dataVersion the first)
+                inner.waiting = None;
+                let serial = inner.save_serial;
+                for w in inner.writes.iter_mut().filter(|w| w.playthrough == serial && !w.staged) {
+                    w.snapshot = None;
+                }
+                for i in 0..inner.writes.len() {
+                    if inner.writes[i].playthrough == serial && inner.writes[i].staged {
+                        inner.writes[i].snapshot = None; // (its journal mark is not held while the new one is taken)
+                        let snapshot = inner.snapshot(Some(journal));
+                        inner.writes[i].snapshot = Some(snapshot);
+                    }
+                }
+                inner.loaded_pending = true;
+                inner.loaded_slot = None;
+            }
             let entering = title && !inner.title_was;
             inner.title_was = title;
             if title {
@@ -2886,6 +2931,193 @@ mod tests {
         s.frame(&main, 0, Some(false), &mut j);
         assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
         assert_eq!(s.take_loaded(&main), Some(None));
+    }
+
+    #[test]
+    fn a_write_on_the_title_screen_is_not_carried_into_the_new_game() {
+        // (the title screen has no playthrough: a new game started from it begins with empty data, so what a mod set
+        // there, the flags included, belongs to no game; a write once the new game plays is its own and is saved)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (a new game)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Written(0)); // (the new game's autosave)
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "m").unwrap().as_deref(), Some("2"), "the game's own write kept");
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(saved.contains("\"m\":2") && !saved.contains("\"k\""), "{saved}");
+    }
+
+    #[test]
+    fn a_save_asked_on_the_title_screen_keeps_none_of_its_data() {
+        // (the game can ask the new game's first save while it still reports the title: the request's snapshot is of
+        // the title's data, which the new game does not carry, so the save writes the new game's)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request); // (the new game's autosave asked, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Written(0));
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(
+            saved.contains("\"m\":2") && !saved.contains("\"k\""),
+            "the new game's data, none of the title's: {saved}"
+        );
+    }
+
+    #[test]
+    fn a_save_opened_on_the_title_screen_writes_the_new_games_data() {
+        // (the new game's first save can open its file while the game still reports the title: the write has taken
+        // the request's snapshot of the title's data by then, and the new game does not carry it)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0); // (its file opened, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note_save_write(Staged, 1, 0);
+        notes.note_save_write(Published, 1, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(
+            saved.contains("\"m\":2") && !saved.contains("\"k\""),
+            "the new game's data, none of the title's: {saved}"
+        );
+    }
+
+    #[test]
+    fn a_save_closed_on_the_title_screen_writes_none_of_the_titles_data() {
+        // (the new game's first save can open and close its file while the game still reports the title, and be
+        // published only once the new game plays: the title's data it took at its close is not the new game's)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0);
+        notes.note_save_write(Staged, 1, 0); // (its file opened and closed, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        notes.note_save_write(Published, 1, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap_or_default();
+        assert!(!saved.contains("\"k\""), "none of the title's data: {saved}");
+    }
+
+    #[test]
+    fn a_save_published_on_the_title_screen_keeps_none_of_its_data() {
+        // (the new game's first save can open, close and be published while the game still reports the title: that
+        // makes the slot the game's, not a load of it, and the new game it plays still starts with empty data)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0);
+        notes.note_save_write(Staged, 1, 0);
+        notes.note_save_write(Published, 1, 0); // (the whole save, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        let _ = s.take_loaded(&main);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
+        assert_eq!(s.take_loaded(&main), Some(None), "`save.loaded` with no slot: the data is new");
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap_or_default();
+        assert!(!saved.contains("\"k\""), "the slot keeps none of the title's data: {saved}");
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 2, 0);
+        notes.note_save_write(Staged, 2, 0);
+        notes.note_save_write(Published, 2, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(saved.contains("\"m\":2") && !saved.contains("\"k\""), "the new game's next save: {saved}");
+    }
+
+    #[test]
+    fn a_new_game_from_the_title_screen_tells_the_mods_its_data_is_new() {
+        // (`save.loaded` with no slot as the new game starts, as after a load: a mod sets its data up there)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        let _ = s.take_loaded(&main); // (the title's own, taken as each frame takes it)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        assert_eq!(s.take_loaded(&main), None, "nothing new on the title");
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        assert_eq!(s.take_loaded(&main), Some(None), "the new game's data: new, with no slot");
+        assert_eq!(s.take_loaded(&main), None, "once");
+    }
+
+    #[test]
+    fn a_slot_loaded_from_the_title_screen_keeps_its_data() {
+        // (leaving the title screen by a load: the working data is the slot's, whatever the title frames held)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Written(2));
+        s.frame(&main, 0, Some(false), &mut j);
+        s.frame(&main, 0, Some(true), &mut j); // (back to the title screen)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None);
+        notes.note(Note::Read(2)); // (Continue: the file read while the title is still up)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"), "the slot's data");
+        assert_eq!(s.slot(&main), Some(2));
     }
 
     /// The host's clock and the frame's both at `t` (a note is stamped with the host's clock as it is queued).

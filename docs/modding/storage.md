@@ -93,7 +93,7 @@ cleaned up.
 
 - **While playing**, changes are kept in memory until a game save captures them.
 - **When the game loads or reloads a slot**, `save` takes that slot's stored data and discards unsaved changes. `slot()` gives the slot number.
-- **On the title screen**, there is no active playthrough, so `save` is empty and `slot()` returns `null`. A new game starts with empty data and keeps any changes in memory before it has a slot.
+- **On the title screen**, there is no active playthrough, so `save` is empty and `slot()` returns `null`. A value set there belongs to no playthrough: it is dropped when a new game starts, and replaced by the slot's data when a save is loaded. A new game starts with empty data and keeps any changes in memory before it has a slot.
 - **When the game saves the current playthrough into a different slot**, its mod data follows it. The first save of a new game also includes data set before it had a slot.
 - **Copying or deleting a slot** in the launcher also copies or deletes its mod data. A copy the game makes by reading one slot and saving it as another follows the same load and save rules. [Launcher file operations](#for-the-launcher)
 

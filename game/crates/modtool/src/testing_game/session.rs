@@ -124,12 +124,9 @@ pub struct Game {
     pub disk: Arc<TestDisk>,
     /// The game restarted (`game.fresh()`): the mod's runtime is stopped and its start made anew before the next step.
     pub restart_wanted: bool,
-    /// The stores have seen this session's title screen: at the mod's first start in it (a game starts there, its mods
-    /// with it, before the play a test's first steps set up). A later start (`game.turnOn()`) is a restart in the same
-    /// playthrough, which sees the game's phase as it is.
-    pub title_told: bool,
-    /// This session's new game has begun (its save closed, its run's settings ended): at the first start of any mod in
-    /// it, the tested mod's even when its switch is off then, so a later turnOn() does not begin it again.
+    /// This session's new game has begun (its save closed, the stores shown the title and, after a test's first steps in
+    /// play, the title left, its run's settings ended): at the first start of any mod in it, the tested mod's even when
+    /// its switch is off then, so a later turnOn() does not begin it again.
     pub new_game_begun: bool,
     /// A hot reload the test asked for (`game.hotReload`), at the next step.
     pub reload_wanted: Option<api::watch::Reason>,
@@ -228,7 +225,6 @@ impl Game {
         self.camera = super::camera::Camera::default();
         self.net = super::net::Net::default();
         self.restart_wanted = true;
-        self.title_told = false;
         self.new_game_begun = false;
         self.log_from = self.rings.lines(&api::ModId::new(self.id.as_str()), 0).len();
     }
@@ -419,7 +415,6 @@ impl Session {
             script_ns: Vec::new(),
             disk: Arc::clone(&disk),
             restart_wanted: false,
-            title_told: false,
             new_game_begun: false,
             reload_wanted: None,
             reloads: 0,
@@ -619,8 +614,19 @@ impl Session {
             // (a new game's start, as the game's: on the title, no save open (a save's settings at their defaults), a
             // new run (a run's settings at theirs), before any mod starts: the system and added mods' settings the test
             // gave are set at their starts below, the mod's own before its content stage)
+            // (the game starts on the title screen, where its mods start: the stores see it there before any mod's
+            // entry runs. When the test's first steps (enterMap) came before this start, that new game has begun: the
+            // stores see the title left at once, still before any entry, so what every mod's start writes, the mods
+            // that start before the tested one too, is the new game's and stays)
             let s = &self.services;
-            s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            let in_play = game_core::state::read().is_some_and(|state| state.mode != game_core::state::Mode::Title);
+            let mut storage = s.storage.borrow_mut();
+            storage.watch(&self.main);
+            storage.frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            if in_play {
+                storage.frame(&self.main, host_sys::time::now_ns(), Some(false), &mut s.journal.borrow_mut());
+            }
+            drop(storage);
             s.settings.borrow_mut().run_end();
         }
         self.start_systems();
@@ -706,18 +712,12 @@ impl Session {
             self.game.borrow_mut().sites = sites;
         }
         self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
-        // (the game starts on the title screen, where its mods start: at the mod's first start of a session the stores
-        // see it there before any play, as a new game's playthrough begins after it, though the test's first steps
-        // (enterMap) ran before this start. A later start in the session (turnOn) is a restart in the same playthrough:
-        // the stores see the game's phase as it is, so a restart in play does not end the playthrough)
+        // (the stores see the game's phase as it is: the session's new game set it before any mod started, and a
+        // later start in the session (turnOn) is a restart in the same playthrough, so a restart in play does not end
+        // the playthrough)
         {
             let s = &self.services;
-            let first = !std::mem::replace(&mut self.game.borrow_mut().title_told, true);
-            let on_title = if first {
-                Some(true)
-            } else {
-                game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title)
-            };
+            let on_title = game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title);
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {

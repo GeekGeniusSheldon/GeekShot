@@ -222,6 +222,48 @@ export default {
     }
 }
 
+/// A test that enters a map before the mod starts is already in play there: what the mod's start writes to
+/// `storage.save` stays, as no title is left for a new game after it (a new game started from the title begins empty),
+/// and so does what a mod that starts before it writes at its own start.
+#[test]
+fn a_mod_started_in_play_keeps_what_its_start_wrote() {
+    let s = Scratch::new("start-writes");
+    // (the tested mod, and a mod beside it, which starts before it: it needs nothing of it. Each writes at its start
+    // and reads it back at each update)
+    for (dir, id, key) in [("t", "local/sw", "k"), ("first", "local/first", "f")] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "SW", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["storage", "state.read"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{dir}/src/main.js"),
+            format!(
+                r#"import {{ update }} from "longshot/game";
+import {{ save }} from "longshot/storage";
+import log from "longshot/log";
+save.set("{key}", 1);
+update.on(() => log.info(`{key} ${{save.get("{key}")}}`));"#
+            ),
+        );
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "the start's write, in play": async (game, assert) => {
+    const first = game.addMod("../first");
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.equal(game.logs.at(-1)?.text, "k 1");
+    assert.equal(first.logs.at(-1)?.text, "f 1", "the mod that started before it keeps its start's write too");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 /// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
 /// the last save's flags (as `map` and `age`).
 #[test]
