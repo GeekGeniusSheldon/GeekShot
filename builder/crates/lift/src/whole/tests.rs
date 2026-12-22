@@ -321,7 +321,7 @@ fn without_the_texts_kept_a_unit_s_text_is_made_when_asked_the_same_as_its_file(
             let file = std::fs::read_to_string(kept.gen_dir.join(format!("{}.ll", u.name))).unwrap();
             assert_eq!(texts.text(&format!("{}.ll", u.name)).unwrap(), file);
         }
-        texts.finish().unwrap();
+        texts.finish(true).unwrap();
     }
     assert!(texts_not_of_this_lift(&o));
     // (the list now holds each unit's content key, as the kept lift's does; the next lift is unchanged, makes nothing)
@@ -342,6 +342,50 @@ fn texts_not_of_this_lift(o: &LiftOptions) -> bool {
     let mut other = o.clone();
     other.codegen.callee_saved = !other.codegen.callee_saved;
     Texts::new(other, None).text(&format!("lifted_{F0:08x}.ll")).is_err()
+}
+
+#[test]
+fn the_store_learns_the_text_keys_made_in_different_work_folders() {
+    let dir = scratch("store-texts");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    o.store = Some(dir.join("store"));
+    o.keep_text = false;
+    let (first, session) = run_with(&o, &quiet()).unwrap();
+    assert_eq!(first.units.len(), 2);
+    assert!(first.units.iter().all(Listed::is_pending));
+    let a = Texts::new(o.clone(), session);
+    // Both folders started with the same pending list. Neither may replace what the other learned.
+    o.gen_dir = dir.join("second");
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Restored);
+    let b = Texts::new(o.clone(), None);
+    let x = a.text(&format!("{}.ll", first.units[0].name)).unwrap();
+    let y = b.text(&format!("{}.ll", first.units[1].name)).unwrap();
+    // A failed build never fills the shared list.
+    let mut failed = o.clone();
+    failed.gen_dir = dir.join("failed");
+    assert_eq!(run(&failed, &quiet()).unwrap().how, How::Restored);
+    let bad = Texts::new(failed, None);
+    bad.text(&format!("{}.ll", first.units[0].name)).unwrap();
+    bad.finish(false).unwrap();
+    let local = units::parse_list(&std::fs::read_to_string(bad.o.gen_dir.join(UNITS_FILE)).unwrap());
+    assert_eq!(local[&first.units[0].name].content, build_base::key::sha1_hex(x.as_bytes()));
+    assert!(local[&first.units[1].name].is_pending());
+    o.gen_dir = dir.join("after-failure");
+    assert!(run(&o, &quiet()).unwrap().units.iter().all(Listed::is_pending));
+    o.gen_dir = dir.join("second");
+    a.finish(true).unwrap();
+    let list = units::parse_list(&std::fs::read_to_string(o.gen_dir.join(UNITS_FILE)).unwrap());
+    assert!(list.values().all(Listed::is_pending), "an earlier hard link is unchanged");
+    b.finish(true).unwrap();
+    o.gen_dir = dir.join("third");
+    let next = run(&o, &quiet()).unwrap();
+    assert_eq!(next.how, How::Restored);
+    for (unit, text) in first.units.iter().zip([x, y]) {
+        let u = next.units.iter().find(|u| u.name == unit.name).unwrap();
+        assert_eq!(u.content, build_base::key::sha1_hex(text.as_bytes()));
+        assert_eq!(u.bytes, text.len() as u64);
+    }
 }
 
 #[test]

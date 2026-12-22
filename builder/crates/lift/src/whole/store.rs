@@ -58,6 +58,24 @@ pub fn used_now(store: &Path, key: &str) -> bool {
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
+/// A build makes the texts after the store saved its lift. Merge just those records under the same lock as
+/// restore and prune. A lift pruned in the meantime stays gone. The atomic rename leaves earlier restores alone.
+pub(super) fn note_units(
+    store: &Path,
+    key: &str,
+    made: &std::collections::BTreeMap<String, super::Listed>,
+) -> Result<()> {
+    let dir = store.join(key);
+    if !dir.join(COMPLETE).is_file() {
+        return Ok(());
+    }
+    let _held = held(store)?;
+    if dir.join(COMPLETE).is_file() && super::unchanged(&dir, key, false) {
+        super::note_units(&dir, made, true)?;
+    }
+    Ok(())
+}
+
 /// The lift of `key` into `gen` from the store, if it has it whole: whether it did.
 pub fn restore(store: &Path, key: &str, gen_dir: &Path) -> Result<bool> {
     let dir = store.join(key);

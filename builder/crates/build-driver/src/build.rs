@@ -705,7 +705,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             r.stage(Stage::Compile, "Compiling the game");
             compile_opts.ir_text = lifted.ir_source();
             let outcome = st.compile.compile(&compile_opts, r);
-            lifted.note_texts(r);
+            lifted.note_texts(r, matches!(outcome, Ok(Outcome::Built(_))));
             let compiled = match outcome? {
                 Outcome::Built(b) => b,
                 Outcome::Failed(f) => {
@@ -1257,7 +1257,7 @@ pub fn compile_only(
     c.ir_text = texts.clone().map(|t| build_compile::IrSource(t as std::sync::Arc<dyn build_compile::IrText>));
     let outcome = st.compile.compile(&c, r);
     if let Some(t) = &texts {
-        t.note(r);
+        t.note(r, matches!(outcome, Ok(Outcome::Built(_))));
     }
     match outcome? {
         Outcome::Built(b) => Ok(b),

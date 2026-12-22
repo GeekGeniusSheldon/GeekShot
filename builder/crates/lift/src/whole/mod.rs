@@ -1070,23 +1070,40 @@ impl Texts {
         self.session.get()?.as_ref().ok()?.fp_native_note()
     }
 
-    /// `units.txt` with the units made since noted: their content keys, sizes and costs (nothing when none were made).
-    pub fn finish(&self) -> Result<()> {
+    /// Record the content keys made since the last call. A failed compile still learns its own keys, but only
+    /// a successful one shares them with other work folders.
+    pub fn finish(&self, built: bool) -> Result<()> {
         let made = std::mem::take(&mut *self.made.lock().unwrap_or_else(|p| p.into_inner()));
         if made.is_empty() {
             return Ok(());
         }
-        let path = self.o.gen_dir.join(UNITS_FILE);
-        let mut list = units::parse_list(&std::fs::read_to_string(&path).unwrap_or_default());
-        for (name, l) in made {
-            // (only where the list still names that unit with that key: a later lift's list is left as it is)
-            if list.get(&name).is_some_and(|old| old.key == l.key) {
-                list.insert(name, l);
-            }
+        note_units(&self.o.gen_dir, &made, false)?;
+        if built && let Some(store) = &self.o.store {
+            store::note_units(store, self.session()?.key(), &made)?;
         }
-        let all: Vec<Listed> = list.into_values().collect();
-        fsx::write_if_changed(&path, units::list_text(&all).as_bytes()).map(|_| ())
+        Ok(())
     }
+}
+
+/// Merge by name and unit key. Another folder may already have filled in part of the shared list.
+fn note_units(dir: &Path, made: &BTreeMap<String, Listed>, pending_only: bool) -> Result<()> {
+    let path = dir.join(UNITS_FILE);
+    let text = std::fs::read_to_string(&path).at(&path)?;
+    let mut list = units::parse_list(&text);
+    // parse_list skips damaged lines. Never turn a broken shared list into a shorter one.
+    if pending_only && list.len() != text.lines().filter(|l| !l.starts_with('#')).count() {
+        return Ok(());
+    }
+    for (name, unit) in made {
+        if let Some(old) = list.get_mut(name)
+            && old.key == unit.key
+            && (!pending_only || old.is_pending())
+        {
+            old.clone_from(unit);
+        }
+    }
+    let all: Vec<Listed> = list.into_values().collect();
+    fsx::write_if_changed(&path, units::list_text(&all).as_bytes()).map(|_| ())
 }
 
 /// One unit's lift, written.

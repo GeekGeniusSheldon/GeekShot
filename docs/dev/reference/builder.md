@@ -370,8 +370,10 @@ then, from the lift's session, or from one worked out again when the lift was un
 store by that hash (a unit whose key changed but not its text compiles nothing) and else given to clang on its
 standard input (`-x ir -`), in the compile's worker under the memory gate. The text names its file inside
 (`source_filename`), so the object is byte for byte the one the file would give, by the same key. After the compile
-the units made are noted in `units.txt` with their content keys: the next build knows every object's key without
-making a text, and a rebuild with nothing changed makes none.
+the builder records the content keys in the work folder's `units.txt`. After a successful compile it also fills
+missing keys in the matching lift in the shared store. A new work folder can then find those objects without
+making their texts again. The store merges the keys under its lock and replaces the list atomically, leaving
+earlier restores alone.
 
 A unit whose text the compiler refused (a compile error, not a compiler the system stopped) has its text made again and
 is tried once more, alone. The lift makes the same text from the same inputs, byte for byte, so a text that comes out
