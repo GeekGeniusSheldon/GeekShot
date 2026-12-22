@@ -54,6 +54,14 @@ has = [
 why = "Auto frame generation steps by framegen_auto.h's guard (RX_VK_FG_AUTO_GUARD) toward the Visual FPS target"
 
 [[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = [
+  "const bool fsr_wanted = on && fsr3fi::frames_wanted();",
+  "if (!fsr_wanted) fsr3fi::off();",
+]
+why = "framegen_idle forgets a refused allocation's wait on each present without FSR 3.1: off and on tries again at once"
+
+[[rule]]
 file = "gpu/vk/settings/framegen.cpp"
 has = [
   "int framegen_target_row() { return std::clamp(settings_now().frame_generation_target, 0, 4); }",

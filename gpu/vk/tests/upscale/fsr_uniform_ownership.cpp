@@ -191,7 +191,7 @@ constexpr uint32_t kFsr3fiMaxMade = 7;
 #include "cut/fsr3fi_uo_types.inc"
 struct { VkDeviceSize slot_fi = 0, slot_pyramid = 0, slot_of = 0, slot_of_spd = 0, frame_stride = 0; bool lut_uploaded = true,
          first_evaluation = true, first_frame = true, prepared_dynamic = false; uint64_t sequence = 0; uint32_t parity = 0;
-         uint32_t ready = 1, of_width = 1920, of_height = 1080, of_levels = 7; Image made[1]; } g;
+         uint32_t ready = 1, made_most = 7, of_width = 1920, of_height = 1080, of_levels = 7; Image made[1]; } g;
 #include "cut/fsr3fi_uo_layout.inc"
 #include "cut/fsr3fi_uo_admission.inc"
     if (!uniforms.binding) return false;

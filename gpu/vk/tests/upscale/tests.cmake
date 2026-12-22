@@ -62,5 +62,10 @@ ls_test(sharpen OPTIMIZE SOURCES sharpen.cpp NO_DOCTEST CUTS sharpen_fns sharpen
 ls_test(sharpen_glsl SOURCES sharpen_spirv.cpp NEEDS glslang)
 # (batch 27-28)
 ls_test(xess_rules OPTIMIZE SOURCES xess_rules.cpp WARN)
+# A made frame's image refused by the device (FSR 3.1 frame generation): the wait, the kept history, release
+ls_test(fsr3fi_made_failure SOURCES fsr3fi_made_failure.cpp
+        CUTS fsr3fi_mf_image fsr3fi_mf_state fsr3fi_mf_fns fsr3fi_mf_clamp NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
+
 # Game's own upscaling path, and what the menu's hint reports of it (the key file and save/load paths of vk_shader.cpp, cut)
 ls_test(game_upscale_policy SOURCES game_upscale_policy.cpp CUTS game_upscale_key_file game_upscale_translate_save game_upscale_seed_commit game_upscale_note_loaded WARN)

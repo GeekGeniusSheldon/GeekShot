@@ -91,9 +91,10 @@ struct Inputs {
 /// Records `count` made frames between the frame before and this one, made frame i at times[i] (0: the frame before, 1: this
 /// one; kept within 0.01 to 0.99) into made_image(i), making the pipelines and the images for these sizes first (again when
 /// the sizes or the presented format change, and more made frames' images when a set asks for more). Returns how many were
-/// made: 0 when it cannot (the inputs not usable, a reset frame), which leaves the caller to show whatever it would otherwise
-/// have shown. Called once a game frame, with count 0 too (Auto, a refresh that shows the game's own frame): the history the
-/// next set interpolates from is kept either way.
+/// made: 0 when it cannot (the inputs not usable, a reset frame, an image refused by the device and not tried again yet, or a
+/// set larger than could be made), which leaves the caller to show whatever it would otherwise have shown. Called once a game
+/// frame, with count 0 too (Auto, a refresh that shows the game's own frame): the history the next set interpolates from is
+/// kept either way, and for a set larger than could be made; not when one of the history's own images was refused.
 [[nodiscard]] uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uint32_t count);
 
 /// Made frame i of the last `generate`, or null.
@@ -101,6 +102,11 @@ struct Inputs {
 
 /// Forgets the sequence, so the next frame is made with the reset flag set: a cut, a load, a resize.
 void reset();
+
+/// (longshot) Frame generation off or not this one, this present (vk_framegen.cpp framegen_idle, every such present): a refused
+/// allocation's wait and the most made frames a size could have are forgotten, so on again tries as many as asked at once, an
+/// Off and On quicker than release's too. The images are kept
+void off();
 
 /// (longshot) Frame generation off or not this one (vk_framegen.cpp framegen_idle): the images let go once the GPU is done with
 /// them, and those of earlier sizes too (free_dead ran only in generate). The next generate makes them again. Every present

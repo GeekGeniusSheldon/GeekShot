@@ -353,6 +353,7 @@ parts = [
   { block = "std::vector<Image*> display_images()" },
   { block = "std::vector<Image*> render_images()" },
   { block = "std::vector<Image*> all_images()" },
+  { block = "void start_wait(" },
   { block = "bool ensure_made(" },
   { block = "bool prepare(" },
 ]

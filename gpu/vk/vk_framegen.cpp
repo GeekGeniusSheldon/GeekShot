@@ -1333,7 +1333,9 @@ void framegen_idle(bool recorded) {
     if (!on || opts.framegen != 1) fg_auto.was_auto = false;
     // (FSR's own images by this present's own use of them, not by `recorded`: a set the built-in or DLSS-G made leaves them unused)
     const bool fsr_used = std::exchange(fsr_given, false);
-    const Release due = step(counts, {on, on && fsr3fi::frames_wanted(), recorded, fsr_used, fg.w != 0});
+    const bool fsr_wanted = on && fsr3fi::frames_wanted();
+    if (!fsr_wanted) fsr3fi::off();   // (a refused allocation's wait forgotten at once: on again tries at once)
+    const Release due = step(counts, {on, fsr_wanted, recorded, fsr_used, fg.w != 0});
     if (due.fsr) fsr3fi::release();
     if (!due.shared) return;
     {   // (as ensure_size: the display thread done with the sets, then every queue idle)
