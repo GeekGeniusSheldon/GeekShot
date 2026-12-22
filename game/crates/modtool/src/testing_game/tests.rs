@@ -5208,6 +5208,81 @@ fn the_progress_passes_its_timed_tests() {
     system_mod_timed_tests_pass("progress");
 }
 
+/// A game starts with the fake renderer's statistics as a new game's: nothing measured, no raw frames, nothing asked. A
+/// game before it (an earlier test of the same process, as the FPS counter's shards are) whose test set statistics and
+/// whose mod asked for a detail, never read by `game.frameStatsAsked`, leaves none of it to the next one, which would
+/// read the ask as its own mod's. Both games run under one hold of `ONE_GAME`, so no other test's game comes between
+/// them to read or clear what the first one left.
+#[test]
+fn a_game_starts_with_no_frame_statistics_asked() {
+    use host_sys::settings_link as link;
+    let s = Scratch::new("frame-stats-asked");
+    for (dir, id, main) in [
+        (
+            "asks",
+            "local/asks",
+            r#"import stats from "longshot/stats";
+import { update } from "longshot/game";
+update.on(() => stats.frame("fps", false));"#,
+        ),
+        ("quiet", "local/quiet", ""),
+    ] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["stats.read", "state.read"] }}"#
+            )),
+        );
+        s.write(&format!("{dir}/src/main.js"), main);
+    }
+    s.write(
+        "asks/test/t.test.js",
+        r#"export default {
+  "a mod that asks, its test reading nothing": async (game, assert) => {
+    game.frameStats({ fps: 60, samples: [{ at: 1, ms: 16 }, { at: 2, ms: 17 }] });
+    await game.frames(5);
+    assert.ok(true);
+  },
+};"#,
+    );
+    s.write(
+        "quiet/test/t.test.js",
+        r#"export default {
+  "a mod that asks nothing: nothing asked": async (game, assert) => {
+    await game.frames(5);
+    assert.deepEqual(game.frameStatsAsked, { detail: null, render: false }, "the game before this one's ask is not this one's");
+  },
+};"#,
+    );
+    let game = |dir: &str| {
+        let path = s.path().join(dir);
+        let text =
+            api::manifest::file::read(&path, usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+        let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+        let root = std::fs::canonicalize(&path).expect("the folder");
+        let tests = find_tests(&root);
+        (session::Session::new(&root, manifest), tests)
+    };
+    let passed = |r: Result<serde_json::Value, String>, what: &str| {
+        let r = r.unwrap_or_else(|why| panic!("{what}: the runner ran: {why}"));
+        let t = &r["tests"][0];
+        assert_eq!(t["status"].as_str(), Some("passed"), "{what}: {t}");
+    };
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut first, tests) = game("asks");
+    passed(first.run(tests, None, 0, &mut |_| {}), "the first game");
+    drop(first);
+    assert_ne!(link::fake_stats_asked(), 0, "the first game leaves its mod's ask, unread");
+    assert!(link::frame_stats(0).is_some(), "and the statistics its test set");
+    assert_eq!(link::frame_samples(i64::MIN).len(), 2, "and their raw frames");
+    let (mut second, tests) = game("quiet");
+    assert_eq!(link::fake_stats_asked(), 0, "a new game: nothing asked");
+    assert!(link::frame_stats(0).is_none(), "none measured");
+    assert!(link::frame_samples(i64::MIN).is_empty(), "no raw frames");
+    passed(second.run(tests, None, 0, &mut |_| {}), "the second game");
+}
+
 /// COST_TIMED's shards, a test each: the menu's parity with the C++ menu's every row, the mod inspector's window over
 /// stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`), the FPS counter's levels over the fake
 /// renderer's statistics (`game.frameStats`), Progress's window, corner panel and labels over `longshot/progress`.

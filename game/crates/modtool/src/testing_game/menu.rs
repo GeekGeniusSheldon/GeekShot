@@ -684,6 +684,11 @@ pub fn reset() {
     host_sys::settings_link::fake_set(None, None);
     let _ = host_sys::settings_link::fake_take_actions();
     host_sys::settings_link::fake_set_effects(Vec::new());
+    // (the renderer's statistics as a new game's: none measured, no detail asked. The ask is forgotten only when a
+    // test reads it (`game.frameStatsAsked`), so a game before this one would leave its mod's)
+    host_sys::settings_link::fake_stats(None);
+    host_sys::settings_link::fake_samples(Vec::new());
+    host_sys::settings_link::fake_stats_forget();
     EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner).clear();
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
     LANG.lock().unwrap_or_else(PoisonError::into_inner).clear();
