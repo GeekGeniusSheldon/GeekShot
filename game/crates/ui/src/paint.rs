@@ -150,6 +150,10 @@ pub struct Painted {
     /// Each `MapAnchor` and `MapSide` drawn: its id and its box where the map put it, target px (left, top, right,
     /// bottom).
     pub map_boxes: Vec<(u32, [f32; 4])>,
+    /// The root Window's title bar as drawn, pixels (left, top, right, bottom), moved and scaled as the Window's own
+    /// `translate` and `scale` draw it; its close box is its last square. `None`: no bar drawn (no Window, `titleBar`
+    /// false, not displayed, or fully clear).
+    pub title_bar: Option<[f32; 4]>,
 }
 
 /// What painting reads.
@@ -700,6 +704,10 @@ impl P<'_, '_> {
                 h.visible = crate::draw::intersect(h.visible, c.rect);
             }
         }
+        // (the root Window's title bar, where a click on it is tested: moved with it)
+        if i == 0 {
+            self.out.title_bar = self.out.title_bar.map(|b| t.rect(b));
+        }
         // (its slots' visible parts moved too, and cut to the clip it is in, as its hits')
         let cut = self.out.list.clips.get(clip as usize).filter(|_| clip != 0).map(|c| c.rect);
         for sl in self.out.slots.iter_mut().skip(slots) {
@@ -1124,6 +1132,9 @@ impl P<'_, '_> {
             Kind::Window if props.no_title_bar => {}
             Kind::Window => {
                 let bar = rect(r[0], r[1], r[2], r[1] + TITLE_BAR * s);
+                if i == 0 {
+                    self.out.title_bar = Some(bar);
+                }
                 let top_radii = [radii[0], radii[1], 0.0, 0.0];
                 self.shape(bar, col(ColorToken::SurfaceRaised), top_radii, ([0.0; 4], [0.0; 4]), clip);
                 let pad = 18.0 * s;

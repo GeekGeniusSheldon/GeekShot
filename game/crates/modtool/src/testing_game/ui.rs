@@ -10,7 +10,7 @@ use game_core::menus::pause_pages;
 use game_ui::core::{Core, Host, Msg};
 use game_ui::draw::Frame;
 use game_ui::events::{Event, Kind as Ev, Payload};
-use game_ui::input::{Input, button, flag, nav};
+use game_ui::input::{Input, button, flag, nav, out};
 use game_ui::menu_layout::Screen;
 use game_ui::reference::Textures;
 use serde_json::{Value as J, json};
@@ -193,6 +193,7 @@ impl FakeUi {
                 draw(g, f);
             }
             // (compact: the setting flipped, the menu's page laid out so from the next present, as the game's)
+            // (what the UI asks of its host after the present: its Back and close asks are given once)
             let output = g.core.output();
             pause_pages::set_covered_actions(&output.pause_covered_actions);
             for &(visit, key) in &output.pause_actions {
@@ -216,6 +217,12 @@ impl FakeUi {
             let compact = g.compact;
             if let Some(h) = g.host.as_mut().filter(|h| h.surface == 1) {
                 *h = menu_host(&h.mod_id, g.size, compact);
+            }
+            // (a debug page: Back, or its close box, closes it from the next present, as the game's menu does on that
+            //  ask; its Window hears onClose then)
+            if output.flags & (out::BACK | out::CLOSE) != 0 && g.host.as_ref().is_some_and(|h| h.surface == 2) {
+                g.host = None;
+                g.size = SIZE;
             }
             let ev = g.core.take_events();
             g.events.extend(ev);
@@ -654,7 +661,11 @@ impl FakeUi {
             })),
             // (the player on a window: its close box pressed; its title bar dragged by { dx, dy }; its grip by them)
             "close" | "move" | "resize" => {
-                let key = self.window(&a["target"])?;
+                // (the open debug page has a close box too: its bar moves nothing and it has no grip, its host's)
+                let key = match Self::hosted_debug(&a["target"]).filter(|_| op == "close") {
+                    Some(k) => k,
+                    None => self.window(&a["target"])?,
+                };
                 if op != "resize" && !with(|g| g.core.has_title_bar(key)) {
                     return Err(if op == "close" {
                         "game.ui.close: the window has no title bar (titleBar false), so no close box: focus it and \
@@ -673,7 +684,19 @@ impl FakeUi {
                 }
                 let hs = with(|g| g.core.window_handles(key)).ok_or("game.ui: the window is not drawn")?;
                 let at = match op {
-                    "close" => hs[1],
+                    // (where the player can press it: the part of the box on the game's picture, its middle; a box
+                    //  wholly past the picture's edge, as a window moved off it, is no press of the player's)
+                    "close" => {
+                        let (b, size) = with(|g| (g.core.close_box_rect(key), g.size));
+                        let b = b.ok_or("game.ui: the window is not drawn")?;
+                        let on = [b[0].max(0.0), b[1].max(0.0), b[2].min(size[0] as f32), b[3].min(size[1] as f32)];
+                        if on[0] >= on[2] || on[1] >= on[3] {
+                            return Err("game.ui.close: the window's close box is off the game's picture: the player \
+                                        cannot press it"
+                                .into());
+                        }
+                        [(on[0] + on[2]) * 0.5, (on[1] + on[3]) * 0.5]
+                    }
                     "move" => hs[0],
                     _ => hs[2],
                 };
@@ -780,6 +803,14 @@ impl FakeUi {
             }
         }
         Ok(key)
+    }
+
+    /// The debug page hosted now, when `a` is it (`{ mod, root }`, as `game.ui.debugPage()` gives it): a Window its
+    /// host lays out, in no list of the windows.
+    fn hosted_debug(a: &J) -> Option<(u32, u32)> {
+        let root = a.get("root").or_else(|| a.get("id")).and_then(J::as_u64);
+        with(|g| g.core.hosted().filter(|_| g.host.as_ref().is_some_and(|h| h.surface == 2)))
+            .filter(|k| a["mod"].as_u64() == Some(u64::from(k.0)) && root == Some(u64::from(k.1)))
     }
 
     fn target(&self, a: &J) -> Result<(u32, u32), String> {

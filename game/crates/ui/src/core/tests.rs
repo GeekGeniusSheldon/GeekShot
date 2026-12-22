@@ -3427,6 +3427,254 @@ fn a_click_at_the_hosted_pages_top_is_its_rows_and_opens_its_dropdown() {
     assert!(u.core.dropdown().is_none());
 }
 
+/// A mod's debug page as the game hosts it in play: a Window (1) with one row (2), laid into its host's rect. The
+/// input of a present that shows it.
+fn debug_page(u: &mut Ui, fullscreen: bool) -> Input {
+    let window = json!({"title": "Dbg", "fullscreen": fullscreen, "onOpen": true, "onClose": true, "onMove": true});
+    debug_page_of(u, window, &json!({}))
+}
+
+/// [`debug_page`] with the Window's own props and its style (80).
+fn debug_page_of(u: &mut Ui, mut window: Value, style: &Value) -> Input {
+    window["style"] = json!(80);
+    u.commit(json!([["style", 80, style], ["create", 1, "Window", window],
+        ["style", 90, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Pressable", {"style": 90, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "debug", null]]));
+    let host = Host { rect: [288.0, 108.0, 1632.0, 972.0], mod_id: "test".into(), surface: 2, ..Host::default() };
+    Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() }
+}
+
+/// A hosted Window's title bar as `f` draws it (a fill a title bar high from the Window's left), and the scissor it
+/// is cut to (none: the whole target).
+fn drawn_bar(f: &Frame, left: f32) -> ([f32; 4], [f32; 4]) {
+    let q = f
+        .list
+        .quads
+        .iter()
+        .find(|q| (q.rect[0] - left).abs() < 0.5 && (q.rect[3] - q.rect[1] - TITLE_BAR).abs() < 0.5)
+        .expect("its title bar is drawn");
+    let cut = f.list.clips.get(q.clip as usize).filter(|_| q.clip != 0).map_or([0.0, 0.0, 1920.0, 1080.0], |c| c.rect);
+    (q.rect, cut)
+}
+
+/// A click at `p` on the page `shown` hosts: whether it asked its host to close it.
+fn closes(u: &mut Ui, shown: &Input, p: [f32; 2]) -> bool {
+    click(u, shown, p);
+    u.core.output().flags & out::CLOSE != 0
+}
+
+/// A debug page's Window wider than its host's rect is drawn past it, its close box with it: the box closes it there
+/// (the pointer outside the rect was no pointer over the page: the click was nobody's).
+#[test]
+fn a_hosted_debug_page_wider_than_its_hosts_rect_closes_by_its_close_box_drawn_past_the_rect() {
+    use crate::input::cursor as c;
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "width": 1450, "onClose": true}), &json!({}));
+    let first = u.tick(&shown).expect("its first frame");
+    u.tick(&shown);
+    let host = shown.host.as_ref().unwrap().rect;
+    let (bar, cut) = drawn_bar(&first, host[0]);
+    assert!(bar[2] - TITLE_BAR > host[2], "its close box is drawn right of its host's rect: {bar:?}");
+    let p = middle([bar[2] - TITLE_BAR, bar[1], bar[2], bar[3]]);
+    assert!(cut[0] <= p[0] && p[0] <= cut[2] && cut[1] <= p[1] && p[1] <= cut[3], "and not cut away: {cut:?}");
+    let over = Input { pointer: p, flags: shown.flags | flag::POINTER_IN, ..shown.clone() };
+    u.tick(&over);
+    u.tick(&Input { pointer: [p[0] + 1.0, p[1]], ..over });
+    assert_eq!(u.core.output().cursor, c::POINTER, "over its close box");
+    assert!(closes(&mut u, &shown, p), "a click on its close box, past its host's rect, asks its host to close it");
+    // (right of the Window, past the rect: nothing of the page's)
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "width": 1450, "onClose": true}), &json!({}));
+    u.tick(&shown);
+    u.tick(&shown);
+    assert!(!closes(&mut u, &shown, [bar[2] + 20.0, p[1]]), "a click past its bar closes nothing");
+}
+
+/// The close box is where the Window is drawn, not where it is laid out: a Window its style moves (`translate`) has
+/// its box moved with it, and one drawn fully clear (`opacity: 0`) has none to click.
+#[test]
+fn a_hosted_debug_pages_close_box_is_where_its_window_is_drawn() {
+    let mut u = Ui::new();
+    let style = json!({"translate": {"y": 80}});
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true}), &style);
+    let first = u.tick(&shown).expect("its first frame");
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    let (bar, _) = drawn_bar(&first, f[0]);
+    assert!((bar[1] - (f[1] + 80.0)).abs() < 0.5, "drawn 80 px lower than it is laid out: {bar:?} {f:?}");
+    let laid_box = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+    assert!(!closes(&mut u, &shown, laid_box), "where its box would be unmoved: no box is drawn there");
+    let drawn = middle([bar[2] - TITLE_BAR, bar[1], bar[2], bar[3]]);
+    assert!(closes(&mut u, &shown, drawn), "a click on its close box as drawn asks its host to close it");
+
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true}), &json!({"opacity": 0}));
+    u.tick(&shown);
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    assert!(!u.core.has_title_bar((1, 1)), "drawn fully clear: no bar to click");
+    assert!(!closes(&mut u, &shown, middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR])), "nor a close box");
+}
+
+/// Mod 1's node `id` as laid out: left, top, right, bottom (the tests' target is a virtual px a pixel).
+fn laid(u: &Ui, id: u32) -> [f32; 4] {
+    let r = u.core.layout_of(1, id).expect("laid out");
+    [r[0], r[1], r[0] + r[2], r[1] + r[3]]
+}
+
+/// A mod's debug page is a Window its host lays out: its title bar and its close box are drawn, and a click on the
+/// close box did nothing (the hosted page was taken as having no bar, as the Insert menu's page has none). It asks its
+/// host to close it, as Esc does, and its mod hears onClose once, when its host lets it go. The box is where it is
+/// drawn: at the end of the Window's own bar, which is the host's rect's only when the Window is `fullscreen`.
+#[test]
+fn a_hosted_debug_pages_close_box_asks_its_host_to_close_it() {
+    use crate::input::cursor as c;
+    for fullscreen in [false, true] {
+        let mut u = Ui::new();
+        let shown = debug_page(&mut u, fullscreen);
+        let first = u.tick(&shown).expect("its first frame");
+        u.tick(&shown);
+        assert_eq!(u.core.hosted(), Some((1, 1)));
+        let f = laid(&u, 1);
+        assert_eq!(f[2] - f[0] > 1000.0, fullscreen, "as wide as its host's rect only when fullscreen: {f:?}");
+        // (its bar: a fill across its top, a bar high)
+        let bar = [f[0], f[1], f[2], f[1] + TITLE_BAR];
+        assert!(
+            first.list.quads.iter().any(|q| q.rect.iter().zip(bar).all(|(a, b)| (a - b).abs() < 0.5)),
+            "its title bar is drawn: {bar:?}"
+        );
+        let events = |u: &mut Ui, kind: Ev| u.core.take_events().iter().filter(|e| e.kind == kind).count();
+        assert_eq!(events(&mut u, Ev::Close), 0, "open");
+        let p = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+        click(&mut u, &shown, p);
+        let asked = u.core.output().flags;
+        assert!(asked & out::CLOSE != 0, "a click on its close box asks its host to close it ({fullscreen})");
+        assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "asked once");
+        assert_eq!(events(&mut u, Ev::Close), 0, "its host closes it: not closed twice");
+        assert_eq!(laid(&u, 1), f, "shown until its host lets it go");
+        // (the pointer over its close box: a click there does something)
+        let over = Input { pointer: p, flags: shown.flags | flag::POINTER_IN, ..shown.clone() };
+        u.tick(&Input { pointer: [p[0] + 1.0, p[1]], ..over });
+        assert_eq!(u.core.output().cursor, c::POINTER, "over its close box");
+        // (its host lets it go, as the game does on that ask)
+        u.tick(&Input::default());
+        assert_eq!(u.core.hosted(), None);
+        assert_eq!(events(&mut u, Ev::Close), 1, "its mod hears onClose once");
+    }
+}
+
+/// A debug page's Window with `closeOn`: its action, while the page has the focus, asks its host to close it, and its
+/// mod hears onClose once, when its host lets it go. It heard it twice: from the Window's own close, then from its
+/// host's.
+#[test]
+fn a_hosted_debug_page_closed_by_its_close_on_action_hears_on_close_once() {
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true, "closeOn": "toggle"}), &json!({}));
+    u.tick(&shown);
+    u.tick(&shown);
+    assert_eq!(u.core.hosted(), Some((1, 1)));
+    let row = middle(laid(&u, 2));
+    click(&mut u, &shown, row);
+    assert_eq!(u.core.focused().0, Some((1, 1)), "the page has the focus");
+    u.core.take_events();
+    u.core.apply(Msg::CloseOn { mod_serial: 1, action: Arc::from("toggle") });
+    u.tick(&shown);
+    assert!(u.core.output().flags & out::CLOSE != 0, "its host is asked to close it");
+    // (its host lets it go, as the game does on that ask)
+    u.tick(&Input::default());
+    assert_eq!(u.core.hosted(), None);
+    let closes = u.core.take_events().iter().filter(|e| e.node == 1 && e.kind == Ev::Close).count();
+    assert_eq!(closes, 1, "its mod hears onClose once");
+}
+
+/// A debug page closed by its Window's `closeOn` action while one of its fields is typed into, or its Keybind listens
+/// for a key, lets the typing or the listening go, as a window's own close does: the keys are the game's again (no text
+/// input asked of the host, no listening said to it), and its mod hears onClose once.
+#[test]
+fn a_debug_page_closed_by_its_close_on_action_while_typing_or_listening_lets_the_keys_go() {
+    for (kind, captures, flag) in [("TextInput", "typing", out::TEXT), ("Keybind", "listening", out::LISTENS)] {
+        let mut u = Ui::new();
+        u.commit(json!([["style", 80, {}], ["create", 1, "Window", {"title": "Dbg", "onClose": true, "closeOn": "toggle", "style": 80}],
+            ["style", 90, {"size": {"width": 540, "height": 60}}],
+            ["create", 2, kind, {"style": 90, "onChange": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "debug", null]]));
+        let host = Host { rect: [288.0, 108.0, 1632.0, 972.0], mod_id: "test".into(), surface: 2, ..Host::default() };
+        let shown = Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() };
+        u.tick(&shown);
+        u.tick(&shown);
+        assert_eq!(u.core.hosted(), Some((1, 1)));
+        let at = middle(laid(&u, 2));
+        click(&mut u, &shown, at);
+        u.tick(&shown);
+        assert_ne!(u.core.output().flags & flag, 0, "{kind}: {captures} before the close");
+        u.core.take_events();
+        u.core.apply(Msg::CloseOn { mod_serial: 1, action: Arc::from("toggle") });
+        u.tick(&shown);
+        assert!(u.core.output().flags & out::CLOSE != 0, "{kind}: its host is asked to close it");
+        assert_eq!(u.core.output().flags & flag, 0, "{kind}: no longer {captures} once closed");
+        // (its host lets it go, as the game does on that ask)
+        u.tick(&Input::default());
+        assert_eq!(u.core.hosted(), None);
+        assert_eq!(u.core.output().flags & (out::TEXT | out::LISTENS), 0, "{kind}: the keys are the game's");
+        let closes = u.core.take_events().iter().filter(|e| e.node == 1 && e.kind == Ev::Close).count();
+        assert_eq!(closes, 1, "{kind}: its mod hears onClose once");
+    }
+}
+
+/// The rest of a hosted page's frame stays its host's: a debug page's title bar drags nothing (its host lays it out)
+/// and presses nothing under it, a click in its host's rect beside a Window narrower than it closes nothing, and the
+/// Insert menu's page, no Window, has no close box in its corner.
+#[test]
+fn a_hosted_pages_title_bar_moves_nothing_and_a_page_that_is_no_window_has_no_close_box() {
+    let mut u = Ui::new();
+    let shown = debug_page(&mut u, false);
+    u.tick(&shown);
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    let row = laid(&u, 2);
+    assert!(row[1] >= f[1] + TITLE_BAR - 0.5, "its first row is under its bar: {row:?} {f:?}");
+    u.core.take_events();
+    let held = |p: [f32; 2], pressed: u32| Input {
+        pointer: p,
+        pressed,
+        buttons: button::LEFT,
+        flags: shown.flags | flag::POINTER_IN,
+        ..shown.clone()
+    };
+    let at = [f[0] + 20.0, f[1] + TITLE_BAR * 0.5];
+    u.tick(&held(at, button::LEFT));
+    u.tick(&held([at[0] + 120.0, at[1] + 90.0], 0));
+    assert_ne!(u.core.output().cursor, crate::input::cursor::MOVE, "no drag of its bar");
+    u.tick(&Input { released: button::LEFT, buttons: 0, ..held([at[0] + 120.0, at[1] + 90.0], 0) });
+    assert_eq!(laid(&u, 1), f, "not moved: its place is its host's");
+    // (the corner of its host's rect, right of its bar: no close box is drawn there)
+    let host = shown.host.as_ref().unwrap().rect;
+    assert!(host[2] - TITLE_BAR > f[2], "its Window is narrower than its host's rect: {f:?}");
+    click(&mut u, &shown, [host[2] - TITLE_BAR * 0.5, host[1] + TITLE_BAR * 0.5]);
+    assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "nothing asked of its host");
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| matches!(e.kind, Ev::Press | Ev::Close | Ev::Move)), "{evs:?}");
+
+    // (the Insert menu's page: a Box, its first row across its top, its right end where a window's close box is)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": "100%"}}], ["create", 1, "Box", {"style": 1}],
+        ["style", 90, {"size": {"width": "100%", "height": 60}}],
+        ["create", 2, "Pressable", {"style": 90, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let host = Host { rect: [100.0, 100.0, 900.0, 700.0], mod_id: "test".into(), surface: 1, ..Host::default() };
+    let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() };
+    u.tick(&menu);
+    u.tick(&menu);
+    assert!(!u.core.has_title_bar((1, 1)), "no Window: no bar");
+    let (f, row) = (laid(&u, 1), laid(&u, 2));
+    let p = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+    assert!(row[0] <= p[0] && p[0] <= row[2] && row[1] <= p[1] && p[1] <= row[3], "its row there: {row:?} {p:?}");
+    click(&mut u, &menu, p);
+    assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "no close box: nothing asked of its host");
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press), "the click is its row's");
+}
+
 /// The Insert menu's Mods tab (#3348): the hosted page (mod 1) holds a Slot, another mod (2) fills it with a Choice (6)
 /// and six rows (11 on) under it, which its open list covers. The host's input at `p`, pressed and released.
 fn mods_tab_choice(u: &mut Ui) -> impl Fn([f32; 2], u32, u32) -> Input + use<> {

@@ -488,7 +488,9 @@
       all0 = new Map(uiNodes().map((n) => [`${n.mod}:${n.id}`, n]));
     };
     const uiTarget = (t) => (t && typeof t === "object" && "id" in t ? { mod: t.mod, id: t.id } : t);
-    const uiWin = (w) => (w && typeof w === "object" ? { mod: w.mod, root: w.root ?? w.id } : w);
+    // (a window as windows() gives it, a root node, or the debug page as debugPage() gives it: its root a node)
+    const uiWin = (w) => (w && typeof w === "object"
+      ? { mod: w.mod, root: (w.root && typeof w.root === "object" ? w.root.id : w.root) ?? w.id } : w);
     const uiOnly = (kind, t) => {   // (a node of that kind: the one given, or the only one shown)
       if (t !== undefined)
         return uiTarget(t);
@@ -601,12 +603,14 @@
     };
     let debugKey = null;   // (the Open debug page key the test set, game.ui.setDebugKey)
     const uiDebug = (mod) => {
-      const r = uiRoots().find((x) => x.surface === "debug" && (mod === undefined ? true : x.modId === mod));
+      const pages = uiRoots().filter((x) => x.surface === "debug" && (mod === undefined ? true : x.modId === mod));
+      const h = call("ui.hosted");
+      const open = (x) => h !== null && h.mod === x.mod && h.root === x.root;
+      // (the one open, whichever mod's: the page the player sees; with none open, the first mounted)
+      const r = pages.find(open) ?? pages[0];
       if (!r)
         return null;
-      const h = call("ui.hosted");
-      return { mod: r.mod, root: r.node, title: r.node?.props?.title ?? "",
-        open: h !== null && h.mod === r.mod && h.root === r.root };
+      return { mod: r.mod, root: r.node, title: r.node?.props?.title ?? "", open: open(r) };
     };
     const ui = Object.freeze({
       tree: () => JSON.parse(uiTreeText()),
@@ -716,7 +720,8 @@
       maps: () => call("ui.maps"),
       /** A window by its title (open or closed by the player), or null. */
       window: (title) => call("ui.windows").find((w) => w.title === title) ?? null,
-      /** The player presses a window's close box (a window as windows() gives it, or its title). */
+      /** The player presses a window's close box (a window as windows() gives it, or its title), or the open debug
+       *  page's (as debugPage() gives it, which is null with no debug page mounted). */
       close: (w) => { call("ui.close", { target: uiWin(w) }); },
       /** The player drags a window's title bar by dx, dy target px. */
       move: (w, dx, dy) => { call("ui.move", { target: uiWin(w), dx, dy }); },
@@ -730,9 +735,13 @@
       /** An image as the game has it: { src, state: "ready" | "failed" | "loading", width, height, bytes, why }; target
        *  an Image node, its src, or none: the only Image shown. */
       image: (target) => uiImage(target),
-      /** The debug page mounted (the first, by mod): { mod, root, title, open }, its root a node; null none. */
+      /** The debug page mounted: { mod, root, title, open }, its root a node; null none. The one open, whichever
+       *  mod's; with none open, the first mounted, by mod. */
       debugPage: () => uiDebug(),
-      /** The player opens a mod's debug page (this one's by default), as its key does; closeDebug() closes it. */
+      /** The player opens a mod's debug page (this one's by default), as its key does; closeDebug() closes it. So
+       *  does its close box (close() on what debugPage() gives), and nav("back") when the page passes Back on to its
+       *  host, as Esc in the game: with a dropdown open Back closes the dropdown, and an enabled control of the page
+       *  with the focus key "@back" or "@no" is pressed in its place. */
       openDebug: (mod) => { call("ui.host", { mod: mod ?? info.id, surface: "debug" }); },
       closeDebug: () => { call("ui.host", null); },
       /** The player sets the mod's Open debug page key in the Mods tab (a key's name, such as "F9"; null unsets it);

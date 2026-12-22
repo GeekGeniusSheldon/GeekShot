@@ -2919,12 +2919,14 @@ impl Core {
         Some([f[2] - 2.0 * TITLE_BAR * s, f[1], f[2] - TITLE_BAR * s, f[1] + TITLE_BAR * s])
     }
 
-    /// Window `w` has its title bar (and its close box): not the hosted page (its host draws its frame), not one laid
-    /// out with `titleBar={false}`. As it was last laid out and painted, so a click that comes in the same tick as a
-    /// change of the prop is tested against the bar the player saw.
+    /// Window `w` has its title bar (and its close box): not one laid out with `titleBar={false}`, and of the hosted
+    /// pages only one that is a Window drawn with its bar (a mod's debug page; the Insert menu's page is none, its host
+    /// draws its frame). As it was last laid out and painted, so a click that comes in the same tick as a change of
+    /// the prop is tested against the bar the player saw.
     #[must_use]
     pub fn has_title_bar(&self, w: Key) -> bool {
-        !self.hosted.is_some_and(|h| h.0 == w) && self.roots.get(&w).is_some_and(|r| r.titled)
+        let Some(r) = self.roots.get(&w) else { return false };
+        (!self.hosted.is_some_and(|h| h.0 == w) || r.painted.title_bar.is_some()) && r.titled
     }
 
     /// Window `w` has a grip the player resizes it by: mounted as a window and open, `resizable`, not `fullscreen`, not
@@ -3789,17 +3791,16 @@ impl Core {
             return c::POINTER; // (an open dropdown's options)
         }
         let Some(w) = self.window_at(p) else { return self.map_cursor_at(p) };
-        if !self.hosted.is_some_and(|h| h.0 == w) {
+        // (a window's frame; of the hosted pages, a debug page's title bar and close box alone)
+        let hosted = self.hosted.is_some_and(|h| h.0 == w);
+        if !hosted || self.has_title_bar(w) {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
-            let bar = self.has_title_bar(w);
-            if bar
-                && (inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
-                    || self.pop_box(w).is_some_and(|b| inside(b, p)))
-            {
+            let bar = self.title_bar(w).filter(|_| self.has_title_bar(w));
+            if bar.is_some_and(|b| inside(Self::close_of(b), p)) || self.pop_box(w).is_some_and(|b| inside(b, p)) {
                 return c::POINTER; // (its close box, its pop-out box)
             }
-            if bar && inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
+            if bar.is_some_and(|b| inside(b, p)) {
                 return c::DEFAULT;
             }
             if self.has_grip(w) && inside([frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]], p) {
@@ -4702,6 +4703,24 @@ impl Core {
         })
     }
 
+    /// Window `w`'s title bar, target px (left, top, right, bottom; its close box is its last square): across its
+    /// frame's top. The hosted page's is the bar as it was drawn ([`Painted::title_bar`]): its frame is its host's rect,
+    /// and a debug page's Window may be narrower than that rect, wider than it, or moved or scaled by its own style, its
+    /// close box where the player sees it; none when no bar is drawn.
+    fn title_bar(&self, w: Key) -> Option<[f32; 4]> {
+        let r = self.roots.get(&w)?;
+        if self.hosted.is_some_and(|h| h.0 == w) {
+            return r.painted.title_bar;
+        }
+        let f = r.frame(self.scale);
+        Some([f[0], f[1], f[2], f[1] + TITLE_BAR * self.scale_of(w)])
+    }
+
+    /// The close box of a title bar: its last square.
+    fn close_of(bar: [f32; 4]) -> [f32; 4] {
+        [bar[2] - (bar[3] - bar[1]), bar[1], bar[2], bar[3]]
+    }
+
     fn window_at(&self, p: [f32; 2]) -> Option<Key> {
         // (the pointer in a popped-out window's system window: that window, in its pixels; a popped-out window is never
         //  under the game picture's pointer)
@@ -4710,6 +4729,9 @@ impl Core {
         }
         let hosted = self.hosted.map(|h| h.0).filter(|&h| {
             self.window_frame(h).is_some_and(|f| inside(f, p))
+                // (a debug page's title bar too, which a Window wider than its host's rect, or moved by its style,
+                //  draws past it: its close box is clicked where it shows)
+                || (self.has_title_bar(h) && self.title_bar(h).is_some_and(|b| inside(b, p)))
                 || self.widgets.banner.as_ref().is_some_and(|b| inside(b.bounds, p))
                 || self.hosted_action.is_some_and(|a| inside(a, p))
         });
@@ -5180,9 +5202,17 @@ impl Core {
     }
 
     fn close_window(&mut self, w: Key) {
-        // (the hosted page's close box: its host closes it, as its "@close" control asks)
+        // (the hosted page: its host closes it, as its "@close" control asks. A debug page stays as it is until its
+        //  host lets it go, and its mod hears onClose then, once, as from its close box; a field typed into or a
+        //  Keybind listening lets the keys go now, as a window's own close does)
         if self.hosted.is_some_and(|h| h.0 == w) {
             self.host_asks |= out::CLOSE;
+            if self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).and_then(|n| n.mount) == Some(Surface::Debug) {
+                self.editor = None;
+                self.set_listening(None);
+                self.serial += 1;
+                return;
+            }
         }
         self.cancel_resize(w);
         self.widgets.closed.insert(w, true);
@@ -6063,20 +6093,26 @@ impl Core {
                     self.focus_window(w);
                 }
                 let frame = self.window_frame(w).unwrap_or_default();
-                let bar = [frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s];
-                let close = [frame[2] - TITLE_BAR * s, frame[1], frame[2], bar[3]];
+                let bar = self.title_bar(w).unwrap_or_default();
+                let close = Self::close_of(bar);
                 let grip = [frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]];
                 let resizable = self.has_grip(w);
-                // (the hosted page has no title bar, close box or grip of its own: its host draws its frame, and a
-                //  click at its top is its first row's)
+                // (the hosted page is laid out by its host: never moved by a bar or resized by a grip. The Insert
+                //  menu's page has no title bar either, its host draws its frame, and a click at its top is its first
+                //  row's; a debug page, a Window, has its bar and its close box, tested where they were drawn)
                 let chrome = !self.hosted.is_some_and(|h| h.0 == w);
                 // (a window with `titleBar={false}`: no close box or bar to drag, a click at its top is its contents')
-                let titled = chrome && self.has_title_bar(w);
-                if titled && inside(close, p) {
+                let titled = self.has_title_bar(w);
+                if titled && !chrome && inside(close, p) {
+                    // (a debug page's close box: its host closes it, as Esc asks; its mod hears onClose when its host
+                    //  lets it go, once)
+                    self.host_asks |= out::CLOSE;
+                } else if titled && inside(close, p) {
                     self.close_box(w);
                 } else if titled && self.pop_box(w).is_some_and(|b| inside(b, p)) {
                     self.toggle_pop(w);
                 } else if titled
+                    && chrome
                     && inside(bar, p)
                     && !self.popped_out(w) // (its system window is moved by its host: `PopoutAsk::drag`)
                     && !self.fills_screen(w)
@@ -7289,13 +7325,25 @@ impl Core {
     pub fn window_handles(&self, k: Key) -> Option<[[f32; 2]; 3]> {
         let f = self.window_frame(k)?;
         let s = self.scale_of(k);
-        let bar = TITLE_BAR * s;
+        // (its bar as a press tests it: the hosted page's as it was drawn; with none, where one would be)
+        let b = self.title_bar(k).unwrap_or([f[0], f[1], f[2], f[1] + TITLE_BAR * s]);
+        let side = b[3] - b[1];
         Some([
-            [(f[0] + f[2] - bar) * 0.5, f[1] + bar * 0.5],
-            [f[2] - bar * 0.5, f[1] + bar * 0.5],
+            [(b[0] + b[2] - side) * 0.5, (b[1] + b[3]) * 0.5],
+            [b[2] - side * 0.5, (b[1] + b[3]) * 0.5],
             // (the middle of the grip's part on the frame: a window smaller than the grip has the whole of it)
             [(f[2] - GRIP * s).max(f[0]) * 0.5 + f[2] * 0.5, (f[3] - GRIP * s).max(f[1]) * 0.5 + f[3] * 0.5],
         ])
+    }
+
+    /// A window's close box as the player sees it, target px `[x0, y0, x1, y1]`: the square at its title bar's right
+    /// end (the hosted page's bar as it was drawn); none until it is drawn.
+    #[must_use]
+    pub fn close_box_rect(&self, k: Key) -> Option<[f32; 4]> {
+        let f = self.window_frame(k)?;
+        let s = self.scale_of(k);
+        let b = self.title_bar(k).unwrap_or([f[0], f[1], f[2], f[1] + TITLE_BAR * s]);
+        Some([b[2] - (b[3] - b[1]), b[1], b[2], b[3]])
     }
 
     /// A point of the target that no open window (nor the hosted page) covers, for a test's click outside them all.

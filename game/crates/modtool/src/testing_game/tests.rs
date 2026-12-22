@@ -4539,6 +4539,179 @@ layer("notes").set([{ id: "off", at, icon, shadow: false }, { id: "on", at, icon
     assert_eq!(status_of(&r, "its shadow").status, Status::Passed, "{r:#?}");
 }
 
+/// The fake game closes a debug page as the game does: on Back (Esc) and on its close box, not only by
+/// `closeDebug()` and its key. Its mod hears onClose each time, once.
+#[test]
+fn back_and_the_close_box_close_the_debug_page() {
+    let s = a_mod(
+        "debug-close",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+mount(jsx(Window, { title: "Dbg", onClose: () => { log.info("closed"); },
+  children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back and its close box close the page": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "Back closes it");
+    assert.deepEqual(game.logs.map((l) => l.text), ["closed"], "onClose, once");
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    game.ui.close(game.ui.debugPage());
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "its close box closes it");
+    assert.deepEqual(game.logs.map((l) => l.text), ["closed", "closed"], "onClose, once");
+    assert.throws(() => game.ui.close(game.ui.debugPage()), /no window/, "closed: no close box to press");
+  },
+};"#,
+    );
+    // (a Window needs ui.settings: the debug page's mod asks for it)
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back and its close box close the page").status, Status::Passed, "{r:#?}");
+}
+
+/// The fake game presses a close box where the player can: the part of it on the game's picture. A debug page its
+/// style moves past the picture's right edge has no close box to press there: `close()` says so and the page stays
+/// open (BeanBot F6: the box's middle off the picture was pressed all the same).
+#[test]
+fn a_close_box_off_the_picture_is_not_pressed() {
+    let s = a_mod(
+        "debug-off",
+        r#"import { Text, Window, mount, styles } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const st = styles({ far: { translate: { x: 4000 } } });
+mount(jsx(Window, { title: "Far", style: st.far, children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "off the picture": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    assert.throws(() => game.ui.close(game.ui.debugPage()), /off the game's picture/);
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true, "not closed");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "off the picture").status, Status::Passed, "{r:#?}");
+}
+
+/// Two mods with a debug page each: `debugPage()` is the one open, whichever mod's, so `close()` on it presses the
+/// close box the player sees (it was the first mounted, open or not); with none open it is the first mounted, as before.
+#[test]
+fn the_debug_page_a_test_reads_is_the_one_open_when_two_mods_mount_one() {
+    let s = a_mod(
+        "debug-two",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(Window, { title: "Mine", children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "the open page is the one read and closed": async (game, assert) => {
+    game.addMod("other");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "none open: the first mounted");
+    for (const [mod, title] of [["local/other", "Theirs"], [undefined, "Mine"]]) {
+      game.ui.openDebug(mod);
+      await game.frames(2);
+      const page = game.ui.debugPage();
+      assert.deepEqual([page.title, page.open], [title, true], "the page open is the one read");
+      game.ui.close(page);
+      await game.frames(2);
+      assert.equal(game.ui.debugPage().open, false, title + ": closed by its close box");
+    }
+  },
+};"#,
+    );
+    // (a Window needs ui.settings: each debug page's mod asks for it)
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    s.write(
+        "other/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/other", "name": "O", "version": "0.1.0", "api": "0.1", "runtime": "js", "entry": "main.js",
+  "permissions": ["ui.settings"] }"#,
+        ),
+    );
+    s.write(
+        "other/main.js",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(Window, { title: "Theirs", children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the open page is the one read and closed").status, Status::Passed, "{r:#?}");
+}
+
+/// Back reaches a debug page's host only when the page passes it on, as in the game: with a Choice's dropdown open it
+/// closes the dropdown, and an enabled `@back` control of the page is pressed in its place.
+#[test]
+fn back_closes_a_debug_page_only_when_the_page_passes_it_to_its_host() {
+    let manifest = crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#));
+    let s = a_mod(
+        "debug-back-dropdown",
+        r#"import { ChoiceBase, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const style = { size: { width: 300, height: 60 } };
+mount(jsx(Window, { title: "Dbg",
+  children: jsx(ChoiceBase, { style, options: ["A", "B", "C"], value: 0, onChange: () => {} }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back closes the dropdown, then the page": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    game.ui.click(game.ui.find({ kind: "Choice" }));
+    await game.frames(2);
+    assert.notEqual(game.ui.dropdown(), null, "its dropdown is open");
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.dropdown(), null, "Back closed the dropdown");
+    assert.equal(game.ui.debugPage().open, true, "not the page");
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "Back again closes the page");
+  },
+};"#,
+    );
+    s.write("mod.toml", manifest.clone());
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back closes the dropdown, then the page").status, Status::Passed, "{r:#?}");
+
+    let s = a_mod(
+        "debug-back-control",
+        r#"import { Pressable, Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+mount(jsx(Window, { title: "Dbg", children: jsx(Pressable, { focusKey: "@back", onPress: () => { log.info("back"); },
+  children: jsx(Text, { children: "Back" }) }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back presses the page's own Back control": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["back"], "its @back control heard Back");
+    assert.equal(game.ui.debugPage().open, true, "the page stays open: its host was not asked");
+    const page = game.ui.debugPage();
+    if (page?.open) game.ui.close(page);
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "its close box still closes it");
+  },
+};"#,
+    );
+    s.write("mod.toml", manifest);
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back presses the page's own Back control").status, Status::Passed, "{r:#?}");
+}
+
 /// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
 /// it, a notch's fling gliding about 100 virtual px; a fraction is a touchpad's move, followed at once; with no target it
 /// turns where the pointer was left, and it says why when the pointer is off the picture or the notches are none.
