@@ -157,13 +157,23 @@ static int fail(char *why, size_t cap, const char *text, const char *path) {
 static const char *name_of(const HosRomfsIndex *ix, uint32_t k, size_t *len);
 static int compare(const char *a, size_t an, const char *b, size_t bn);
 
-/* a and b compared as the same letters in either case (ASCII: what Windows' file names fold) */
+/* a and b compared as the same letters in either case (ASCII: what Windows' file names fold). The bytes they share are
+   passed 8 at a time and only where they differ are they folded: open sorts every entry by it (fold), and neighbouring
+   paths share most of their bytes */
 static int compare_folded(const char *a, size_t an, const char *b, size_t bn) {
-    for (size_t i = 0; i < an && i < bn; i++) {
+    const size_t n = an < bn ? an : bn;
+    for (size_t i = 0;; i++) {
+        while (i + 8 <= n) {
+            uint64_t x, y;
+            memcpy(&x, a + i, 8), memcpy(&y, b + i, 8);
+            if (x != y) break;
+            i += 8;
+        }
+        while (i < n && a[i] == b[i]) i++;
+        if (i == n) return (an > bn) - (an < bn);
         const int x = hos_romfs_fold((unsigned char)a[i]), y = hos_romfs_fold((unsigned char)b[i]);
         if (x != y) return x - y;
     }
-    return (an > bn) - (an < bn);
 }
 
 /* NX index tail: the selected header, the block descriptors in file order (shared blocks can appear

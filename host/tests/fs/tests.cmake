@@ -33,3 +33,4 @@ ls_test(fs_save_commit SOURCES save_commit.cpp save_commit_stubs.c "${REPO}/host
         INCLUDES "${REPO}/tests/support/a64_stub" "${REPO}/host" "${REPO}/host/posix" DEFINES _GNU_SOURCE A64_WRITE_TRACK HOS_SRW_PTHREAD
         LIBS ${sc_wraps} dl FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-parameter
         NO_DOCTEST ENV HOS_FS_TRACE=1 NEEDS linux TIMEOUT 300)
+ls_test(romfs_folded_compare SOURCES romfs_folded_compare.c NO_DOCTEST CUTS romfs_compare_folded FLAGS -std=c11 -O2 -Wno-unused-function WARN)

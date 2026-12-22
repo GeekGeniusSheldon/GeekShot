@@ -43,6 +43,15 @@ replace = [["int hos_zs_keep(const char *path, const uint8_t *data, size_t n) { 
 source = "host/hos_close.c"
 block = "void hos_close_finish(void) {"
 
+# (romfs_folded_compare: the romfs index's compare in folded case)
+[romfs_compare_folded]
+source = "host/romfs_index.c"
+block = "static int compare_folded(const char *a, size_t an, const char *b, size_t bn) {"
+
+[[romfs_compare_folded.mutant]]
+name = "the shared bytes folded whole"
+replace = [["while (i < n && a[i] == b[i]) i++;", "while (0) i++;"], ["if (x != y) break;", "break;"]]
+
 # (read_refused: whose fault a refused read of the game's file is, and what the player is told)
 [fs_fault]
 source = "host/nn_fs.c"
