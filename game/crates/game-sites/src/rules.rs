@@ -153,6 +153,24 @@ mod tests {
         publish::<[u32; 3]>(id, None);
     }
 
+    /// Each table's pointer and its readers' count on 128 bytes of their own: no table's readers counting in and out
+    /// write a line any table's pointer (which every one of its sites tests while it is off) is on.
+    #[test]
+    fn every_table_s_pointer_and_count_has_its_own_lines() {
+        let line = |p: usize| p / 128;
+        let mut lines = Vec::new();
+        for t in &TABLES {
+            let (at, readers) = (std::ptr::from_ref(t.at) as usize, std::ptr::from_ref(t.readers) as usize);
+            assert_eq!(at % 128, 0, "{}: its pointer starts a block", t.name);
+            assert_eq!(readers % 128, 0, "{}: its count starts a block", t.name);
+            lines.extend([line(at), line(readers)]);
+        }
+        let n = lines.len();
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!(lines.len(), n, "no two share a block");
+    }
+
     #[test]
     fn values_are_set_at_their_width() {
         let _turn = crate::turn();

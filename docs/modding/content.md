@@ -67,8 +67,8 @@ file, and never again in that session:
   until the module runs again. A setting of scope `save` reads its default there (no save is loaded).
 - It needs the permission **`content.add`** (the player is asked: "Can add new items, characters and places to your
   game"), or, for a module that only gives [typed patches](#typed-patches), **`content.patch`** alone. Without the grant it
-  does not run, and nothing is added; each declaration needs its own (`patch` needs `content.patch`, the others
-  `content.add`).
+  does not run, and nothing is added; each declaration needs its own (`patch` and `particleLimit` need `content.patch`,
+  the others `content.add`).
 - A mod with `content.add` cannot be `multiplayer = "local"`: what it adds is part of the world everyone plays in. A
   module of typed patches alone may be, as a mod's `patches/` files may.
 - `"entry"` is optional with a content module: a mod that only adds things needs no script.
@@ -430,7 +430,7 @@ actor({
   file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
   bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
   ("would be made twice"), never merged. A path the file lacks but its parent file has is added to the copy.
-- **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
+- **Relative values**: `{ $add: x }`, `{ $mul: x }` or `{ $atLeast: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded and clamped to its type's range; a float past its range is refused): your change follows
   the player's game and the other mods' changes of it.
 - **`add`**: components it gets, at most 32: `{ ref, file }`, a component file the pack has
@@ -983,13 +983,13 @@ Any [patch file](files.md#typed-patches-changing-keys-not-whole-files) a mod's `
 (`ops`), rows of a table (`rows`), placements of a map (`placements`), its rails (`rails`), texts of a message file
 (`texts`, with `file`; `create` for a file the archive lacks), new flags (`flags`). The content stage writes it as such a file of your mod, so
 it applies, conflicts and is logged exactly as the file would be. It needs the permission **`content.patch`** (low: "Can
-change the game's data in checked ways"); a content module that only calls `patch` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
+change the game's data in checked ways"); a content module that only calls `patch` or `particleLimit` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
 of ops) is refused here with the same reason, and your mod's content is not added; an op that does not apply to the
 player's file (a key or path it lacks, a text with an unknown tag) is left out and named in the log, as the file's is.
 It returns nothing.
 
 Its ops can say which rows, placements or rails they change and by how much, rather than list them: `where` in place
-of a key or hash, and `{ $add: n }` or `{ $mul: n }` as a `set`'s value ([deferred ops](files.md#deferred-ops-where-and-relative-values)).
+of a key or hash, and `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }` as a `set`'s value ([deferred ops](files.md#deferred-ops-where-and-relative-values)).
 These are worked out at the start, on the player's file as the mods above yours in the list left it, so the patch
 follows the player's game and the other mods without reading their data first:
 
@@ -1005,6 +1005,9 @@ Use it for patches made at the start, from your settings marked `restart` or you
 `text` setting holds up to the `maxLength` it declares: 256 bytes when it declares none, 4096 at most), as
 [`change`](#changing-the-games-placements) does ([settings in the content module](settings.md#in-the-content-module)):
 the content module cannot import `longshot/storage`, and reading data an earlier session stored is not in the API yet.
+
+**More particle effects at once**: `particleLimit(1024)` raises the game's limit on them, with no patch to write
+([the game's effect limit](gfx.md#the-games-effect-limit)).
 
 ## Sounds: the game's music replaced
 

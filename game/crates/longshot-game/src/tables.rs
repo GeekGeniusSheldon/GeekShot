@@ -11,6 +11,7 @@ use game_core::actors::{LightTable, WriteTable};
 use game_core::anim::{OpTable, RateTable};
 use game_core::attach::BindTable;
 use game_core::materials::MaterialTable;
+use game_core::particles::NameTable;
 use game_core::player::PickTable;
 use game_core::pose::{HoldTable, PoseTable};
 use game_core::queries::AnswerTable;
@@ -289,5 +290,41 @@ pub unsafe extern "C" fn hos_lock_on_pick(_c: *mut Ctx, t: *const c_void, compon
     match unsafe { table::<PickTable>(t) } {
         Some(t) => game_core::player::site_pick(t, component, node),
         None => node,
+    }
+}
+
+/// `particles.id`: the pair an effect link makes its effect from, a replacement's when the game has it (called only for a
+/// name in the pool of replacement names: the inline C tests that), as `resource | set << 16`.
+///
+/// # Safety
+///
+/// `t` is null or the [`NameTable`] `game-core` published for particles.name, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_particle_id(
+    _c: *mut Ctx,
+    t: *const c_void,
+    name: u64,
+    system: u64,
+    resource: u32,
+    set: u32,
+) -> u32 {
+    // SAFETY: the site hands the published particles.name table; only whether there is one is read here.
+    match unsafe { table::<NameTable>(t) } {
+        Some(_) => game_core::particles::site_id(name, system, resource, set),
+        None => (resource & 0xffff) | (set & 0xffff) << 16,
+    }
+}
+
+/// `particles.name`: the text an effect link plays by, a mod's replacement's or the empty text for an effect a mod hid.
+///
+/// # Safety
+///
+/// `t` is null or the [`NameTable`] `game-core` published for this site, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_particle_name(_c: *mut Ctx, t: *const c_void, name: u64) -> u64 {
+    // SAFETY: the site hands the published particles.name table.
+    match unsafe { table::<NameTable>(t) } {
+        Some(t) => game_core::particles::site_name(t, name),
+        None => name,
     }
 }

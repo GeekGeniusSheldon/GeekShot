@@ -1363,7 +1363,7 @@ mod tests {
         let p = Patch::parse(patch.as_bytes()).unwrap();
         apply(d, &[PatchUse { patch: &p, layer: 1 }])
     }
-    const NOT_A_NUMBER_WHY: &str = "the value there is not a number ($add and $mul change numbers)";
+    const NOT_A_NUMBER_WHY: &str = "the value there is not a number ($add, $mul and $atLeast change numbers)";
     fn whys(a: &Applied) -> Vec<&str> {
         a.failures.iter().map(|f| f.why.as_str()).collect()
     }
@@ -2269,15 +2269,30 @@ mod tests {
               {"op": "set", "path": "Nope", "value": {"$add": 1}},
               {"op": "set", "path": "Drops/0", "value": {"$mul": -2.5}}]}"#,
         );
-        assert_eq!(
-            whys(&a),
-            ["the value there is not a number ($add and $mul change numbers)", "its path is not in the document"]
-        );
+        assert_eq!(whys(&a), [NOT_A_NUMBER_WHY, "its path is not in the document"]);
         let r = d.root.unwrap();
         assert_eq!(r.get("I"), Some(&Node::Int(4)));
         assert_eq!(r.get("U"), Some(&Node::UInt(0)), "kept inside a uint");
         assert_eq!(r.get("F"), Some(&Node::Float(4.5)));
         assert_eq!(r.get("Drops").unwrap().as_array().unwrap()[0], Node::Int(-3));
+    }
+
+    /// `$atLeast`: the greatest any mod asks for holds, whichever is applied first, and a file with more keeps it.
+    #[test]
+    fn of_two_mods_least_values_the_greatest_holds() {
+        let least = |n: i32| {
+            let p =
+                format!(r#"{{"target": "t", "ops": [{{"op": "set", "path": "Max", "value": {{"$atLeast": {n}}}}}]}}"#);
+            Patch::parse(p.as_bytes()).unwrap()
+        };
+        for (own, a, b, want) in [(512, 1024, 2048, 2048), (512, 2048, 1024, 2048), (4096, 1024, 2048, 4096)] {
+            let mut d = doc(dict(vec![("Max", Node::Int(own))]));
+            let (a, b) = (least(a), least(b));
+            let uses = [PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &b, layer: 2 }];
+            assert!(crate::patch::conflicts(&uses).is_empty(), "no conflict");
+            assert_eq!(apply(&mut d, &uses).applied, 2);
+            assert_eq!(d.root.unwrap().get("Max"), Some(&Node::Int(want)), "{own}");
+        }
     }
 
     #[test]

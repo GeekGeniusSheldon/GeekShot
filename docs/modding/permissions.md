@@ -51,6 +51,7 @@ manifest's permissions](manifest.md#permissions)).
 | `gfx.pipeline` | Can change how the game's graphics are drawn (depth bias) | low | 0.1 | `programs.overridePipeline()` (`longshot/gfx`) |
 | `gfx.curve` | Can change the colours of the game's picture (its tone map) | low | 0.1 | `programs.patchCurve()` (`longshot/gfx`) |
 | `gfx.constants` | Can change numbers the game's graphics programs read (draw distances) | medium | 0.1 | `programs.scaleConstant()` (`longshot/gfx`), [`ProgramHook`](reference.md#programhook-handle)`.setFactor()` |
+| `gfx.particles` | Can hide or change the game's own particle effects (sparks, dust, smoke) | low | 0.1 | `particles.replace()` (`longshot/gfx`), `particles.hide()` (`longshot/gfx`) |
 | `net:<origin>` | Can talk to <origin> | medium | 0.1 | `longshot/net` ([net.md](net.md)) |
 | `net:*` | Can talk to any server on the internet | high | 0.1 | `longshot/net` ([net.md](net.md)) |
 | `net.lan` | Can talk to devices on your home network | high | 0.1 | `longshot/net` ([net.md](net.md)) |
@@ -63,7 +64,7 @@ manifest's permissions](manifest.md#permissions)).
 | `ipc` | Can talk to other programs on this PC through the local sockets or pipes it names | unsafe, [system mods only](system-mods.md#system-only-permissions) | 0.1 | `longshot/ipc` ([ipc.md](ipc.md)) |
 | `discord.status` | Can change your Discord status, which your Discord friends see | medium | 0.1 |  |
 | `gfx.textures` | Can change how the game looks with its own pictures | low | 0.1 |  |
-| `content.patch` | Can change the game's data in checked ways | low | 0.1 | `patch()` (`longshot/content`) |
+| `content.patch` | Can change the game's data in checked ways | low | 0.1 | `patch()` (`longshot/content`), `particleLimit()` (`longshot/content`) |
 | `save.flags` | Can change what your game saves and how | high | 0.1 |  |
 | `exefs` | Changes the game's own code. Full access to the running game: only for mods you trust | unsafe | 0.1 |  |
 | `settings.host` | Can change every setting of the Insert menu | high, [system mods only](system-mods.md#system-only-permissions) | 0.1 | `state()` (`longshot/settings-host`), `decls()` (`longshot/settings-host`), `rows()` (`longshot/settings-host`), `texts()` (`longshot/settings-host`), `set()` (`longshot/settings-host`), `press()` (`longshot/settings-host`), `putText()` (`longshot/settings-host`), `putPad()` (`longshot/settings-host`), `putKeybind()` (`longshot/settings-host`), `status()` (`longshot/settings-host`), `open()` (`longshot/settings-host`), `answer()` (`longshot/settings-host`), `binding()` (`longshot/settings-host`), `bindQuestion()` (`longshot/settings-host`), `bind()` (`longshot/settings-host`), `reset()` (`longshot/settings-host`), `changed.on()` (`longshot/settings-host`), `rowsChanged.on()` (`longshot/settings-host`) |

@@ -1081,6 +1081,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 .ok_or("dropFor(location): \"map/id\" or the id, 16 hex digits")?;
             Ok(json!(g.world.drop_for(id, item)))
         }
+        "particleName" => {
+            // (an effect's name as the game's effect links read it; the name of the one that plays)
+            Ok(json!(g.world.particle_name(str_of(a, "particleName(name): the effect's name")?)))
+        }
         "refuseSpawn" => {
             World::refuse_spawn(str_of(a, "refuseSpawn(name): the actor file's name")?);
             Ok(J::Null)

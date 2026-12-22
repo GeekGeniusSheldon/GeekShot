@@ -21,8 +21,9 @@ export type ContentLocalized = string | { readonly [language: string]: string };
 /** Changes of a copied actor's component parameters: by the component's reference in its actor's parameters
  *  (`PouchContentRef`, or `PouchContent`), an object of paths inside that component file and their values. */
 export type ContentParams = { readonly [component: string]: { readonly [path: string]: Value } };
-/** A number changed relative to the copied actor's own value: added to it, or multiplied by it (an integer stays one). */
-export type ContentRelative = { readonly $add: number } | { readonly $mul: number };
+/** A number changed relative to the copied actor's own value: added to it, multiplied by it, or raised to `$atLeast`
+ *  when it is less (an integer stays one). */
+export type ContentRelative = { readonly $add: number } | { readonly $mul: number } | { readonly $atLeast: number };
 /** Changes of a copied actor's components, by the component's reference (`Life`, `LifeRef`, `CppExecutorParam`): paths
  *  inside its file and their values, a path going on through a file the component names (`"LifeParameters/MaxLife"`).
  *  The old `longshot-mod types --game` augmented this with the player's own game's components and their paths' types. */
@@ -464,8 +465,9 @@ export type ContentPatch = { readonly target: string; readonly description?: str
   | { readonly rails: readonly ContentPatchRailOp[] }
   | { readonly flow: readonly ContentPatchFlowOp[] });
 /** A set's value as a change of the number there (docs/modding/files.md#deferred-ops-where-and-relative-values): plus
- *  or times `n`. The number keeps its type (an int rounded); no `type` beside it. */
-export type ContentPatchRelative = { readonly $add: number } | { readonly $mul: number };
+ *  or times `n`, or `n` when it is less (`$atLeast`). The number keeps its type (an int rounded); no `type` beside it. */
+export type ContentPatchRelative =
+  { readonly $add: number } | { readonly $mul: number } | { readonly $atLeast: number };
 export type ContentPatchKeyOp = {
   readonly op: "set" | "add" | "remove"; readonly path: string; readonly value?: Value | ContentPatchRelative;
   readonly type?: "bool" | "int" | "uint" | "float" | "int64" | "uint64" | "double" | "string" | "null";
@@ -866,7 +868,7 @@ doc = """A typed patch of a file the game reads, as a call: the JSON of a file o
 file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, \
 conflicts and is logged exactly as that file \
 would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by \
-`{ $add: n }` or `{ $mul: n }`, resolved on the player's file as the mods above left it, so a patch need not read the \
+`{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the \
 game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; \
 an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the \
 file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the \
@@ -878,3 +880,17 @@ params = [
   { name = "def", type = "value", doc = "The patch: `{ target, ops | rows | placements | texts | flags | rails | flow, column?, file?, create?, description? }` (docs/modding/content.md#typed-patches)" },
 ]
 ts = "patch(def: ContentPatch): void"
+
+[[function]]
+name = "particleLimit"
+since = "0.1"
+permission = "content.patch"
+contexts = ["content"]
+doc = """Raises how many of the game's particle effects can play at once, from the game's own 512 to at least `count`: \
+past its limit the game leaves out every new effect, its own too, until others end (docs/modding/gfx.md#the-games-effect-limit). \
+Every limit the game has on it is raised together, as the game \
+starts, for the whole session. Of several mods' calls the highest holds: a call never lowers the limit. Each effect \
+playing still costs its own CPU and GPU time."""
+params = [
+  { name = "count", type = "int", doc = "The effects that can play at once: 512 to 1,024." },
+]

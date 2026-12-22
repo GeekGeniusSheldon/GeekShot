@@ -3721,7 +3721,7 @@ import gfx from "longshot/gfx";
 
 Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders the renderer runs as a pass over the picture at a point the mod names (`effect`), or as a chain of passes over the finished picture at present (`outputEffect`). A shader sees the picture and its params, nothing else, and nothing reads its output back; and the mod's own glTF models (`model`), which its world layer (`gfx.world`) draws inside the scene with its shapes. Since 0.1.
 
-Exports: `effect`, `outputEffect`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, and `default`.
+Exports: `effect`, `outputEffect`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
 
 ### effect()
 
@@ -4068,6 +4068,47 @@ Scales one float word of a uniform buffer of the program each time it is uploade
 | Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
+### particles
+
+A namespace: `particles` and its members. The game's own particle effects (sparks, dust, smoke, magic, a sword's swing), replaced by another or hidden, by name (`"RctHit_Damage"`), as the game's effect links name them. A name may hold `*`, any run of characters (`"Enm_*_Die_Smoke"`). The game reads an effect's name each time it plays one, so a rule holds from the next play: one already playing (a loop) goes on until it ends. A rule lives until it is released or the mod stops. Every mod's rules stand together: for an effect two rules take, the later mod in the load order wins, and of one mod's, the one made later. A mod has at most 256 rules, the mods 1,024 together. Effects the game makes some other way than through its effect links are not seen. Since 0.1. Feature `gfx.particles`.
+
+### particles.replace()
+
+```
+particles.replace(from: string, to: string) -> ParticleRule
+```
+
+Plays another effect wherever the game plays `from`: the effect the game has loaded by the name `to`. The other effect shows only where the game has it loaded: the effects every map loads (a hit's sparks, a sword's swing, an enemy's smoke) everywhere, an area's or an enemy's own only where they are loaded. Elsewhere the game's own effect plays: the rule's `unplayed()` counts those plays, and the mod's log says so once a map. A `to` that never ends by itself (a flame that burns on), played for a short effect, stays where it was made until Link leaves the area, one more at each play. An ArgumentError for a `from` that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`), or a `to` that is not a name (1 to 63 printable ASCII characters with no spaces, no `*`, and not beginning with `@Blank`, which the game plays nothing for: `hide` is the call for that). The game keeps 512 replacement names a session (LimitError past that: the same name again is no more).
+
+| | |
+|---|---|
+| Permission | `gfx.particles` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.particles.replace` |
+| `from` | `string`: The effects to replace: a name, or a pattern with `*`. |
+| `to` | `string`: The effect played in their place, by name. |
+| Returns | [ParticleRule](#particlerule-handle): The rule, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### particles.hide()
+
+```
+particles.hide(name: string) -> ParticleRule
+```
+
+Plays nothing wherever the game plays `name`: the game is given an empty name, its effect links' own "no effect", so whatever plays it goes on as with an effect that has none (a sound linked beside it still plays). An ArgumentError for a name that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`).
+
+| | |
+|---|---|
+| Permission | `gfx.particles` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.particles.hide` |
+| `name` | `string`: The effects to hide: a name, or a pattern with `*`. |
+| Returns | [ParticleRule](#particlerule-handle): The rule, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
 ## longshot/memory
 
 ```js
@@ -4343,7 +4384,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -4657,7 +4698,7 @@ A placed character's day, by the hour: a list of actions, each a path walked (`w
 patch(def: value) -> void
 ```
 
-A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }` or `{ $mul: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet.
+A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet.
 
 | | |
 |---|---|
@@ -4666,6 +4707,23 @@ A typed patch of a file the game reads, as a call: the JSON of a file of the mod
 | Since | 0.1 |
 | Feature | `content.patch` |
 | `def` | [`value`](#values): The patch: `{ target, ops | rows | placements | texts | flags | rails | flow, column?, file?, create?, description? }` (docs/modding/content.md#typed-patches) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### particleLimit()
+
+```
+particleLimit(count: int) -> void
+```
+
+Raises how many of the game's particle effects can play at once, from the game's own 512 to at least `count`: past its limit the game leaves out every new effect, its own too, until others end (docs/modding/gfx.md#the-games-effect-limit). Every limit the game has on it is raised together, as the game starts, for the whole session. Of several mods' calls the highest holds: a call never lowers the limit. Each effect playing still costs its own CPU and GPU time.
+
+| | |
+|---|---|
+| Permission | `content.patch` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.particleLimit` |
+| `count` | `int`: The effects that can play at once: 512 to 1,024. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### read
@@ -7661,6 +7719,39 @@ Places it at a point of the world from the next frame on: a voice of `play` beco
 | `position` | [Vec3](#vec3-record): The point, in metres. |
 | Returns | `bool`: True when it plays; false once it has ended. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError` |
+
+### ParticleRule (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from their next play. Since 0.1.
+
+#### ParticleRule.unplayed()
+
+```
+unplayed() -> number
+```
+
+How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Returns | `number`: The plays missed. |
+| Throws | `ArgumentError`, `ContextError`, `StaleHandleError` |
+
+#### ParticleRule.release()
+
+```
+release() -> void
+```
+
+Ends the rule. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
 
 ### LockOnBlock (handle)
 
@@ -10745,6 +10836,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.messages` | function |
 | `content.model` | function |
 | `content.modelOf` | function |
+| `content.particleLimit` | function |
 | `content.patch` | function |
 | `content.patch.flowActor` | option |
 | `content.path` | function |
@@ -10826,6 +10918,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `gfx.effect` | function |
 | `gfx.model` | function |
 | `gfx.outputEffect` | function |
+| `gfx.particles` | namespace |
+| `gfx.particles.hide` | function |
+| `gfx.particles.replace` | function |
 | `gfx.programs` | namespace |
 | `gfx.programs.afterDraw` | function |
 | `gfx.programs.blendHistory` | function |

@@ -11,6 +11,11 @@
    (game/sites/sites.toml). Set by the game side (game/crates/game-core's hud::lock_on, game_sites::rules::set_value) */
 volatile uint32_t hos_hud_lock_on_hidden = 0;
 
+/* Where the mods' replacement effect names begin in guest memory (one block of game/crates/game-core's particles pool), 0
+   until the first: the value particles.pool, which the site particles.id's inline rule tests a name against before it
+   calls (game/sites/sites.toml). Set once by the game side (game_core::particles, game_sites::rules::set_value) */
+volatile uint64_t hos_particles_pool = 0;
+
 /* The game folder, UTF-8, with its separator at the end ("" when it cannot be found): the executable's folder, or the
    folder above when the game is an older builder's bin/longshot(.exe) beside image.bin (hos_paths.h's hos_game_path_*). Worked out once */
 const char *hos_game_folder(void) {

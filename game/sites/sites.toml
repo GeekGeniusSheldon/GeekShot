@@ -3455,6 +3455,120 @@ guards = [
 ]
 builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0xabc }
 
+# The game's particle effects by name (gfx.particles; docs/dev/reference/particles.md).
+[[site]]
+name = "particles.name"
+doc = "An effect link is about to play an effect, its asset's name just read from the links' name table (x22 the name's text): the mods' hidden effects (an empty name), and a replaced one's name for particles.id"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "particle_name"
+value = "particles.name"
+args = ["x22:ptr:name"]
+# (xlink's effect event: the name's offset added to the links' name table, the name's first byte tested, then its
+# compare with "@Blank", the links' own "no effect"; an empty name or "@Blank" plays nothing. The effect itself is the
+# pair the links' table gives the asset, not the name: particles.id answers a replaced one's)
+signature_offset = 0x47c
+signature = "f9400129 f9400129 f9403d29 8b080136 394002c8 34000008/ff00001f 90000001/9f00001f 91000021/ffc003ff 528000c2 aa1603e0 94000000/fc000000"   # (ldr x9, [x9]; ldr x9, [x9]; ldr x9, [x9, #0x78]; add x22, x9, x8; ldrb w8, [x22]; cbz w8; adrp x1; add x1, x1, #("@Blank"); mov w2, #6; mov x0, x22; bl (the compare))
+guards = [
+    { offset = 0x660, signature = "aa1603e6 f9404508 d63f0100" },   # (mov x6, x22; ldr x8, [x8, #0x88]; blr x8: the name still in x22 past its tests)
+]
+builds.e0f3ccfa = { fn = "f_8012dae0", offset = 0x48c }
+
+[[site]]
+name = "particles.id"
+doc = "An effect link is about to make its effect from the pair its table gives the asset (w26 the effect resource, w28 the emitter set in it; x22 the name particles.name answered, x23 the particle system): a replaced effect's pair"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "particle_id"
+value = "particles.name"
+args = ["x22:ptr:name", "x23:ptr:system", "w26:u32:resource", "w28:u32:set"]
+# (the asset's pair, from the links' own table, read back off the stack as two halves, then the particle system's lock
+# and the make of the emitter set from that pair alone: no name. Every path to the make passes the two loads)
+signature_offset = 0x728
+signature = "37100000/fff8001f 52845108 38686ae8 37000008/fff8001f 79402bfa 79402ffc 52845215 8b1502e0 94000000/fc000000 d10163a8 a93e7fbf aa1703e0 2a1a03e1 2a1c03e2 2a1b03e3 94000000/fc000000"   # (ldrh w26, [sp, #20]; ldrh w28, [sp, #22]; ...; mov w1, w26; mov w2, w28; mov w3, w27; bl: the emitter set made)
+guards = [
+    { offset = 0x66c, signature = "79c02be8 3100051f 54000000/ff00001f" },   # (ldrsh w8, [sp, #20]; cmn w8, #1; b.eq: a pair the links lack never reaches the make)
+]
+builds.e0f3ccfa = { fn = "f_8012dae0", offset = 0x740 }
+
+# How many effects can play at once (content.particleLimit; docs/dev/reference/particles.md#how-many-play-at-once): the
+# list of the effects to update in a frame, moved past its module's end, and the effect links' list.
+[[site]]
+name = "particles.list"
+engine = "hos_site_particles_list"
+doc = "The game is about to ask for its effect module's memory (w0 the size; x21 the settings its particle system was made from): with room for a longer list of effects after it"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x21:ptr:settings", "w0:u32:size"]
+# (run once; x21 is its only caller's, f_836cf4b0, which read the slots from its +3456 just before; this function sets
+# its own x21 after the site)
+signature_offset = 0x20
+signature = "b50002a0 52836d00 52800102 aa1303e1 94000000/fc000000 52836908"   # (cbnz x0, made already; mov w0, #7016; the site: mov w2, #8; mov x1, x19; bl *; mov w8, #6984)
+builds.e0f3ccfa = { fn = "f_8087c140", offset = 0x28 }
+
+[[site]]
+name = "particles.listStart"
+engine = "hos_site_particles_list_start"
+doc = "The frame's list of effects to update was just emptied (x0 the effect module), before it is marked ready: a longer list starts past the module"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:module"]
+signature_offset = 0x3c
+signature = "b910181f b9101c1f b910241f 52800318 38286815 b910281f"   # (str wzr, [x0, #4120], its count; [x0, #4124], the next one taken; [x0, #4132]; mov w24, #24; the site: strb w21, [x0, x8]; str wzr, [x0, #4136])
+builds.e0f3ccfa = { fn = "f_8002ec00", offset = 0x4c }
+
+[[site]]
+name = "particles.listFull"
+engine = "hos_site_particles_list_full"
+doc = "An effect past entry 511 (w8) of the frame's list is about to be left out: only when the answer is not 0"
+at = "allow"
+shape = "data"
+thread = "worker"
+args = ["w8:i32:entry"]
+signature_offset = 0xec
+signature = "b9901a68 7107fd1f 5400000c/ff00001f 11000509 b9101a69 f8287ac0"   # (ldrsw x8, [x19, #4120]; cmp w8, #511; b.gt *, the site; add w9, w8, #1; str w9, [x19, #4120]; str x0, [x22, x8, lsl #3])
+builds.e0f3ccfa = { fn = "f_8002ec00", offset = 0xf4 }
+
+[[site]]
+name = "particles.links"
+engine = "hos_site_particles_links"
+doc = "The game is about to make its effect links, the count of the effects their list holds just read (w23; x22 the particle system, made before; x20 the start's argument, its heap first): as many as that has slots, as far as the update list and the heap have room"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x22:ptr:system", "w23:u32:count", "x20:ptr:init"]
+# (the effect module's start, run once: the count is 256 with no configuration, else the configuration's +32. Both ways
+# meet at the site, the branch of the first naming it)
+signature_offset = 0x12c
+signature = "52802017 b9009808 14000004 b9403388 b9009808 b9402397 90000008/9f00001f f9407679"   # (mov w23, #256; str w8, [x0, #152]; b the site; ldr w8, [x28, #48]; str w8, [x0, #152]; ldr w23, [x28, #32]; the site: adrp x8; ldr x25, [x19, #232])
+guards = [
+    { offset = 0x118, signature = "f9481916" },   # (ldr x22, [x8, #4144]: the particle system)
+    { offset = 0x1f0, signature = "aa1603e1 aa1803e2 aa1f03e3 2a1703e4" },   # (mov x1, x22; mov x2, x24; mov x3, xzr; mov w4, w23: both into the links' set-up)
+    { offset = 0x220, signature = "aa1603e1 aa1803e2 aa1f03e3 2a1703e4" },   # (the same, with a configuration)
+]
+builds.e0f3ccfa = { fn = "f_83b51a00", offset = 0x144 }
+
+[[site]]
+name = "particles.ended"
+engine = "hos_site_particles_ended"
+doc = "A block of an ended effect (x20) is about to be put on the list of those to free later (x19 the heap, w9 the blocks on it), under the heap's lock: non-zero leaves the store out"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:heap", "x20:u64:block", "w9:i32:count"]
+# e0f3ccfa: f_812bbdd0. The list holds 4,096 and the store is not checked; the jump goes to the unlock, where the game's
+# own test of a block that is none (its top bit set) goes too.
+signature_offset = 0x34
+signature = "b8a87929 9bab7d08 f8686948 f8297914"   # (ldrsw x9, [x9, x8, lsl #2], the count; umull x8, w8, w11; ldr x8, [x10, x8], the list; the site: str x20, [x8, x9, lsl #3])
+guards = [
+    { offset = 0x44, signature = "3948a668 f9401269 b868792a 1100054a b828792a 91082260" },   # (ldrb w8, [x19, #553]; ldr x9, [x19, #32]; ldr w10, [x9, x8, lsl #2]; add w10, w10, #1; str w10, [x9, x8, lsl #2]; the jump's: add x0, x19, #520)
+]
+builds.e0f3ccfa = { fn = "f_812bbdd0", offset = 0x40, to = 0x58 }
+
 # The mods' rewards (docs/dev/reference/items.md, "What a placement gives").
 [[site]]
 name = "rewards.drop"
@@ -4711,6 +4825,11 @@ doc = "The object the step probe saw last (host/nn_vi.c)"
 type = "uint64_t"
 symbol = "hos_step_probe"
 [[value]]
+name = "particles.pool"
+doc = "Where the mods' replacement names begin in guest memory, 0 until the first (host/game_host.c; game_core::particles sets it): particles.id calls only for a name in that pool"
+type = "uint64_t"
+symbol = "hos_particles_pool"
+[[value]]
 name = "hud.lockOnHidden"
 doc = "1 while a mod hides the lock-on cursor, 0 otherwise (host/game_host.c; game_core::hud::lock_on sets it)"
 type = "uint32_t"
@@ -4788,6 +4907,9 @@ symbol = "hos_rules_bottles_table"
 [[table]]
 name = "player.lockOnPick"
 symbol = "hos_player_lock_on_pick_table"
+[[table]]
+name = "particles.name"
+symbol = "hos_particles_name_table"
 
 # the save slots mod (game/mods/save-slots: its README says what each is for)
 [[location]]

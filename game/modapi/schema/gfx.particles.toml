@@ -1,0 +1,49 @@
+# The namespace gfx.particles: the game's own particle effects replaced or hidden by name. The game side's half is
+# game_core::particles (the table the site particles.name reads, an inline rule where the game's effect links read an
+# effect's name), published by api::services::particles; docs/modding/gfx.md#the-games-particle-effects is the guide,
+# docs/dev/reference/particles.md what was read of the game.
+
+[namespace]
+name = "gfx.particles"
+since = "0.1"
+doc = """The game's own particle effects (sparks, dust, smoke, magic, a sword's swing), replaced by another or hidden, \
+by name (`"RctHit_Damage"`), as the game's effect links name them. A name may hold `*`, any run of characters \
+(`"Enm_*_Die_Smoke"`). The game reads an effect's name each time it plays one, so a rule holds from the next play: \
+one already playing (a loop) goes on until it ends. A rule lives until it is released or the mod stops. Every mod's \
+rules stand together: for an effect two rules take, the later mod in the load order wins, and of one mod's, the one \
+made later. A mod has at most 256 rules, the mods 1,024 together. Effects the game makes some other way than through \
+its effect links are not seen."""
+
+[[function]]
+name = "replace"
+since = "0.1"
+permission = "gfx.particles"
+contexts = ["mod"]
+doc = """Plays another effect wherever the game plays `from`: the effect the game has loaded by the name `to`. \
+The other effect shows only where the game has it loaded: the effects every map loads (a hit's sparks, a sword's \
+swing, an enemy's smoke) everywhere, an area's or an enemy's own only where they are loaded. Elsewhere the game's own \
+effect plays: the rule's `unplayed()` counts those plays, and the mod's log says so once a map. A `to` that never ends \
+by itself (a flame that burns on), played for a short effect, stays where it was made until Link leaves the area, one \
+more at each play. An ArgumentError for a \
+`from` that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`), or a `to` that is not a name \
+(1 to 63 printable ASCII characters with no spaces, no `*`, and not beginning with `@Blank`, which the game plays \
+nothing for: `hide` is the call for that). The game keeps 512 replacement names a session (LimitError past that: the \
+same name again is no more)."""
+params = [
+    { name = "from", type = "string", doc = "The effects to replace: a name, or a pattern with `*`." },
+    { name = "to", type = "string", doc = "The effect played in their place, by name." },
+]
+returns = { type = "ParticleRule", doc = "The rule, live until it is released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
+name = "hide"
+since = "0.1"
+permission = "gfx.particles"
+contexts = ["mod"]
+doc = """Plays nothing wherever the game plays `name`: the game is given an empty name, its effect links' own \
+"no effect", so whatever plays it goes on as with an effect that has none (a sound linked beside it still plays). An \
+ArgumentError for a name that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`)."""
+params = [{ name = "name", type = "string", doc = "The effects to hide: a name, or a pattern with `*`." }]
+returns = { type = "ParticleRule", doc = "The rule, live until it is released or the mod stops." }
+throws = ["LimitError"]

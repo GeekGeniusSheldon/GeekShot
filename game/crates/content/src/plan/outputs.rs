@@ -1965,15 +1965,16 @@ impl Content {
                 continue;
             };
             let mut now: Vec<Option<f64>> = RANGE_KEYS.iter().map(|k| row.get(k).and_then(Node::as_f64)).collect();
-            // (the actor's own rows over the game's: a leading slash is the same path, and a relative value, `$add` or
-            // `$mul`, changes the row's)
+            // (the actor's own rows over the game's: a leading slash is the same path, and a relative value, `$add`,
+            // `$mul` or `$atLeast`, changes the row's)
             let own = e.json.get("rows").and_then(|r| r.get("ActorInfo")).and_then(Json::as_object);
             for (k, v) in own.unwrap_or_default() {
                 if let Some(i) = RANGE_KEYS.iter().position(|r| *r == k.trim_start_matches('/')) {
                     let rel = |op: &str| v.get(op).and_then(Json::as_f64);
-                    now[i] = match (rel("$add"), rel("$mul")) {
-                        (Some(a), _) => now[i].map(|n| n + a),
-                        (_, Some(m)) => now[i].map(|n| n * m),
+                    now[i] = match (rel("$add"), rel("$mul"), rel("$atLeast")) {
+                        (Some(a), ..) => now[i].map(|n| n + a),
+                        (_, Some(m), _) => now[i].map(|n| n * m),
+                        (.., Some(l)) => now[i].map(|n| n.max(l)),
                         _ => v.as_f64().or(now[i]),
                     };
                 }

@@ -268,12 +268,12 @@ fn main() {
         writeln!(
             o,
             "#[unsafe(no_mangle)]\n#[doc = \"The table of the rule `{name}`: null while it is off.\"]\n\
-             pub static {symbol}: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());\n\
+             pub static {symbol}: OwnLine<AtomicPtr<c_void>> = OwnLine(AtomicPtr::new(core::ptr::null_mut()));\n\
              #[unsafe(no_mangle)]\n#[doc = \"The readers of the table of `{name}` now.\"]\n\
-             pub static hos_table_readers_{ident}: AtomicU32 = AtomicU32::new(0);"
+             pub static hos_table_readers_{ident}: OwnLine<AtomicU32> = OwnLine(AtomicU32::new(0));"
         )
         .unwrap();
-        writeln!(tabs, "    TableDef {{ name: {name:?}, at: &{symbol}, readers: &hos_table_readers_{ident} }},")
+        writeln!(tabs, "    TableDef {{ name: {name:?}, at: &{symbol}.0, readers: &hos_table_readers_{ident}.0 }},")
             .unwrap();
     }
     writeln!(o, "/// How many tables the data rules read.\npub const TABLE_COUNT: usize = {nt};\n").unwrap();

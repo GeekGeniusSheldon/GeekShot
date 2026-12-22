@@ -421,15 +421,17 @@ table: [the values and tables](#the-values-and-tables-the-rules-read)). Off is a
 | `actor_lights` | `xN:ptr:slot`, `wN:u32:state` | a table | while a table is published, `state = hos_actor_lights(c, table, slot, state)`: a query's answer, 2 (lit) for an actor a mod lit |
 | `spawn_rules_max`, `spawn_rules_life` | `xN:ptr:target`, `xN:ptr:cell`, `wN:u32:value` | a table | while a table is published, `value = hos_rules_spawn_max(...)` / `hos_rules_spawn_life(...)`: the mods' actor-life rules at a life component's set-up |
 | `query_answer` | `xN:ptr:node`, `wN:u32:answer` | a table | while a table is published, `answer = hos_query_answer(c, table, node, answer)`: a behaviour-tree query's answer, the mods' for an actor a mod answered for (one table a query) |
-| `lock_on_pick` | `xN:ptr:component`, `xN:ptr:node` | a table | while a table is published, `node = hos_lock_on_pick(c, table, component, node)`, the whole X register (the one answer that is not 32 bits): the candidate node Link's lock-on takes, the mods' preferred target's when it is among his attention component's candidates |
+| `lock_on_pick` | `xN:ptr:component`, `xN:ptr:node` | a table | while a table is published, `node = hos_lock_on_pick(c, table, component, node)`, the whole X register: the candidate node Link's lock-on takes, the mods' preferred target's when it is among his attention component's candidates |
+| `particle_name` | `xN:ptr:name` | a table | while a table is published, `name = hos_particle_name(c, table, name)`, the whole X register: the text of the effect the game's effect links play, a mod's replacement's or an empty text (hidden) where a rule takes the name ([particles](particles.md)) |
+| `particle_id` | `xN:ptr:name`, `xN:ptr:system`, `wN:u32:resource`, `wN:u32:set` | a table | while a table is published and `name` is in the pool of replacement names (`name - hos_particles_pool <` its size, the value `particles.pool`, tested inline: the game's own names never call), `pair = hos_particle_id(c, table, name, system, resource, set)`, the pair's low 16 bits to `resource` and its high 16 to `set` ([particles](particles.md)) |
 
 A table names a template and its registers, never code. Templates are added to `Rule`
 (`game/crates/site-table/src/table.rs`) and their lowering to `builder/crates/edits/src/site.rs` (a value's) or
 `builder/crates/edits/src/rules.rs` (a table's) with their first user. A rule over a table hands the context, the table
 and its registers to the game side's function for it (`game/crates/longshot-game`'s `tables.rs`, each a `#[no_mangle]`
 export that casts the table back to the `game-core` type it was published as); one whose function answers a register's
-new value writes the answer's 32 bits, zero-extended, to that register (`lock_on_pick`'s, an X argument's, its whole 64
-bits). Off, it costs one relaxed load of the pointer and a branch (the life rule tests first that the write lowers the
+new value writes the answer's 32 bits, zero-extended, to that register (`lock_on_pick`'s and `particle_name`'s, an X
+argument's, its whole 64 bits). Off, it costs one relaxed load of the pointer and a branch (the life rule tests first that the write lowers the
 life, as most of the writes it sits at do not); on, the reader count around the call, as below.
 
 How the game side fills a rule, with no lock on the game's side (`game_sites::rules`):
@@ -454,8 +456,10 @@ frame phase `GAME_PHASE_ACQUIRE` (`game/phases.h`) is the main thread's alone: t
 create/delete, loading, placement) run through it, and that the job workers have joined there is not proven.
 A hook on any of those threads may be between its load of the pointer and its last read of the table at that moment.
 
-Each table counts its readers instead (`hos_table_readers_<ident>`, beside the table's symbol). A rule that reads a table
-does, in its inlined C:
+Each table counts its readers instead (`hos_table_readers_<ident>`, beside the table's symbol). The pointer and the count
+are each on 128 bytes of their own (`game_sites::table::OwnLine`): a busy table's readers counting in and out write
+only their count's line, never the line another table's pointer is on, which that table's sites load at every call while
+it is off. A rule that reads a table does, in its inlined C:
 
 ```c
 const T *t = (const T *)hos_table_enter(&hos_table_readers_<ident>, &<symbol>);   /* count + 1, then the pointer */

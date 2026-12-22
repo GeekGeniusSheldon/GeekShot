@@ -9,7 +9,7 @@
 //! consistent add of 1, then a sequentially consistent load of the pointer; after the call, a release add of -1.
 
 use crate::code::{Arg, Cond, Expr, Stmt};
-use mir::{Callee, Global, Loc, Order, Pred, Rmw, Type};
+use mir::{BinOp, Callee, Global, Loc, Order, Pred, Rmw, Type};
 use sites::{Hook, Placed, RegClass, Rule};
 
 /// One argument of the game side's function, after the context and the table.
@@ -70,6 +70,17 @@ fn template(rule: Rule) -> Template {
                 answer: Some(X("node")),
             };
         }
+        Rule::ParticleName => {
+            return Template { function: "hos_particle_name", params: &[X("name")], answer: Some(X("name")) };
+        }
+        // (its answer is a pair, written by `particle_id` below)
+        Rule::ParticleId => {
+            return Template {
+                function: "hos_particle_id",
+                params: &[X("name"), X("system"), W("resource"), W("set")],
+                answer: None,
+            };
+        }
         Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64 | Rule::OrU32 => {
             unreachable!("{}: a rule over a value", rule.name())
         }
@@ -119,6 +130,9 @@ pub(crate) fn code(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
         })
     }));
     let callee = Callee::Named(function.into());
+    if rule == Rule::ParticleId {
+        return particle_id(p, gate, table, readers, callee, args);
+    }
     let work = match answer {
         // (`c->x[out] = (uint64_t)fn(...)`: the answer's 32 bits, zero-extended)
         Some(Param::W(out)) => {
@@ -142,6 +156,30 @@ pub(crate) fn code(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
         Stmt::GlobalRmw(readers, Rmw::Add, Expr::k32(u32::MAX), Order::Release),
     ];
     vec![Stmt::If(gate, on, vec![])]
+}
+
+/// `particle_id`'s code: called only for a name in the mods' pool of replacement names, so the game's own effects (all
+/// but the replaced) pay the table's relaxed load and, while one is up, the pool's and a compare, no count and no call.
+/// The answer is the pair `(resource, set)` as one `uint32_t`: its low 16 bits to `resource`, its high 16 to `set`
+/// (the two halves the game loaded them as), each register kept while the table is null.
+fn particle_id(p: &Placed, gate: Cond, table: Global, readers: Global, callee: Callee, args: Vec<Arg>) -> Vec<Stmt> {
+    let name = Expr::x(reg(p, "name", RegClass::X));
+    let pool = Expr::GlobalAtomic(Global::new(sites::PARTICLE_POOL_SYMBOL), Type::I64, Order::Relaxed);
+    // (name - pool < size, unsigned: in the pool; a pool of 0 (none yet) takes no guest address of the game's)
+    let ours = Cond::test(Pred::Ult, name.bin(BinOp::Sub, pool), Expr::k64(sites::PARTICLE_POOL_BYTES));
+    let (resource, set) = (reg(p, "resource", RegClass::W), reg(p, "set", RegClass::W));
+    let (t, pair) = (Expr::Var(0), Expr::Var(1));
+    let on_table = t.cmp(Pred::Ne, Expr::k64(0));
+    let half = |v: Expr| v.and(Expr::k32(0xffff)).zext(Type::I64);
+    let on = vec![
+        Stmt::GlobalRmw(readers.clone(), Rmw::Add, Expr::k32(1), Order::SeqCst),
+        Stmt::Let(0, Expr::GlobalAtomic(table, Type::I64, Order::SeqCst)),
+        Stmt::Let(1, Expr::Call(callee, args, Type::I32)),
+        Stmt::Set(Loc::X(resource), on_table.clone().select(half(pair.clone()), Expr::x(resource))),
+        Stmt::Set(Loc::X(set), on_table.select(half(pair.bin(BinOp::LShr, Expr::k32(16))), Expr::x(set))),
+        Stmt::GlobalRmw(readers, Rmw::Add, Expr::k32(u32::MAX), Order::Release),
+    ];
+    vec![Stmt::If(gate.and(ours), on, vec![])]
 }
 
 #[cfg(test)]

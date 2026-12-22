@@ -225,7 +225,7 @@ patch so resolved (`Applied::resolved`, the matches that applied); `patch::confl
 out. `apply::matches` keeps only each match's key and hash, at most one past the ops left, and the matches are applied
 by one op keyed in turn, its value (`PatchOp::raw`, an `Arc`) shared, so a large value times many matches is never
 copied. It matches what a keyed op reaches (the first of a key or hash), and a map without `Actors` or `Rails` has
-nothing to match. A `where` that matches nothing is logged, not counted as a failure. A relative value (`$add`, `$mul`)
+nothing to match. A `where` that matches nothing is logged, not counted as a failure. A relative value (`$add`, `$mul`, `$atLeast`)
 is applied by `patch::Relative::change`, which `changeActor`'s components share (`pack.rs`): an integer by a whole
 number in checked `i128` arithmetic, exact past 2^53 and clamped to the integer type's bounds, else through a double
 and rounded once (`f64::round`); a float's result that is not finite refused. The operand (`patch::Operand`) and a

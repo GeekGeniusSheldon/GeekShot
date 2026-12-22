@@ -134,6 +134,7 @@
  "Can draw its own shapes and labels in the game's world": "Может рисовать свои фигуры и подписи в мире игры",
  "Can draw on your screen over the game": "Может рисовать на вашем экране поверх игры",
  "Can give you items, and keeps a list of what it gave": "Может выдавать вам предметы и ведёт список выданного",
+ "Can hide or change the game's own particle effects (sparks, dust, smoke)": "Может скрывать или заменять эффекты частиц игры (искры, пыль, дым)",
  "Can keep its own data on this PC": "Может хранить свои данные на этом ПК",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "Может создавать в вашей игре персонажей, врагов и предметы и убирать созданные им",
  "Can move the camera, pause the game and hide its HUD": "Может двигать камеру, ставить игру на паузу и скрывать её HUD",

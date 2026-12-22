@@ -443,11 +443,18 @@ pub enum Rule {
     /// Link's lock-on about to take its candidates' first node: node = hos_lock_on_pick(table, component, node), the
     /// whole X register (a pointer, not 32 bits).
     LockOnPick,
+    /// An effect link about to play its asset's name: name = hos_particle_name(table, name), the whole X register (the
+    /// name's text: the game's, or a replacement's or the empty text the host keeps in guest memory).
+    ParticleName,
+    /// An effect link about to make its effect from the pair its table gives the asset: called only for a name in the
+    /// pool of replacement names (the value `particles.pool`, tested inline), `pair = hos_particle_id(table, name,
+    /// system, resource, set)`, the answer's low 16 bits to `resource`, its high 16 to `set`.
+    ParticleId,
 }
 
 impl Rule {
     /// Every rule, by name.
-    pub const ALL: [Rule; 29] = [
+    pub const ALL: [Rule; 31] = [
         Rule::ActorAnimate,
         Rule::ActorBinds,
         Rule::ActorHold,
@@ -462,6 +469,8 @@ impl Rule {
         Rule::MulF32,
         Rule::NoteU64,
         Rule::OrU32,
+        Rule::ParticleId,
+        Rule::ParticleName,
         Rule::PriceRules,
         Rule::QueryAnswer,
         Rule::RewardRulesCaptionFound,
@@ -511,6 +520,8 @@ impl Rule {
             Rule::ScaleRulesBy => "scale_rules_by",
             Rule::BottleRules => "bottle_rules",
             Rule::LockOnPick => "lock_on_pick",
+            Rule::ParticleName => "particle_name",
+            Rule::ParticleId => "particle_id",
         }
     }
 
@@ -558,6 +569,8 @@ impl Rule {
             Rule::ScaleRulesBy => &[("value", W), ("key", W)],
             Rule::BottleRules => &[("content", W)],
             Rule::LockOnPick => &[("component", X), ("node", X)],
+            Rule::ParticleName => &[("name", X)],
+            Rule::ParticleId => &[("name", X), ("system", X), ("resource", W), ("set", W)],
         }
     }
 
@@ -568,6 +581,15 @@ impl Rule {
 
 /// The host type of a table (a `[[table]]`), as a rule over one names it ([`Rule::host_type`]).
 pub const TABLE_TYPE: &str = "table";
+
+/// The `[[value]]` [`Rule::ParticleId`] tests a name against before it calls: where the mods' replacement names begin
+/// in guest memory (game_core::particles' pool), 0 until the first.
+pub const PARTICLE_POOL_VALUE: &str = "particles.pool";
+/// That value's host symbol (host/game_host.c).
+pub const PARTICLE_POOL_SYMBOL: &str = "hos_particles_pool";
+/// The pool's size in bytes: a name at or past `pool + PARTICLE_POOL_BYTES` is no replacement (game_core::particles:
+/// the empty text and 512 names, 64 bytes each, one block).
+pub const PARTICLE_POOL_BYTES: u64 = 513 * 64;
 
 /// The readers' counter of the table of this name: `hos_table_readers_<ident>`, as game/crates/game-sites/build.rs
 /// defines it from the table's `[[table]]`.

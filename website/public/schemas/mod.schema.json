@@ -850,6 +850,10 @@
             "description": "Can change numbers the game's graphics programs read (draw distances)"
           },
           {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
+          },
+          {
             "const": "net:*",
             "description": "Can talk to any server on the internet"
           },
@@ -1106,6 +1110,10 @@
           {
             "const": "gfx.constants",
             "description": "Can change numbers the game's graphics programs read (draw distances)"
+          },
+          {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
           },
           {
             "const": "net:*",

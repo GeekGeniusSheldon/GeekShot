@@ -409,6 +409,8 @@ fn the_rules_over_a_table_read_with_their_arguments() {
         ("scale_rules_by", "rules.rupees", r#"["w28:u32:value", "w24:u32:key"]"#),
         ("bottle_rules", "rules.bottles", r#"["w2:u32:content"]"#),
         ("lock_on_pick", "player.lockOnPick", r#"["x20:ptr:component", "x21:ptr:node"]"#),
+        ("particle_name", "particles.name", r#"["x22:ptr:name"]"#),
+        ("particle_id", "particles.name", r#"["x22:ptr:name", "x23:ptr:system", "w26:u32:resource", "w28:u32:set"]"#),
     ];
     let names: BTreeSet<&str> = rows.iter().map(|r| r.0).collect();
     let tables: BTreeSet<&str> = Rule::ALL.iter().filter(|r| r.reads_table()).map(|r| r.name()).collect();

@@ -119,6 +119,14 @@ pub fn callbacks() -> Vec<EngineCallback> {
         rust("text.boxDraw", on_text_box_draw),
         rust("text.boxLayout", on_text_box_layout),
         rust("font.glyphRender", on_font_glyph_render),
+        // (more effects than the game's 512 when a mod asks: list and links once, at the start; listStart one load a
+        // frame; listFull past entry 511: never without a raise, and for each effect listed with one)
+        rust("particles.list", crate::particles::on_list),
+        rust("particles.listStart", crate::particles::on_list_start),
+        rust("particles.listFull", crate::particles::on_list_full),
+        rust("particles.links", crate::particles::on_links),
+        // (each block of an ended effect: a compare, and only past the 4,096 the game's list holds more)
+        rust("particles.ended", crate::particles::on_ended),
         EngineCallback { site: "zstd.stream", handler: Handler::C(host_sys::sites::zstd_stream()) },
         EngineCallback { site: "zstd.frames", handler: Handler::C(host_sys::sites::zstd_frames()) },
         // (the gameplay angle scaled by the mods' field-of-view factors; the mods' cameras' field of view)

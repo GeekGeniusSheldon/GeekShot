@@ -586,6 +586,28 @@ impl ContentApi for Services {
     fn patch(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<()> {
         self.declare("patch", def.as_str()).map(|_| ())
     }
+    fn particle_limit(&self, _cx: &mut CallCx<'_>, count: i64) -> ApiResult<()> {
+        let (own, most) = (game_core::particles::LIMIT_OWN, game_core::particles::LIMIT_MOST);
+        let count = u32::try_from(count).ok().filter(|n| (own..=most).contains(n)).ok_or_else(|| {
+            ApiError::argument(format!(
+                "content.particleLimit(): count is {own} (the game's own) to {most}, not {count}"
+            ))
+        })?;
+        if !game_core::particles::limit_available() {
+            return Err(ApiError::not_available("content.particleLimit (this game build has no place for it)"));
+        }
+        if count == own {
+            return Ok(()); // (the game's own already: no file made for it)
+        }
+        // (the game's lists of the effects playing follow the slots: the particles.list* sites and particles.links. Both
+        // patches or neither: the slots alone would leave the effects' heap too small for them)
+        let mut s = self.content.borrow_mut();
+        let Some((_, c)) = s.running.as_mut() else {
+            return Err(ApiError::context("content.particleLimit(): the content stage is over"));
+        };
+        c.declare_all("patch", &game_core::particles::limit_patches(count))
+            .map_err(|e| ApiError::argument(format!("content.particleLimit(): {e}")))
+    }
 }
 
 impl ContentReadApi for Services {

@@ -351,6 +351,88 @@ within the current generation of the hook list.
 An `afterDraw` effect is drawn only on a target that is one plain 2D image in B10G11R11 or RGBA16F the renderer can
 store into; on another, `info()` says why it is not drawn. A system mod (Rust) has the same calls on `ModApi::gfx()`.
 
+## The game's particle effects
+
+`gfx.particles` (permission `gfx.particles`, low: *Can hide or change the game's own particle effects*) replaces or
+hides the game's own particle effects (sparks, dust, smoke, magic, a sword's swing) by the names the game's effect
+links give them:
+
+| Call | What it does |
+|---|---|
+| `replace(from, to)` | plays the effect `to` wherever the game plays `from` |
+| `hide(name)` | plays nothing wherever the game plays `name` |
+
+Each returns a `ParticleRule`, which stands until it is released (`release()`, or a `using` block's end) or the mod
+stops. A name may hold `*`, any run of characters: `"Enm_*_Die_Smoke"` takes every enemy's death smoke that is named
+that way. A name is 1 to 63 printable ASCII characters with no spaces, a pattern at most 8 `*` and not only `*`; `to` is a
+name, with no `*`. A mod holds at most 256 rules, the mods 1,024 together.
+
+```ts
+import gfx from "longshot/gfx";
+// (every hit's spark played as a sword's, and the enemies' death smoke gone)
+const spark = gfx.particles.replace("RctHit_*", "Wpn_Sword_Spark");
+gfx.particles.hide("Enm_*_Die_Smoke");
+// (the sparks as the game has them again)
+spark.release();
+```
+
+- **From the next play.** The rules are asked each time the game plays an effect, and a rule holds from the frame
+  after the call: an effect already playing (a loop, a trail) goes on until it ends.
+- **An endless effect stays.** The game leaves a short effect (a hit's spark, a puff of smoke) to end by itself. Played
+  in its place, one that never ends (a flame that burns on) stays where it was made, one more at each play, also after
+  the rule is released, until Link leaves the area. For a short effect, choose a `to` that ends by itself.
+- **Which wins.** Every mod's rules stand together. Where two rules take a name, the later mod in the load order wins,
+  and of one mod's, the rule made later.
+- **What `to` can be.** The effect `to` shows only where the game has it loaded: the effects every map loads (a
+  hit's sparks, a sword's swing, an enemy's smoke) everywhere, an area's or an enemy's own only where they are.
+  Where it is not loaded, the game's own effect plays instead. The rule's `unplayed()` counts those plays since the
+  rule was made, and the mod's log says so once a map (once more if every rule with that `to` is released and a new
+  one made): `gfx.particles: "Fire_Big" is not loaded here (...)`. A name that begins with `@Blank`, the game's own
+  for no effect, is refused: `hide` is the call for that. A test run in the game can assert
+  `rule.unplayed() === 0` after the effect played (the fake game loads no effects: always 0).
+- **An effect from elsewhere.** To play an enemy's or an area's effect everywhere, add its file to the list of the
+  effects the game keeps loaded, with a [typed patch](files.md#typed-patches-changing-keys-not-whole-files) in your
+  mod's `patches` folder (no permission; read when the game starts). The name is the file's in the romfs's `Effect/`
+  folder, without what follows its first `.`:
+
+  ```json
+  { "target": "Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs",
+    "ops": [{ "op": "add", "path": "StaticEsetb/-", "value": "Enemy_Octorok" }] }
+  ```
+
+  Each file added stays in memory for the whole session: add only the ones you play.
+- **What a hide leaves.** A hidden effect is the game's own "no effect" (an empty name to its links): whatever played it goes
+  on as with an effect that has none, and a sound the game plays beside it still plays.
+- **What it does not see.** Effects the game makes another way than through its effect links (a model's own glow, a
+  light) are not taken, nor is a name that begins with `@Blank`, the links' own for no effect.
+
+The names are the game's: the effect link files (`ELink2/elink2.*.belnk` in the romfs) hold them. `has("gfx.particles")` says whether this build has it.
+
+### The game's effect limit
+
+The game can play 512 of these effects at once. While that many play, every new one is left out, the game's own too,
+until others end (nothing crashes, and nothing is logged). The game itself stays far below it; a mod that plays many
+long effects, or an endless one in a short one's place, can reach it. One call raises it, in your mod's
+[content module](content.md) (the game reads its limits once, as it starts):
+
+```ts
+// src/content.ts (mod.toml: content = "src/content.ts")
+import { has } from "longshot";
+import content from "longshot/content";
+
+if (has("content.particleLimit")) content.particleLimit(1024);
+```
+
+- `count` is 512 to 1,024, and it needs the permission **`content.patch`** (low). There is no file to write, and it holds
+  for the whole session.
+- An effect is made of one or more emitters, whose memory has a size of its own that the call leaves alone: many effects
+  of many emitters can fill it first, and new ones are left out then too.
+- Of several mods' calls the highest holds: a call never lowers the game's limit, or another mod's.
+- Raising it costs memory for the whole session. Each effect that does play costs its CPU and GPU time as ever, so ask
+  for what your mod needs.
+- `has("content.particleLimit")` says whether this build has it. Ask it first, as above: on a build without it the call
+  throws, and a content module that throws leaves all of its mod's content out.
+
 ## Testing in the fake game
 
 `gfx.effect()` in the fake game checks what the host checks at the call (the options, the path, the `.glsl` compiled
@@ -363,6 +445,9 @@ format, inputs, params, fills }`, `fills` the params the renderer would fill), `
 
 `game.gfx.constants` lists the constant hooks (`scaleConstant`) as the renderer was last given them, each `{ owner,
 program, buffer, word, factor, reciprocal }`: a test sets a setting, waits a frame and reads the factors there.
+
+`game.particleName(name)` is the effect the game would play for `name` now, by the particle rules of the last frame (with
+every effect loaded): a rule's `to`, `""` where one hides it, else `name`.
 
 `gfx.setReShadeSplit(split)` draws the same before/after line over the player's ReShade preset (the Insert menu's
 ReShade row): without the preset left of the line, with it right of it; `null` removes it, as the mod's stop does. It
@@ -382,9 +467,13 @@ The program hooks: `api::services::gfx_programs` (their checks), published by `l
 through `gpu/vk/tests/program/hooks.cpp`) and applied by `gpu/vk/vk_program_hooks.cpp` and `vk_draw.cpp`; the renderer's
 rules are [architecture: program hooks](../dev/reference/architecture.md#program-hooks).
 
+The particle rules: `api::services::particles` (their checks and order), published by `game_core::particles` for the
+site `particles.name`, an inline table rule where the game's effect links read an effect's name; what was read of the
+game and how the site answers: [particles](../dev/reference/particles.md).
+
 ### What a game run must confirm
 
-None of this has been seen in a game run yet. One run on each upscaler path (the game's own network, Off, DLSS, FSR 3.1, FSR 4, XeSS;
+None of the screen effects' part has been seen in a game run yet. One run on each upscaler path (the game's own network, Off, DLSS, FSR 3.1, FSR 4, XeSS;
 a 75% and a 50% Render resolution), with [sepia-photo](examples/sepia-photo) and a second effect at
 `beforeUpscale`:
 

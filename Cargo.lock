@@ -2044,6 +2044,7 @@ dependencies = [
  "host-sys",
  "occ-raster",
  "serde_json",
+ "site-table",
  "thiserror 2.0.21",
 ]
 

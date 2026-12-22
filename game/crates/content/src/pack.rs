@@ -824,12 +824,13 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> 
     if done.applied == 1 { Ok(()) } else { Err(done.failures.into_iter().next().map(|f| f.why).unwrap_or_default()) }
 }
 
-/// A relative change (`{"$add": x}`, `{"$mul": x}`) made to the number at the op's path: the file's, or its parent's
-/// copied into the file first. The node keeps its type ([`Relative::change`]).
+/// A relative change (`{"$add": x}`, `{"$mul": x}`, `{"$atLeast": x}`) made to the number at the op's path: the
+/// file's, or its parent's copied into the file first. The node keeps its type ([`Relative::change`]).
 fn apply_relative(doc: &mut Document, parents: &[Document], op: &PatchOp, rel: &Relative) -> Result<(), String> {
     let word = match rel {
         Relative::Add(_) => "$add",
         Relative::Mul(_) => "$mul",
+        Relative::AtLeast(_) => "$atLeast",
     };
     let parts = &op.parts;
     if walk(doc.root.as_ref(), parts).is_none() {

@@ -134,6 +134,7 @@
  "Can draw its own shapes and labels in the game's world": "게임 세계에 자체 도형과 라벨을 그릴 수 있습니다",
  "Can draw on your screen over the game": "게임 위로 화면에 그릴 수 있습니다",
  "Can give you items, and keeps a list of what it gave": "아이템을 줄 수 있으며, 준 것의 목록을 보관합니다",
+ "Can hide or change the game's own particle effects (sparks, dust, smoke)": "게임의 파티클 효과를 숨기거나 바꿀 수 있습니다 (불꽃, 먼지, 연기)",
  "Can keep its own data on this PC": "이 PC에 자체 데이터를 보관할 수 있습니다",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "게임에 캐릭터, 적, 사물을 나타나게 하고, 자신이 만든 것을 없앨 수 있습니다",
  "Can move the camera, pause the game and hide its HUD": "카메라를 움직이고, 게임을 일시정지하고, HUD를 숨길 수 있습니다",

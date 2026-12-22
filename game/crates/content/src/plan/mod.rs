@@ -430,6 +430,18 @@ impl Content {
         Ok(name)
     }
 
+    /// Several declarations of `kind` as one: all of them, or none when one is refused.
+    pub fn declare_all(&mut self, kind: &str, defs: &[String]) -> Result<(), DeclareError> {
+        let had = self.decls.len();
+        for def in defs {
+            if let Err(e) = self.declare(kind, def.as_bytes()) {
+                self.decls.truncate(had);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// The declarations as `plan.json`'s text, in their order: the content module's output, read back with
     /// [`Content::from_plan`] (each declared again, so a plan is checked as a script's calls are).
     #[must_use]
@@ -668,6 +680,21 @@ mod tests {
         assert_eq!(path_hash("a/b", file, "p"), 0xfdeb_fbb4_34d4_82bb);
         assert_eq!(path_point_hash(7, 2), 0x17ff_e2a3_69a3_a8a8);
         assert_eq!(anchor_hash("a/b", "f", 9, 3), 0xc43b_2e42_24d4_a429);
+    }
+
+    /// `particleLimit`'s two patches: with room for one alone neither is declared, and what stood stays.
+    #[test]
+    fn declarations_made_as_one_are_all_there_or_none() {
+        let patch = |k: usize| format!(r#"{{"target": "t", "ops": [{{"op": "set", "path": "K{k}", "value": 1}}]}}"#);
+        let mut c = Content::new("a/b", "");
+        for k in 0..DECLS - 1 {
+            c.declare("patch", patch(k).as_bytes()).expect("room");
+        }
+        let two = [patch(DECLS), patch(DECLS + 1)];
+        assert!(matches!(c.declare_all("patch", &two), Err(DeclareError::TooMany)));
+        assert_eq!(c.decls.len(), DECLS - 1, "neither of the two");
+        c.declare_all("patch", &two[..1]).expect("room for one");
+        assert_eq!(c.decls.len(), DECLS);
     }
 
     #[test]

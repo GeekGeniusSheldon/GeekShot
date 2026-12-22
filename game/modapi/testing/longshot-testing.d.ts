@@ -914,6 +914,10 @@ declare module "longshot/testing" {
     scaleFor(kind: "heals" | "falls" | "rupees", value: number, where?: { reason?: string | null }): number;
     /** What an empty bottle the game would fill with `content` is filled with now (rules.bottles), else `content`. */
     bottleFor(content: string): string;
+    /** The effect the game plays where its effect links play `name` now, by the particle rules of the last frame
+     *  (gfx.particles): the rule's effect, `""` (an empty name: nothing played) where one hides it, else `name`. In the real game,
+     *  play where the effect shows (a sword hitting an enemy, for `"RctHit_*"`). */
+    particleName(name: string): string;
     /** How many an event's give of `item` gives now (`count` the event's own, 1 by default): the best gift's
      *  `give.count` when it has one, else `count`. */
     giftCountFor(item: string, where?: { map?: string | null; giver?: string | null }, count?: number): number;

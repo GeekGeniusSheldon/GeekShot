@@ -75,9 +75,9 @@
 //! [`Applied::resolved`] gives the patch so, with the matches that applied, which is what [`conflicts`] compares. A map
 //! without `Actors` or `Rails` has none to match. A number of a `"where"` equals an integer by the whole number its
 //! text is exactly (`value::Num::whole`).
-//! A `set`'s value `{"$add": x}` or `{"$mul": x}` (a [`Relative`]) changes the number there, in every kind but texts,
-//! flags and flows: the number keeps its type (an integer rounded, as [`Relative::change`] says; changed by a whole `x`
-//! exactly as written, [`Operand`]).
+//! A `set`'s value `{"$add": x}`, `{"$mul": x}` or `{"$atLeast": x}` (a [`Relative`]) changes the number there, in every
+//! kind but texts, flags and flows: the number keeps its type (an integer rounded, as [`Relative::change`] says; changed
+//! by a whole `x` exactly as written, [`Operand`]).
 //!
 //! **JSON.** The file is read by [`strict_json`] (the C's rules, limits and wording, by
 //! [`strict_json::Rules::CONTENT`]), each number keeping how it was written (the `value` module).
@@ -355,7 +355,7 @@ pub struct PatchOp {
     /// A keyed set's or remove's `"where"`: the rows, placements or rails it changes, found as it is applied. Its key
     /// is then `None`, its path's first part `*`.
     pub select: Option<Select>,
-    /// A set's value as a relative change of the number there (`{"$add": x}`, `{"$mul": x}`).
+    /// A set's value as a relative change of the number there (`{"$add": x}`, `{"$mul": x}`, `{"$atLeast": x}`).
     pub relative: Option<Relative>,
     /// The value with its numbers as written, what applying reads.
     pub(crate) raw: Option<Arc<value::Value>>,
@@ -586,8 +586,8 @@ pub struct Conflict {
 const CONFLICT_CHECKS: u64 = 4_000_000;
 
 /// The conflicts among `uses`, once a path and pair. Two adds at an array's end (`-`) both apply and are no conflict;
-/// the same set twice is none. A relative change (`$add`, `$mul`) below another write applies on top of it and is no
-/// conflict; a set below a relative change wins and is one. Read from the ops alone, so it needs no document
+/// the same set twice is none. A relative change (`$add`, `$mul`, `$atLeast`) below another write applies on top of it
+/// and is no conflict; a set below a relative change wins and is one. Read from the ops alone, so it needs no document
 /// ([`conflicts_in`] reads one): a `"where"` op is left out, and is compared once applied, by its matches
 /// ([`Applied::checked`]).
 #[must_use]
@@ -748,6 +748,10 @@ pub enum Relative {
     Add(Operand),
     /// `{"$mul": x}`: the value times x.
     Mul(Operand),
+    /// `{"$atLeast": x}`: the value, or x when it is less (so of several mods' the greatest holds, in any order). Where
+    /// the value's type cannot hold x itself, the next one it holds above; past its range an integer is its greatest, and
+    /// a float is refused.
+    AtLeast(Operand),
 }
 
 /// A relative change's number as the patch wrote it.
@@ -758,6 +762,13 @@ pub struct Operand {
     /// The whole number it is exactly, however it is written (`9007199254740993`, `1e3`), when it is one and fits an
     /// `i128`: what an integer is changed by, as `value` can round it.
     pub whole: Option<i128>,
+}
+
+impl Operand {
+    /// The least double that is no less than the number written ([`Self::value`] may have rounded a whole one down).
+    fn least(self) -> f64 {
+        if self.whole.is_some_and(|w| (self.value as i128) < w) { self.value.next_up() } else { self.value }
+    }
 }
 
 impl From<f64> for Operand {
@@ -774,7 +785,7 @@ impl From<i128> for Operand {
 }
 
 /// Why [`Relative::change`] leaves a value as it was.
-const NOT_A_NUMBER: &str = "the value there is not a number ($add and $mul change numbers)";
+const NOT_A_NUMBER: &str = "the value there is not a number ($add, $mul and $atLeast change numbers)";
 
 impl Relative {
     /// The number `n` changed. It keeps its type: an integer is rounded to the nearest (half away from zero) and kept
@@ -787,9 +798,8 @@ impl Relative {
         if matches!(n, Node::Bool(_)) {
             return Err(NOT_A_NUMBER);
         }
-        let (x, mul) = match self {
-            Relative::Add(x) => (x, false),
-            Relative::Mul(x) => (x, true),
+        let x = match self {
+            Relative::Add(x) | Relative::Mul(x) | Relative::AtLeast(x) => x,
         };
         // (an integer: its value and its type's least and greatest)
         let int: Option<(i128, i128, i128)> = match *n {
@@ -805,19 +815,35 @@ impl Relative {
         if let Some((v, lo, hi)) = int
             && let Some(w) = x.whole
         {
-            let r = if mul { v.checked_mul(w) } else { v.checked_add(w) };
-            let neg = if mul { (v < 0) != (w < 0) } else { w < 0 };
+            let (r, neg) = match self {
+                Relative::Add(_) => (v.checked_add(w), w < 0),
+                Relative::Mul(_) => (v.checked_mul(w), (v < 0) != (w < 0)),
+                Relative::AtLeast(_) => (Some(v.max(w)), false),
+            };
             set_int(n, r.unwrap_or(if neg { i128::MIN } else { i128::MAX }).clamp(lo, hi));
             return Ok(());
         }
         let v = n.as_f64().ok_or(NOT_A_NUMBER)?;
-        let r = if mul { v * x.value } else { v + x.value };
+        let r = match self {
+            Relative::Add(_) => v + x.value,
+            Relative::Mul(_) => v * x.value,
+            // (enough already: left as it is, not through a double)
+            Relative::AtLeast(_) if v >= x.least() => return Ok(()),
+            // (an int: the least one that is at least x)
+            Relative::AtLeast(_) if int.is_some() => x.value.ceil(),
+            Relative::AtLeast(_) => x.least(),
+        };
         if !r.is_finite() {
             return Err(NO_NUMBER);
         }
         match n {
             Node::Float(f) => {
-                let r = r as f32;
+                let mut near = r as f32;
+                // (rounded to below what was asked: the next one up)
+                if matches!(self, Relative::AtLeast(_)) && f64::from(near) < r {
+                    near = near.next_up();
+                }
+                let r = near;
                 if !r.is_finite() {
                     return Err(NO_NUMBER);
                 }
@@ -845,7 +871,8 @@ fn set_int(n: &mut Node, v: i128) {
     }
 }
 
-/// `v` as a relative change (`{"$add": x}` or `{"$mul": x}`, a number, kept as written), `None` when it is not one.
+/// `v` as a relative change (`{"$add": x}`, `{"$mul": x}` or `{"$atLeast": x}`, a number, kept as written), `None` when
+/// it is not one.
 pub(crate) fn relative(v: &Value) -> Option<Relative> {
     let Value::Obj(m) = v else { return None };
     let [(key, Value::Num(x))] = m.as_slice() else { return None };
@@ -853,6 +880,7 @@ pub(crate) fn relative(v: &Value) -> Option<Relative> {
     match key.as_str() {
         "$add" => Some(Relative::Add(x)),
         "$mul" => Some(Relative::Mul(x)),
+        "$atLeast" => Some(Relative::AtLeast(x)),
         _ => None,
     }
 }
@@ -967,6 +995,43 @@ mod tests {
         assert_eq!(changed(Node::UInt64(1 << 62), huge), Ok(Node::UInt64(u64::MAX)));
         assert_eq!(changed(Node::Int64(-5), huge), Ok(Node::Int64(i64::MIN)));
         assert_eq!(changed(Node::Int(-1 << 30), Relative::Mul(Operand::from(-1e37))), Ok(Node::Int(i32::MAX)));
+    }
+
+    #[test]
+    fn at_least_raises_a_number_and_never_lowers_one() {
+        let to = |mut n: Node, x: f64| Relative::AtLeast(Operand::from(x)).change(&mut n).map(|()| n);
+        assert_eq!(relative(&value::read(br#"{"$atLeast": 7}"#).unwrap()), Some(Relative::AtLeast(Operand::from(7.0))));
+        assert_eq!(to(Node::Int(512), 2048.0), Ok(Node::Int(2048)));
+        assert_eq!(to(Node::Int(4096), 2048.0), Ok(Node::Int(4096)), "enough already");
+        assert_eq!(to(Node::Int(-3), -8.0), Ok(Node::Int(-3)));
+        assert_eq!(to(Node::Int(2), 2.4), Ok(Node::Int(3)), "an int stays one, no less than asked");
+        assert_eq!(to(Node::UInt(1), 1e20), Ok(Node::UInt(u32::MAX)), "inside its type");
+        // (past 2^53: the number there kept to the unit)
+        let big = (1_i64 << 60) + 1;
+        assert_eq!(to(Node::Int64(big), 0.5), Ok(Node::Int64(big)));
+        assert_eq!(to(Node::Float(1.5), 2.25), Ok(Node::Float(2.25)));
+        assert_eq!(to(Node::Float(1.5), 1.0), Ok(Node::Float(1.5)));
+        assert!(to(Node::Float(1.5), 1e300).is_err(), "past a float's range");
+        // (a number the type cannot hold: the next one it holds above, never the nearest below)
+        assert_eq!(to(Node::Float(16_777_216.0), 16_777_217.0), Ok(Node::Float(16_777_218.0)));
+        assert_eq!(to(Node::Float(16_777_218.0), 16_777_217.0), Ok(Node::Float(16_777_218.0)), "enough already");
+        assert_eq!(to(Node::Float(-16_777_220.0), -16_777_217.0), Ok(Node::Float(-16_777_216.0)));
+        assert_eq!(to(Node::Float(0.0), 0.7), Ok(Node::Float(0.7_f32.next_up())), "0.7 as a float is a little less");
+        assert!(to(Node::Float(1.5), f64::from(f32::MAX).next_up()).is_err(), "none it holds above");
+        let whole = |mut n: Node, x: i128| Relative::AtLeast(Operand::from(x)).change(&mut n).map(|()| n);
+        let odd = (1_i128 << 53) + 1;
+        let above = Node::Double(9_007_199_254_740_994.0);
+        assert_eq!(whole(Node::Double(9_007_199_254_740_992.0), odd), Ok(above.clone()));
+        assert_eq!(whole(above.clone(), odd), Ok(above), "enough already");
+        assert_eq!(whole(Node::Float(0.0), odd), Ok(Node::Float(9_007_200_328_482_816.0)), "a float past 2^53");
+        assert_eq!(whole(Node::Int64(1), odd), Ok(Node::Int64(9_007_199_254_740_993)), "an integer: exact");
+        assert_eq!(whole(Node::UInt64(1), odd), Ok(Node::UInt64(9_007_199_254_740_993)));
+        assert_eq!(whole(Node::UInt64(u64::MAX), odd), Ok(Node::UInt64(u64::MAX)), "enough already");
+        assert_eq!(to(Node::UInt(7), 7.5), Ok(Node::UInt(8)));
+        assert_eq!(to(Node::Double(0.0), 0.7), Ok(Node::Double(0.7)));
+        assert_eq!(to(Node::Double(0.7), 0.7), Ok(Node::Double(0.7)));
+        assert!(to(Node::Bool(true), 2.0).is_err());
+        assert!(to(Node::string("x"), 2.0).is_err());
     }
 
     #[test]

@@ -134,6 +134,7 @@
  "Can draw its own shapes and labels in the game's world": "可以在遊戲世界中繪製自己的圖形和標籤",
  "Can draw on your screen over the game": "可以在遊戲上方繪製到你的螢幕上",
  "Can give you items, and keeps a list of what it gave": "可以給你道具，並記錄給過的東西",
+ "Can hide or change the game's own particle effects (sparks, dust, smoke)": "可以隱藏或更換遊戲本身的粒子特效（火花、塵土、煙霧）",
  "Can keep its own data on this PC": "可以在本機儲存自己的資料",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "可以讓角色、敵人和物體出現在你的遊戲中，並移除它自己生成的那些",
  "Can move the camera, pause the game and hide its HUD": "可以移動鏡頭、暫停遊戲並隱藏其 HUD",

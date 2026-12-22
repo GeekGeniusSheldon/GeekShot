@@ -225,8 +225,8 @@ them as left out.)
     { "op": "add", "path": "Entries/-", "from": "Entries/0", "set": { "Name": "MyEntry", "Trans/1": { "$add": 2 } } }
     ```
   - `remove` takes the value at `path` out.
-  - A `set`'s value `{ "$add": n }` or `{ "$mul": n }` changes the number there instead: plus or times `n`
-    ([relative values](#deferred-ops-where-and-relative-values)).
+  - A `set`'s value `{ "$add": n }`, `{ "$mul": n }` or `{ "$atLeast": n }` changes the number there instead: plus or
+    times `n`, or up to `n` when it is less ([relative values](#deferred-ops-where-and-relative-values)).
 - Any other key is an error, except `description` and keys starting with `$`.
 - An op that does not apply (its path is not in the file, its value does not fit) is left out, the others are applied,
   and the log and the Mods tab say so. A file that is not a patch file is named, with the line and what is wrong.
@@ -426,8 +426,10 @@ value's size: its strings' and keys' bytes, and 8 bytes a value inside it, times
 `remove` writes nothing): an op past that applies to none of its matches either. A `where` that matches nothing is no
 error, nor is one on a map without `Actors` or `Rails`: the log names it (`op 1's "where" matches nothing in <file>`).
 
-**Relative values**: a `set`'s value `{ "$add": n }` or `{ "$mul": n }` (one of them, `n` a number) changes the number
-at the path: plus `n`, or times `n`. It works in `ops`, `rows` (also in a copied row's `"set"`), `placements` and
+**Relative values**: a `set`'s value `{ "$add": n }`, `{ "$mul": n }` or `{ "$atLeast": n }` (one of them, `n` a number)
+changes the number at the path: plus `n`, times `n`, or `n` when it is less than `n` (a number that is enough already
+stays, so of several mods' `$atLeast` the greatest holds, in any order; an int, or a float that cannot hold `n` itself,
+is raised to the next number above `n`). It works in `ops`, `rows` (also in a copied row's `"set"`), `placements` and
 `rails`. The number keeps its type: an int is rounded to the nearest (half away from zero) and clamped to its type's
 range, a float stays a float; `type` is not given beside it. An int changed by a whole `n` is changed exactly, by the
 `n` written (`{ "$add": -9007199254740993 }` takes 9007199254740993 to 0), past 2^53 too. A path the file lacks, a value

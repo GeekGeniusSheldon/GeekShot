@@ -134,6 +134,7 @@
  "Can draw its own shapes and labels in the game's world": "ゲームの世界に独自の図形やラベルを描けます",
  "Can draw on your screen over the game": "ゲームの上から画面に描画できます",
  "Can give you items, and keeps a list of what it gave": "アイテムを渡すことができ、渡したものの一覧を保持します",
+ "Can hide or change the game's own particle effects (sparks, dust, smoke)": "ゲームのパーティクルエフェクトを非表示にしたり変更したりできます（火花、ほこり、煙）",
  "Can keep its own data on this PC": "このPCに独自のデータを保存できます",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "キャラクター、敵、物をゲームに出現させ、自分で出したものを消せます",
  "Can move the camera, pause the game and hide its HUD": "カメラを動かし、ゲームを一時停止し、HUDを隠せます",

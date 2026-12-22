@@ -84,6 +84,12 @@ pub(crate) struct ValueDef {
     pub cell: fn() -> ValueCell,
 }
 
+/// A table's pointer or its readers' count on cache lines of its own (128 bytes, as `retire`'s counts): the pointer that
+/// every one of a rule's sites tests while it is off stays on a line nobody writes, while another table's readers count
+/// in and out at each call. Field 0 is at the symbol's address, which is all the lifted code reads.
+#[repr(C, align(128))]
+pub struct OwnLine<T>(pub T);
+
 /// One table of a data rule.
 pub(crate) struct TableDef {
     pub name: &'static str,

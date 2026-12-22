@@ -15,7 +15,9 @@
 # pauseButtons.gone, 2026-12-13; hud.lockOnHidden (a mod's lock-on hide) after hud.dpadIcon, 2026-12-15;
 # player.lockOnPick (Link's preferred lock-on target) after actors.lights, 2026-12-15; map.placeShown (a place an
 # override shows always) after map.minimapTicks, 2026-12-18; foliage.grassReach (Grass distance where the foliage view
-# makes the short blades' reach) after foliage.groundDetail, 2026-12-19.
+# makes the short blades' reach) after foliage.groundDetail, 2026-12-19; particles.name and particles.id (the mods'
+# hidden and replaced particle effects, #4221) after player.lockOnPick, 2026-12-20; particles.list, listStart,
+# listFull, links and ended (the mods' effect limit, #4221) after them, 2026-12-21.
 
 text.letterStep	system/text
 opening.request	core
@@ -314,6 +316,13 @@ actors.answers.isThrown	core
 actors.answers.isPutAway	core
 actors.lights	core
 player.lockOnPick	core
+particles.name	core
+particles.id	core
+particles.list	core
+particles.listStart	core
+particles.listFull	core
+particles.links	core
+particles.ended	core
 rewards.drop	core
 rewards.dropOther	core
 rewards.content	core

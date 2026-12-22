@@ -134,6 +134,7 @@
  "Can draw its own shapes and labels in the game's world": "Kann eigene Formen und Beschriftungen in die Spielwelt zeichnen",
  "Can draw on your screen over the game": "Kann über dem Spiel auf deinen Bildschirm zeichnen",
  "Can give you items, and keeps a list of what it gave": "Kann dir Items geben und führt eine Liste, was es gegeben hat",
+ "Can hide or change the game's own particle effects (sparks, dust, smoke)": "Kann die eigenen Partikeleffekte des Spiels ausblenden oder ändern (Funken, Staub, Rauch)",
  "Can keep its own data on this PC": "Kann eigene Daten auf diesem PC behalten",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "Kann Figuren, Gegner und Dinge in deinem Spiel erscheinen lassen und die selbst erzeugten wieder entfernen",
  "Can move the camera, pause the game and hide its HUD": "Kann die Kamera bewegen, das Spiel pausieren und sein HUD ausblenden",

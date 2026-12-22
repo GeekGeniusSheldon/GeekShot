@@ -1198,6 +1198,7 @@
       answers(query) { return call("answers", query); },
       get spawned() { return call("spawned"); },
       dropFor(location, item) { return call("dropFor", { location, item }); },
+      particleName(name) { return call("particleName", name); },
       get rewards() { return call("rewards"); },
       hasFeature(name) { return call("hasFeature", name); },
       showText(text) { call("showText", text); return self(); },

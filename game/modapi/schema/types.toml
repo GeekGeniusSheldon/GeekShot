@@ -2641,6 +2641,29 @@ fields = [
 ]
 
 [[handle]]
+name = "ParticleRule"
+since = "0.1"
+release = "release"
+doc = """A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. \
+Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from \
+their next play."""
+
+[[handle.function]]
+name = "unplayed"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = """How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0."""
+returns = { type = "number", doc = "The plays missed." }
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Ends the rule. A second release does nothing."
+
+[[handle]]
 name = "LockOnBlock"
 since = "0.1"
 release = "release"

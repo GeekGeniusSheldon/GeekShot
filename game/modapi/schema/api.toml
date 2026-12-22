@@ -18,7 +18,7 @@ namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.t
               "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
-              "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
+              "world", "nav", "gfx", "gfx.world", "gfx.programs", "gfx.particles", "memory", "romfs", "hooks", "content", "content.read", "audio",
               "files", "settingsHost", "modsHost", "stats", "progress", "benchmark", "map", "map.cursor",
               "navi",
               "progressHost"]
@@ -138,8 +138,8 @@ doc = "The game's navmesh, where its characters walk: the closest point on it to
 [[module]]
 name = "longshot/gfx"
 doc = """Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders run over the picture before or after the \
-upscaler (docs/modding/gfx.md), and the world layer, `gfx.world`: lines, boxes, circles and billboards drawn inside the \
-3D scene (docs/modding/world.md)."""
+upscaler (docs/modding/gfx.md), the world layer, `gfx.world`: lines, boxes, circles and billboards drawn inside the \
+3D scene (docs/modding/world.md), and the game's own particle effects replaced or hidden by name, `gfx.particles`."""
 
 [[module]]
 name = "longshot/memory"
@@ -742,6 +742,15 @@ since = "0.1"
 # is positive, by a checked factor; never the game's memory. Medium (#4048: a low one is granted without asking), as
 # gfx.shader: a distance, a radius or a count scaled by up to 1024 can multiply the GPU's work, and unlike a mod's own
 # effect that time is neither measured nor capped.
+
+[[permission]]
+name = "gfx.particles"
+risk = "low"
+told = "Can hide or change the game's own particle effects (sparks, dust, smoke)"
+since = "0.1"
+# (gfx.particles.replace and hide.) Low: where the game plays an effect it is given another of its own effects that it
+# has loaded, or its links' own "no effect" (game_core::particles); nothing of the mod's runs there, and where the game
+# has no effect of the name loaded, its own plays. At worst the game looks wrong (an effect missing or another in its place) until the mod stops.
 
 [[permission]]
 name = "net:<origin>"

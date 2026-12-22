@@ -49,6 +49,7 @@ pub mod ocarina;
 pub mod output;
 pub mod pad;
 pub mod pad_light;
+pub mod particles;
 pub mod pause;
 pub mod pause_buttons;
 pub mod player;

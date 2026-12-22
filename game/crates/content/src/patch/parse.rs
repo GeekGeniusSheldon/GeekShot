@@ -143,15 +143,16 @@ fn set_value(op: &mut PatchOp, v: &Value) {
     op.raw = Some(Arc::new(v.clone()));
 }
 
-/// `v` as a relative change, when it is an object with `"$add"` or `"$mul"`: then it is one of them, a number.
+/// `v` as a relative change, when it is an object with `"$add"`, `"$mul"` or `"$atLeast"`: then it is one of them, a
+/// number.
 fn relative_in(v: &Value) -> Result<Option<super::Relative>, Why> {
     let Value::Obj(m) = v else { return Ok(None) };
-    if !m.iter().any(|(k, _)| k == "$add" || k == "$mul") {
+    if !m.iter().any(|(k, _)| matches!(k.as_str(), "$add" | "$mul" | "$atLeast")) {
         return Ok(None);
     }
-    relative(v)
-        .map(Some)
-        .ok_or_else(|| "a relative value is {\"$add\": n} or {\"$mul\": n}, one of them, n a number".to_owned())
+    relative(v).map(Some).ok_or_else(|| {
+        "a relative value is {\"$add\": n}, {\"$mul\": n} or {\"$atLeast\": n}, one of them, n a number".to_owned()
+    })
 }
 
 /// A copy's `"set"` (a rows add's or a keys add's that copies): an object of paths inside the copy and their values, a
@@ -167,12 +168,12 @@ fn copy_set(s: &Value, inside: &str) -> Result<(), Why> {
     Ok(())
 }
 
-/// A set's or add's value: a relative change (`$add`, `$mul`) only of a set, and without a type.
+/// A set's or add's value: a relative change (`$add`, `$mul`, `$atLeast`) only of a set, and without a type.
 fn op_value(op: &mut PatchOp, v: &Value) -> Result<(), Why> {
     set_value(op, v);
     op.relative = relative_in(v)?;
     if op.relative.is_some() && op.op != OpKind::Set {
-        return Err("a relative value ($add, $mul) goes with a set op".to_owned());
+        return Err("a relative value ($add, $mul, $atLeast) goes with a set op".to_owned());
     }
     Ok(())
 }
@@ -180,7 +181,7 @@ fn op_value(op: &mut PatchOp, v: &Value) -> Result<(), Why> {
 /// A relative value keeps the type the value has: no `"type"` beside it.
 fn relative_untyped(op: &PatchOp) -> Result<(), Why> {
     if op.relative.is_some() && op.value_type.is_some() {
-        return Err("a relative value ($add, $mul) keeps the value's type: no \"type\"".to_owned());
+        return Err("a relative value ($add, $mul, $atLeast) keeps the value's type: no \"type\"".to_owned());
     }
     Ok(())
 }
@@ -1574,19 +1575,19 @@ mod tests {
         );
         assert_eq!(
             bad("rows", r#"{"op": "set", "key": "A", "path": "L", "value": {"$add": "1"}}"#),
-            "op 1: a relative value is {\"$add\": n} or {\"$mul\": n}, one of them, n a number"
+            "op 1: a relative value is {\"$add\": n}, {\"$mul\": n} or {\"$atLeast\": n}, one of them, n a number"
         );
         assert_eq!(
             bad("ops", r#"{"op": "set", "path": "L", "value": {"$add": 1, "$mul": 2}}"#),
-            "op 1: a relative value is {\"$add\": n} or {\"$mul\": n}, one of them, n a number"
+            "op 1: a relative value is {\"$add\": n}, {\"$mul\": n} or {\"$atLeast\": n}, one of them, n a number"
         );
         assert_eq!(
             bad("ops", r#"{"op": "add", "path": "L", "value": {"$add": 1}}"#),
-            "op 1: a relative value ($add, $mul) goes with a set op"
+            "op 1: a relative value ($add, $mul, $atLeast) goes with a set op"
         );
         assert_eq!(
             bad("ops", r#"{"op": "set", "path": "L", "value": {"$add": 1}, "type": "int"}"#),
-            "op 1: a relative value ($add, $mul) keeps the value's type: no \"type\""
+            "op 1: a relative value ($add, $mul, $atLeast) keeps the value's type: no \"type\""
         );
     }
 

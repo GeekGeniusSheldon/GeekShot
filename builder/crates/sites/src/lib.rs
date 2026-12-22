@@ -30,9 +30,9 @@ pub use named::{Named, NamedKind, check_named, game_list, locations_c, main_data
 pub use place::{Hook, Placed, Placement, Point, place, summary};
 pub use resolve::{Found, Location, locate, resolve, string_addresses};
 pub use site_table::table::{
-    Anchor, AnchorKind, Arg, ArgType, CodeSite, End, Fingerprint, Form, Guard, Kind, Part, RegClass, Returns, Rule,
-    RuleUse, Shape, Site, TABLE_TYPE, TableError, Thread, check_site, function_address, ident, is_name, join,
-    parse_definitions, table_readers,
+    Anchor, AnchorKind, Arg, ArgType, CodeSite, End, Fingerprint, Form, Guard, Kind, PARTICLE_POOL_BYTES,
+    PARTICLE_POOL_SYMBOL, PARTICLE_POOL_VALUE, Part, RegClass, Returns, Rule, RuleUse, Shape, Site, TABLE_TYPE,
+    TableError, Thread, check_site, function_address, ident, is_name, join, parse_definitions, table_readers,
 };
 pub use site_table::{
     BUILD_ENTRY_KEYS, HostList, HostValue, MAX_WORDS, MaskedWord, Row, Signature, build_entry, for_build, found_alone,

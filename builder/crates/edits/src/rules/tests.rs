@@ -86,7 +86,7 @@ fn what(f: &Function, v: Value) -> String {
 
 /// A rule over a table, as the C era's table has it at its first site: its value, its arguments, the game side's
 /// function, that function's arguments after the context and the table, and the register it answers (a W register's
-/// 32 bits, or the whole X register for [`Rule::LockOnPick`]).
+/// 32 bits, or the whole X register for [`Rule::LockOnPick`] and [`Rule::ParticleName`]).
 struct Case {
     rule: Rule,
     value: &'static str,
@@ -192,6 +192,14 @@ const CASES: &[Case] = &[
         function: "hos_lock_on_pick",
         passes: &["x20", "x21"],
         answers: Some(21),
+    },
+    Case {
+        rule: Rule::ParticleName,
+        value: "particles.name",
+        args: &["x22:ptr:name"],
+        function: "hos_particle_name",
+        passes: &["x22"],
+        answers: Some(22),
     },
     Case {
         rule: Rule::QueryAnswer,
@@ -301,7 +309,9 @@ const CASES: &[Case] = &[
 
 #[test]
 fn every_rule_over_a_table_has_a_case() {
-    let mut want: Vec<&str> = Rule::ALL.iter().filter(|r| r.reads_table()).map(|r| r.name()).collect();
+    // (particle_id's two answers and its pool test are the_particle_id_rule_calls_only_for_a_name_in_the_pool's)
+    let mut want: Vec<&str> =
+        Rule::ALL.iter().filter(|r| r.reads_table() && **r != Rule::ParticleId).map(|r| r.name()).collect();
     let mut have: Vec<&str> = CASES.iter().map(|c| c.rule.name()).collect();
     want.sort_unstable();
     have.sort_unstable();
@@ -381,7 +391,7 @@ fn each_rule_calls_its_function_inside_the_table_s_reader_count() {
                 assert_eq!(*ret, None, "{name}: answers nothing");
                 assert!(sets.is_empty(), "{name}: sets no register\n{f}");
             }
-            Some(n) if c.rule == Rule::LockOnPick => {
+            Some(n) if matches!(c.rule, Rule::LockOnPick | Rule::ParticleName) => {
                 assert_eq!(*ret, Some(mir::Type::I64), "{name}: a uint64_t");
                 let [(out, x)] = sets[..] else { panic!("{name}: one register set\n{f}") };
                 assert_eq!(out, n, "{name}");
@@ -429,6 +439,117 @@ fn the_life_rule_looks_at_the_table_only_for_a_write_that_lowers_the_life() {
         _ => None,
     });
     assert_eq!(cmp, Some((Pred::Ult, "w12".into(), "w11".into())), "{f}");
+}
+
+/// What `v` is worth where the table's pointer is `table`, the call answers `pair`, and each X register N held
+/// `0x1_0000_0000 + N`.
+fn worth(f: &Function, v: Value, table: u64, pair: u32) -> u64 {
+    let of = |v: Value| worth(f, v, table, pair);
+    match &f.inst(v).op {
+        Op::Get(mir::Loc::X(n)) => 0x1_0000_0000 + u64::from(*n),
+        Op::HostAtomicLoad { .. } => table,
+        Op::HostCall { .. } => u64::from(pair),
+        Op::Const { value, .. } => u64::try_from(*value).expect("64 bits at most"),
+        Op::Cast(Cast::Trunc, mir::Type::I32, x) => of(*x) & 0xffff_ffff,
+        Op::Cast(Cast::Zext, mir::Type::I64, x) => of(*x),
+        Op::Bin(BinOp::And, a, b) => of(*a) & of(*b),
+        Op::Bin(BinOp::LShr, a, b) => of(*a) >> of(*b),
+        Op::Cmp(Pred::Ne, a, b) => u64::from(of(*a) != of(*b)),
+        Op::Select(c, a, b) => {
+            if of(*c) != 0 {
+                of(*a)
+            } else {
+                of(*b)
+            }
+        }
+        other => panic!("a value of {other}"),
+    }
+}
+
+/// `particle_id`: the table's relaxed load first (no rule: that alone), then the name against the pool (the game's own
+/// names: that and no more), and only then the count, the call, the two halves of its answer and the count's release.
+#[test]
+fn the_particle_id_rule_calls_only_for_a_name_in_the_pool() {
+    let args = ["x22:ptr:name", "x23:ptr:system", "w26:u32:resource", "w28:u32:set"];
+    let f = lowered(&placed(Rule::ParticleId, "particles.name", &args));
+    let bs = blocks(&f);
+    let text = f.to_string();
+    let loads = |b: &Vec<(Value, &Op)>, sym: &str| {
+        b.iter().any(|(_, op)| {
+            matches!(op, Op::HostAtomicLoad { global, ty: mir::Type::I64, order: Order::Relaxed } if global.symbol == sym)
+        })
+    };
+    let calls = |b: &Vec<(Value, &Op)>| b.iter().any(|(_, op)| matches!(op, Op::HostCall { .. }));
+    let first = bs.iter().position(|b| loads(b, "hos_particles_name_table")).expect("the table's relaxed load");
+    let pool = bs.iter().position(|b| loads(b, sites::PARTICLE_POOL_SYMBOL)).expect("the pool's relaxed load");
+    let call = bs.iter().position(calls).expect("the call");
+    assert!(!calls(&bs[first]) && !calls(&bs[pool]), "no call in the tests' blocks\n{text}");
+    // (each test's true edge leads to the next: the table's to the pool's, the pool's to the call's)
+    let ids: Vec<BlockId> = f.blocks().map(|(id, _)| id).collect();
+    let then_of = |i: usize| match f.blocks().nth(i).and_then(|(_, b)| b.term.as_ref()) {
+        Some(Term::Branch { then: Edge { to: mir::Dest::Block(to), .. }, .. }) => Some(*to),
+        _ => None,
+    };
+    assert_eq!(then_of(first), Some(ids[pool]), "no rule: the table's load alone\n{text}");
+    assert_eq!(then_of(pool), Some(ids[call]), "the game's own names: the pool's test and no more\n{text}");
+    // (the pool test: name - pool <u the pool's size)
+    let cmp = bs[pool].iter().find_map(|(_, op)| match op {
+        Op::Cmp(Pred::Ult, a, b) => Some((*a, *b)),
+        _ => None,
+    });
+    let Some((diff, size)) = cmp else { panic!("an unsigned compare\n{text}") };
+    assert!(matches!(f.inst(diff).op, Op::Bin(BinOp::Sub, ..)), "the name's offset in the pool\n{text}");
+    assert!(
+        matches!(f.inst(size).op, Op::Const { ty: mir::Type::I64, value } if value == u128::from(sites::PARTICLE_POOL_BYTES)),
+        "against the pool's size\n{text}"
+    );
+    // (the call's arguments, then the two registers set, each kept while the table is null)
+    let (_, Op::HostCall { callee: Callee::Named(function), args, ret }) =
+        bs[call].iter().find(|(_, op)| matches!(op, Op::HostCall { .. })).copied().expect("the call")
+    else {
+        unreachable!()
+    };
+    assert_eq!(function, "hos_particle_id");
+    // (the count entered, the pointer loaded again, the call with that load's table, the count left: in that order)
+    let host: Vec<(Value, &Op)> = bs[call]
+        .iter()
+        .filter(|(_, op)| matches!(op, Op::HostRmw { .. } | Op::HostAtomicLoad { .. } | Op::HostCall { .. }))
+        .copied()
+        .collect();
+    let [(_, enter), (t, load), (_, Op::HostCall { .. }), (_, leave)] = host[..] else {
+        panic!("the add, the load, the call, the release\n{text}")
+    };
+    assert!(matches!(enter, Op::HostRmw { op: Rmw::Add, order: Order::SeqCst, .. }), "the count entered\n{text}");
+    assert!(
+        matches!(load, Op::HostAtomicLoad { global, order: Order::SeqCst, .. } if global.symbol == "hos_particles_name_table"),
+        "the pointer loaded again\n{text}"
+    );
+    assert!(matches!(leave, Op::HostRmw { op: Rmw::Add, order: Order::Release, .. }), "the count left\n{text}");
+    assert_eq!(args[..2], [HostArg::Ctx, HostArg::Value(t)], "the context and the counted load's table\n{text}");
+    assert_eq!(*ret, Some(mir::Type::I32), "the pair as one uint32_t");
+    let passes: Vec<String> = args[2..]
+        .iter()
+        .map(|a| match a {
+            HostArg::Value(v) => what(&f, *v),
+            other => panic!("an argument {other:?}"),
+        })
+        .collect();
+    assert_eq!(passes, ["x22", "x23", "w26", "w28"]);
+    let set = |reg: u8, table: u64, pair: u32| {
+        let of = |op: &Op| if let Op::Set(mir::Loc::X(n), v) = op { (*n == reg).then_some(*v) } else { None };
+        let mut to = bs[call].iter().filter_map(|(_, op)| of(op));
+        let v = to.next().unwrap_or_else(|| panic!("x{reg} is not set\n{text}"));
+        assert_eq!(to.next(), None, "x{reg} once\n{text}");
+        worth(&f, v, table, pair)
+    };
+    assert_eq!(set(26, 1, 0x9234_8765), 0x8765, "the resource: the pair's low half, zero-extended\n{text}");
+    assert_eq!(set(28, 1, 0x9234_8765), 0x9234, "the set: its high half, zero-extended\n{text}");
+    assert_eq!(set(26, 0, 0x9234_8765), 0x1_0000_001a, "no table: x26 as it was\n{text}");
+    assert_eq!(set(28, 0, 0x9234_8765), 0x1_0000_001c, "no table: x28 as it was\n{text}");
+    let regs = bs[call].iter().filter(|(_, op)| matches!(op, Op::Set(..))).count();
+    assert_eq!(regs, 2, "no other register\n{text}");
+    let rmws = bs[call].iter().filter(|(_, op)| matches!(op, Op::HostRmw { .. })).count();
+    assert_eq!(rmws, 2, "the count entered and left around the call\n{text}");
 }
 
 #[test]

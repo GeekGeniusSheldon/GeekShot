@@ -1318,6 +1318,110 @@ export default {
     passes(&s, "pick");
 }
 
+/// `gfx.particles` through the script API: an effect's name is replaced or hidden from the next frame, a pattern takes
+/// what it matches, the later mod in the load order wins (of one mod's, the rule made later), and a release or a stop
+/// gives the game's own back; bad names are refused (#4221).
+#[test]
+fn the_particle_rules_replace_and_hide_effects_by_name() {
+    let s = Scratch::new("particles");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Fx", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["gfx.particles"] }}"#
+        ))
+    };
+    s.write("fx/mod.toml", manifest("local/fx"));
+    s.write("fx/src/main.js", "export {};\n");
+    s.write("other/mod.toml", manifest("local/other"));
+    // (a mod beside it, earlier in the load order (added before the first frame, so started first): every hit's
+    //  sparks its own)
+    s.write(
+        "other/src/main.js",
+        r#"import gfx from "longshot/gfx";
+gfx.particles.replace("RctHit_*", "Other_Spark");
+"#,
+    );
+    s.write(
+        "fx/test/t.test.js",
+        r#"import gfx from "longshot/gfx";
+import { has } from "longshot";
+export default {
+  "replaced, hidden and given back": async (game, assert) => {
+    const other = game.addMod("../other");
+    await game.frames(2);
+    assert.ok(has("gfx.particles.replace") && has("gfx.particles.hide"), "here in the fake game's build");
+    assert.equal(game.particleName("RctHit_Damage"), "Other_Spark", "the other mod's rule");
+    assert.equal(game.particleName("Wpn_Swing"), "Wpn_Swing", "a name no rule takes: the game's own");
+    const hit = gfx.particles.replace("RctHit_Damage", "Wpn_Sword_Spark");
+    const smoke = gfx.particles.hide("Enm_*_Die_Smoke");
+    assert.equal(game.particleName("RctHit_Damage"), "Other_Spark", "from the next frame");
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "this mod, later in the load order, wins");
+    assert.equal(game.particleName("RctHit_Guard"), "Other_Spark", "the other's pattern takes what this one leaves");
+    assert.equal(game.particleName("Enm_Octarock_Die_Smoke"), "", "hidden by the pattern: the empty text");
+    assert.equal(game.particleName("Enm_Die_Smoke"), "Enm_Die_Smoke", "the pattern needs both its underscores");
+    // (of one mod's, the later wins)
+    const all = gfx.particles.replace("RctHit_*", "Any_Spark");
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Any_Spark", "the later rule of the mod's");
+    assert.equal(game.particleName("RctHit_Guard"), "Any_Spark");
+    // (the fake game makes no effect: nothing missed; a hide misses nothing ever)
+    assert.equal(all.unplayed(), 0);
+    assert.equal(smoke.unplayed(), 0);
+    all.release();
+    all.release();
+    assert.throws(() => all.unplayed(), { name: "StaleHandleError" });
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "released: the one before again");
+    assert.equal(game.particleName("RctHit_Guard"), "Other_Spark");
+
+    other.stop();
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Guard"), "RctHit_Guard", "the other mod stopped: its rules gone");
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "this mod's stand");
+
+    hit.release();
+    smoke.release();
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "RctHit_Damage", "all released: the game's own");
+    assert.equal(game.particleName("Enm_Octarock_Die_Smoke"), "Enm_Octarock_Die_Smoke");
+
+    for (const bad of ["", "*", "**", "a\tb", "x".repeat(64), "a*b*c*d*e*f*g*h*i*j"]) {
+      assert.throws(() => gfx.particles.hide(bad), /printable ASCII characters/, `hide(${JSON.stringify(bad)}) refused`);
+    }
+    for (const bad of ["", "A_*", "x".repeat(64)]) {
+      assert.throws(() => gfx.particles.replace("A", bad), /effect's name/, `to ${JSON.stringify(bad)} refused`);
+    }
+    // (the game plays nothing for a name that begins so: a hide by another name)
+    for (const blank of ["@Blank", "@Blanket"]) {
+      assert.throws(() => gfx.particles.replace("A", blank), /gfx[.]particles[.]hide/, `to ${blank} refused`);
+    }
+    // (a mod's 256 at once)
+    const many = [];
+    for (let i = 0; i < 256; i++) many.push(gfx.particles.hide(`Many_${i}`));
+    assert.throws(() => gfx.particles.hide("Many_256"), /at most 256/, "the mod's limit");
+    for (const r of many) r.release();
+    gfx.particles.hide("Many_256").release();
+  },
+  "a new game keeps no name or rule of the last": async (game, assert) => {
+    await game.frames(2);
+    assert.equal(game.particleName("Enm_A"), "Enm_A", "no rule of the test before");
+    // (a name first given here, and one again after `fresh`: each world's memory is new)
+    gfx.particles.replace("Enm_*", "Second_Test");
+    await game.frames(1);
+    assert.equal(game.particleName("Enm_A"), "Second_Test");
+    await game.fresh();
+    await game.frames(2);
+    assert.equal(game.particleName("Enm_A"), "Enm_A", "no rule of the session before");
+    gfx.particles.replace("Enm_*", "After_Fresh");
+    await game.frames(1);
+    assert.equal(game.particleName("Enm_A"), "After_Fresh");
+  },
+};"#,
+    );
+    passes(&s, "fx");
+}
+
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
 /// Wallet's 1000: both setters take 1000 with it, refuse 501 with the Adult's Wallet and leave the balance (#3516).
 #[test]
@@ -1747,6 +1851,124 @@ fn the_filter_keeps_the_tests_whose_name_holds_it() {
     let names: Vec<&str> = r.tests.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["one a", "one b"]);
     assert!(run_dir(&s, Some("nothing")).tests.is_empty());
+}
+
+/// `particleLimit` in a content module: one call declares its two patches (the effects' slots and their heap), a second
+/// two of its own (each `$atLeast`, so the highest holds), the game's own 512 none; a count outside the range is an
+/// error at the call, naming the range.
+#[test]
+fn the_particle_limit_is_one_call_in_the_content_module() {
+    let s = a_mod(
+        "particle-limit",
+        "",
+        r#"export default { "one call": async (game, assert) => {
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const [a, heap, b, heapB, none] = [0, 1, 2, 3, 4].map((k) => game.content.outputs[`patches/patch-${k}.json`]);
+    assert.equal(a.target, "gsys/ParticleConfigParam/Main.gsys__ParticleConfigParam.bgyml");
+    assert.deepEqual(a.ops, [{ op: "set", path: "MaxEmitterSet", value: { $atLeast: 1024 } }]);
+    assert.equal(heap.target, "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs");
+    assert.deepEqual(heap.ops, [{ op: "set", path: "Heaps/Effect/Size", value: { $atLeast: 2560 } }]);
+    assert.equal(b.ops[0].value.$atLeast, 700);
+    assert.equal(heapB.ops[0].value.$atLeast, 2236);
+    assert.equal(none, undefined, "512 is the game's own");
+  } };"#,
+    );
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).expect("the manifest");
+    manifest["content"] = "src/content.js".into();
+    manifest["multiplayer"] = "all".into();
+    manifest["permissions"] = serde_json::json!(["content.patch"]);
+    s.write("mod.toml", crate::testing::toml_of(&manifest.to_string()));
+    s.write(
+        "src/content.js",
+        r#"import { particleLimit } from "longshot/content";
+particleLimit(1024);
+particleLimit(512);
+particleLimit(700);
+for (const n of [511, 1025, -1]) {
+  let why = "";
+  try { particleLimit(n); } catch (e) { why = `${e.name}: ${e.message}`; }
+  if (!why.startsWith("ArgumentError") || !why.includes("512") || !why.includes("1024")) throw new Error(`${n}: ${why}`);
+}"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "one call");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// Every replacement name the game keeps for a session taken: the fake game answers the last as it does the first (its
+/// place ends the memory the names are in), and a name longer than any the game has as it was given.
+#[test]
+fn the_last_particle_name_kept_is_answered_in_the_fake_game() {
+    let s = Scratch::new("particle-names");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/fx", "name": "Fx", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["gfx.particles"] }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};\n");
+    s.write(
+        "test/t.test.js",
+        r#"import gfx from "longshot/gfx";
+export default {
+  "the last name": async (game, assert) => {
+    await game.frames(2);
+    let last = "";
+    assert.throws(() => {
+      for (let i = 0; i < 600; i++) {
+        gfx.particles.replace("Last", `Kept_${i}`).release();
+        last = `Kept_${i}`;
+      }
+    }, /names a session/);
+    gfx.particles.replace("Last", last);
+    await game.frames(1);
+    assert.equal(game.particleName("Last"), last);
+    const long = "x".repeat(5000);
+    assert.equal(game.particleName(long), long);
+  },
+};"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "the last name");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// `particleLimit` in a module with room for one declaration more: refused, and neither of its two patches is made (the
+/// slots raised without the heap's room would crash the game at its start), though the module goes on.
+#[test]
+fn the_particle_limit_is_both_its_patches_or_neither() {
+    let s = a_mod(
+        "particle-limit-room",
+        "",
+        r#"export default { "both or neither": async (game, assert) => {
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const made = Object.keys(game.content.outputs).filter((k) => k.startsWith("patches/"));
+    assert.equal(made.length, 1023, "the module's own alone");
+    const raised = made.filter((k) => game.content.outputs[k].ops[0].path === "MaxEmitterSet");
+    assert.deepEqual(raised, [], "the slots are not raised alone");
+  } };"#,
+    );
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).expect("the manifest");
+    manifest["content"] = "src/content.js".into();
+    manifest["multiplayer"] = "all".into();
+    manifest["permissions"] = serde_json::json!(["content.patch"]);
+    s.write("mod.toml", crate::testing::toml_of(&manifest.to_string()));
+    s.write(
+        "src/content.js",
+        r#"import { particleLimit, patch } from "longshot/content";
+for (let k = 0; k < 1023; k++) {
+  patch({ target: "gsys/Test.bgyml", ops: [{ op: "set", path: `K${k}`, value: 1 }] });
+}
+let why = "";
+try { particleLimit(1024); } catch (e) { why = `${e.name}: ${e.message}`; }
+if (!why.startsWith("ArgumentError") || !why.includes("at most 1024")) throw new Error(why || "taken");"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "both or neither");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
 #[test]

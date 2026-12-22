@@ -27,6 +27,7 @@ pub mod menus;
 pub mod nav;
 pub mod output;
 pub mod pad;
+pub mod particles;
 pub mod pause;
 pub mod player;
 pub mod pose;

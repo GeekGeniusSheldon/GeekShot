@@ -82,6 +82,7 @@ pub mod notices;
 pub mod ogg;
 pub mod output;
 pub mod pad_routes;
+mod particles;
 mod pause_menu;
 pub mod poses;
 mod progress;
@@ -196,6 +197,7 @@ pub struct Services {
     hosts: RefCell<Rc<host::Hosts>>,
     gfx: RefCell<gfx::GfxService>,
     programs: RefCell<gfx_programs::ProgramsService>,
+    particles: RefCell<particles::ParticlesService>,
     pad: RefCell<pad_routes::PadRoutesService>,
     models: RefCell<models::ModelsService>,
     files: RefCell<files::FilesService>,
@@ -300,6 +302,7 @@ impl Services {
             hosts: RefCell::default(),
             gfx: RefCell::new(gfx::GfxService::with_shots_dir(shots_dir)),
             programs: RefCell::default(),
+            particles: RefCell::default(),
             pad: RefCell::default(),
             models: RefCell::default(),
             files: RefCell::default(),

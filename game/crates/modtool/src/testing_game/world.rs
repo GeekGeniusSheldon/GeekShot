@@ -547,6 +547,8 @@ impl World {
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
         game_core::texts::fake_reset();
+        // (the replacement names are kept in the memory just emptied)
+        game_core::particles::fake_reset(&game_sites::MainThread::for_tests());
         // (and Link's lock-on block, his thread's: none held or made in a new world)
         game_core::player::fake_reset_lock_on_block();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
@@ -1729,6 +1731,26 @@ impl World {
             });
         }
         spawn_text(name)
+    }
+
+    /// The effect that plays when the game's effect links play `name` now (`game.particleName`): the site
+    /// particles.name played on the name's text, with the rules the game was given; the name itself when none takes
+    /// it, `""` (an empty name: the links play nothing) when one hides it.
+    pub fn particle_name(&mut self, name: &str) -> String {
+        let mut b = name.as_bytes().to_vec();
+        b.push(0);
+        let at = self.alloc(b.len() as u64);
+        host_sys::fake::write(at, &b);
+        let mut looked_up = at;
+        if let Some(t) = game_sites::rules::TableId::by_name("particles.name") {
+            game_sites::rules::with_published::<game_core::particles::NameTable, _>(t, |t| {
+                if let Some(t) = t {
+                    looked_up = game_core::particles::site_name(t, at);
+                }
+            });
+        }
+        // (a replacement's name: its place among the kept ones, no byte past it, which may be the last)
+        text_upto(looked_up, if looked_up == at { b.len() } else { game_core::particles::NAME_MAX + 1 })
     }
 
     /// The game refuses to make the actor file `name` from now on (`game.refuseSpawn`): its packs are not there.
