@@ -5876,7 +5876,7 @@ bool ahead_on() {
     return on;
 }
 texture_ahead::Queue<nvn_tex> ahead_queue;
-std::unordered_set<uint64_t> ahead_drawn;   // (the signatures of the textures a draw has sampled: this run's and the file's)
+texture_ahead::DrawnList ahead_drawn;   // (the signatures of the textures a draw has sampled: this run's and the file's)
 bool ahead_loaded = false, ahead_dirty = false;
 std::atomic<int64_t> ahead_allow_ns{0}, ahead_spent_ns{0};   // (this frame's allowance and what the replay has spent of it)
 uint64_t ahead_budget_bytes = 0;                  // (the cache's budget as texture_frame last had it; 0: not known yet, no room)
@@ -5928,8 +5928,9 @@ void ahead_learn(const Texture& tex) {
     if (!s) return;
     if (csig && ahead_drawn_sig.size() < 32768) ahead_drawn_sig.insert(csig);
     ahead_load();
-    if (texture_ahead::remember(&ahead_drawn, s))
-        ahead_dirty = true, ahead_n.learnt++;
+    ahead_dirty = true;   // (known, it is the one used last now: the file keeps the order)
+    if (ahead_drawn.add(s))
+        ahead_n.learnt++;
     else
         ahead_n.late++;   // (known, and its first draw came before it was prepared)
 }
@@ -6116,8 +6117,9 @@ void texture_ahead_run() {
             }
             if (!ahead_queue.take(now, &t)) break;
             const uint64_t csig = ahead_content_sig(t.d, t.L, t.gpu);
-            known = ahead_drawn.count(texture_ahead::place(csig, t.gpu)) != 0 ||
-                    (csig != 0 && ahead_drawn_sig.count(csig) != 0);
+            known = ahead_drawn.use(texture_ahead::place(csig, t.gpu));
+            if (known) ahead_dirty = true;
+            else known = csig != 0 && ahead_drawn_sig.count(csig) != 0;
             if (!known) ahead_n.not_drawn_before++;
         }
         if (!known) continue;

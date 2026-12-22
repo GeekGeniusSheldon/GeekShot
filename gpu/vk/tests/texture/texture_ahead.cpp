@@ -49,13 +49,36 @@ TEST_CASE("the allowance after light frames, the cache's room, what is learnt, t
   CHECK(learnable(1000, 1000 + kLearnMs));
   CHECK_FALSE(learnable(1000, 1000 + kLearnMs + 1));
   CHECK(kLearnMs >= 60000);
-  std::unordered_set<uint64_t> list;
-  CHECK((remember(&list, 5) && list.size() == 1));
-  CHECK((!remember(&list, 5) && list.size() == 1));
-  for (uint64_t i = 1; list.size() < kDrawnMax; i++) REQUIRE(remember(&list, i << 8));
-  CHECK((!remember(&list, 5) && list.size() == kDrawnMax));
-  CHECK((remember(&list, 7) && list.size() == 1 && list.count(7) == 1));   // (full and a new one: it starts again)
+  DrawnList list;
+  CHECK((list.add(5) && list.size() == 1));
+  CHECK((!list.add(5) && list.size() == 1));
+  for (uint64_t i = 1; list.size() < kDrawnMax; i++) REQUIRE(list.add(i << 8));
+  CHECK((!list.add(5) && list.size() == kDrawnMax));
+  CHECK((list.add(7) && list.size() == kDrawnMax && list.count(7) == 1));   // (full and a new one: one goes)
   CHECK(kDrawnMax >= 8192);
+}
+
+// A load of a save draws the same textures each time; the play after it draws thousands the list has not. The load's are the
+// ones worth keeping: the next load of that save looks for them.
+TEST_CASE("the full list keeps a load's textures through a long session") {
+  const uint64_t kOld = 1ull << 40, kLoad = 2ull << 40, kPlay = 3ull << 40;
+  DrawnList list;
+  for (uint64_t i = 0; i < 1500; i++) REQUIRE(list.add(kLoad + i));      // (the first load of the save)
+  for (uint64_t i = 0; i < 20000; i++) REQUIRE(list.add(kOld + i));      // (other sessions' since)
+  for (uint64_t i = 0; i < 1500; i++) REQUIRE_FALSE(list.add(kLoad + i));   // (the save loaded again: all known)
+  for (uint64_t i = 0; i < 30000; i++) REQUIRE(list.add(kPlay + i));     // (a long session in the areas after it)
+  size_t load = 0, play = 0;
+  for (uint64_t i = 0; i < 1500; i++) load += list.count(kLoad + i);
+  for (uint64_t i = 0; i < 30000; i++) play += list.count(kPlay + i);
+  CHECK(load == 1500);
+  CHECK(play == 30000);
+  CHECK(list.size() == kDrawnMax);
+  for (uint64_t i = 0; i < 1500; i++) REQUIRE(list.use(kLoad + i));   // (prepared by the next load: used, not drawn)
+  for (uint64_t i = 0; i < 31000; i++) REQUIRE(list.add((4ull << 40) + i));
+  load = 0;
+  for (uint64_t i = 0; i < 1500; i++) load += list.count(kLoad + i);
+  CHECK(load == 1500);
+  CHECK((!list.use(5) && list.count(5) == 0));   // (looked for and not there: not put in)
 }
 
 TEST_CASE("the queue: oldest first, a second after it was made; released, made again, stale") {
@@ -102,13 +125,17 @@ TEST_CASE("the queue: oldest first, a second after it was made; released, made a
 TEST_CASE("the drawn list's file: saved, loaded, cut short, old versions and oversized ones refused") {
   TempDir dir;
   const std::string path = dir / "drawn.bin";
-  std::unordered_set<uint64_t> set{1, 2, 0xfeedfacecafebeefull}, back;
+  DrawnList set{1, 2, 0xfeedfacecafebeefull}, back;
   CHECK((!load_drawn(path.c_str(), &back) && back.empty()));
   CHECK(save_drawn(path.c_str(), set));
   CHECK((load_drawn(path.c_str(), &back) && back == set));
-  set.insert(77), back.clear();
+  set.add(77), back.clear();
   CHECK(save_drawn(path.c_str(), set));
   CHECK((load_drawn(path.c_str(), &back) && back == set));
+  CHECK(set.use(1));   // (the order of use is kept from run to run)
+  back.clear();
+  CHECK((save_drawn(path.c_str(), set) && load_drawn(path.c_str(), &back)));
+  CHECK((!back.empty() && *back.begin() == 2 && back == set));
   auto write = [&](const void* head, size_t head_n, const void* rest, size_t rest_n) {
     std::FILE* f = std::fopen(path.c_str(), "wb");
     std::fwrite(head, 1, head_n, f), std::fwrite(rest, 1, rest_n, f), std::fclose(f);

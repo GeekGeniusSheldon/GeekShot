@@ -24,3 +24,8 @@ why = "the decoder is taken when the back end loads; -2 before then, -3 when the
 file = "host/game_host.h"
 has = ["int hos_texture_decode(uint32_t format"]
 why = "the game side gets hos_texture_decode"
+
+[[rule]]
+file = "gpu/vk/vk_texture.cpp"
+has = ["known = ahead_drawn.use(texture_ahead::place(csig, t.gpu));", "if (ahead_drawn.add(s))"]
+why = "a texture a load prepares counts as used (use, not count): the full list lets it go last"

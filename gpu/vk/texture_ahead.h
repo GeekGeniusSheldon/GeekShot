@@ -16,9 +16,10 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <initializer_list>
+#include <list>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace mkwvk::texture_ahead {
@@ -143,19 +144,48 @@ private:
 constexpr uint32_t kDrawnMagic = 0x4454534c, kDrawnVersion = 3;
 /// The most the list holds (256 KB in its file). Each load of a save adds the textures it draws that the list has not (at
 /// another place than the last time, or not drawn then): a tenth to a third of an arrival's, 80 to 260 a load on a Steam
-/// Deck. Full, the list starts again with the next new one and the loads after it fill it again
+/// Deck. The play after it adds far more, at places that change from one time to the next: 26,000 in one long session
 constexpr size_t kDrawnMax = 32768;
 
-/// `entry` put in the list; false when it was there
-inline bool remember(std::unordered_set<uint64_t>* set, uint64_t entry) {
-    if (set->count(entry)) return false;
-    if (set->size() >= kDrawnMax) set->clear();
-    set->insert(entry);
-    return true;
-}
+/// The list, the entry used longest ago first (its file keeps that order). Full, a new entry takes that one's place, so what
+/// a load looks for stays until some 31,000 new ones have come since. Emptied whole instead, it left the next load nothing
+class DrawnList {
+public:
+    DrawnList() = default;
+    DrawnList(std::initializer_list<uint64_t> entries) {
+        for (const uint64_t e : entries) add(e);
+    }
+    DrawnList(const DrawnList&) = delete;   // (at_ points into order_)
+    DrawnList& operator=(const DrawnList&) = delete;
+    /// Whether `entry` is in the list; if so it is now the one used last
+    bool use(uint64_t entry) {
+        const auto it = at_.find(entry);
+        if (it == at_.end()) return false;
+        order_.splice(order_.end(), order_, it->second);
+        return true;
+    }
+    /// `entry` put in the list, the one used last; false when it was there
+    bool add(uint64_t entry) {
+        if (use(entry)) return false;
+        if (order_.size() >= kDrawnMax) at_.erase(order_.front()), order_.pop_front();
+        at_[entry] = order_.insert(order_.end(), entry);
+        return true;
+    }
+    void clear() { order_.clear(), at_.clear(); }
+    size_t count(uint64_t entry) const { return at_.count(entry); }
+    size_t size() const { return order_.size(); }
+    bool empty() const { return order_.empty(); }
+    auto begin() const { return order_.begin(); }
+    auto end() const { return order_.end(); }
+    bool operator==(const DrawnList& o) const { return order_ == o.order_; }
 
-/// The file's signatures added to `set`; false (and nothing added) when it is not there, cut short or not one of these
-inline bool load_drawn(const char* path, std::unordered_set<uint64_t>* set) {
+private:
+    std::list<uint64_t> order_;
+    std::unordered_map<uint64_t, std::list<uint64_t>::iterator> at_;
+};
+
+/// The file's signatures added to `list`; false (and nothing added) when it is not there, cut short or not one of these
+inline bool load_drawn(const char* path, DrawnList* list) {
     std::FILE* f = std::fopen(path, "rb");
     if (!f) return false;
     uint32_t head[2] = {0, 0};
@@ -170,18 +200,18 @@ inline bool load_drawn(const char* path, std::unordered_set<uint64_t>* set) {
     }
     std::fclose(f);
     if (!ok) return false;
-    set->insert(all.begin(), all.end());
+    for (const uint64_t e : all) list->add(e);
     return true;
 }
 
-/// `set` written to the file, whole, through a file beside it: a run cut off while it writes leaves the old one
-inline bool save_drawn(const char* path, const std::unordered_set<uint64_t>& set) {
+/// `list` written to the file, whole, through a file beside it: a run cut off while it writes leaves the old one
+inline bool save_drawn(const char* path, const DrawnList& list) {
     const std::string tmp = std::string(path) + ".tmp";
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) return false;
     const uint32_t head[2] = {kDrawnMagic, kDrawnVersion};
-    const uint64_t count = set.size();
-    const std::vector<uint64_t> all(set.begin(), set.end());
+    const uint64_t count = list.size();
+    const std::vector<uint64_t> all(list.begin(), list.end());
     bool ok = std::fwrite(head, sizeof head, 1, f) == 1 && std::fwrite(&count, sizeof count, 1, f) == 1 &&
               (!count || std::fwrite(all.data(), sizeof(uint64_t), all.size(), f) == all.size());
     ok = std::fclose(f) == 0 && ok;
