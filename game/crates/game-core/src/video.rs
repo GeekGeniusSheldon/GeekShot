@@ -606,12 +606,22 @@ pub(crate) fn on_frame_whole_water(cx: &mut SiteCx<'_, '_>) -> i32 {
     0
 }
 
-/// `frame.wholeTimeOfDay`: `w8`.
+/// `frame.wholeTimeOfDay`: `w8`, the game seconds the clock goes on this frame; 0 while Freeze day passage holds it.
+/// Only the step is stopped, not the clock's update: the same update sets the clock to a time asked for.
 pub(crate) fn on_frame_whole_time_of_day(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
+    time_of_day_step(g);
+    0
+}
+
+/// `frame.wholeTimeOfDay`'s work.
+fn time_of_day_step(g: &mut GuestCtx<'_>) {
+    if crate::debug::day_frozen() {
+        g.set_w(8, 0);
+        return;
+    }
     let key = g.x(19).wrapping_add(layout::TIME_OF_DAY);
     whole_into(g, 8, key);
-    0
 }
 
 /// `frame.wholeScarecrowPlay`: `w8`, the song's elapsed frames.
@@ -1728,6 +1738,25 @@ mod tests {
         assert_eq!(NOTE_BEAT.load(Ordering::Acquire), beat.wrapping_add(1));
         note_off();
         assert_eq!(note_wait(), NoteWait::Off);
+    }
+
+    #[test]
+    fn a_frozen_day_takes_no_step_and_goes_on_after() {
+        // (the only test that freezes the day; w8 is what the game adds to the clock)
+        let step = || {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[8] = 0xdead;
+            raw.x[19] = 0x9000;
+            let mut g = GuestCtx::new(&mut raw);
+            g.set_vreg_u64(0, u64::from(2.0_f32.to_bits()));
+            time_of_day_step(&mut g);
+            g.w(8)
+        };
+        assert_eq!(step(), 2, "the game's own step");
+        crate::debug::set_day_frozen(true);
+        assert_eq!((step(), step()), (0, 0));
+        crate::debug::set_day_frozen(false);
+        assert_eq!(step(), 2, "nothing of the frozen frames is made up for");
     }
 
     #[test]

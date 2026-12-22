@@ -536,13 +536,14 @@ const RETIRED: &[(&str, &str)] = &[
 // (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 // settings.rs PER_RUN), and the HUD's Reset button; the Debug tools' actions, the cheats mod's rows for the run:
 // game/mods/cheats debug_tab.rs; its inventory's rows, inv_*, are kept for the run and none is in FROZEN)
-const GAME_NOT_SAVED: [&str; 14] = [
+const GAME_NOT_SAVED: [&str; 15] = [
     "heart_protection",
     "invincible",
     "no-clip_flight",
     "double-tap_to_fly",
     "free_camera",
     "movement_speed",
+    "freeze_day_passage",
     "reset_hud_placement",
     "mark_position",
     "return_to_mark",

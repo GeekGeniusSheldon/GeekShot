@@ -45,7 +45,7 @@ pub struct Arrival {
 /// `HrlField_HasEnteredFirstTime_Adult`: holds the clock while set and the quest that ends the first adult night
 /// (`Meet_DekuTree`) is not Ready (Longshot #1064, #2636). (Not `HrlField_isFirstNightTime_Adult`, 0xf1024b60, which
 /// the clock never reads.)
-const FIRST_NIGHT_FLAG: u32 = 0x8592_aa82;
+pub(crate) const FIRST_NIGHT_FLAG: u32 = 0x8592_aa82;
 
 /// What [`first_night_fix`] does with the first adult night's time lock in a map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

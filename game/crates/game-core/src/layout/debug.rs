@@ -71,6 +71,14 @@ pub const ROTATION_ROW_STRIDE: u64 = 16;
 pub const WORLD_CLOCK: Field<u64> = Field::new(0x510);
 /// `ExecuteWmSetTime`'s call: (world, seconds since midnight).
 pub const SET_TIME: GameFn = GameFn(0x8347_22d0);
+/// `HyruleField_ArriveEntrance` (Bool): Link came to Hyrule Field for the first time. While it is not set the game holds
+/// its clock at 6:00: each update of the clock writes 6:00 back and drops a time asked for. Set by `Goto_HyruleCastle`;
+/// none of the event flows and logic files looked through reads it.
+pub const ARRIVAL_FLAG: u32 = 0x804a_ec99;
+/// `Step_Meet_DekuTree` (Enum): the step of the quest `Meet_DekuTree`.
+pub const DEKU_TREE_STEP: u32 = 0x3372_689b;
+/// `Ready`, a step's name: at that step of `Meet_DekuTree` neither of the story's locks holds the clock.
+pub const STEP_READY: u32 = 0x17bf_aa46;
 
 // ---- the Cheats page's pouch edits (actions 200 and up) ----
 

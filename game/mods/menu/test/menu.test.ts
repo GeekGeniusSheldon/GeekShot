@@ -503,7 +503,7 @@ const PLACED: Record<string, readonly string[]> = {
     "debug_tools", "> inventory", "> debug_progress", "> debug_collectibles", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed",
     "fast_forward_toggle", "fast_forward_speed", "switch_age",
     "# movement", "no-clip_flight", "double-tap_to_fly", "free_camera", "mark_position", "return_to_mark", "# world", "set_time",
-    "clock_hour", "teleport", "teleport_to",
+    "clock_hour", "freeze_day_passage", "teleport", "teleport_to",
   ],
   inventory: [
     "> inv_equipment", "> inv_items", "> inv_masks", "> inv_upgrades", "> inv_quest",

@@ -44,8 +44,8 @@ export const STEPS: readonly Step[] = [
   { kind: "idle", seconds: 10 },
 ];
 
-/** Seconds after an area is in play (and its clock set to noon) before it is measured: the arrival's own settling, its
- *  first streaming and the light's change. Not measured; a shader built later still counts. */
+/** Seconds after an area is in play before it is measured: the arrival's own settling, its
+ *  first streaming. Not measured; a shader built later still counts. */
 export const SETTLE_S = 3;
 
 /** Seconds after each load on a route (its start's teleport, a door, a loading zone) before its frames count: the

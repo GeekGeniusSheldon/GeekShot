@@ -50,7 +50,9 @@ use crate::cheats::{BuildId, CheatSource, Cheats, MAX_FILE_BYTES, SwitchStore};
 use crate::debug_tab::{AMOUNT_MOST, DebugData, InventoryRow, RUPEE_MOST, RUPEES};
 use crate::error::CheatError;
 use crate::memory::{Memory, Region, Unmapped};
-use crate::settings::{self, DEBUG_TOOLS, FREE_CAMERA, HEART_PROTECTION, INVINCIBLE, MOVEMENT_SPEED, NO_CLIP_FLIGHT};
+use crate::settings::{
+    self, DEBUG_TOOLS, FREE_CAMERA, FREEZE_DAY_PASSAGE, HEART_PROTECTION, INVINCIBLE, MOVEMENT_SPEED, NO_CLIP_FLIGHT,
+};
 use crate::{command, debug_tab, notice, tab};
 
 /// The mod's id.
@@ -93,9 +95,11 @@ pub struct Rows {
     pub camera: bool,
     /// Movement speed's choice.
     pub speed: i64,
+    /// Freeze day passage's row.
+    pub day_frozen: bool,
 }
 
-/// The Debug knobs the rows give: heart protection, invincibility, flight, the free camera, Link's speed and the hearts.
+/// The Debug knobs the rows give: heart protection, invincibility, flight, the free camera, Link's speed and the day held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Knobs {
     /// Link takes no damage.
@@ -108,14 +112,23 @@ pub struct Knobs {
     pub camera: bool,
     /// Link's speed in percent.
     pub speed: u16,
+    /// The time of day stands still.
+    pub day_frozen: bool,
     /// The cheat action is taken.
     pub actions: bool,
 }
 
 impl Knobs {
     /// The game as shipped: what the mod's stop leaves.
-    pub const OFF: Knobs =
-        Knobs { hearts: false, invincible: false, flight: false, camera: false, speed: 100, actions: false };
+    pub const OFF: Knobs = Knobs {
+        hearts: false,
+        invincible: false,
+        flight: false,
+        camera: false,
+        speed: 100,
+        day_frozen: false,
+        actions: false,
+    };
 
     /// The knobs of `rows`: each the row's, while the tools are on (a test run sets the rows it needs with
     /// `LONGSHOT_SET`, as `system/cheats:debug_tools=1,system/cheats:heart_protection=1`).
@@ -127,6 +140,7 @@ impl Knobs {
             flight: rows.tools && rows.flight,
             camera: rows.tools && rows.camera,
             speed: if rows.tools { settings::speed_percent(rows.speed) } else { 100 },
+            day_frozen: rows.tools && rows.day_frozen,
             actions: rows.tools,
         }
     }
@@ -139,6 +153,7 @@ impl Knobs {
         game_core::debug::set_flight(self.flight);
         game_core::debug::set_free_camera(self.camera);
         game_core::debug::set_speed_percent(i32::from(self.speed));
+        game_core::debug::set_day_frozen(self.day_frozen);
         command::set_open(self.actions);
     }
 }
@@ -472,6 +487,7 @@ impl CheatsMod {
                 Ok(SettingValue::Int(i)) => i,
                 _ => 0,
             },
+            day_frozen: s.get_bool(FREEZE_DAY_PASSAGE).unwrap_or(false),
         }
     }
 
@@ -795,12 +811,22 @@ impl Mod for CheatsMod {
 mod tests {
     use super::*;
 
-    const ON: Rows = Rows { tools: true, hearts: true, invincible: true, flight: true, camera: true, speed: 3 };
+    const ON: Rows =
+        Rows { tools: true, hearts: true, invincible: true, flight: true, camera: true, speed: 3, day_frozen: true };
 
     #[test]
     fn the_knobs_need_the_tools() {
         let k = Knobs::of(ON);
-        assert_eq!(k, Knobs { hearts: true, invincible: true, flight: true, camera: true, speed: 200, actions: true });
+        let on = Knobs {
+            hearts: true,
+            invincible: true,
+            flight: true,
+            camera: true,
+            speed: 200,
+            day_frozen: true,
+            actions: true,
+        };
+        assert_eq!(k, on);
         let off = Knobs::of(Rows { tools: false, ..ON });
         assert_eq!(off, Knobs::OFF, "the tools off put everything away");
     }
@@ -815,11 +841,13 @@ mod tests {
         );
         assert!(game_core::debug::invincible(), "Invincible's row on, the tools on: the game turns hits away");
         assert_eq!(game_core::debug::speed_percent(), 200);
+        assert!(game_core::debug::day_frozen(), "Freeze day passage's row on, the tools on: the clock stands still");
         Knobs::of(Rows { flight: false, ..ON }).apply();
         assert!(!game_core::debug::flight(), "the row off (the shortcut's landing): he lands");
         Knobs::OFF.apply();
         assert!(!game_core::debug::flight() && !game_core::debug::tools_on() && !game_core::debug::free_camera());
         assert!(!game_core::debug::invincible(), "the mod's stop: hits land again");
+        assert!(!game_core::debug::day_frozen(), "... and the day passes");
         assert_eq!(game_core::debug::speed_percent(), 100);
     }
 

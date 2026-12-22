@@ -10,7 +10,7 @@ runtime = "js"
 entry = "src/main.tsx"
 # (state.write: the teleports of a run, which plays alone: never in a room of players)
 multiplayer = "host"
-# benchmark: the run's own API (its start, the clock's noon, its end); stats: the frames measured and what drew them;
+# benchmark: the run's own API (its start, its end); stats: the frames measured and what drew them;
 # state: the teleports and whether Link is in play; input.write: the controller taken for the run (input.pad claimed
 # while one runs); ui.window: the results; ui.hud: "Benchmark v0.1" over the run; storage: the results kept.
 permissions = ["benchmark", "stats.read", "stats.system", "state.read", "state.write", "input.read", "input.write",

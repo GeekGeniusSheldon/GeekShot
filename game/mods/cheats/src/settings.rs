@@ -1,6 +1,7 @@
 //! The Debug tab's rows as settings, declared in the mod's `mod.toml`: the Enable cheats switch and the cheat rows under
-//! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera and Movement speed, shown while Enable cheats is on (the tools that
-//! act, Mark position to the inventory, are [`crate::debug_tab`]'s). Their labels and help are the old menu's.
+//! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera, Movement speed and Freeze day
+//! passage, shown while Enable cheats is on (the tools that act, Mark position to the inventory, are
+//! [`crate::debug_tab`]'s). Their labels and help are the old menu's.
 //!
 //! **Enable cheats** keeps its key (`debug_tools`, in `game/crates/api/tests/settings_keys.rs`'s FROZEN): the menu saved it, so it
 //! is still kept in the options file. It had no option number.
@@ -30,10 +31,12 @@ pub const DOUBLE_TAP_TO_FLY: &str = "double-tap_to_fly";
 pub const FREE_CAMERA: &str = "free_camera";
 /// Movement speed's key.
 pub const MOVEMENT_SPEED: &str = "movement_speed";
+/// Freeze day passage's key: the clock takes no step (`game_core::debug::set_day_frozen`). It never had an option number.
+pub const FREEZE_DAY_PASSAGE: &str = "freeze_day_passage";
 
 /// The cheat rows, which hold only for the run.
-pub const PER_RUN: [&str; 6] =
-    [HEART_PROTECTION, INVINCIBLE, NO_CLIP_FLIGHT, DOUBLE_TAP_TO_FLY, MOVEMENT_SPEED, FREE_CAMERA];
+pub const PER_RUN: [&str; 7] =
+    [HEART_PROTECTION, INVINCIBLE, NO_CLIP_FLIGHT, DOUBLE_TAP_TO_FLY, MOVEMENT_SPEED, FREE_CAMERA, FREEZE_DAY_PASSAGE];
 
 /// The old option numbers (`HOS_OPT_CHEAT_*` once, now the declarations' `legacyId`s), which input recordings name.
 pub mod legacy {
@@ -92,6 +95,7 @@ mod tests {
                 ("no-clip_flight".to_owned(), Some(33)),
                 ("double-tap_to_fly".to_owned(), None),
                 ("free_camera".to_owned(), Some(35)),
+                ("freeze_day_passage".to_owned(), None),
             ]
         );
         assert!(

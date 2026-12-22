@@ -8,8 +8,10 @@ each area of the script (`src/script.ts`) in turn:
 
 1. **The Market** (its crowd), then **Hyrule Field (Market side)**: Hyrule Field as Link comes out of the Market, a
    teleport point of its own (`game_core::travel::DESTINATIONS`; the Cheats page's Teleport lists it too).
-2. The teleport, until Link has been in play in the map for 2 s; the clock set to 12:00 (`benchmark.noon()`), so every
-   area is measured in the same light; 4 s more to settle (not measured).
+2. The teleport, until Link has been in play in the map for 2 s; 4 s more to settle (not measured). The game holds a new
+   game's clock at 6:00 until Link first walks into Hyrule Field, and a teleport does not count: so every area is measured
+   in the same light, early morning, with the clock still. The hour is not set (`benchmark.noon()` is there and not
+   called: #4459): setting it lets the clock go, and results would not compare with those before.
 3. 40 s measured: 10 s still, 5 s running forward (the left stick held up), 10 s still, 5 s forward, 10 s still.
    Every frame the renderer presented in it is read back (`stats.history(since, true)`).
 4. **Zora's Domain**, by its recorded route (`routes/zora-domain.jsonl`, `benchmark.play`): recorded from where Link stood in

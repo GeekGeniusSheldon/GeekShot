@@ -13,9 +13,14 @@ code is listed as not supported: the code is compiled ahead of time (an ExeFS pa
 The Debug tab's Cheats page: `debug_tools` (toggle, off), which the other rows and other mods (`system/damage`) follow;
 Link's `heart_protection` (off), `movement_speed` (1x to 3x, 1x) and `switch_age`; Movement's `no-clip_flight`,
 `double-tap_to_fly` (off: two presses of Jump flip `no-clip_flight`, host/nn_hid.c), `free_camera` (off),
-`mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, and
-`teleport`, which picks from `teleport_to` (headed as `debug.json`'s `teleportSections`). While a save is loaded
+`mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, `freeze_day_passage`
+(off: the clock takes no step while it is on, and `set_time` still sets it) and `teleport`, which picks from `teleport_to` (headed as `debug.json`'s `teleportSections`). While a save is loaded
 `clock_hour` follows the world's clock, so Time of day shows it; without one `set_time` is locked.
+
+The story holds the clock at 6:00 until Link first comes to Hyrule Field (`HyruleField_ArriveEntrance`), and at 20:00 on
+the first adult night (`HrlField_HasEnteredFirstTime_Adult`), and drops a time set meanwhile. `set_time` lets the lock go
+through the game's own setter, so the save keeps it, and sets the hour once it has. Until the event `Dm_HrlField_0020`
+has played, the game's clock also stops when it comes to 15:00; an hour set past it runs on.
 
 The inventory is a row a thing, `inv_*`, on the pages `inv_equipment`, `inv_items`, `inv_masks`, `inv_upgrades` and
 `inv_quest`: a toggle for a thing Link has or not, a slider for a count, a choice for one in tiers. `debug.json`'s

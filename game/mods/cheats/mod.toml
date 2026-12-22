@@ -125,7 +125,7 @@ id = "set_time"
 type = "button"
 label = "Time of day"
 picks = "clock_hour"
-help = "The world's clock now, to the hour. Open it and choose an hour to set the clock to it."
+help = "The world's clock now, to the hour. Open it and choose an hour to set the clock to it. Early in the game, and on Link's first night as an adult, the story holds the clock: choosing an hour releases it for good in your save."
 place = { tab = "cheats", section = "world", order = 0 }
 store = "run"
 presetExempt = true
@@ -164,6 +164,17 @@ options = [
 ]
 default = 12
 place = { tab = "cheats", section = "world", order = 1 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "freeze_day_passage"
+type = "toggle"
+label = "Freeze day passage"
+help = "Stops the day from passing: the clock stays at its time. Time of day still changes it."
+default = false
+place = { tab = "cheats", section = "world", order = 5 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"

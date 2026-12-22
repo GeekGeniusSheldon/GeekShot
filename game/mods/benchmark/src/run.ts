@@ -1,6 +1,6 @@
 // A benchmark run, start to end (`longshot/benchmark` says this start is one): the controller taken from the player,
-// a new game started from the title, then each area of the script (script.ts) in every pass: the teleport, the clock
-// set to noon, a settling moment, then its measured stretch, Link still or running forward by its steps, every frame
+// a new game started from the title, then each area of the script (script.ts) in every pass: the teleport, a
+// settling moment, then its measured stretch, Link still or running forward by its steps, every frame
 // the renderer presented in it read back (`stats.history`, raw). The results go to `benchmark.finish`, which prints
 // them (the builder, `play --benchmark`) or starts the game again for the results window (the menu's button).
 //
@@ -95,7 +95,7 @@ const BACK_AT_START_M = 1;
 /** Times a timed scene is measured again after its presents stalled before the run stops. */
 const STALL_TRIES = 3;
 
-/** A timed area, whole: Link taken to it (the teleport puts him and the camera at its start), noon, the settle, then its
+/** A timed area, whole: Link taken to it (the teleport puts him and the camera at its start), the settle, then its
  *  measured stretch with Link moved by the steps, every frame presented kept with whether he moved. A try whose
  *  presents stalled over `STALL_MS` (the window behind another with Pause in background on) or that misses a step
  *  counts for nothing: the whole scene again from the teleport, `STALL_TRIES` tries at most, then the run stops. */
@@ -111,7 +111,7 @@ async function timedScene(area: Area, frames: AreaFrames): Promise<void> {
     await travel(area.destination);
     if (start)
       await settled(() => inPlay() && near(), 0.5, 30, `${area.name}: Link was not taken back to its start`);
-    benchmark.noon();
+    // (the hour is not set: a new game's clock stands still at 6:00, as in every result so far: #4459)
     await sleep(1 + SETTLE_S);
     await settled(inPlay, 0.5, 60, `${area.name}: Link was not in play`);
     start ??= player.state()?.position ?? null;
@@ -252,12 +252,11 @@ function where(): readonly [number, number, number] | null {
   return p ? [p.x, p.y, p.z] : null;
 }
 
-/** An area played by its route, at noon: the route takes Link to where it was recorded from (its header's map) and on
+/** An area played by its route: the route takes Link to where it was recorded from (its header's map) and on
  *  through the area, and every frame presented while it plays in one of the area's maps is kept, still or moving by
  *  Link's own movement. Polled about every frame, each poll a mark on the frames' clock (`routeFrames`); the frames are
  *  read through the poll that saw the end. A route that cannot start, ends early or diverges stops the run. */
 async function playRoute(area: Area, frames: AreaFrames): Promise<void> {
-  benchmark.noon();
   await sleep(1);
   await settled(inPlay, 0.5, 60, `${area.name}: Link was not in play`);
   // (the benchmark's filter stays on, neutral: the recording's pad is given over every filter while it plays, and the

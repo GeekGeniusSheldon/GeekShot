@@ -242,7 +242,7 @@ preset.
 | | Tap tag | Holds the chosen tag to the game's reader | |
 | | Remove tag | Takes it off the reader | |
 | | Scan tag on controller | Reads a tag you own with the supported console's Pro Controller (USB) and saves it in your NFC folder | |
-| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
+| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Freeze day passage, Teleport)) | Off |
 | | Autosave | On or Off. Turning Enable cheats on turns it off; turn it on again if you want it. Off skips supported autosaves, including the verified map transitions. You can still save manually. | On |
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |
 | | Player: Fast-forward toggle | On: a press of the Fast-forward key or chord (Controls → Bindings) turns fast-forward on and the next one off, instead of holding it; opening the menu, a mod taking input, switching to another window, changing the binding or turning Enable cheats off turns it off | Off |
@@ -293,7 +293,7 @@ holds workarounds to try when a helper asks you to. The **FPS counter** is on th
 **Graphics → Benchmark → Run benchmark** measures how fast the game runs on your PC, the same way every time, so you
 can compare settings, drivers or PCs. The game starts again into a new game of its own (your saves are not opened and
 nothing is kept), skips the opening, and goes to two demanding places in turn: the **Market** with its crowd, then
-**Hyrule Field** as Link comes out of the Market. In each, at noon, Link stands still for 10 seconds, runs forward for
+**Hyrule Field** as Link comes out of the Market. In each, at 6:00 in the morning, Link stands still for 10 seconds, runs forward for
 5, stands for 10, runs for 5 and stands for 10 while every frame is timed. Then a recorded route plays: Link is taken to
 **Zora's Domain** and walks through it while it is timed. It plays at real speed, Link and the camera held to the recording, so every PC sees the same walk. Link takes no damage. It takes about three minutes, with **Benchmark v0.1** in the top left corner and the FPS counter on **Dev**; the controller, the mouse, the
 keyboard and the menu do nothing until it ends (closing the window stops it). Keep the game's window in front: a timed
