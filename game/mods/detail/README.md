@@ -23,13 +23,16 @@ The field uses map models, so terrain shares the model control. The low-tree sha
 Ground detail keeps the existing fade shape. An independent pixel cutoff, decorative density, fade interval and
 object disappearance distance still need isolated in-game evidence.
 
-## Effect resolution
+## Effect resolution and depth of field
 
-Two additional sites from siantm's #3082 lower bloom resolution and cap volumetric fog resolution.
-Both leave Original untouched. Lower bloom resolution keeps the glow and blur passes. The fog cap only lowers
-the three per-view scales above the limit. Neither setting changes with a distance preset.
+Three additional sites from siantm's #3082 lower bloom resolution, toggle depth of field and cap volumetric fog
+resolution. All three leave their default (`Original` / `On`) untouched. Lower bloom resolution keeps the glow and
+blur passes. Turning **Depth of field** off clears the enable register read at `dof.enable` (`f_8027f550`, the single
+draw entry for both classic gameplay DoF and cutscene lens DoF) without modifying guest memory, and keeps the site
+dormant while On. The fog cap only lowers the three per-view scales above the limit. None of the three changes with a
+distance preset.
 
-The source PR did not demonstrate separate gameplay changes for ambient occlusion, lens depth of field or
+The source PR did not demonstrate separate gameplay changes for ambient occlusion, lens depth of field quality or
 planar reflections. Particle limits need combat visibility checks. Updating reflection probes less often can
 leave stale reflections. Those controls are outside this page.
 

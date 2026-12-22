@@ -238,6 +238,7 @@ foliage.groundDetail	system/detail
 foliage.grassReach	system/grass
 bloom.resolutionScale	system/detail
 volumeFog.resScale	system/detail
+dof.enable	system/detail
 jitter.viewRows	core
 jitter.viewRowX	core
 jitter.viewRowY	core

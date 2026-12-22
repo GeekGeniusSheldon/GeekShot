@@ -1,8 +1,10 @@
 //! Model and vegetation hooks adapted from siantm (#3082) and Jiro113 (#1784).
+use api::error::ApiError;
 use api::mods::{Mod, ModCx, ModError};
+use api::services::native::SiteHandler;
 use api::settings::{SettingValue, view_distance as view};
 use game_core::mem;
-use game_sites::SiteCx;
+use game_sites::{SiteCx, SiteId};
 use guest::GuestCtx;
 use std::sync::{
     Arc,
@@ -69,6 +71,20 @@ fn apply(g: &mut GuestCtx<'_>, regs: &[usize], f: f32) {
 // Both effects use the original per-view input on every draw, never the last scaled value.
 const EFFECTS: [(&str, &str); 2] =
     [("bloom_resolution", "bloom.resolutionScale"), ("fog_resolution_limit", "volumeFog.resScale")];
+const DOF_KEY: &str = "depth_of_field";
+const DOF_SITE: &str = "dof.enable";
+/// The register holding the DoF object's enable byte (`w8`) at `dof.enable`.
+const DOF_ENABLE_REG: usize = 8;
+
+fn disable_dof(g: &mut GuestCtx<'_>) {
+    g.set_w(DOF_ENABLE_REG, 0);
+}
+
+fn on_dof_enable(scx: &mut SiteCx<'_, '_>) -> i32 {
+    let answer = scx.next();
+    disable_dof(scx.guest());
+    answer
+}
 fn scale(choice: i64) -> f32 {
     match choice {
         0 => 0.5,
@@ -103,6 +119,7 @@ pub struct Detail {
     revision: usize,
     effects: [Arc<AtomicU32>; 2],
     factors: [Arc<AtomicU32>; 3],
+    dof_off: Option<SiteHandler>,
 }
 impl Detail {
     fn refresh(&mut self, cx: &mut ModCx<'_>) {
@@ -124,10 +141,25 @@ impl Detail {
             f.store(FACTORS[i].get(n).copied().unwrap_or(1.).to_bits(), Ordering::Relaxed);
         }
     }
+
+    fn follow_dof(&mut self, cx: &mut ModCx<'_>) -> Result<(), ModError> {
+        let enabled = cx.settings().get_bool(DOF_KEY).unwrap_or(true);
+        if enabled {
+            if let Some(h) = self.dof_off.take() {
+                cx.api.site_handler_remove(h);
+            }
+        } else if self.dof_off.is_none() {
+            self.dof_off = Some(cx.api.site_handler_fn(DOF_SITE, 0, on_dof_enable)?);
+        }
+        Ok(())
+    }
 }
 impl Mod for Detail {
     fn start(&mut self, cx: &mut ModCx<'_>) -> Result<(), ModError> {
         cx.api.require(api::bindings::Permission::HooksUnsafe)?;
+        if SiteId::by_name(DOF_SITE).is_none() {
+            return Err(ApiError::not_available(&format!("the hook site {DOF_SITE}")).into());
+        }
         self.refresh(cx);
         for (name, row, regs) in SITES {
             let factor = self.factors[row].clone();
@@ -147,6 +179,7 @@ impl Mod for Detail {
             };
             let _ = cx.api.site_handler(site, 0, Arc::new(handler))?;
         }
+        self.follow_dof(cx)?;
         Ok(())
     }
     fn frame(&mut self, cx: &mut ModCx<'_>) {
@@ -154,12 +187,19 @@ impl Mod for Detail {
             self.refresh(cx);
         }
     }
-    fn setting_changed(&mut self, cx: &mut ModCx<'_>, _: &str) {
-        self.refresh(cx);
+    fn setting_changed(&mut self, cx: &mut ModCx<'_>, key: &str) {
+        if key == DOF_KEY {
+            let _ = self.follow_dof(cx);
+        } else {
+            self.refresh(cx);
+        }
+    }
+    fn stop(&mut self, _cx: &mut ModCx<'_>) {
+        self.dof_off = None;
     }
 }
 api::native_mod!(Detail::default(), keys: [
-    "lod_distance", "foliage_distance", "ground_detail_distance", "view_distance_preset", "bloom_resolution", "fog_resolution_limit"
+    "lod_distance", "foliage_distance", "ground_detail_distance", "view_distance_preset", "bloom_resolution", "depth_of_field", "fog_resolution_limit"
 ]);
 #[test]
 fn ground_keeps_fade_shape() {
@@ -276,4 +316,111 @@ fn effect_sites_only_touch_their_own_values() {
     effect(&mut g, EFFECTS[1].1, scale(0));
     assert_eq!(g.vreg_f32(10), 0.1875);
     assert_eq!(read(), [0.5, 0.4, 0.5]);
+}
+
+#[test]
+fn dof_site_clears_enable_register_without_touching_the_object() {
+    use host_sys::fake;
+    let dof = 0x9300_0000;
+    fake::reset();
+    fake::map(dof, 0x1100);
+    assert!(mem::write(dof, 0x10e0, 1_u8));
+    let mut raw = guest::Ctx::zeroed();
+    raw.x[0] = dof;
+    raw.x[DOF_ENABLE_REG] = 0xffff_ffff_0000_0001;
+    let mut g = GuestCtx::new(&mut raw);
+    disable_dof(&mut g);
+    assert_eq!(g.x(0), dof);
+    assert_eq!(g.x(DOF_ENABLE_REG), 0);
+    assert_eq!(mem::read::<u8>(dof, 0x10e0), Some(1), "guest memory stays untouched");
+
+    let table = include_str!("../sites.toml");
+    let site = table.split("[[site]]").find(|s| s.contains(&format!("name = \"{DOF_SITE}\""))).expect(DOF_SITE);
+    let args = site.lines().find(|l| l.starts_with("args = ")).expect(DOF_SITE);
+    assert_eq!(args, format!("args = [\"x0:ptr:dof\", \"w{DOF_ENABLE_REG}:u8:enable\"]"));
+}
+
+#[test]
+fn depth_of_field_setting_installs_and_removes_its_hook() {
+    use std::sync::{Arc, LazyLock};
+
+    use api::ModId;
+    use api::disk::MemDisk;
+    use api::manifest::{Reader, file, parse};
+    use api::perms::Grants;
+    use api::services::Services;
+    use api::settings::Store;
+    use game_sites::{MainThread, chain};
+
+    static MANIFEST: LazyLock<api::mods::Manifest> = LazyLock::new(manifest);
+    host_sys::fake::reset();
+    assert!(MANIFEST.sites.contains(&DOF_SITE));
+    let decl = MANIFEST.settings.iter().find(|s| s.key.as_ref() == DOF_KEY).expect("depth_of_field setting");
+    assert_eq!(decl.default, SettingValue::Bool(true));
+    assert_eq!(decl.store, Store::Options);
+    assert!(decl.preset_exempt);
+    assert_eq!((decl.section.tab.as_ref(), decl.section.heading.as_ref()), ("graphics", "detail"));
+
+    let site = SiteId::by_name(DOF_SITE).expect(DOF_SITE);
+    assert!(!site.is_outcome());
+
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::new(MemDisk::new()));
+    let json = file::to_value(include_bytes!("../mod.toml")).unwrap().to_string();
+    let parsed = Arc::new(parse(json.as_bytes(), Reader::System).unwrap());
+    let id = ModId::new(parsed.id.as_str());
+    let grants = Grants::from_names(["hooks.unsafe"]);
+    services.set_native(&id, &MANIFEST);
+    services.mod_starting(&main, &id, &parsed, &grants, true);
+
+    let hit = || {
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[DOF_ENABLE_REG] = 1;
+        let _ = chain::fake_hit(site, &mut raw);
+        raw.x[DOF_ENABLE_REG] as u32
+    };
+
+    let mut detail = Detail::default();
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        detail.start(&mut cx).unwrap();
+    }
+    assert!(detail.dof_off.is_none(), "dormant while Depth of field is On");
+    assert_eq!(hit(), 1);
+
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        cx.settings().set(DOF_KEY, &SettingValue::Bool(false)).unwrap();
+        detail.setting_changed(&mut cx, DOF_KEY);
+    }
+    assert!(detail.dof_off.is_some(), "active while Depth of field is Off");
+    assert_eq!(hit(), 0);
+
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        cx.settings().set(DOF_KEY, &SettingValue::Bool(true)).unwrap();
+        detail.setting_changed(&mut cx, DOF_KEY);
+    }
+    assert!(detail.dof_off.is_none(), "dormant again when turned back On");
+    assert_eq!(hit(), 1);
+
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        cx.settings().set(DOF_KEY, &SettingValue::Bool(false)).unwrap();
+        detail.setting_changed(&mut cx, DOF_KEY);
+    }
+    assert_eq!(hit(), 0);
+    services.mod_stopped(&main, &id);
+    assert_eq!(hit(), 1, "undo journal removes the handler when the mod stops");
+
+    services.mod_starting(&main, &id, &parsed, &grants, true);
+    let mut restarted = Detail::default();
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        assert_eq!(cx.settings().get_bool(DOF_KEY), Ok(false), "the saved Off survives the restart");
+        restarted.start(&mut cx).unwrap();
+    }
+    assert!(restarted.dof_off.is_some(), "a start with Depth of field saved Off hooks at once");
+    assert_eq!(hit(), 0);
+    services.mod_stopped(&main, &id);
 }

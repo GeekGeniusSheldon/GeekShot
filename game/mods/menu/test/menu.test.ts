@@ -449,7 +449,7 @@ const PLACED: Record<string, readonly string[]> = {
     "# global", "quality_preset", "handheld_profile", "gpu_clock", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
-    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "shadow_resolution", "shadow_steady_fit",
+    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",

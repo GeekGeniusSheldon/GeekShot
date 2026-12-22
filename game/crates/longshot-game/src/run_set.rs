@@ -500,6 +500,7 @@ mod tests {
         for key in ["view_distance_preset", "fog_resolution_limit", "bloom_resolution"] {
             assert_eq!(get("system/detail", key).as_deref(), Some("2"), "{key} must use Original");
         }
+        assert_eq!(get("system/detail", "depth_of_field").as_deref(), Some("1"));
         assert!(get("system/shadows", "shadow_resolution").is_some());
         assert!(get("system/graphics", "fullscreen").is_none(), "the player's screen");
         assert!(get("system/widescreen", "hud_health_x").is_none(), "the HUD's placement");

@@ -124,6 +124,7 @@ preset.
 | | Ray tracing settings | A page of its own (shown only on a GPU with ray tracing, like the Ray tracing row): Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
 | | Bloom resolution | 50%, 75%, Original | Original |
+| | Depth of field | Off, On: blurs distant scenery and out-of-focus areas in gameplay and cutscenes (changes at once) | On |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
 | | Steady sun shadows | Off, With Highest, Always: keeps the nearest sun shadows from shimmering as you turn, by fitting them on whole texels independent of the camera; below Highest the steady square is coarser standing still, so the default keeps it to Highest | With Highest |
 | | Character shadow bias | A depth bias `<units>,<slope>` on the characters' own shadow maps, so characters and ferns do not shadow themselves black in the shade; units 0 or less: the game's own (for this run only) | `250000,0` |
@@ -491,9 +492,10 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - If the renderer cannot provide simulated grass pools or push descriptors, the Grass renderer row is locked.
   The game displays Original grass and keeps your saved choice, including Off, for the next supported run.
 - **Bloom resolution** scales the image used for glow around bright lights. At 50% or 75% the glow stays on.
+  **Depth of field** toggles the blur on distant scenery and out-of-focus areas in gameplay and cutscenes.
   **Fog resolution limit** on the Volumetric Fog page caps each dimension of the fog volume at 50% or 75%.
-  Areas already below the limit keep their own resolution. Both settings start at Original and stay independent
-  of distance presets and fog density profiles.
+  Areas already below the limit keep their own resolution. All three keep the game's look by default and stay
+  independent of distance presets and fog density profiles.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
   console's own. Above Game's, a few effects can look grainy; Game's draws them as the console does.
   **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up

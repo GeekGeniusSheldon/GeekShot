@@ -2,13 +2,13 @@
 id = "system/detail"
 name = "View distance"
 version = "1.0.0"
-description = "Model detail, vegetation, bloom and fog resolution."
+description = "Model detail, vegetation, bloom, depth of field and fog resolution."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
 permissions = ["hooks.unsafe"]
 system = { enabled = "always" }
-sites = ["lod.modelCoefRead1", "lod.modelCoefRead2", "lod.modelCoefRead3", "lod.modelCoefRead4", "lod.modelCoefRead5", "lod.modelCoefRead6", "lod.modelCoefRead7", "lod.modelCoefRead8", "foliage.lodDistances", "foliage.undergrowthDistances", "foliage.groundDetail", "bloom.resolutionScale", "volumeFog.resScale"]
+sites = ["lod.modelCoefRead1", "lod.modelCoefRead2", "lod.modelCoefRead3", "lod.modelCoefRead4", "lod.modelCoefRead5", "lod.modelCoefRead6", "lod.modelCoefRead7", "lod.modelCoefRead8", "foliage.lodDistances", "foliage.undergrowthDistances", "foliage.groundDetail", "bloom.resolutionScale", "volumeFog.resScale", "dof.enable"]
 
 [[settings]]
 id = "view_distance_preset"
@@ -108,6 +108,16 @@ default = 2
 store = "options"
 presetExempt = true
 place = { tab = "graphics", section = "detail", before = "shadow_resolution" }
+
+[[settings]]
+id = "depth_of_field"
+type = "toggle"
+label = "Depth of field"
+help = "Blurs distant scenery and out-of-focus areas in gameplay and cutscenes."
+default = true
+store = "options"
+presetExempt = true
+place = { tab = "graphics", section = "detail", after = "bloom_resolution" }
 
 [[settings]]
 id = "fog_resolution_limit"

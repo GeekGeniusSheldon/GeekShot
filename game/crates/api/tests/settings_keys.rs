@@ -142,6 +142,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("game_speed", "&opts.realtime"),
     ("view_distance_preset", "game:DETAIL"),
     ("bloom_resolution", "game:DETAIL"),
+    ("depth_of_field", "game:DETAIL"),
     ("fog_resolution_limit", "game:DETAIL"),
     ("lod_distance", "game:DETAIL"),
     ("foliage_distance", "game:DETAIL"),
