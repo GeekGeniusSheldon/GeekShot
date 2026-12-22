@@ -1176,6 +1176,38 @@ impl Context {
         Ok(self.own(v))
     }
 
+    /// A function of one value that answers 2 for a Proxy, 1 for an array, 0 otherwise: a plain C function, no closure
+    /// behind it, since the prelude's array guards call it on every array method's object receiver.
+    pub fn array_kind(&self) -> JsResult<Val> {
+        unsafe extern "C" fn kind(
+            cx: *mut sys::JSContext,
+            _this: sys::JSValue,
+            argc: c_int,
+            argv: *mut sys::JSValue,
+            _magic: c_int,
+            _data: *mut sys::JSValue,
+        ) -> sys::JSValue {
+            // SAFETY: argv holds argc values for the length of the call; class tests, then a value made from an int.
+            unsafe {
+                let k = if argc < 1 {
+                    0
+                } else if sys::JS_IsProxy(*argv) {
+                    2
+                } else {
+                    i32::from(sys::JS_IsArray(*argv))
+                };
+                sys::lsq_new_int32(cx, k)
+            }
+        }
+        // SAFETY: a function with no data (data_len 0, a null data pointer).
+        let v = unsafe { sys::JS_NewCFunctionData(self.inner.cx, kind, 1, 0, 0, std::ptr::null()) };
+        // SAFETY: a tag test.
+        if unsafe { sys::lsq_is_exception(v) } != 0 {
+            return Err(Thrown);
+        }
+        Ok(self.own(v))
+    }
+
     // ---- exceptions
 
     /// `throw v`.

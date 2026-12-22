@@ -107,6 +107,14 @@ pub type JSDynamicImportFunc = unsafe extern "C" fn(
     opaque: *mut c_void,
 );
 pub type JSModuleInitFunc = unsafe extern "C" fn(ctx: *mut JSContext, m: *mut JSModuleDef) -> c_int;
+pub type JSCFunctionData = unsafe extern "C" fn(
+    ctx: *mut JSContext,
+    this: JSValue,
+    argc: c_int,
+    argv: *mut JSValue,
+    magic: c_int,
+    data: *mut JSValue,
+) -> JSValue;
 pub type JSCClosure = unsafe extern "C" fn(
     ctx: *mut JSContext,
     this: JSValue,
@@ -269,6 +277,14 @@ unsafe extern "C" {
     pub fn JS_PromiseResult(ctx: *mut JSContext, p: JSValue) -> JSValue;
 
     // ---- functions
+    pub fn JS_NewCFunctionData(
+        ctx: *mut JSContext,
+        f: JSCFunctionData,
+        length: c_int,
+        magic: c_int,
+        data_len: c_int,
+        data: *const JSValue,
+    ) -> JSValue;
     pub fn JS_NewCClosure(
         ctx: *mut JSContext,
         f: JSCClosure,

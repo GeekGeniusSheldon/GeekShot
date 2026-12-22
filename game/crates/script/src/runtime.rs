@@ -1421,6 +1421,334 @@ mod tests {
         m.destroy();
     }
 
+    /// The entry `src` runs to its end (its own checks throw on a wrong answer).
+    fn entry_passes(src: &str) {
+        let (m, r) = with_entry(src);
+        let why = format!("{:?}", m.last_error.borrow());
+        // (destroyed before the assert, so a failing test leaves no runtime with the watchdog)
+        m.destroy();
+        assert_eq!(r, Ok(()), "{why}");
+    }
+
+    // Most of Array.prototype's C walks a length with no step of the interpreter, so no budget stops it before it
+    // returns: the prelude refuses a length past 2^22 (8,388,608 here: twice that) before the C starts. These check that
+    // the length the C walks is one the prelude saw. (On main each walked 2^23 indices; with a length of 2^40, hours.)
+
+    #[test]
+    fn concat_refuses_a_spreadable_function_past_the_cap() {
+        entry_passes(
+            "const f = function () {};\n\
+             Object.defineProperty(f, 'length', { value: 2 ** 23 });\n\
+             f[Symbol.isConcatSpreadable] = true;\n\
+             let e = null; try { [].concat(f); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('walked: ' + e);\n",
+        );
+    }
+
+    #[test]
+    fn concat_reads_is_concat_spreadable_once() {
+        // (false to the first read, true to the next: an item not spread is one element)
+        entry_passes(
+            "let reads = 0;\n\
+             const o = { length: 2 ** 23, get [Symbol.isConcatSpreadable]() { return reads++ > 0; } };\n\
+             const r = [].concat(o);\n\
+             if (r.length !== 1 || r[0] !== o || reads !== 1) throw new Error('length ' + r.length + ', ' + reads + ' reads');\n",
+        );
+    }
+
+    #[test]
+    fn concat_refuses_a_result_past_the_cap() {
+        // (each item under the cap, the three together over it)
+        entry_passes(
+            "const a = []; a.length = 2 ** 21 + 1;\n\
+             let e = null; try { [].concat(a, a, a); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('walked: ' + e);\n",
+        );
+    }
+
+    #[test]
+    fn concat_reads_a_length_when_it_walks_it() {
+        // (the species' constructor runs before the items are walked, and lengthens one)
+        entry_passes(
+            "const b = [];\n\
+             const a = [];\n\
+             Object.defineProperty(a, 'constructor', { value: { [Symbol.species]: function () { b.length = 2 ** 23; return []; } } });\n\
+             let e = null; try { a.concat(b); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('walked: ' + e);\n\
+             const c = [], d = [];\n\
+             Object.defineProperty(d, 0, { get() { c.length = 2 ** 23; return 1; } });\n\
+             e = null; try { d.concat(c); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('an element\\'s getter: walked: ' + e);\n\
+             const f = [1], g = [];\n\
+             Object.defineProperty(g, 0, { get() { f.length = 2 ** 23; return 2; } });\n\
+             const r = f.concat(g);\n\
+             if (r.length !== 2 || r[1] !== 2) throw new Error('an item copied before a getter lengthened it: ' + r.length);\n",
+        );
+    }
+
+    #[test]
+    fn concat_resolves_the_species_in_the_engines_order() {
+        // (a constructor that is a Proxy over a revoked Proxy is refused by the engine before the outer Proxy's species is read)
+        entry_passes(
+            "const { proxy, revoke } = Proxy.revocable(function () {}, {}); revoke();\n\
+             let asked = 0;\n\
+             const outer = new Proxy(proxy, { get(t, k) { asked++; return undefined; } });\n\
+             const a = []; Object.defineProperty(a, 'constructor', { value: outer });\n\
+             let e = null; try { a.concat([1]); } catch (x) { e = x; }\n\
+             if (!(e instanceof TypeError) || asked !== 0) throw new Error('the order: ' + e + ', ' + asked);\n",
+        );
+    }
+
+    #[test]
+    fn concat_reads_no_prototype_of_a_species_constructor() {
+        // (native concat reads neither a constructor Proxy's getPrototypeOf nor the prototype of a species Proxy)
+        entry_passes(
+            "const ctor = new Proxy(function () {}, { getPrototypeOf() { throw new Error('getPrototypeOf'); }, get(t, k) { if (k === Symbol.species) return undefined; return t[k]; } });\n\
+             const a = [1]; Object.defineProperty(a, 'constructor', { value: ctor });\n\
+             if (a.concat([2]).length !== 2) throw new Error('length');\n\
+             const sp = new Proxy(function () {}, { get(t, k) { if (k === 'prototype') throw new Error('prototype'); return t[k]; }, construct() { return []; } });\n\
+             const b = [1]; Object.defineProperty(b, 'constructor', { value: { [Symbol.species]: sp } });\n\
+             if (b.concat([2]).length !== 2) throw new Error('species');\n",
+        );
+    }
+
+    #[test]
+    fn concat_sets_the_species_result_length_once_and_keeps_holes_across_chunks() {
+        entry_passes(
+            "let sets = 0;\n\
+             const a = [1]; Object.defineProperty(a, 'constructor', { value: { [Symbol.species]: function (n) { return new Proxy([], { set(t, k, v) { if (k === 'length') sets++; t[k] = v; return true; } }); } } });\n\
+             a.concat([2]);\n\
+             if (sets !== 1) throw new Error('length written ' + sets + ' times');\n\
+             const big = new Array(10000).fill(1);\n\
+             Object.defineProperty(big, 0, { configurable: true, get() { big.length = 100; return 1; } });\n\
+             const r = big.concat(['x']);\n\
+             if (r.length !== 10001 || r[10000] !== 'x') throw new Error('moved: ' + r.length + ' ' + r[10000]);\n",
+        );
+    }
+
+    #[test]
+    fn concat_copies_long_arrays_as_it_copies_short_ones() {
+        // (32 elements of a plain array or more are copied a chunk at a time by the engine's slice and push: holes,
+        // undefined, getters, a last chunk shorter than the others, and lengths that move at and between chunks)
+        entry_passes(
+            "const is = (ok, what) => { if (!ok) throw new Error(what); };\n\
+             const a = Array.from({ length: 10000 }, (_, i) => i), b = a.slice();\n\
+             b[5] = undefined; delete b[4095]; delete b[4096]; delete b[9999]; b.length = 10000;\n\
+             const r = a.concat('x', b, a);\n\
+             is(r.length === 30001 && r[9999] === 9999 && r[10000] === 'x', 'the first and a value: ' + r.length);\n\
+             is(r[10006] === undefined && 10006 in r, 'undefined kept');\n\
+             is(!(14096 in r) && !(14097 in r) && !(20000 in r) && r[14098] === 4097, 'holes kept');\n\
+             for (let i = 0; i < 10000; i++) is(r[20001 + i] === i, 'after a trailing hole: ' + i);\n\
+             is(a.length === 10000 && b.length === 10000, 'the items as they were');\n\
+             const reads = [];\n\
+             const g = a.slice();\n\
+             for (const k of [1, 4097]) Object.defineProperty(g, k, { get() { reads.push(k); if (k === 4097) g.length = 5000; return -k; } });\n\
+             const s = [].concat(g, 'end');\n\
+             is(reads.join() === '1,4097' && s[1] === -1 && s[4097] === -4097, 'each getter once: ' + reads);\n\
+             is(s.length === 10001 && s[4999] === 4999 && !(5000 in s) && s[10000] === 'end', 'shortened as it is read: ' + s.length);\n\
+             class Mine extends Array { static get [Symbol.species]() { throw new Error('an item\\'s species asked'); } }\n\
+             const m = [].concat(Mine.from(a));\n\
+             is(!(m instanceof Mine) && m.length === 10000 && m[9999] === 9999, 'an item of a subclass');\n",
+        );
+    }
+
+    #[test]
+    fn concat_chunks_ignore_a_constructor_an_element_getter_installs() {
+        entry_passes(
+            "let called = 0;\n\
+             const big = new Array(10000).fill(1);\n\
+             Object.defineProperty(big, 0, { configurable: true, get() {\n\
+               Object.defineProperty(big, 'constructor', { configurable: true, value: { [Symbol.species]: function () { called++; return {}; } } });\n\
+               return 1;\n\
+             } });\n\
+             const r = [].concat(big);\n\
+             if (called !== 0) throw new Error('species called ' + called);\n\
+             if (!Array.isArray(r) || r.length !== 10000 || r[9999] !== 1) throw new Error('result ' + r.length);\n",
+        );
+    }
+
+    #[test]
+    fn a_proxys_to_string_does_not_read_its_length() {
+        entry_passes(
+            "const p = new Proxy({ length: 2, join() { return 'joined'; } }, { get(o, k) { if (k === 'length') throw new Error('length read'); return o[k]; } });\n\
+             if (Array.prototype.toString.call(p) !== 'joined') throw new Error('toString');\n",
+        );
+    }
+
+    #[test]
+    fn a_proxys_length_is_checked_at_each_read() {
+        // (a trap that answers 0 to the first read, the real length after: join's C, which never asks the interrupt,
+        // walked 2^23)
+        entry_passes(
+            "const t = []; t[2 ** 23 - 1] = 'x';\n\
+             let reads = 0;\n\
+             const p = new Proxy(t, { get(o, k) { return k === 'length' && reads++ === 0 ? 0 : o[k]; } });\n\
+             const s = p.join('');\n\
+             if (s !== '') throw new Error('walked ' + s.length);\n\
+             let gets = 0;\n\
+             const q = new Proxy({}, {\n\
+               getOwnPropertyDescriptor(o, k) { return k === 'length' ? { value: 0, writable: true, enumerable: true, configurable: true } : undefined; },\n\
+               get(o, k) { return k === 'length' ? (gets++, 2 ** 23) : undefined; },\n\
+             });\n\
+             for (const m of Object.getOwnPropertyNames(Array.prototype)) {\n\
+               if (typeof Array.prototype[m] !== 'function' || ['constructor', 'values', 'keys', 'entries', 'flat', 'flatMap', 'concat', 'toString'].includes(m)) continue;\n\
+               let e = null; try { Array.prototype[m].call(q, () => false, 0); } catch (x) { e = x; }\n\
+               if (!(e instanceof RangeError)) throw new Error(m + ' walked: ' + e + ', ' + gets + ' reads');\n\
+             }\n\
+             let first = 0;\n\
+             const r = new Proxy({}, { get(o, k) { return k === 'length' ? (first++ ? 2 ** 23 : 0) : undefined; } });\n\
+             const polled = ['every', 'some', 'forEach', 'map', 'filter', 'reduce', 'reduceRight', 'find', 'findIndex', 'findLast', 'findLastIndex', 'includes', 'indexOf', 'lastIndexOf', 'toString'];\n\
+             for (const m of Object.getOwnPropertyNames(Array.prototype)) {\n\
+               if (typeof Array.prototype[m] !== 'function' || polled.includes(m) || ['constructor', 'values', 'keys', 'entries', 'flat', 'flatMap', 'concat'].includes(m)) continue;\n\
+               first = 0;\n\
+               let e = null; try { Array.prototype[m].call(r, () => 0, 0); } catch (x) { e = x; }\n\
+               if (first > 1 && !(e instanceof RangeError)) throw new Error(m + ' walked a length it did not check: ' + e);\n\
+             }\n",
+        );
+    }
+
+    #[test]
+    fn a_polled_method_over_a_proxy_is_cut_by_the_interrupt() {
+        // (the methods that get a Proxy unwrapped rest on the engine's walk asking the interrupt: a length that answers 1
+        // to the guard and 2^20 to the C is walked until the CPU budget cuts it, never to its end. For find, findIndex,
+        // findLast and findLastIndex the callback runs at every index, holes included, so the interpreter's own check at
+        // a call cuts them too: this pins the loop's for the others)
+        for m in [
+            "every",
+            "some",
+            "forEach",
+            "map",
+            "filter",
+            "reduce",
+            "reduceRight",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "includes",
+            "indexOf",
+            "lastIndexOf",
+        ] {
+            let (md, r) = with_entry("");
+            assert_eq!(r, Ok(()));
+            let f = clock_fn(&md, || host_sys::fake::spend_user(100_000_000));
+            let every = m == "every";
+            let from = if m == "lastIndexOf" { "2 ** 33" } else { "0" };
+            // (no JavaScript runs in the walk: the length is a getter on the target, read by the guard, then by the
+            // engine, which finds the clock past the budget at its first poll. A walk no poll cut comes to its end, and
+            // `walked` is set before anything else asks the interrupt)
+            let src = format!(
+                "(function (f) {{ let n = 0; const p = new Proxy({{ get length() {{ if (n++ === 1) f(); return n > 1 ? 2 ** 20 : 1; }} }}, {{}});\
+                 globalThis.walked = false; Array.prototype.{m}.call(p, () => {every}, {from}); globalThis.walked = true; }})"
+            );
+            assert!(!call_with(&md, &src, f), "{m} was not cut");
+            let e = md.last_error.borrow().clone();
+            assert!(e.contains("past the 50 ms of CPU it may"), "{m}: {e}");
+            assert!(md.cx.eval_global("if (walked) throw 1;", "t.js", false).is_ok(), "{m} walked to its end");
+            md.destroy();
+        }
+    }
+
+    #[test]
+    fn a_long_string_as_an_array_is_refused() {
+        // (a string's length is its array length: join's C walks it)
+        entry_passes(
+            "let e = null; try { Array.prototype.join.call('x'.repeat(2 ** 23)); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('walked: ' + e);\n",
+        );
+    }
+
+    #[test]
+    fn the_proxy_around_a_mods_answers_to_none_of_its_traps() {
+        // (the language checks a trap's answer against the Proxy's target: around the mod's own Proxy, a fixed length of
+        // 1.5 was refused, and the mod's descriptor trap asked after a write that had worked)
+        entry_passes(
+            "const t = { 0: 'a' }; Object.defineProperty(t, 'length', { value: 1.5 });\n\
+             if (Array.prototype.join.call(new Proxy(t, {}), '-') !== 'a') throw new Error('a fixed length of 1.5');\n\
+             const a = [0];\n\
+             const p = new Proxy(a, {\n\
+               set(o, k, v) { o[k] = v; return true; },\n\
+               getOwnPropertyDescriptor(o, k) { if (k === '0') throw new Error('asked after the write'); return Reflect.getOwnPropertyDescriptor(o, k); },\n\
+             });\n\
+             Array.prototype.fill.call(p, 7, 0, 1);\n\
+             if (a[0] !== 7) throw new Error('not written');\n\
+             const odd = new Proxy([1], { has(o, k) { return k !== 'length' && k in o; }, deleteProperty(o, k) { return true; } });\n\
+             Array.prototype.join.call(odd); Array.prototype.fill.call(odd, 0);\n\
+             const s = Array.prototype.slice.call(new Proxy([1, 2, 3], {}), 1);\n\
+             if (!Array.isArray(s) || s.join() !== '2,3') throw new Error('sliced: ' + s);\n\
+             class Mine extends Array {}\n\
+             if (!(Array.prototype.slice.call(new Proxy(Mine.from([1, 2]), {}), 1) instanceof Mine)) throw new Error('the species of a Proxy');\n\
+             const notArray = new Proxy({ length: 1, 0: 1, constructor: { [Symbol.species]: Mine } }, {});\n\
+             if (Array.prototype.slice.call(notArray, 0) instanceof Mine) throw new Error('a species for what is no array');\n\
+             const h = [1, , ];\n\
+             Array.prototype.reverse.call(new Proxy(h, {}));\n\
+             if (0 in h || h[1] !== 1) throw new Error('a delete not passed on');\n",
+        );
+    }
+
+    #[test]
+    fn a_long_string_search_walks_the_length_it_read() {
+        // (the search for a string past 4,096 characters, done here: a whole length, read once)
+        entry_passes(
+            "const needle = 'x'.repeat(5000);\n\
+             const half = new Proxy({ 0: needle, get length() { return 1.5; } }, {});\n\
+             if (Array.prototype.lastIndexOf.call(half, needle) !== 0) throw new Error('a length of 1.5');\n\
+             if (Array.prototype.indexOf.call(half, needle) !== 0 || !Array.prototype.includes.call(half, needle)) throw new Error('not found');\n\
+             let reads = 0;\n\
+             const grows = new Proxy({ 0: needle, 2: needle, get length() { return reads++ ? 3 : 1; } }, {});\n\
+             const i = Array.prototype.lastIndexOf.call(grows, needle);\n\
+             if (i !== 0 || reads !== 1) throw new Error('found at ' + i + ' after ' + reads + ' reads');\n\
+             let e = null; try { Array.prototype.indexOf.call({ length: 2 ** 23 }, needle); } catch (x) { e = x; }\n\
+             if (!(e instanceof RangeError)) throw new Error('searched past the cap: ' + e);\n",
+        );
+    }
+
+    #[test]
+    fn concat_and_a_proxys_methods_keep_their_results() {
+        // (what a mod's ordinary use gives, the same as the language's own)
+        entry_passes(
+            "const same = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(what + ': ' + JSON.stringify(a)); };\n\
+             same([1, 2].concat([3], 4, [[5]], 'six'), [1, 2, 3, 4, [5], 'six'], 'arrays and values');\n\
+             const holes = [1, , 3].concat([, 5]);\n\
+             if (holes.length !== 5 || 1 in holes || 3 in holes) throw new Error('holes kept: ' + holes.length);\n\
+             same([].concat({ length: 2, 0: 'a', 1: 'b', [Symbol.isConcatSpreadable]: true }), ['a', 'b'], 'a spreadable object');\n\
+             const kept = [7, 8]; kept[Symbol.isConcatSpreadable] = false;\n\
+             const r = [0].concat(kept);\n\
+             if (r.length !== 2 || r[1] !== kept) throw new Error('an array made not spreadable');\n\
+             const n = Array.prototype.concat.call(1, 2);\n\
+             if (n.length !== 2 || typeof n[0] !== 'object' || n[1] !== 2) throw new Error('a primitive this');\n\
+             class Mine extends Array {}\n\
+             const m = Mine.from([1]).concat([2]);\n\
+             if (!(m instanceof Mine) || m.length !== 2) throw new Error('the species');\n\
+             if ([].concat.length !== 1 || [].concat.name !== 'concat') throw new Error('its length and name');\n\
+             if ([].concat([1, ,]).length !== 2) throw new Error('a trailing hole');\n\
+             let lr = 0;\n\
+             const grows = { [Symbol.isConcatSpreadable]: true, get length() { return lr++ ? 2 ** 23 : 1; } };\n\
+             if ([].concat(grows).length !== 1 || lr !== 1) throw new Error('a length read twice');\n\
+             const odd = []; Object.defineProperty(odd, 'constructor', { value: { [Symbol.species]: 5 } });\n\
+             let te = null; try { odd.concat(); } catch (x) { te = x; }\n\
+             if (!(te instanceof TypeError)) throw new Error('a species that is no constructor: ' + te);\n\
+             const p = new Proxy([3, 1, 2], {});\n\
+             p.push(4);\n\
+             if (p.sort() !== p || p.reverse() !== p || p.reverse() !== p) throw new Error('a Proxy given back as itself');\n\
+             same([...p], [1, 2, 3, 4], 'a Proxy pushed and sorted');\n\
+             if (p.indexOf(3) !== 2 || p.join('-') !== '1-2-3-4') throw new Error('a Proxy searched and joined');\n\
+             for (const m of ['every', 'some', 'forEach', 'map', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex']) {\n\
+               let given = true; p[m]((v, i, a) => { given = given && a === p; return m === 'every'; });\n\
+               if (!given) throw new Error(m + ': a callback not given the Proxy itself');\n\
+             }\n\
+             for (const m of ['reduce', 'reduceRight']) {\n\
+               let given = true; p[m]((acc, v, i, a) => { given = given && a === p; return acc; }, 0);\n\
+               if (!given) throw new Error(m + ': a callback not given the Proxy itself');\n\
+             }\n\
+             if (p.toString() !== '1,2,3,4') throw new Error('a Proxy as text');\n\
+             const seen = [];\n\
+             const w = new Proxy([], { set(t, k, v, r) { seen.push(r === w); t[k] = v; return true; } });\n\
+             w.push(1, 2); w.fill(0);\n\
+             if (seen.length === 0 || seen.includes(false)) throw new Error('writes with the Proxy as their receiver');\n",
+        );
+    }
+
     /// The callback `src` (a function of one argument, the native `f`), called under the 50 ms callback budget.
     fn call_with(m: &Rc<ModState>, src: &str, f: Val) -> bool {
         let cb = m.cx.eval_global(src, "t.js", true).expect("the callback");
