@@ -50,6 +50,14 @@ def which(*names):
     return next((p for p in map(shutil.which, filter(None, names)) if p), None)
 
 
+def add_bundled_llvm(env, root=ROOT, windows=os.name == "nt"):
+    """On Windows, the checkout's own tools/llvm-mingw/bin on env's PATH when clang++ is not on it already"""
+    bin_dir = Path(root) / "tools" / "llvm-mingw" / "bin"
+    if windows and not shutil.which("clang++", path=env.get("PATH")) and (bin_dir / "clang++.exe").exists():
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def read_lines(path):
     """A file's non-empty lines split at tabs, [] when it can't be read"""
     try:
@@ -754,6 +762,7 @@ def main():
     # (ccache hashes paths under the checkout relative to the build folder: a cache made in a checkout at one path hits
     # in another, CI's runners. Every compile below is a child of this process)
     os.environ["CCACHE_BASEDIR"] = str(ROOT)
+    add_bundled_llvm(os.environ)
     a.build = str(Path(a.build).resolve())   # (absolute, as tests.tsv's executables: --changed compares the two)
     areas = re.findall(r"^\s+(\w+)=\S+$", (TESTS / "CMakeLists.txt").read_text(), re.M)   # (its LS_AREAS)
     unknown = [x for x in a.parts if x not in areas + ["cpp", "py", "rust"]]

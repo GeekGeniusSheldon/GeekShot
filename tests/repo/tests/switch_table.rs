@@ -359,9 +359,33 @@ int main() {
 }
 "##;
 
+/// The C++ compiler the fixture is built with: `CXX`, else the first of g++ and clang++ (clang++ first on Windows, whose
+/// toolchain is clang only) that `exists`, else g++ (the test then says it skipped).
+fn pick_cxx(env: Option<String>, windows: bool, exists: impl Fn(&str) -> bool) -> String {
+    let order = if windows { ["clang++", "g++"] } else { ["g++", "clang++"] };
+    env.unwrap_or_else(|| order.into_iter().find(|c| exists(c)).unwrap_or("g++").into())
+}
+
+fn launches(cxx: &str) -> bool {
+    Command::new(cxx).arg("--version").output().is_ok()
+}
+
+#[test]
+fn cxx_is_one_the_machine_has() {
+    let only = |name: &'static str| move |c: &str| c == name;
+    let pick =
+        |env: Option<&str>, windows, exists: &dyn Fn(&str) -> bool| pick_cxx(env.map(String::from), windows, exists);
+    assert_eq!(pick(Some("mine"), true, &only("clang++")), "mine", "CXX wins");
+    assert_eq!(pick(None, true, &only("clang++")), "clang++", "clang-only Windows");
+    assert_eq!(pick(None, false, &only("clang++")), "clang++", "clang-only Linux");
+    assert_eq!(pick(None, false, &|_| true), "g++", "g++ first off Windows");
+    assert_eq!(pick(None, true, &|_| true), "clang++", "clang++ first on Windows");
+    assert_eq!(pick(None, false, &|_| false), "g++", "none: g++, the skip names it");
+}
+
 #[test]
 fn switches_h_finds_and_reports() {
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "g++".into());
+    let cxx = pick_cxx(std::env::var("CXX").ok(), cfg!(windows), launches);
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("switch-table");
     std::fs::create_dir_all(&dir).unwrap();
     let (cpp, exe) = (dir.join("fixture.cpp"), dir.join(if cfg!(windows) { "fixture.exe" } else { "fixture" }));
