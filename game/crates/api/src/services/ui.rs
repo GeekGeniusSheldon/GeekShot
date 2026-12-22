@@ -95,9 +95,16 @@ pub struct UiMod {
     world_sent: HashMap<u32, Option<WorldPlace>>,
     /// The player's HUD places told the UI thread, by root.
     places_sent: HashMap<u32, (Option<u8>, bool)>,
+    /// Its Window roots the player closed since they were mounted (still mounted, not drawn).
+    closed: std::collections::BTreeSet<u32>,
 }
 
 impl UiMod {
+    /// A Window of its own mounted and not closed by the player: open (a pointer capture of its takes the mouse).
+    fn window_open(&self) -> bool {
+        self.shadow.mounts().any(|(i, s)| matches!(s, Surface::Window { .. }) && !self.closed.contains(&i))
+    }
+
     // Called after the visit check. A discarded pickup has no matching grip in the mod,
     // and a late UI release can arrive after the grant already cleared the grip.
     fn deliver_grab(&mut self, event: &Event) -> bool {
@@ -360,7 +367,7 @@ impl Services {
                 }
             }
         }
-        let (serial, changes) = {
+        let (serial, changes, open) = {
             let mut g = self.ui.borrow_mut();
             let Some(u) = g.mods.get_mut(id) else { return Err("the mod has no UI".into()) };
             let mut hud = u.hud.clone();
@@ -373,12 +380,26 @@ impl Services {
                     game_ui::ops::Change::Unstyle(sid) => u.styles.undefine(*sid),
                     game_ui::ops::Change::Mount(_, Surface::Pause { .. }) => u.mounted_pause = true,
                     game_ui::ops::Change::Reset => u.styles.clear(),
+                    // (a window mounted again is open again, as the UI thread shows it)
+                    game_ui::ops::Change::Mount(i, _) => {
+                        u.closed.remove(i);
+                    }
                     _ => {}
                 }
             }
-            // (the HUD roots' names of those mounted on the HUD now)
-            let shown: std::collections::BTreeSet<u32> =
-                u.shadow.mounts().filter(|(_, s)| matches!(s, Surface::Hud { .. })).map(|(i, _)| i).collect();
+            // (the HUD roots' names of those mounted on the HUD now; the windows the player closed that are still
+            // mounted; whether one is open)
+            let mut shown = std::collections::BTreeSet::new();
+            let mut windows = Vec::new();
+            for (i, s) in u.shadow.mounts() {
+                match s {
+                    Surface::Hud { .. } => {
+                        shown.insert(i);
+                    }
+                    Surface::Window { .. } => windows.push(i),
+                    _ => {}
+                }
+            }
             hud.retain(|i, _| shown.contains(i));
             u.hud = hud;
             u.pause_grab = u.pause_grab.filter(|&node| {
@@ -387,8 +408,11 @@ impl Services {
             });
             u.world_sent.retain(|i, _| u.shadow.props(*i).is_some());
             u.places_sent.retain(|i, _| shown.contains(i));
-            (u.serial, c)
+            u.closed.retain(|i| windows.contains(i));
+            let open = windows.iter().any(|i| !u.closed.contains(i));
+            (u.serial, c, open)
         };
+        self.set_window_open(id, open);
         self.ui_images_follow(id);
         let name: Arc<str> =
             self.manifests.borrow().get(id).map_or_else(|| Arc::from(id.as_str()), |m| Arc::from(m.name.as_str()));
@@ -725,6 +749,7 @@ impl Services {
     /// A mod's UI given back (its stop): the UI thread told.
     pub fn ui_gone(&self, id: &ModId) {
         let gone = self.ui.borrow_mut().mods.remove(id);
+        self.set_window_open(id, false);
         if let (Some(u), Some(sink)) = (gone, self.ui_sink()) {
             sink.send(Msg::Gone(u.serial));
         }
@@ -744,6 +769,7 @@ impl Services {
     pub fn ui_frame_begin(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         let Some(sink) = self.ui_sink() else { return };
         let (taken, dropped) = sink.take_events();
+        let mut shut = Vec::new();
         {
             let mut g = self.ui.borrow_mut();
             if dropped != g.told_dropped {
@@ -753,11 +779,46 @@ impl Services {
                     game_ui::caps::EVENTS
                 ));
                 g.told_dropped = dropped;
+                // (a dropped event may have been a Close: which window it was is not known, so every window counts
+                // as closed until its mod mounts it again; a capture off for a shown window is the lesser harm than
+                // the game's mouse look held by a window that is gone)
+                for (id, u) in &mut g.mods {
+                    let windows: Vec<u32> = u
+                        .shadow
+                        .mounts()
+                        .filter(|(_, s)| matches!(s, Surface::Window { .. }))
+                        .map(|(i, _)| i)
+                        .collect();
+                    let was = u.window_open();
+                    u.closed.extend(windows);
+                    if was {
+                        shut.push((id.clone(), false));
+                    }
+                }
             }
+        }
+        for (id, open) in shut.drain(..) {
+            self.set_window_open(&id, open);
         }
         let resets = std::mem::take(&mut self.ui.get_mut().pause_resets);
         if taken.is_empty() && resets.is_empty() {
             return;
+        }
+        // (a window the player closed, or whose lifetime ran out, stays mounted, not drawn: closed until its mod mounts
+        // it again)
+        let closes =
+            |k: game_ui::events::Kind| matches!(k, game_ui::events::Kind::Close | game_ui::events::Kind::Expire);
+        for e in taken.iter().filter(|e| closes(e.kind)) {
+            let mut g = self.ui.borrow_mut();
+            let Some((id, u)) = g.mods.iter_mut().find(|(_, u)| u.serial == e.mod_serial) else { continue };
+            if u.shadow.mounts().any(|(i, s)| i == e.node && matches!(s, Surface::Window { .. }))
+                && u.closed.insert(e.node)
+            {
+                shut.push((id.clone(), u.window_open()));
+            }
+        }
+        for (id, open) in shut {
+            self.set_window_open(&id, open);
         }
         {
             // (an engine tree's events kept for it to take: it has no onEvents)
@@ -1029,6 +1090,59 @@ mod tests {
         services.ui_update_end(&main, &mut scripts);
 
         assert_eq!(scripts.calls, vec![Some(FIRST_FLUSH_NS), None]);
+    }
+
+    #[test]
+    fn a_mods_window_is_open_from_its_mount_until_it_is_closed() {
+        // (a pointer capture takes the mouse while its mod has a window open: the input service is told)
+        struct Sink(std::sync::Mutex<Vec<Event>>, std::sync::atomic::AtomicU64);
+        impl UiSink for Sink {
+            fn send(&self, _: Msg) {}
+            fn take_events(&self) -> (Vec<Event>, u64) {
+                (std::mem::take(&mut *self.0.lock().unwrap()), self.1.load(std::sync::atomic::Ordering::Relaxed))
+            }
+        }
+        let mut services = Services::for_tests(Arc::new(MemDisk::default()));
+        let sink = Arc::new(Sink(std::sync::Mutex::default(), std::sync::atomic::AtomicU64::new(0)));
+        services.set_hosts(super::super::host::Hosts { ui: Some(sink.clone()), ..Default::default() });
+        let main = MainThread::for_tests();
+        let id = ModId::new("a/map");
+        let serial = SERIAL_BIT | 1;
+        services.ui.borrow_mut().mods.insert(id.clone(), UiMod { serial, ..UiMod::default() });
+        *services.load_order.borrow_mut() = Rc::new(vec![id.clone()]);
+        let grants = Grants { hud: false, window: true, settings: false, world: false, pause: false };
+        let commit = |s: &Services, batch: &str| s.ui_commit_text(&id, grants, batch, &[], &mut |_| true).unwrap();
+        let open = |s: &Services| s.input.borrow().windows.contains(&id);
+        assert!(!open(&services));
+        commit(&services, r#"[["create", 1, "Window", {}], ["mount", 1, "window", {}]]"#);
+        assert!(open(&services), "mounted: open");
+        let close = Event {
+            mod_serial: serial,
+            node: 1,
+            pause_visit: None,
+            kind: game_ui::events::Kind::Close,
+            payload: Payload::None,
+        };
+        sink.0.lock().unwrap().push(close.clone());
+        services.ui_frame_begin(&main, &mut RecordingScripts { calls: Vec::new() });
+        assert!(!open(&services), "closed by the player");
+        commit(&services, r#"[["unmount", 1], ["mount", 1, "window", {}]]"#);
+        assert!(open(&services), "mounted again");
+        sink.0.lock().unwrap().push(Event { kind: game_ui::events::Kind::Expire, ..close });
+        services.ui_frame_begin(&main, &mut RecordingScripts { calls: Vec::new() });
+        assert!(!open(&services), "its lifetime over");
+        commit(&services, r#"[["mount", 1, "window", {}]]"#);
+        commit(&services, r#"[["unmount", 1]]"#);
+        assert!(!open(&services), "closed by its mod");
+        commit(&services, r#"[["mount", 1, "window", {}]]"#);
+        assert!(open(&services));
+        sink.1.store(1, std::sync::atomic::Ordering::Relaxed); // (an event dropped: it may have been a Close)
+        services.ui_frame_begin(&main, &mut RecordingScripts { calls: Vec::new() });
+        assert!(!open(&services), "an event dropped: the window counts closed, not held open");
+        commit(&services, r#"[["unmount", 1], ["mount", 1, "window", {}]]"#);
+        assert!(open(&services), "mounted again");
+        services.ui_gone(&id);
+        assert!(!open(&services), "its UI gone with its mod");
     }
 
     #[test]

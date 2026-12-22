@@ -224,7 +224,8 @@ mouse.moved.on((m) => { yaw -= m.dx * 0.003; pitch -= m.dy * 0.003; });
 While the mod has one of its windows open, or holds the camera (`camera.override`), the mouse's movement goes to the
 capture's `moved` instead of the game's mouse look (in the mouse's counts, after the player's sensitivity; once a frame,
 when it moved). At other times the game keeps it. Never the pointer's position, and nothing while the Insert menu is open.
-One capture a mod at once.
+One capture a mod at once. If the UI thread drops an event (its queue is full, logged), every mod's windows count as
+closed until the mod mounts them again: a mod that keeps a window mounted should remount it to take the pointer again.
 
 ## Testing input in the fake game
 
