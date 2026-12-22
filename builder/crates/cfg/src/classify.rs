@@ -8,6 +8,27 @@ pub(crate) fn writes(w: u32, reg: u32) -> bool {
     a64::decode(w).is_some_and(|i| u8::try_from(reg).is_ok_and(|r| i.writes(r)))
 }
 
+/// `w` may write the flags (NZCV).
+pub(crate) fn sets_flags(w: u32) -> bool {
+    use a64::{Insn, LogicOp, SysReg};
+    a64::decode(w).is_some_and(|i| match i {
+        Insn::AddSubImm { setflags, .. }
+        | Insn::AddSubReg { setflags, .. }
+        | Insn::AddSubExt { setflags, .. }
+        | Insn::AddSubCarry { setflags, .. } => setflags,
+        Insn::LogicalImm { op, .. } | Insn::LogicalReg { op, .. } => matches!(op, LogicOp::Ands | LogicOp::Bics),
+        Insn::CondCompare { .. }
+        | Insn::FpCmp { .. }
+        | Insn::FpCondCmp { .. }
+        | Insn::Rmif { .. }
+        | Insn::Setf { .. }
+        | Insn::Pstate { .. }
+        | Insn::Svc { .. } => true,
+        Insn::Msr { reg, .. } => reg == SysReg::NZCV,
+        _ => false,
+    })
+}
+
 /// ADRP's page plus its offset, when `w` is an ADRP.
 pub(crate) fn adrp(w: u32, pc: u64) -> Option<u64> {
     match a64::decode(w)? {

@@ -4,7 +4,7 @@
 //! A function is an entry and every instruction reachable from it without crossing another entry. The walks depend on
 //! each other in one way: a jump table found by the predecessors' search ([`Discovery::reaching_constants`]) sees the
 //! tables found so far in its function's unwind range. So the order is fixed: entries in address order, each
-//! function's instructions in its walk's order.
+//! function's instructions in its walk's order, then what a table found later changes ([`Discovery::settle`]).
 
 use crate::classify::{Kind, adrp};
 use image::Image;
@@ -69,7 +69,7 @@ pub(crate) type Preds = HashMap<u64, Vec<u64>>;
 pub struct Discovery<'a> {
     pub(crate) image: &'a Image,
     pub(crate) entries: HashSet<u64>,
-    entry_order: BTreeSet<u64>,
+    pub(crate) entry_order: BTreeSet<u64>,
     hooks: BTreeMap<u64, String>,
     pub(crate) eh_starts: Vec<u64>,
     names: HashMap<u64, String>,
@@ -82,6 +82,12 @@ pub struct Discovery<'a> {
     pub(crate) jt_missing: Vec<(u64, u32)>,
     pub(crate) jt_missing_at: HashMap<u64, usize>,
     pub(crate) preds: HashMap<u64, Rc<Preds>>,
+    /// The BRs whose table was read up to a bound, with their registers.
+    pub(crate) bounded: BTreeMap<u64, u32>,
+    /// The targets of the BRs whose bound another table's edges raised ([`Discovery::settle`]).
+    pub(crate) grown: HashMap<u64, Vec<u64>>,
+    /// The branches from one function's code into another's, once a table asks for them.
+    pub(crate) far: Option<Rc<Vec<(u64, u64)>>>,
     plt: BTreeMap<u64, crate::plan::Plt>,
     setjmp_owners: BTreeMap<u64, Vec<u64>>,
     /// The counters.
@@ -107,6 +113,9 @@ impl<'a> Discovery<'a> {
             jt_missing: Vec::new(),
             jt_missing_at: HashMap::new(),
             preds: HashMap::new(),
+            bounded: BTreeMap::new(),
+            grown: HashMap::new(),
+            far: None,
             plt: BTreeMap::new(),
             setjmp_owners: BTreeMap::new(),
             stats: Stats::default(),
@@ -120,30 +129,60 @@ impl<'a> Discovery<'a> {
             let w = self.walk(e);
             self.funcs.insert(e, w);
         }
-        // A table found through another switch's edges needs those first: the misses tried once more with every
-        // function's tables known (the predecessors made again, and not kept current here), and the
-        // functions that hold a newly found one walked again.
-        let missing = std::mem::take(&mut self.jt_missing);
-        self.jt_missing_at.clear();
-        self.preds.clear();
-        let mut redo = BTreeSet::new();
-        for &(pc, reg) in &missing {
-            if let Some(targets) = self.jump_table(pc, reg) {
-                self.jt.insert(pc, targets);
-                redo.extend(self.funcs.iter().filter(|(_, w)| w.function.contains(pc)).map(|(e, _)| *e));
-            }
-        }
-        for e in redo {
-            let w = self.walk(e);
-            self.funcs.insert(e, w);
-        }
-        let second = missing.len() as u64 - self.jt_missing.len() as u64;
+        let mut funcs = std::mem::take(&mut self.funcs);
+        let second = self.settle(&mut funcs);
+        self.funcs = funcs;
         self.stats.counts.insert("jt_second_pass", second);
         self.stats.counts.insert("jt_no_table", self.jt_missing.len() as u64);
         let stubs: Vec<(u64, crate::plan::Plt)> =
             self.funcs.keys().filter_map(|&e| Some((e, self.plt_target(e)?))).collect();
         self.plt.extend(stubs);
         self.find_setjmp_owners();
+    }
+
+    /// What the tables found in the walks change for the others, and the functions of `walked` that hold a changed one
+    /// walked again, round by round until none changes. A table found through another switch's edges needs those first:
+    /// the misses, a new walk's too, are tried again with every function's tables known (the predecessors made again, and
+    /// not kept current here). And a bound holds for the ways in known when its table was read: the bounded ones are read
+    /// again with all of them, their own cases' among them. How many that had been missed are found.
+    fn settle(&mut self, walked: &mut BTreeMap<u64, Walked>) -> u64 {
+        let mut retried = HashSet::new();
+        loop {
+            self.preds.clear();
+            let mut changed = Vec::new();
+            let missing = std::mem::take(&mut self.jt_missing);
+            self.jt_missing_at.clear();
+            for (pc, reg) in missing {
+                let Some(targets) = self.jump_table(pc, reg) else { continue };
+                // (a later walk may have found it since: the one that missed it has none of its cases. Once each, so
+                // that there is a last round)
+                if retried.insert(pc) {
+                    self.jt_found.insert(pc);
+                    self.jt.insert(pc, targets);
+                    changed.push(pc);
+                }
+            }
+            // (the counters are of the first reading)
+            let stats = self.stats.clone();
+            for (pc, reg) in self.bounded.clone() {
+                let Some(targets) = self.jump_table(pc, reg) else { continue };
+                // (a table that grew keeps what it had, so that there is a last round)
+                if targets.iter().any(|t| !self.jt.get(&pc).is_some_and(|had| had.contains(t))) {
+                    self.grown.insert(pc, targets.clone());
+                    self.jt.insert(pc, targets);
+                    changed.push(pc);
+                }
+            }
+            self.stats = stats;
+            if changed.is_empty() {
+                return retried.len() as u64;
+            }
+            let holds = |w: &Walked| changed.iter().any(|&pc| w.function.contains(pc));
+            let redo: Vec<u64> = walked.iter().filter(|(_, w)| holds(w)).map(|(e, _)| *e).collect();
+            for e in redo {
+                walked.insert(e, self.walk(e));
+            }
+        }
     }
 
     /// The function at `entry`: its walk.
@@ -299,21 +338,10 @@ impl<'a> Discovery<'a> {
         self.jt_found.clear();
         self.jt_missing.clear();
         self.jt_missing_at.clear();
+        self.bounded.clear();
+        self.grown.clear();
         let mut walked: BTreeMap<u64, Walked> = entries.iter().map(|&e| (e, self.walk(e))).collect();
-        let missing = std::mem::take(&mut self.jt_missing);
-        self.jt_missing_at.clear();
-        self.preds.clear();
-        let mut redo = BTreeSet::new();
-        for &(pc, reg) in &missing {
-            if let Some(targets) = self.jump_table(pc, reg) {
-                self.jt.insert(pc, targets);
-                self.jt_found.insert(pc);
-                redo.extend(walked.iter().filter(|(_, w)| w.function.contains(pc)).map(|(e, _)| *e));
-            }
-        }
-        for e in redo {
-            walked.insert(e, self.walk(e));
-        }
+        self.settle(&mut walked);
         let missed: HashSet<u64> = self.jt_missing.iter().map(|&(pc, _)| pc).collect();
         walked
             .into_iter()

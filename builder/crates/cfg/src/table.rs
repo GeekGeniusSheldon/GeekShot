@@ -6,7 +6,7 @@
 //! address may be set before the window (found through the code's predecessors, or the function's one assignment),
 //! the bound may be on a copy of the index, or there may be none (entries read until one leaves the function).
 
-use crate::classify::{Kind, add_imm, adr, adrp, pair_offset, writes};
+use crate::classify::{Kind, add_imm, adr, adrp, pair_offset, sets_flags, writes};
 use crate::walk::{Discovery, Preds};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -22,8 +22,8 @@ enum Val {
     RegOff(u32, u64),
     /// A load from `base + (index << shift)` of `size` bytes (signed or not), at `at`.
     Load { base: Box<Val>, index: u32, size: u32, signed: bool, at: u64 },
-    /// `a + (b << k)`, either side unknown.
-    Add(Option<Box<Val>>, Option<Box<Val>>, u32),
+    /// `a + (b << k)`, either side unknown; `b`'s low `signed` bytes sign-extended first (0: all of it, as it is).
+    Add { a: Option<Box<Val>>, b: Option<Box<Val>>, k: u32, signed: u32 },
 }
 
 /// The window's registers. A register is absent (not written in the window: its value from before), known, or
@@ -45,38 +45,20 @@ impl Regs {
     }
 }
 
-/// The window's index bounds: registers whose value can index this many entries and the last compare, both of the
-/// current block; and the general bound, the window's last compare and the count the first B.HI or B.HS after it
-/// gives, which a block's end does not forget.
-#[derive(Default)]
-struct Bounds {
-    regs: HashMap<u32, u64>,
-    cmp: Option<(u32, u64)>,
-    general: Option<Bound>,
-}
-
-impl Bounds {
-    /// A block ends: what it bounded is forgotten (the general bound is not).
-    fn end_block(&mut self) {
-        self.regs.clear();
-        self.cmp = None;
-    }
-}
-
-/// A compare's immediate, and the count a B.HI or B.HS after it gives.
-struct Bound {
-    imm: u64,
-    count: Option<u64>,
-}
-
 fn is_cmp_imm(w: u32) -> bool {
     w & 0x7f80_001f == 0x7100_001f
 }
 fn is_ccmp_imm(w: u32) -> bool {
     w & 0x7fe0_0c10 == 0x7a40_0800
 }
-fn is_bhi_bhs(w: u32) -> bool {
-    matches!(w & 0xff00_001f, 0x5400_0008 | 0x5400_0002)
+/// What a CMP or CCMP with an immediate compares with. (CMP's is shifted by 12 when its `sh` bit says so: read unshifted,
+/// the bound was 4096 times too small, and the cases past it went to the switch's default, an indirect jump to no
+/// function)
+fn compared(w: u32) -> u64 {
+    match is_cmp_imm(w) {
+        true => u64::from((w >> 10) & 0xfff) << if w & (1 << 22) != 0 { 12 } else { 0 },
+        false => u64::from((w >> 16) & 31),
+    }
 }
 /// B, RET, BR (not the authenticated forms): what follows is reached from elsewhere.
 fn ends_block(w: u32) -> bool {
@@ -91,12 +73,13 @@ fn is_ldr_reg(w: u32) -> bool {
     w & 0x3b20_0c00 == 0x3820_0800 && (w >> 26) & 1 == 0
 }
 
-/// A function's edges for [`Discovery::index_bound`]: its predecessors, its start, and its BRs whose targets are not known
-/// yet (the edges the predecessors lack)
+/// A function's edges for [`Discovery::index_bound`]: its predecessors, its start, its BRs whose targets are not known
+/// yet (the edges the predecessors lack), and where code outside it goes into it ([`Discovery::entered`]).
 struct Flow<'a> {
     preds: &'a Preds,
     start: u64,
     open: &'a [u64],
+    entered: &'a HashSet<u64>,
 }
 
 /// Where a search for a hoisted table register starts: at the table's load, when the window writes the register again
@@ -125,6 +108,7 @@ enum Loc {
 
 const WINDOW: u64 = 32;
 const MAX_EXTENT: u64 = 0x40000;
+const MAX_AROUND: u64 = 0x8000;
 
 impl Discovery<'_> {
     fn word(&self, pc: u64) -> u32 {
@@ -132,7 +116,7 @@ impl Discovery<'_> {
     }
 
     /// The targets of the BR at `br_pc` through register `reg`, if they can be found (the window cut at an
-    /// authenticated return, the table register searched for at its load).
+    /// authenticated return, the table register searched for at its load), and those [`Discovery::run`] knows it has.
     pub(crate) fn jump_table(&mut self, br_pc: u64, reg: u32) -> Option<Vec<u64>> {
         let mut window = WINDOW;
         for k in 1..=WINDOW {
@@ -144,7 +128,11 @@ impl Discovery<'_> {
             }
         }
         let load = self.table_load(br_pc, window);
-        let out = self.window_table(br_pc, reg, window, SearchFrom { br_pc, load });
+        let mut out = self.window_table(br_pc, reg, window, SearchFrom { br_pc, load });
+        if let (Some(targets), Some(more)) = (&mut out, self.grown.get(&br_pc)) {
+            let more: Vec<u64> = more.iter().copied().filter(|t| !targets.contains(t)).collect();
+            targets.extend(more);
+        }
         if load.is_some() && out.is_some() {
             self.stats.bump("jt_table_reg_reused");
         }
@@ -185,46 +173,14 @@ impl Discovery<'_> {
     /// The table of the BR at `br_pc` from a window of `window` instructions before it.
     fn window_table(&mut self, br_pc: u64, reg: u32, window: u64, from: SearchFrom) -> Option<Vec<u64>> {
         let mut r = Regs::default();
-        let mut bounds = Bounds::default();
         let start = br_pc.saturating_sub(4 * window);
         for pc in (start..br_pc).step_by(4) {
             let w = self.word(pc);
             if !self.image.in_code(pc) || ends_block(w) {
                 r.0.clear();
-                bounds.end_block();
                 continue;
             }
             let (d, n, m) = (w & 31, (w >> 5) & 31, (w >> 16) & 31);
-            // the index bounds, beside the values
-            let compare = is_cmp_imm(w) || is_ccmp_imm(w);
-            let count_of = |imm: u64| if w & 15 == 8 { imm + 1 } else { imm };
-            if compare {
-                // (CMP's immediate shifted by 12 when its `sh` bit says so: read unshifted, the bound was 4096 times too
-                // small, and the cases past it went to the switch's default, an indirect jump to no function)
-                let imm = match is_cmp_imm(w) {
-                    true => u64::from((w >> 10) & 0xfff) << if w & (1 << 22) != 0 { 12 } else { 0 },
-                    false => u64::from((w >> 16) & 31),
-                };
-                bounds.cmp = Some((n, imm));
-                bounds.general = Some(Bound { imm, count: None });
-            } else if is_bhi_bhs(w) {
-                if let Some((reg_c, imm)) = bounds.cmp {
-                    bounds.regs.insert(reg_c, count_of(imm));
-                }
-                if let Some(b) = bounds.general.as_mut().filter(|b| b.count.is_none()) {
-                    b.count = Some(count_of(b.imm));
-                }
-            } else if w & 0x7fe0_ffe0 == 0x2a00_03e0 {
-                // (a mask's bound is not taken here: the window crosses conditional branches and their targets, and
-                // runs past the table's load. index_bound finds it from the load, on every way in)
-                match bounds.regs.get(&m).copied() {
-                    Some(b) => bounds.regs.insert(d, b),
-                    None => bounds.regs.remove(&d),
-                };
-            } else if d != 31 && writes(w, d) {
-                bounds.regs.remove(&d);
-            }
-            // the values
             if let Some(page) = adrp(w, pc) {
                 r.0.insert(d, Some(Val::Const(page)));
             } else if let Some(t) = adr(w, pc) {
@@ -257,11 +213,16 @@ impl Discovery<'_> {
                 };
                 r.0.insert(d, v);
             } else if w & 0xff20_0000 == 0x8b00_0000 && (w >> 22) & 3 == 0 {
-                r.0.insert(d, Some(Val::Add(r.known(n).map(Box::new), r.known(m).map(Box::new), (w >> 10) & 63)));
+                let (a, b) = (r.known(n).map(Box::new), r.known(m).map(Box::new));
+                r.0.insert(d, Some(Val::Add { a, b, k: (w >> 10) & 63, signed: 0 }));
             } else if w & 0xffe0_0000 == 0x8b20_0000 {
-                r.0.insert(d, Some(Val::Add(r.known(n).map(Box::new), r.known(m).map(Box::new), (w >> 10) & 7)));
-            } else if compare || is_bhi_bhs(w) {
-                // (the bounds above; a compare's or a branch's register is no value)
+                // (GCC's: `ldrb w3, [...]; add x3, x4, w3, sxtb #2`, the entry's sign read here, not by its load)
+                let (a, b) = (r.known(n).map(Box::new), r.known(m).map(Box::new));
+                let signed = match (w >> 13) & 7 {
+                    e @ 4..=6 => 1 << (e - 4),
+                    _ => 0,
+                };
+                r.0.insert(d, Some(Val::Add { a, b, k: (w >> 10) & 7, signed }));
             } else if writes(w, d) {
                 r.0.insert(d, None);
             }
@@ -269,12 +230,11 @@ impl Discovery<'_> {
             if (w >> 27) & 7 == 5 && (w >> 22) & 1 != 0 && (w >> 26) & 1 == 0 {
                 // a load pair writes Rt2 too
                 r.0.insert(rt2, None);
-                bounds.regs.remove(&rt2);
             }
         }
 
         let (lo, hi) = self.function_extent(br_pc);
-        let (a, b, k) = match r.known(reg) {
+        let (a, b, k, extended) = match r.known(reg) {
             Some(Val::Const(c)) => {
                 // a BR to a code constant: `adr x19, label ... br x19` (a continuation in a register)
                 return (lo <= c && c < hi && self.image.in_code(c)).then(|| {
@@ -282,7 +242,7 @@ impl Discovery<'_> {
                     vec![c]
                 });
             }
-            Some(Val::Add(a, b, k)) => (a, b, k),
+            Some(Val::Add { a, b, k, signed }) => (a, b, k, signed),
             _ => return self.adr_targets(br_pc, reg),
         };
         let (a, b) = if matches!(a.as_deref(), Some(Val::Load { .. })) { (b, a) } else { (a, b) };
@@ -293,11 +253,7 @@ impl Discovery<'_> {
             self.miss(br_pc, reg);
             return None;
         };
-        let (base, size, signed, load_pc) = (*base, *size, *signed, *load_pc);
-        // (a bound on the very register that indexes the table wins; the general bound, the window's last compare, may
-        // be on another register than the index's: below, the larger of it and what made the index)
-        let own = bounds.regs.get(index).copied();
-        let general = bounds.general.and_then(|b| b.count);
+        let (base, size, signed, load_pc) = (*base, *size, *signed || extended == *size, *load_pc);
         let tables: BTreeSet<u64> = match **table {
             Val::Reg(t) | Val::RegOff(t, _) => {
                 // The table address was set before the window: every ADRP(+ADD) constant reaching the BR through
@@ -322,17 +278,19 @@ impl Discovery<'_> {
             // (a table address made of a load or a sum: never seen)
             _ => return None,
         };
-        // (no compare bounds the index's own register in the window: what the index is made of may, as `and w12, w24,
-        // #1; orr w12, w12, w17` with w17 a one-bit field, made in the load's own block. With a general bound too, the
-        // larger: a compare of another register in the window, as a range check before a masked switch, would cut the
-        // table short, and a case past it would go to the switch's default, an indirect jump to no function; a bound
-        // too large reads at most into what follows the table, then until an entry leaves the function)
-        let mut made = || {
+        // (the entries the index can choose, from what made it and the range checks before the load, on every way in. A
+        // compare of another register, or one a way in goes round, bounds nothing: taken, it would cut the table short,
+        // and a case past it would go to the switch's default, an indirect jump to no function. With no bound the table
+        // is read until an entry leaves the function, at most into what follows it)
+        let mut bound = || {
             let (lo, hi) = self.function_extent(load_pc);
-            if hi - lo > MAX_EXTENT {
-                return None;
-            }
-            let preds = self.preds(lo, hi);
+            // (a mod's module may have no unwind table: the code around the load then, from entry to entry)
+            let around = hi - lo > MAX_EXTENT;
+            let (lo, hi) = match around {
+                true => self.between_entries(load_pc),
+                false => (lo, hi),
+            };
+            let preds = if around { Rc::new(self.edges(lo, hi)) } else { self.preds(lo, hi) };
             // (the BRs whose targets are not known yet, this one among them: the only edges `preds` lacks)
             let open: Vec<u64> = (lo..hi)
                 .step_by(4)
@@ -342,13 +300,11 @@ impl Discovery<'_> {
                         && !self.jt.contains_key(&pc)
                 })
                 .collect();
-            self.index_bound(&Flow { preds: &preds, start: lo, open: &open }, load_pc, *index, &mut Vec::new())
+            let entered = self.entered(lo, hi, around);
+            let flow = Flow { preds: &preds, start: lo, open: &open, entered: &entered };
+            self.index_bound(&flow, load_pc, *index, &mut Vec::new())
         };
-        let count = own.or_else(|| match (general, made().filter(|&c| c > 0)) {
-            (Some(g), Some(m)) => Some(g.max(m)),
-            (g, m) => g.or(m),
-        });
-        let count = count.filter(|&c| 0 < c && c <= 4096);
+        let count = bound().filter(|&c| 0 < c && c <= 4096);
         let read = |table: u64, limit: u64, strict: bool, end: &mut u64| -> Option<Vec<u64>> {
             let mut out = Vec::new();
             for i in 0..limit {
@@ -358,6 +314,11 @@ impl Discovery<'_> {
                 let entry = entry_value(bytes, signed);
                 *end = (*end).max(table + (i + 1) * u64::from(size));
                 let t = base.wrapping_add(entry.checked_shl(k).unwrap_or(0));
+                if t == hi || !self.image.in_code(t) && self.image.in_code(t.wrapping_sub(4)) {
+                    // (the function's end: where clang points the values it knows the index never has, an empty block
+                    // there; the cases go on after it)
+                    continue;
+                }
                 if !(lo <= t && t < hi && self.image.in_code(t)) {
                     if strict {
                         return None;
@@ -381,7 +342,7 @@ impl Discovery<'_> {
                         out_of_function += 1;
                     }
                     bounded = false;
-                    read(table, if size == 1 { 256 } else { 1024 }, false, &mut end).unwrap_or_default()
+                    read(table, 1024, false, &mut end).unwrap_or_default()
                 }
             };
             if end > table {
@@ -400,8 +361,51 @@ impl Discovery<'_> {
         if targets.is_empty() {
             return None;
         }
-        self.stats.bump(if bounded && count.is_some() { "jt_bounded" } else { "jt_unbounded" });
+        if bounded && count.is_some() {
+            self.stats.bump("jt_bounded");
+            self.bounded.insert(br_pc, reg);
+        } else {
+            self.stats.bump("jt_unbounded");
+            self.bounded.remove(&br_pc);
+        }
         Some(targets)
+    }
+
+    /// Where code outside [lo, hi) goes into it: direct branches (a part of a function the compiler put elsewhere, which
+    /// comes back), and where no unwind table bounds the function (`around`), the bounded jump tables found so far too.
+    fn entered(&mut self, lo: u64, hi: u64, around: bool) -> HashSet<u64> {
+        let far = match &self.far {
+            Some(far) => Rc::clone(far),
+            None => Rc::clone(self.far.insert(Rc::new(self.far_branches()))),
+        };
+        let outside = |pc: &u64| !(lo..hi).contains(pc);
+        let from = far.partition_point(|&(t, _)| t < lo);
+        let to = far.partition_point(|&(t, _)| t < hi);
+        let mut found: HashSet<u64> = far[from..to].iter().filter(|(_, pc)| outside(pc)).map(|&(t, _)| t).collect();
+        if around {
+            // (one read with no bound may have gone on into other functions' cases, which are no way in)
+            let bounded = |pc: &u64| self.bounded.contains_key(pc);
+            let tables = self.jt.iter().filter(|(pc, _)| outside(pc) && bounded(pc)).flat_map(|(_, ts)| ts);
+            found.extend(tables.filter(|t| !outside(t)));
+        }
+        found
+    }
+
+    /// The code's direct branches (target, address) from one unwind range into another, and all of those in a range too
+    /// large for a function (no unwind table), sorted.
+    fn far_branches(&self) -> Vec<(u64, u64)> {
+        let mut far = Vec::new();
+        for pc in self.image.code().iter().flat_map(|r| r.clone().step_by(4)) {
+            let (Kind::B(t) | Kind::BCond(t) | Kind::Cbz(t) | Kind::Tbz(t)) = Kind::of(self.word(pc), pc) else {
+                continue;
+            };
+            let (lo, hi) = self.function_extent(pc);
+            if self.image.in_code(t) && (hi - lo > MAX_EXTENT || !(lo..hi).contains(&t)) {
+                far.push((t, pc));
+            }
+        }
+        far.sort_unstable();
+        far
     }
 
     /// The predecessors of the code in [lo, hi): fall-through, direct branches, and the jump tables found so far.
@@ -410,6 +414,21 @@ impl Discovery<'_> {
         if let Some(p) = self.preds.get(&lo) {
             return Rc::clone(p);
         }
+        let p = Rc::new(self.edges(lo, hi));
+        self.preds.insert(lo, Rc::clone(&p));
+        p
+    }
+
+    /// The code around `pc`: from the entry at or below it to the next one, at most `MAX_AROUND` each way.
+    fn between_entries(&self, pc: u64) -> (u64, u64) {
+        let (lo, hi) = (pc.saturating_sub(MAX_AROUND), pc.saturating_add(MAX_AROUND));
+        let below = self.entry_order.range(lo..=pc).next_back().copied();
+        let above = self.entry_order.range(pc + 4..hi).next().copied();
+        (below.unwrap_or(lo), above.unwrap_or(hi))
+    }
+
+    /// The edges [`Self::preds`] keeps.
+    fn edges(&self, lo: u64, hi: u64) -> Preds {
         let mut p: Preds = HashMap::new();
         for pc in (lo..hi).step_by(4) {
             if !self.image.in_code(pc) {
@@ -426,8 +445,6 @@ impl Discovery<'_> {
                 p.entry(s).or_default().push(pc);
             }
         }
-        let p = Rc::new(p);
-        self.preds.insert(lo, Rc::clone(&p));
         p
     }
 
@@ -509,12 +526,13 @@ impl Discovery<'_> {
         found
     }
 
-    /// A power of two the value in `reg` is below at `before` (the table's load), from what wrote it on every path
-    /// that reaches `before` in the function (its predecessors: fall-through, branches, the jump tables found so far):
-    /// an AND with a low mask, an unsigned bitfield extract or insert, an ORR of two such values, a move of one. Any
-    /// path that reaches the function's start, crosses a call (a caller-saved register) or ends at another write
-    /// bounds nothing, as does an entry (its callers' values). Other code no known edge reaches is reached from the
-    /// function's open BRs (`flow.open`).
+    /// A number the value in `reg` is below at `before` (the table's load), from what wrote it on every path that
+    /// reaches `before` in the function (its predecessors: fall-through, branches, the jump tables found so far): an AND
+    /// with a low mask, an unsigned bitfield extract or insert, an ORR of two such values, a move of one, or from the
+    /// range check the path comes through ([`Self::checked_bound`]). Any path that reaches the function's start, crosses
+    /// a call or an SVC (a caller-saved register) or ends at another write bounds nothing, as does an entry (its callers'
+    /// values) or where code outside the function goes into it (`flow.entered`).
+    /// Other code no known edge reaches is reached from the function's open BRs (`flow.open`).
     /// (`active`: the searches this one is inside; one of them again is a copy going round a loop, which adds no
     /// value of its own: 0)
     fn index_bound(&self, flow: &Flow, before: u64, reg: u32, active: &mut Vec<(u64, u32)>) -> Option<u64> {
@@ -536,7 +554,7 @@ impl Discovery<'_> {
         let mut todo = vec![before];
         while let Some(at) = todo.pop() {
             // (an entry is reached from its callers too, with any value)
-            if self.entries.contains(&at) {
+            if self.entries.contains(&at) || flow.entered.contains(&at) {
                 return None;
             }
             let ps = match flow.preds.get(&at).filter(|ps| !ps.is_empty()) {
@@ -545,6 +563,11 @@ impl Discovery<'_> {
                 None => return None,
             };
             for &pc in ps {
+                // (before `seen`: the branch's other way may lead here too, with nothing checked)
+                if let Some(b) = self.checked_bound(flow, pc, at, reg) {
+                    bound = bound.max(b);
+                    continue;
+                }
                 if !seen.insert(pc) {
                     continue;
                 }
@@ -552,7 +575,7 @@ impl Discovery<'_> {
                     return None;
                 }
                 let w = self.word(pc);
-                if reg <= 18 && matches!(Kind::of(w, pc), Kind::Bl(_) | Kind::Blr(_)) {
+                if reg <= 18 && matches!(Kind::of(w, pc), Kind::Bl(_) | Kind::Blr(_) | Kind::Svc) {
                     return None;
                 }
                 if writes(w, reg) {
@@ -565,7 +588,58 @@ impl Discovery<'_> {
         Some(bound)
     }
 
-    /// The power of two the value `w` (at `pc`) writes is below, if it says one ([`Self::index_bound`])
+    /// What `reg` is below where the conditional branch at `pc` goes on to `to`, when it is a range check of it: an
+    /// unsigned compare with an immediate, of `reg` or of a copy, whose branch goes to `to` only for a value in range. A
+    /// CCMP that did not compare must send its branch the other way.
+    fn checked_bound(&self, flow: &Flow, pc: u64, to: u64, mut reg: u32) -> Option<u64> {
+        let Kind::BCond(taken) = Kind::of(self.word(pc), pc) else { return None };
+        if taken == pc + 4 {
+            return None;
+        }
+        // (HI and HS leave for the default; LS and LO go to the table)
+        let last_in_range = match (self.word(pc) & 15, to == taken) {
+            (8, false) | (9, true) => true,
+            (2, false) | (3, true) => false,
+            _ => return None,
+        };
+        // (what was compared, once the compare is found, and the bound it gives)
+        let mut checked: Option<(u32, u64)> = None;
+        let mut at = pc;
+        for _ in 0..WINDOW {
+            // (the straight line before the branch alone)
+            if self.entries.contains(&at)
+                || flow.entered.contains(&at)
+                || flow.preds.get(&at).is_none_or(|ps| ps[..] != [at - 4])
+            {
+                return None;
+            }
+            at -= 4;
+            let w = self.word(at);
+            if matches!(Kind::of(w, at), Kind::Bl(_) | Kind::Blr(_) | Kind::Svc) {
+                return None;
+            }
+            if checked.is_none() && (is_cmp_imm(w) || is_ccmp_imm(w)) {
+                if is_ccmp_imm(w) && w & if last_in_range { 6 } else { 2 } != 2 {
+                    return None;
+                }
+                checked = Some(((w >> 5) & 31, compared(w) + u64::from(last_in_range)));
+            } else if checked.is_none() && sets_flags(w) {
+                return None;
+            }
+            let copy = (w & 0x7fe0_ffe0 == 0x2a00_03e0).then_some((w >> 16) & 31);
+            if writes(w, reg) {
+                reg = copy?;
+            } else if let Some((_, bound)) = checked.filter(|&(x, _)| writes(w, x)) {
+                checked = Some((copy?, bound));
+            }
+            if let Some((_, bound)) = checked.filter(|&(x, _)| x == reg) {
+                return Some(bound);
+            }
+        }
+        None
+    }
+
+    /// A number the value `w` (at `pc`) writes is below, if it says one ([`Self::index_bound`])
     fn bound_of(&self, flow: &Flow, pc: u64, w: u32, active: &mut Vec<(u64, u32)>) -> Option<u64> {
         use a64::{BitfieldOp, Insn, LogicOp, Shift};
         let bits = |n: u32| (n <= 12).then(|| 1u64 << n);
@@ -581,7 +655,14 @@ impl Discovery<'_> {
             }
             Insn::LogicalReg { op: LogicOp::Orr, rn, rm, shift: Shift::Lsl, amount: 0, .. } => {
                 let rm = self.index_bound(flow, pc, u32::from(rm.0), active)?;
-                if rn.0 == 31 { Some(rm) } else { Some(rm.max(self.index_bound(flow, pc, u32::from(rn.0), active)?)) }
+                if rn.0 == 31 {
+                    return Some(rm);
+                }
+                // (each side's bits fill up to a power of two: 4 | 2 is past both 5 and 3)
+                match rm.max(self.index_bound(flow, pc, u32::from(rn.0), active)?) {
+                    0 => Some(0),
+                    n => n.checked_next_power_of_two(),
+                }
             }
             _ => None,
         }
