@@ -1439,7 +1439,7 @@ since = "0.1"
 doc = """The kind of controller the player plays with: which glyphs its buttons have. A controller the game does not \
 know by its name or type is `xbox` (most copy its layout)."""
 values = [
-  { name = "nintendo", doc = "A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's." },
+  { name = "nintendo", doc = "A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's, unless it is known to send an Xbox controller's buttons." },
   { name = "xbox", doc = "An Xbox controller, or one laid out as one." },
   { name = "ps4", doc = "A PlayStation 4 controller (DualShock 4)." },
   { name = "ps5", doc = "A PlayStation 5 controller (DualSense)." },

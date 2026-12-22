@@ -44,6 +44,7 @@
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 #include "game_settings.h"   /* the game's settings snapshot */
+#include "prompts_parts.h"   /* (hos_prompts_type_of_pad: the type Auto's icons go by) */
 
 void hos_host_thread_register_self(const char *name);   /* hos_prof.c */
 
@@ -123,7 +124,7 @@ static int state_count;
 static int64_t state_sample_ns, motion_sample_ns;
 static int state_deck_builtin;   /* (longshot) the Deck's built-in controls gave gameplay input in that poll */
 static char state_name[128];   /* the first controller's name (host/prompts.c: the button prompts' Auto) */
-static int state_type, state_sdl;   /* and its SDL type (the loaded SDL's numbers, 0 unknown), and that SDL (3, 2; 0 none) */
+static int state_type, state_sdl;   /* and its type (hos_prompts_type_of_pad), and the SDL its numbers are (3, 2; 0 none) */
 static int state_switch2_pro;   /* the controller used last is a Switch 2 Pro Controller */
 static volatile LONG rumble_low, rumble_high;   /* 0..65535, set by the vibration HLE */
 /* (the Insert menu's Rumble strength row, changed: a short rumble at the new strength, so the player feels what the row
@@ -1457,10 +1458,9 @@ static void pads_poll(void) {
                 static int sdl;   /* (loaded already: a pad is open; the same SDL the whole run) */
                 if (!sdl) sdl = pad_types_sdl();
                 /* (read each time, as the name: Steam Input's stand-in learns the pad behind it after it opens, and can
-                   change to another. A stand-in for a Nintendo pad says no type: Steam can swap its buttons to the letters
-                   printed on them, so its name's face, as before) */
+                   change to another) */
                 const int type = hos_sdl_pad_type(pads[i].gc);
-                state_type = pads[i].steam && hd_rumble_kind(sdl, type) != HD_RUMBLE_NONE ? 0 : type;
+                state_type = hos_prompts_type_of_pad(sdl, type, pads[i].vendor, pads[i].product, pads[i].steam != 0);
                 state_sdl = sdl;
                 break;
             }
@@ -1601,8 +1601,8 @@ int hos_sdl_motion_history(HosMotionSample *out, int max) {
 }
 /* (the Insert menu's Motion controls row) 0 no controller, 1 controllers with no gyroscope, 2 one with a gyroscope */
 int hos_sdl_gyro_status(void) { return (int)gyro_status; }
-/* The first open controller's name into out ("" with none), its SDL type into *type (0 with none, or unknown) and that SDL
-   into *sdl (3, 2; 0 with none), each when not NULL */
+/* The first open controller's name into out ("" with none), its type into *type (hos_prompts_type_of_pad; 0 with none, or
+   unknown) and that SDL into *sdl (3, 2; 0 with none), each when not NULL */
 void hos_sdl_pad_first(char *out, size_t cap, int *type, int *sdl) {
     AcquireSRWLockShared(&state_lock);
     snprintf(out, cap, "%s", state_name);

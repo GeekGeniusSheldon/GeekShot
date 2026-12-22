@@ -1,6 +1,6 @@
 /* (longshot) The button prompts' faces (host/prompts.c): their names and the Switch's default pad inputs, as the build draws
    them (prompts_faces.h, generated from builder/crates/build-assets/src/prompts/faces.rs), and the face Auto picks for a
-   controller by its name and the type SDL gives it. host/tests/prompts/auto_face.c compiles this file. */
+   controller by its name and the type SDL gives it. host/tests/prompts/auto_face.c and pad_type.c compile this file. */
 #include "prompts_parts.h"
 #include "prompts_faces.h"
 #include "hd_rumble.h"   /* (hd_rumble_kind: SDL's types of the Switch's controllers) */
@@ -17,6 +17,18 @@ static int contains(const char *text, const char *word) {   /* (any case) */
         if (!word[i]) return 1;
     }
     return 0;
+}
+
+/* The type Auto goes by for a pad of these USB ids: SDL's, but for two.
+   - Steam Input's stand-in for a Switch pad says no type: Steam can swap its buttons to the letters printed on them, so its
+     name's face.
+   - HORI's 0f0d:00dc looks like a Switch pad but speaks the Xbox 360's protocol, and sends an Xbox pad's buttons by the
+     letters printed on it (#4401, the GameCube-style Battle Pad, NSW-108): the Xbox's face, whatever its name says. SDL calls
+     the id the HORIPAD S, a few models in one that can't be told apart. The same pad can come up as 0f0d:00c1 instead, in its
+     Switch mode, and is a Switch's then. The id decides, whatever type SDL gives (a mapping can name another) */
+int hos_prompts_type_of_pad(int sdl, int type, uint16_t vendor, uint16_t product, int steam) {
+    if (steam) return hd_rumble_kind(sdl, type) == HD_RUMBLE_NONE ? type : 0;
+    return vendor == 0x0f0d && product == 0x00dc ? HOS_PAD_TYPE_XBOX_BUTTONS : type;
 }
 
 /* the face of a controller by the type SDL gives it (sdl: the SDL it came from, 3 or 2; type: SDL_GetGamepadType's or
@@ -38,10 +50,12 @@ int hos_prompts_face_of_type(int sdl, int type) {
 }
 
 /* the face of a controller by its name (SDL's) and type (hos_prompts_face_of_type), HOS_PROMPT_*: "" no controller, the
-   Switch's (the game's own icons). A name that says the maker's buttons wins, then the
-   type (a name that says none of them: "Wireless Controller", Steam Input's "Steam Virtual Gamepad"), else the Xbox's */
+   Switch's (the game's own icons). A pad known to send an Xbox pad's buttons gets the Xbox's (HOS_PAD_TYPE_XBOX_BUTTONS);
+   else a name that says the maker's buttons wins, then the type (a name that says none of them: "Wireless Controller",
+   Steam Input's "Steam Virtual Gamepad"), else the Xbox's */
 int hos_prompts_face_of_pad(const char *name, int sdl, int type) {
     if (!name[0]) return HOS_PROMPT_SWITCH;
+    if (type == HOS_PAD_TYPE_XBOX_BUTTONS) return HOS_PROMPT_XBOX;
     /* (a Steam Controller names its buttons as the Deck does: L1/R1, View, Menu, Steam. SDL3 calls it "Steam Controller";
        SDL has no type for either, and Steam Input's stand-in for one says Xbox) */
     if (contains(name, "steam deck") || contains(name, "steam controller")) return HOS_PROMPT_STEAMDECK;

@@ -8410,7 +8410,7 @@ An enum: one of these strings. The kind of controller the player plays with: whi
 
 | Value | Meaning |
 |---|---|
-| `nintendo` | A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's. |
+| `nintendo` | A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's, unless it is known to send an Xbox controller's buttons. |
 | `xbox` | An Xbox controller, or one laid out as one. |
 | `ps4` | A PlayStation 4 controller (DualShock 4). |
 | `ps5` | A PlayStation 5 controller (DualSense). |

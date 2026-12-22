@@ -262,3 +262,12 @@ replace = [["if (p == PART_FONT && !font_live) font_live = -1;", "if (p == PART_
 [prompts_layout_tail]
 source = "host/prompts.c"
 parts = [{block = "static int in_runs("}, {block = "static size_t read_layout_tail("}]
+
+# (the first controller's SDL type as the poll keeps it for Auto's face, #4401)
+[prompts_pad_type]
+source = "host/pad_sdl.c"
+between = ["                const int type = hos_sdl_pad_type(pads[i].gc);", "                break;"]
+
+[[prompts_pad_type.mutant]]
+name = "SDL's type kept as it is, the HORI pad's the Switch's"
+replace = [["state_type = hos_prompts_type_of_pad(sdl, type, pads[i].vendor, pads[i].product, pads[i].steam != 0);", "state_type = type;"]]

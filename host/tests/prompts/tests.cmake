@@ -6,6 +6,7 @@ ls_test(size_table SOURCES size_table.cpp "${REPO}/host/prompts_sizes.c" "${REPO
 # (batch 33-34: the controls the prompts follow)
 ls_test(prompts_current_binds SOURCES current_binds.c "${REPO}/host/prompts_binds.c" NO_DOCTEST FLAGS -std=c11 WARN)
 ls_test(prompts_auto_face SOURCES auto_face.c "${REPO}/host/prompts_face.c" NO_DOCTEST FLAGS -std=c11 WARN)
+ls_test(prompts_pad_type SOURCES pad_type.c "${REPO}/host/prompts_face.c" NO_DOCTEST CUTS prompts_pad_type FLAGS -std=c11 WARN)
 ls_test(prompts_cache_errors SOURCES cache_errors.cpp cache_c.c "${REPO}/host/prompts_cache.c" "${REPO}/tests/support/oracles/prompts_base.c"
         NO_DOCTEST INCLUDES "${REPO}/host/posix" "${REPO}/tests/support/oracles" DEFINES _GNU_SOURCE FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-function
         NEEDS unix)

@@ -169,7 +169,10 @@ static int choose_face(const char *dir) {
         if (!name[0]) Sleep(50);
     }
     const int face = auto_face(name, sdl, type);
-    hos_log("prompts: auto: controller \"%s\" (SDL%d type %d): %s", name[0] ? name : "(none)", sdl, type, faces[face]);
+    if (type == HOS_PAD_TYPE_XBOX_BUTTONS)
+        hos_log("prompts: auto: controller \"%s\" (sends an Xbox pad's buttons): %s", name, faces[face]);
+    else
+        hos_log("prompts: auto: controller \"%s\" (SDL%d type %d): %s", name[0] ? name : "(none)", sdl, type, faces[face]);
     return face;
 }
 
