@@ -6242,7 +6242,7 @@ struct WriteBack {
 };
 std::vector<WriteBack> writebacks;
 
-// ---- (longshot) sparse mirrors (RX_VK_MIRROR_SPARSE, on by default, sparse_mirror.h): memory only in the blocks a game
+// ---- (longshot) sparse mirrors (RX_VK_MIRROR_SPARSE, on by default under 16 GB of VRAM, sparse_mirror.h): memory only in the blocks a game
 // pool is in. The mirrors held 243-533 MB of blocks outside every game pool, of 1.1-1.6 GB (DLAA 2560 x 1440, 4 MB import
 // chunks; the most after an area change): chunk padding, and pools the game let go. Such a block's pages point at guest
 // memory in the page table, so the shaders' pointers reach the game's memory itself there, as in a pool with no mirror; a
@@ -6253,16 +6253,23 @@ std::vector<WriteBack> writebacks;
 // for buffers with strict non-resident access (reads 0, writes dropped), which nothing of the game's reaches. On by
 // default (the maintainer's call; measured on an RTX 4070 SUPER with 6 and 8 GB allowances and an RTX 3060 Ti 8 GB);
 // RX_VK_MIRROR_SPARSE=0 (or off, false, no: longshot_env.h's rule): whole mirrors, as before. Off on its own, and logged,
-// where the device lacks strict sparse residency for buffers ----
+// where the device lacks strict sparse residency for buffers. Off by default on a card with 16 GB of VRAM or more
+// (policy_rule::mirror_sparse, device_policy.h), where the ~0.5 GB the sparse mirrors spare is not short: making each pool's sparse
+// buffer, its blocks' memory and its binds at the area change cost an RTX 5080 16 GB 3-5 frames of 50 ms or more and
+// ~290 ms of them per eight-area tour (3 interleaved pairs), for 10.5 against 11.0 GB of VRAM at the most;
+// RX_VK_MIRROR_SPARSE=1 keeps them sparse there ----
 bool mirror_sparse_on() {
     static const bool on = [] {
         const char* v = getenv("RX_VK_MIRROR_SPARSE");
-        const bool asked = !v || !env_value_off(v);
+        const bool asked = v ? !env_value_off(v) : policy_rule::mirror_sparse(device_vram_bytes());
         const bool can = dev.sparse_buffers && dev.features.sparseResidencyBuffer &&
                          dev.props.sparseProperties.residencyNonResidentStrict;
         if (asked)
             logf("vk: sparse VRAM mirrors (RX_VK_MIRROR_SPARSE): %s",
                  can ? "on" : "not on this device (no strict sparse residency for buffers): whole mirrors");
+        else if (!v)
+            logf("vk: sparse VRAM mirrors (RX_VK_MIRROR_SPARSE): off, %llu MB of VRAM: whole mirrors",
+                 (unsigned long long)(device_vram_bytes() >> 20));
         return asked && can;
     }();
     return on;

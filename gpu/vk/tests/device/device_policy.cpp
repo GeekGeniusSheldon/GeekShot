@@ -628,6 +628,12 @@ static int run_case(const char*) {
     std::printf("RULE 140 %lld\n", queue_step(1024, false, 128, true));
     // (nothing keys on the PCI id, gpu_clock.h deck_variant: the OLED's 0x1435 under a name not a Deck's is no Deck)
     std::printf("RULE 141 %lld\n", (long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1435; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = "AMD Unknown (RADV VANGOGH)"; return device_policy(f).gpu_clock_adapt || f.handheld(); }());
+    std::printf("RULE 142 %lld\n", (long long)policy_rule::mirror_sparse(0));
+    std::printf("RULE 143 %lld\n", (long long)policy_rule::mirror_sparse(8192 * policy_rule::kMB));
+    std::printf("RULE 144 %lld\n", (long long)policy_rule::mirror_sparse(14336 * policy_rule::kMB - 1));
+    std::printf("RULE 145 %lld\n", (long long)policy_rule::mirror_sparse(14336 * policy_rule::kMB));
+    std::printf("RULE 146 %lld\n", (long long)policy_rule::mirror_sparse(16303 * policy_rule::kMB));
+    std::printf("RULE 147 %lld\n", (long long)policy_rule::mirror_sparse(24576 * policy_rule::kMB));
     {   // (the number switch's parser alone)
         double v = 7;
         std::string got;
@@ -936,6 +942,12 @@ static const std::vector<WantRule> kRules = {
     {"queue_step(0, false, 0, true)", 0},
     {"queue_step(1024, false, 128, true)", 8194},
     {"(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1435; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Unknown (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt || f.handheld(); }()", 0},
+    {"(long long)policy_rule::mirror_sparse(0)", 1},
+    {"(long long)policy_rule::mirror_sparse(8192 * policy_rule::kMB)", 1},
+    {"(long long)policy_rule::mirror_sparse(14336 * policy_rule::kMB - 1)", 1},
+    {"(long long)policy_rule::mirror_sparse(14336 * policy_rule::kMB)", 0},
+    {"(long long)policy_rule::mirror_sparse(16303 * policy_rule::kMB)", 0},
+    {"(long long)policy_rule::mirror_sparse(24576 * policy_rule::kMB)", 0},
 };
 static const std::vector<std::pair<int, std::string>> kArch = {{0, "nvidia_ampere"}, {1, "nvidia_ada"}, {2, "nvidia_turing"}, {3, "amd_rdna2"}, {4, "amd_rdna4"}, {9, "amd_gcn"}, {10, "amd_vega"}, {11, "amd_rdna2"}, {23, "amd_rdna1"}, {25, "amd_rdna3"}, {13, "intel_gen12"}, {15, "intel_battlemage"}, {17, "intel_alchemist"}, {19, "unknown"}};
 static const int kAmdWin = 3, kAmdLlpc = 25;

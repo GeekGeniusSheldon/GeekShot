@@ -8,7 +8,7 @@
 // points their pages at guest memory, and a binding that reaches one where a game pool is is served from guest memory
 // until the block is given memory at the next submission (one whose blocks with none are all outside every game pool, a
 // guessed size run past a pool's end, is served from the mirror as it is). A block a game pool has left is given back
-// once the GPU is past it. On by default (RX_VK_MIRROR_SPARSE=0: whole mirrors).
+// once the GPU is past it. On by default under 16 GB of VRAM (RX_VK_MIRROR_SPARSE=0: whole mirrors; =1: sparse on any card).
 #pragma once
 
 #include <algorithm>
