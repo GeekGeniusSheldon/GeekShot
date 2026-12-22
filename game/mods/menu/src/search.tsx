@@ -19,7 +19,7 @@ import { modEntries, settingEntries } from "./mods.ts";
 import type { ModsEntry } from "./mods.ts";
 import { SEARCHED, fitHelp, fitKey, fitLabel, modsPart, pageKeys, searchIndex, searchPart } from "./view.ts";
 import type { Found, Place, SearchPart } from "./view.ts";
-import { lay } from "./shared.ts";
+import { lay, modRuns, modsNow } from "./shared.ts";
 import { POWER_KEYS } from "./rows.tsx";
 import type { Go } from "./shared.ts";
 
@@ -81,9 +81,11 @@ const Result = memo(function Result({ r, path, first, placeOf, go }: { r: Found;
   );
 });
 
-/** A page's part of the index, of those declarations. */
+/** A page's part of the index, of those declarations and of the mods that ran then (`modsNow`: a link to a page a mod
+ *  draws is in it only while that mod runs). */
 interface Made {
   readonly of: SettingsHostDecl[];
+  readonly up: string;
   readonly part: SearchPart;
 }
 
@@ -138,8 +140,11 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
       return;
     }
     at.still++;
-    // (a page read again, at a new generation: made again from there)
-    const stale = at.made.findIndex((m, i) => read[i] !== undefined && read[i] !== m.of);
+    // (a page read again, at a new generation, or a mod some links show with started or stopped: made again from there)
+    const up = modsNow();
+    const stale = at.made.findIndex((m, i) => m.up !== up || (read[i] !== undefined && read[i] !== m.of));
+    if (at.next && at.next.up !== up)
+      at.next = null;
     if (stale >= 0) {
       at.made.length = stale;
       at.next = null;
@@ -222,7 +227,7 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
       const i = at.made.length;
       const decls = read[i];
       if (decls)
-        at.next = { of: decls, part: searchPart(SEARCHED[i]!, decls, keptRow, POWER_KEYS) };
+        at.next = { of: decls, up, part: searchPart(SEARCHED[i]!, decls, keptRow, POWER_KEYS, modRuns) };
       else if (i < SEARCHED.length && asked <= i)
         setAsked(i + 1);
     }

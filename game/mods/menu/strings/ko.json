@@ -1251,5 +1251,9 @@
  "Maximum performance": "최대 성능",
  "System managed": "시스템 관리",
  "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply.": "균형은 AMD 피크 프로필(Deck에서 1300 MHz)을 요청합니다. 최대 성능은 SteamOS에서 1600 MHz를 요청하며 게임 샌드박스 등 다른 환경에서는 피크 프로필을 요청합니다. 시스템 관리에서는 OS가 클럭을 제어합니다. 수동 설정이 우선합니다. 클럭이 높을수록 전력 소모가 늘어납니다. 재시작하면 적용됩니다.",
- "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "GPU 성능에는 Linux용 AMD amdgpu 드라이버가 필요합니다. 이 기기에서는 시스템이 클럭을 관리합니다."
+ "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "GPU 성능에는 Linux용 AMD amdgpu 드라이버가 필요합니다. 이 기기에서는 시스템이 클럭을 관리합니다.",
+ "Collectibles": "수집품",
+ "Each part of the story and each side quest: done or not done at once, or a step, a switch, a chest at a time.": "스토리의 각 부분과 서브 퀘스트: 한 번에 완료 또는 미완료로, 혹은 단계, 스위치, 상자 하나씩.",
+ "The Gold Skulltulas, pieces of heart and chests of each area, each found or not.": "각 지역의 황금 스컬튤라, 하트 조각, 상자. 각각 찾았는지 여부.",
+ "This page is drawn by a mod that is not running now: switch it on in the Mods tab.": "이 페이지를 그리는 모드가 지금 실행 중이 아닙니다. 모드 탭에서 켜세요."
 }

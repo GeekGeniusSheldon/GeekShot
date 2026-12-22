@@ -76,6 +76,11 @@ pub const BOOL64_STRIDE: u64 = 16;
 pub const BOOL64_ID: u64 = 0;
 /// A Bool64bitKey entry's value byte.
 pub const BOOL64_VALUE: u64 = 12;
+/// A Bool64bitKey entry's byte for the save: the save keeps the entries whose byte has [`BOOL64_SAVED_SET`], and a load
+/// sets it with the value (a game run: an entry with the value alone was not in the save, one with this alone was).
+pub const BOOL64_SAVED: u64 = 14;
+/// In that byte: set in the save.
+pub const BOOL64_SAVED_SET: u8 = 2;
 /// A Bool64bitKey container with more entries than this is torn or no container.
 pub const BOOL64_MAX: u32 = 1 << 20;
 

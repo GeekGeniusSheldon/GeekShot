@@ -5,7 +5,8 @@ import * as host from "longshot/settings-host";
 import type { SettingsHostDecl } from "longshot/settings-host";
 import { lang, t } from "longshot/i18n";
 import log from "longshot/log";
-import { laidOut } from "./view.ts";
+import { running } from "longshot/mods";
+import { LINK_MODS, laidOut } from "./view.ts";
 import type { Asking, Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 
@@ -81,3 +82,36 @@ export function withNote(d: SettingsHostDecl, s: { readonly notes?: readonly str
 }
 
 export const set = (d: SettingsHostDecl, v: number) => settle(d.key, host.set(d.key, v));
+
+// ---- the mods some links show with (layout.ts `withMod`) ----
+
+const upNow = () => LINK_MODS.map((id) => (running(id) ? "1" : "0")).join("");
+/** Whether each of LINK_MODS runs, a character each ("1" runs), as last looked at. */
+let modsUp = upNow();
+const modsHeard = new Set<() => void>();
+
+/** LINK_MODS looked at again (each frame the menu is open: a mod switched off in the Mods tab, or stopped by its
+ *  faults, takes its links with it); the pages that show them are told when one changed. */
+export function checkMods(): void {
+  const now = upNow();
+  if (now === modsUp)
+    return;
+  modsUp = now;
+  for (const f of modsHeard)
+    f();
+}
+
+/** For useSyncExternalStore: told when one of LINK_MODS starts or stops; `modsNow` the state, a character a mod. */
+export const modsSubscribe = (f: () => void) => {
+  modsHeard.add(f);
+  return () => {
+    modsHeard.delete(f);
+  };
+};
+export const modsNow = () => modsUp;
+
+/** Whether mod `id` runs, as last looked at (one no link shows with: true). */
+export function modRuns(id: string): boolean {
+  const i = LINK_MODS.indexOf(id);
+  return i < 0 || modsUp[i] === "1";
+}

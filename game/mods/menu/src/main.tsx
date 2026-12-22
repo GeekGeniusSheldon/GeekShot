@@ -13,22 +13,23 @@
 // TSX, compiled by the game as it loads it.
 
 import {
-  Box, ChoiceBase, Scroll, Slot, memo, mount, styles, useEffect, useMemo, useReducer, useRef, useState,
+  Box, ChoiceBase, Scroll, Slot, memo, mount, styles, useEffect, useFrame, useMemo, useReducer, useRef, useState,
+  useSyncExternalStore,
 } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
-import { Link, Page, PageBody, Pages, SubPage, Tabs } from "longshot/ui/kit";
+import { Link, Note, Page, PageBody, Pages, SubPage, Tabs } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
 import { event } from "longshot/mods";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
-import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf,
-  tabShown } from "./view.ts";
+import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, isChecklist, pageKeys, pageModOf,
+  pickOf, slotOf, sourceOf, tabShown } from "./view.ts";
 import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
-import { lay, st } from "./shared.ts";
+import { checkMods, lay, modRuns, modsNow, modsSubscribe, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
 import { BindingPage, ChecklistRows, POWER_KEYS, PageRows, PickRows } from "./rows.tsx";
 import { Asked, PowerQuestion, gameQuestion, usePowerSave } from "./questions.tsx";
@@ -52,6 +53,55 @@ function step(v: View, a: Act): View {
 
 /** The menu's event `goto`, heard by system/mods-tab (`system/menu:goto`). */
 const modsGoto = event<ModsPlace>("goto");
+
+// (a slot whose filler opens pages of its own in it (layout.ts `filler`): the title of the one it shows, by slot, as
+//  its event `slotPage` says; the header's Back asks it to go up one, as the menu's event `slotBack`)
+const slotTitles = new Map<string, string>();
+const slotHeard = new Set<() => void>();
+const slotBack = event<{ slot: string }>("slotBack");
+// (the slot page on screen, null none: the menu shut, another page, a search's results over it. A filler's page is
+//  mounted from its mod's start, whether or not its slot is drawn, so what it does only while it is seen goes by this)
+const slotShown = event<{ slot: string | null }>("slotShown");
+let slotNow: string | null = null;
+function tellSlot(slot: string | null) {
+  if (slot === slotNow)
+    return;
+  slotNow = slot;
+  slotShown.emit({ slot });
+}
+// (a menu started again shows none yet)
+slotShown.emit({ slot: null });
+for (const [slot, filler] of SLOT_FILLERS) {
+  event<{ slot: string; title: string | null }>(`${filler}:slotPage`).on((e) => {
+    // (a filler started again says so with its page's title: told what is on screen, as it missed it)
+    if (slotNow !== null)
+      slotShown.emit({ slot: slotNow });
+    if (e.slot !== slot || (slotTitles.get(slot) ?? null) === (e.title || null))
+      return;
+    if (e.title)
+      slotTitles.set(slot, e.title);
+    else
+      slotTitles.delete(slot);
+    for (const f of slotHeard)
+      f();
+  });
+}
+// (a filler stopped or switched off: its pages' titles go with it, so that the header's Back leaves its page rather than
+//  ask a mod that is not there to go up one)
+modsSubscribe(() => {
+  let gone = false;
+  for (const [slot, filler] of SLOT_FILLERS)
+    gone = (!modRuns(filler) && slotTitles.delete(slot)) || gone;
+  if (gone)
+    for (const f of slotHeard)
+      f();
+});
+const slotSubscribe = (f: () => void) => {
+  slotHeard.add(f);
+  return () => {
+    slotHeard.delete(f);
+  };
+};
 
 /** The page whose declarations a page shows (a binding's own page: the Bindings page's). */
 const readOf = (page: string) => (bindingOf(page) !== null ? "controls_page" : sourceOf(pickOf(page)?.page ?? page));
@@ -107,6 +157,9 @@ function PowerMenu({ go, submit }: { go: Go; submit: (p: Power) => void }) {
   );
 }
 
+/** A slot page's declarations: none. */
+const NO_DECLS: readonly SettingsHostDecl[] = [];
+
 /** The search a page has at its top: whether it is the page shown, and whether results show in its rows' place. */
 interface TabSearchProps {
   readonly on: boolean;
@@ -118,16 +171,18 @@ const UNSHOWN: TabSearchProps = { on: false, searching: false };
 
 /** A tab's page, or one a link opened (`title`): its declarations read and laid out once a generation while the menu is
  *  open (the page drawn before stays, whole, until they are), then its rows; `end` once it has them. `shown`: it is the
- *  page on screen, which the renderer is told (its rows kept: one row's read when it was told another). */
+ *  page on screen, which the renderer is told (its rows kept: one row's read when it was told another). A page a system
+ *  mod draws (layout.ts `slot`) has no declarations: its slot is its rows. */
 function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search }: { page: string; tab: boolean;
   label: string; shown: boolean; open: boolean; go: Go; end: UiNode; target?: string;
   search: TabSearchProps | null }): UiNode {
   const read = readOf(page);
-  const got = useDecls(open ? read : null, lay, pageKeys, shown);
+  const slot = slotOf(page);
+  const got = useDecls(open && !slot ? read : null, lay, pageKeys, shown);
   const kept = useRef<readonly SettingsHostDecl[] | null>(null);
   if (got)
     kept.current = got;
-  const decls = kept.current;
+  const decls = slot ? NO_DECLS : kept.current;
   const keys = useMemo(() => (decls ? pageKeys(decls, read) : []), [decls, read]);
   const select = useMemo(() => layoutOf(keys), [keys]);
   const layout = useRows(keys, select);
@@ -135,15 +190,33 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
     if (open && shown && decls)
       showing(keys);
   }, [keys, open, shown]);
+  const seen = open && shown && slot ? slot : null;
+  useEffect(() => {
+    if (seen === null)
+      return;
+    tellSlot(seen);
+    // (unless the page shown next told its own already)
+    return () => {
+      if (slotNow === seen)
+        tellSlot(null);
+    };
+  }, [seen]);
+  const inner = useSyncExternalStore(slotSubscribe, () => (slot ? slotTitles.get(slot) ?? null : null));
+  // (the mods the page's links show with, and the one its slot needs: running or not, as last looked at)
+  const up = useSyncExternalStore(modsSubscribe, modsNow);
+  const needs = pageModOf(page);
   if (!decls)
     return null;
   const pick = pickOf(page);
   const binding = bindingOf(page);
   const rows = page === ABOUT ? <About />
+    : slot && needs !== undefined && !modRuns(needs)
+      ? <Note tone="muted">{t("This page is drawn by a mod that is not running now: switch it on in the Mods tab.")}</Note>
+    : slot ? <Slot name={slot} />
     : pick ? <PickRows decls={decls} button={pick.button} go={go} />
     : binding !== null ? <BindingPage decls={decls} binding={binding} go={go} />
     : isChecklist(page) ? <ChecklistRows decls={decls} page={page} target={target} />
-    : <PageRows decls={decls} layout={layout} page={page} go={go} target={target} />;
+    : <PageRows decls={decls} layout={layout} up={up} page={page} go={go} target={target} />;
   const about = page === "debug" ? (
     <Link label={t("About")} focusKey={ABOUT}
       help={t("The third-party parts Longshot is built with, and their licences.")}
@@ -155,8 +228,9 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
       {/* (the page stays drawn under the results, hidden, so it is there at once when the search ends) */}
       <Box style={search?.searching ? own.gone : own.rows}>
         {tab ? rows : (
-          <SubPage back={t("Back")} title={decls.find((d) => d.kind === "page" && d.key === page)?.label ?? label}
-            onBack={() => go({ kind: "back" })}>{rows}</SubPage>
+          <SubPage back={t("Back")}
+            title={inner ?? decls.find((d) => d.kind === "page" && d.key === page)?.label ?? label}
+            onBack={() => (inner && slot ? slotBack.emit({ slot }) : go({ kind: "back" }))}>{rows}</SubPage>
         )}
         {about}
       </Box>
@@ -230,6 +304,11 @@ function Menu() {
   }, []);
   const searching = useSearching();
   const { menuOpen } = useMenu();
+  // (the mods some links show with, looked at each frame the menu is open: one switched off or stopped takes them away)
+  useFrame(() => {
+    if (menuOpen)
+      checkMods();
+  });
   const status = useStatus();
   const save = usePowerSave(view.power, menuOpen, status, go);
   // (the Command palette shortcut pressed in play opened the menu: its palette, the Mods tab's Commands page)

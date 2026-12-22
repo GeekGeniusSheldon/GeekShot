@@ -1114,7 +1114,9 @@ mod tests {
                 else {
                     panic!("{code} is no inventory edit")
                 };
-                Self::guest(|g| game_core::debug::inventory_edit(g, item, op));
+                Self::guest(|g| {
+                    game_core::debug::inventory_edit(g, item, op);
+                });
             }
         }
     }

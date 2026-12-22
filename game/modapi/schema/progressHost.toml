@@ -1,0 +1,244 @@
+# The module "longshot/progress-host": the Progress and Collectibles pages' data and edits, for the system mod that draws
+# them (game/mods/debug-progress, TypeScript). Game side: api::services::progress_host over the catalog the debug-progress crate makes
+# from the player's RomFS (game/crates/debug-progress, kept in the game folder's cache/debug-progress/) and game_core::flags; the fake
+# game reads the same from the RomFS a test serves. System only: its permission, progress.host, is refused for a player's
+# mod. Data only: the mod draws everything (docs/dev/reference/debug-progress.md).
+
+[namespace]
+name = "progressHost"
+module = "longshot/progress-host"
+since = "0.1"
+doc = """The story's progress and the collectibles of the save being played, for Longshot's own Progress and \
+Collectibles pages (the system mod `system/debug-progress`): what the pages list (`catalog`: the chapters with the quest log's \
+words, the story's parts and the side quests, every chest, Gold Skulltula and piece of heart by area, every text in the \
+player's language), made once from the player's own game files and kept in the game folder's `cache/debug-progress/`; each \
+listed flag's value now and each group's state (`values`); and the changes (`set` one flag, `group` a whole part done \
+or not done). The engine says when any of it moved (`changed`), so the pages never poll. Needs `progress.host`, which \
+only Longshot's own system mods may hold. A change is made only while a save is played (`state().play`); the game takes \
+a switch or a chapter's step at its next update."""
+ts_types = """
+/** The flags the pages list, as columns (a flag is its index in each): its name in the game (a placement's flag has
+ *  none: ""), its kind as one letter (`b` a switch, `i` a count, `e` a chapter's step, `B` a placement's switch), and
+ *  its home: where the game uses it most, its index in `places` (where it is set, else where a cutscene's or a talk's
+ *  flow names it, else where it is read), -1 none. What sets it there and its other places: `uses`. */
+export interface ProgressHostFlags {
+  readonly name: readonly string[];
+  readonly kind: string;
+  readonly home: readonly number[];
+}
+/** What sets a flag at its home and where else the game uses it (`uses`). */
+export interface ProgressHostUse {
+  /** An actor's logic and its actor (`ActorLogicTreasureBox`, `HoldActorObserverBySensorHitInfo(Player)`), or a logic
+   *  module (`Gimmick_TreasureBoxAppear_Any_Magic`); "" when nothing there sets it. */
+  readonly by: string;
+  /** Its other places, in `places` (four at most). */
+  readonly also: readonly number[];
+}
+/** A chapter of the story or of a side quest: its flag, its title and its steps in the quest log's words. */
+export interface ProgressHostChapter {
+  readonly flag: number;
+  readonly title?: string;
+  readonly steps: readonly { readonly name: string; readonly done?: string; readonly next?: string }[];
+}
+/** A part of the story or a side quest. Every number is an index: into `chapters`, `flags` or `chests`. */
+export interface ProgressHostGroup {
+  readonly key: string;
+  /** Its label in English. */
+  readonly label: string;
+  /** Its name in the player's language: its area's, when the two are one thing (a dungeon's). */
+  readonly name?: string;
+  readonly side: boolean;
+  /** The chapters it moves: to the step it ends at, back to the step it rests at not done. */
+  readonly steps: readonly { readonly chapter: number; readonly to: number; readonly from: number }[];
+  /** Its switches, set done and cleared not done. */
+  readonly flags: readonly number[];
+  /** Its chests: those that matter are opened done. */
+  readonly chests: readonly number[];
+  /** The chests elsewhere that give one of its rewards (the overworld's, or in another part's maps). */
+  readonly opens: readonly number[];
+  /** What Link has after it, by the items' actor names. */
+  readonly rewards: readonly string[];
+  /** Its other named flags, listed to set by hand. */
+  readonly shown: readonly number[];
+}
+export interface ProgressHostChest {
+  readonly flag: number;
+  /** What it gives, by the game's actor name (`""` not known). */
+  readonly item: string;
+  /** Its area's folder. */
+  readonly area: string;
+  /** Its map (`HyruleField_Child`) and where it stands there (`x, y, z`), when the map gives it. */
+  readonly map?: string;
+  readonly at?: string;
+  /** It gives a key item, or a dungeon's key, map or compass. */
+  readonly matters: boolean;
+  /** Its row gives what it holds when ticked and takes it back when unticked (an item, an amount of a counted one, a
+   *  dungeon's key, map or compass, a piece of heart); left out when it holds nothing the pages give. */
+  readonly gives?: true;
+}
+export interface ProgressHostArea {
+  readonly folder: string;
+  /** Its name in the player's language. */
+  readonly name: string;
+  readonly chests: readonly number[];
+  /** Its Gold Skulltulas and pieces of heart: each one lying in the world (its placement's flag, and where it is there,
+   *  `x, y, z`), and each piece of heart given as a reward (the switch its map marker names: a mini-game's prize, a
+   *  scrub's sale; no place). A piece of heart in a chest is its chest. */
+  readonly placed: readonly {
+    readonly flag: number; readonly kind: "skulltula" | "heart"; readonly map: string; readonly at?: string;
+  }[];
+}
+/** What the pages list, made from the player's game files. */
+export interface ProgressHostCatalog {
+  readonly flags: ProgressHostFlags;
+  readonly chapters: readonly ProgressHostChapter[];
+  readonly groups: readonly ProgressHostGroup[];
+  readonly chests: readonly ProgressHostChest[];
+  readonly areas: readonly ProgressHostArea[];
+  /** The items' names in the player's language, by their actor names. */
+  readonly items: { readonly [actor: string]: string };
+  /** The other named flags (in `flags`), no group's, chest's or collectible's: the areas seen, the events played, the
+   *  talks had; to sort by their names' families and set by hand. */
+  readonly rest: readonly number[];
+  /** The places the game uses the flags at, by their files' names: a room's or an area's logic
+   *  (`ForestTemple_Level_Room_12`), a cutscene's flow (`Dm_ForestTemple_0010`), a talk's (`Npc_Hylia_003_Adult`). */
+  readonly places: readonly string[];
+  /** The places that are event flows (a cutscene's, a talk's, an event's), in `places`; the others are logic files. */
+  readonly flows: readonly number[];
+  /** The prizes no chest gives (a mini-game's, a reward of tokens): each its switch (in `flags`, which a row ticked
+   *  gives it by and unticked takes it back) and the items it gives by their actor names; an upgrade's are its sizes,
+   *  smallest first, of which it gives the next one up. */
+  readonly prizes: readonly { readonly flag: number; readonly items: readonly string[]; readonly upgrade?: true }[];
+}
+/** The values now: each flag's (a chapter's as its step's index; null not known: no save, or the save has no entry
+ *  of it), and each group's state (0 not done: as a new game has it; 1 part done; 2 done: its chapters at the step it
+ *  ends at, or past it; -1 not known). */
+export interface ProgressHostValues {
+  readonly flags: readonly (number | null)[];
+  readonly groups: readonly number[];
+  /** The edits asked and not made yet (made at Link's next updates, one an update). */
+  readonly waiting: number;
+  /** Why the last edit asked was not made, none of it (a save loaded before it could be, no inventory to read, a bottle
+   *  to take back with none empty, the Debug tools turned off), until the next edit is asked; null when it was. */
+  readonly refused: string | null;
+  /** How many changes of the edits made the game did not take (0 almost always), until the next edit is asked. */
+  readonly missed: number;
+}
+"""
+
+[[function]]
+name = "state"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """Whether the catalog is ready (`ready`), still being made (`reading`: the first time, about a second after the \
+first ask, from the game files; later from the cache, once those files are read to be the same), or why there is none (`why`, a sentence to show); whether a save \
+is played, so a change can be made (`play`); whether the Debug tools are on, which every change needs \
+(`tools`). Asks for nothing itself, and reads no file: the catalog is first made at `catalog()`, or once the Insert \
+menu is open with the Debug tools on."""
+returns = { type = "value", doc = "`{ ready, reading, why, play, tools }`." }
+ts = "state(): { ready: boolean; reading: boolean; why: string | null; play: boolean; tools: boolean }"
+
+[[function]]
+name = "catalog"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """What the pages list (`ProgressHostCatalog`), frozen; null until it is ready (`state()`). The first ask starts \
+making it, on a thread of its own: from the cache when it was made before from these very files (a mod's file of the \
+same size is another) for this language, else from the game files. A file that cannot be read or understood makes none, \
+and `state().why` names it."""
+returns = { type = "value", doc = "The catalog, or null." }
+ts = "catalog(): ProgressHostCatalog | null"
+
+[[function]]
+name = "values"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """Each listed flag's value now and each group's state, read from the save being played (a change made counts \
+as made until the game has taken it). Null until the catalog is ready. Read it when a page opens, after a change, and \
+when `changed` fires."""
+returns = { type = "value", doc = "`{ flags, groups, waiting, refused, missed }` (`ProgressHostValues`), or null." }
+ts = "values(): ProgressHostValues | null"
+
+[[function]]
+name = "uses"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """What sets each of `flags` at its home and where else the game uses it, in their order: what a page's rows say of them, asked for the rows shown (the catalog leaves it out, to be read in one call)."""
+params = [
+  { name = "flags", type = "value", doc = "The flags, by their indices in the catalog's `flags` (4096 at most)." },
+]
+returns = { type = "value", doc = "`ProgressHostUse` for each." }
+throws = ["ArgumentError"]
+ts = "uses(flags: readonly number[]): readonly ProgressHostUse[]"
+
+[[function]]
+name = "set"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """One listed flag set: a switch or a placement's flag to 0 or 1, a counter to a count, a chapter to one of its \
+steps by its index; a switch that stands for something (a chest's content, a prize, a Gold Skulltula's token, a piece \
+of heart) gives it as it is set and takes it back as it is cleared, with what comes with it (the Bow's quiver and arrows, \
+the Goron's Bracelet that Bombs need unless the story gave it), unless `gifts` is false. Asked now and made at Link's next update, the flag \
+and what it gives together, on the save and the inventory as they are then, or none of it (`values().refused` says \
+why); until then `values()` gives the value asked. True once asked (or already so); false when no save is played, the \
+Debug tools are off, or too many edits wait. A flag the game's data has no entry of is refused \
+when made, and so is every edit still waiting as a map or a save loads, or as an input recording runs. One asked \
+while another waits is planned as if that one were made, and is refused with it."""
+params = [
+  { name = "flag", type = "int", doc = "The flag, by its index in the catalog's `flags`." },
+  { name = "value", type = "int", doc = "Its value: 0 or 1, a count, or a step's index." },
+  { name = "gifts", type = "bool", doc = "Give or take back what it stands for too. False: the flag alone." },
+]
+returns = { type = "bool", doc = "True once asked." }
+throws = ["ArgumentError"]
+
+[[function]]
+name = "group"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """A part of the story or a side quest made done or not done: its chapters moved on to the step it ends at (never \
+back from a later one) or back to the step before it (never on from an earlier one), its switches, its chests that \
+matter and its rewards' chests set or cleared, each giving or taking back what it stands for as `set` does, its rewards \
+given or taken (a counted one, a bottle, only as the part becomes done or a done part is undone), the chapters that wait \
+for one of its chapters moved as the game's own end of it moves them. With `gifts` false only its flags are changed: \
+nothing is given or taken. A switch a new game starts with on is switched on \
+again not done, and left as it is done. One edit, made at Link's next update as `set`'s \
+is, or refused with none of it made; a gift the game refuses all the same leaves its switch as it was, and `values().missed` \
+counts it. The count of changes asked; 0 when it is as asked already, or the edit could not be asked (the Debug \
+tools off, too many waiting); -1 when no save is played."""
+params = [
+  { name = "group", type = "int", doc = "The group, by its index in the catalog's `groups`." },
+  { name = "done", type = "bool", doc = "Done (else not done)." },
+  { name = "gifts", type = "bool", doc = "Give or take back what its flags stand for, and its rewards, too. False: its flags alone." },
+]
+returns = { type = "int", doc = "The changes asked, 0, or -1." }
+throws = ["ArgumentError"]
+
+[[function]]
+name = "watch"
+since = "0.1"
+permission = "progress.host"
+contexts = ["mod"]
+doc = """A page of the mod's is shown (true) or no longer (false): while one is, and the Insert menu is open with the \
+Debug tools on, the game makes the catalog (the first time) and looks for changes to tell (`changed`). Counted for \
+each mod: each true needs its false, and a mod that stops shows none."""
+params = [{ name = "shown", type = "bool", doc = "Shown (else no longer)." }]
+
+[[event]]
+name = "changed"
+since = "0.1"
+permission = "progress.host"
+phase = "acquire"
+order = 44
+payload = "ProgressHostChanged"
+doc = """The catalog became ready (or could not be made), a save was loaded or left, the Debug tools were turned on or \
+off, an edit was made or refused, or a listed flag's value moved: read `state()`, then `values()` (and `catalog()` the \
+first time) again. Looked at every 15 frames (four times a second at 60 fps) while a page watches (`watch(true)`) and \
+the Insert menu is open: with the Debug tools on (which is also when the catalog is first made), or once as they are \
+turned off, to tell it; nothing otherwise. Delivered at the acquire phase, only to mods holding `progress.host`."""

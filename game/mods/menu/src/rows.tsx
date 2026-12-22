@@ -17,7 +17,7 @@ import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE
   countPageOf, drsMinChoices, drsMinStops, effectiveDrsMin, fitHelp, helpOf, micTexts, modBindingOf, ownedOf, pageKeys,
   pageLines, pickPage, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
-import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
+import { lay, modRuns, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 import { isModsKeybind } from "./mods.ts";
 
@@ -850,9 +850,9 @@ const own = styles({
 });
 
 /** A page's rows, its headings made sections; a section with no row shown is left out. Laid out again only when
- *  `layout` (what of the rows is shown: the menu's useRows) or the microphone test changed; each line reads its own
- *  row. */
-function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostDecl[]; layout: string;
+ *  `layout` (what of the rows is shown: the menu's useRows), `up` (which mods its links show with run: shared.ts
+ *  modsNow) or the microphone test changed; each line reads its own row. */
+function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostDecl[]; layout: string; up: string;
   page: string; go: Go; target?: string }) {
   const out: UiNode[] = [];
   let section: UiNode[] | null = null;
@@ -873,7 +873,7 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
   const hasDlss = decls.some((d) => d.key === "dlss");
   // (the Bindings page's Mods section leaves out the keybinds that are rows of the page: the shortcuts)
   const rowKeys = new Set(decls.filter((d) => d.kind === "keybind").map((d) => `${d.mod}:${d.key}`));
-  for (const l of pageLines(decls, page, keptRow)) {
+  for (const l of pageLines(decls, page, keptRow, modRuns)) {
     if ("heading" in l) {
       flush();
       section = [];

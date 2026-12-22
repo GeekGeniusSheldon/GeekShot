@@ -338,9 +338,11 @@ pub fn queued_actions() -> usize {
     lock(&QUEUED).len()
 }
 
-/// The queued actions dropped (no save to edit).
+/// The queued actions dropped (no save to edit, or the Debug tools gone off), and the Progress pages' edits waiting
+/// with them ([`crate::edits`]): what those already made left is still put right (a save or a map loading drops it).
 pub fn clear_queued_actions() {
     lock(&QUEUED).clear();
+    crate::edits::drop_waiting("no save to edit, or the Debug tools went off");
 }
 
 /// The live input file's action (test runs), taken at Link's next update after the Debug tab's.
@@ -637,7 +639,9 @@ impl Tools {
         self.travel.refresh_map(g, now);
         let action = Action::from_code(code);
         match action {
-            Some(Action::Inventory { item, op }) => inventory_edit(g, item, op),
+            Some(Action::Inventory { item, op }) => {
+                inventory_edit(g, item, op);
+            }
             Some(Action::AgeSwitch) => {
                 // (the asker's: Link's age now, not its sample's; already the age wanted, nothing to flip)
                 let child = GameData::current().and_then(|m| m.bool(SEQ_IS_CHILDHOOD));
@@ -666,6 +670,12 @@ impl Tools {
             Some(Action::PouchEdit(code)) => edit_pouch(g, code),
             Some(Action::SetHour(h)) => set_time(g, h),
             Some(Action::Mark | Action::Return) | None => {}
+        }
+        // (the Progress pages' next edit: its flags and gifts together, on the inventory as it is now. Not at an update
+        // that took an action: the game takes a change at its next update, so the edit would start from the counts
+        // before the Inventory's change, and one bottle or bag would be taken or given twice)
+        if action.is_none() {
+            crate::edits::apply_next(g);
         }
         host_sys::movie::action_taken(taken); // (recording: the action at its frame)
         let marking = action == Some(Action::Mark);
@@ -1416,57 +1426,59 @@ pub fn edit_pouch(g: &mut GuestCtx<'_>, code: i32) {
 /// quantity), an item unlocked (one) or relocked (all), or a quantity changed. An unlock of a thing Link holds, or a
 /// relock of one he holds not, does nothing. A mask returns whichever mask is in
 /// the shared slot first, and is added as `Item_Mask_X`, as the shop does, and removed under whichever spelling holds
-/// it.
-pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
-    let Some(&name) = travel::INVENTORY_ITEMS.get(item) else { return };
+/// it. Whether the game took it (one that asks for what is so already counts; a bottle in use is not taken).
+pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) -> bool {
+    let Some(&name) = travel::INVENTORY_ITEMS.get(item) else { return false };
     if name == travel::RUPEE_ITEM {
         if op >= 128 || op == 64 {
-            return;
+            return op == 64;
         }
         let Some(cap) = travel::rupee_cap() else {
             log::info("cheats: rupees: the wallet's size isn't set yet (PlayerStatus.MaxRupee), edit refused");
-            return;
+            return false;
         };
-        let Some(have) = travel::rupee_balance() else { return };
+        let Some(have) = travel::rupee_balance() else { return false };
         let delta = op as i32 - 64;
         let target = (have + delta).clamp(0, cap);
         if target == have {
-            return;
+            return true;
         }
         // Queue through the game's Int adder so both live rupees and the save copy update (#2717).
         if GameData::current()
             .is_none_or(|m| m.add_int_queued(g, crate::layout::player::FLAG_RUPEES, target - have).is_err())
         {
             log::info("cheats: rupees: Int adder unavailable");
-            return;
+            return false;
         }
         log::info(&format!("cheats: inventory {name} {delta:+} (had {have}, target {target})"));
-        return;
+        return true;
     }
     let have = travel::item_count(g, name);
     let n = |v: Option<i32>| v.unwrap_or(-1);
     if let Some(song) = travel::song_flag(name) {
         let Some(have) = have.filter(|_| matches!(op, INVENTORY_TOGGLE | INVENTORY_UNLOCK | INVENTORY_RELOCK)) else {
-            return;
+            return false;
         };
         if (op == INVENTORY_UNLOCK && have != 0) || (op == INVENTORY_RELOCK && have == 0) {
-            return;
+            return true;
         }
         let mgr = GameData::current();
+        // (a song forgotten here is no save loaded: the items' watch is told)
+        crate::items::note_edit(crate::items::Edited::Switch(song), have == 0);
         // the game's own setter alone, which queues the value in play and the save's copy for its next update: with the
         // value in play written here first, the game would drop the queued change and the save's copy with it
         if mgr.is_none_or(|m| m.set_bool_queued(g, song, have == 0).is_err()) {
             log::info(&format!("cheats: song {name}: learned flag unavailable"));
-            return;
+            return false;
         }
         log::info(&format!(
             "cheats: song {name} {} (had {have}, from the game's next update)",
             if have != 0 { "relocked" } else { "unlocked" },
         ));
-        return;
+        return true;
     }
     let alias = travel::mask_alias(name);
-    let Some(have) = have else { return };
+    let Some(have) = have else { return false };
     let mut delta = if op == INVENTORY_TOGGLE {
         if have > 0 { -have } else { 1 }
     } else if op == INVENTORY_UNLOCK {
@@ -1479,7 +1491,7 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
         0
     };
     if delta == 0 {
-        return;
+        return true;
     }
     if alias.is_some() && delta > 0 {
         // return whichever mask is in the slot first
@@ -1496,8 +1508,7 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     }
     if name == travel::BOTTLE_ITEM && delta < 0 {
         // (the slots: the game's pouch can't take a bottle away)
-        let _ = travel::bottles_remove(g, -delta);
-        return;
+        return travel::bottles_remove(g, -delta) == Some(-delta);
     }
     let mut result = None;
     match &alias {
@@ -1518,6 +1529,7 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
         n(travel::item_count(g, name)),
         n(result)
     ));
+    crate::items::pouch_took(result)
 }
 
 // ---- the engine callbacks ----

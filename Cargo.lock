@@ -115,6 +115,7 @@ dependencies = [
  "binds",
  "code-mods",
  "content",
+ "debug-progress",
  "game-core",
  "game-files",
  "game-sites",
@@ -1321,6 +1322,17 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "debug-progress"
+version = "0.1.0"
+dependencies = [
+ "content",
+ "host-sys",
+ "progress",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "der"

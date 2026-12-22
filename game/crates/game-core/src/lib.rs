@@ -32,6 +32,7 @@ pub mod bridge;
 pub mod camera;
 pub mod controls;
 pub mod debug;
+pub mod edits;
 pub mod heart_gauge;
 pub mod heart_protection;
 pub mod hud;

@@ -562,6 +562,15 @@ fields = [
 ]
 
 [[record]]
+name = "ProgressHostChanged"
+since = "0.1"
+doc = "What `progressHost.changed` carries."
+fields = [
+  { name = "ready", type = "bool", doc = "The catalog is ready (`state().ready`)." },
+  { name = "play", type = "bool", doc = "A save is played (`state().play`)." },
+]
+
+[[record]]
 name = "PermissionChanged"
 since = "0.1"
 doc = "What `permissions.changed` carries: a permission of the mod's the player granted or took back."

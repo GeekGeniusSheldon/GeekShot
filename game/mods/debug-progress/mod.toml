@@ -1,0 +1,17 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/debug-progress"
+name = "Debug progress"
+description = "The Cheats' Progress and Collectibles pages: each part of the story and each side quest done, not done or step by step, and every chest, Gold Skulltula and piece of heart by area."
+author = "Longshot"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+# progress.host: the pages' catalog, the save's values and the changes; ui.settings: the pages are drawn in the menu's
+# slots.
+permissions = ["progress.host", "ui.settings"]
+system = { enabled = "always", required = false }
+
+[game]
+builds = ["*"]

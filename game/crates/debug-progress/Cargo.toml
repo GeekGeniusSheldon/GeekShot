@@ -1,0 +1,23 @@
+[package]
+name = "debug-progress"
+description = "The Progress and Collectibles pages' catalog: the game's saved flags read from the player's own RomFS, named, grouped into the story's parts and side quests, and the changes a group done or undone makes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (the game's own formats: BYML, SARC, MSBT and their plain texts)
+content.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# (content links the host; its tests run over the stand-in one)
+host-sys = { workspace = true, features = ["fake"] }
+# (the Progress window's catalogue, which the parts' table must agree with: groups.rs)
+progress.workspace = true
+
+[lints]
+workspace = true

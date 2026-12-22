@@ -1617,8 +1617,8 @@ pub const BOTTLE_ITEM: &str = "Item_Bottle";
 pub const BOTTLE_SLOTS: [&str; 5] = ["BottleA", "BottleB", "BottleC", "BottleD", "BottleE"];
 /// An Int whose name is not known: the bottles held.
 pub const BOTTLES_HELD: u32 = 0x8a5e_eacf;
-/// The item buttons' Enums, each naming a bottle by its slot when one is on it.
-const BOTTLE_BUTTONS: [&str; 2] = ["PlayerStatus.AssignableItem.Child", "PlayerStatus.AssignableItem.Adult"];
+/// The item buttons' Enums (each age's), naming the item on it, a bottle by its slot.
+pub(crate) const ITEM_BUTTONS: [&str; 2] = ["PlayerStatus.AssignableItem.Child", "PlayerStatus.AssignableItem.Adult"];
 
 /// The five slots: a bottle there, what is in it (the hash of its name), and the slot it was in when read (`None`:
 /// none, taken).
@@ -1658,6 +1658,12 @@ impl Bottles {
     pub fn empty(&self) -> i32 {
         let empty = name_hash("Empty");
         (0..5).filter(|&i| self.valid[i] && self.item[i] == empty).count() as i32
+    }
+
+    /// The slots with no bottle.
+    #[must_use]
+    pub fn free(&self) -> i32 {
+        self.valid.iter().filter(|v| !**v).count() as i32
     }
 
     /// Takes up to `n` empty bottles, one at a time: the last empty one goes, and the last bottle held moves into its
@@ -1724,7 +1730,7 @@ pub(crate) fn bottles_remove(g: &mut GuestCtx<'_>, n: i32) -> Option<i32> {
                 fail(mgr.set_bool_queued(g, bottle_flag(i, "IsValid"), now.valid[i]));
             }
         }
-        for button in BOTTLE_BUTTONS {
+        for button in ITEM_BUTTONS {
             let Some(on) = mgr.number(FlagKind::Enum, name_hash(button)) else { continue };
             let Some(i) = (0..5).find(|&i| on == i64::from(name_hash(BOTTLE_SLOTS[i]))) else { continue };
             // (where slot i's bottle is now)

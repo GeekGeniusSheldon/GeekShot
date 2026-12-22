@@ -316,7 +316,7 @@ fn int_adder_present() -> bool {
 
 /// [`flag_write`] within a frame's writes: a counter's difference taken from its value in `counters` (what a write or
 /// undo earlier this frame queued for it), and the value it is given recorded there. A difference beyond the adder's 32
-/// bits (any i32 to any i32: up to 2^32 - 1) is given in parts, each within them, every value between in the range.
+/// bits is given in parts ([`int_parts`](game_core::flags::int_parts)).
 fn flag_write_in(hash: u32, kind: FlagKind, value: i64, counters: &mut Counters) -> bool {
     let Some(mgr) = game_core::flags::GameData::current() else { return false };
     match kind {
@@ -329,18 +329,16 @@ fn flag_write_in(hash: u32, kind: FlagKind, value: i64, counters: &mut Counters)
                 return false;
             }
             let Some(now) = counter_now(hash, counters) else { return false };
-            let mut left = value - now;
-            while left != 0 {
-                let part = left.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-                #[allow(clippy::cast_possible_truncation, reason = "clamped to i32's range")]
-                if mgr.add_int_queued(&mut game_core::call::OwnThread, hash, part as i32).is_err() {
+            let mut at = now;
+            for part in game_core::flags::int_parts(value - now) {
+                if mgr.add_int_queued(&mut game_core::call::OwnThread, hash, part).is_err() {
                     // (the parts given are queued: the counter is where they left it)
-                    if left != value - now {
-                        counters.insert(hash, value - left);
+                    if at != now {
+                        counters.insert(hash, at);
                     }
                     return false;
                 }
-                left -= part;
+                at += i64::from(part);
             }
             counters.insert(hash, value);
             true
@@ -997,7 +995,7 @@ fn magic_home_of(actor: u64) -> Option<u64> {
 
 /// Link's heart gauge told his heart containers were written: it takes them as the game's own action has it do when a
 /// heart is given (`game_core::heart_gauge`), where a write of the flags alone left it drawing what it held.
-fn hud_hearts_refresh() {
+pub(super) fn hud_hearts_refresh() {
     match game_core::heart_gauge::refresh(&mut game_core::call::OwnThread) {
         Ok(true) => {}
         Ok(false) => {

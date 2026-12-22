@@ -17,6 +17,8 @@ host-sys = { workspace = true, optional = true }
 game-core = { workspace = true, optional = true }
 game-sites = { workspace = true, optional = true }
 content = { workspace = true, optional = true }
+# (the Progress pages' catalog from the player's RomFS, and a group's plan: services::progress_host)
+debug-progress = { workspace = true, optional = true }
 mods-stamp = { workspace = true, optional = true }
 # (which mods bring code and which files: the builder's rule too)
 code-mods = { workspace = true, optional = true }
@@ -56,6 +58,7 @@ runtime = [
     "dep:game-core",
     "dep:game-sites",
     "dep:content",
+    "dep:debug-progress",
     "dep:mods-stamp",
     "dep:code-mods",
     "dep:mod-store",

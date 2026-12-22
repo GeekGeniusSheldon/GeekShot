@@ -27,7 +27,10 @@ export type Entry =
       readonly count?: string;
       /** With shownWith: the link shows while that row is shown, whatever its value (Ray tracing settings, while the
        *  Ray tracing row is: the GPU can trace rays) */
-      readonly whateverValue?: boolean }
+      readonly whateverValue?: boolean;
+      /** A mod's id: the link shows only while that mod runs (Progress and Collectibles, the pages system/debug-progress
+       *  draws: off in the Mods tab, or stopped, they are gone, and a page of theirs open shows that it is) */
+      readonly withMod?: string }
   | Placed & { readonly own: "microphone_level" | "no_recordings" | "mod_bindings" | "fixed_keys" };
 
 /** A tab of the strip, or a page a link opens: its id, its title (a key in English), its own lines. */
@@ -40,6 +43,14 @@ export interface Panel {
   /** A page that holds a tab's section: the rows whose place names that tab and section are laid out on this page, and
    *  the rows placed after or before one of them (view.ts laidOut). A row's place stays as its mod declares it. */
   readonly from?: { readonly tab: string; readonly section: string };
+  /** A page a system mod draws: the name of the menu's slot it fills, under the page's title (the Cheats' Progress and
+   *  Collectibles, system/debug-progress). */
+  readonly slot?: string;
+  /** The mod that fills `slot`, when it opens pages of its own in it (a part of the story): it tells the menu each
+   *  one's title as its event `slotPage` ({ slot, title }; null: back at its top), which the header shows; the header's
+   *  Back (and the Back key) then asks it to go up a page, as the menu's event `slotBack` ({ slot }), and leaves the
+   *  page only from its top. */
+  readonly filler?: string;
 }
 
 /** The tabs, in the strip's order (the Mods tab's body is system/mods-tab's slot). */
@@ -169,6 +180,13 @@ export const PAGES: readonly Panel[] = [
   { key: "cheats", label: "Cheats", entries: [
     { link: "inventory", opens: "inventory", label: "Inventory", after: "debug_tools", shownWith: "debug_tools",
       help: "What Link has: his equipment, items, masks, upgrades and quest things, each to give, take or count." },
+    // (the story's parts and the collectibles, pages the system mod system/debug-progress draws in this menu's slots)
+    { link: "debug_progress", opens: "debug_progress", label: "Progress", after: "inventory", shownWith: "debug_tools",
+      withMod: "system/debug-progress",
+      help: "Each part of the story and each side quest: done or not done at once, or a step, a switch, a chest at a time." },
+    { link: "debug_collectibles", opens: "debug_collectibles", label: "Collectibles", after: "debug_progress", shownWith: "debug_tools",
+      withMod: "system/debug-progress",
+      help: "The Gold Skulltulas, pieces of heart and chests of each area, each found or not." },
     { heading: "link", label: "Link" },
     { heading: "movement", label: "Movement" },
     { heading: "world", label: "World" },
@@ -197,6 +215,8 @@ export const PAGES: readonly Panel[] = [
     { heading: "songs", label: "Songs" },
     { heading: "other", label: "Other" },
   ] },
+  { key: "debug_progress", label: "Progress", slot: "debug_progress", filler: "system/debug-progress", entries: [] },
+  { key: "debug_collectibles", label: "Collectibles", slot: "debug_collectibles", entries: [] },
 ];
 
 /** The picking buttons whose row shows the value of the choice they pick from, by the button's key: its page checks

@@ -185,6 +185,9 @@ async function started(game: Game, decls: readonly Record<string, unknown>[]) {
   await drawn(game);
 }
 
+/** The system mod whose pages the Cheats' Progress and Collectibles links open. */
+const PROGRESS = "system/debug-progress";
+
 /** Frames enough for a change the menu did not make (the renderer's own) to be pushed and drawn. */
 const reread = (game: Game) => game.frames(3);
 
@@ -497,7 +500,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [
-    "debug_tools", "> inventory", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed",
+    "debug_tools", "> inventory", "> debug_progress", "> debug_collectibles", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed",
     "fast_forward_toggle", "fast_forward_speed", "switch_age",
     "# movement", "no-clip_flight", "double-tap_to_fly", "free_camera", "mark_position", "return_to_mark", "# world", "set_time",
     "clock_hour", "teleport", "teleport_to",
@@ -2705,6 +2708,8 @@ export default {
 
   "Cheats: one row while they are off, the others at once when they are on; Autosave on Debug": async (game: Game,
     assert: Assert) => {
+    // (the mod Progress and Collectibles need running, so their links show with the cheats)
+    game.addMod("../debug-progress");
     // (each row's shownIf, as the fake game's rows take it)
     const decls = menuDecls(game).map((d) => d.page === "cheats" && d.key !== "debug_tools"
       ? { ...d, hideWhen: "debug_tools == 0" } : d);
@@ -2734,8 +2739,8 @@ export default {
     assert.equal(focusedKey(game), "debug_tools", "and the focus on it");
     await show(true);
     const [enable, ...rest] = wantKeys("cheats");
-    assert.deepEqual(drawnKeys(game), ["@back", enable, "inventory", ...rest],
-      "on: the inventory's link and every cheat, without leaving the page");
+    assert.deepEqual(drawnKeys(game), ["@back", enable, "inventory", "debug_progress", "debug_collectibles", ...rest],
+      "on: the inventory's, progress' and collectibles' links and every cheat, without leaving the page");
     await focusOn(game, "free_camera");
     await show(false);
     assert.deepEqual(drawnKeys(game), ["@back", "debug_tools"], "off again");
@@ -2743,6 +2748,72 @@ export default {
     game.ui.nav("back");
     await drawn(game);
     assert.equal(focusedKey(game), "cheats", "Back to the link");
+  },
+
+  "Progress and Collectibles show only while system/debug-progress runs; its page open as it stops says so, and Back leaves": async (game: Game, assert: Assert) => {
+    const progress = game.addMod("../debug-progress");
+    assert.equal(progress.id, PROGRESS);
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    assert.ok(game.ui.query({ focusKey: "debug_progress" }) && game.ui.query({ focusKey: "debug_collectibles" }), "running: both links");
+    await openLink(game, "debug_progress");
+    const NOTE = /not running now/;
+    assert.ok(!shows(game, NOTE), "running: its slot, no note");
+    progress.stop();
+    await drawn(game);
+    assert.ok(shows(game, NOTE), "stopped: the page says so");
+    assert.ok(shows(game, "Progress"), "the page's title: the menu's own");
+    game.ui.nav("back");
+    await drawn(game);
+    assert.equal(focusedKey(game), "debug_tools", "Back left the page, to the Cheats' (its link gone)");
+    assert.ok(!game.ui.query({ focusKey: "debug_progress" }) && !game.ui.query({ focusKey: "debug_collectibles" }),
+      "stopped: both links gone");
+  },
+
+  "search: a link to a mod's page is found while the mod runs, and no more once it stopped as the results show": async (
+    game: Game, assert: Assert) => {
+    const progress = game.addMod("../debug-progress");
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await drawn(game);
+    const results = () => drawnKeys(game).filter((k) => k.startsWith("@result:")).map((k) => k.slice(8));
+    game.ui.change(input(game, "@search"), "collectibles");
+    await game.frames(300);
+    await drawn(game);
+    assert.ok(results().includes("debug_collectibles"), `running: its link: ${results()}`);
+    progress.stop();
+    await game.frames(300);
+    await drawn(game);
+    assert.ok(!results().includes("debug_collectibles"), `stopped, the same words: ${results()}`);
+  },
+
+  "a mod's slot page is told to be on screen while it is, and not while the menu is shut or another page is up": async (game: Game, assert: Assert) => {
+    game.addMod("../debug-progress");
+    const heard: (string | null)[] = [];
+    game.fakeMod("test/hears").on("system/menu:slotShown", (data) => heard.push((data as { slot: string | null }).slot));
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    heard.length = 0;
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    assert.deepEqual(heard, [], "the link to it drawn, not the page");
+    await openLink(game, "debug_progress");
+    assert.deepEqual(heard.slice(-1), ["debug_progress"]);
+    game.menu.open(false);
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), [null], "the menu shut over it");
+    game.menu.open(true);
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), ["debug_progress"], "and open again at it");
+    game.ui.nav("back");
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), [null], "Back to the Cheats");
+    await openLink(game, "debug_collectibles");
+    assert.deepEqual(heard.slice(-1), ["debug_collectibles"]);
+    await showTabOf(game, "display");
+    assert.deepEqual(heard.slice(-1), [null], "another tab");
   },
 
   "Menu theme lists Classic last; its saved values keep their meaning": async (game: Game, assert: Assert) => {

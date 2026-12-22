@@ -1232,5 +1232,9 @@
  "Maximum performance": "Maximale prestaties",
  "System managed": "Systeembeheer",
  "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply.": "Evenwichtig vraagt het AMD-piekprofiel aan (1300 MHz op Deck). Maximale prestaties vraagt op SteamOS 1600 MHz aan, anders het piekprofiel, ook in de sandbox van het spel. Bij systeembeheer regelt het besturingssysteem de kloksnelheid. Handmatige instellingen gaan voor. Hogere kloksnelheden kosten meer stroom. Herstart om toe te passen.",
- "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "GPU-prestaties vereist het AMD-stuurprogramma amdgpu op Linux. Op dit apparaat regelt het systeem de kloksnelheid."
+ "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "GPU-prestaties vereist het AMD-stuurprogramma amdgpu op Linux. Op dit apparaat regelt het systeem de kloksnelheid.",
+ "Collectibles": "Verzamelobjecten",
+ "Each part of the story and each side quest: done or not done at once, or a step, a switch, a chest at a time.": "Elk deel van het verhaal en elke zijmissie: in één keer voltooid of niet, of een stap, een schakelaar, een kist tegelijk.",
+ "The Gold Skulltulas, pieces of heart and chests of each area, each found or not.": "De gouden Skulltula's, hartstukjes en kisten van elk gebied, elk gevonden of niet.",
+ "This page is drawn by a mod that is not running now: switch it on in the Mods tab.": "Deze pagina wordt getekend door een mod die nu niet draait: zet hem aan op het tabblad Mods."
 }

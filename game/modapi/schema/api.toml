@@ -20,7 +20,8 @@ namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.t
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
               "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
               "files", "settingsHost", "modsHost", "stats", "progress", "benchmark", "map", "map.cursor",
-              "navi"]
+              "navi",
+              "progressHost"]
 
 # ---- modules: what a script imports ----
 # The API is reached only by import: there is no global. Each module has named exports and a default export, its
@@ -251,6 +252,10 @@ cannot hold)."""
 name = "longshot/benchmark"
 doc = """The built-in benchmark's run: for Longshot's own benchmark, a system mod (`benchmark`, which a player's mod cannot \
 hold)."""
+
+[[module]]
+name = "longshot/progress-host"
+doc = """The story's progress and the collectibles of the save being played, and the changes to them: for Longshot's own Progress and Collectibles pages, a system mod (`progress.host`, which a player's mod cannot hold)."""
 
 [[module]]
 name = "longshot/stats"
@@ -978,3 +983,12 @@ since = "0.1"
 # play by name from the actor's update; no sound of the mod's reaches the game. Low (#4048: a low one is granted without
 # asking), as navi: only what the actor would play itself, held to 8 a second a mod; it changes nothing of how the game
 # plays and writes nothing to the disk. Added last, so no permission's number moved.)
+
+[[permission]]
+name = "progress.host"
+risk = "high"
+told = "Can change your save's story progress, chests and collectibles"
+since = "0.1"
+system = true
+# (The Progress and Collectibles pages, system/debug-progress: catalog, values, set, group of longshot/progress-host. Added
+# last, so no permission's number moved.)

@@ -589,6 +589,62 @@ pub fn note_save() {
     }
 }
 
+// ---- the flags the Progress pages' edits change ----
+
+/// A flag an edit ([`crate::edits`]) changes, as the watch knows it: a place (a Bool64bitKey entry) or a Bool (a chest's,
+/// a song's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edited {
+    /// A place, by its id.
+    Place(u64),
+    /// A Bool, by its name's hash.
+    Switch(u32),
+}
+
+/// The polls in play an edit's change is waited for: the game takes a Bool at its next update. (A flag set and cleared
+/// between two polls is never seen changed: until then, the player's own change of it would be taken for the edit's.)
+const EDITED_POLLS: u8 = 10;
+
+/// The edits' changes not seen yet, oldest first: the flag, whether set or cleared, and the polls left to it.
+static EDITED: Mutex<Vec<(Edited, bool, u8)>> = Mutex::new(Vec::new());
+
+/// An edit is about to set (`on`) or clear `at` (told before the write, so a poll that sees the write knows it). The
+/// watch then takes that change, once, as it is: not as the player's check, nor, going back to 0, as a save loaded, which
+/// would give the mods' grants again ([`Scan`], [`Chests::compare`], the songs). Nothing while the items are not watched.
+pub(crate) fn note_edit(at: Edited, on: bool) {
+    if !watching() {
+        return;
+    }
+    let mut e = lock(&EDITED);
+    // (one change told twice, as a song's is by its gift and by its switch)
+    if let Some(last) = e.iter_mut().rfind(|(a, ..)| *a == at).filter(|(_, o, _)| *o == on) {
+        last.2 = EDITED_POLLS;
+        return;
+    }
+    e.push((at, on, EDITED_POLLS));
+}
+
+/// Whether `at`, seen set (`on`) or cleared since the last poll, was an edit's doing ([`note_edit`]). That change and
+/// those of `at` before it are then done with: the next one (the player opens the chest an edit shut) is the player's.
+fn edited(at: Edited, on: bool) -> bool {
+    let mut e = lock(&EDITED);
+    let Some(seen) = e.iter().position(|&(a, o, _)| a == at && o == on) else { return false };
+    let mut i = 0;
+    e.retain(|(a, ..)| {
+        i += 1;
+        *a != at || i > seen + 1
+    });
+    true
+}
+
+/// A poll in play done: the changes' time a poll shorter.
+fn edits_aged() {
+    lock(&EDITED).retain_mut(|(_, _, polls)| {
+        *polls -= 1;
+        *polls > 0
+    });
+}
+
 // ---- the checks: the Bool64bitKey container compared with its copy ----
 
 /// What one pass of a [`Scan`] found.
@@ -662,6 +718,30 @@ impl Scan {
             id.copy_from_slice(&b[..8]);
             checked(Check { map: map.to_owned(), id: u64::from_le_bytes(id), resets: b[layout::BOOL64_RESETS] != 0 });
         }
+    }
+
+    /// The entries an edit changed (`edited`, by the place's id and whether it is set now) taken into the copy as they
+    /// are now, before [`pass`](Self::pass) compares: whether there was one.
+    fn adopt(&mut self, entries: u64, now: &[u8], edited: impl Fn(u64, bool) -> bool) -> bool {
+        let Some((at, copy)) = &mut self.last else { return false };
+        if *at != entries || copy.len() != now.len() {
+            return false;
+        }
+        let stride = flag_layout::BOOL64_STRIDE as usize;
+        let value = flag_layout::BOOL64_VALUE as usize;
+        let mut any = false;
+        for (a, b) in copy.chunks_exact_mut(stride).zip(now.chunks_exact(stride)) {
+            if a[value] == b[value] || a[..8] != b[..8] {
+                continue;
+            }
+            let mut id = [0u8; 8];
+            id.copy_from_slice(&b[..8]);
+            if edited(u64::from_le_bytes(id), b[value] != 0) {
+                a[value] = b[value];
+                any = true;
+            }
+        }
+        any
     }
 
     /// One pass over the entries now at `now` (the container's guest address `entries`) against the copy, each
@@ -806,12 +886,18 @@ impl Chests {
     /// Each chest whose Bool went from 0 to 1 since the last pass to `checked`, with `map`; a chest the game resets
     /// that went back to 0 is only noted. A save's, not the player's (none reported, and `false`): more than
     /// [`layout::SCAN_MAX`] at once, or a lasting chest back to 0 (only a load does that, as the scan takes a lasting
-    /// flag back to 0: a save loaded from the pause menu reaches neither save.load nor the container).
-    fn compare(&mut self, map: &str, checked: &mut dyn FnMut(Check)) -> bool {
+    /// flag back to 0: a save loaded from the pause menu reaches neither save.load nor the container). One an edit
+    /// changed ([`note_edit`]) is taken as it is, told by `by_edit`.
+    fn compare(&mut self, map: &str, by_edit: &mut bool, checked: &mut dyn FnMut(Check)) -> bool {
         let mut ups = Vec::new();
         let mut load = false;
         for (i, c) in self.list.iter_mut().enumerate() {
             let Some(is) = Self::read(c.at) else { continue };
+            if is != c.was && edited(Edited::Switch(flags::chest_flag(c.id)), is) {
+                c.was = is;
+                *by_edit = true;
+                continue;
+            }
             if is && !c.was {
                 ups.push(i);
             }
@@ -842,8 +928,9 @@ impl Chests {
         if !play {
             return Passed::Quiet;
         }
-        if self.compare(map, checked) {
-            return Passed::Quiet;
+        let mut by_edit = false;
+        if self.compare(map, &mut by_edit, checked) {
+            return if by_edit { Passed::Taken } else { Passed::Quiet };
         }
         self.settling = true;
         Passed::Bulk
@@ -861,7 +948,7 @@ impl Chests {
 enum Passed {
     /// Nothing more.
     Quiet,
-    /// A load's values taken, one changed: a reset, for a tracker to read them.
+    /// A load's values taken, one changed, or an edit's ([`note_edit`]): a reset, for a tracker to read them.
     Taken,
     /// A save's (past the bulk limit, or a lasting chest back to 0): a reset, no check told.
     Bulk,
@@ -994,6 +1081,7 @@ pub fn watch(main: &MainThread, on: bool) {
         p.armed = false;
         p.load_unread = false;
         p.buf = Vec::new();
+        lock(&EDITED).clear();
         let mut recorded = lock(&RECORDED);
         recorded.grants.clear();
         recorded.dropped = 0;
@@ -1091,8 +1179,10 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
             p.chests.follow(m, entries, &p.buf, true);
             out.checks_reset = true;
         } else {
+            // (an edit's changes first: no check of the player's, and no save loaded; a tracker reads its places again)
+            let by_edit = p.scan.adopt(entries, &p.buf, |id, on| edited(Edited::Place(id), on));
             let outcome = p.scan.pass(entries, &p.buf, &map, &mut |c| out.checks.push(c));
-            out.checks_reset = outcome != ScanOutcome::Compared;
+            out.checks_reset = by_edit || outcome != ScanOutcome::Compared;
             reloaded = outcome == ScanOutcome::Reloaded;
             // the chests: their list made anew at the container's load (even rewritten in place), compared where the
             // container was ([`Chests::pass`]); one the container told too is told once. A chest first read open with
@@ -1126,7 +1216,7 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
             if p.song_taken[i] {
                 // (a mod took it: take)
                 p.song_taken[i] = false;
-            } else {
+            } else if !edited(Edited::Switch(songs.flags[i]), false) {
                 // (a song is never forgotten but by a load)
                 reloaded = true;
             }
@@ -1170,6 +1260,13 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
         p.shop_was = opened;
     }
     drop(guard);
+    if mgr.is_some_and(|m| crate::state::loading(m) == Some(true)) {
+        // (a map or a save loads: what an edit changed before it, compared above, is no longer why a flag goes back)
+        lock(&EDITED).clear();
+    } else if mgr.is_some_and(crate::state::in_play) {
+        // (counted in play alone: what an edit changed while the game is held still is compared once it runs again)
+        edits_aged();
+    }
     out.reloaded = reloaded.then_some(certain);
 
     // the adds, in their order
@@ -1238,6 +1335,12 @@ pub fn pouch_change(caller: &mut impl Caller, name: &str, delta: i32) -> Option<
     called.ok()?;
     // (two bits: 0 to 3)
     layout::EVENT_STATUS.read(event).map(|s| (s >> layout::EVENT_STATUS_SHIFT) as i32)
+}
+
+/// Whether a pouch change's status ([`pouch_change`]) says the game made it.
+#[must_use]
+pub fn pouch_took(status: Option<i32>) -> bool {
+    status == Some(layout::STATUS_DONE)
 }
 
 /// The event the item actions read their parameters from, built below the caller's stack (they read it through
@@ -1453,6 +1556,40 @@ fn pouch_moved(before: Option<i32>, after: Option<i32>, unseen: i32) -> i32 {
         (Some(b), Some(a)) if a != b => (a - b).abs(),
         _ => unseen,
     }
+}
+
+/// Dungeon item `name` (`Item_Dungeon_<kind>_<dungeon>`) given (`delta` above 0) as the game's own event actions give it
+/// (a small key adds to the count ever got too), or its getting undone (below 0): a small key then leaves both counts,
+/// the one ever got also when the key was used since ([`small_keys_ungot`]). How many changed, `None` when the name is
+/// no dungeon item (the Progress pages' chests, `crate::edits`).
+pub fn dungeon_move(name: &str, delta: i32) -> Option<Result<i32, GiveError>> {
+    let d = dungeon(name)?;
+    Some(match (d.kind, delta) {
+        (_, 0) => Ok(0),
+        (DungeonKind::SmallKey, ..0) => small_keys_undone(&mut OwnThread, &d, delta.saturating_neg()),
+        _ => dungeon_change(&mut OwnThread, d, name, delta, 0, Reason::Script, false),
+    })
+}
+
+/// `n` small keys never got after all: what that takes from the keys held (`held`: none when they were used) and from
+/// the count ever got (`total`), neither below none. Not a take ([`dungeon_change`]), which leaves the count ever got:
+/// the chests they came from are shut again, and opening them counts them again.
+fn small_keys_ungot(held: i64, total: i64, n: i32) -> (i32, i32) {
+    let off = |from: i64| from.clamp(0, i64::from(n.max(0))) as i32;
+    (off(held), off(total))
+}
+
+/// [`small_keys_ungot`] made through the game's own Int adder: how many left the keys held.
+fn small_keys_undone(caller: &mut impl Caller, d: &Dungeon, n: i32) -> Result<i32, GiveError> {
+    let mgr = GameData::current().ok_or(GiveError::NotNow)?;
+    let held = mgr.number(FlagKind::Int, d.flag).ok_or(GiveError::NotNow)?;
+    let (from_held, from_total) = small_keys_ungot(held, mgr.number(FlagKind::Int, d.total).unwrap_or(0), n);
+    for (flag, by) in [(d.flag, from_held), (d.total, from_total)] {
+        if by != 0 && mgr.add_int_queued(caller, flag, -by).is_err() {
+            return Err(GiveError::NotNow);
+        }
+    }
+    Ok(from_held)
 }
 
 /// A dungeon item given (by the game's flag setters, called with `caller`) or taken: how many changed. A give is
@@ -1780,6 +1917,50 @@ pub(crate) mod tests {
         assert_eq!(small_keys_room(None, 2, false), 2, "nor a give when it is not read");
     }
 
+    /// A key chest shut again by the Progress pages: the key leaves the keys held and the count ever got, the second
+    /// also when it was used on a door, so shutting and opening a chest over and over counts its key once.
+    #[test]
+    fn a_small_key_never_got_leaves_both_counts_used_or_not() {
+        assert_eq!(small_keys_ungot(5, 5, 5), (5, 5), "a temple undone: all five, held and ever got");
+        assert_eq!(small_keys_ungot(0, 3, 1), (0, 1), "used since: only the count ever got");
+        assert_eq!(small_keys_ungot(1, 3, 2), (1, 2), "one of two used");
+        assert_eq!(small_keys_ungot(2, 1, 2), (2, 1), "neither below none");
+        let (mut held, mut total) = (0i64, 0i64);
+        for _ in 0..8 {
+            let (now, given) = small_keys_moved(held, 1);
+            total += i64::from(small_keys_total(total, now - held, given, false));
+            let (h, t) = small_keys_ungot(now, total, 1);
+            (held, total) = (now - i64::from(h), total - i64::from(t));
+        }
+        assert_eq!((held, total), (0, 0), "eight times opened and shut");
+    }
+
+    /// A place an edit cleared or set is neither a save loaded nor the player's check; one it did not touch still is.
+    #[test]
+    fn an_edited_place_is_no_reload_and_no_check() {
+        let stride = flag_layout::BOOL64_STRIDE as usize;
+        let value = flag_layout::BOOL64_VALUE as usize;
+        let at = |on: [u8; 3]| {
+            let mut b = vec![0u8; 3 * stride];
+            for (i, v) in on.into_iter().enumerate() {
+                b[i * stride..][..8].copy_from_slice(&(0x10 + i as u64).to_le_bytes());
+                b[i * stride + value] = v;
+            }
+            b
+        };
+        let mut told = Vec::new();
+        let mut s = Scan::new();
+        s.pass(0x9000, &at([1, 0, 0]), "M", &mut |_| {});
+        // (the edit clears the first and sets the second; the player takes the third at the same time)
+        let now = at([0, 1, 1]);
+        assert!(s.adopt(0x9000, &now, |id, on| (id, on) == (0x10, false) || (id, on) == (0x11, true)));
+        assert_eq!(s.pass(0x9000, &now, "M", &mut |c| told.push(c.id)), ScanOutcome::Compared, "no save loaded");
+        assert_eq!(told, [0x12], "only what the player took");
+        assert!(!s.adopt(0x9000, &now, |_, _| true), "nothing changed: nothing to take");
+        assert_eq!(s.pass(0x9000, &at([0, 0, 1]), "M", &mut |_| {}), ScanOutcome::Reloaded, "no edit's: a load");
+        assert!(!s.adopt(0x9100, &at([1, 1, 1]), |_, _| true), "another container: not compared");
+    }
+
     /// What a poll told: the checks' ids and the resets.
     #[derive(Default)]
     struct Told {
@@ -2061,6 +2242,96 @@ pub(crate) mod tests {
         assert_eq!(polled(&main), (0, vec![]), "told once");
         save.set_bool(chest(CHEST_A), 1);
         assert_eq!(polled(&main), (0, vec![CHEST_A]), "chest A opened again: told");
+        watch(&main, false);
+    }
+
+    /// What an edit of the Progress pages changes is neither the player's check nor a save loaded, which would give the
+    /// mods' grants again: a chest, a place (a Gold Skulltula) and a song, each taken back and given again, by the
+    /// edit's own writes. Once a map loaded since, a place back to 0 is a load's again. The ids are made up.
+    #[test]
+    fn what_an_edit_changes_is_no_check_and_no_load() {
+        use crate::edits::{Outcome, Write, made};
+        const CHEST: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const PLACE: u64 = 0x2468_ace0_1357_9bdf;
+        const SETTER: u64 = 0x8e60_0000;
+        let _one = lock(&WATCHING);
+        let songs = Songs::new(vec!["Item_Melody_Test".into()]);
+        let (song, loading) = (songs.flags[0], crate::layout::state::FLAG_LOADING_BANC);
+        let save = FakeSave::new(&[CHEST, PLACE], &[chest(CHEST), song, loading], 16);
+        fake::add_function(SETTER, |_| host_sys::call::CallResult::default());
+        locations::set(Location::flags_setBool, SETTER);
+        let main = MainThread::for_tests();
+        let told = || {
+            let r = poll_report(&main, &songs);
+            // (the song's grants alone: the list is the process's, and a test running beside this one adds its own)
+            let grants = r.grants.iter().filter(|g| songs.names.contains(&g.item)).count();
+            (r.checks.iter().map(|c| c.id).collect::<Vec<_>>(), r.reloaded.is_some(), grants)
+        };
+        // (an edit writes; the game takes a Bool at its next update: the save's set here as it would)
+        let edit = |w: Write| {
+            let data = GameData::current().expect("a save");
+            assert_eq!(made(data, vec![w], Vec::new()), Outcome::Applied { missed: 0 });
+        };
+        watch(&main, true);
+        save.set_bool(song, 1);
+        told();
+        save.set_bool(chest(CHEST), 1);
+        FakeSave::set_entry(1, 1);
+        assert_eq!(told(), (vec![PLACE, CHEST], false, 0), "both done by the player: checks");
+        for on in [false, true] {
+            edit(Write::Bool { hash: chest(CHEST), on });
+            save.set_bool(chest(CHEST), u8::from(on));
+            let r = poll_report(&main, &songs);
+            assert!(r.checks.is_empty() && r.reloaded.is_none() && r.checks_reset, "the chest, {on}");
+            edit(Write::Bool64 { key: PLACE, on });
+            let r = poll_report(&main, &songs);
+            assert!(r.checks.is_empty() && r.reloaded.is_none() && r.checks_reset, "the place, {on}");
+        }
+        assert_eq!(told(), (vec![], false, 0), "nothing more");
+        // (both taken back by an edit, then done by the player at once: a check each, told once)
+        edit(Write::Bool { hash: chest(CHEST), on: false });
+        edit(Write::Bool64 { key: PLACE, on: false });
+        save.set_bool(chest(CHEST), 0);
+        assert_eq!(told(), (vec![], false, 0), "both taken back");
+        save.set_bool(chest(CHEST), 1);
+        FakeSave::set_entry(1, 1);
+        assert_eq!(told(), (vec![PLACE, CHEST], false, 0), "both done again by the player: checks");
+        assert_eq!(told(), (vec![], false, 0), "told once");
+        // (two edits of one flag, the game taking them an update apart: each one's change is its own)
+        edit(Write::Bool { hash: chest(CHEST), on: false });
+        edit(Write::Bool { hash: chest(CHEST), on: true });
+        for v in [0, 1] {
+            save.set_bool(chest(CHEST), v);
+            assert_eq!(told(), (vec![], false, 0), "an edit's, to {v}");
+        }
+        // (a place an edit clears that is clear already: nothing to see, and the player's check after it is told)
+        for _ in 0..2 {
+            edit(Write::Bool64 { key: PLACE, on: false });
+            assert_eq!(told(), (vec![], false, 0), "cleared by an edit");
+        }
+        FakeSave::set_entry(1, 1);
+        assert_eq!(told(), (vec![PLACE], false, 0), "the player's");
+        // (a song told twice, by its gift and by its switch, is one change: the next one back is a load's)
+        note_edit(Edited::Switch(song), false);
+        edit(Write::Bool { hash: song, on: false });
+        save.set_bool(song, 0);
+        assert!(!told().1, "a song an edit took back");
+        save.set_bool(song, 1);
+        told();
+        save.set_bool(song, 0);
+        assert!(told().1, "a song forgotten since: a save's");
+        // (an edit's change first seen as a map starts to load is the edit's still)
+        edit(Write::Bool64 { key: PLACE, on: false });
+        save.set_bool(loading, 1);
+        assert!(!told().1, "cleared by an edit, then a map loads");
+        save.set_bool(loading, 0);
+        FakeSave::set_entry(1, 1);
+        told();
+        save.set_bool(loading, 1);
+        told();
+        save.set_bool(loading, 0);
+        FakeSave::set_entry(1, 0);
+        assert!(told().1, "a map loaded since: a place back to 0 is a save's");
         watch(&main, false);
     }
 

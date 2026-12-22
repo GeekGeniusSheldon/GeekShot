@@ -183,5 +183,6 @@
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Peut dessiner ses propres repères sur la carte et la mini-carte, afficher ou masquer les icônes de carte du jeu, et déplacer le curseur et l'étage de la carte",
  "Can make Navi say one of her lines": "Peut faire dire à Navi l'une de ses répliques",
  "Can make the game's characters and objects play their own sounds": "Peut faire jouer aux personnages et aux objets du jeu leurs propres sons",
+ "Can change your save's story progress, chests and collectibles": "Peut modifier la progression de l'histoire, les coffres et les objets à collectionner de votre sauvegarde",
  "{option} (changed)": "{option} (modifié)"
 }

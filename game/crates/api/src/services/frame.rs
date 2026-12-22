@@ -90,6 +90,8 @@ impl Services {
         game_sites::cost_step!("services.pause_pages", self.pause_pages_step(main, scripts));
         // (items.equipmentChanged at 43)
         game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
+        // (the Progress pages' values, while the menu is open with the Debug tools on; order 44)
+        game_sites::cost_step!("services.progress_host", self.progress_host_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

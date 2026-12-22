@@ -57,6 +57,7 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/settings-host/store](#longshotsettings-hoststore)
 - [longshot/mods-host](#longshotmods-host)
 - [longshot/benchmark](#longshotbenchmark)
+- [longshot/progress-host](#longshotprogress-host)
 - [longshot/stats](#longshotstats)
 - [longshot/progress](#longshotprogress)
 - [longshot/map](#longshotmap)
@@ -6047,6 +6048,159 @@ Where the playback `play` started is: whether it plays, has started (Link's firs
 | Returns | [`value`](#values): `{ playing, started, held, over, clean, diverged, frame, end, corrections, why }`: `over`, a playback ended (or was given up) since the last `play`; `clean`, it reached its route's end and never diverged; `why`, `""` for a clean one. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+## longshot/progress-host
+
+```js
+import progressHost from "longshot/progress-host";
+```
+
+The story's progress and the collectibles of the save being played, for Longshot's own Progress and Collectibles pages (the system mod `system/debug-progress`): what the pages list (`catalog`: the chapters with the quest log's words, the story's parts and the side quests, every chest, Gold Skulltula and piece of heart by area, every text in the player's language), made once from the player's own game files and kept in the game folder's `cache/debug-progress/`; each listed flag's value now and each group's state (`values`); and the changes (`set` one flag, `group` a whole part done or not done). The engine says when any of it moved (`changed`), so the pages never poll. Needs `progress.host`, which only Longshot's own system mods may hold. A change is made only while a save is played (`state().play`); the game takes a switch or a chapter's step at its next update. Since 0.1.
+
+Exports: `state`, `catalog`, `values`, `uses`, `set`, `group`, `watch`, `changed`, and `default`.
+
+### state()
+
+```
+state() -> value
+```
+
+Whether the catalog is ready (`ready`), still being made (`reading`: the first time, about a second after the first ask, from the game files; later from the cache, once those files are read to be the same), or why there is none (`why`, a sentence to show); whether a save is played, so a change can be made (`play`); whether the Debug tools are on, which every change needs (`tools`). Asks for nothing itself, and reads no file: the catalog is first made at `catalog()`, or once the Insert menu is open with the Debug tools on.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.state` |
+| Returns | [`value`](#values): `{ ready, reading, why, play, tools }`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### catalog()
+
+```
+catalog() -> value
+```
+
+What the pages list (`ProgressHostCatalog`), frozen; null until it is ready (`state()`). The first ask starts making it, on a thread of its own: from the cache when it was made before from these very files (a mod's file of the same size is another) for this language, else from the game files. A file that cannot be read or understood makes none, and `state().why` names it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.catalog` |
+| Returns | [`value`](#values): The catalog, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### values()
+
+```
+values() -> value
+```
+
+Each listed flag's value now and each group's state, read from the save being played (a change made counts as made until the game has taken it). Null until the catalog is ready. Read it when a page opens, after a change, and when `changed` fires.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.values` |
+| Returns | [`value`](#values): `{ flags, groups, waiting, refused, missed }` (`ProgressHostValues`), or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### uses()
+
+```
+uses(flags: value) -> value
+```
+
+What sets each of `flags` at its home and where else the game uses it, in their order: what a page's rows say of them, asked for the rows shown (the catalog leaves it out, to be read in one call).
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.uses` |
+| `flags` | [`value`](#values): The flags, by their indices in the catalog's `flags` (4096 at most). |
+| Returns | [`value`](#values): `ProgressHostUse` for each. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### set()
+
+```
+set(flag: int, value: int, gifts: bool) -> bool
+```
+
+One listed flag set: a switch or a placement's flag to 0 or 1, a counter to a count, a chapter to one of its steps by its index; a switch that stands for something (a chest's content, a prize, a Gold Skulltula's token, a piece of heart) gives it as it is set and takes it back as it is cleared, with what comes with it (the Bow's quiver and arrows, the Goron's Bracelet that Bombs need unless the story gave it), unless `gifts` is false. Asked now and made at Link's next update, the flag and what it gives together, on the save and the inventory as they are then, or none of it (`values().refused` says why); until then `values()` gives the value asked. True once asked (or already so); false when no save is played, the Debug tools are off, or too many edits wait. A flag the game's data has no entry of is refused when made, and so is every edit still waiting as a map or a save loads, or as an input recording runs. One asked while another waits is planned as if that one were made, and is refused with it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.set` |
+| `flag` | `int`: The flag, by its index in the catalog's `flags`. |
+| `value` | `int`: Its value: 0 or 1, a count, or a step's index. |
+| `gifts` | `bool`: Give or take back what it stands for too. False: the flag alone. |
+| Returns | `bool`: True once asked. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### group()
+
+```
+group(group: int, done: bool, gifts: bool) -> int
+```
+
+A part of the story or a side quest made done or not done: its chapters moved on to the step it ends at (never back from a later one) or back to the step before it (never on from an earlier one), its switches, its chests that matter and its rewards' chests set or cleared, each giving or taking back what it stands for as `set` does, its rewards given or taken (a counted one, a bottle, only as the part becomes done or a done part is undone), the chapters that wait for one of its chapters moved as the game's own end of it moves them. With `gifts` false only its flags are changed: nothing is given or taken. A switch a new game starts with on is switched on again not done, and left as it is done. One edit, made at Link's next update as `set`'s is, or refused with none of it made; a gift the game refuses all the same leaves its switch as it was, and `values().missed` counts it. The count of changes asked; 0 when it is as asked already, or the edit could not be asked (the Debug tools off, too many waiting); -1 when no save is played.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.group` |
+| `group` | `int`: The group, by its index in the catalog's `groups`. |
+| `done` | `bool`: Done (else not done). |
+| `gifts` | `bool`: Give or take back what its flags stand for, and its rewards, too. False: its flags alone. |
+| Returns | `int`: The changes asked, 0, or -1. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### watch()
+
+```
+watch(shown: bool) -> void
+```
+
+A page of the mod's is shown (true) or no longer (false): while one is, and the Insert menu is open with the Debug tools on, the game makes the catalog (the first time) and looks for changes to tell (`changed`). Counted for each mod: each true needs its false, and a mod that stops shows none.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.watch` |
+| `shown` | `bool`: Shown (else no longer). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: ProgressHostChanged) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). The catalog became ready (or could not be made), a save was loaded or left, the Debug tools were turned on or off, an edit was made or refused, or a listed flag's value moved: read `state()`, then `values()` (and `catalog()` the first time) again. Looked at every 15 frames (four times a second at 60 fps) while a page watches (`watch(true)`) and the Insert menu is open: with the Debug tools on (which is also when the catalog is first made), or once as they are turned off, to tell it; nothing otherwise. Delivered at the acquire phase, only to mods holding `progress.host`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #44 in its order |
+| Permission | `progress.host` |
+| Feature | `progressHost.changed` |
+| Payload | [ProgressHostChanged](#progresshostchanged-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
 ## longshot/stats
 
 ```js
@@ -9031,6 +9185,15 @@ A record. What `modsHost.stateChanged` carries. Since 0.1.
 |---|---|---|---|
 | `channel` | `bool` | The tab can be changed now (`state().channel`). |  |
 
+### ProgressHostChanged (record)
+
+A record. What `progressHost.changed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `ready` | `bool` | The catalog is ready (`state().ready`). |  |
+| `play` | `bool` | A save is played (`state().play`). |  |
+
 ### PermissionChanged (record)
 
 A record. What `permissions.changed` carries: a permission of the mod's the player granted or took back. Since 0.1.
@@ -10478,7 +10641,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -10820,6 +10983,15 @@ A field's feature is the path of the function returning its record (or a list of
 | `progress.lists` | function |
 | `progress.states` | function |
 | `progress.text` | function |
+| `progressHost` | namespace |
+| `progressHost.catalog` | function |
+| `progressHost.changed` | event |
+| `progressHost.group` | function |
+| `progressHost.set` | function |
+| `progressHost.state` | function |
+| `progressHost.uses` | function |
+| `progressHost.values` | function |
+| `progressHost.watch` | function |
 | `romfs` | namespace |
 | `romfs.load` | function |
 | `romfs.read` | function |

@@ -183,5 +183,6 @@
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "可以在地圖和小地圖上繪製自己的標記，顯示或隱藏遊戲本身的地圖圖示，並移動地圖的游標和樓層",
  "Can make Navi say one of her lines": "可以讓娜薇說出她的一句台詞",
  "Can make the game's characters and objects play their own sounds": "可以讓遊戲中的角色和物件播放它們自己的聲音",
+ "Can change your save's story progress, chests and collectibles": "可以變更你存檔的劇情進度、寶箱和收集品",
  "{option} (changed)": "{option} (已變更)"
 }

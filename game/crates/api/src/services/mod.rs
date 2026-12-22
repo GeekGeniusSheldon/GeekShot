@@ -85,6 +85,7 @@ pub mod pad_routes;
 mod pause_menu;
 pub mod poses;
 mod progress;
+mod progress_host;
 pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
@@ -188,6 +189,7 @@ pub struct Services {
     progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
+    progress_host: RefCell<progress_host::ProgressHostService>,
     memory: RefCell<memory::MemoryService>,
     hooks: RefCell<hooks::HooksService>,
     /// The host's parts, given once at start ([`Services::set_hosts`]): shared, so a service takes one for a count.
@@ -292,6 +294,7 @@ impl Services {
             progress: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),
+            progress_host: RefCell::default(),
             memory: RefCell::default(),
             hooks: RefCell::default(),
             hosts: RefCell::default(),
@@ -478,6 +481,7 @@ impl Services {
         self.audio_gone(main, id);
         self.together_gone(id);
         self.net_gone(id);
+        self.progress_host_gone(id);
     }
 
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the

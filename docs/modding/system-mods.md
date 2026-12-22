@@ -91,6 +91,7 @@ the player installs, or copies in, passing for one of Longshot's own.
 | `ipc` | Can talk to other programs on this PC through the local sockets or pipes it names | [`longshot/ipc`](ipc.md)'s `connect()`, to the endpoints its manifest's `"ipc"` declares |
 | `settings.host` | Can change every setting of the Insert menu | every member of `longshot/settings-host` (the menu, `system/menu`) |
 | `mods.host` | Can switch your mods on and off, change their settings and permissions, and restart the game | every member of `longshot/mods-host` (the Mods tab, `system/mods-tab`; the menu, `system/menu`, whose search reads `tab()` and its events and makes no edit) |
+| `progress.host` | Can change your save's story progress, chests and collectibles | every member of `longshot/progress-host` (the Cheats' Progress and Collectibles pages, `system/debug-progress`) |
 
 They are in the [permission table](permissions.md), marked *system mods only*. A system mod is never asked about them:
 it holds what its manifest lists. The game checks each call: `api::services::net` for `ipc`, and the inspector's

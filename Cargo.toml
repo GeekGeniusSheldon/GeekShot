@@ -47,6 +47,7 @@ members = [
     "game/crates/game-sites",
     "game/crates/schema",
     "game/crates/content",
+    "game/crates/debug-progress",
     "game/crates/api",
     "game/crates/script",
     "game/crates/mod-format",
@@ -142,6 +143,7 @@ wide-size = { path = "game/crates/wide-size" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }
+debug-progress = { path = "game/crates/debug-progress" }
 api = { path = "game/crates/api" }
 script = { path = "game/crates/script" }
 longshot-game = { path = "game/crates/longshot-game" }
