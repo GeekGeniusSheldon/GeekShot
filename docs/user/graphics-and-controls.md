@@ -716,8 +716,14 @@ mod's keybind is the same setting as on the mod's own page in the Mods tab: a ch
 **Reset to defaults** at the bottom of the page puts the game's controls and the shortcuts back, after asking first;
 mods' keybinds stay as they are.
 
-If a new binding is already in use, the menu names the other and asks: Rebind removes it there and applies the new
-one. A row whose key or chord another binding uses says so in its help. A control's **Toggle** makes a Switch button
+If a new binding is already in use, the menu names the other and asks: Rebind swaps them, the other control taking what
+this field had (nothing, where it was empty). The game's prompts show a control's first button or key, and its second
+where the first is empty or a button with no icon (a paddle). With no icon for either, a paddle shows as the control's
+default button, for A, B, X and Y in the layout the others of the four are on; Guide and a stick's press keep the
+game's own icon in the texts. With X and Y both on paddles, A at the bottom and B on the right count as Xbox / PC,
+though Swap Face has them there too. When none of the four has an icon, it is the layout Auto gives a controller with
+the prompts shown.
+A row whose key or chord another binding uses says so in its help. A control's **Toggle** makes a Switch button
 stay held from one press to the next (off by default), and Sprint run from a press until you stop or the next press
 instead of while held (on by default), when the Controls tab's Sprint setting is On. The five note rows (the
 instrument's notes) are unset until you bind them to inputs of your own. A bound note row plays its note instead of

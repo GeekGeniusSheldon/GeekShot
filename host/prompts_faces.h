@@ -1,6 +1,6 @@
-/* Generated from builder/crates/build-assets/src/prompts/faces.rs (all_faces, PADS, SW, DEFAULT: c_header). Do not
+/* Generated from builder/crates/build-assets/src/prompts/faces.rs (all_faces, PADS, SW, DEFAULT, FACES' icons: c_header). Do not
    edit: change faces.rs and run PROMPTS_FACES_H=write cargo test -p build-assets prompts_faces_h. Included by
-   host/prompts_face.c after gpu/vk/vk_api.h: the build makes its files by these numbers, so vk_api.h numbering a
+   host/prompts_face.c and prompts_binds.c after gpu/vk/vk_api.h: the build makes its files by these numbers, so vk_api.h numbering a
    face, a pad input or a Switch button otherwise stops the host's compile. */
 #pragma once
 
@@ -8,6 +8,9 @@
 #define HOS_PROMPT_FACE_NAMES {"switch", "xbox", "ps4", "ps5", "steamdeck", "keyboard"}
 /* the pad input whose icon an unbound Switch button shows (DEFAULT), in HOS_SW_* order */
 #define HOS_PROMPT_SWITCH_PADS {HOS_PAD_EAST, HOS_PAD_SOUTH, HOS_PAD_NORTH, HOS_PAD_WEST, HOS_PAD_LSTICK, HOS_PAD_RSTICK, HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER, HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER, HOS_PAD_START, HOS_PAD_BACK, HOS_PAD_LEFT, HOS_PAD_UP, HOS_PAD_RIGHT, HOS_PAD_DOWN}
+/* the pad inputs each face has an icon of its own for (bit HOS_PAD_*), in HOS_PROMPT_* order; the keyboard's shows the
+   Switch's for a button on no key */
+#define HOS_PROMPT_FACE_ICONS {0x1ffff, 0x1ffdf, 0x1ffdf, 0x1ffdf, 0x1fe5f, 0x1ffff}
 
 _Static_assert(HOS_PROMPT_N == 6, "faces.rs: 6 faces");
 _Static_assert(HOS_PROMPT_SWITCH == 0, "faces.rs all_faces: switch");

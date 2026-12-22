@@ -19,9 +19,11 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
 }
 
-/* what the prompts follow (hos_prompts_current_binds): each Switch button's pad input, then its first key (BUTTON_BINDS: all
-   the textures and the layouts follow), then the first key of each way the keys move (HOS_KEY_MOVE_*'s order: the sticks'
-   icons in texts), then each Ocarina note row's pad input (NOTE_ROW_PAD, -1 none) and first key (NOTE_ROW_KEY, 0 none), in
+/* what the prompts follow (hos_prompts_current_binds): each Switch button's first pad input, then its first key (each the
+   second slot's when the first is clear, or a pad input without an icon on the face shown and the second has one;
+   BUTTON_BINDS: all the textures and the layouts follow), then the first key of each way
+   the keys move (HOS_KEY_MOVE_*'s order: the sticks' icons in texts), then each Ocarina note row's
+   pad input (NOTE_ROW_PAD, -1 none) and first key (NOTE_ROW_KEY, 0 none), in
    HOS_KEY_OC_NOTE_*'s order L R A Y X: with Switch 2 a row set plays its note in place of the button (nn_hid.c oc_pad_word),
    so the ocarina's note line shows it in texts and the layouts space the hint for it (hint_shift); with N64 ocarina button
    prompts on, the rows' pad inputs are the N64's A and C buttons' whatever plays the notes (prompts_binds.c n64_rows) */
@@ -55,13 +57,11 @@ int hos_prompts_face_of_pad(const char *name, int sdl, int type);
 int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_built);
 
 /* ---- prompts_binds.c */
-/* the controls now (BINDS of them, game_binding's) */
-void hos_prompts_current_binds(int *bind);
+/* the controls now (BINDS of them, game_binding's), as the face shown has them */
+void hos_prompts_current_binds(int face, int *bind);
 /* whether this build can draw the notes as N64 ocarina button prompts, found once at the start (prompts.c choose_face): 0
    for a runtime over a base whose textures are older than the N64's A (HOS_PAD_N64_A) */
 int hos_prompts_n64_a(void);
-/* The ordinary controls and the Guide's first assigned pad input per button, from one published table. */
-void hos_prompts_guide_binds(int *bind, int *guide_pads);
 
 /* ---- prompts_sizes.c */
 /* a mod's size table (a, an bytes) with ours (b) merged in, each file the larger entry (malloc, *n bytes; *raised: how many

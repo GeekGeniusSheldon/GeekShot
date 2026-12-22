@@ -584,6 +584,103 @@ fn icons_of(t: &[u8]) -> Vec<u32> {
     v
 }
 
+/// The layout of an ocarina hint's line as the game built it, at `at`: its panes (its text, then the line's five
+/// icons, whose text boxes point at theirs), each at `built`, the file having each where `file` says. The panes.
+fn hint_layout(at: u64, name: &str, line: &[u64], built: f32, file: &[f32; 6]) -> Vec<u64> {
+    use crate::layout::menus;
+    fake::map(at, 0x4000);
+    let (layout, res, names, objects) = (at, at + 0x200, at + 0x400, at + 0x500);
+    let (records, strings, panes) = (at + 0x600, at + 0x1000, at + 0x2000);
+    let string = |i: u64, s: &str| {
+        fake::write(strings + 0x20 * i, format!("{s}\0").as_bytes());
+        strings + 0x20 * i
+    };
+    assert!(menus::LAYOUT_RES.write(layout, res) && menus::LAYOUT_PANES.write(layout, panes));
+    assert!(menus::LAYOUT_COUNT.write(layout, 6) && menus::RES_NAME.write(res, string(0, name)));
+    assert!(menus::RES_PANE_NAMES.write(res, names));
+    fake::write_u64(res + 0x28, objects);
+    fake::write_u64(res + 0x30, names);
+    fake::write_u64(res + 0x38, 8 << 32 | 6);
+    (0..6u64)
+        .map(|i| {
+            let pane = panes + menus::PANE_SIZE * i;
+            let named = if i == 0 { "T_Guide_00".to_owned() } else { format!("T_Icon_0{}", i - 1) };
+            fake::write_u64(names + 8 * i, string(i + 1, &named));
+            fake::write_u64(objects + 8 * i, records + 0x44 * i);
+            fake::write_u32(records + 0x44 * i + 0x1c, file[i as usize].to_bits());
+            fake::write_u32(pane + 4, 0x2_0060);
+            assert!(menus::PANE_LAYOUT.write(pane, layout) && menus::OVERLAY_LOCAL_X.write(pane, built));
+            if i > 0 {
+                fake::write_u64(line[i as usize - 1] + 8, pane);
+            }
+            pane
+        })
+        .collect()
+}
+
+#[test]
+fn an_ocarina_hint_on_screen_has_its_icons_where_the_file_has_them_now() {
+    // (#4416: the hint's panes are built once, as the area loads, and the prompts space its icons in the file after it:
+    // an LB on the fourth icon was drawn over the fifth. Its text and first two icons are its animation's to place)
+    use crate::layout::menus;
+    crate::video::start_note_wait_for_tests();
+    let f = font_found();
+    let bind = with_note_row(default_bind(), 4, 9, 0);
+    let mut font = f.clone();
+    assert!(bind_font(&mut font, 1, &bind) > 0);
+    assert_eq!(font_write(&mut font, 1, &bind), FontWrite::Written);
+    let (boxes, texts, names) = (0x30_0000u64, 0x30_2000u64, 0x30_3000u64);
+    fake::map(boxes, 0x4000);
+    let line: Vec<u64> = (0..5).map(|k| boxes + 0x260 * k).collect();
+    for ((i, &b), button) in (0u64..).zip(&line).zip([6, 7, 3, 2, 0]) {
+        fake::write(texts + 16 * i, &utf8(SWITCH_CODE[button]));
+        fake::write(names + 16 * i, format!("T_Icon_0{i}\0").as_bytes());
+        fake::write_u64(b + 0xf0, texts + 16 * i);
+        fake::write_u32(b + 0x124, 3);
+        fake::write_u64(b + 0x108, names + 16 * i);
+    }
+    let draw = || line.iter().for_each(|&b| text_draw(b));
+    let x = |panes: &[u64]| -> Vec<f32> { panes.iter().map(|&p| menus::OVERLAY_LOCAL_X.read(p).unwrap()).collect() };
+    let moved = |panes: &[u64]| -> Vec<bool> {
+        panes
+            .iter()
+            .map(|&p| {
+                let was = guest_u32(p).unwrap();
+                fake::write_u32(p, 0);
+                was & menus::OVERLAY_DIRTY_TRANSFORM != 0
+            })
+            .collect()
+    };
+
+    let spread = [-147.0, 27.0, 148.0, 269.0, 359.0, 480.0];
+    for (k, name) in (0u64..).zip(["PaGuideKeyOcarinaInput_00", "PaGuideKeyOcarinaInput_01", "PaGuideKeyCapture_00"]) {
+        let at = 0x60_0000 + 0x1_0000 * k;
+        let panes = hint_layout(at, name, &line, 300.0, &spread);
+        draw();
+        assert_eq!(x(&panes), [300.0, 300.0, 300.0, 269.0, 359.0, 480.0], "{name}");
+        assert_eq!(moved(&panes), [false, false, false, true, true, true], "{name}: the game told to place them");
+        draw();
+        assert_eq!(moved(&panes), [false; 6], "{name}: there already, left alone");
+        // (the hint's buttons changed while it is up, the file's places with them)
+        fake::write_u32(at + 0x600 + 0x44 * 4 + 0x1c, 390f32.to_bits());
+        draw();
+        assert_eq!(x(&panes)[3..], [269.0, 390.0, 480.0], "{name}: changed while it is up");
+        assert_eq!(moved(&panes), [false, false, false, false, true, false], "{name}: only the one moved");
+    }
+
+    // (left as built: another layout showing the same five; a pane past its layout's; and no place a file can mean)
+    let panes = hint_layout(0x70_0000, "PaGuideKey_00", &line, 300.0, &spread);
+    draw();
+    assert_eq!(x(&panes), [300.0; 6], "another layout's");
+    let panes = hint_layout(0x71_0000, "PaGuideKeyCapture_00", &line, 300.0, &spread);
+    assert!(menus::LAYOUT_COUNT.write(0x71_0000, 5));
+    draw();
+    assert_eq!(x(&panes)[5], 300.0, "past its layout's panes");
+    let panes = hint_layout(0x72_0000, "PaGuideKeyCapture_00", &line, 300.0, &[f32::NAN; 6]);
+    draw();
+    assert_eq!(x(&panes), [300.0; 6], "no place");
+}
+
 /// `bind` with the Ocarina note rows as kingo's N64 layout (#1303): the low D (L) on the pad input of Switch A, F (R)
 /// on the right stick's down, A (A) right, B (Y) left, the high D (X) up (host_sys RS_WAYS: 26 up, 27 down, 28 left,
 /// 29 right). The line (L R Y X A) then shows: A's input, then the discs down, left, up, right.
@@ -1058,4 +1155,60 @@ fn the_ocarina_note_line_shows_the_note_rows_inputs_column_by_column() {
     let as_bound = |b: usize| shows(text_code(SWITCH_CODE[b], xbox, &plain, true, &[], |_, _| None).unwrap());
     assert_eq!(draw_line(), notes.map(as_bound), "the rows cleared");
     lock(&LIVE_FONT).slots.clear();
+}
+
+/// A button on a paddle shows its default in the layout the other face buttons are on, in the texts, the ocarina's note
+/// line and the font: Layout preset Xbox / PC (a new profile's with an Xbox pad) has A B X Y on the pad inputs 0 to 3, Swap
+/// Face A and B there and X and Y as the Switch has them.
+#[test]
+fn a_button_on_a_paddle_shows_its_default_in_the_layout_the_others_are_on() {
+    let xbox = 1;
+    let (nintendo, pc, swap_face) = ([1, 0, 3, 2], [0, 1, 2, 3], [0, 1, 3, 2]);
+    let icon = |code: u32| (code - BIND_BASE) as i32 % PAD_ART_N;
+    let font_of = |bind: &[i32; BINDS]| {
+        let mut f = font();
+        bind_font(&mut f, xbox, bind);
+        f
+    };
+    let shown = |on: [i32; 4], b: usize| {
+        let mut bind = default_bind();
+        bind[..4].copy_from_slice(&on);
+        icon(button_code(b, b, xbox, &bind, |_, _| None))
+    };
+    for layout in [nintendo, pc, swap_face] {
+        for b in 0..4 {
+            let mut bind = default_bind();
+            bind[..4].copy_from_slice(&layout);
+            let whole = font_of(&bind);
+            bind[b] = 17;
+            assert_eq!(shown(bind[..4].try_into().unwrap(), b), layout[b], "{layout:?}, button {b} on a paddle");
+            assert_eq!(font_of(&bind), whole, "{layout:?}, button {b} on a paddle: the font as with it on its default");
+            // (its note's row on a paddle, where the line has one)
+            bind[b] = layout[b];
+            if let Some(j) = NOTE_LINE.iter().position(|&n| n == b) {
+                bind[NOTE_ROW_PAD + NOTE_ROW[j]] = 18;
+                assert_eq!(icon(note_code(j, 0, xbox, &bind, |_, _| None)), layout[b], "{layout:?}, note {j}");
+            }
+        }
+    }
+    assert_eq!([shown([17, 18, 2, 3], 0), shown([17, 18, 2, 3], 1)], [0, 1], "A and B both: X and Y say the layout");
+    // (X and Y both: A and B on the south and the east say Xbox / PC, which Swap Face has them on too)
+    assert_eq!([shown([0, 1, 17, 18], 2), shown([0, 1, 17, 18], 3)], [2, 3], "X and Y both, A and B as Xbox / PC");
+    assert_eq!([shown([1, 0, 17, 18], 2), shown([1, 0, 17, 18], 3)], [3, 2], "X and Y both, A and B as the Switch");
+    // (nothing says one: Layout preset Auto's for the controller shown, the keyboard's prompts as the Switch's)
+    let mut none = default_bind();
+    none[..4].copy_from_slice(&[17, 18, 19, 20]);
+    none[SW_N..SW_N + 4].fill(0);
+    for face in 0..FACES {
+        let layout = if face == 0 || face == KEYBOARD { nintendo } else { pc };
+        for (b, &on) in layout.iter().enumerate() {
+            assert_eq!(icon(button_code(b, b, face, &none, |_, _| None)), on, "face {face}, button {b}");
+        }
+    }
+    none[NOTE_ROW_PAD + NOTE_ROW[4]] = 18;
+    assert_eq!(icon(note_code(4, 0, xbox, &none, |_, _| None)), 0, "the A note's");
+    let mut whole = none;
+    whole[..4].copy_from_slice(&pc);
+    assert_eq!(font_of(&none), font_of(&whole), "the font as Xbox / PC");
+    assert_eq!(shown([17, 4, 2, 0], 0), 1, "the south button is Y's, the east one free");
 }

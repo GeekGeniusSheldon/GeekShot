@@ -438,17 +438,18 @@ pub fn parts(name: &str) -> Option<Parts> {
     if name == "switch" { Some(switch_parts()) } else { face(name).map(|f| (f.parts)()) }
 }
 
-/// `host/prompts_faces.h`, the host's copy of these tables (`host/prompts_face.c`): every face's name in `HOS_PROMPT_*`
-/// order, each Switch button's [`DEFAULT`] pad input, and a `_Static_assert` for each `HOS_PROMPT_*`, `HOS_PAD_*` and
+/// `host/prompts_faces.h`, the host's copy of these tables (`host/prompts_face.c`, `host/prompts_binds.c`): every face's
+/// name in `HOS_PROMPT_*` order, each Switch button's [`DEFAULT`] pad input, the pad inputs each face has an icon for,
+/// and a `_Static_assert` for each `HOS_PROMPT_*`, `HOS_PAD_*` and
 /// `HOS_SW_*` the files are made by, so `gpu/vk/vk_api.h` numbering them otherwise stops the host's compile. The test
 /// below keeps the file the same as this.
 pub fn c_header() -> String {
     let faces = all_faces();
     let up = |s: &str| s.to_ascii_uppercase();
     let mut h = String::from(
-        "/* Generated from builder/crates/build-assets/src/prompts/faces.rs (all_faces, PADS, SW, DEFAULT: c_header). Do not\n   \
+        "/* Generated from builder/crates/build-assets/src/prompts/faces.rs (all_faces, PADS, SW, DEFAULT, FACES' icons: c_header). Do not\n   \
          edit: change faces.rs and run PROMPTS_FACES_H=write cargo test -p build-assets prompts_faces_h. Included by\n   \
-         host/prompts_face.c after gpu/vk/vk_api.h: the build makes its files by these numbers, so vk_api.h numbering a\n   \
+         host/prompts_face.c and prompts_binds.c after gpu/vk/vk_api.h: the build makes its files by these numbers, so vk_api.h numbering a\n   \
          face, a pad input or a Switch button otherwise stops the host's compile. */\n#pragma once\n\n",
     );
     h += "/* each face's name (its folder under prompts/), in HOS_PROMPT_* order */\n";
@@ -456,7 +457,15 @@ pub fn c_header() -> String {
     h += &format!("#define HOS_PROMPT_FACE_NAMES {{{}}}\n", names.join(", "));
     h += "/* the pad input whose icon an unbound Switch button shows (DEFAULT), in HOS_SW_* order */\n";
     let pads: Vec<String> = DEFAULT.iter().map(|p| format!("HOS_PAD_{}", up(p))).collect();
-    h += &format!("#define HOS_PROMPT_SWITCH_PADS {{{}}}\n\n", pads.join(", "));
+    h += &format!("#define HOS_PROMPT_SWITCH_PADS {{{}}}\n", pads.join(", "));
+    h += "/* the pad inputs each face has an icon of its own for (bit HOS_PAD_*), in HOS_PROMPT_* order; the keyboard's shows the\n   \
+          Switch's for a button on no key */\n";
+    let icons: Vec<String> = faces
+        .iter()
+        .map(|f| face(f).map_or(PADS.to_vec(), |f| PADS.into_iter().filter(|p| f.icon(p).is_some()).collect()))
+        .map(|has| format!("{:#x}", has.iter().fold(0u32, |bits, p| bits | 1 << pad(p))))
+        .collect();
+    h += &format!("#define HOS_PROMPT_FACE_ICONS {{{}}}\n\n", icons.join(", "));
     h += &format!("_Static_assert(HOS_PROMPT_N == {}, \"faces.rs: {} faces\");\n", faces.len(), faces.len());
     for (i, f) in faces.iter().enumerate() {
         h += &format!("_Static_assert(HOS_PROMPT_{} == {i}, \"faces.rs all_faces: {f}\");\n", up(f));

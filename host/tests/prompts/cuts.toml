@@ -9,16 +9,65 @@ block = "enum { HOS_SW_A"
 [prompts_texture_runs]
 source = "host/prompts.c"
 parts = [{block = "static int bin_has_n64_a("}, {block = "static void add_run("}, {block = "static Run *texture_runs("},
-         {block = "static int note_row_input("},
-         {block = "static const int *note_binds("}]
+         {block = "static int note_row_input("}, {block = "static int default_pad("}, {block = "static void drawn_on("},
+         {block = "static const int *note_binds("}, {block = "static const int *letter_binds("},
+         {block = "static void ring_places("}]
 
 [[prompts_texture_runs.mutant]]
 name = "the notes drawn on their buttons' inputs over the rows'"
-replace = [["const int *by = flags & 1 ? notes : bind;", "const int *by = bind;"]]
+replace = [["const int *by = flags & 1 ? notes :", "const int *by ="]]
 
 [[prompts_texture_runs.mutant]]
 name = "the letters drawn on the note rows' inputs"
-replace = [["const int *by = flags & 1 ? notes : bind;", "const int *by = notes;"]]
+replace = [["page ? bind : letters", "page ? bind : notes"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the controls page's lines drawn on the default buttons"
+replace = [["page ? bind : letters", "letters"]]
+
+[[prompts_texture_runs.mutant]]
+name = "a line on the controls page taken for a letter's picture"
+replace = [["(kind || !page) && ", ""]]
+
+[[prompts_texture_runs.mutant]]
+name = "a letter without a picture for its input left as the game's"
+replace = [["if (!drawn[b]) letters[b] = default_pad(face, tb, b);", "(void)0;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the Switch's default on every layout"
+replace = [["return as_pc ? b", "return 0 ? b"], ["on_pc ? own : b", "own"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the default by the controller shown, whatever the others are on"
+replace = [["pc != sw ? pc > sw : ", ""]]
+
+[[prompts_texture_runs.mutant]]
+name = "the Switch's default on an Xbox pad where nothing says a layout"
+replace = [["pc > sw : face != HOS_PROMPT_SWITCH && face != HOS_PROMPT_KEYBOARD;", "pc > sw : 0;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the Xbox layout's default with the Switch's prompts where nothing says a layout"
+replace = [["face != HOS_PROMPT_SWITCH && face != HOS_PROMPT_KEYBOARD;", "face != HOS_PROMPT_KEYBOARD;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the Xbox layout's places with the keyboard's prompts"
+replace = [["face != HOS_PROMPT_SWITCH && face != HOS_PROMPT_KEYBOARD;", "face != HOS_PROMPT_SWITCH;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "a default another button is on"
+replace = [["if (on_pc != on_own) return on_pc ? own : b;", ""]]
+
+[[prompts_texture_runs.mutant]]
+name = "a note's default the Switch's on every layout"
+replace = [["notes[b] = default_pad(face, tb, b)", "notes[b] = hos_prompt_switch_pad[b]"]]
+
+[[prompts_texture_runs.mutant]]
+name = "a letter's default the Switch's on every layout"
+replace = [["letters[b] = default_pad(face, tb, b)", "letters[b] = hos_prompt_switch_pad[b]"]]
+
+[[prompts_texture_runs.mutant]]
+name = "a button on a paddle at the Switch's place on the ring"
+replace = [["of_pad[default_pad(face, bind, s)]", "s"]]
 
 [[prompts_texture_runs.mutant]]
 name = "every build taken to have the N64's A"
@@ -36,10 +85,40 @@ replace = [["if (keys && !keyboard_textures) return notes;", "if (0 && !keyboard
 name = "a row's key drawn on a pad face"
 replace = [["bind[(keys ? NOTE_ROW_KEY : NOTE_ROW_PAD) + row]", "bind[NOTE_ROW_KEY + row]"]]
 
+[[prompts_texture_runs.mutant]]
+name = "a note without a picture for its input left as the game's"
+replace = [["if (!drawn[b]) notes[b] = default_pad(face, tb, b);", "(void)0;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "the Switch's own pictures taken for none"
+replace = [["drawn[b] = face == HOS_PROMPT_SWITCH && by[b] == hos_prompt_switch_pad[b];", "drawn[b] = 0;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "every note on its default button"
+replace = [["if (!drawn[b]) notes[b] =", "notes[b] ="]]
+
+# (the textures' file of the start: what its key takes in, over a file an earlier build left)
+[prompts_textures_file]
+source = "host/prompts.c"
+parts = [{block = "static uint64_t fnv("}, {block = "static void add_run("}, {block = "static Run *texture_runs("},
+         {between = ["static int texture_face(", "static const int *texture_bind("]},
+         {block = "static const int *texture_bind("}, {block = "static int note_row_input("}, {block = "static int default_pad("}, {block = "static void drawn_on("},
+         {block = "static const int *note_binds("}, {block = "static const int *letter_binds("},
+         {between = ["typedef struct {\n    const void *page;", "static void exclude_guide("]},
+         {block = "static int build_textures_for("}]
+
+[[prompts_textures_file.mutant]]
+name = "a file kept with the letters of before the default buttons"
+replace = [["h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);", "h = fnv(h, notes, sizeof notes);"]]
+
+[[prompts_textures_file.mutant]]
+name = "a file kept with the pictures of before the default buttons"
+replace = [["h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);", ""]]
+
 # (the ocarina hint's icons spaced for what they show: the controls and the Ocarina note rows)
 [prompts_hint_shift]
 source = "host/prompts.c"
-parts = [{block = "static int note_row_input("}, {block = "static void hint_shift("}]
+parts = [{block = "static int note_row_input("}, {block = "static int default_pad("}, {block = "static void hint_shift("}]
 
 [[prompts_hint_shift.mutant]]
 name = "spaced for the Switch buttons over the note rows set"
@@ -57,13 +136,25 @@ replace = [["static const int row_of[5] = {0, 1, 3, 4, 2};", "static const int r
 name = "a row's key spaced on a pad face"
 replace = [["bind[(keys ? NOTE_ROW_KEY : NOTE_ROW_PAD) + row]", "bind[NOTE_ROW_KEY + row]"]]
 
+[[prompts_hint_shift.mutant]]
+name = "no room for the default button of a note on a paddle"
+replace = [["(p >= HOS_PAD_ART_N && p < HOS_PAD_RS_UP)", "0"]]
+
+[[prompts_hint_shift.mutant]]
+name = "a key whose code is a paddle's number spaced as a default button"
+replace = [["if (!keys && (p < 0", "if ((p < 0"]]
+
+[[prompts_hint_shift.mutant]]
+name = "a disc spaced as the note's default button"
+replace = [["(p >= HOS_PAD_ART_N && p < HOS_PAD_RS_UP)", "p >= HOS_PAD_ART_N"]]
+
 # (what ring.bin has written: the Talk ring once it moved, the staff's blank notes always, a note's parts by its input)
 [prompts_layout_runs]
 source = "host/prompts.c"
 parts = [{block = "static void add_run("}, {block = "static void layout_free("},
          {between = ["static int texture_face(", "static const int *texture_bind("]},
-         {block = "static const int *texture_bind("}, {block = "static int note_row_input("}, {block = "static const int *note_binds("},
-         {block = "static int note_shape_kept("},
+         {block = "static const int *texture_bind("}, {block = "static int note_row_input("}, {block = "static int default_pad("}, {block = "static void drawn_on("},
+         {block = "static const int *note_binds("}, {block = "static int note_shape_kept("},
          {between = ["static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {", "/* the size table the game opened"]}]
 
 [[prompts_layout_runs.mutant]]
@@ -79,8 +170,8 @@ name = "every note's parts written"
 replace = [["&& !kept[group]", ""]]
 
 [[prompts_layout_runs.mutant]]
-name = "the notes' shapes changed in a build without their textures"
-replace = [["= !drawn || note_shape_kept(", "= note_shape_kept("]]
+name = "the notes' shapes changed where the face has no picture for them"
+replace = [["= !drawn[b] || note_shape_kept(", "= note_shape_kept("]]
 
 [[prompts_layout_runs.mutant]]
 name = "L's shape kept on R's shoulder button"
@@ -89,6 +180,18 @@ replace = [["face == HOS_PROMPT_SWITCH && input == shoulder", "face == HOS_PROMP
 [[prompts_layout_runs.mutant]]
 name = "the Switch's L and R shape kept round another face's LB and RB"
 replace = [["face == HOS_PROMPT_SWITCH && input == shoulder", "input == shoulder"]]
+
+[[prompts_layout_runs.mutant]]
+name = "a note's picture taken from the letters' entries too"
+replace = [["(flags & 1) == kind && (kind || !page) && ", ""]]
+
+[[prompts_layout_runs.mutant]]
+name = "every note taken to have a picture on its button's input"
+replace = [["sw < HOS_SW_N && by[sw] == input) drawn[sw] = 1;", "sw < HOS_SW_N) drawn[sw] = 1;"]]
+
+[[prompts_layout_runs.mutant]]
+name = "another face without the notes' textures taken to have the Switch's pictures"
+replace = [["face == HOS_PROMPT_SWITCH && by[b] ==", "by[b] =="]]
 
 [[prompts_layout_runs.mutant]]
 name = "the right stick's ways not taken for round"

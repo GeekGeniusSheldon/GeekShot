@@ -77,7 +77,7 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
 const FONT_RECIPE: &str = "prompts font 4"; // (4: the N64's A note) The Guide's stock stick aliases are in every pack.
 const PS5_MARK_RECIPE: &str = "larger face marks 1";
-const TEXTURES_RECIPE: &str = "prompts textures 7"; // (7: no round shadow for L and R; 4: the N64's A; 3: the stick's ways)
+const TEXTURES_RECIPE: &str = "prompts textures 8"; // (8: the notes the game's size; 7: no round shadow for L and R; 4: the N64's A; 3: the stick's ways)
 const LAYOUT_RECIPE: &str = "prompts layouts 7"; // (7: the staff's notes' parts; 5: the System Guide outputs)
 
 /// Where the prompts' own inputs are (the repository's, not the game's).

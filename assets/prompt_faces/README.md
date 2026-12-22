@@ -8,7 +8,7 @@ what it is made from, or draw it by hand and put it here.
 
 | Image | What it is | Made from |
 | --- | --- | --- |
-| `OcarinaButton<A B X Y L R>_00.<pad input>.png` | the ocarina's notes: the note of that Switch button when it is on that pad input | the face's icon for the pad input (the face's `icons` in `prompts/faces.rs`, a glyph of the face's Kenney font) |
+| `OcarinaButton<A B X Y L R>_00.<pad input>.png` | the ocarina's notes: the note of that Switch button when it is on that pad input | the face's icon for the pad input (the face's `icons` in `prompts/faces.rs`, a glyph of the face's Kenney font), the size of the game's own notes; for `switch`, a note on another note's button is the game's picture of that button |
 | `KeyTexFont<A B X Y>_00.<pad input>.png` | the white letters on black (the Talk ring's small buttons) | the icon's letter (its holes), or its shape when it has none |
 | `Controller_Pro.png` | the controller in the pause menu's controls page (System) | the face's `drawing` in `prompts/faces.rs`, drawn by `draw.rs` |
 | `Controller_Pro1.png`, `ControllerSh_Pro1.png` | the page's tinted copy of the controller, and its shadow | `Controller_Pro.png` (yours if you made one): each grey takes the colour the game's own picture and tinted copy give it |

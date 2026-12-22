@@ -30,6 +30,8 @@ pub const SW_N: usize = 16;
 pub const PAD_ART_N: i32 = 17;
 /// The faces (`HOS_PROMPT_N`).
 pub const FACES: i32 = 6;
+/// The Switch's face (`HOS_PROMPT_SWITCH`).
+const SWITCH: i32 = 0;
 /// The keyboard face (`HOS_PROMPT_KEYBOARD`).
 pub const KEYBOARD: i32 = 5;
 /// The controls the prompts follow (`BINDS`): each Switch button's pad input, then its first key, then the first key of
@@ -180,7 +182,30 @@ fn button_code(
             return s;
         }
     }
-    pad_code(b, bind[shown], SWITCH_PAD[shown], face)
+    pad_code(b, bind[shown], default_pad(face, bind, shown), face)
+}
+
+/// The pad input whose icon Switch button `b` shows while its own has none: its default in the layout the other face
+/// buttons are on. Layout preset Xbox / PC has A B X Y on the pad inputs 0 to 3, Swap Face A and B there. An input another
+/// of them is on is that one's, so the free one of the two; both free or both taken, the one of the layout more of them
+/// are on; as many on each, or none on any, Layout preset Auto's for the controller shown: the Switch's with its prompts
+/// (the keyboard's as the Switch's), Xbox / PC with another's (host/prompts.c `default_pad`, the pictures').
+fn default_pad(face: i32, bind: &[i32; BINDS], b: usize) -> i32 {
+    const PC: [i32; 4] = [0, 1, 2, 3];
+    let own = SWITCH_PAD[b];
+    let Some(&pc) = PC.get(b) else { return own };
+    let others = || (0..PC.len()).filter(|&s| s != b);
+    let taken = |input: i32| others().any(|s| bind[s] == input);
+    let on = |layout: &[i32]| others().filter(|&s| bind[s] == layout[s]).count();
+    match (taken(pc), taken(own)) {
+        (true, false) => own,
+        (false, true) => pc,
+        _ => {
+            let (on_pc, on_own) = (on(&PC), on(&SWITCH_PAD));
+            let as_pc = if on_pc == on_own { face != SWITCH && face != KEYBOARD } else { on_pc > on_own };
+            if as_pc { pc } else { own }
+        }
+    }
 }
 
 /// The code of Switch button `b` showing the face's icon of pad input `pad`; of `default` when `pad` has none (a
@@ -316,7 +341,7 @@ fn note_code(
             );
         }
     } else if pad >= 0 {
-        return pad_code(b, pad, SWITCH_PAD[b], face);
+        return pad_code(b, pad, default_pad(face, bind, b), face);
     }
     button_code(b, b, face, bind, key_slot)
 }
@@ -448,7 +473,7 @@ fn cmap4_bind(st: &mut [u8], face: i32, bind: &[i32; BINDS]) -> i32 {
         // (a paddle: the default's icon)
         let pad = bind[b];
         let bound = (0..PAD_ART_N).contains(&pad);
-        let gid = cmap4_glyph(st, base + if bound { pad } else { SWITCH_PAD[b] } as u32);
+        let gid = cmap4_glyph(st, base + if bound { pad } else { default_pad(face, bind, b) } as u32);
         if gid != 0 && cmap4_point(st, SWITCH_CODE[b], gid) && bound && !keys {
             done += 1;
         }
@@ -717,7 +742,8 @@ pub fn live_font_ready() -> bool {
     FONT_READY.load(Ordering::Acquire)
 }
 
-/// Check or rewrite the button codes of a native text box. The text is at +0xf0 in UTF-8, length at +0x124.
+/// Check or rewrite the button codes of a native text box. The text is at +0xf0 in UTF-8, length at +0x124. Applied to
+/// one of the ocarina's note line's icons, it also puts the icon's pane in its place, whatever it returns.
 fn text_update(box_: u64, apply: bool) -> bool {
     if !live_font_ready() {
         return false;
@@ -744,6 +770,10 @@ fn text_update(box_: u64, apply: bool) -> bool {
     // (the ocarina's note line shows the inputs that play each note: its Ocarina note row's)
     let note =
         <[u8; 3]>::try_from(&s[..]).ok().and_then(icon_of).and_then(|c| note_box(box_, c, &slots, &mut live.lines));
+    // (and its icons are where the file has them for those: +8 the box's pane)
+    if apply && note.is_some() && guest_u64(box_ + 8).is_some_and(crate::layouts::place_hint_icon) {
+        mark_box(box_, crate::layout::menus::OVERLAY_DIRTY_TRANSFORM);
+    }
     let icons = live.note_icons;
     rewrite(&mut s, |c| match note {
         Some(j) => Some(note_code(j, icons, face, &bind, |b, k| key_slot(&mut live.slots, b, k, apply))),
@@ -762,7 +792,8 @@ fn text_rewrite(box_: u64) -> bool {
     text_update(box_, true)
 }
 
-/// The box's status bits set (at +8: 0x20000 laid out, 0x100000 drawn), as the word after them allows.
+/// The box's status bits set (at +8, its pane, whose first word they are: 0x20000 laid out, 0x100000 drawn, 0x40 its
+/// place), as the word after them allows.
 fn mark_box(box_: u64, bits: u32) {
     let Some(status) = guest_u64(box_ + 8).filter(|&s| s != 0) else { return };
     let (Some(word), Some(allowed)) = (guest_u32(status), guest_u32(status + 4)) else { return };

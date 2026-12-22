@@ -32,7 +32,7 @@ static void binds_now(int *bind) {
     for (int r = 0; r < 5; r++) bind[NOTE_ROW_PAD + r] = -1;
     bind[NOTE_ROW_PAD] = row, bind[BUTTON_BINDS] = move;
 }
-static void hos_prompts_current_binds(int *bind) { binds_now(bind); }
+static void hos_prompts_current_binds(int face, int *bind) { (void)face, binds_now(bind); }
 static int live_face(void) { return face_now; }   /* (the face as served, 1, unless changed) */
 static int setup(char *dir, size_t n, int *start) { (void)dir; (void)n; (void)start; return 1; }
 static void texture_bin(const char *dir, int face) { (void)dir; (void)face; }

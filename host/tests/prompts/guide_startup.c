@@ -116,7 +116,8 @@ int game_prompts_guide_texts(const char *key, const char *out, int face, const i
 }
 void game_prompts_guide_free(const void *page) { assert(page == &placed); }
 static int build_textures_for(char *out, size_t cap, GuideStart *guide) {
-    assert(guide->bindings[HOS_SW_B] == -1 && guide->bindings[HOS_SW_X] == HOS_PAD_SOUTH);
+    assert(guide->bindings[HOS_SW_B] == HOS_PAD_UP && "B's Input 2 must supply the textures' icon");
+    assert(guide->bindings[HOS_SW_X] == HOS_PAD_SOUTH && guide->bindings[HOS_SW_Y] == -1);
     snprintf(out, cap, "texture");
     return 1;
 }

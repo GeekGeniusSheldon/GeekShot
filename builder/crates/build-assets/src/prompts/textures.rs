@@ -19,7 +19,7 @@
 
 use super::faces::{self, DEFAULT, PADS, pad, sw};
 use super::guides::{self, BARS, GUIDES, HAND_GUIDES};
-use super::icons::{Icons, coverage};
+use super::icons::{Icons, Masks, coverage};
 use crate::raster::{Filter, Image};
 use crate::texture::{self, Run, Texture};
 use build_core::{Error, Result};
@@ -38,6 +38,9 @@ const NOTES: [(&str, &str); 6] = [
     ("OcarinaButtonL_00", "l"),
     ("OcarinaButtonR_00", "r"),
 ];
+/// The room the game's own notes take of their 93 x 93 ([`KNOWN`]): as wide as its L and R, as high as its discs. Every
+/// made note is as big as fits it: a disc the game's size, a wide button or key as wide as its L.
+const NOTE_ROOM: (usize, usize) = (75, 67);
 /// The white letters on black (BC4).
 const LETTERS: [(&str, &str); 4] =
     [("KeyTexFontA_00", "a"), ("KeyTexFontB_00", "b"), ("KeyTexFontX_00", "x"), ("KeyTexFontY_00", "y")];
@@ -222,28 +225,48 @@ fn disc_note(w: usize, h: usize, shape: &Image, holes: &Image) -> Image {
     im
 }
 
-/// A face's layers, in `textures.bin`'s order, each a hand-made one when the face's folder has it. `log` hears of a
-/// game line not found.
-pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) -> Result<Vec<Layer>> {
-    let icons = Icons::new(face, inp.game_font, inp.kenney)?;
+/// Whether `face` draws its icon of input `p` for Switch button `s`: it has one, and it is not the Switch face's default
+/// control (there the game's own textures stay).
+fn drawn(face: &str, icons: &Icons, s: &str, p: usize) -> bool {
+    icons.has(p) && !(face == "switch" && DEFAULT[sw(s)] == PADS[p])
+}
+
+/// An input's icon as a note's masks, as big as fits [`NOTE_ROOM`].
+fn note_masks(icons: &Icons, p: usize) -> Masks {
+    let (w, h) = NOTE_ROOM;
+    let m = icons.masks(p, w);
+    match m.shape.bbox() {
+        Some((_, y0, _, y1)) if y1 - y0 > h => icons.masks(p, (w * h).div_ceil(y1 - y0)),
+        _ => m,
+    }
+}
+
+/// The ocarina's notes' layers of a face. With the Switch's, a note on another note's button (A on X's) is the game's own
+/// picture of that button; every other one is made.
+fn note_layers(face: &str, inp: &Inputs<'_>, icons: &Icons) -> Result<Vec<Layer>> {
     let mut layers = Vec::new();
     let keyboard = face == "keyboard";
     let note_inputs = if keyboard { 256 } else { PADS.len() };
-    // (the Switch face's default controls: the game's own textures)
-    let keep = |s: &str, p: usize| icons.has(p) && !(face == "switch" && DEFAULT[sw(s)] == PADS[p]);
     for (name, s) in NOTES {
         let t = inp.tex(name)?;
         let (w, h) = (t.width, t.height);
         #[allow(clippy::needless_range_loop, reason = "the keyboard's 256 keys run past PADS, read only for a pad")]
         for p in 0..note_inputs {
-            if !keep(s, p) {
+            if !drawn(face, icons, s, p) {
                 continue;
             }
-            let m = icons.masks(p, (w.min(h) as f64 * 0.9) as usize);
-            let mut im = Image::rgba(w, h);
-            let (ox, oy) = (((w - m.icon.width) / 2) as i64, ((h - m.icon.height) / 2) as i64);
-            im.paste_colour(&[255, 255, 255, 255], &m.shape, ox, oy);
-            im.paste_colour(&[0, 0, 0, 255], &m.holes, ox, oy);
+            let own = NOTES.iter().find(|n| face == "switch" && DEFAULT[sw(n.1)] == PADS[p]);
+            let im = match own {
+                Some((own, _)) => inp.decode(own)?,
+                None => {
+                    let m = note_masks(icons, p);
+                    let mut im = Image::rgba(w, h);
+                    let (ox, oy) = (((w - m.icon.width) / 2) as i64, ((h - m.icon.height) / 2) as i64);
+                    im.paste_colour(&[255, 255, 255, 255], &m.shape, ox, oy);
+                    im.paste_colour(&[0, 0, 0, 255], &m.holes, ox, oy);
+                    im
+                }
+            };
             let file = if keyboard { format!("{name}.{p}.png") } else { format!("{name}.{}.png", PADS[p]) };
             let mut l = layer(file, name, sw(s) as u8, p as u8, im);
             l.flags = TEX_SWITCH_NOTE;
@@ -263,7 +286,7 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
             let im = discs
                 .entry((w, h, pad))
                 .or_insert_with(|| {
-                    let size = (w.min(h) as f64 * 0.9) as usize;
+                    let size = NOTE_ROOM.1;
                     let (shape, holes) = way.map_or_else(|| a_note(size), |way| arrow_note(size, way));
                     disc_note(w, h, &shape, &holes)
                 })
@@ -273,7 +296,15 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
             layers.push(l);
         }
     }
-    if keyboard {
+    Ok(layers)
+}
+
+/// A face's layers, in `textures.bin`'s order, each a hand-made one when the face's folder has it. `log` hears of a
+/// game line not found.
+pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) -> Result<Vec<Layer>> {
+    let icons = Icons::new(face, inp.game_font, inp.kenney)?;
+    let mut layers = note_layers(face, inp, &icons)?;
+    if face == "keyboard" {
         hand_layers(inp, &mut layers)?;
         return Ok(layers);
     }
@@ -281,7 +312,7 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
         let t = inp.tex(name)?;
         let (w, h) = (t.width, t.height);
         for (p, pad_name) in PADS.iter().enumerate() {
-            if !keep(s, p) {
+            if !drawn(face, &icons, s, p) {
                 continue;
             }
             let m = icons.masks(p, (w.min(h) as f64 * 0.9) as usize);
@@ -572,7 +603,7 @@ mod tests {
         let font = font.write(&mapping, &BTreeSet::new()).unwrap();
         let textures = NOTES
             .iter()
-            .map(|&(name, _)| (name.to_string(), Texture { format: 0, width: 48, height: 32, gobs: 1, data: 0 }))
+            .map(|&(name, _)| (name.to_string(), Texture { format: 0, width: 93, height: 93, gobs: 1, data: 0 }))
             .collect();
         let inputs = Inputs { bntx: &[], textures: &textures, game_font: &font, kenney: None, hand: None };
         let layers = face_layers("keyboard", &inputs, &mut |_| {}).unwrap();
@@ -587,9 +618,93 @@ mod tests {
                     })
                     .expect("each bound key has a texture for each note");
                 assert!(layer.im.data.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+                let (w, h) = note_size(layer);
+                assert!(
+                    w.abs_diff(67) <= 2 && h.abs_diff(67) <= 2,
+                    "{name}: a square key {w} x {h}, not a disc's size"
+                );
                 &layer.im.data
             };
             assert_ne!(glyph(b'E'), glyph(b'Q'), "{name} must distinguish E from Q");
+        }
+    }
+
+    /// How wide and high a note's picture is.
+    fn note_size(l: &Layer) -> (usize, usize) {
+        let (x0, y0, x1, y1) = l.im.channel(3).threshold(127).bbox().expect("a picture");
+        (x1 - x0, y1 - y0)
+    }
+
+    /// Every note is drawn at the game's own notes' size (its discs 67 x 67, its L and R 75 x 60), so one that is the
+    /// game's and one that is made look the same size on the staff.
+    #[test]
+    fn a_made_note_is_the_size_of_the_games() {
+        let near = |a: usize, b: usize| a.abs_diff(b) <= 2; // (an icon's soft rim)
+        let textures: HashMap<String, Texture> = NOTES
+            .iter()
+            .map(|&(name, _)| (name.to_string(), Texture { format: 0x2d06, width: 93, height: 93, gobs: 1, data: 0 }))
+            .collect();
+        for (face, kenney) in [
+            ("xbox", &include_bytes!("../../../../../third_party/kenney_input/kenney_input_xbox_series.otf")[..]),
+            ("ps5", &include_bytes!("../../../../../third_party/kenney_input/kenney_input_playstation_series.otf")[..]),
+            ("steamdeck", &include_bytes!("../../../../../third_party/kenney_input/kenney_input_steam_deck.otf")[..]),
+        ] {
+            let inputs = Inputs { bntx: &[], textures: &textures, game_font: &[], kenney: Some(kenney), hand: None };
+            let layers = note_layers(face, &inputs, &Icons::new(face, &[], Some(kenney)).unwrap()).unwrap();
+            for l in &layers {
+                let (w, h) = note_size(l);
+                assert!(w <= 76 && h <= 68 && (near(w, 75) || near(h, 67)), "{face} {}: {w} x {h}", l.name);
+                let round = l.pad <= pad("north") as u8 || l.pad >= WAYS[0].0;
+                assert!(!round || (near(w, 67) && near(h, 67)), "{face} {}: {w} x {h}, a disc", l.name);
+            }
+            // (the Xbox's LB is as wide as the game's L; the others' are squarer, as high as a disc)
+            let lb = layers.iter().find(|l| l.pad == pad("lshoulder") as u8).map(note_size).unwrap();
+            assert!(near(lb.0, 75) || face != "xbox", "LB: {lb:?}");
+        }
+    }
+
+    /// With the Switch's prompts, a note moved to another of the game's notes' buttons shows the game's own picture of
+    /// that button; on any other input a made one.
+    #[test]
+    fn a_moved_switch_note_is_the_games_own_picture() {
+        use crate::font::FontEdit;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        // (the game's icons' code points, on another font's glyphs)
+        let kenney = include_bytes!("../../../../../third_party/kenney_input/kenney_input_xbox_series.otf");
+        let font = FontEdit::new(kenney).unwrap();
+        let glyph = font.glyph_by_name("xbox_button_a").unwrap();
+        let mapping: BTreeMap<u32, u16> = faces::SWITCH_ICON.iter().map(|&c| (c, glyph)).collect();
+        let font = font.write(&mapping, &BTreeSet::new()).unwrap();
+        // (an archive of the six notes, each a disc of its own grey)
+        let mut bntx = Vec::new();
+        let mut textures = HashMap::new();
+        let mut game = HashMap::new();
+        for (n, (name, s)) in NOTES.into_iter().enumerate() {
+            let t = Texture { format: 0x2d06, width: 93, height: 93, gobs: 1, data: bntx.len() };
+            let mut im = Image::rgba(93, 93);
+            let grey = 40 * (n as u8 + 1);
+            im.fill_ellipse((13, 13, 79, 79), &[grey, grey, grey, 255]);
+            let runs = texture::runs(&t, &im, None, None, &|texels, srgb| texture::encode_for(&t, texels, srgb));
+            let end = runs.iter().map(|(at, b)| at + b.len()).max().unwrap();
+            bntx.resize(end, 0);
+            for (at, b) in runs {
+                bntx[at..at + b.len()].copy_from_slice(&b);
+            }
+            game.insert(DEFAULT[sw(s)], texture::decode(&bntx, &t).unwrap());
+            textures.insert(name.to_string(), t);
+        }
+        let inputs = Inputs { bntx: &bntx, textures: &textures, game_font: &font, kenney: None, hand: None };
+        let layers = note_layers("switch", &inputs, &Icons::new("switch", &font, None).unwrap()).unwrap();
+        for (name, s) in NOTES {
+            for (p, input) in PADS.iter().enumerate() {
+                let made = layers.iter().find(|l| l.texture == name && l.pad == p as u8);
+                assert_eq!(made.is_none(), DEFAULT[sw(s)] == *input, "{name} on {input}: its own stays the game's");
+                let Some(made) = made else { continue };
+                let same = game.get(input).map(|g| g.data == made.im.data);
+                assert!(same != Some(false), "{name} on {input}: not the game's picture of that button");
+                assert!(note_size(made).0.abs_diff(67) <= 1, "{name} on {input}: {:?}", note_size(made));
+            }
         }
     }
 

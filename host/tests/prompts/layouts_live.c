@@ -25,7 +25,9 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG expected) 
 static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG old = *p; *p = v; return old; }
 static int64_t hos_now_ns(void) { static int64_t now; return now += 200000000; }
 static void find_layouts(void) {}
-static void hos_prompts_current_binds(int *bind) {
+static int binds_face = -1;   /* (the face the controls were asked for) */
+static void hos_prompts_current_binds(int face, int *bind) {
+    binds_face = face;
     memset(bind, 0, BINDS * sizeof *bind);
     for (int r = 0; r < 5; r++) bind[NOTE_ROW_PAD + r] = -1;
     bind[0] = chosen_binding, bind[BUTTON_BINDS] = chosen_move, bind[NOTE_ROW_PAD] = chosen_row;
@@ -48,6 +50,7 @@ int main(void) {
     chosen_face = 2;
     hos_prompts_live();
     if (written_face != 2 || part_face[PART_LAYOUTS] != 2) return 1;
+    if (binds_face != 2) return puts("the controls are the face's before"), 1;
     const int writes = layout_writes;
     chosen_move = 0x49;   /* (a movement key: the font's alone) */
     hos_prompts_live();

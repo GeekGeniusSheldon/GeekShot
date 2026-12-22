@@ -21,11 +21,17 @@
 //! slots with `Pa_Guide_02`). Its name's hash is not the game's own (its function is not known here): nothing in the
 //! game looks a pane added this way up by its hash, only by its name, as a screen built from the layout does.
 //!
-//! A build copies its panes' kinds and flags from a template, a layout the holder built from the resource before (by
-//! the pane's index), when it has one; and a resource can have several holders, each with its own. A template built
-//! before the copy has a pane fewer, and the copy would take whatever lies past its last pane (built as a null pane).
-//! So at each build of an extended layout, a holder whose template has fewer panes than the resource lets it go, and
-//! the layout is built from the resource's records, as the template itself was (a little more work at each build).
+//! A build copies its panes' kinds, flags and places from a template, a layout the holder built from the resource
+//! before (by the pane's index), when it has one; and a resource can have several holders, each with its own. A
+//! template built before the copy has a pane fewer, and the copy would take whatever lies past its last pane (built as
+//! a null pane). So at each build of an extended layout, a holder whose template has fewer panes than the resource lets
+//! it go, and the layout is built from the resource's records, as the template itself was (a little more work at each
+//! build).
+//!
+//! The ocarina's hints ("Play a note" and the notes' icons) are built once, as the area loads, and shown and hidden
+//! from then on, while the prompts space their icons in the layouts' file as the game holds it (`host/prompts.c`),
+//! whenever the buttons change (#4416). [`place_hint_icon`] puts a built icon where the resource's record, which is the
+//! file's, has it now.
 //!
 //! The resource is shared: a layout extended once stays extended for the run, and a copy asked for twice is made once.
 
@@ -52,6 +58,13 @@ const REC_SIZE: usize = 0x44;
 const REC_PARENT: u64 = 0x28;
 const REC_END: u64 = 0x34;
 const REC_KIND_INDEX: u64 = 0x42;
+/// ... its place across, from its parent (f32).
+const REC_X: u64 = 0x1c;
+/// The ocarina's hints (as `builder/crates/build-assets/src/prompts/layout.rs` has them).
+const HINTS: [&str; 3] = ["PaGuideKeyOcarinaInput_00", "PaGuideKeyOcarinaInput_01", "PaGuideKeyCapture_00"];
+/// Their icons that stay where they are built: the text and the first two are their animations' to place, which the
+/// game reads from the file.
+const HINT_ICONS: [&str; 3] = ["T_Icon_02", "T_Icon_03", "T_Icon_04"];
 /// A part's object: its size, its overrides' pointer, where that points in a part with none, its pane's index.
 const PART_SIZE: usize = 0x58;
 const PART_OVERRIDES: u64 = 0x38;
@@ -300,6 +313,30 @@ fn on_layout_build(cx: &mut SiteCx<'_, '_>) -> i32 {
         let_stale_template_go(holder, res);
     }
     0
+}
+
+/// A built pane of an ocarina's hint put where its layout's file has it now, when it is one of the icons the hint keeps
+/// where it was built; `true` when it moved (its transform is then to be made again).
+pub(crate) fn place_hint_icon(pane: u64) -> bool {
+    let moved = || {
+        let layout = menus::PANE_LAYOUT.read_ptr(pane)?;
+        let res = menus::LAYOUT_RES.read_ptr(layout)?;
+        let from = pane.checked_sub(menus::LAYOUT_PANES.read_ptr(layout)?)?;
+        let (i, count) = (from / menus::PANE_SIZE, menus::LAYOUT_COUNT.read(layout)?);
+        let panes = Table::read(res, PANES)?;
+        if from % menus::PANE_SIZE != 0 || i >= u64::from(count) || panes.count() != u32::from(count) {
+            return None;
+        }
+        let x = mem::read::<f32>(mem::read_ptr(panes.objects, 8 * i)?, REC_X).filter(|x| x.is_finite())?;
+        // (there already, as at nearly every draw: its names are left unread)
+        if menus::OVERLAY_LOCAL_X.read(pane)?.to_bits() == x.to_bits() {
+            return None;
+        }
+        let ours = HINT_ICONS.contains(&panes.name(u32::try_from(i).ok()?)?.as_str())
+            && HINTS.contains(&text(mem::read_ptr(res, RES_NAME)?)?.as_str());
+        (ours && menus::OVERLAY_LOCAL_X.write(pane, x)).then_some(())
+    };
+    moved().is_some()
 }
 
 /// The holder's template let go when it has fewer panes than the extended resource (built before the copy).

@@ -373,16 +373,19 @@ static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32
    entry over an earlier). Written again only when the face, the controls or the blocks changed (cache/prompts/Common.key) */
 /* the runs of a face's textures.bin (t, tn bytes) that the controls (bind: each Switch button's pad input or key) choose, in the
    file's order; *nruns of them. An entry's flags (build-assets textures.rs TEX_*): 1 an ocarina note, chosen by the input
-   that plays it (notes: note_binds) */
-static Run *texture_runs(const uint8_t *t, long tn, const int *bind, const int *notes, size_t *nruns) {
+   that plays it (notes: note_binds). The rest up to the first drawn always (the controller's picture) are the letters beside
+   Talk, by letters (letter_binds); those after it the controls page's lines to the picture's buttons, by bind */
+static Run *texture_runs(const uint8_t *t, long tn, const int *bind, const int *notes, const int *letters, size_t *nruns) {
     const uint32_t count = rd32le(t + 4);
     size_t at = 8, cap_runs = 256;
     Run *runs = (Run *)malloc(cap_runs * sizeof *runs);
     *nruns = 0;
+    int page = 0;
     for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
         const int sw = t[at], input = t[at + 1], flags = t[at + 2] | t[at + 3] << 8;
         const uint32_t nr = rd32le(t + at + 4);
-        const int *by = flags & 1 ? notes : bind;
+        page |= sw == 0xff;
+        const int *by = flags & 1 ? notes : page ? bind : letters;
         const int on = sw == 0xff || (sw < HOS_SW_N && by[sw] == input);
         at += 8;
         for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
@@ -410,11 +413,56 @@ static int note_row_input(int keys, const int *bind, int row) {
     const int in = bind[(keys ? NOTE_ROW_KEY : NOTE_ROW_PAD) + row];
     return (keys ? in != 0 : in >= 0) ? in : -1;
 }
+/* the pad input whose icon Switch button b shows while its own has none (bind: the buttons' pad inputs): its default in the
+   layout the other face buttons are on (game/crates/binds: Layout preset Xbox / PC has A B X Y on the inputs 0 to 3, Swap Face
+   A and B there). An input another of them is on is that one's, so the free one of the two; both free or both taken, the one
+   of the layout more of them are on (X and Y both without one: A and B on the south and the east say Xbox / PC, though Swap
+   Face has them there too); as many on each, or none on any, Layout preset Auto's for the controller shown: the Switch's with
+   its prompts (the keyboard's as the Switch's), Xbox / PC with another's. The texts choose it so too (game-core prompts.rs
+   default_pad) */
+static int default_pad(int face, const int *bind, int b) {
+    const int own = hos_prompt_switch_pad[b];
+    if (b >= 4) return own;
+    int pc = 0, sw = 0, on_pc = 0, on_own = 0;
+    for (int s = 0; s < 4; s++) {
+        if (s == b) continue;
+        pc += bind[s] == s, sw += bind[s] == hos_prompt_switch_pad[s];
+        on_pc |= bind[s] == b, on_own |= bind[s] == own;
+    }
+    if (on_pc != on_own) return on_pc ? own : b;
+    const int as_pc = pc != sw ? pc > sw : face != HOS_PROMPT_SWITCH && face != HOS_PROMPT_KEYBOARD;
+    return as_pc ? b : own;
+}
+/* which ocarina notes (kind 1; 0: letters beside Talk) have a picture on these inputs (by) with a face (texture_face's): one
+   its textures.bin (t, tn bytes: texture_runs; NULL none) draws, or the game's own, a button on its default input with the
+   Switch's (build-assets textures.rs writes none for it) */
+static void drawn_on(int face, const uint8_t *t, long tn, int kind, const int *by, int drawn[HOS_SW_N]) {
+    for (int b = 0; b < HOS_SW_N; b++) drawn[b] = face == HOS_PROMPT_SWITCH && by[b] == hos_prompt_switch_pad[b];
+    const uint32_t count = t ? rd32le(t + 4) : 0;
+    size_t at = 8;
+    int page = 0;
+    for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
+        const int sw = t[at], input = t[at + 1], flags = t[at + 2] | t[at + 3] << 8;
+        const uint32_t nr = rd32le(t + at + 4);
+        page |= sw == 0xff;
+        if ((flags & 1) == kind && (kind || !page) && sw < HOS_SW_N && by[sw] == input) drawn[sw] = 1;
+        at += 8;
+        for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
+            const uint32_t len = rd32le(t + at + 4);
+            if (len > (size_t)tn - at - 8) return;
+            at += 8 + len;
+        }
+    }
+}
+
 /* (longshot) the inputs the ocarina's notes are drawn on (texture_runs' notes): tb, texture_bind's, with each note's (Switch
    L R A Y X, the Ocarina note rows' order in BINDS) its row's input where it has one in the column the face shows, as
    host/nn_hid.c oc_notes plays it: the row's pad input on a pad face (a way of the right stick among them: a disc,
-   build-assets textures.rs WAYS), its key on the keyboard face's own textures */
-static const int *note_binds(int face, const int *tb, const int *bind, int notes[HOS_SW_N]) {
+   build-assets textures.rs WAYS), its key on the keyboard face's own textures. A pad input the face's textures (t, tn bytes)
+   have no picture for (a paddle, the Guide button, a stick press on the Steam Deck, none) shows the note's default button, as
+   the texts do for a paddle and none (game-core prompts.rs pad_code; for the others they have the game's own icon): the
+   game's picture of the note would name a Switch button, another one on this pad */
+static const int *note_binds(int face, const int *tb, const int *bind, const uint8_t *t, long tn, int notes[HOS_SW_N]) {
     static const int note_sw[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_A, HOS_SW_Y, HOS_SW_X};
     memcpy(notes, tb, HOS_SW_N * sizeof *notes);
     const int keys = face == HOS_PROMPT_KEYBOARD;
@@ -423,7 +471,23 @@ static const int *note_binds(int face, const int *tb, const int *bind, int notes
         const int row = note_row_input(keys, bind, i);
         if (row >= 0) notes[note_sw[i]] = row;
     }
+    if (keys) return notes;
+    int drawn[HOS_SW_N];
+    drawn_on(face, t, tn, 1, notes, drawn);
+    for (int b = 0; b < HOS_SW_N; b++)
+        if (!drawn[b]) notes[b] = default_pad(face, tb, b);
     return notes;
+}
+/* the inputs the letters beside Talk (A B X Y) are drawn on (texture_runs' letters): tb, texture_bind's, and on a pad face the
+   button's default for an input the face has no letter for, as note_binds: the game's own letter names the Switch's button */
+static const int *letter_binds(int face, const int *tb, const uint8_t *t, long tn, int letters[HOS_SW_N]) {
+    memcpy(letters, tb, HOS_SW_N * sizeof *letters);
+    if (face == HOS_PROMPT_KEYBOARD) return letters;
+    int drawn[HOS_SW_N];
+    drawn_on(face, t, tn, 0, letters, drawn);
+    for (int b = 0; b < HOS_SW_N; b++)
+        if (!drawn[b]) letters[b] = default_pad(face, tb, b);
+    return letters;
 }
 /* (the controls the textures follow: the buttons' and the note rows', not the movement keys) */
 static int texture_binds_moved(const int *was, const int *bind) {
@@ -524,15 +588,19 @@ static int build_textures_for(char *out, size_t cap, GuideStart *guide) {
         free(t);
         return 0;
     }
-    int bind[BINDS], own[HOS_SW_N], notes[HOS_SW_N];
+    int bind[BINDS], own[HOS_SW_N], notes[HOS_SW_N], letters[HOS_SW_N];
     if (guide) face = guide->face, memcpy(bind, guide->bindings, sizeof bind);
-    else hos_prompts_current_binds(bind);
+    else hos_prompts_current_binds(face, bind);
     uint64_t h = fnv(fnv(fnv(fnv(0xcbf29ce484222325ull, &face, sizeof face), bind, BUTTON_BINDS * sizeof *bind),
                          bind + NOTE_ROW_PAD, (BINDS - NOTE_ROW_PAD) * sizeof *bind),
                      t, (size_t)tn);
     size_t nruns;
     const int *tb = texture_bind(face, bind, own);
-    Run *runs = texture_runs(t, tn, tb, note_binds(face, tb, bind, notes), &nruns);
+    note_binds(face, tb, bind, t, tn, notes);
+    letter_binds(face, tb, t, tn, letters);
+    /* (another key than a file's kept from before a note or a letter without a picture showed its default button) */
+    h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);
+    Run *runs = texture_runs(t, tn, tb, notes, letters, &nruns);
     const void *page = guide ? guide->page : NULL;
     exclude_guide(page, 0, runs, &nruns);
     if (guide) {
@@ -632,10 +700,11 @@ static int texture_bin(const char *dir, int face) {
 static int live_textures(const char *dir, int face, const int *bind) {
     if (!texture_bin(dir, face)) return 0;
     size_t nruns, written = 0, put_back = 0, outside = 0;
-    int own[HOS_SW_N], notes[HOS_SW_N];
+    int own[HOS_SW_N], notes[HOS_SW_N], letters[HOS_SW_N];
     const int *tb = texture_bind(face, bind, own);
-    Run *runs = texture_runs(tex.bins[texture_face(face)], tex.nbins[texture_face(face)], tb, note_binds(face, tb, bind, notes),
-                             &nruns);
+    const uint8_t *t = tex.bins[texture_face(face)];
+    const long tn = tex.nbins[texture_face(face)];
+    Run *runs = texture_runs(t, tn, tb, note_binds(face, tb, bind, t, tn, notes), letter_binds(face, tb, t, tn, letters), &nruns);
     exclude_guide(__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE), 0, runs, &nruns);
     const int here = game_prompts_textures_write(runs, nruns, &written, &put_back, &outside);   /* (0: finalized since) */
     free(runs);
@@ -859,9 +928,9 @@ void hos_prompts_live(void) {
     if (now - last >= 100000000) {
         last = now;
         find_layouts();
-        int bind[BINDS];
-        hos_prompts_current_binds(bind);
         const int face = live_face();
+        int bind[BINDS];
+        hos_prompts_current_binds(face, bind);
         if ((live_parts() & HOS_PROMPTS_LIVE_ALL) != HOS_PROMPTS_LIVE_ALL) {   /* (the menu asks for a restart then:
             nothing changes before, no part on another face than the rest) */
             InterlockedExchange(&busy, 0);
@@ -937,8 +1006,8 @@ int hos_prompts_face(void) {
 }
 
 /* the Talk ring's place for each of A B X Y (0 east, 1 south, 2 north, 3 west: builder/crates/build-assets/src/prompts RING_PLACES): where its pad
-   input is among the face buttons, else its own place on the Switch when free, else the first one free */
-static void ring_places(const int *bind, int place[4]) {
+   input is among the face buttons, else its default's (default_pad) when free, else the first one free */
+static void ring_places(int face, const int *bind, int place[4]) {
     static const int of_pad[4] = {1, 0, 3, 2};   /* (HOS_PAD_SOUTH, EAST, WEST, NORTH) */
     int taken[4] = {0};
     for (int s = 0; s < 4; s++) {
@@ -948,7 +1017,7 @@ static void ring_places(const int *bind, int place[4]) {
     }
     for (int s = 0; s < 4; s++) {
         if (place[s] >= 0) continue;
-        int p = s;   /* (A B X Y's own places are 0 1 2 3) */
+        int p = of_pad[default_pad(face, bind, s)];
         if (taken[p])
             for (p = 0; taken[p]; p++) {}
         place[s] = p;
@@ -972,7 +1041,7 @@ static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint
      group, u8 Switch button placed, u8 place, u8, u32 runs, the runs); in the same file, the staff's notes' parts drawn
      from their own note's picture: the blank notes whatever the controls (placed 0xff; the game draws L's from R's,
      mirrored), a note's shadows, flash and ripple (placed 0xfe, group its Switch button) while it is on an input of
-     another shape than the game's (note_shape_kept) and the build has the notes' textures;
+     another shape than the game's (note_shape_kept) and the face has a picture for it there (drawn_on);
    - the ocarina hint's icons moved apart for the wide ones bound (prompts/<face>/hint.bin, builder/crates/build-assets/src/prompts HINTS: "HPHN",
      u32 count of pad inputs, each one's icon's extra width (f32), u32 panes; each: u32 offset, u8 slot, 3 bytes, f32 x): each
      icon the one before's extra further on, the last one where it is;
@@ -984,7 +1053,7 @@ static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     if (!setup(dir, sizeof dir, &face)) return 0;
     int bind[BINDS];
     if (guide) face = guide->face, memcpy(bind, guide->bindings, sizeof bind);
-    else hos_prompts_current_binds(bind);
+    else hos_prompts_current_binds(face, bind);
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
     if (!game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base)) {
@@ -1046,18 +1115,17 @@ static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
     /* (a path cut short reads no file: no meta, no guide) */
     uint8_t *meta = snprintf(path, sizeof path, "%sprompts/guides.bin", dir) < (int)sizeof path
                         ? read_all(path, "HPGD", &meta_size) : NULL;
-    int guide_pads[HOS_SW_N];
     if (meta && game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base) &&
         game_base(dir, "Common.bntx", TEXTURES_ROMFS, &tex_base)) {
-        hos_prompts_guide_binds(guide.bindings, guide_pads);
+        hos_prompts_current_binds(guide.face, guide.bindings);
         guide.page = game_prompts_guide_prepare(lay_base, tex_base, meta, (size_t)meta_size,
-            geom, (size_t)geom_size, guide_pads, lock);
+            geom, (size_t)geom_size, guide.bindings, lock);
     }
     free(meta);
     free(geom);
     if (!guide.page) return 0;
     const int room = snprintf(paths[0], MAX_PATH, "%sSystemGuide.sarc.zs", made) < MAX_PATH;
-    const int ready = room && game_prompts_guide_texts(locale, paths[0], guide.face, guide_pads) &&
+    const int ready = room && game_prompts_guide_texts(locale, paths[0], guide.face, guide.bindings) &&
                       build_textures_for(paths[1], MAX_PATH, &guide) && build_layouts_for(paths[2], MAX_PATH, &guide);
     if (ready) {
         startup_guide_face = guide.face;
@@ -1076,7 +1144,8 @@ static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
 /* the ocarina hint's panes moved (shift: its five icons', then its text's) so that each icon has room for the one before
    (hint: a face's hint.bin, hn bytes: each pad input's (keyboard: key's) icon's extra width), for these controls: each
    note's icon the input on its Switch button, or with rows (the texts showing them, hint_rows) its Ocarina note row's in
-   the column the face shows (a way of the right stick: a disc, as wide as the game's icons, past hint.bin's inputs) */
+   the column the face shows (a way of the right stick, the N64's A: a disc, as wide as the game's icons, past hint.bin's
+   inputs), and for a pad input the texts have no icon for (a paddle, none) the button's default, as they show */
 static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, int rows, float shift[6]) {
     /* the hint's notes, in its order (Switch L R Y X A: the low D, F, B, the high D, A) */
     static const int notes[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_Y, HOS_SW_X, HOS_SW_A};
@@ -1091,6 +1160,7 @@ static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, 
         int p = keys ? bind[HOS_SW_N + notes[i]] : bind[notes[i]];   /* (keyboard: by key) */
         const int row = rows ? note_row_input(keys, bind, row_of[i]) : -1;
         if (row >= 0) p = row;
+        if (!keys && (p < 0 || (p >= HOS_PAD_ART_N && p < HOS_PAD_RS_UP))) p = default_pad(face, bind, notes[i]);
         extra[i] = 0;
         if (p >= 0 && (uint32_t)p < npads && panes_at <= (size_t)hn) memcpy(&extra[i], hint + 8 + 4 * p, 4);
     }
@@ -1101,13 +1171,12 @@ static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, 
 
 /* whether an ocarina note on the staff (note: its Switch button) keeps the shape the game draws round it, on an input as a
    face (texture_face's) draws it: a round one for A B X Y (not a stick's press: the Switch's is no disc), for L and R their
-   own shoulder buttons as the Switch's, whose outline no other face's has. No key does. Without an input (-1) the note is
-   the game's picture; a button that plays no note has nothing to keep (1: no change to the file) */
+   own shoulder buttons as the Switch's, whose outline no other face's has. No key does. A button that plays no note has
+   nothing to keep (1: no change to the file) */
 static int note_shape_kept(int note, int input, int face) {
     const int shoulder = note == HOS_SW_L ? HOS_PAD_LSHOULDER : note == HOS_SW_R ? HOS_PAD_RSHOULDER : -1;
     if (note > HOS_SW_Y && shoulder < 0) return 1;
     if (face == HOS_PROMPT_KEYBOARD) return 0;
-    if (input < 0) return 1;
     if (shoulder >= 0) return face == HOS_PROMPT_SWITCH && input == shoulder;
     return input <= HOS_PAD_NORTH || (input >= HOS_PAD_RS_UP && input <= HOS_PAD_RS_RIGHT);
 }
@@ -1121,17 +1190,21 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return 0;
     int pads[HOS_SW_N];   /* (the keyboard face: no pad input, the Switch's places) */
     for (int b = 0; b < HOS_SW_N; b++) pads[b] = face == HOS_PROMPT_KEYBOARD ? -1 : bind[b];
-    ring_places(pads, o->place);
+    ring_places(face, pads, o->place);
     const int ring_moved = !(o->place[0] == 0 && o->place[1] == 1 && o->place[2] == 2 && o->place[3] == 3);
     size_t cap_runs = 64;
     o->runs = (Run *)malloc(cap_runs * sizeof *o->runs);
     o->h = fnv(0xcbf29ce484222325ull, o->place, sizeof o->place);
-    int own[HOS_SW_N], notes[HOS_SW_N], kept[HOS_SW_N];
-    note_binds(face, texture_bind(face, bind, own), bind, notes);
-    /* (a build without the notes' textures, the font alone: the staff has the game's own pictures, so their shapes too) */
+    int own[HOS_SW_N], notes[HOS_SW_N], drawn[HOS_SW_N], kept[HOS_SW_N];
+    /* (a note the face draws no picture for, as in a build without the notes' textures, the font alone: the staff has the
+       game's own, so its shapes too) */
     snprintf(path, sizeof path, "%sprompts/%s/textures.bin", dir, faces[texture_face(face)]);
-    const int drawn = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
-    for (int b = 0; b < HOS_SW_N; b++) kept[b] = !drawn || note_shape_kept(b, notes[b], texture_face(face));
+    long an = 0;
+    uint8_t *art = read_all(path, "HPTX", &an);
+    note_binds(face, texture_bind(face, bind, own), bind, art, an, notes);
+    drawn_on(texture_face(face), art, an, 1, notes, drawn);
+    free(art);
+    for (int b = 0; b < HOS_SW_N; b++) kept[b] = !drawn[b] || note_shape_kept(b, notes[b], texture_face(face));
     o->h = fnv(o->h, kept, sizeof kept);
     long tn = 0, hn = 0;
     snprintf(path, sizeof path, "%sprompts/ring.bin", dir);
@@ -1207,7 +1280,7 @@ static int build(char *out, size_t cap) {
     uint32_t key;
     int bound;
     int bind[BINDS];
-    hos_prompts_current_binds(bind);
+    hos_prompts_current_binds(face, bind);
     uint8_t *b = font_bound(dir, face, bind, &n, &key, &bound);
     if (!b) return 0;
     uint8_t head[64];   /* (decrypted: the font's tables' directory, which the game side knows the font by) */
