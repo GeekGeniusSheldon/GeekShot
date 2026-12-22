@@ -72,8 +72,23 @@ def names_for(d, maps=None):
     return symbols.Names(folder) if folder else symbols.Names(maps={})
 
 
+PC_COLUMNS = ("pc_speed_pct", "pc_busy_pct", "game_pct", "faults_s", "disk_in_mb_s")   # (cpu.csv's, host/pc_state.h)
+
+
+def pc_row(r):
+    """what a cpu.csv row says the PC did: t_ns, PC_COLUMNS' values, "power" as words; None for what it does not know (an older
+    profile, a system that does not say)"""
+    row = {k: num(r, k) if r.get(k) not in (None, "") else None for k in PC_COLUMNS}
+    plugged = {"0": "on battery", "1": "plugged in"}.get(r.get("plugged_in"))
+    mode = r.get("power_mode")
+    row["power"] = ", ".join(x for x in (plugged, "power mode " + mode if mode else None) if x) or None
+    row["t_ns"] = int(num(r, "t_ns"))
+    return row
+
+
 class Run:
-    """a profile folder's presents, frame trace, cpu.csv (cpu_rows: t_ns, process_cpu_ns, rss_mb, available_mb) and long
+    """a profile folder's presents, frame trace, cpu.csv (cpu_rows: t_ns, process_cpu_ns, rss_mb, available_mb; pc_rows, the
+    PC's own state beside each: pc_row) and long
     waits for a virtual core (vcore_waits: begin_ns, end_ns, ms, text), and its clock: origin, the first present (else the
     first frame, else the samples' t0), and the window [lo, hi] read (from_s / to_s seconds from the origin). A run that
     ended abruptly cuts its last line: num() takes what is there, and a row without its time is left out"""
@@ -84,9 +99,10 @@ class Run:
         self.t0_ns = samples.t0(self.sample_path) if os.path.exists(self.sample_path) else None
         self.presents = read_csv(os.path.join(d, "presents.csv"))
         self.frames = read_csv(os.path.join(d, "frames.csv"))
+        cpu = [r for r in read_csv(os.path.join(d, "cpu.csv")) if num(r, "t_ns") > 0 and r.get("available_mb") not in (None, "")]
         self.cpu_rows = [(int(num(r, "t_ns")), int(num(r, "process_cpu_ns")), num(r, "rss_mb"), num(r, "available_mb"))
-                         for r in read_csv(os.path.join(d, "cpu.csv"))
-                         if num(r, "t_ns") > 0 and r.get("available_mb") not in (None, "")]
+                         for r in cpu]
+        self.pc_rows = [pc_row(r) for r in cpu]
         self.vcore_waits = []
         for line in read_text(os.path.join(d, "events.txt")).splitlines():
             m = VCORE_WAIT.match(line)

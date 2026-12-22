@@ -3,6 +3,9 @@ ls_test(guest_profile_write SOURCES guest_profile_write.c NO_DOCTEST INCLUDES "$
 # (batch 33-34: the development build's trace and write-watch, their files in the build folder)
 ls_test(re_dev SOURCES re_dev.c NO_DOCTEST INCLUDES "${REPO}/host/posix" DEFINES _GNU_SOURCE ARGS "${CMAKE_BINARY_DIR}"
         FLAGS -std=gnu11 -O1 WARN NEEDS linux TIMEOUT 120)
+# (issue 4440: a slow stretch's log line, and the PC's readings in it)
+ls_test(slow_stretch SOURCES slow_stretch.c NO_DOCTEST INCLUDES "${REPO}/tests/support/a64_stub"
+        $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> FLAGS -std=gnu11 -O1 WARN)
 # (batch 35-36: the slow-frame recorder HOS_SLOW_FRAMES, and its samplers' wiring)
 ls_test(slow_frames SOURCES slow_frames.cpp slow_frames.c CUTS slow_frames prof_relist INCLUDES "${REPO}/tests/support"
         FLAGS $<$<COMPILE_LANGUAGE:C>:-std=c11>)

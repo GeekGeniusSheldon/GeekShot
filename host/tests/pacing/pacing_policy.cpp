@@ -27,6 +27,8 @@ int64_t hos_thread_cpu_ns() { return clock_ns; }   // (host/hos_thread.c: the ac
 void hos_log(const char*, ...);
 void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
+static int stretch_play = -1;   // (host/slow_stretch.c: whether the last present was of play)
+static void hos_slow_stretch_present(int, int play) { stretch_play = play; }
 static void hos_vi_game_pause_notice() {}   // (host/nn_vi.c: the renderer told the game's pause, no renderer here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ab_value(const char*, int normal);
@@ -56,7 +58,8 @@ volatile uint32_t hos_fixed_scale_bits;
 int64_t movie_seen_ns;
 int64_t game_movie_seen_ns() { return movie_seen_ns; }
 int menu_up_now;   // (game/game.h game_menu_up: the title and file select, the pause menu or game over)
-int game_menu_up() { return menu_up_now; }
+int menu_asked;   // (what a present pays: a walk of the game's pause table each)
+int game_menu_up() { return menu_asked++, menu_up_now; }
 int title_up_now;   // (game/game.h game_title_up: the title and file select)
 int game_title_up() { return title_up_now; }
 int insert_menu_now;   // (rx_menu_open: the Insert menu)
@@ -229,6 +232,7 @@ void host_row(const HostRow& r) {
                 const int64_t want = menu_mhz ? 1000000000000LL / menu_mhz
                                      : title || movie_raised ? 1000000000LL / 60 : tick * cap_period_rows;
                 expect(slept_ns == (no_pacing ? 0 : want), name, "presents in a menu");
+                expect(stretch_play == 0, name, "a menu is no play for the slow stretches");
             }
         }
         title_up_now = 0;
@@ -240,13 +244,17 @@ void host_row(const HostRow& r) {
             hos_vi_native_acquire(1);
             const int64_t most = 1000000000LL / 60, loads = tick * cap_period_rows < most ? most : tick * cap_period_rows;
             expect(slept_ns == (no_pacing ? 0 : loads) && fps_max() == host_cap, name, "a load comes before a menu");
+            expect(stretch_play == 0, name, "a load is no play for the slow stretches");
             loading_now = 0;
         }
         menu_up_now = insert_menu_now = title_up_now = refresh_mhz_now = 0;
         clock_ns += 1000000000LL;
         if (movie_raised) movie_seen_ns = clock_ns;
+        menu_asked = 0;
         present();
+        expect(menu_asked == 1, name, "a present in play asks for the game's menus once");
         expect(fps_max() == host_cap, name, "the menu closed: the rate before it");
+        expect(stretch_play == !movie_raised, name, "play again for the slow stretches, a movie apart");
     }
 
     if (movie_raised) {
@@ -273,6 +281,22 @@ void host_row(const HostRow& r) {
         hos_vi_native_acquire(1);
         expect(slept_ns == 1000000000LL / overlay_cap * (overlay_cap < 60 ? 1 : interval), name, "the cap's own presents after the movie");
     }
+}
+
+/* (a run that records or plays an input recording: no menu changes its pacing, and one is still no play for the slow stretches) */
+void recorded(const char* name) {
+    opts.fps_cap = 0;
+    present();
+    expect(stretch_play == 1, name, "play");
+    for (int* const up : {&insert_menu_now, &menu_up_now, &loading_now}) {
+        *up = 1;
+        clock_ns += 1000000000LL;
+        present();
+        expect(fps_max() == 60 && stretch_play == 0, name, "a menu or a load is no play, at the recording's 60");
+        *up = 0;
+    }
+    present();
+    expect(stretch_play == 1, name, "play again");
 }
 
 bool expire_movie_in_log;
@@ -424,6 +448,7 @@ void fg_rows(bool timeline_off) {
 static int run_case(const std::string& c) {
     if (c.rfind("row", 0) == 0) host_row(kHostRows[std::atoi(c.c_str() + 3)]);
     else if (c == "modes") mode_rows();
+    else if (c == "recorded") recorded(c.c_str());
     else if (c == "expiry-before-scheduling") transition_before_scheduling(c.c_str());
     else if (c == "expiry") transition_row(c.c_str(), false);
     else if (c == "expiry-with-publication") transition_row(c.c_str(), true);
@@ -432,7 +457,8 @@ static int run_case(const std::string& c) {
 }
 
 TEST_CASE("the cap, the menus, the movies, the present modes and frame generation's images") {
-    const char* const clear[] = {"HOS_MOVIE_PACE", "HOS_NO_PACING", "HOS_FPS_MAX", "HOS_MENU_CAP", "HOS_STEP_SHOWN", "RX_VK_FG_TIMELINE"};
+    const char* const clear[] = {"HOS_MOVIE_PACE", "HOS_NO_PACING", "HOS_FPS_MAX", "HOS_MENU_CAP", "HOS_STEP_SHOWN", "RX_VK_FG_TIMELINE",
+                                 "HOS_INPUT_RECORD", "HOS_INPUT_PLAY"};
     std::vector<std::unique_ptr<ScopedEnv>> cleared;
     for (const char* v : clear) cleared.push_back(std::make_unique<ScopedEnv>(v, nullptr));
     for (const char* c : {"modes", "timeline", "expiry-before-scheduling", "expiry", "expiry-with-publication"}) {
@@ -443,6 +469,11 @@ TEST_CASE("the cap, the menus, the movies, the present modes and frame generatio
         ScopedEnv off("RX_VK_FG_TIMELINE", "0");
         const SelfRun r = run_self("legacy");
         CHECK_MESSAGE(r.status == 0, r.out);
+    }
+    for (const char* v : {"HOS_INPUT_RECORD", "HOS_INPUT_PLAY"}) {
+        ScopedEnv on(v, "a recording");
+        const SelfRun r = run_self("recorded");
+        CHECK_MESSAGE(r.status == 0, v, ": ", r.out);
     }
     for (size_t i = 0; i < std::size(kHostRows); i++) {
         std::unique_ptr<ScopedEnv> sw(kHostRows[i].env ? new ScopedEnv(kHostRows[i].env, kHostRows[i].value) : nullptr);

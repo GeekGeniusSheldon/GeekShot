@@ -10629,6 +10629,11 @@ void write_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNco
     std::lock_guard lk(replay_mu);
     texture_read_texels(t, level, layer0, r, const_cast<uint8_t*>(src), row, img, true);
 }
+int pipeline_builds(int64_t* built) {
+    const int under_way = jobs_pending() + driver_builds();   // (first: a job leaves only once its pipeline is counted)
+    *built = pipelines_built();
+    return under_way;
+}
 void stats(int64_t* draws, int64_t* skipped, int64_t* pipelines) {
     int64_t v[4] = {0, 0, 0, 0};
     draw_stats(&v[0], &v[1], &v[2], &v[3]);
@@ -12524,6 +12529,7 @@ void fill_replay_table(MkwVkRenderer& t) {
     t.nvn_present = [](const nvn_tex* tex, const int crop[4]) { present_tagged(tex, crop, 0); };
     t.nvn_present_trial = present_tagged;
     t.turf_stats = turf_stats;
+    t.pipeline_builds = pipeline_builds;
     t.shot_full = shot_full;   // (version 86: a mod's gfx.screenshot)
     t.frame_samples = fill_frame_samples;   // (version 87: longshot/stats history's raw frames)
     t.display_refresh_mhz = display_refresh_mhz;   // (version 98: the host's menu pacing)

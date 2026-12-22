@@ -1163,6 +1163,10 @@ int rx_frame_stats(LsFrameStats *out, int detail) {
 int rx_display_refresh_mhz(void) {
     return vk && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
 }
+/* The renderer's shader work under way, 0 none, and in *built its pipelines made so far (kept with no renderer). Any thread */
+int rx_pipeline_builds(int64_t *built) {
+    return vk && vk->pipeline_builds ? vk->pipeline_builds(built) : 0;
+}
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
     return vk && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
 }

@@ -26,7 +26,7 @@ the measured window, its cores from cpu.csv) when the folder has none, so that `
 run (Windows captures, with --maps). The page names lifted functions by their guest address (f_<address>): keep it on this
 PC; `scripts/perf.py cpu` makes the publishable view.
 """
-import bisect, collections, json, os, re, statistics
+import bisect, collections, itertools, json, os, re, statistics
 
 from profiling import samples, trace
 from profiling.folder import Run, build_of, names_for, num
@@ -66,6 +66,48 @@ def f1(x):
 def group(thread):
     """worker pools as one row: a name's trailing number left out"""
     return re.sub(r"[_ ]?\d+$", "N", thread) if re.search(r"\d+$", thread) and not thread.startswith("mkw_vk") else thread
+
+
+def known(rows, column):
+    """the column's values in pc_rows, those not known left out"""
+    return [r[column] for r in rows if r[column] is not None]
+
+
+def pc_line(rows, sec):
+    """what the PC itself did over pc_rows, as the report's line; None when they say nothing of it. A processor that slowed down
+    (power, heat) makes all of the game's code slow at once, which no stack shows"""
+    speed, busy, game = (known(rows, k) for k in ("pc_speed_pct", "pc_busy_pct", "game_pct"))
+    says = []
+    if speed:
+        says.append("its processors' speed %.0f %% of nominal (median; %.0f %% in the slowest second)" % (
+            statistics.median(speed), min(speed)))
+    if busy:
+        says.append("all its processors %.0f %% busy on average (%.0f %% at most)%s" % (
+            statistics.mean(busy), max(busy), ", %.0f %% by the game" % statistics.mean(game) if game else ""))
+    elif game:
+        says.append("the game %.0f %% of all its processors on average (%.0f %% at most)" % (statistics.mean(game), max(game)))
+    for column, what in (("faults_s", "page faults of the game"), ("disk_in_mb_s", "MB read into memory from the disk, every program's,")):
+        if known(rows, column):
+            says.append("%.0f %s a second (median; %.0f at most)" % (statistics.median(known(rows, column)), what, max(known(rows, column))))
+    power = [state for state, _ in itertools.groupby(known(rows, "power"))]
+    if len(power) > 5:
+        power[3:-1] = ["%d more changes" % (len(power) - 4)]
+    if power:
+        says.append(", then ".join(power))
+    if not says:
+        return None
+    line = "- **The PC itself:** %s." % "; ".join(says)
+    # (a processor with little to do slows down by itself: only the seconds known to be about as busy as usual)
+    slow = []
+    if speed and busy:
+        slower, as_busy = 0.75 * statistics.median(speed), 0.75 * statistics.median(busy)
+        slow = [r for r in rows if None not in (r["pc_speed_pct"], r["pc_busy_pct"])
+                and r["pc_speed_pct"] < slower and r["pc_busy_pct"] >= as_busy]
+    if slow:
+        line += (" **The processor slowed down** in %d of the %d seconds (under three quarters of its usual speed, as busy as usual, first at %.0f s): "
+                 "where the frame rate fell with it, look at power and heat before the code." % (
+                     len(slow), len(speed), sec(slow[0]["t_ns"])))
+    return line
 
 
 def run(a):
@@ -282,6 +324,9 @@ def run(a):
         w("- **CPU and memory:** %.2f cores on average; the process's memory %.0f MB at the start, %.0f MB at most, %.0f MB at "
           "the end; the system's available memory at least %.0f MB." % (
               cores or 0, cpu_in[0][2], max(c[2] for c in cpu_in), cpu_in[-1][2], min(c[3] for c in cpu_in)))
+    pc = pc_line([r for r in profile_run.pc_rows if inside(r["t_ns"])], sec)
+    if pc:
+        w(pc)
     w("")
 
     # -- over time
@@ -290,8 +335,8 @@ def run(a):
         w("")
         total = (ft[-1][0] - ft[0][0]) / 1e9
         step = max(10, int(total / 20 / 10 + 1) * 10)
-        w("| from s | fps | median ms | p99 ms | worst ms | frames >= %.0f ms | cores | memory MB |" % a.stutter_ms)
-        w("|---|---|---|---|---|---|---|---|")
+        w("| from s | fps | median ms | p99 ms | worst ms | frames >= %.0f ms | cores | memory MB | processor speed %% | PC busy %% |" % a.stutter_ms)
+        w("|---|---|---|---|---|---|---|---|---|---|")
         b0 = ft[0][0]
         k = 0
         while b0 + k * step * 1e9 <= ft[-1][0]:
@@ -299,10 +344,13 @@ def run(a):
             xs = [ms for ns, ms in ft if s <= ns < e]
             cs = [c for c in cpu_rows if s <= c[0] < e]
             c_cores = (cs[-1][1] - cs[0][1]) / (cs[-1][0] - cs[0][0]) if len(cs) > 1 else None
+            pcs = [r for r in profile_run.pc_rows if s <= r["t_ns"] < e]
+            c_speed, c_busy = (statistics.mean(v) if v else None for v in (known(pcs, "pc_speed_pct"), known(pcs, "pc_busy_pct")))
             if xs:
-                w("| %.0f | %.1f | %.1f | %.1f | %.1f | %d | %s | %s |" % (
+                w("| %.0f | %.1f | %.1f | %.1f | %.1f | %d | %s | %s | %s | %s |" % (
                     sec(s), len(xs) / step, statistics.median(xs), pct(xs, 99), max(xs), sum(1 for x in xs if x >= a.stutter_ms),
-                    "%.2f" % c_cores if c_cores is not None else "-", "%.0f" % max(c[2] for c in cs) if cs else "-"))
+                    "%.2f" % c_cores if c_cores is not None else "-", "%.0f" % max(c[2] for c in cs) if cs else "-",
+                    "%.0f" % c_speed if c_speed is not None else "-", "%.0f" % c_busy if c_busy is not None else "-"))
             k += 1
         w("")
 

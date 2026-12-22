@@ -48,7 +48,9 @@ Send the team, on [Discord](https://discord.gg/magicbean) or with a [report](htt
 - the **benchmark's results** (its **Copy** button), if you ran it;
 - the **bug report folder** from step 3, and `longshot_log.txt` from that run, in the game folder's `diagnostics/logs`
   folder. With the profiling mode on, the log also records the busiest threads and each thread's share of the CPU every
-  5 seconds, the GPU time of each part of a frame, and the times of every frame over 50 ms;
+  5 seconds, the GPU time of each part of a frame, and the times of every frame over 50 ms. In any run, when the game
+  gets much slower for a few seconds, it also records what your PC did then: how fast and how busy the processor was, the
+  memory, and whether it ran on battery;
 - about **how many minutes** into your play the worst slowdowns or stutters were;
 - **where** you were in the game, and **what you did** there;
 - your **settings**: the quality preset, render resolution, upscaler, frame generation and V-Sync (or a screenshot of

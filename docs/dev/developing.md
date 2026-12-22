@@ -502,6 +502,9 @@ pipe.
   noted or predicted pipelines records its environment in `cache/longshot_driver_env.txt` (the last 8); a start whose
   keys match none of them warns that every pipeline is compiled again. Read these first when a start from Steam
   compiles what the preparation built.
+- `vi: slow for ...` says what the PC did (its processor's speed and load, paging, memory, power) while the game in play
+  was slow for a few seconds. Read it before looking for the cause in the code
+  ([a slow stretch](reference/profiling.md#a-slow-stretch)).
 - A line is info unless tagged: `hos_log_at(HOS_LOG_TRACE, ...)` (`host/hos.h`) and `logf_at(log_trace, ...)`
   (`gpu/vk/vk_internal.h`) write `[trace]`, `[debug]`, `[warn]` or `[error]` after the thread's tag. Per-item lines a
   player can't act on are debug or trace. The file keeps every line.
@@ -831,7 +834,8 @@ answers which question, the switches and the readers: [profiling](reference/prof
 1. Set `HOS_PROFILE=1` (environment or `longshot_env.txt`) and play the scene. The log's
    `env: HOS_PROFILE=1: a profile of this run in ...` line names the folder, `logs/profile-<date>-<time>/`.
 2. Read it: `python -I scripts/perf.py report <profile folder> [--from-s 60] [--to-s 300]`. It writes `report.md`
-   (start at **At a glance**), `trace.json.gz` for [Perfetto](https://ui.perfetto.dev) and `speedscope.json` for
+   (start at **At a glance**, and on Windows read its **The PC itself** line before any stack: did the processor slow
+   down?), `trace.json.gz` for [Perfetto](https://ui.perfetto.dev) and `speedscope.json` for
    [speedscope](https://www.speedscope.app); both viewers read the file locally.
 3. For a closer look, `scripts/perf.py threads`, `renderer`, `stacks` and `chain` read the samples and recordings
    (`scripts/perf.py --help`). On Windows, pass `--maps <folder>` with the build's `.map` files to name frames.

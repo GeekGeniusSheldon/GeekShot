@@ -37,6 +37,7 @@ void hos_tracy_start(void) {
 #include "game_settings.h"   /* (the Aspect ratio as the run started: HOS_SETTING_START) */
 #include "mod_module.h"      /* (a mod's code module by its address, for the line that stops it) */
 #include "mod_slots.h"       /* (the import slots a mod's code module may not change) */
+#include "slow_stretch.h"
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
 #include "longshot_profile.h"
@@ -1023,6 +1024,7 @@ static int game_main(int argc, char **argv) {
     uint64_t sp = c->x[31];
     void hos_prof_start(void);
     hos_prof_start();   /* HOS_PROFILE_EVERY=<seconds>, the samplers, HOS_PROFILE=1 */
+    hos_slow_stretch_start();   /* (longshot) a slow stretch's log line: what the PC did in it (host/slow_stretch.h) */
     void hos_code_warm_start(void);
     hos_code_warm_start();   /* (longshot) the game's code kept in memory under pressure, HOS_CODE_WARM (host/code_warm.c) */
     void hos_chain_start(void);

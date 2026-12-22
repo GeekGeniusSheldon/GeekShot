@@ -58,6 +58,7 @@ void hos_guest_store(Ctx *c, uint64_t a, unsigned size, uint64_t v);   /* as rec
 /* the frame pacing's (host/nn_vi.c), defined in host/rx_backend.c: */
 int rx_menu_open(void);   /* the Insert menu is open: 1, else 0 */
 int rx_display_refresh_mhz(void);   /* the window's display's refresh in mHz (version 98), 0 not known */
+int rx_pipeline_builds(int64_t *built);   /* the renderer's shader work under way, 0 none, and in *built the pipelines made so far. Any thread */
 
 /* ---- the mods' controller's state (host/pad_mods.c, host/pad_sdl.c). Buttons are the HID's bits (A 0, B 1, X 2, Y 3,
    LS 4, RS 5, L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, Left 12, Up 13, Right 14, Down 15); sticks -32767 to 32767 an

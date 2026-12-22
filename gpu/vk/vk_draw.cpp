@@ -3093,16 +3093,28 @@ private:
         seq = 0, alone = false;
     }
 };
+/// (longshot, issue 4440) The driver's builds of the game's pipelines under way, on any thread: a draw's own and Intel's one at a
+/// time are no jobs of the workers, and take up to minutes. The slow stretches' watcher asks (host/slow_stretch.c); a build's
+/// pipeline is counted a moment after it leaves this, and a reading between the two misses that one
+std::atomic<int> st_driver_builds{0};
+struct DriverBuild {
+    DriverBuild() { st_driver_builds++; }
+    ~DriverBuild() { st_driver_builds--; }
+    DriverBuild(const DriverBuild&) = delete;
+    DriverBuild& operator=(const DriverBuild&) = delete;
+};
 VkResult guarded_graphics_held(VkPipelineCache cache, const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl) {
     PcacheUse use(cache);   // (before the entry: a wait for a save's fetch is not time inside the driver's compiler)
     JournalEntry entry(prepare_journal::kGraphics, journal_program(ci), ci->flags);
     if (entry.skip) return *pl = VK_NULL_HANDLE, kPrepareSkip;
+    const DriverBuild under_way;
     return entry.end(note_out_of_memory(guarded_graphics(cache, ci, pl)));
 }
 VkResult guarded_compute_held(VkPipelineCache cache, const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {
     PcacheUse use(cache);
     JournalEntry entry(prepare_journal::kCompute, journal_program(ci), ci->flags);
     if (entry.skip) return *pl = VK_NULL_HANDLE, kPrepareSkip;
+    const DriverBuild under_way;
     return entry.end(note_out_of_memory(guarded_compute(cache, ci, pl)));
 }
 bool compiles_nothing(VkPipelineCreateFlags flags) { return (flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0; }
@@ -22907,6 +22919,8 @@ int turf_stats(MkwVkTurfStats* out) {
     return 1;
 }
 
+int64_t pipelines_built() { return st_pipelines.load(); }
+int driver_builds() { return st_driver_builds.load() + (int)sdk_compiles.load(); }
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipes) {
     *draws = st_draws, *skipped = st_skipped, *dispatches = st_dispatches, *pipes = st_pipelines.load();
 }

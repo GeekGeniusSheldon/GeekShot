@@ -116,6 +116,8 @@ struct TurfActorSnapshot {
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
               const TurfActorSnapshot& turf_actor);
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipelines);
+int64_t pipelines_built();   // (draw_stats' pipelines alone: any thread)
+int driver_builds();   // (the driver's pipeline builds under way, on any thread: any thread)
 int turf_stats(MkwVkTurfStats* out);
 void draw_stats2(int64_t* passes, int64_t* mesh, double* pipeline_ms);
 void draw_stats3(int64_t* pending_skips, int64_t* waits, double* wait_ms);

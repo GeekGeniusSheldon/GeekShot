@@ -6,7 +6,8 @@ by scripts/perf.py report:
                       samples (a stack that stays the same from one sample to the next is one slice; a blocked thread shows
                       where it waits, under "(waiting)"); a Frames track with each frame (its trace columns as the slice's
                       arguments, a stutter named STUTTER); the long waits for a virtual core; and counters: frame time,
-                      CPU cores, the process's memory, the system's available memory
+                      CPU cores, the process's memory, the system's available memory, the processors' speed and load, the
+                      game's page faults and what is read from the disk; and a mark at each change of the power
     speedscope.json   for speedscope (https://www.speedscope.app, "Browse"; also local): each thread's samples as a flame
                       graph ("Left Heavy") and a table of the functions' self and total time ("Sandwich"), and one profile of
                       every thread's running samples together. Identical stacks are added up, so its "Time Order" view is not
@@ -78,6 +79,19 @@ def write(run, names):
         if inside(b) and b > a:
             ev.append({"ph": "C", "pid": 1, "name": "CPU cores", "ts": us(b), "args": {"cores": round((cb - ca) / (b - a), 2)}})
             ev.append({"ph": "C", "pid": 1, "name": "memory MB", "ts": us(b), "args": {"process": rss, "system available": avail}})
+    power = None
+    for r in run.pc_rows:
+        if inside(r["t_ns"]):
+            if r["power"] not in (None, power):   # (a mark across every track: plugged in or not, and the power mode)
+                power = r["power"]
+                ev.append({"ph": "i", "s": "g", "pid": 1, "tid": tids["Frames"], "name": power, "ts": us(r["t_ns"]), "cat": "power"})
+            for name, parts in (("processor speed %", {"of nominal": "pc_speed_pct"}),
+                                ("processors busy %", {"every program": "pc_busy_pct", "the game": "game_pct"}),
+                                ("page faults a second", {"the game": "faults_s"}),
+                                ("read from the disk, MB a second", {"every program": "disk_in_mb_s"})):
+                args = {k: r[c] for k, c in parts.items() if r[c] is not None}
+                if args:
+                    ev.append({"ph": "C", "pid": 1, "name": name, "ts": us(r["t_ns"]), "args": args})
 
     # ---- the samples: a flame chart a thread, and speedscope's added-up stacks
     open_stack = {}   # thread -> (frames outermost first, open since ts, last seen ms)

@@ -27,3 +27,44 @@ file = "host/hos_hostcall.c"
 has = ["__atomic_load_n(&h->listed, __ATOMIC_ACQUIRE)", "__atomic_load_n(&hos_hle_list, __ATOMIC_ACQUIRE)",
        "__atomic_load_n(&h->calls, __ATOMIC_RELAXED)", "__atomic_load_n(&calls[i].calls, __ATOMIC_RELAXED)"]
 why = "HLE counters and their list are read atomically (another thread writes them)"
+
+# (issue 4440: a slow stretch's line, host/slow_stretch.h)
+[[rule]]
+file = "host/nn_vi.c"
+has = ["hos_slow_stretch_present(pacing.cap, !pacing.movie && !pacing.loading && !pacing.menu_up);"]
+why = "every present is counted for the slow stretches, play apart from menus, movies, the title and loads (their behaviour: pacing_policy)"
+
+[[rule]]
+file = "host/slow_stretch.c"
+has = ["x.building = under_way || built_now != built;", "        built = built_now;", "!game_menu_up() && !rx_menu_open() &&"]
+why = "a second with shaders compiling in it is not the game's usual rate, and one with a menu in it, no present of it, is no play"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["""
+    const int under_way = jobs_pending() + driver_builds();   // (first: a job leaves only once its pipeline is counted)
+    *built = pipelines_built();
+""", "    t.pipeline_builds = pipeline_builds;"]
+why = "the host is given it, and a worker's build that ends between the two reads is in one of them: it is counted before its job goes"
+
+# (a build on a thread that is no worker, the draw's own or Intel's one at a time, is counted only when it ends: up to minutes)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["""
+    const DriverBuild under_way;
+    return entry.end(note_out_of_memory(guarded_graphics(cache, ci, pl)));
+""", """
+    const DriverBuild under_way;
+    return entry.end(note_out_of_memory(guarded_compute(cache, ci, pl)));
+""", "int driver_builds() { return st_driver_builds.load() + (int)sdk_compiles.load(); }"]
+why = "a long build of the game's pipelines, on any thread, is seen while it goes on"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = ["return vk && vk->pipeline_builds ? vk->pipeline_builds(built) : 0;"]
+why = "the slow stretches' watcher sees the renderer's builds"
+
+[[rule]]
+file = "host/hos_main.c"
+has = ["    hos_slow_stretch_start();"]
+why = "the slow stretches' watcher runs in every run"

@@ -5,6 +5,7 @@
 #include "../game/game.h"   /* (the game's hooks: GAME_PHASE_ACQUIRE at the window acquire, hos_vi_native_acquire) */
 #include "../gpu/vk/vk_api.h"
 #include "background_pause.h"   /* (Pause in background: the game held at its frame's acquire) */
+#include "slow_stretch.h"       /* (a slow stretch's line in the log: each present counted) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -168,6 +169,7 @@ static int fps_now;   /* (the ticker's cached cap, 0 before the first refresh: a
 static int movie_raised, menu_mhz, title_up;   /* (last refresh's state for rate-change logging: atomic relaxed) */
 typedef struct {
     int cap, movie, menu_mhz, title, loading;
+    int menu_up;   /* (a menu, the title or the Insert menu, whatever the pacing makes of it; not asked in a load) */
 } ViPacing;
 /* (the time between two presents' display times: the cap's, times the game's interval. A movie's raise is 60 a second whatever
    the interval: in Per frame the game asks for 3 or 4 for a moment after a long frame, in movies too, which over the raised
@@ -248,12 +250,14 @@ static ViPacing fps_refresh(void) {
        behind a menu keeps its raise, at least, so its pictures are all taken. Not while
        a map loads or in a run that records or plays an input recording. HOS_MENU_CAP=0: the title and every menu at
        the display's refresh, a refresh not known leaving the cap) */
-    int menu = 0, title = 0;
+    int menu = 0, title = 0, menu_up = 0;
     const int loading = game_loading();
-    if (!recorded && !loading) {
-        const int title_now = menu_cap && game_title_up(), insert = rx_menu_open();
-        if (title_now && !insert) title = 1;
-        else if (insert || game_menu_up()) {
+    if (!loading) {
+        const int insert = rx_menu_open();
+        menu_up = insert || game_menu_up();   /* (the title too) */
+        const int paces = menu_up && !recorded;
+        if (paces && !insert && menu_cap && game_title_up()) title = 1;
+        else if (paces) {
             const int refresh = rx_display_refresh_mhz();
             if (!menu_cap) menu = refresh;
             else {
@@ -267,7 +271,7 @@ static ViPacing fps_refresh(void) {
         const int hz = (menu + 500) / 1000;
         v = movie && hz < FPS_MOVIE ? FPS_MOVIE : fps_of(hz);
     }
-    const ViPacing pacing = {v, movie, menu, title, loading};
+    const ViPacing pacing = {v, movie, menu, title, loading, menu_up};
     const int was_movie = __atomic_exchange_n(&movie_raised, movie, __ATOMIC_RELAXED);
     const int was_menu = __atomic_exchange_n(&menu_mhz, menu, __ATOMIC_RELAXED);
     const int was_title = __atomic_exchange_n(&title_up, title, __ATOMIC_RELAXED);
@@ -583,6 +587,7 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     const int64_t now = hos_now_ns();
     const ViPacing pacing = fps_refresh();   /* (this present keeps its own cap and screen state) */
     hos_vi_game_pause_notice();
+    hos_slow_stretch_present(pacing.cap, !pacing.movie && !pacing.loading && !pacing.menu_up);
     const int cap = pacing.cap, interval = __atomic_load_n(&present_interval, __ATOMIC_RELAXED);
     const int64_t period = present_period(cap, interval, pacing.movie || pacing.title, pacing.menu_mhz, pacing.loading),
                   slack = present_slack(period, pacing.movie);

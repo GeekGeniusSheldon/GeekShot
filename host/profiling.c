@@ -7,7 +7,8 @@
      presents.csv  the game's presents (HOS_PRESENT_TRACE)
      frames.csv    the renderer's frame trace (RX_VK_FRAME_TRACE): each frame's waits, the Breakdown's parts and the main
                    thread's CPU, blocked and virtual-core time, with at_ns, the present on this clock
-     cpu.csv       every second: the process's CPU time and resident memory, and the system's available memory
+     cpu.csv       every second: the process's CPU time and resident memory, the system's available memory, and what the PC did:
+                   its processors' speed and load, paging, power (host/pc_state.h; a column left empty is not known)
      events.txt    timed events the log has no time for: each wait of HOS_VCORE_LOG_MS or more for a virtual core, its cause
      process.json  the run's switches (RX_, HOS_, LONGSHOT_), and settings.toml, the settings as the run started
      symbols       the renderer module's (longshot_vk.so / longshot_vk.dll, our own code, never the game's `longshot`) function
@@ -27,6 +28,7 @@
 #include "hos.h"
 #include "hos_paths.h"
 #include "options_path.h"
+#include "pc_state.h"
 #include "../gpu/vk/compat/longshot_env.h"
 #include <stdarg.h>
 #include <stdint.h>
@@ -211,59 +213,26 @@ void hos_profiling_event(const char *fmt, ...) {
     ReleaseSRWLockExclusive(&ev_lock);
 }
 
-/* ---- cpu.csv: the process's CPU and memory every second */
-static int64_t process_cpu_ns(void) {
-#ifdef _WIN32
-    FILETIME c, e, k, u;
-    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0;
-    const uint64_t kk = ((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime, uu = ((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime;
-    return (int64_t)((kk + uu) * 100);
-#else
-    struct timespec ts;
-    return clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) ? 0 : (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
-#endif
-}
-static void memory_mb(double *rss, double *avail) {
-    *rss = *avail = 0;
-#ifdef _WIN32
-    typedef struct {   /* (PROCESS_MEMORY_COUNTERS_EX, taken from kernel32 as host/mkw_glue.c does: no psapi) */
-        DWORD cb, PageFaultCount;
-        SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
-            QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;
-    } Counters;
-    typedef BOOL(WINAPI * Fn)(HANDLE, Counters *, DWORD);
-    static Fn fn;
-    if (!fn) fn = (Fn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
-    Counters m;
-    memset(&m, 0, sizeof m);
-    m.cb = sizeof m;
-    if (fn && fn(GetCurrentProcess(), &m, sizeof m)) *rss = m.WorkingSetSize / 1048576.0;
-    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
-    if (GlobalMemoryStatusEx(&ms)) *avail = ms.ullAvailPhys / 1048576.0;
-#else
-    FILE *f = fopen("/proc/self/statm", "r");
-    long size = 0, res = 0;
-    if (f) {
-        if (fscanf(f, "%ld %ld", &size, &res) == 2) *rss = res * (double)sysconf(_SC_PAGESIZE) / 1048576.0;
-        fclose(f);
-    }
-    f = fopen("/proc/meminfo", "r");
-    if (f) {
-        char line[128];
-        long kb;
-        while (fgets(line, sizeof line, f))
-            if (sscanf(line, "MemAvailable: %ld kB", &kb) == 1) { *avail = kb / 1024.0; break; }
-        fclose(f);
-    }
-#endif
-}
+/* ---- cpu.csv: the process's CPU and memory, and the PC's state, every second */
 static DWORD WINAPI cpu_thread(void *p) {
     FILE *f = (FILE *)p;
-    fputs("t_ns,process_cpu_ns,rss_mb,available_mb\n", f);
+    static const struct { int value; const char *name; } pc[] = {{PC_SPEED, "pc_speed_pct"}, {PC_BUSY, "pc_busy_pct"}, {PC_GAME, "game_pct"},
+                                                               {PC_FAULTS, "faults_s"}, {PC_DISK_IN, "disk_in_mb_s"}};
+    enum { PC_COLUMNS = sizeof pc / sizeof pc[0] };
+    PcReader reader = {0};
+    fputs("t_ns,process_cpu_ns,rss_mb,available_mb", f);
+    for (int i = 0; i < PC_COLUMNS; i++) fprintf(f, ",%s", pc[i].name);
+    fputs(",plugged_in,power_mode\n", f);
     for (;;) {
-        double rss, avail;
-        memory_mb(&rss, &avail);
-        fprintf(f, "%lld,%lld,%.1f,%.1f\n", (long long)hos_now_ns(), (long long)process_cpu_ns(), rss, avail);
+        PcReading now;
+        pc_state_read(&reader, &now);
+        const double rss = now.v[PC_GAME_MB], avail = now.v[PC_FREE_MB];
+        fprintf(f, "%lld,%lld,%.1f,%.1f", (long long)hos_now_ns(), (long long)now.game_cpu_ns, rss > 0 ? rss : 0, avail > 0 ? avail : 0);
+        for (int i = 0; i < PC_COLUMNS; i++)
+            if (now.v[pc[i].value] < 0) fputs(",", f);
+            else fprintf(f, ",%.1f", now.v[pc[i].value]);
+        fprintf(f, now.plugged_in < 0 ? "," : ",%d", now.plugged_in);
+        fprintf(f, ",%s\n", now.power_mode < 0 ? "" : pc_power_mode_name(now.power_mode));
         fflush(f);
         AcquireSRWLockExclusive(&ev_lock);   /* (events.txt's lines of the last second) */
         if (ev_file) fflush(ev_file);

@@ -628,6 +628,10 @@ typedef struct MkwVkRenderer {
        For a successful write, done returns 1 to take the files, or 0 to leave cleanup to the writer. */
     int (*shot_pair)(const char *path, int64_t after,
                      int (*done)(void *ctx, int64_t present, int status, const char *scene), void *ctx);
+    /* The shader work under way, 0 none: the workers' jobs queued or running (translations and pipeline builds, mostly) and the
+       driver's builds of the game's pipelines on any thread; in *built most pipelines made so far, compiled or from a cache.
+       Any thread */
+    int (*pipeline_builds)(int64_t *built);
 } MkwVkRenderer;
 
 /* the DLL's one export: null when Vulkan is not usable (the executable then draws nothing) */

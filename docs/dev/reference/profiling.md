@@ -17,6 +17,7 @@ numbers.
 | Every thread, wait, lock and renderer stage on one timeline | [Tracy](#tracy) (`LONGSHOT_TRACY=1` build) |
 | Which thread or wait actually holds the frame? | `HOS_CHAIN` ([switches](#switches)), read with `scripts/perf.py chain` |
 | What do the renderer's own threads spend time in? | `HOS_SAMPLE_ALL`, read with `scripts/perf.py renderer` |
+| Did the PC itself slow down (power, heat, another program, paging)? | The log's `vi: slow for` line, in every run ([a slow stretch](#a-slow-stretch)); every second with `HOS_PROFILE=1`, `report.md`'s **The PC itself** (Windows) |
 | What happened in the rare frames over 50 ms? | `HOS_SLOW_FRAMES` (the slow-frame recorder) |
 | GPU time by pass and program | `RX_VK_PASS_TIMING=1` (or `2`), in the log |
 | What each program's draws produce on the GPU in one frame | [Draw statistics](#draw-statistics) |
@@ -47,7 +48,8 @@ It sets these defaults; a switch you set yourself keeps your value (`RX_VK_PASS_
 | `RX_VK_PASS_TIMING=1` | GPU time per pass, in the log every 600 presents |
 | `RX_VK_SLOW_LOG=50` | the replay's times for each frame over 50 ms, in the log |
 
-The folder also gets `cpu.csv` (the process's CPU and memory, and the system's available memory, every second),
+The folder also gets `cpu.csv` (the process's CPU and memory, the system's available memory, and
+[what the PC did](#a-slow-stretch): its processors' speed and load, paging and power, every second),
 `events.txt` (each wait of `HOS_VCORE_LOG_MS`, default 50 ms, or more for a virtual core, with its cause), and
 `process.json` plus `settings.toml` (the run's switches and settings), and `symbols`: the renderer's function
 symbols (`longshot_vk.so`'s ELF symbol table on Linux, written without binutils; the code section of `longshot_vk.map` on
@@ -63,15 +65,18 @@ python -I scripts/perf.py report <game folder>/logs/profile-<date>-<time> [--fro
 ```
 
 This writes `report.md` into the folder. Start at **At a glance** (frame rate, what limits the frame, the hottest code
-on the main and `Presentation_Thread` threads, what stutters are spent on, memory). The other sections break the run
+on the main and `Presentation_Thread` threads, what stutters are spent on, memory, and **The PC itself**). Read that last
+line before any stack: a processor that slowed down makes all code slow at once, and the stacks look the same as before.
+The other sections break the run
 down over time, by frame-trace column, by thread, by function, stutter by stutter, and by GPU pass (the log's last
 pass-timing block). `--from-s` leaves out loading and the first shader preparation.
 
 It also writes two files for browser viewers (both read the file locally, nothing is uploaded):
 
 - `trace.json.gz` for [Perfetto](https://ui.perfetto.dev): the run as a timeline, with each thread's stack as a flame
-  chart, a Frames track (stutters named `STUTTER`), long virtual-core waits, and counters for frame time, cores and
-  memory. Select a stutter to see what every thread ran in it.
+  chart, a Frames track (stutters named `STUTTER`), long virtual-core waits, counters for frame time, cores,
+  memory, the processors' speed and load, page faults and what is read from the disk, and a mark at each change of the
+  power (plugged in or not, the power mode). Select a stutter to see what every thread ran in it.
 - `speedscope.json` for [speedscope](https://www.speedscope.app): flame graphs per thread and a self/total table
   ("Sandwich"). Stacks are summed, so its "Time Order" is not the run's order.
 
@@ -118,6 +123,40 @@ Texture step columns `create_ms`, `reuse_ms`, `astc_stage_ms`, `astc_record_ms`,
   compute shaders (`vk: mesh shaders:` says the compute path), the work before each fallback draw is kind `fallback`
   (`fallback prog <key>` among the labels; a batch's, `RX_VK_FALLBACK_OVERLAP`, is one span, `fallback batch`), and an
   indirect mesh draw's argument conversion is kind `meshconv`: neither is counted in `dispatch` or `barrier`.
+
+### A slow stretch
+
+When the game in play falls under three quarters of its own frame rate (60 at most: under 45 fps) for two seconds or
+more, the log says what the PC did in it, with the seconds just before in brackets
+([`host/slow_stretch.h`](../../../host/slow_stretch.h)). An example, made up:
+
+```text
+vi: slow for 4.0 s: 28 fps, 60 before. The PC in it (and before it): the processor's speed 46 % of nominal (112), all processors busy 35 % (31), by the game 28 % (25), the game's page faults 900 a second (300), read into memory from the disk 1 MB a second (1), free memory 3900 MB (4100), the game's memory in RAM 6600 MB (6700); plugged in, power mode balanced
+```
+
+| What changed against the seconds before | Look at |
+|---|---|
+| The processor's speed fell, its load did not | Power or heat: the charger, the power mode, the laptop's own limits |
+| All processors busier, the game's part not | Another program |
+| More read into memory from the disk, and free memory or the game's memory in RAM fell | Too little memory |
+| More read into memory from the disk, memory did not change | Files being read, by the game or another program |
+| None of them | The game or the renderer: the profiling mode |
+
+- The speed is Windows' figure for all the PC's processors against their nominal speed; over 100 % is boost. It follows the
+  processors that are working, but also falls when there is little to do: read it with the load. Windows' own
+  `% Performance Limit` counter is not in the line: it can stay at 100 while a laptop holds its processor back.
+- A second with a menu, a movie, the title screen, a load or the game held in the background does not count. After
+  each of these, a new frame rate cap or a stretch said `so far`, the game's own rate is learned again: from the first three
+  seconds in a row with frames in which the renderer made no pipeline (compiled or from its caches) and had none under
+  way, or from any three after a minute of play without a rate. A drop before that is not said.
+- A single better second does not end a stretch; one better reading of two seconds or more does. A stretch is said after
+  ten seconds at the latest (`so far`), and what follows is measured against the slower rate.
+- At most 20 lines a run, half a minute apart unless a stretch is longer than the last one said; `N more since the last
+  such line` counts those left out.
+- Each reading counts for as long as it covers: on a PC that slow, one may be for some seconds.
+- `not known` is what the system does not give: on Linux all but the game's own processor time and the memory, on macOS all but
+  the processor time, and in the Windows sandbox (`HOS_SANDBOX=1`) the processors' speed and load, the disk and the power mode.
+- Read once a second in play, on its own thread, in every run ([`host/pc_state.c`](../../../host/pc_state.c)).
 
 ## The start-up timeline
 
