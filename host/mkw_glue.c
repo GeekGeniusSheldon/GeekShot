@@ -1285,7 +1285,7 @@ void a64_poll_cur(void) {
     hos_vcore_checkpoint();
 }
 
-/* CNTPCT_EL0 at the Switch 2's 31.25 MHz (rt/a64_rt.c's default counts the Switch 1's 19.2 MHz). The SDK checks
+/* CNTPCT_EL0 at the Switch 2's 31.25 MHz, which code reads from CNTFRQ_EL0 (crates/sem/src/sys.rs). The SDK checks
    nn::os::GetSystemTickFrequency against 31250000 at init and aborts otherwise. */
 uint64_t a64_cntpct_host(void) {
     static LARGE_INTEGER base;

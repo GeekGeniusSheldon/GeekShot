@@ -433,3 +433,13 @@ fn dczid_el0_says_the_block_dc_zva_zeroes() {
     assert_eq!(text.matches("store").count(), 8, "{text}");
     assert!(text.contains("0xffffffffffffffc0"), "{text}");
 }
+
+#[test]
+fn the_counter_s_frequency_is_the_rate_the_host_counts_at() {
+    // mrs x0, cntfrq_el0
+    let hos = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../host/hos.h")).unwrap();
+    let rate = hos.lines().find_map(|l| l.strip_prefix("#define HOS_TICK_HZ ")).expect("HOS_TICK_HZ");
+    let rate: u64 = rate.split("ULL").next().unwrap().parse().unwrap();
+    let text = lowered(0xd53b_e000, "mrs x0, CNTFRQ_EL0").unwrap();
+    assert!(text.contains(&format!("const i64 {rate:#x}")), "{rate}: {text}");
+}

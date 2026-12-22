@@ -4,8 +4,8 @@ use crate::{Fault, Sem};
 use a64::{Barrier, Insn, SysReg};
 use mir::{BinOp, Flag, Loc, Op, Type, UnOp};
 
-/// CNTFRQ_EL0: the Switch's 19.2 MHz (the runtime's counter, recomp_cntpct, counts at it).
-const COUNTER_FREQUENCY: u64 = 19_200_000;
+/// CNTFRQ_EL0: the Switch 2's 31.25 MHz (the runtime's counter, recomp_cntpct, counts at it: host/hos.h's HOS_TICK_HZ).
+const COUNTER_FREQUENCY: u64 = 31_250_000;
 /// CTR_EL0: the Switch 2's cache type.
 const CACHE_TYPE: u64 = 0x8444_c004;
 /// CNTPCT_EL0, read as the virtual counter is.

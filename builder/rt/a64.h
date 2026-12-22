@@ -148,7 +148,7 @@ void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why);   /* a th
 int a64_call_miss(Ctx *c, uint64_t target);                       /* a call to no lifted function: 1 if it ran it */
 A64Fn a64_lookup_host(uint64_t addr);                             /* host functions at addresses the OS layer made */
 void a64_ijump_hook(Ctx *c, uint64_t target);                     /* asked first by every uncached BR (longjmp) */
-uint64_t a64_cntpct_host(void);                                   /* the 19.2 MHz counter */
+uint64_t a64_cntpct_host(void);                                   /* the 31.25 MHz counter */
 void a64_unimplemented(Ctx *A64_NOESC c, const char *sym, int *seen);   /* an import stub's (gen/imports.c) */
 
 /* The replace sites' callee (a64_rt.c's thread-local, the module's own): read and put back through these (the
