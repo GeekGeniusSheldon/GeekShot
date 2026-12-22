@@ -113,9 +113,12 @@ bool scene_rgba16f() { return psycho; }
 namespace fsr3_inputs { bool wanted() { return false; } }   // (FSR 3.1, off here too)
 bool world_depth = false;
 unsigned world_depth_calls = 0;
+bool world_depth_known = false;   // (known as it was given: vk_temporal.cpp temporal_world_depth takes an output of the input's
+                                  // size only from a gameplay network, known)
 bool world_depth_wanted() { return world_depth; }
 void temporal_world_depth(VkCommandBuffer, bool known, const Texture *in, const Texture *out, uint32_t out_level) {
-    assert(!known && in == &src && out == &dst && out_level == 0);
+    assert(in == &src && out == &dst && out_level == 0);
+    world_depth_known = known;
     world_depth_calls++;
 }
 static bool temporal_rejected_network(VkCommandBuffer, uint64_t, Texture *, const nvn_tex *, Texture *, const nvn_tex *) {
@@ -258,7 +261,8 @@ static int run_case(const std::string &mode) {
     }
     if (mode == "view" || mode == "fd-view")
         override_view = true;
-    if (mode == "world-depth")
+    // (9dc-same-world-depth: the full-size pass at 100% Render resolution, not translated here, with the mods' World roots)
+    if (mode == "world-depth" || mode == "9dc-same-world-depth")
         world_depth = true;
     if (mode == "skip")
         src.skip = 1;
@@ -431,9 +435,17 @@ static int run_case(const std::string &mode) {
         printf("RED: %s: upscale_stub turned the pass away, its output never written\n", mode.c_str());
         return 8;
     }
-    const bool full_size = mode == "9dc" || mode == "9dc-same" || mode == "9dc-row-off" || mode == "9dc-no-prog";
+    const bool full_size = mode == "9dc" || mode == "9dc-same" || mode == "9dc-same-world-depth" ||
+                           mode == "9dc-row-off" || mode == "9dc-no-prog";
     assert(full_size_logs == (full_size ? 1u : 0u));
-    assert(world_depth_calls == (mode == "world-depth" ? 1u : 0u));
+    assert(world_depth_calls == (world_depth ? 1u : 0u));
+    // (the World roots' depth of a gameplay network's pass is known: at 100% Render resolution its output is the input's size,
+    // which temporal_world_depth turns away from any other network)
+    if (world_depth && world_depth_known != gameplay_network(key)) {
+        printf("RED: %s: the World roots' depth test was given known=%d for network %016llx\n", mode.c_str(),
+               (int)world_depth_known, (unsigned long long)key);
+        return 13;
+    }
     const bool fixed_share_path = mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" ||
                                   mode == "k50" || mode == "k42" || mode == "aa-failure" || mode == "pipeline-failure";
     if (aa_calls != (fixed_share_path ? 1u : 0u)) {
@@ -484,6 +496,7 @@ TEST_CASE("each upscale case") {
     for (const char *c : {"captured", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
                           "skip", "mip", "swizzle", "fd", "fd-r11", "fd-view", "fd-pipeline-failure", "fd-no-storage",
                           "fd-no-e5-sample", "fd-no-e5-linear", "fd-null-input-view", "fd-null-output-view", "9dc", "9dc-same",
+                          "9dc-same-world-depth",
                           "9dc-same-r11", "9dc-same-no-storage", "9dc-smaller", "9dc-row-off", "9dc-no-prog", "same-fd", "same", "pipeline-failure", "no-storage",
                           "no-e5-sample", "no-e5-linear", "null-input-view", "null-output-view", "psycho", "psycho-mixed",
                           "psycho-view", "psycho-mip", "psycho-swizzle", "psycho-no-storage", "psycho-pipeline-failure",

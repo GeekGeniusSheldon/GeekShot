@@ -18686,7 +18686,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // anything else goes on below
     if (world_depth_wanted()) {   // (longshot: the mods' World roots' depth test, as world_depth_at at the networks that translated)
         end_pass(cmd);
-        temporal_world_depth(cmd, false, src, dst, 0);
+        temporal_world_depth(cmd, gameplay_network(key), src, dst, 0);   // (known: the full-size pass's output is its input's size)
     }
     if ((temporal_wanted() || temporal_spatial() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out)) {
         // (HOS_FRAME_SKIP_TAIL: this is the gameplay upscale, drawn here because its network did not translate (a GPU without
@@ -19341,10 +19341,12 @@ static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture
         return false;
     // (FSR 3.1 first, as fsr3_stand_in comes before temporal_stand_in: its upscale, or its frame interpolation's inputs while
     // another upscaler draws. Without it, on a card that leaves these networks out, FSR 3.1's own Render resolution steps
-    // would be a plain stretch)
-    const bool fsr3 = fsr3_upscale(cmd, key, false, src, in_view, dst, out_view, 0);
+    // would be a plain stretch). known for a gameplay network, as there: at 100% Render resolution the full-size pass's output
+    // is its input's size, which both turn away from any other network
+    const bool known = gameplay_network(key);
+    const bool fsr3 = fsr3_upscale(cmd, key, known, src, in_view, dst, out_view, 0);
     const bool done = fsr3 || ((temporal_wanted() || temporal_spatial() || temporal_fg_inputs()) &&
-                               temporal_upscale(cmd, key, false, src, in_view, dst, out_view, 0));
+                               temporal_upscale(cmd, key, known, src, in_view, dst, out_view, 0));
     bound().reset();
     if (!done) return false;
     full_barrier(cmd);

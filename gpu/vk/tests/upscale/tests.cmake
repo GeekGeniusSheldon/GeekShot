@@ -51,6 +51,9 @@ ls_test(upscale_fallback SOURCES upscale_fallback.cpp NO_DOCTEST CUTS upfb_stub 
 ls_test(upscale_independent SOURCES upscale_independent.cpp NO_DOCTEST CUTS upind_drop_pipe upind_scale_state upind_wide_sides
         upind_scale INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS
         FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" WARN)
+ls_test(upscale_stub_known SOURCES upscale_stub_known.cpp CUTS upsk_gameplay upsk_rejected NO_DOCTEST
+        FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function -Wno-unused-parameter
+        -Wno-unused-variable)
 ls_test(upscale_lod_bias SOURCES upscale_lod_bias.cpp WARN)
 ls_test(upscaler_rows SOURCES upscaler_rows.cpp)
 ls_test(upscaler_rows_values SOURCES upscaler_rows_values.cpp NO_DOCTEST WARN)

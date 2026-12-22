@@ -128,7 +128,7 @@ TEST_CASE("never a wait, and nothing with no World root") {
     CHECK(src_has(at, "temporal_world_depth(cmd, known, in, out, level);"));
     src_in_order(draw.substr(src_at(draw, "Texture* const picture = upscale_picture(s, p, &picture_level")),
                  {"world_depth_at(cmd, s, p);", "if (fsr3_stand_in(cmd, s, p))"});
-    CHECK(src_has(draw, "temporal_world_depth(cmd, false, src, dst, 0);"));
+    CHECK(src_has(draw, "temporal_world_depth(cmd, gameplay_network(key), src, dst, 0);"));
     const std::string temporal = read_repo_file("gpu/vk/vk_temporal.cpp");
     CHECK(src_has(src_block(temporal, "void temporal_note_scene_draw("), "!world_depth_wanted()"));
     const std::string twd = src_block(temporal, "void temporal_world_depth(");

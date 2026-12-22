@@ -317,7 +317,8 @@ block = "void jitter_sample(MkwVkJitter* out)"
 source = "host/rx_backend.c"
 block = "int hos_dlss_jitter_clip("
 
-# (test_upscale_fallback: upscale_stub with the gameplay networks' and the fixed shares' keys, finish_upscale_picture, and dispatch's stub branch)
+# (upscale_fallback: upscale_stub with the gameplay networks' and the fixed shares' keys, finish_upscale_picture, and
+# dispatch's stub branch)
 [upfb_stub]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool gameplay_network(uint64_t key)"}, {block = "bool fixed_share_network(uint64_t key)"}, {block = "bool upscale_stub("}, {block = "static void finish_upscale_picture("}]
@@ -345,7 +346,7 @@ source = "gpu/vk/vk_draw.cpp"
 between = ["if (stub_picture)", "return void(st_dispatches++);"]
 end_first = true
 
-# (test_upscale_independent: the window scaler and its init)
+# (upscale_independent: the window scaler and its init)
 [upind_drop_pipe]
 source = "gpu/vk/vk_framegen.cpp"
 block = "void drop_pipe("
@@ -371,6 +372,20 @@ parts = [{between = ["const float kMaxLobe", "float distance_at("]}, {block = "f
 [sharpen_make]
 source = "gpu/vk/vk_sharpen.cpp"
 parts = [{block = "bool packed_stores() {"}, {block = "bool make_format(State& s, bool rgba) {"}]
+
+# (upscale_stub_known: the gameplay networks, and the definition of the pass FSR 3.1 or the temporal upscaler draws where a
+# network did not translate)
+[upsk_gameplay]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool gameplay_network(uint64_t key)"
+
+[upsk_rejected]
+source = "gpu/vk/vk_draw.cpp"
+block = "static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture* src, const nvn_tex* in, Texture* dst,\n                                      const nvn_tex* out) {"
+
+[[upsk_rejected.mutant]]
+name = "the full-size pass offered to the upscalers as an unknown network (known = false)"
+replace = [["const bool known = gameplay_network(key);", "const bool known = false;"]]
 
 # (game_upscale_policy: the key file vk_shader.cpp keeps in the game's cache, the left-out networks and the kept ones on the software
 # multiplies; the check gives it a file, and a device that is up)
