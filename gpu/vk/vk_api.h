@@ -408,7 +408,8 @@ typedef struct MkwVkHost {
        report's "Changes from the defaults" (game/game.h game_settings_changed) */
     void (*game_settings_changed)(char *out, size_t cap);
     /* (version 81) Link's current world position, in game units (game/game.h game_turf_actor_position). Returns zero before
-       play and when the actor has not been updated recently. Independent of the active camera (#2772) */
+       play, and from the title or the file select until his first update after it; else his last place, also while he
+       is not updated (a paused game, a load in play). Independent of the active camera (#2772) */
     int (*turf_actor_position)(float position[3]);
     /* (version 83, #2434) the language the game plays in, as the host chose it at the start (host/nn_applet.c
        hos_game_language: HOS_LANGUAGE, the settings' Game language, a mod's game language's base, language.txt, else

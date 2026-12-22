@@ -1142,7 +1142,7 @@
  "How far trees, bushes and their low tree shadows reach.": "나무, 덤불과 작은 나무 그림자의 표시 거리입니다.",
  "How far pebbles and small flowers remain visible, including their shadows.": "자갈과 작은 꽃 및 그림자가 보이는 거리입니다.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "거리를 늘리면 먼 그림자가 흐려질 수 있습니다.",
- "How far simulated grass extends around your character.": "캐릭터 주변에서 풀을 시뮬레이션하는 반경입니다.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "캐릭터 주변(카메라가 멀리 있을 때는 카메라 주변)에서 풀을 시뮬레이션하는 반경입니다.",
  "Sets density, distance and fade together.": "밀도, 거리와 페이드를 함께 설정합니다.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "풀이 옅어지기 시작하는 지점을 거리의 백분율로 지정합니다.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "풍경, 식생, 풀 및 햇빛 그림자 거리를 조정합니다.",

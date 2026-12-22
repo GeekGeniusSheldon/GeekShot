@@ -1132,7 +1132,7 @@
  "How far trees, bushes and their low tree shadows reach.": "Portée des arbres, buissons et ombres des petits arbres.",
  "How far pebbles and small flowers remain visible, including their shadows.": "Visibilité des cailloux, des petites fleurs et de leurs ombres.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "Une portée accrue peut adoucir les ombres solaires lointaines.",
- "How far simulated grass extends around your character.": "Rayon de l’herbe simulée autour du personnage.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "Rayon de l’herbe simulée autour du personnage, ou de la caméra quand elle est loin.",
  "Sets density, distance and fade together.": "Règle ensemble densité, distance et fondu.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "Début de la baisse de densité en pourcentage de la distance.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "Règle les distances du décor, de la végétation, de l’herbe et des ombres solaires.",

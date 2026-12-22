@@ -1139,7 +1139,7 @@
  "How far trees, bushes and their low tree shadows reach.": "樹木、茂み、低木の影の描画距離です。",
  "How far pebbles and small flowers remain visible, including their shadows.": "小石や小さな花とその影を表示する距離です。",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "距離を延ばすと遠くの影がぼやけることがあります。",
- "How far simulated grass extends around your character.": "キャラクターの周囲で草をシミュレートする半径です。",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "キャラクターの周囲（カメラが離れているときはカメラの周囲）で草をシミュレートする半径です。",
  "Sets density, distance and fade together.": "密度、距離、フェードをまとめて設定します。",
  "Where simulated grass starts thinning, as a percentage of its distance.": "草が薄くなり始める位置を距離に対する割合で指定します。",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "景色、植生、草、日光による影の描画距離を設定します。",

@@ -28,6 +28,11 @@ ls_test(task_mesh_fallback_devices SOURCES task_mesh_fallback_devices.cpp INCLUD
 ls_test(turf_budget SOURCES turf_budget.cpp CUTS turf_constants turf_shader_fns turf_actor_struct turf_job turf_submit turf_writer INCLUDES "${REPO}/gpu/vk" FLAGS -O2)
 # (actor turf keeps the one of a patch's two layouts the game's flag picks: Lake Hylia's flashing grass)
 ls_test(turf_layouts SOURCES turf_layouts.cpp CUTS turf_record_loop turf_layout_read FLAGS -Wall -Wextra)
+# (the Longshot grass round Link near the camera, round the camera away from him, both between: #4375)
+ls_test(turf_centre SOURCES turf_centre.cpp CUTS turf_centre turf_centre_controls turf_centre_write turf_centre_rule FLAGS -Wall -Wextra)
+# (and its grass round Link at any Distance, in front of a camera away from him: #4375)
+ls_test(turf_reach SOURCES turf_reach.cpp CUTS turf_constants turf_push_struct turf_push_block turf_shader_fns turf_reach_limits turf_populate_patch turf_centre INCLUDES "${REPO}/gpu/vk"
+        FLAGS -Wall -Wextra)
 # (batch 40: simulated turf's adaptive capacity)
 ls_test(sim_turf_capacity SOURCES sim_turf_capacity.cpp)
 # (a mesh stage's per-primitive outputs, named in its own area: the Phantom Ganon paintings' strokes, drawn black)

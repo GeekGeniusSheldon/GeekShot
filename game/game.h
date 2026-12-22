@@ -1351,9 +1351,10 @@ int game_pad_route_rumble(int route);
 // each may be null.
 const char *hos_perf_info(char *map, int cap, int64_t *movie, float *pose, int *has_pose);
 
-// Link's world position, for the renderer's simulated turf around him (#2772: `game.h`'s `game_turf_actor_position`,
-// `MkwVkHost.turf_actor_position`): 1 with x, y, z in `position` while he updates on a map, 0 before play and while he
-// has not been updated for a second. Whatever camera is active. The renderer's thread.
+// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
+// `MkwVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
+// paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.
+// Whatever camera is active (#4375). The renderer's thread.
 //
 // # Safety
 //

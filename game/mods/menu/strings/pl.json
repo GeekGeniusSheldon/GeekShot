@@ -1130,7 +1130,7 @@
  "How far trees, bushes and their low tree shadows reach.": "Zasięg drzew, krzewów i cieni niskich drzew.",
  "How far pebbles and small flowers remain visible, including their shadows.": "Widoczność kamyków, drobnych kwiatów i ich cieni.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "Większy zasięg może rozmyć odległe cienie słoneczne.",
- "How far simulated grass extends around your character.": "Promień symulowanej trawy wokół postaci.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "Promień symulowanej trawy wokół postaci lub wokół kamery, gdy jest daleko.",
  "Sets density, distance and fade together.": "Ustawia razem gęstość, odległość i zanikanie.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "Początek przerzedzania jako procent zasięgu.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "Dostosuj zasięg krajobrazu, roślinności, trawy i cieni słonecznych.",

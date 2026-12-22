@@ -61,8 +61,10 @@ inline TurfRangeTerm CopyTurfRangeAtActor(IR::Block& block, IR::Block::iterator 
 
 // The native pool program normalizes its range term with c3[392] and c3[396].
 // Some variants share the coordinate differences with their frustum tests.
-// Copy the range expression for Link. The original tests keep the camera's
-// coordinates and the current projection's planes, including its aspect and FOV.
+// Copy the range expression for the turf's centre, the blade list's first words: vk_draw.cpp turf_populate writes it
+// there (Link, the camera's place in the c3 words replaced here once it is away from him, a point between the two in
+// between: #4375), the point the population counts its rings from. The original tests keep the camera's coordinates and
+// the current projection's planes, including its aspect and FOV.
 inline void SetTurfRangeOrigin(IR::Program& program, u32 blades) {
     for (IR::Block* block : program.blocks)
         for (IR::Inst& inst : block->Instructions()) {

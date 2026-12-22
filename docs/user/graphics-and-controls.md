@@ -364,10 +364,11 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   | Ultra | 200% | 150% | 400% | 3× | 150% |
   | Extreme | 200% | 150% | 400% | 4× | 150% |
 
-- **Grass renderer** controls the simulated grass around your character. Auto currently uses Original. Off hides
-  simulated grass and remembers the Longshot settings. Switching to Longshot may pause briefly to prepare shaders.
-  **Grass quality** sets density, distance and fade start together. Density limits blades per full patch. Distance
-  sets the radius around your character. Fade start sets where grass begins thinning as a percentage of that radius.
+- **Grass renderer** controls the simulated grass around your character, or around the camera when it is far away
+  (a cutscene's, or the free camera's). Auto currently uses Original. Off hides simulated grass and remembers the
+  Longshot settings. Switching to Longshot may pause briefly to prepare shaders. **Grass quality** sets density,
+  distance and fade start together. Density limits blades per full patch. Distance sets the radius of that grass. Fade
+  start sets where grass begins thinning as a percentage of that radius.
   The fade can steepen automatically to stay within GPU capacity.
 - **Reset to recommended** restores Auto on this page. **Restore original game settings** restores the game's
   distances and grass renderer. Reset to recommended follows the quality tier. Restore original also resets the hidden Longshot sliders to Balanced.

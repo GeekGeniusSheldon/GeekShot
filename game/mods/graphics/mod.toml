@@ -1154,10 +1154,10 @@ restart = true
 abi = ["renderer"]
 place = { tab = "dlss5_settings", order = 120 }
 
-# The simulated turf around Link (#2772): the renderer's own turf, its page sim_turf_settings (the Detail heading's link,
-# game/mods/menu layout.ts), shown where the renderer can draw it (simTurf: push descriptors and the turf's pools,
-# gpu/vk/settings/sim_turf.cpp). The preset sets Density, Reach and Fade start, and shows the one they match
-# (game/crates/api/src/settings/sim_turf.rs).
+# The simulated turf around Link, or around the camera away from him (#2772, #4375): the renderer's own turf, its page
+# sim_turf_settings (the Detail heading's link, game/mods/menu layout.ts), shown where the renderer can draw it (simTurf:
+# push descriptors and the turf's pools, gpu/vk/settings/sim_turf.cpp). The preset sets Density, Reach and Fade start,
+# and shows the one they match (game/crates/api/src/settings/sim_turf.rs).
 [[settings]]
 id = "sim_turf_actor_renderer"
 type = "choice"
@@ -1230,7 +1230,7 @@ min = 1
 max = 100
 default = 41
 label = "Distance"
-help = "How far simulated grass extends around your character."
+help = "How far simulated grass extends around your character, or around the camera when it is far away."
 store = "options"
 presetExempt = true
 needs = "simTurf"

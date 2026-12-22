@@ -123,6 +123,57 @@ source = "gpu/vk/host_shaders/turf_population.comp"
 parts = [{block = "float density_at("}, {block = "uint blade_count("}, {block = "uint footprint_bin("}, {block = "float footprint_density("},
          {block = "void assign_ring_offsets("}]
 
+# (a patch's blades, from the two circles of grass: Link's near the camera, the camera's away from him, both between, #4375)
+[turf_populate_patch]
+source = "gpu/vk/host_shaders/turf_population.comp"
+block = "void populate_patch("
+
+[[turf_populate_patch.mutant]]
+name = "the two shares swapped"
+replace = [["density_at(distance(pos, pc.camera) / pc.reach), density_at(distance(pos, pc.link) / pc.reach)", "density_at(distance(pos, pc.link) / pc.reach), density_at(distance(pos, pc.camera) / pc.reach)"]]
+
+[[turf_populate_patch.mutant]]
+name = "one circle sliding between them: a short reach leaves both bare"
+replace = [["density_at(distance(pos, pc.camera) / pc.reach), density_at(distance(pos, pc.link) / pc.reach)", "density_at(distance(pos, centre) / pc.reach), density_at(distance(pos, centre) / pc.reach)"]]
+
+[[turf_populate_patch.mutant]]
+name = "the rings counted from Link's circle: they jump where it goes"
+replace = [["mix(pc.camera, pc.link, pc.link_weight);", "pc.link;"]]
+
+# (what the renderer pushes to that shader, field for field: the host's struct and the shader's block)
+[turf_push_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct TurfPopulationControls {"
+
+[[turf_push_struct.mutant]]
+name = "the host's two places the other way round"
+replace = [["float link[2], camera[2], link_weight,", "float camera[2], link[2], link_weight,"]]
+
+[turf_push_block]
+source = "gpu/vk/host_shaders/turf_population.comp"
+between = ["    vec2 link;", "} pc;"]
+
+[[turf_push_block.mutant]]
+name = "the shader's share before its places"
+replace = [["    vec2 link; ", "    float before; vec2 link; "]]
+
+# (the ring limit and the cull of whole tiles, wide enough for both circles)
+[turf_reach_limits]
+source = "gpu/vk/host_shaders/turf_population.comp"
+parts = [{block = "uint rings_in_reach("}, {block = "bool tile_in_reach("}]
+
+[[turf_reach_limits.mutant]]
+name = "the ring limit of one circle: the far ends of both cut off"
+replace = [["(pc.reach + distance(pc.link, pc.camera))", "pc.reach"]]
+
+[[turf_reach_limits.mutant]]
+name = "tiles culled by Link's circle alone"
+replace = [["min(dot(from_link, from_link), dot(from_camera, from_camera))", "dot(from_link, from_link)"]]
+
+[[turf_reach_limits.mutant]]
+name = "tiles culled by the camera's circle alone"
+replace = [["min(dot(from_link, from_link), dot(from_camera, from_camera))", "dot(from_camera, from_camera)"]]
+
 # (the population's record loop: a tile's atlas records, and the one of a patch's two layouts the game keeps)
 [turf_record_loop]
 source = "gpu/vk/host_shaders/turf_population.comp"
@@ -148,6 +199,88 @@ replace = [["3, 0x60)", "3, 0x64)"]]
 [[turf_layout_read.mutant]]
 name = "the layout word left at zero"
 replace = [["stage_cbuf_word(s, stage, 3, 0x60)", "0u"]]
+
+# (the population's two circles of grass, and the point its rings and the game's range are measured from: Link near the
+# camera, the camera away from him, a circle at each between, #4375)
+[turf_centre]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    const auto& actor = ", "\n    SimTurfPrivate list"]
+
+[[turf_centre.mutant]]
+name = "the game's range measured from the camera alone"
+replace = [["sim_turf_population::turf_centre(camera, link, link_weight)", "camera"]]
+
+[[turf_centre.mutant]]
+name = "the game's range measured from Link alone"
+replace = [["sim_turf_population::turf_centre(camera, link, link_weight)", "link"]]
+
+[[turf_centre.mutant]]
+name = "the grass round the camera alone: a short reach leaves Link's feet bare"
+replace = [["link_weight > 0.0f ? link : camera", "camera"]]
+
+[[turf_centre.mutant]]
+name = "the grass round Link alone: the fly-over's bare ground"
+replace = [["link_weight < 1.0f ? camera : link", "link"]]
+
+[[turf_centre.mutant]]
+name = "Link's circle kept once it has no share: rings and tiles for nothing"
+replace = [["link_weight > 0.0f ? link : camera", "link"]]
+
+[[turf_centre.mutant]]
+name = "the camera's circle kept while it has no share: rings and tiles for nothing"
+replace = [["link_weight < 1.0f ? camera : link", "camera"]]
+
+[[turf_centre.mutant]]
+name = "the shares from the heights for the z"
+replace = [["centre_link_weight(camera[0], camera[2], link[0], link[2])", "centre_link_weight(camera[0], camera[1], link[0], link[1])"]]
+
+[[turf_centre.mutant]]
+name = "the camera's place read from the wrong words of c3"
+replace = [["3, 64 + 4 * i)", "3, 76 + 4 * i)"]]
+
+[[turf_centre.mutant]]
+name = "a camera word that is no place kept"
+replace = [["> 1e6f) return link;", "> 1e6f) continue;"]]
+
+# (pushed to the population's shader)
+[turf_centre_controls]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    TurfPopulationControls controls{{", "valid_pitch ? pitch"]
+
+[[turf_centre_controls.mutant]]
+name = "the two circles' places swapped"
+replace = [["{link_circle[0], link_circle[2]}, {camera_circle[0], camera_circle[2]}", "{camera_circle[0], camera_circle[2]}, {link_circle[0], link_circle[2]}"]]
+
+# (the centre's rule: sim_turf_population.h)
+[turf_centre_rule]
+source = "gpu/vk/sim_turf_population.h"
+parts = [{between = ["inline constexpr float link_near", "\n"]}, {between = ["inline constexpr float link_far", "\n"]},
+         {block = "inline float centre_link_weight("}, {block = "inline std::array<float, 3> turf_centre("}]
+
+[[turf_centre_rule.mutant]]
+name = "Link's weight however far the camera is"
+replace = [["if (!(apart < link_far)) return 0.0f;", ""]]
+
+[[turf_centre_rule.mutant]]
+name = "a step at link_near, no slide"
+replace = [["return t * t * (3.0f - 2.0f * t);", "return 0.0f;"]]
+
+[[turf_centre_rule.mutant]]
+name = "a straight slide, not a smooth one"
+replace = [["return t * t * (3.0f - 2.0f * t);", "return t;"]]
+
+[[turf_centre_rule.mutant]]
+name = "the slide the wrong way: the camera near him, Link away"
+replace = [["std::lerp(camera[i], link[i], link_weight)", "std::lerp(link[i], camera[i], link_weight)"]]
+
+# (and written to the blade list's first words, where the game's pool program reads its range origin: SetTurfRangeOrigin)
+[turf_centre_write]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    vkCmdUpdateBuffer(cmd, list.buf, 0, ", ";"]
+
+[[turf_centre_write.mutant]]
+name = "the game's range measured from Link while the population is measured from the centre"
+replace = [["sizeof centre, centre.data()", "sizeof actor, actor"]]
 
 [turf_actor_struct]
 source = "gpu/vk/vk_draw.h"

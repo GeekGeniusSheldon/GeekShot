@@ -1130,7 +1130,7 @@
  "How far trees, bushes and their low tree shadows reach.": "Reichweite für Bäume, Büsche und Schatten kleiner Bäume.",
  "How far pebbles and small flowers remain visible, including their shadows.": "Sichtweite für Kiesel, kleine Blumen und ihre Schatten.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "Größere Reichweite kann entfernte Sonnenschatten weicher machen.",
- "How far simulated grass extends around your character.": "Reichweite des simulierten Grases um deine Figur.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "Reichweite des simulierten Grases um deine Figur, oder um die Kamera, wenn sie weit entfernt ist.",
  "Sets density, distance and fade together.": "Legt Dichte, Entfernung und Ausblendung zusammen fest.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "Beginn der Ausdünnung in Prozent der Grasweite.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "Entfernungen für Landschaft, Vegetation, Gras und Sonnenschatten einstellen.",

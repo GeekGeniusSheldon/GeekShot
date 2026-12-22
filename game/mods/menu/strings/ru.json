@@ -1143,7 +1143,7 @@
  "How far trees, bushes and their low tree shadows reach.": "Дальность деревьев, кустов и теней низких деревьев.",
  "How far pebbles and small flowers remain visible, including their shadows.": "Видимость камешков, мелких цветов и их теней.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "Увеличение дальности может размыть удалённые солнечные тени.",
- "How far simulated grass extends around your character.": "Радиус симуляции травы вокруг персонажа.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "Радиус симуляции травы вокруг персонажа или вокруг камеры, когда она далеко.",
  "Sets density, distance and fade together.": "Задаёт густоту, расстояние и затухание вместе.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "Начало прореживания в процентах от дальности.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "Настройте дальность окружения, растительности, травы и солнечных теней.",

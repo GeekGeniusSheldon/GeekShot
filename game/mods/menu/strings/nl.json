@@ -1123,7 +1123,7 @@
  "How far trees, bushes and their low tree shadows reach.": "Bereik van bomen, struiken en schaduwen van lage bomen.",
  "How far pebbles and small flowers remain visible, including their shadows.": "Zichtafstand van kiezels, kleine bloemen en hun schaduwen.",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "Meer bereik kan verre zonneschaduwen zachter maken.",
- "How far simulated grass extends around your character.": "Straal van gesimuleerd gras rond je personage.",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "Straal van gesimuleerd gras rond je personage, of rond de camera als die ver weg is.",
  "Sets density, distance and fade together.": "Stelt dichtheid, afstand en vervaging samen in.",
  "Where simulated grass starts thinning, as a percentage of its distance.": "Begin van de uitdunning als percentage van de afstand.",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "Pas afstanden voor landschap, begroeiing, gras en zonneschaduwen aan.",

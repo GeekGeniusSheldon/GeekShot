@@ -11450,13 +11450,13 @@ struct TurfPopulationPipeline {
 };
 
 struct TurfPopulationControls {
-    float actor[2], pitch, reach, fade_start_fraction;
+    float link[2], camera[2], link_weight, pitch, reach, fade_start_fraction;
     float patch_radius_min, patch_radius_step, inverse_reference_radius;
     uint32_t tiles, terrain_base, quota, budget, list_base, dispatch_base, mode;
     float fade_power = 1.0f;
     uint32_t layout_word = 0;  // c3+0x60: its 0x20000 picks which of a patch's two layouts the game draws
 };
-static_assert(sizeof(TurfPopulationControls) == 68);
+static_assert(sizeof(TurfPopulationControls) == 80);
 
 struct TurfPopulation {
     BufferRef demand;
@@ -11644,6 +11644,22 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
     if (!header || header.offset % dev.props.limits.minStorageBufferOffsetAlignment) return false;
     const auto& actor = turf_actor.position;
     const bool actor_valid = turf_actor.valid;
+    // (#4375: centre_link_weight. The camera read where this pool producer's range test reads it, c3 bytes 64, 68 and 72;
+    // Link's place where those words are not a place)
+    const std::array link{actor[0], actor[1], actor[2]};
+    const auto camera = [&] {
+        std::array<float, 3> place{};
+        for (uint32_t i = 0; i < 3; ++i) {
+            place[i] = std::bit_cast<float>(stage_cbuf_word(s, stage, 3, 64 + 4 * i));
+            if (!std::isfinite(place[i]) || std::abs(place[i]) > 1e6f) return link;
+        }
+        return place;
+    }();
+    const float link_weight = sim_turf_population::centre_link_weight(camera[0], camera[2], link[0], link[2]);
+    const auto centre = sim_turf_population::turf_centre(camera, link, link_weight);
+    // (a circle with no share is put on the other one, so it adds no ring and no tile)
+    const auto& link_circle = link_weight > 0.0f ? link : camera;
+    const auto& camera_circle = link_weight < 1.0f ? camera : link;
     SimTurfPrivate list{false, Shader::Optimization::kSimTurfBladeCap};
     {
         std::lock_guard lock(sim_turf_mu);
@@ -11691,7 +11707,8 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
     // Scale per-patch quota by patch area when an atlas uses a finer pitch than 0.25 units
     // (e.g., Market_Child at 0.125) so world-space density matches Hyrule Field.
     const uint32_t scaled_quota = actor_valid ? pitch_scaled_quota(quota_value, pitch, valid_pitch) : 0u;
-    TurfPopulationControls controls{{actor[0], actor[2]}, valid_pitch ? pitch : 1.0f, radius, fade_start_fraction,
+    TurfPopulationControls controls{{link_circle[0], link_circle[2]}, {camera_circle[0], camera_circle[2]}, link_weight,
+                                    valid_pitch ? pitch : 1.0f, radius, fade_start_fraction,
                                     valid_footprint ? min_patch_radius : 1.0f,
                                     valid_footprint ? (max_patch_radius - min_patch_radius) / 255.0f : 0.0f, reference, 0, 0,
                                     scaled_quota,
@@ -11713,7 +11730,7 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
         {list.buf, 0, list.size},
         {header.buffer, header.offset, prefix + Shader::Optimization::kSimTurfListHeader},
     };
-    vkCmdUpdateBuffer(cmd, list.buf, 0, sizeof actor, actor);
+    vkCmdUpdateBuffer(cmd, list.buf, 0, sizeof centre, centre.data());
     vkCmdFillBuffer(cmd, list.buf, list.rings, ring_bytes, 0);
     full_barrier(cmd, "barrier (prepare turf population)");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);

@@ -1,8 +1,10 @@
-// The simulated turf around Link (#2772): the renderer's own turf population (sim_turf_population.h, vk_draw.cpp), which
-// takes Link's place from the game side (MkwVkHost.turf_actor_position). Its settings are system/graphics' (game/mods/
-// graphics/mod.toml, the sim_turf_actor_* rows of the Simulated turf page: game/mods/menu layout.ts), offered where the
-// renderer can draw it (LS_CAP_SIM_TURF: sim_turf_pools_available); the Turf preset and the rows it sets are the game's
-// rules (game/crates/api/src/settings/sim_turf.rs). The renderer takes the game's settings here (ON_SETTINGS).
+// The simulated turf (#2772): the renderer's own turf population (sim_turf_population.h, vk_draw.cpp), round Link (his
+// place from the game side, MkwVkHost.turf_actor_position) while the camera is near him, round the camera once it is
+// away, and both, each at its share, between (#4375: sim_turf_population.h centre_link_weight). Its settings are
+// system/graphics' (game/mods/graphics/mod.toml, the sim_turf_actor_* rows of the Simulated turf page: game/mods/menu
+// layout.ts), offered where the renderer can draw it (LS_CAP_SIM_TURF: sim_turf_pools_available); the Turf preset and
+// the rows it sets are the game's rules (game/crates/api/src/settings/sim_turf.rs). The renderer takes the game's
+// settings here (ON_SETTINGS).
 #include "settings/module.h"
 #include "settings/sim_turf.h"
 #include "sim_turf_population.h"
@@ -40,7 +42,8 @@ void sim_turf_init_options() {
 bool sim_turf_actor_selected() { return turf_actor_selected.load(std::memory_order_relaxed); }
 
 // (the game's snapshot: the renderer chosen and the three values the turf is drawn with (in their ranges: the game's,
-// sim_turf_population.h's maxima); they apply live, the renderer's first switch to Longshot's preparing the turf's shaders)
+// sim_turf_population.h's maxima); they apply live, the renderer's first switch to Longshot's preparing the turf's
+// shaders)
 ON_SETTINGS(sim_turf, "sim_turf_actor_renderer", "sim_turf_actor_blades", "sim_turf_actor_reach",
               "sim_turf_actor_fade_start") {
     take_setting(turf_renderer, now.sim_turf_actor_renderer);

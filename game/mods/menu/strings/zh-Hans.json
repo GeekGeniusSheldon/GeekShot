@@ -1139,7 +1139,7 @@
  "How far trees, bushes and their low tree shadows reach.": "树木、灌木和矮树阴影的显示距离。",
  "How far pebbles and small flowers remain visible, including their shadows.": "小石子、小花及其阴影的可见距离。",
  "How far sun shadow maps reach. Extending them can soften distant shadows.": "扩大范围可能使远处的日光阴影变模糊。",
- "How far simulated grass extends around your character.": "角色周围模拟草地的半径。",
+ "How far simulated grass extends around your character, or around the camera when it is far away.": "角色周围（镜头远离时为镜头周围）模拟草地的半径。",
  "Sets density, distance and fade together.": "同时设置密度、距离和淡出。",
  "Where simulated grass starts thinning, as a percentage of its distance.": "草地开始稀疏的位置，以距离的百分比表示。",
  "Adjust scenery, vegetation, grass and sun shadow distances.": "调整场景、植被、草地和日光阴影的距离。",

@@ -884,13 +884,11 @@ impl Traveller {
         *inventory = Inventory { counts, rupee_cap, age, read: inventory.read + 1 };
         drop(inventory);
         if !loaded && !self.logged.is_empty() {
-            // back at the title or the file select: the summary's time there is not the last map's, nor is Link's
-            // last place in the field
+            // back at the title or the file select: the summary's time there is not the last map's
             self.logged.clear();
             let mut p = lock(&PERF);
             p.map.clear();
             p.pose = None;
-            p.turf = None;
         }
         if loaded && let Some(map) = mgr.and_then(|m| m.text(layout::SEQ_CURRENT_BANC)).filter(|m| !m.is_empty()) {
             let age = match child {
@@ -904,9 +902,9 @@ impl Traveller {
                 log::info(&format!("map: {line}"));
                 let mut p = lock(&PERF);
                 p.map.clone_from(&line);
-                // (the pose is of the map before: the next update of Link's gives this one's; the turf's place too)
+                // (the pose is of the map before: the next update of Link's gives this one's; the turf's place is this
+                // map's already, `turf_actor` earlier in this update)
                 p.pose = None;
-                p.turf = None;
                 self.logged = line;
             }
         }
@@ -1002,21 +1000,22 @@ impl Traveller {
         lock(&PERF).pose = pose.map(|p| (p, now));
     }
 
-    /// Link's position for the renderer's simulated turf around him (#2772, `game_turf_actor_position`): at each of his
-    /// updates, whatever the camera; none for a value no place has (a stray read).
+    /// Link's position for the renderer's simulated turf (#2772, `game_turf_actor_position`): at each of his updates,
+    /// whatever the camera; none for a value no place has (a stray read).
     pub fn turf_actor(actor: u64) {
-        let now = host_sys::time::now_ns();
-        lock(&PERF).turf = read_pos(actor).map(|p| (p, now));
+        lock(&PERF).turf = read_pos(actor).map(|pos| (pos, host_sys::time::now_ns()));
     }
 }
 
-/// Link's position as the simulated turf around him follows it (#2772): fresh (updated within a second) and on a map;
-/// `None` before play, at the title, after a load until his next update.
+/// Link's last position, for the simulated turf (#2772); `None` before the first map line, and once the title's screen
+/// or the file select has been seen since his last update (he never updates there). It holds while his updates stop in
+/// play (`game.pause()` under a photo mod's camera, #4375; a load): the turf is round him only while the camera is near
+/// it.
 #[must_use]
 pub fn turf_actor_position() -> Option<[f32; 3]> {
-    let now = host_sys::time::now_ns();
     let p = lock(&PERF);
-    p.turf.filter(|&(_, when)| !p.map.is_empty() && now - when < PERF_POSE_STALE_NS).map(|(pos, _)| pos)
+    let (pos, at) = p.turf.filter(|_| !p.map.is_empty())?;
+    crate::menus::title_seen_ns().is_none_or(|title| title <= at).then_some(pos)
 }
 
 fn with_nul(s: &str) -> Vec<u8> {
@@ -1784,7 +1783,7 @@ struct Perf {
     map: String,
     /// Link's position and the camera's yaw and pitch, and when.
     pose: Option<([f32; 5], i64)>,
-    /// Link's position for the simulated turf around him, and when (#2772: [`turf_actor_position`]).
+    /// Link's last position, for the simulated turf (#2772: [`turf_actor_position`]), and when.
     turf: Option<([f32; 3], i64)>,
 }
 
@@ -1891,6 +1890,43 @@ mod tests {
         // (the flag's real name: #2298 called it HrlField_isFirstNightTime_Adult, another Bool the clock never reads)
         assert_eq!(crate::flags::hash(b"HrlField_HasEnteredFirstTime_Adult"), FIRST_NIGHT_FLAG);
         assert_ne!(crate::flags::hash(b"HrlField_isFirstNightTime_Adult"), FIRST_NIGHT_FLAG);
+    }
+
+    #[test]
+    fn links_place_for_the_turf_holds_while_the_game_is_paused_and_goes_at_the_title() {
+        const LINK: u64 = 0x8_1000_0000;
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        fake::reset();
+        fake::set_now(5_000_000_000);
+        crate::menus::forget_screens();
+        fake::map(LINK, 0x1000);
+        for (i, v) in [3.0f32, 4.0, -5.0].into_iter().enumerate() {
+            fake::write_u32(LINK + layout::ACTOR_POS + 4 * i as u64, v.to_bits());
+        }
+        lock(&PERF).map = "HyruleField_Child (child)".into();
+        Traveller::turf_actor(LINK);
+        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]));
+        // (game.pause() under a photo mod's camera: his updates stop for as long as the mod holds it, #4375)
+        fake::advance(60_000_000_000);
+        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "a minute with no update");
+        // (its pause menu's screen, updating meanwhile, is not the title)
+        crate::menus::note_screen(crate::layout::menus::PAUSE_SCREEN_VTABLE);
+        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "the pause menu");
+        // (back at the title or the file select: Link never updates there, so nothing clears the map; no place, also
+        // once the title's movie has stopped its screen's updates; then a save loaded, his place again from his first
+        // update, one at the very time of the title's last included)
+        crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
+        assert_eq!(turf_actor_position(), None, "the title");
+        fake::advance(60_000_000_000);
+        assert_eq!(turf_actor_position(), None, "the title's movie");
+        crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
+        Traveller::turf_actor(LINK);
+        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "in play again");
+        // (before the first map line: no place)
+        lock(&PERF).map.clear();
+        assert_eq!(turf_actor_position(), None, "no map");
+        lock(&PERF).turf = None;
+        crate::menus::forget_screens();
     }
 
     #[test]

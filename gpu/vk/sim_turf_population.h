@@ -93,6 +93,32 @@ constexpr Settings unpack_settings(uint32_t key) {
 
 inline std::atomic<uint32_t> settings_key{pack_settings(default_settings)};
 
+// Where the grass is (#4375): one circle of it, to the reach, round Link while the camera is within link_near of him,
+// the farthest the game's own camera parameters let a player camera go (about 4 in play), so ordinary play is as #2772
+// had it at any Distance; round the camera from link_far, so a camera away from him (a fly-over, a free or photo
+// camera) has the grass in front of it. Between, apart measured across the ground, both circles, Link's at this share
+// of its density and the camera's at the rest: one circle sliding from him to the camera would cover neither where the
+// reach is under half the way between them. The two shares together never draw more than the fuller of the two circles.
+inline constexpr float link_near = 10.0f;
+inline constexpr float link_far = 20.0f;
+inline float centre_link_weight(float camera_x, float camera_z, float link_x, float link_z) {
+    const float apart = std::hypot(camera_x - link_x, camera_z - link_z);
+    if (!(apart < link_far)) return 0.0f;  // (and a value no place has)
+    if (apart <= link_near) return 1.0f;
+    const float t = (link_far - apart) / (link_far - link_near);
+    return t * t * (3.0f - 2.0f * t);
+}
+// The one point the rings (the order a full list is cut in) and the game's own range term (the list's first words:
+// sim_turf_terrain.h SetTurfRangeOrigin) are measured from: it goes from Link to the camera with the shares, never
+// jumping.
+inline std::array<float, 3> turf_centre(const std::array<float, 3>& camera, const std::array<float, 3>& link,
+                                        float link_weight) {
+    std::array<float, 3> centre{};
+    // (exact at both ends)
+    for (size_t i = 0; i < centre.size(); ++i) centre[i] = std::lerp(camera[i], link[i], link_weight);
+    return centre;
+}
+
 constexpr float applied_fade_power(uint32_t automatic_power) {
     return base_fade_power + static_cast<float>(automatic_power - 1);
 }
