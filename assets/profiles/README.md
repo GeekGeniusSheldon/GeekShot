@@ -71,25 +71,30 @@ measured on an RTX 4070 SUPER, a Steam Deck and an RX 580: no clear gain over a 
 It ages rather than breaks: a function changed since the recording is compiled as
 if there were no profile, the rest keep theirs. Record it again before a release, and when the renderer has changed much.
 
-Recorded (7,131 functions have counts; compiler: LLVM 23.1.5's clang on each, llvm-mingw's on Windows):
+Recorded (7,938 functions have counts; compiler: LLVM 23.1.5's clang on each, llvm-mingw's on Windows):
 
-- **linux-rtx3090**: 2026-12-16, main 07470d73 with the macOS port's follow-ups (#4159, #4167, #4168, #4169, #4170), NVIDIA
-  GeForce RTX 3090 (driver 620.70.06, native mesh shaders), CachyOS: the seven `dev.py ab` scenes (market, hyrule-field,
-  kakariko, kokiri-forest, deku-tree, lake-hylia, lost-woods), 1280x720, uncapped, each from the scene's save, the counters
-  cleared after the warm-up and written every 15 s (~3 min a scene).
+- **linux-rtx3090**: 2026-12-22, main 90d2936b, NVIDIA GeForce RTX 3090 (driver 620.70.06, native mesh shaders), CachyOS,
+  Ryzen 9 7900X, headless, 1280x720, uncapped, three sessions, the counters cleared once warm in the first scene of each.
+  Two over eight scenes of `dev.py ab` (market, hyrule-field, kakariko, kokiri-forest; deku-tree, lake-hylia, lost-woods,
+  hyrule-field-adult), about 2 minutes a scene: the game's own upscaler, DLSS, DLAA, and DLSS with ray tracing on Medium.
+  One over market, hyrule-field, lost-woods and hyrule-field-adult: FSR 3.1, no upscaler, GSR 2, and FSR 3.1 with ray
+  tracing on Medium.
 - **windows-rtx4070-super**: 2026-12-16, NVIDIA GeForce RTX 4070 SUPER (driver 621.24), Windows 11, Ryzen 9 9900X, Threaded
   rendering on, child Link, two recordings played by hand: main 2c0f02e6, 10 minutes at 3440x1440 with DLAA, DLSS and no
   upscaler, ray tracing with all its effects, some and none, in the Market, Hyrule Field, Kakariko, Kokiri Forest, the
   Deku Tree, Zora's Domain and Lake Hylia; main 73d9745b, 9.4 minutes at 2560x1440 with the same upscalers, no ray
   tracing, the same places but Lake Hylia, and Death Mountain Trail, for what had changed between the two (`draw`,
   `build_descriptors`, `replay`).
-- **steam-deck**: 2026-12-16, main bf188f41, Steam Deck (LCD), Van Gogh APU, Mesa RADV 26.2.0-devel (no VRAM mirrors, mesh
-  shaders as compute), SteamOS: the game's benchmark (the Market, Hyrule Field, Zora's Domain) at 1280x800, 10 passes, the
-  counters cleared when pass 2 started.
-- **linux-rx580**: 2026-12-17, main bf188f41, AMD Radeon RX 580 8 GB (RADV POLARIS10, Mesa 26.2.6, no mesh shaders: the
-  compute fallback), CachyOS, i7-9700K: the same benchmark with its 1080p preset, 10 passes, the counters cleared when pass
-  2 started.
+- **steam-deck**: 2026-12-22, main 90d2936b, Steam Deck (LCD), Van Gogh APU, Mesa RADV 26.2.0-devel (no VRAM mirrors, mesh
+  shaders as compute), SteamOS: the game's benchmark (the Market, Hyrule Field, Zora's Domain) at the Deck's own settings,
+  3 passes, the counters cleared when pass 2 started.
+- **linux-rx580**: 2026-12-22, main 90d2936b, AMD Radeon RX 580 8 GB (RADV POLARIS10, Mesa 26.2.6, no mesh shaders: the
+  compute fallback), CachyOS, i7-9700K, headless, 1920x1080, uncapped, three sessions as the RTX 3090's: the same eight
+  scenes with the game's own upscaler (about 1 minute a scene), then market, hyrule-field, lost-woods and
+  hyrule-field-adult with FSR 3.1, no upscaler and GSR 2.
 
-- Not yet: AMD and Intel GPUs on Windows, RDNA cards, FSR, XeSS, frame generation, adult Link's areas
-- The profile before it held recordings of 2026-11-14, 12-06 and 12-16 in one. What only the old ones had weighs 1.3 % of the
-  counts, and 3.5 % more were old shapes of functions recorded anew.
+- Measured on the RTX 3090 PC against the profile before it (recordings of 2026-12-16 and 12-17), the same game program and
+  only the renderer differing (main 90d2936b, headless, 1280x720, resolution 67 %, uncapped, three alternating pairs of
+  60 s): in the Market fps 156.7 to 152.1, 134.5 to 163.2 and 153.1 to 168.4, within the runs' spread; in Hyrule Field
+  216.8 to 219.3, 217.6 to 218.3 and 214.8 to 218.0 (median +0.7 %), its 1 % lows within the runs' spread.
+- Not yet: AMD and Intel GPUs on Windows, RDNA cards, FSR 4, XeSS, frame generation, adult Link's towns and dungeons.
