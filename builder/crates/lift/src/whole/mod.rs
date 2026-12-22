@@ -27,6 +27,7 @@ use build_core::report::{Reporter, Stage};
 use edits::Edits;
 use host::Host;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -678,8 +679,9 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
     let per = entries.len().div_ceil(jobs.max(1)).max(1);
     // (where the compiler's unwind tables have a function start)
     let modules = cfg::entries::modules(&s.image).unwrap_or_default();
-    let starts: BTreeSet<u64> =
-        modules.iter().flat_map(|m| cfg::module::fde_spans(&s.image, m)).map(|span| span.start).collect();
+    let mut spans: Vec<Range<u64>> = modules.iter().flat_map(|m| cfg::module::fde_spans(&s.image, m)).collect();
+    spans.sort_by_key(|r| (r.start, r.end));
+    let starts: BTreeSet<u64> = spans.iter().map(|span| span.start).collect();
     let prepared = |f: &mut mir::Function| {
         s.prepare(f);
         llvm::Shape::of(f, starts.contains(&f.entry))
@@ -695,23 +697,30 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
         }
         Some(sh)
     };
-    let shapes: BTreeMap<u64, llvm::Shape> = std::thread::scope(|sc| {
+    let mut shapes: BTreeMap<u64, llvm::Shape> = std::thread::scope(|sc| {
         let parts: Vec<_> = entries
             .chunks(per)
             .map(|c| sc.spawn(move || c.iter().filter_map(|&e| Some((e, shape(e)?))).collect::<Vec<_>>()))
             .collect();
         parts.into_iter().flat_map(|h| h.join().expect("a summary worker panicked")).collect()
     });
+    let cut = cut_functions(s, &modules, &spans, &starts, &shapes);
+    if !cut.is_empty() {
+        r.log(format!("lift: {} functions keep every register: a jump may go into the middle of one", cut.len()));
+    }
+    for &e in &cut {
+        shapes.entry(e).and_modify(|sh| *sh = std::mem::take(sh).cut());
+    }
     let named = |(&a, n): (&u64, &String)| HOST.iter().find(|h| h.0 == n).map(|h| (a, h.1.map(|l| l.bit())));
     let sums = llvm::summarize_all(&shapes, &s.plan.hooks.iter().filter_map(named).collect());
     let count = |f: fn(&llvm::Summary) -> bool| shapes.keys().filter(|e| f(&sums[e])).count();
     r.log(format!(
         "lift: summaries: {} of {} functions, {} of them reading less than every location, {} not giving back all of \
          X19 to X28 and V8 to V15",
-        shapes.len(),
+        shapes.len() - cut.len(),
         entries.len(),
         count(|x| x.reads != llvm::sync_every()),
-        count(|x| x.changes != 0)
+        count(|x| x.changes != 0 && !x.cut)
     ));
     let texts = shapes
         .iter()
@@ -723,6 +732,54 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
         })
         .collect();
     (sums, texts)
+}
+
+/// The functions a jump through a register may go into the middle of, or come from, with what they left in any register
+/// ([`llvm::Shape::cut`]): the calling convention, which the summaries take such a jump to keep, says nothing there.
+/// Those of an unwind span with an entry inside it, not a span's start, and a BR with no table (a label whose address
+/// data holds, so that the span's own code jumps to it). And where a mod's module jumps back into a game function
+/// ([`cfg::entries::mod_jump_targets`], but for an unwind span's start): the code it jumps to, the module's functions
+/// that jump, and main's that do and no unwind table has, the patches' stubs that lead to the module.
+fn cut_functions(
+    s: &Session,
+    modules: &[cfg::module::ModuleInfo],
+    spans: &[Range<u64>],
+    starts: &BTreeSet<u64>,
+    shapes: &BTreeMap<u64, llvm::Shape>,
+) -> BTreeSet<u64> {
+    // (the innermost span around an address: they may nest. `ends`: the latest end up to each, where the search stops)
+    let mut most = 0;
+    let ends: Vec<u64> = spans
+        .iter()
+        .map(|r| {
+            most = r.end.max(most);
+            most
+        })
+        .collect();
+    let span = |e: u64| {
+        let before = spans.partition_point(|r| r.start <= e);
+        (0..before).rev().take_while(|&i| e < ends[i]).find(|&i| spans[i].contains(&e))
+    };
+    let mut cut = BTreeSet::new();
+    let mut parts: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+    for &e in shapes.keys() {
+        parts.entry(span(e).unwrap_or(usize::MAX)).or_default().push(e);
+    }
+    let loose = parts.remove(&usize::MAX).unwrap_or_default();
+    let jumps = |e: &u64| shapes[e].jumps();
+    let labels = |p: &&Vec<u64>| p.len() > 1 && p.iter().any(|e| !starts.contains(e));
+    cut.extend(parts.values().filter(labels).filter(|p| p.iter().any(jumps)).flatten());
+    let mut back = cfg::entries::mod_jump_targets(&s.image, modules);
+    back.retain(|e| !starts.contains(e));
+    if !back.is_empty() {
+        let within = |e: u64, of: fn(&str) -> bool| modules.iter().any(|m| of(&m.name) && m.text.contains(&e));
+        cut.extend(back);
+        cut.extend(shapes.keys().filter(|e| within(**e, cfg::entries::is_mod_module) && jumps(e)));
+        let stub = |e: &&u64| within(**e, |n| n == "main") && !s.plan.plt.contains_key(e) && jumps(e);
+        cut.extend(loose.iter().filter(stub));
+    }
+    cut.retain(|e| shapes.contains_key(e));
+    cut
 }
 
 impl Session {

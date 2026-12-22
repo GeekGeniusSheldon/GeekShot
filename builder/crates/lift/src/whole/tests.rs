@@ -1804,6 +1804,157 @@ fn a_caller_is_lifted_again_when_its_callee_stops_giving_a_register_back() {
     assert_ne!(unit0(), before, "x19 read back after the call");
 }
 
+/// The units of `code` in place of the image's, by address, where main's unwind table has the functions `spans`, `label`
+/// is an entry, and a mod's module has the code at 0x800.
+fn cut_units(
+    name: &str,
+    code: &[(u64, u32)],
+    spans: &[std::ops::Range<u64>],
+    label: u64,
+) -> impl Fn(u64) -> String + use<> {
+    let dir = scratch(name);
+    let mut o = options(&dir);
+    o.codegen.slim = llvm::Slim::ON;
+    let json = o.image.join("image.json");
+    let module = format!(
+        r#"}}, {{"name": "mod0.subsdk9", "base": {0}, "size": 1024, "build_id": "", "init": 0,
+            "segments": [{{"name": ".text", "addr": {1}, "size": 64}}]}}],
+            "entries": [{label}], "hooks"#,
+        BASE + 0x800,
+        BASE + 0x810,
+    );
+    let text = std::fs::read_to_string(&json).unwrap();
+    let (head, tail) = text.split_once("\"hooks").unwrap();
+    let head = head.trim_end().trim_end_matches("}],");
+    std::fs::write(&json, format!("{head}{module}{tail}")).unwrap();
+    let bin = o.image.join("image.bin");
+    let mut mem = std::fs::read(&bin).unwrap();
+    for &(pc, w) in code {
+        put(&mut mem, pc, &w.to_le_bytes());
+    }
+    // (the module's MOD0 at 0xa00, its empty dynamic section 0x20 after; main's .eh_frame_hdr at 0x280, its FDEs from 0x2c0)
+    put(&mut mem, BASE + 0x804, &0x200u32.to_le_bytes());
+    put(&mut mem, BASE + 0xa00, b"MOD0");
+    put(&mut mem, BASE + 0xa04, &0x20u32.to_le_bytes());
+    let mut words = |at: u64, words: &[u32]| {
+        for (i, w) in words.iter().enumerate() {
+            put(&mut mem, BASE + at + 4 * i as u64, &w.to_le_bytes());
+        }
+    };
+    let count = spans.len() as u32;
+    words(0x210, &[0x80, 0x8c + 8 * count]);
+    words(0x280, &[0x3B03_1B01, 0, count]);
+    for (i, span) in (0u32..).zip(spans) {
+        let (start, size, fde) = ((span.start - BASE) as u32, (span.end - span.start) as u32, 0x2c0 + 16 * i);
+        words(0x28c + 8 * u64::from(i), &[start.wrapping_sub(0x280), fde - 0x280]);
+        words(fde.into(), &[12, 1, start.wrapping_sub(fde + 8), size]);
+    }
+    std::fs::write(&bin, mem).unwrap();
+    run(&o, &quiet()).unwrap();
+    move |at| std::fs::read_to_string(o.gen_dir.join(format!("lifted_{at:08x}.ll"))).unwrap()
+}
+
+/// One function in the unwind table.
+fn one(span: std::ops::Range<u64>) -> Vec<std::ops::Range<u64>> {
+    std::iter::once(span).collect()
+}
+
+/// The place of X`n` in the context, as a unit writes it.
+fn place(n: u32) -> String {
+    format!("ptr %c, i64 {}\n", 8 * n)
+}
+
+#[test]
+fn a_function_that_jumps_into_its_own_middle_leaves_every_register_there() {
+    // (f0: x9 = 5; br x1, to x, a label whose address data holds. x: x0 = x9 + 1; ret)
+    let code = [(F0, 0xd280_00a9), (F0 + 4, 0xd61f_0020), (F0 + 8, 0x9100_0520), (F0 + 12, 0xd65f_03c0)];
+    let unit = cut_units("cut-scratch", &code, &one(F0..F0 + 16), F0 + 8);
+    assert!(unit(F0).contains(&place(9)), "x9 is not stored for the code at x: {}", unit(F0));
+
+    // (f1: x19 = 5; bl c; x0 = x19; ret. c: saves x19 and x30; x19 = x0; br x1, to x. x: x0 = x19 + 1; loads them back;
+    // ret. What x loads back is what f1 finds in the context: c stores nothing over it)
+    let (c, x) = (BASE + 0x80, BASE + 0x8c);
+    let code = [
+        (F1, 0xd280_00b3),
+        (F1 + 4, 0x9400_0017),
+        (F1 + 8, 0xaa13_03e0),
+        (F1 + 12, 0xd65f_03c0),
+        (c, 0xa9bf_7bf3),
+        (c + 4, 0xaa00_03f3),
+        (c + 8, 0xd61f_0020),
+        (x, 0x9100_0660),
+        (x + 4, 0xa8c1_7bf3),
+        (x + 8, 0xd65f_03c0),
+    ];
+    let unit = cut_units("cut-own", &code, &one(c..c + 0x18), x);
+    let text = unit(c);
+    let body = &text[text.find(&format!("define void @f_{c:08x}(")).unwrap()..];
+    let body = &body[..body.find("\n}").unwrap()];
+    assert_eq!(body.matches(&place(19)).count(), 2, "x19 loaded once and stored once, for x: {body}");
+}
+
+#[test]
+fn a_caller_reads_again_what_a_cut_function_may_not_give_back() {
+    // (f1: x19 = 5; bl c; x0 = x19; ret. c: x19 = x0; br x1, to x, a label. x: x0 = x19 + 1; ret, x19 as c left it)
+    let (c, x) = (BASE + 0x80, BASE + 0x88);
+    let code = [
+        (F1, 0xd280_00b3),
+        (F1 + 4, 0x9400_0017),
+        (F1 + 8, 0xaa13_03e0),
+        (F1 + 12, 0xd65f_03c0),
+        (c, 0xaa00_03f3),
+        (c + 4, 0xd61f_0020),
+        (x, 0x9100_0660),
+        (x + 4, 0xd65f_03c0),
+    ];
+    let text = cut_units("cut-caller", &code, &one(c..c + 0x10), x)(F1);
+    let (_, after) = text.split_once(&format!("call void @f_{c:08x}(")).unwrap();
+    let (after, _) = after.split_once("\n}").unwrap();
+    let again = |l: &str| l.trim_start().starts_with("store ") && l.ends_with(", ptr %r.x19");
+    assert!(after.lines().any(again), "x19 is not read again after the call: {text}");
+}
+
+#[test]
+fn a_host_function_only_a_cut_function_calls_is_known() {
+    // (c: x9 = 5; bl HOOK; br x1, to x, a label. x: ret)
+    let (c, x) = (BASE + 0x80, BASE + 0x8c);
+    let bl = 0x9400_0000 | (((HOOK.wrapping_sub(c + 4)) >> 2) as u32 & 0x03ff_ffff);
+    // (f1 calls it in the made-up program: not here)
+    let code = [(F1 + 4, 0xd65f_03c0), (c, 0xd280_00a9), (c + 4, bl), (c + 8, 0xd61f_0020), (x, 0xd65f_03c0)];
+    let unit = cut_units("cut-host", &code, &one(c..c + 0x10), x);
+    assert!(unit(c).contains(&format!("call void @f_{HOOK:08x}(")), "{}", unit(c));
+}
+
+#[test]
+fn a_function_nested_in_another_does_not_hide_its_label() {
+    // (c: x9 = 5; br x1, to x, a label. n: ret, a function of its own inside c's. x: x0 = x9 + 1; ret)
+    let (c, n, x) = (BASE + 0x80, BASE + 0x88, BASE + 0x8c);
+    let code = [(c, 0xd280_00a9), (c + 4, 0xd61f_0020), (n, 0xd65f_03c0), (x, 0x9100_0520), (x + 4, 0xd65f_03c0)];
+    let unit = cut_units("cut-nested", &code, &[c..c + 0x14, n..n + 4], x);
+    assert!(unit(c).contains(&place(9)), "x9 is not stored for the code at x: {}", unit(c));
+}
+
+#[test]
+fn a_mod_that_jumps_back_into_a_function_leaves_every_register_there() {
+    // (f0: x9 = 5; b module. module: x3 = x4 + 0x18; br x3, to x, in f0. x: x0 = x9 + 1; ret)
+    let module = BASE + 0x810;
+    let code = [
+        (F0, 0xd280_00a9),
+        (F0 + 4, 0x1400_0000 | ((module - F0 - 4) / 4) as u32),
+        (F0 + 8, 0x9100_0520),
+        (F0 + 12, 0xd65f_03c0),
+        (module, 0x5280_0302),
+        (module + 4, 0x72a0_0002),
+        (module + 8, 0x8b02_0083),
+        (module + 12, 0xd61f_0060),
+    ];
+    // (and where main's unwind table does not have f0)
+    for (name, span) in [("cut-mod", F0..F0 + 16), ("cut-mod-loose", BASE + 0x80..BASE + 0x84)] {
+        let unit = cut_units(name, &code, &one(span), module);
+        assert!(unit(F0).contains(&place(9)), "{name}: x9 is not stored for the code at x: {}", unit(F0));
+    }
+}
+
 #[test]
 fn a_host_function_that_looks_at_a_kept_register_or_never_returns_is_known_by_its_name() {
     // (f0: x19 = 5; bl f1; x0 = x19; ret. f1: x19 = 6; bl HOOK; ret)

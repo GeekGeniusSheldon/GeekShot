@@ -123,15 +123,32 @@ pub fn is_mod_module(name: &str) -> bool {
 /// main's code only. A MOVZ that writes the register again ends the search, so a number the module only builds is not
 /// an entry. A call strictly inside a function main's unwind table covers is not taken (a call lands on a function's
 /// start, which that table gives already); a jump there is: a module jumps back into a game function after its patch's
-/// stub, and that jump needs an entry.
+/// stub, and that jump needs an entry ([`mod_jump_targets`]).
 fn mod_address_constants(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
+    let (mut calls, jumps) = mod_branch_targets(image, modules);
+    if let Some(main) = modules.iter().find(|m| m.name == "main").filter(|_| !calls.is_empty()) {
+        let mut spans = module::fde_spans(image, main);
+        spans.sort_by_key(|r| (r.start, r.end));
+        drop_inside(&mut calls, &spans);
+    }
+    calls.extend(jumps);
+    calls
+}
+
+/// Of [`mod_address_constants`], those a mod module jumps to.
+pub fn mod_jump_targets(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
+    mod_branch_targets(image, modules).1
+}
+
+/// The addresses in `main` the mod modules call and those they jump to ([`mod_address_constants`]).
+fn mod_branch_targets(image: &Image, modules: &[ModuleInfo]) -> (BTreeSet<u64>, BTreeSet<u64>) {
+    let (mut calls, mut jumps) = (BTreeSet::new(), BTreeSet::new());
     let Some(main) = modules.iter().find(|m| m.name == "main") else {
-        return BTreeSet::new();
+        return (calls, jumps);
     };
     let (Some(lo), Some(hi)) = (main.text.start.checked_sub(main.base), main.text.end.checked_sub(main.base)) else {
-        return BTreeSet::new();
+        return (calls, jumps);
     };
-    let (mut calls, mut jumps) = (BTreeSet::new(), BTreeSet::new());
     for m in modules.iter().filter(|m| is_mod_module(&m.name)) {
         // (the module's code read where it is, not copied)
         let Some(text) = image.read(m.text.start, (m.text.end - m.text.start) as usize) else { continue };
@@ -165,13 +182,7 @@ fn mod_address_constants(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64>
             }
         }
     }
-    if !calls.is_empty() {
-        let mut spans = module::fde_spans(image, main);
-        spans.sort_by_key(|r| (r.start, r.end));
-        drop_inside(&mut calls, &spans);
-    }
-    calls.extend(jumps);
-    calls
+    (calls, jumps)
 }
 
 /// How the sum the ADD at word `at` of `words` (the code from `text`) writes into X`reg` is used within the next eight

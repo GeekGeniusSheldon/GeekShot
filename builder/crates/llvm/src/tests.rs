@@ -1820,7 +1820,7 @@ fn drawn_summaries(seed: u64) -> sync::Summaries {
 
 /// The summaries of functions that read these locations and give every one back.
 fn reading(fs: &[(u64, u128)]) -> sync::Summaries {
-    let sum = |reads| sync::Summary { reads, returns: sync::every(), changes: 0 };
+    let sum = |reads| sync::Summary { reads, returns: sync::every(), ..Default::default() };
     fs.iter().map(|&(entry, reads)| (entry, sum(reads))).collect()
 }
 

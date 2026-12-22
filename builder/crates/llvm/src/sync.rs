@@ -65,6 +65,15 @@ pub struct Summary {
     /// Those of [`own`]'s it does not give back: it, or a function it calls, writes them, and it does not load them back
     /// from where it saved them on its stack (longjmp, which jumps on with another function's).
     pub changes: u128,
+    /// Of a [`Shape::cut`] function: the others say every location, and the code it jumps on to may be the rest of it.
+    pub cut: bool,
+}
+
+impl Summary {
+    /// A [`Shape::cut`] function's.
+    fn cut() -> Summary {
+        Summary { reads: every(), returns: every(), changes: own(), cut: true }
+    }
 }
 
 /// The program's summaries, by function entry.
@@ -121,6 +130,8 @@ pub struct Shape {
     starts: Vec<usize>,
     /// The locations whose value it uses for more than to keep it in a place of its frame and load it back.
     used: u128,
+    /// Its summary says every location ([`Shape::cut`]).
+    cut: bool,
 }
 
 /// A stretch of a block, backwards: reads and writes between two calls (what is read before it is `read`, or what is
@@ -255,7 +266,19 @@ impl Shape {
         // memory is there for other code to load, and so is one to a place whose address it gives away, or that it
         // loads into something else)
         let used = f.blocks().flat_map(|(_, b)| used(f, b, |v| wide.contains(&v))).fold(0, |acc, v| acc | locs(&v));
-        Shape { blocks, starts: entries, used }
+        Shape { blocks, starts: entries, used, cut: false }
+    }
+
+    /// This one, of a function another entry cuts in two, where code not known here jumps from one part to the other
+    /// with what the first left in any register: each may read any and change any ([`summarize_all`]).
+    pub fn cut(mut self) -> Shape {
+        self.cut = true;
+        self
+    }
+
+    /// Whether it jumps to code not known here (a BR with no table).
+    pub fn jumps(&self) -> bool {
+        self.blocks.iter().any(|(_, outs)| outs.iter().any(|o| matches!(o, Out::Jump)))
     }
 
     /// This code or `other`: what a call of a function runs that has a wrapper, or a version for each state of the
@@ -265,6 +288,7 @@ impl Shape {
         let moved = |o| if let Out::Block(b) = o { Out::Block(b + n) } else { o };
         self.starts.extend(other.starts.iter().map(|b| b + n));
         self.used |= other.used;
+        self.cut |= other.cut;
         let blocks = other.blocks.into_iter();
         self.blocks.extend(blocks.map(|(items, outs)| (items, outs.into_iter().map(moved).collect())));
         self
@@ -412,35 +436,41 @@ impl Shape {
 /// looks at of its caller's [`own`] (`None`: it never returns). A function whose own code reads all of V16 to V31 first
 /// saves the registers, to give them back: its callers pass it none of the scratch ones it only keeps in a place of its
 /// frame and loads back from there (as [`slots`] of its own), and one that wants such a one back reads it after the
-/// call. One it reads again after it loaded it back, or that code it jumps on to reads, it is passed.
+/// call. One it reads again after it loaded it back, or that code it jumps on to reads, it is passed. One that is
+/// [`Shape::cut`] may read every location and gives none back: each is stored before it is called and where it leaves,
+/// a caller reads again after it what it wants of its own, and what it calls leaves it every one.
 pub fn summarize_all(shapes: &BTreeMap<u64, Shape>, host: &BTreeMap<u64, Option<u128>>) -> Summaries {
+    let (cut, shapes): (BTreeMap<u64, &Shape>, BTreeMap<u64, &Shape>) =
+        shapes.iter().map(|(&e, sh)| (e, sh)).partition(|(_, sh)| sh.cut);
     let mut callers: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-    for (&e, sh) in shapes {
+    for (&e, sh) in &shapes {
         for t in sh.callees() {
             callers.entry(t).or_default().insert(e);
         }
     }
-    let looks_at = |t: &u64| host.get(t).copied().flatten().unwrap_or(0);
-    let mut sums: Summaries =
-        callers.keys().map(|t| (*t, Summary { reads: passed() | looks_at(t), returns: every(), changes: 0 })).collect();
+    let looks_at = |t: u64| host.get(&t).copied().flatten().unwrap_or(0);
+    let unknown = |t: u64| Summary { reads: passed() | looks_at(t), returns: every(), ..Summary::default() };
+    let called = shapes.values().chain(cut.values()).flat_map(|sh| sh.callees());
+    let mut sums: Summaries = called.map(|t| (t, unknown(t))).collect();
     sums.extend(shapes.keys().map(|&e| (e, Summary::default())));
+    sums.extend(cut.keys().map(|&e| (e, Summary::cut())));
     // (each callee with a shape reads nothing yet: what is read is read by the function's own code)
     let saves = |sh: &Shape| sh.reads(&sums) & high_vectors() == high_vectors();
     let savers: BTreeMap<u64, Shape> = shapes
         .iter()
         .filter(|(_, sh)| saves(sh))
-        .map(|(&e, sh)| (e, sh.clone().reading(passed() | own() | sh.used)))
+        .map(|(&e, &sh)| (e, sh.clone().reading(passed() | own() | sh.used)))
         .collect();
-    settle(shapes, |e| {
-        let reads = savers.get(&e).unwrap_or(&shapes[&e]).reads(&sums);
+    settle(&shapes, |e| {
+        let reads = savers.get(&e).unwrap_or(shapes[&e]).reads(&sums);
         let changed = reads != sums[&e].reads;
         sums.get_mut(&e).expect("a shape's").reads = reads;
         if changed { callers.get(&e).into_iter().flatten().copied().collect() } else { Vec::new() }
     });
     // (none of them returns yet: what comes after a call of one that never does, as of an abort, does not run)
     let mut changes: BTreeMap<u64, u128> = BTreeMap::new();
-    settle(shapes, |e| {
-        let host = |t| (host.get(&t) != Some(&None)).then_some(0);
+    settle(&shapes, |e| {
+        let host = |t| if cut.contains_key(&t) { Some(own()) } else { (host.get(&t) != Some(&None)).then_some(0) };
         let of = |t: u64| if shapes.contains_key(&t) { changes.get(&t).copied() } else { host(t) };
         let now = shapes[&e].changes(of);
         if now == changes.get(&e).copied() {
@@ -455,7 +485,12 @@ pub fn summarize_all(shapes: &BTreeMap<u64, Shape>, host: &BTreeMap<u64, Option<
     for (e, s) in sums.iter_mut().filter(|(e, _)| shapes.contains_key(e)) {
         s.returns = if savers.contains_key(e) { every() } else { returned() | (s.reads & !passed() & !own()) };
     }
-    settle(shapes, |e| {
+    for t in cut.values().flat_map(|sh| sh.callees()) {
+        if let Some(s) = sums.get_mut(&t) {
+            s.returns = every();
+        }
+    }
+    settle(&shapes, |e| {
         let after = shapes[&e].after_calls(&sums, sums[&e].returns);
         let mut again = Vec::new();
         for (t, read) in after {
@@ -470,7 +505,7 @@ pub fn summarize_all(shapes: &BTreeMap<u64, Shape>, host: &BTreeMap<u64, Option<
 }
 
 /// `step` for each function, and again for each one it names, until it names none.
-fn settle(shapes: &BTreeMap<u64, Shape>, mut step: impl FnMut(u64) -> Vec<u64>) {
+fn settle(shapes: &BTreeMap<u64, &Shape>, mut step: impl FnMut(u64) -> Vec<u64>) {
     let mut work: VecDeque<u64> = shapes.keys().copied().collect();
     let mut queued: BTreeSet<u64> = shapes.keys().copied().collect();
     while let Some(e) = work.pop_front() {
@@ -743,11 +778,12 @@ fn leaves(f: &Function, b: usize, sums: &Summaries) -> u128 {
 }
 
 /// Those of [`own`]'s that a caller reads after `f`, where block `b` goes on to code not known here: that gives them
-/// back, but leaves anything in their places in the context.
+/// back, but leaves anything in their places in the context. (After one that is [`Shape::cut`], that code may be the
+/// rest of `f`, which leaves there what the caller had, and `f` its own.)
 fn after_jump(f: &Function, b: usize, sums: Option<&Summaries>) -> u128 {
     match f.block(BlockId(b as u32)).term {
         Some(Term::IndirectJump(_) | Term::Switch { .. }) => {
-            sums.map_or(0, |m| own() & m.get(&f.entry).map_or(u128::MAX, |s| s.returns))
+            sums.map_or(0, |m| own() & m.get(&f.entry).map_or(u128::MAX, |s| if s.cut { 0 } else { s.returns }))
         }
         _ => 0,
     }
