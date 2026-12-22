@@ -8,7 +8,8 @@ What it shows:
 - **rewards** of `longshot/rules` ([Rules](../../rules.md#rewards)): `rewards.add({ where: { location },
   give: { item } })`, a place by its `location` as `items.checked` names it;
 - the **claim** `items.rewards`: the first reward takes it, the manifest's `claims` names it so two randomizers are kept
-  from loading together, and another mod's call is refused with `ClaimError`;
+  from loading together, and another mod's call is refused with `ClaimError` (without it in `claims`, the claim is
+  shared: other mods may add rewards at other places beside it);
 - rewards reaching the game at the end of the frame they are set in, and going when the mod stops;
 - `multiplayer = "all"`: a mod with `state.write` changes the game for everyone in a room.
 

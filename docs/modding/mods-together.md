@@ -244,12 +244,25 @@ A mod lists what it takes for itself alone in its manifest's `claims` (the rewar
 profile). Two enabled mods with the same claim are a conflict shown before the game starts
 ([manifest.md](manifest.md#how-the-resolver-decides)). While the game runs, a declared claim is kept for its mod: a call
 of the API that needs a claim (the camera's override, an exclusive input filter) takes it for the mod that makes it, and
-another mod's call is refused with `ClaimError` (`claim`, `holder`) while one holds it or declares it. A mod may take a
-claim it did not declare only while no running mod holds or declares it; it is given back when its handle is released or
-the mod stops, and the Mods tab says what each mod holds or was refused. One claim is never taken undeclared:
-`map.game-icons` (`longshot/map`'s `override`, [the map](map.md#the-games-own-icons)), which a mod's manifest must
-name. `claimant(claim)` says which running mod holds a
-claim, or else declares it (or `null`), and `claims()` lists the claims this mod's manifest declares.
+another mod's call is refused with `ClaimError` (`claim`, `holder`) while one holds it or declares it. A mod may take an
+exclusive claim (`camera`, `input.pad`) it did not declare only while no running mod holds or declares it; it is given
+back when its handle is released or the mod stops, and the Mods tab says what each mod holds or was refused. One claim is
+never taken undeclared: `map.game-icons` (`longshot/map`'s `override`, [the map](map.md#the-games-own-icons)), which a
+mod's manifest must name. `claimant(claim)` says which running mod holds a claim, or else declares it (or `null`), and
+`claims()` lists the claims this mod's manifest declares.
+
+Two claims are shared: `items.rewards` and `items.prices` ([rules.md](rules.md#rewards)). Every mod that adds a reward
+or a price holds them at once, and Longshot refuses only a clash inside them: a reward at a place, or a price for
+offers, another running mod's rule already has (`ClaimError` naming both mods and the place). So a campaign's chests,
+its minigames' prizes and its shops can be separate mods, alone or together. A mod that declares one of them holds it
+alone, as any declared claim: a randomizer keeps every place for itself, and a mod that shares is refused while it runs.
+A declarer turned on in the Mods tab (or started again) while other running mods share the claim is not loaded: its page
+says which claim and which mods, and it starts by itself once they give the claim back (they stop, or remove their last
+rule). A Start again kept off this way is kept for the mod and done then, for a mod whose switch waits for the game's
+next start too (one with files of its own beside its script), even one already switched off for that start, as a Start
+again no mod kept off would be; switching the mod off after it takes the Start again back. At a start every mod's claims are declared before any
+runs, so there a declarer holds the claim and the others' adds are refused. `claimant` names a shared claim's first
+holder (its other holders are not listed).
 
 ## Game data stays on the PC
 
@@ -323,7 +336,7 @@ is the game's, in Rust.
 | `game/crates/api/src/services/together.rs` (`api::services::together`) | Exports and their calls, `load()`, events, registries, their limits; the together step |
 | `game/crates/script/src/natives.rs`, `natives/together.rs` | The native object's members, over the services |
 | `game/crates/script/src/export.rs` | One mod's call of another's export, in the callee's runtime |
-| `game/crates/api/src/claims.rs` (`api::claims`) | The claims at run time: `take`, `release`, `holder`, `declarer`, `gone`, `note` |
+| `game/crates/api/src/claims.rs` (`api::claims`) | The claims at run time: `take`, `take_shared`, `release`, `holder`, `holders`, `declarer`, `gone`, `note` |
 | `game/crates/script/src/worker.rs` (`script::worker`) | Workers ([workers.md](workers.md)) |
 | `game/crates/api/src/services/net.rs` (`api::services::net`) | The network, the game's side ([net.md](net.md); the engine is `host/net_engine.c`, [net-engine.md](../dev/reference/net-engine.md)) |
 | `game/crates/api/src/manifest/` (`api::manifest`) | `exports` and `net` in mod.toml ([manifest.md](manifest.md)) |

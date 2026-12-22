@@ -869,7 +869,8 @@ declare module "longshot/testing" {
     readonly audio: FakeAudio;
     /** What longshot/time gameStarted() gives: Unix seconds (options.gameStarted; 1700000000 by default). */
     gameStarted: number;
-    /** Claims and their holders: another mod's (claimHeldBy, options.claims), and this mod's while it holds one. */
+    /** Claims and their holders: another mod's (claimHeldBy, claimSharedBy, options.claims), and this mod's while it
+     *  holds one; a shared claim by its first holder. */
     readonly claims: { readonly [claim: string]: string };
     /** The mod holds the game still (game.pause), or hides its HUD (hideGameHud). */
     readonly paused: boolean;
@@ -1122,8 +1123,13 @@ declare module "longshot/testing" {
     frameStats(stats: FakeStats | null): this;
     /** What the mod's last stats.frame asked for (detail null: it has not asked since the last read of this). */
     readonly frameStatsAsked: { readonly detail: StatsDetail | null; readonly render: boolean };
-    /** Another mod holds a claim (null: no one). */
+    /** Another mod holds a claim alone, as a mod that declares it does (null: no one but this mod, every other holder
+     *  of the claim gone). */
     claimHeldBy(claim: string, modId: string | null): this;
+    /** Another mod holds a shared claim (`items.rewards`, `items.prices`) beside the others, as a mod that adds a
+     *  reward or a price without declaring it does: the mod under test's rules are let in beside it. Its rules are not
+     *  made: a clash with a place of another mod's is not played here. */
+    claimSharedBy(claim: string, modId: string): this;
     /** (a system mod's longshot/mods inspect(), docs/modding/system-mods.md) The numbers inspect() gives for a mod, over
      *  what the fake game knows itself (its state, faults, log): it times nothing, so they are 0 until set. */
     modStats(id: string, stats: {

@@ -342,11 +342,12 @@ fields = [
 name = "ClaimError"
 doc = """Another mod holds the exclusive claim this call needs (spec 9.8: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups`, `map.game-icons`), or names it in its \
 manifest's `claims`; or the call needs a claim the mod's own manifest must name, and it does not (`map.game-icons`: \
-`holder` is then empty). Nothing was taken. A claim is held from the call that takes it until its handle is released or \
-the mod stops."""
+`holder` is then empty). Of a shared claim (`items.rewards`, `items.prices`: several mods hold it at once), also \
+another running mod's rule at the place this one names; the message names both mods and the place. Nothing was taken. \
+A claim is held from the call that takes it until its handle is released or the mod stops."""
 fields = [
   { name = "claim", type = "string", doc = "The claim, as a manifest names it: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups` or `map.game-icons`." },
-  { name = "holder", type = "string", doc = "The id of the mod that holds it, or names it in its `claims`; empty when the mod's own manifest does not name a claim it must declare." },
+  { name = "holder", type = "string", doc = "The id of the mod that holds it, or names it in its `claims`, or has the place; empty when the mod's own manifest does not name a claim it must declare." },
 ]
 
 [[error]]

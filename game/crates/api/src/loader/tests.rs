@@ -7227,3 +7227,252 @@ fn a_mod_with_no_script_fills_in_the_rows_its_preset_sets() {
     set(&mut l, &mut services, &mut s, "preset", "0");
     assert_eq!(row(&mut l, &mut services, &mut s, "count"), ("1".into(), true, false), "Custom: the player's Two");
 }
+
+/// Two mods sharing `items.rewards` (their rewards took it shared) and `r/rando`, which declares it in its manifest,
+/// listed off: the disk and the running loader, after the start's frames.
+fn sharers_and_a_declarer(rando_on: bool) -> (Arc<MemDisk>, Services, Loader, Scripts) {
+    sharers_and_a_declarer_of(rando_on, false)
+}
+
+/// The same, `r/rando` with files of its own the start serves when `files`: a script mod whose switch needs a restart
+/// of the game (its row is not live).
+fn sharers_and_a_declarer_of(rando_on: bool, files: bool) -> (Arc<MemDisk>, Services, Loader, Scripts) {
+    let disk = Arc::new(MemDisk::new());
+    if files {
+        disk.put("/p/mods/r/rando/romfs/UI/x.bin", "x");
+    }
+    for id in ["a/chests", "b/prizes"] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, ""));
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    disk.put("/p/mods/r/rando/mod.toml", format!("{}claims = [\"items.rewards\"]\n", script_mod("r/rando", "")));
+    disk.put("/p/mods/r/rando/main.js", "");
+    disk.put(
+        "/p/profile.json",
+        format!(
+            r#"{{"v":1,"mods":[{{"id":"a/chests","on":true}},{{"id":"b/prizes","on":true}},{{"id":"r/rando","on":{rando_on}}}]}}"#
+        ),
+    );
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts { fail: rando_on.then(|| "r/rando".to_owned()), ..Scripts::default() };
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    for id in ["a/chests", "b/prizes"] {
+        let i = l.row(id).expect("its row");
+        assert_eq!(l.rows()[i].state, State::Running, "{id}: {}", l.rows()[i].why);
+    }
+    (disk, services, l, s)
+}
+
+/// F1 of #3783: a mod that declares a shared claim (`items.rewards`, a randomizer) turned on in the Mods tab while
+/// other running mods share that claim is kept off: not loaded, never started, its reason naming the claim and the
+/// mods that share it, and the claim not declared for it (the sharers go on adding places). Once they stop it starts
+/// by itself, the claim declared for it again (another mod's take refused naming it).
+#[test]
+fn a_declarer_turned_on_while_others_share_its_claim_is_kept_off_until_they_stop() {
+    let main = MainThread::for_tests();
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer(false);
+    for id in ["a/chests", "b/prizes"] {
+        services.claims.get_mut().take_shared(&main, id, "items.rewards").unwrap();
+    }
+    let r = l.row("r/rando").expect("its row");
+    l.tab().edit(Edit::Switch { id: "r/rando".into(), on: true });
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    let why = &l.rows()[r].why;
+    assert!(why.contains("items.rewards") && why.contains("a/chests") && why.contains("b/prizes"), "{why}");
+    assert!(!s.calls.iter().any(|c| c == "start r/rando"), "never started: {:?}", s.calls);
+    assert_eq!(services.claims.borrow().declarer("items.rewards", "c/other"), None, "not declared for it");
+    services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").expect("the sharers go on");
+    // (the sharers stop: it starts, the claim its alone)
+    for id in ["a/chests", "b/prizes"] {
+        l.tab().edit(Edit::Switch { id: id.into(), on: false });
+    }
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(services.claims.borrow().holders("items.rewards"), Vec::<&str>::new(), "given back as they stopped");
+    assert_eq!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    let e = services.claims.get_mut().take_shared(&main, "c/other", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+}
+
+/// The same at a declarer's Start again (its start failed): kept off while other mods share the claim, and started
+/// once they stop with its claim declared again (a stop undeclares it; before, a restarted declarer ran undeclared
+/// and shared the claim it declares).
+#[test]
+fn a_declarer_started_again_while_others_share_its_claim_is_kept_off_and_declared_once_it_starts() {
+    let main = MainThread::for_tests();
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer(true);
+    let r = l.row("r/rando").expect("its row");
+    assert_eq!(l.rows()[r].state, State::Failed, "{}", l.rows()[r].why);
+    services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap();
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    assert!(l.rows()[r].why.contains("a/chests"), "{}", l.rows()[r].why);
+    assert!(!s.calls.iter().any(|c| c == "start r/rando"), "never started: {:?}", s.calls);
+    l.tab().edit(Edit::Switch { id: "a/chests".into(), on: false });
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    let e = services.claims.get_mut().take_shared(&main, "b/prizes", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+}
+
+/// A declarer's Start again (its start failed) with no other mod holding its claim: it starts with the claim declared
+/// for it again, so another mod's take is refused naming it (a stop undeclares its claims; before, it ran undeclared
+/// and shared the claim it declares).
+#[test]
+fn a_declarer_started_again_declares_its_claim_again() {
+    let main = MainThread::for_tests();
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer(true);
+    let r = l.row("r/rando").expect("its row");
+    assert_eq!(l.rows()[r].state, State::Failed, "{}", l.rows()[r].why);
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    let e = services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+}
+
+/// F12 of #3783: a declarer whose switch needs a restart of the game (a script mod with files the start serves: no
+/// switch pass starts its row), its start failed, started again while other mods share its claim: kept off as the
+/// others are, and the Start again is kept for it, tried again when the claim is given back (the sharers remove
+/// their last rule, or stop). Before, the Start again was used up: the row stayed not loaded for the session, and
+/// its page offered no Start again.
+#[test]
+fn a_restart_kept_off_by_sharers_is_tried_again_for_a_mod_whose_switch_needs_a_restart() {
+    let main = MainThread::for_tests();
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer_of(true, true);
+    let r = l.row("r/rando").expect("its row");
+    assert!(!l.rows()[r].live, "its files are the start's: its switch needs a restart of the game");
+    assert_eq!(l.rows()[r].state, State::Failed, "{}", l.rows()[r].why);
+    for id in ["a/chests", "b/prizes"] {
+        services.claims.get_mut().take_shared(&main, id, "items.rewards").unwrap();
+    }
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    let why = l.rows()[r].why.clone();
+    assert!(why.contains("items.rewards") && why.contains("a/chests") && why.contains("b/prizes"), "{why}");
+    assert!(!s.calls.iter().any(|c| c == "start r/rando"), "never started: {:?}", s.calls);
+    // (one of the two gives it back: the other still shares it, the row waits on)
+    services.claims.get_mut().release(&main, "a/chests", "items.rewards");
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    assert!(!s.calls.iter().any(|c| c == "start r/rando"), "never started: {:?}", s.calls);
+    // (the last gives it back, still running: the Start again kept for it is done now, the claim its alone)
+    services.claims.get_mut().release(&main, "b/prizes", "items.rewards");
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    assert_eq!(s.calls.iter().filter(|c| *c == "start r/rando").count(), 1, "started, once: {:?}", s.calls);
+    let e = services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+}
+
+/// The same when the sharers stop (the claim is free as the last of them goes), and a Start again the player takes
+/// back by switching the mod off (off at the next start) is not done behind them.
+#[test]
+fn a_restart_kept_off_by_sharers_is_done_when_they_stop_and_dropped_when_the_mod_is_switched_off() {
+    let main = MainThread::for_tests();
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer_of(true, true);
+    let r = l.row("r/rando").expect("its row");
+    services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap();
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    l.tab().edit(Edit::Switch { id: "a/chests".into(), on: false });
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    let e = services.claims.get_mut().take_shared(&main, "b/prizes", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+
+    // (switched off while it waits: the claim given back starts nothing)
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer_of(true, true);
+    let r = l.row("r/rando").expect("its row");
+    services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap();
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    l.tab().edit(Edit::Switch { id: "r/rando".into(), on: false });
+    l.frame(&main, &mut services, &mut s);
+    services.claims.get_mut().release(&main, "a/chests", "items.rewards");
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_ne!(l.rows()[r].state, State::Running, "{}", l.rows()[r].why);
+    assert!(!s.calls.iter().any(|c| c == "start r/rando"), "never started: {:?}", s.calls);
+}
+
+/// F12 of #3783 (review 7556): a Start again asked of a mod already switched off for the next game start (its switch
+/// needs a restart of the game, so it is still this session's mod, and a Start again with no sharer starts it now) and
+/// kept off by the mods that share its claim is done once they give it back, as it would have been at once: it is not
+/// left waiting behind a switch that only says what the next start loads. It stays off for that start.
+#[test]
+fn a_restart_kept_off_by_sharers_is_done_for_a_mod_already_switched_off_for_the_next_start() {
+    let main = MainThread::for_tests();
+    // (no sharer: a Start again of a mod switched off for the next start starts it in this session)
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer_of(true, true);
+    let r = l.row("r/rando").expect("its row");
+    l.tab().edit(Edit::Switch { id: "r/rando".into(), on: false });
+    l.frame(&main, &mut services, &mut s);
+    assert!(!l.rows()[r].live && !l.rows()[r].enabled, "switched off for the next start");
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "with no sharer: {}", l.rows()[r].why);
+
+    // (the same, kept off by a sharer: done when the claim is given back)
+    let (_disk, mut services, mut l, mut s) = sharers_and_a_declarer_of(true, true);
+    let r = l.row("r/rando").expect("its row");
+    l.tab().edit(Edit::Switch { id: "r/rando".into(), on: false });
+    l.frame(&main, &mut services, &mut s);
+    services.claims.get_mut().take_shared(&main, "a/chests", "items.rewards").unwrap();
+    s.fail = None;
+    assert!(l.restart("r/rando"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::NotLoaded, "{}", l.rows()[r].why);
+    assert!(l.rows()[r].why.contains("a/chests"), "{}", l.rows()[r].why);
+    services.claims.get_mut().release(&main, "a/chests", "items.rewards");
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[r].state, State::Running, "kept off, then given the claim back: {}", l.rows()[r].why);
+    assert_eq!(s.calls.iter().filter(|c| *c == "start r/rando").count(), 1, "started, once: {:?}", s.calls);
+    let e = services.claims.get_mut().take_shared(&main, "b/prizes", "items.rewards").unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("r/rando"), "declared for it again");
+    assert!(!l.rows()[r].enabled, "still off for the next start");
+}

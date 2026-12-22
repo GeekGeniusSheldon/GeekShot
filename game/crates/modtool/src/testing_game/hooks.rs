@@ -1667,9 +1667,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "claims" => {
             let Some(s) = services else { return Ok(json!({})) };
             let c = s.claims.borrow();
-            // (the claims the mod holds, and the others a test gave another mod or the game's own)
+            // (the claims the mod holds, and the others a test gave another mod or the game's own; a shared claim
+            // by its first holder, as claimant() names it)
             let mut names: Vec<String> = c.held_by(&g.id).into_iter().map(str::to_owned).collect();
-            names.extend(["camera", "input.pad", "items.rewards", "audio.groups"].map(str::to_owned));
+            names.extend(["camera", "input.pad", "items.rewards", "items.prices", "audio.groups"].map(str::to_owned));
             for m in &g.manifest.claims {
                 names.push(m.clone());
             }
@@ -1677,14 +1678,23 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 names.iter().filter_map(|k| c.holder(k).map(|h| (k.clone(), J::String(h.to_owned())))).collect();
             Ok(J::Object(held))
         }
-        "claimHeldBy" => {
-            let claim = str_of(&a["claim"], "claimHeldBy(claim, mod): the claim")?;
+        "claimHeldBy" | "claimSharedBy" => {
+            let claim = str_of(&a["claim"], &format!("{op}(claim, mod): the claim"))?;
             let (Some(s), Some(main)) = (services, main) else { return Ok(J::Null) };
             let mut c = s.claims.borrow_mut();
             match a["mod"].as_str() {
-                Some(by) => c.take(main, by, claim).map_err(|e| format!("claimHeldBy: {}", e.message))?,
+                // (another mod beside the mod under test in a shared claim: items.rewards, items.prices)
+                Some(by) if op == "claimSharedBy" => {
+                    c.take_shared(main, by, claim).map_err(|e| format!("{op}: {}", e.message))?;
+                }
+                // (another mod holding it alone, as a randomizer that declares it)
+                Some(by) => c.take(main, by, claim).map_err(|e| format!("{op}: {}", e.message))?,
+                None if op == "claimSharedBy" => return Err("claimSharedBy(claim, mod): the mod".into()),
+                // (no one but the mod under test: every other holder gone, a shared claim's too)
                 None => {
-                    if let Some(h) = c.holder(claim).map(str::to_owned).filter(|h| *h != g.id) {
+                    let others: Vec<String> =
+                        c.holders(claim).into_iter().filter(|h| *h != g.id).map(str::to_owned).collect();
+                    for h in others {
                         c.gone(&h);
                     }
                 }

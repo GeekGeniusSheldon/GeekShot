@@ -120,7 +120,8 @@ declare module "longshot/mods" {
     readonly color?: `#${string}`;
   }
 
-  /** The running mod that holds a claim (its manifest's `claims`), or null when none does. */
+  /** The running mod that holds a claim (its manifest's `claims`), or null when none does; of a shared claim
+   *  (`items.rewards`, `items.prices`), the first that took it. */
   export function claimant(claim: string): string | null;
 
   /** The claims this mod holds. */

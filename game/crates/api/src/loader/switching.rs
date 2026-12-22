@@ -53,7 +53,7 @@ impl Loader {
             if !std::mem::take(&mut self.rows[i].restart_asked) || (self.rows[i].live && !self.rows[i].switch_on) {
                 continue;
             }
-            if self.rows_restart(i) {
+            if self.rows_restart(services, i) {
                 log(&format!("script runtime: {}: starting again (its page in the Mods tab)", self.rows[i].id));
             }
         }
@@ -168,6 +168,18 @@ impl Loader {
                     && (0..n).all(|j| !was[j] || self.order_has(&idx, &out, &self.rows[j].id));
                 if !fits {
                     why[i] = self.not_loaded_why(i, &out, &was);
+                    keep[i] = false;
+                    continue;
+                }
+                // (a declarer while other mods share its claim, the copy the resolver picked: kept off, tried again
+                // once the claim is given back)
+                let picked = out.order.iter().map(|&o| idx[o]).find(|&f| self.found[f].id == self.rows[i].id);
+                if let Some(w) = picked
+                    .and_then(|f| self.found[f].manifest.as_deref())
+                    .and_then(|m| Self::sharers_why(services, &self.rows[i].id, m))
+                {
+                    self.rows[i].reason = Some(super::resolve::OffReason::Claim);
+                    why[i] = w;
                     keep[i] = false;
                     continue;
                 }

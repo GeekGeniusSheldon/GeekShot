@@ -8289,3 +8289,38 @@ try {
     let r = run_dir(&s, None);
     assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
 }
+
+/// The shared claims in the fake game: `claimSharedBy` puts another mod beside the mod under test in `items.rewards`
+/// (its rewards let in), `claimHeldBy` one that holds it alone (a randomizer: the mod's first reward a ClaimError), and
+/// `claimHeldBy(claim, null)` sends every other holder away, a shared claim's too; `claims` lists `items.prices` (the
+/// fake game has no prices' site: its claim alone).
+#[test]
+fn the_fake_game_plays_a_shared_claim() {
+    let s = a_mod(
+        "shared-claim",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item: "Item_Bomb" } });"#,
+        r#"export default {
+  "beside a mod that shares them": async (game, assert) => {
+    game.claimSharedBy("items.rewards", "other/campaign").claimSharedBy("items.prices", "other/campaign");
+    await game.frames(1);
+    assert.equal(game.dropFor("KokiriForest/00a1b2c3d4e5f607", "Item_Arrow"), "Item_Bomb", "its reward let in");
+    assert.equal(game.claims["items.rewards"], "other/campaign", "the first holder");
+    assert.equal(game.claims["items.prices"], "other/campaign");
+    game.claimHeldBy("items.rewards", null).claimHeldBy("items.prices", null);
+    assert.equal(game.claims["items.rewards"], "local/t", "the others gone: the mod alone");
+  },
+  "a mod that holds them alone": async (game, assert) => {
+    game.claimHeldBy("items.rewards", "other/randomizer");
+    await assert.rejects(game.frames(1), /ClaimError/);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""ui.hud"]"#, r#""ui.hud", "state.write"]"#)
+        .replace(r#""entry": "src/main.js","#, r#""entry": "src/main.js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "beside a mod that shares them").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "a mod that holds them alone").status, Status::Passed, "{r:#?}");
+}

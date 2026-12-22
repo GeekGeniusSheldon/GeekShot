@@ -27,8 +27,8 @@
 //! [`on_dungeon_add`]) hold the one add of that kind that follows, which would count for that dungeon.
 //!
 //! **What a shop asks** (rules.price, rules.priceOther): after the price reader of a shopkeeper's offers' set-up, the
-//! entry's price from the table, by its item, the host's map and the shopkeeper's placement. Whether the price set up
-//! is the one shown and the one paid is a run's to confirm.
+//! entry's price from the table, by its item, the host's map and the shopkeeper's placement. The price set up is the
+//! one shown and the one paid (a run in the Kokiri shop: docs/dev/reference/items.md).
 //!
 //! **What a bottle is filled with** (rules.bottle in OneShotPushToEmptyBottle, before the pouch's fill): the content's
 //! number from the table. A cow's milk is such a fill. Numbers are the pouch's own, asked of its name lookup for each
@@ -151,11 +151,22 @@ fn table_id(name: &'static str) -> Result<TableId, RewardsError> {
 /// The placement id of the actor the node's owner is ([[[node + 8] + 8] + 0x1f0]), 0 for none (no owner, or one with
 /// no saved key). Bounded reads.
 fn owner_placement(node: u64) -> u64 {
-    let owner = layout::NODE_LINK
+    node_owner(node).and_then(flags::actor_placement_id).unwrap_or(0)
+}
+
+/// The actor the node's owner is ([[[node + 8] + 8] + 0x1f0]), `None` for none. Bounded reads.
+fn node_owner(node: u64) -> Option<u64> {
+    layout::NODE_LINK
         .read_ptr(node)
         .and_then(|n1| layout::NODE_LINK.read_ptr(n1))
-        .and_then(|n2| layout::NODE_OWNER.read(n2));
-    owner.and_then(flags::actor_placement_id).unwrap_or(0)
+        .and_then(|n2| layout::NODE_OWNER.read(n2))
+}
+
+/// The shopkeeper's placement id, the node's owner's whether or not its record has the saved-by-id bit
+/// ([`flags::actor_placement_key`]): the Kokiri shop's keeper's record has it clear, so [`owner_placement`] reads 0 for
+/// it. 0 for none (no owner, or an actor no placement made).
+fn shopkeeper_placement(node: u64) -> u64 {
+    node_owner(node).and_then(flags::actor_placement_key).unwrap_or(0)
 }
 
 /// The giver of what an event action gives: the node's owner's placement ([`owner_placement`]: an NPC whose own tree
@@ -1130,6 +1141,15 @@ pub fn gift_instead(name: &str) -> Option<ItemName> {
     tables::with_live::<GiftTable, _>(id, |t| t.and_then(|t| t.instead(name, current_map)))
 }
 
+/// The item the gifts make of an event's give of `gives` (`game_gift_of`): `map` the current map's name, `giver` the
+/// giver's placement id (0 none); `None` when no gift matches. The best gift's ([`GiftTable::best`], the one the site
+/// picks): one naming the giver wins over one naming the map only, over one naming neither; among equals the later.
+/// Pure.
+#[must_use]
+pub fn gift_of(gifts: &[Gift], gives: &[u8], map: &[u8], giver: u64) -> Option<ItemName> {
+    GiftTable::new(gifts, &[])?.best(gives, || giver, || map.to_vec()).map(|g| g.item)
+}
+
 /// Runs `f` with gifts held off on this thread: an action it calls gives the item it names, at its count (the undo
 /// journal's give back of what a take took, and every take: a gift is never what is taken).
 pub fn without_gifts<R>(f: impl FnOnce() -> R) -> R {
@@ -1582,7 +1602,7 @@ pub fn price(table: &PriceTable, node: u64, shop: u64, at: u64, price: u32) -> u
     let Some(entries) = layout::SHOP_ENTRIES.read_ptr(shop) else { return price };
     let item = entries.checked_add(at).map(entry_item).unwrap_or_default();
     // (the shopkeeper's placement id: only for a rule naming one)
-    let giver = if table.prices.iter().any(|p| p.giver != 0) { owner_placement(node) } else { 0 };
+    let giver = if table.prices.iter().any(|p| p.giver != 0) { shopkeeper_placement(node) } else { 0 };
     let Some(q) = price_of(&table.prices, &item, crate::rules::map(), giver) else { return price };
     q
 }
@@ -3087,5 +3107,36 @@ mod tests {
         assert_eq!(price(&t, 0, shop, 0, 50), 50, "another item");
         assert_eq!(price(&t, 0, shop, 2 * layout::SHOP_ENTRY_SIZE, 50), 50, "past the count");
         assert_eq!(price(&t, 0, shop, 3, 50), 50, "not an entry's offset");
+    }
+
+    /// A run of PR 3783 (F14a): a price naming the Kokiri shop's keeper never applied, as its placement's record has
+    /// the saved-by-id bit clear. The keeper's placement id is read whatever that bit; an owner of no placement (an id
+    /// of all ones) names no giver.
+    #[test]
+    fn a_price_names_a_keeper_whose_record_has_the_saved_bit_clear() {
+        use crate::layout::flags as lf;
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x1000);
+        let (shop, entries, node, n1, n2) = (BASE, BASE + 0x100, BASE + 0x400, BASE + 0x440, BASE + 0x480);
+        let (keeper, record) = (BASE + 0x800, BASE + 0xc00);
+        fake::write_u32(shop + layout::SHOP_COUNT.offset(), 1);
+        fake::write_u64(shop + layout::SHOP_ENTRIES.offset(), entries);
+        fake::write(entries, b"Shop_Weapon_Shield_Deku\0");
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), keeper);
+        fake::write_u64(keeper + lf::ACTOR_PLACEMENT.offset(), record);
+        // (bit 3, the saved-by-id bit, clear: as the keeper's)
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x4f5a_7597_6a12_a94d);
+        let p = |item: &str, price, giver| Price { item: ItemName::new(item), price, giver, ..Price::default() };
+        let t =
+            PriceTable::new(&[p("Shop_Weapon_Shield_Deku", 1, 0), p("", 4, 0x4f5a_7597_6a12_a94d)]).expect("prices");
+        assert_eq!(price(&t, node, shop, 0, 50), 4, "the keeper's price wins over the item's");
+        let other = PriceTable::new(&[p("Shop_Weapon_Shield_Deku", 1, 0), p("", 4, 0x0123)]).expect("prices");
+        assert_eq!(price(&other, node, shop, 0, 50), 1, "another keeper's: the item's");
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), u64::MAX);
+        assert_eq!(price(&t, node, shop, 0, 50), 1, "an owner of no placement names no giver");
     }
 }

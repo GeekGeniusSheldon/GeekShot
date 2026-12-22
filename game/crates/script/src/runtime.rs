@@ -46,8 +46,8 @@ pub type InspectLog = Box<dyn Fn(&ModId, host_sys::log::Level, &str)>;
 /// Takes `claim` for mod `id` (an exclusive filter's): `Err` with the holder's id (or why there is no room).
 pub(crate) fn claim_take(services: &Services, main: &MainThread, id: &ModId, claim: &str) -> Result<(), String> {
     services.claims.borrow_mut().take(main, id.as_str(), claim).map_err(|e| {
-        // (a ClaimError names its holder as its first field; anything else says why)
-        let [holder, _] = e.fields;
+        // (a ClaimError's fields are the claim, then its holder; anything else says why)
+        let [_, holder] = e.fields;
         holder.unwrap_or(e.message)
     })
 }

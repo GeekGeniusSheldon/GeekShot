@@ -436,7 +436,10 @@ These cases still need in-game verification:
 - A reward changes a pot's or an enemy's drop, its model and what reaches the pouch; an event's gift and its count
   change. A chest that appears (on a switch or a room cleared) shows and gives its reward by place. A dungeon's
   compass or Boss Key by Longshot's name in a chest inside another dungeon.
-- A shop's price set is the one shown and the one paid.
+- A shop's price set is the one shown and the one paid: seen in the Kokiri shop on Linux (#3783), two mods' prices in
+  it, one by the offer's item (its actor's name, `Shop_Weapon_Shield_Deku`) and one by the map: each shown as the shop
+  shows a changed price and paid, the item's winning over the map's. Other shops, a price by `giver`, and a price
+  added while the shop is open still need a run.
 - For event rewards (#3924), check a regular shop sale inside another dungeon if one is available. Check undo
   by disabling the mod by hand before saving. Automated Windows runs covered a business scrub inside another
   dungeon, a non-shop NPC, and undo after a scripted fault stopped the mod. The scrub sale charged once and

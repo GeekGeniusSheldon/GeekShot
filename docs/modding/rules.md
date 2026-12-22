@@ -151,8 +151,8 @@ rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item
 |---|---|
 | What changes | the item actor the game makes for the placement, as if the map had named that item: a game chest's item (an `Obj_TBox_` actor: its model in the chest, the get animation and text, and what reaches the pouch; a mod's own copy of a chest is not one, its `Drop__DropActor` is the mod's to set), a pot's or an enemy's drop (its model, and what reaches the pouch). One of it: the count is the item's own (a bundle item gives several; `give.count` is for an event's give, below) |
 | When | as the placement's actor is created and makes its item or sets up its drop (a chest makes its item as its map is loaded): a reward reaches the game at the frame's serial point, and applies to the items made after that. A chest already there keeps its item until its map is loaded again, so a mod adds its rewards at its start, before Link enters the map |
-| Who | one mod at a time: the first reward takes the claim `items.rewards` (another mod's call is refused with ClaimError naming the holder), the last one removed gives it back, and the claim goes with the mod. A manifest that lists `items.rewards` in its `claims` is kept from loading beside another that does |
-| Limits | `state.write`; at most 4,096 rewards a mod, the mods together 4,096; a later reward for the same place wins; a drop whose place the save does not keep by id (a drop nothing remembers) is never matched |
+| Who | several mods at once, each place one mod's: the first reward takes the shared claim `items.rewards` for the mod, beside the other mods that hold it, and the last one removed gives it back. A reward at a place another running mod's reward has (the same `location`; for an event's give, the same `gives`, `map` and `giver`) is refused with ClaimError naming both mods and the place. A mod that lists `items.rewards` in its manifest's `claims` (a randomizer) holds it alone: another mod's reward is refused while it runs (one already sharing it adds no more), and it is kept from loading beside another that lists it; turned on while other running mods share the claim, it is not loaded until they give it back (they stop, or remove their last reward), then starts by itself |
+| Limits | `state.write`; at most 4,096 rewards a mod, the mods together 4,096, of them at most 1,024 events' gives (`where.gives`; LimitError past them); a later reward of the mod's own for the same place wins; a drop whose place the save does not keep by id (a drop nothing remembers) is never matched |
 
 **What an event gives** (an NPC's gift, a minigame's prize, a song taught, a shop's or a business scrub's sale) is a
 reward too, by the item the game would give instead of a place:
@@ -239,6 +239,15 @@ game chest's item-get event: but a chest's reward is its `location`'s, which cha
 whose starter has no placement matches no giver. A giver's reward wins over a map's, a map's over one for any map. Cows' milk (poured into
 a bottle, not given) is `rules.bottles`' ([below](#bottles)); a shop's price is `rules.prices`' ([below](#prices)).
 
+**Several mods' rewards.** A campaign's chests, its minigames' prizes and a quest's gifts may each be a mod of their
+own: their rewards make one table, so long as no two take the same place. A place is the mod's whose `add` came first;
+another mod's `add` for it is refused (ClaimError naming both), never merged or settled by a rule. Two mods that add one
+place as they start are a conflict to fix, not to rely on: which `add` comes first follows the load order. Places of
+different reach are not a clash: one mod's give of an item in a map and another's of that item in any map both hold,
+the map's winning there (as below), whatever the order. A randomizer, which needs every place, lists `items.rewards` in
+its `claims` to hold them alone. Turned on in the Mods tab while other running mods hold places, it is not loaded (its
+page names the claim and those mods) and starts by itself once they give the claim back.
+
 Each `add` returns a `Rule`, removed as the damage rules are. In the fake game, `game.dropFor(location, item)` is what
 a placement whose own drop is `item` gives now (the rewards of the last frame's table), `game.giftFor(item, { map,
 giver })` what an event's give of `item` gives, `game.giftCountFor(item, { map, giver }, count)` how many, and
@@ -253,20 +262,21 @@ how sure each part is: [docs/dev/reference/items.md](../dev/reference/items.md#w
 ```ts
 import { prices } from "longshot/rules";
 
-prices.add({ where: { item: "Item_Shield_Deku" }, price: 1 });                          // a Deku Shield for 1 rupee
-prices.add({ where: { map: "KokiriForest" }, price: 0 });                               // everything free in one map
-prices.add({ where: { item: "Item_Bomb", giver: "00a1b2c3d4e5f607" }, price: 25 });     // one shopkeeper's bombs
+prices.add({ where: { item: "Shop_Weapon_Shield_Deku" }, price: 1 });                        // a Deku Shield for 1 rupee
+prices.add({ where: { map: "KokiriForest_Child" }, price: 0 });                              // everything free in one map
+prices.add({ where: { item: "Shop_DekuStick", giver: "00a1b2c3d4e5f607" }, price: 25 });     // one shopkeeper's Deku Sticks
 ```
 
 | | |
 |---|---|
 | What changes | the price of each offer the rule's `where` matches (0 to 999 rupees), in place of the game's, where the game reads the offer's price as it sets the shop's offers up |
 | When | from the frame after `add` (the prices reach the game at the frame's serial point); a shop already open keeps its prices until it sets its offers up again |
-| Which | `where` needs one field at least, and every field given must hold: `item` the offer's item by its actor's name, `map` the map as `state().map` names it, `giver` the shopkeeper's placement id. A rule naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the later |
-| Who | one mod at a time: the first price takes the claim `items.prices` (another mod's call is refused with ClaimError naming the holder), the last one removed gives it back. At most 4,096 prices a mod; `state.write` |
+| Which | `where` needs one field at least, and every field given must hold: `item` the offer's item by its actor's name (the Kokiri shop's Deku Shield is `Shop_Weapon_Shield_Deku`, not the `Weapon_Shield_Deku` its sale gives), `map` the map as `state().map` names it (`KokiriForest_Child`), `giver` the shopkeeper's placement id. A name no offer has is taken and matches nothing. A rule naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the later |
+| Who | several mods at once, each `where` one mod's: the first price takes the shared claim `items.prices` for the mod, beside the other mods that hold it, and the last one removed gives it back. A price with the same `where` as another running mod's is refused with ClaimError naming both mods; a mod that lists `items.prices` in its manifest's `claims` holds it alone (as `items.rewards`' declarer above). At most 4,096 prices a mod, the mods together 4,096; `state.write` |
 
-**Preview**: read from the game's code, not confirmed by a run yet; that the price shown is the one paid is the first
-thing a run checks. In the fake game, `game.priceFor(item, { map, giver }, price)` is what an offer of `item` whose own
+**Preview**: confirmed by one run so far (Linux, the Kokiri shop): two mods' prices, one by the offer's item and one
+by the map, each shown by the shop beside the game's own (40, then 1) and paid, the item's winning over the map's. Other
+shops and a price by `giver` are still a run's to check. In the fake game, `game.priceFor(item, { map, giver }, price)` is what an offer of `item` whose own
 price is `price` asks now. Where the game reads a price: [docs/dev/reference/items.md](../dev/reference/items.md#what-a-shop-asks).
 
 ## Scales
@@ -405,5 +415,5 @@ LimitError.
 | Scales | `heals`, `falls`, `rupees` | 256 | 256 |
 | Skips | `skips` | 256 | 256 |
 | Bottles | `bottles` | 256 | 256 |
-| Rewards | `rewards` | 4,096 | 4,096 |
+| Rewards | `rewards` | 4,096 | 4,096 (of them 1,024 events' gives) |
 | Prices | `prices` | 4,096 | 4,096 |

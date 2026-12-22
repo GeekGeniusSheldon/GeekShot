@@ -2797,8 +2797,8 @@ since = "0.1"
 options = true
 doc = """Which shop offers a price is for: every field given must hold (a field left out holds for every offer); at least one must be given."""
 fields = [
-  { name = "item", type = "string", doc = "The item offered, by its actor's name (`Item_Shield_Deku`)." },
-  { name = "map", type = "string", doc = "Only in this map, as `state().map` names it (`KokiriForest`)." },
+  { name = "item", type = "string", doc = "The item offered, by its actor's name (`Shop_Weapon_Shield_Deku`)." },
+  { name = "map", type = "string", doc = "Only in this map, as `state().map` names it (`KokiriForest_Child`)." },
   { name = "giver", type = "string", doc = "Only from this shopkeeper, by its placement's id (16 hex digits, as `read.placements` gives it)." },
 ]
 

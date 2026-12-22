@@ -1180,6 +1180,10 @@
         call("claimHeldBy", { claim, mod: mod ?? null });
         return self();
       },
+      claimSharedBy(claim, mod) {
+        call("claimSharedBy", { claim, mod });
+        return self();
+      },
       removeFeature(...features) {
         call("removeFeature", features);
         return self();
