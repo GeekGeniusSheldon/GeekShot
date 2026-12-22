@@ -88,8 +88,8 @@ pub struct Game {
     pub ui: Arc<super::ui::FakeUi>,
     /// The content stage's result (`game.content`), `None` before it ran or with no content module.
     pub content: Option<serde_json::Value>,
-    /// What the content stage's result was made with: the mod's grants and the values of its settings marked
-    /// `restart`. A start with others runs the module again, as the game's kept plan is made again.
+    /// What the content stage's result was made with: the mod's grants, the Longshot and the values of its settings
+    /// marked `restart`. A start with others runs the module again, as the game's kept plan is made again.
     pub content_key: Option<String>,
     /// The game's data `content.read` reads (`game.contentData`), the content stage's texts over it.
     pub reader: Arc<super::reader::FakeReader>,
@@ -533,15 +533,25 @@ impl Session {
         self.scripts.tests_step(&self.main, &mut self.services, kind, info, STEP_NS);
     }
 
-    /// What the content stage's result is kept by, besides the mod's files (which a test does not change): its grants
-    /// and its settings marked `restart`, each id with its value now (the game's plan key, `api::loader::stage`).
+    /// What the content stage's result is kept by, besides the mod's files (which a test does not change): its grants,
+    /// the Longshot and the game build, and its settings marked `restart`, each id with its value now (the game's plan
+    /// key and the plan's stamp, `api::loader::stage`).
     fn content_key(&self, id: &ModId, manifest: &ModManifest, grants: &Grants) -> String {
         use api::bindings::Permission;
         let s = &self.services;
         // (the grants the declarations need, as the game's key holds them: content.add, content.patch and save.flags;
         // the game's also asks that the run plays in the mod's flags profile, which the fake game's stage does not)
         let held = [Permission::ContentAdd, Permission::ContentPatch, Permission::SaveFlags].map(|p| grants.holds(p));
-        let mut key = format!("{held:?}");
+        // (a test's other Longshot is `setVersion`'s, or one with other features: `removeFeature`, `allowTextShown`)
+        let (version, build) = (host_sys::info::version(), host_sys::info::build_id());
+        // (in one order, whichever the test named them in: has() answers the same)
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort_unstable();
+            names
+        };
+        let g = self.game.borrow();
+        let mut key = format!("{held:?} {version} {build} {:?} {:?}", sorted(&g.removed), sorted(&g.previews));
         for r in manifest.settings.iter().filter(|r| r.restart) {
             let v = s.settings.borrow().value(&s.storage.borrow(), id.as_str(), manifest, &r.id);
             key.push_str(&format!("\n{}={}", r.id, v.as_deref().unwrap_or("(none)")));
@@ -630,8 +640,9 @@ impl Session {
         // (the content stage: before the entry, as the loader runs it at the game's start; its module runs with the
         // mod's grants, every permission it requires among them, and its manifest known, so its settings.get reads the
         // mod's settings as in the game. Once a game: a later game's start (game.fresh()) keeps what it made while the
-        // grants and the settings marked restart are the same, as the game keeps its plan, and runs it again when one
-        // changed; a start in the same game (turnOn) keeps it, as the game makes its content at its own start only)
+        // grants, the Longshot and the settings marked restart are the same, as the game keeps its plan, and runs it
+        // again when one changed; a start in the same game (turnOn) keeps it, as the game makes its content at its own
+        // start only)
         self.services.set_manifest(&id, Some(Arc::clone(&manifest)));
         // (the settings the test gave before this start are the player's, stored before the game starts: the content
         // stage and its key read them, as the game's do; one not to be set yet (a save's, with no save open) is set

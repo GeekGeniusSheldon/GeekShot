@@ -737,9 +737,9 @@ function ModsTab() {
   );
 }
 
-// A mod of the player's that did not load or start would just seem to do nothing: said once a session, in one notice,
-// as play first begins (not on the title screen, which Skip title screen leaves at once). The loader counts them once
-// every mod has had its start (not tab(), which writes every mod's page: too large with many); the reason is on the
+// A mod of the player's that did not load or start, or whose content was not added, would just seem to do nothing: said
+// once a session, in one notice, as play first begins (not on the title screen, which Skip title screen leaves at
+// once). The loader counts them once every mod has had its start (not tab(), which writes every mod's page: too large with many); the reason is on the
 // mod's page here. Kept through a hot reload of this mod's sources, so it is not said again.
 const start = dev.keep("startNotice", () => ({ said: false }));
 if (!start.said) {

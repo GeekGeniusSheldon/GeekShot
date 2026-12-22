@@ -48,7 +48,7 @@ export function statusText(r: ModsHostMod): string {
   }
 }
 
-/** The notice's words, as play begins, for `n` of the player's mods that did not load or start. */
+/** The notice's words, as play begins, for `n` of the player's mods that did not load or start, or add their content. */
 export function failedLine(n: number): string {
   return n === 1 ? t("1 mod did not load. See why in the Mods tab.")
     : t("{n} mods did not load. See why in the Mods tab.", { n });

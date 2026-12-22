@@ -168,9 +168,9 @@ pub struct TabSnapshot {
     /// This start is a Safe start (`HOS_NO_MODS`, or the tab's Safe start asked for it): no mods but the `always` ones.
     pub safe_start: bool,
     /// How many of the player's mods, on at this start, did not load or start: `None` until every mod of the start has
-    /// had its start, then the same for the whole session. A switch is not a failure, made while mods are still
-    /// starting or later (one that failed and is switched off before the count is given is left out), and a mod added
-    /// since the start is not counted.
+    /// had its start, then the same for the whole session. One whose content could not be added counts.
+    /// A switch is not a failure, made while mods are still starting or later (one that failed and is switched off
+    /// before the count is given is left out), and a mod added since the start is not counted.
     pub startup_failed: Option<u32>,
 }
 
@@ -375,6 +375,8 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
         };
         let status = match r.state {
             State::Pending => PageStatus::Starting,
+            // (its content was not added: the list says so, as the notice at the start sends the player there)
+            State::Running | State::Content if !r.content_note.is_empty() => PageStatus::NotLoaded,
             State::Running => PageStatus::Running,
             State::Waits => PageStatus::Waiting,
             State::Stopped => PageStatus::Stopped,

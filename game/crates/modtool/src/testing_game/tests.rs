@@ -6115,6 +6115,90 @@ for (const k of ["seed", "warn_at", "pick", "mode"]) {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// A content module runs again at a later game's start (`game.fresh()`) of another Longshot (`setVersion`) or one with
+/// other features (`removeFeature`), as the game uses no plan another Longshot made (issue 4444), and what it declared
+/// is kept otherwise.
+#[test]
+fn the_content_module_runs_again_on_another_longshot() {
+    let s = a_mod(
+        "content-longshot",
+        "",
+        r#"const ids = (game) => Object.keys(game.content.names).sort().join(",");
+// (`n` is not marked restart: it shows whether the module ran again, and does not make it)
+const again = async (game, n) => {
+  game.setSetting("n", n);
+  await game.frames(1);
+  game.fresh();
+};
+export default {
+  "a feature the Longshot before lacked": async (game, assert) => {
+    game.removeFeature("content.item.lateName");
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    assert.equal(ids(game), "Early1");
+    await again(game, 2);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    assert.equal(ids(game), "Late2", "the feature is there: the module ran again");
+    await again(game, 3);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late2", "the same Longshot: what it declared is kept");
+  },
+  "the same features, removed in another order": async (game, assert) => {
+    game.removeFeature("content.item.lateName");
+    game.removeFeature("content.item.independentSlot");
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Early1");
+    await again(game, 2);
+    game.removeFeature("content.item.independentSlot");
+    game.removeFeature("content.item.lateName");
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Early1", "the same Longshot: what it declared is kept");
+  },
+  "another Longshot": async (game, assert) => {
+    game.setVersion({ longshot: "1.0.0" });
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late1");
+    await again(game, 2);
+    game.setVersion({ longshot: "1.0.0" });
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late1", "the same version: what it declared is kept");
+    await again(game, 3);
+    game.setVersion({ longshot: "1.1.0" });
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late3", "another version: the module ran again");
+  },
+};"#,
+    );
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "content": "src/content.js", "multiplayer": "all", "permissions": ["content.add"],
+  "settings": [{ "id": "n", "type": "slider", "label": "N", "min": 1, "max": 10, "step": 1, "default": 1 }] }"#;
+    s.write("mod.toml", crate::testing::toml_of(manifest));
+    s.write(
+        "src/content.js",
+        r#"import { has } from "longshot";
+import { item } from "longshot/content";
+import settings from "longshot/settings";
+item({ id: `${has("content.item.lateName") ? "Late" : "Early"}${settings.get("n")}`, from: "Item_Test" });"#,
+    );
+    let r = run_dir(&s, None);
+    let failed: Vec<String> =
+        r.tests.iter().filter(|t| t.status != Status::Passed).map(|t| format!("{}: {}", t.name, t.message)).collect();
+    assert_eq!(r.tests.len(), 3, "{r:#?}");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The settings a test gives the system mods before the start are the player's stored values, as the profile's are:
 /// each is kept whatever locks its row as the game starts (audio's Mute in background, locked while gameplay's Pause in
 /// background is on), as the player's own Mods tab change is refused only while the row shows locked.

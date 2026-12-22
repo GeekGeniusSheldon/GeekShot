@@ -5776,7 +5776,7 @@ A choice setting's options, by its mod's row id and the setting's id: what `tab(
 startupFailed() -> int?
 ```
 
-How many of the player's mods with a manifest, on at this start, did not load or start; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own.
+How many of the player's mods with a manifest, on at this start, did not load or start, or could not add its content; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own.
 
 | | |
 |---|---|

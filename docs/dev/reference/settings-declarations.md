@@ -234,12 +234,14 @@ so only a changed line is drawn again.
 
 **The notice at the start.** The loader counts the player's mods with a readable manifest that are on and did not load
 or start: those the start rules out at once, then each other one whose own start fails, as it has it. When none is left
-to start, those the player has not switched off meanwhile are counted, and the count is the session's (`longshot/mods-host`'s `startupFailed()`; null before). A switch is not a failure,
+to start, those the player has not switched off meanwhile are counted, with those whose content the start could not add
+(the content module failed, or its files could not be made: the list says Not loaded for them, their script running or
+not), and the count is the session's (`longshot/mods-host`'s `startupFailed()`; null before). A switch is not a failure,
 whether it stops a mod that had started or one still to start, and a mod added or stopped later does not change the
 count. At the first frame of play (`game.state().mode` is `play`) with a count, the mod posts one
 [notice](../../modding/ui.md#notices) for 10 seconds when it is above zero, and keeps that it has looked (`dev.keep`, so a
 hot reload does not say it again). Not counted: a mod that is off, one the player has something to do for first
-(permissions, which the game asks for by itself; its code's warning; a build), Longshot's own mods, a `mod.toml` that
+(permissions, which the game asks for by itself; its code's warning; a build) unless its content could not be added, Longshot's own mods, a `mod.toml` that
 cannot be read and a mod of the emulators' layout. It needs `state.read` and `ui.hud`. It is not a setting.
 
 ## The menu's search

@@ -62,6 +62,7 @@ use crate::mods::{Enabled, Mod, NativeMod};
 use crate::perms::{GrantExtras, Grants};
 use crate::script::{ScriptHost, ScriptMod};
 use crate::services::Services;
+use crate::services::mods_host::fit;
 use crate::system::{self, SystemTable};
 use crate::watch::{Due, Mode, Reason, Watch};
 pub use exefs::{
@@ -328,6 +329,8 @@ pub struct Row {
     pub start_grants: Grants,
     /// Its content stage's outputs (`modcache/content/<key>/`), served as its own files.
     pub content_out: Option<PathBuf>,
+    /// What the Mods tab says of its content stage: its module failed, or its content could not be made (else empty).
+    pub content_note: String,
     /// Its ExeFS patch files against the build's list (a manifest mod with permission or an emulator-layout mod).
     pub exefs: Option<Exefs>,
     /// Its code modules (`exefs/subsdk*`) against the build's list (`exefs_modules.txt`): each file and its state.
@@ -411,6 +414,7 @@ impl Row {
             root: None,
             start_grants: Grants::default(),
             content_out: None,
+            content_note: String::new(),
             exefs: None,
             modules: Vec::new(),
             code_hash: None,
@@ -3413,8 +3417,8 @@ impl Loader {
 
     /// Each mod of the start that has had its own start since the last look, noted when that failed. Only the start
     /// itself counts: one a switch took out before its turn is not a failure, and neither is one a switch stops after
-    /// it (it did start). Once none is left to start, those that failed and are still on are counted, and the count is
-    /// the session's.
+    /// it (it did start). Once none is left to start, those that failed and are still on are counted, with those
+    /// whose content the start could not add, and the count is the session's.
     fn note_starts(&mut self) {
         let mut waiting = std::mem::take(&mut self.start_waiting);
         let mut failed = std::mem::take(&mut self.start_failures);
@@ -3432,6 +3436,9 @@ impl Loader {
         if waiting.is_empty() {
             // (one the player has switched off since it failed is off, like any other)
             let on = failed.iter().filter(|id| self.row(id).is_some_and(|i| self.rows[i].enabled)).count();
+            // (and one that started, but whose content the start could not add)
+            let less = |r: &&Row| !r.system && r.enabled && !r.content_note.is_empty() && !failed.contains(&r.id);
+            let on = on + self.rows.iter().filter(less).count();
             self.startup_failed = Some(u32::try_from(on).unwrap_or(u32::MAX));
             self.tab_dirty = true;
         }
@@ -4363,19 +4370,20 @@ impl Loader {
                 }
             }
         }
-        let note = match r.state {
+        let mut note = match r.state {
             State::Broken | State::NotLoaded | State::Held => format!("Not loaded: {}.", r.why),
             State::Waits | State::Cannot => format!("Not started: {}.", r.why),
             State::Pending => "Starts at the first frame.".into(),
             State::Off if r.live && r.switch_on => self.on_soon(r).into(),
             State::Off => String::new(),
-            State::Content => self.files_note(r).into(),
+            State::Content if r.content_note.is_empty() => self.files_note(r).into(),
+            State::Content => "On.".into(),
             State::Running => {
                 let mut n = String::from("Running.");
                 if !r.why.is_empty() {
                     // (a reload whose new code did not compile)
                     n.push(' ');
-                    n.push_str(&r.why);
+                    n.push_str(&fit(&r.why, stage::WHY_BYTES));
                     n.push('.');
                 }
                 let notes = services.map(|s| [s.claims.borrow().note(&r.id), s.sites_note(&r.id).unwrap_or_default()]);
@@ -4387,9 +4395,15 @@ impl Loader {
                 }
                 n
             }
-            State::Failed => format!("Did not start: {}.", r.why),
+            State::Failed => format!("Did not start: {}.", fit(&r.why, stage::WHY_BYTES)),
             State::Stopped => format!("Stopped for this session: {}.", r.why),
         };
+        if matches!(r.state, State::Content | State::Running | State::Failed | State::Stopped)
+            && !r.content_note.is_empty()
+        {
+            note.push(' ');
+            note.push_str(&r.content_note);
+        }
         all.push_str(if removed {
             REMOVED
         } else if self.stale_files.contains(&r.id) {

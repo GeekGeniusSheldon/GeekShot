@@ -1223,7 +1223,7 @@ declare module "longshot/testing" {
     /** The most Link holds of the item (`null`, or left out: no most), as the game's bag holds its ammunition: the
      *  pouch's add past it is taken and adds what fits (none when he holds that many). */
     setMost(item: string, most?: number | null): this;
-    /** Before start(): what `version` says for the session. */
+    /** Before start(): what `version` says for the session. fresh() puts it back: give it again after one. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;
     /** The game saves into a slot (default: the playthrough's own, else 0): storage.save's data is committed to it, and

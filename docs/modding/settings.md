@@ -359,7 +359,8 @@ so `settings.get("threshold")` is a `number`, `settings.set("style", 2)` and `se
 
 The content module (`"content"` in mod.toml, [Content](content.md)) may `get` the mod's settings too, read only: `set`
 and `changed` there are `ContextError`. A content module runs once at the start, and its declarations are kept by the
-mod's files and the values of its settings marked `restart`: a change of one of those runs it again at the next start.
+mod's files and the values of its settings marked `restart`: a change of one of those runs it again at the next start, as
+does an update of Longshot.
 Mark every setting the content module reads `restart`, so the Mods tab tells the player when a change takes effect.
 
 ## Scopes

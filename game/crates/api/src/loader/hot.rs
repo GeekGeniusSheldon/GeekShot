@@ -79,9 +79,10 @@ impl Wait {
 }
 
 /// The content stage as a hot reload found it, before its modules were staged anew: each staged module's outputs'
-/// folder, and every module's declarations. Put back whole when the reload's rebuild holds a path back or fails.
+/// folder and what its row says of it, and every module's declarations. Put back whole when the reload's rebuild holds
+/// a path back or fails.
 pub(super) struct Staged {
-    outs: Vec<(String, Option<PathBuf>)>,
+    outs: Vec<(String, Option<PathBuf>, String)>,
     kept: Vec<(ModId, content::plan::Content)>,
 }
 
@@ -493,7 +494,8 @@ impl Loader {
                 continue;
             }
             let mid = ModId::new(id.as_str());
-            before.outs.push((id.to_string(), self.rows[i].content_out.clone()));
+            let r = &self.rows[i];
+            before.outs.push((id.to_string(), r.content_out.clone(), r.content_note.clone()));
             if host.stage(self, &id) {
                 let kept = self.content_kept.iter().find(|(k, _)| k == &mid).map(|(_, c)| c.clone());
                 declared.push((mid, kept));
@@ -826,9 +828,10 @@ impl Loader {
     fn staged_put_back(&mut self, before: Staged) {
         let Staged { outs, kept } = before;
         self.content_kept = kept;
-        for (id, out) in outs {
+        for (id, out, note) in outs {
             if let Some(i) = self.row(&id) {
                 self.rows[i].content_out = out;
+                self.rows[i].content_note = note;
             }
             if !self.content_waits.contains(&id) {
                 self.content_waits.push(id);

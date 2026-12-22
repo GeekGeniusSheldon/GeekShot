@@ -13,7 +13,9 @@
 //! - `plans/<key>.json`: the declarations (`plan.json`), by the content of the mod's script files and mod.toml, the
 //!   other files' paths, sizes and times of writing (its data, which a JSON module or `longshot/files` reads), and the
 //!   values of its settings marked `restart`: a start with the same ones runs no script, and its plan goes through
-//!   [`Services::content_added`] as the module's own declarations would. A plan with saved flags is not taken while the
+//!   [`Services::content_added`] as the module's own declarations would. Its first line says which Longshot and game
+//!   build made it (`plan_stamp`): on another, what the module is told may differ (`has()`, the version, a read), so
+//!   the module runs again and its plan takes the old one's place. A plan with saved flags is not taken while the
 //!   mod lacks `save.flags` (the module runs again, and says why). A module that read the game's data at the call
 //!   (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`: the ordered view of the game with the changes
 //!   of the mods above it, `super::view`) keeps what it read in its plan, each file with the hash of its inputs: the plan is taken only
@@ -48,6 +50,7 @@ use crate::perms::Grants;
 use crate::script::{ContentModule, ContentRunner};
 use crate::services::Services;
 use crate::services::host::AudioDecode;
+use crate::services::mods_host::fit;
 
 /// The stage's folder in `modcache/`.
 pub const CONTENT_DIR: &str = "content";
@@ -55,6 +58,10 @@ pub const CONTENT_DIR: &str = "content";
 const NOTES_FILE: &str = "notes.txt";
 /// Script files a plan's key reads, at most.
 const PLAN_FILES: usize = 512;
+/// The bytes of a failed module's error on its mod's row, at most, and of its entry's before it (the log has them
+/// whole): a Text of the Mods tab's page takes 4096 and a line's help 1024, with whom to tell and what the switch does
+/// in them.
+pub(super) const WHY_BYTES: usize = 400;
 /// A script file's most bytes read for the key (`MODRT_MODULE_MAX`).
 const SCRIPT_MAX: usize = 8 << 20;
 /// A file of the mod's the outputs copy (a model, a texture, an animation), at most.
@@ -238,6 +245,14 @@ fn recipe_file(from: &str) -> &str {
 /// The `from` of an alias's output: the game's RomFS path after it, read from the player's own game.
 const GAME_COPY: &str = "game:";
 
+/// The first line of a kept plan: the Longshot and the game build that made it. (The schema's hash is for a developer's
+/// builds: the version's fingerprint leaves `game/` out.) A Longshot from before the stamps reads no JSON in it, and
+/// runs the module.
+fn plan_stamp() -> String {
+    let h = mix_str(mix_str(SEED, &host_sys::info::version()), &host_sys::info::build_id());
+    format!("{:016x}\n", mix_str(h, crate::bindings::SCHEMA_SHA256))
+}
+
 /// A path the outputs name, kept inside the stage's folder.
 fn out_ok(rel: &str) -> bool {
     !rel.is_empty() && !rel.contains(['\\', ':']) && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
@@ -403,6 +418,7 @@ impl Loader {
         let t0 = host_sys::time::now_ns();
         let id = ModId::new(self.rows[i].id.as_str());
         let system = self.rows[i].system;
+        self.rows[i].content_note.clear();
         self.list_grants(services, i, system);
         let grants = match self.stage_grants(services, i, m) {
             Ok(g) => g,
@@ -449,9 +465,16 @@ impl Loader {
                 Rc::new(StageView::in_pass(Arc::clone(rom), Arc::clone(&l.cfg.disk), &sources, pass))
             }))
         };
-        // (the declarations: the plan made before of the same files, else the content module run now)
+        // (the declarations: the plan this Longshot made before of the same files, else the content module run now)
+        let stamp = plan_stamp();
         let kept = match self.cfg.disk.read(&plan_path, PLAN_MAX) {
-            Ok(text) => match Content::from_plan(id.as_str(), &lang, &text) {
+            Ok(text) if !text.starts_with(stamp.as_bytes()) => {
+                log(&format!(
+                    "mods: {id}: content: another Longshot or game build made the kept plan: its module runs again"
+                ));
+                None
+            }
+            Ok(text) => match Content::from_plan(id.as_str(), &lang, &text[stamp.len()..]) {
                 Ok(c) if !allow_saved && c.saved_flags() > 0 => {
                     log(&format!(
                         "mods: {id}: content: the kept plan declares saved flags, and save.flags is not granted: its module runs again"
@@ -491,6 +514,10 @@ impl Loader {
                 warn(&format!(
                     "mods: {id}: its content module ({module}) failed: {why}: nothing of its content is added"
                 ));
+                self.rows[i].content_note = format!(
+                    "Its content was not added: its content module failed ({}). Please tell the mod's author.",
+                    fit(&why, WHY_BYTES)
+                );
                 return false;
             }
             let Some(mut c) = services.content_end() else { return false };
@@ -503,7 +530,7 @@ impl Loader {
                     content::plan::READS
                 ));
             } else if !(self.cfg.disk.make_dirs(&base.join("plans"))
-                && self.cfg.disk.write_atomic(&plan_path, c.plan().as_bytes()))
+                && self.cfg.disk.write_atomic(&plan_path, (stamp + &c.plan()).as_bytes()))
             {
                 warn(&format!(
                     "mods: {id}: content: its plan cannot be kept ({}): its module runs again at the next start",
@@ -520,6 +547,7 @@ impl Loader {
         let decoder = services.hosts().decode.clone();
         let Some((dir, made)) = self.stage_outputs(&id, &root, &c, rom.as_ref(), decoder.as_deref()) else {
             services.content_forget(&id);
+            self.rows[i].content_note = "Its content was not added: it could not be made (the log says why).".into();
             return false;
         };
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();

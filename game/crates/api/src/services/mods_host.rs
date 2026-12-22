@@ -122,11 +122,11 @@ fn choice_options(snap: &TabSnapshot, id: &str, setting: &str) -> Option<Vec<Str
 }
 
 /// `text` in `max` bytes, the most the UI takes of a Choice's option, an input's label or its help (the mod's strings
-/// may translate them to more): whole when it fits, else cut at a character (at a space when one is in its second
-/// half) and ended with "…", as the tab cuts a label. Cut here, where a string's bytes are known at once: counted in the
-/// tab's script, a choice's 1,024 options would cost it milliseconds at each read, and a page's labels and help, as
-/// long as a translation makes them, could fill its heap before it cut them.
-fn fit(text: &str, max: usize) -> String {
+/// may translate them to more), or the loader shows of an error: whole when it fits, else cut at a character (at a space
+/// when one is in its second half) and ended with "…", as the tab cuts a label. Cut here, where a string's bytes are
+/// known at once: counted in the tab's script, a choice's 1,024 options would cost it milliseconds at each read, and a
+/// page's labels and help, as long as a translation makes them, could fill its heap before it cut them.
+pub(crate) fn fit(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }

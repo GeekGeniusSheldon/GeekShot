@@ -62,8 +62,9 @@ file, and never again in that session:
   `ContextError`.
 - What it declares is kept by the mod's files and the values of its settings marked `restart`: change one of those
   (in the Mods tab, the launcher, or the mod's own `settings.set`) and the content module runs again at the next start,
-  with the new values. A setting without `restart` is read as it is at the start, and a later change of it is not seen
-  until the files or a restart setting change. A setting of scope `save` reads its default there (no save is loaded).
+  with the new values. It also runs again at the first start after Longshot (or the game) is updated, so what it asked
+  `has()` is asked anew. A setting without `restart` is read as it is at the start, and a later change of it is not seen
+  until the module runs again. A setting of scope `save` reads its default there (no save is loaded).
 - It needs the permission **`content.add`** (the player is asked: "Can add new items, characters and places to your
   game"), or, for a module that only gives [typed patches](#typed-patches), **`content.patch`** alone. Without the grant it
   does not run, and nothing is added; each declaration needs its own (`patch` needs `content.patch`, the others
@@ -71,13 +72,14 @@ file, and never again in that session:
 - A mod with `content.add` cannot be `multiplayer = "local"`: what it adds is part of the world everyone plays in. A
   module of typed patches alone may be, as a mod's `patches/` files may.
 - `"entry"` is optional with a content module: a mod that only adds things needs no script.
-- A throw in the content module (a declaration refused, your own bug) adds **nothing** of the mod's content; the log says
-  why. The rest of the mod still loads.
+- A throw in the content module (a declaration refused, your own bug) adds **nothing** of the mod's content. The rest of
+  the mod still loads. The player gets one notice as play begins, and the mod's line in the Mods tab says why and asks
+  them to tell you; the log says it too. An update of Longshot runs the module again, so test your mod on the new one.
 
 What it declares is **data**: the same declarations make the same files on every PC. Longshot keeps them by the content
-of your script files (and by the path, size and time of writing of the mod's other files, the data it may read), so an
-unchanged mod runs no content script at the next start and makes nothing again. A module that read the game's data
-is kept by what it read too: it runs again when a file it read would read otherwise
+of your script files (and by the path, size and time of writing of the mod's other files, the data it may read), so on
+the same Longshot an unchanged mod runs no content script at the next start and makes nothing again. A module that read
+the game's data is kept by what it read too: it runs again when a file it read would read otherwise
 ([kept with the plan](#in-the-content-module-ordered-reads)). A change of
 a script file runs the content module again: at the next start, or while the game runs for a folder mod
 ([hot reload](dev.md#files-content-and-patches)), its new files served from the next time the game reads them (a file it already holds is not read
@@ -1350,9 +1352,11 @@ Its `settings.get` reads your settings: one the test sets before the start is th
 start a save's setting and a run's (`store = "run"`) have their defaults, as no save is open yet. `game.fresh()` keeps
 what it made, as the game keeps it, unless a setting marked `restart` changed: then the next game's start runs it again
 with the new values (a setting it reads that is not marked restart does not run it again; nor does `turnOff()` and
-`turnOn()`, the same game). A module that threw, or a start without a permission it requires, keeps nothing: the next
-game's start runs it again. So a test can play the whole round, a restart setting changed (by the player, or by your entry's
-`settings.set`) and the content module declaring the change at the next start:
+`turnOn()`, the same game). It runs again too when the test's Longshot changed: `game.setVersion`, or the features taken
+away with `game.removeFeature` (`game.fresh()` puts both back). A module that threw, or a start without a permission it
+requires, keeps nothing: the next game's start runs it again. So a test can play the whole round, a restart
+setting changed (by the player, or by your entry's `settings.set`) and the content module declaring the change at the
+next start:
 
 ```js
 // src/content.js: item({ id: `Prize${settings.get("prize")}`, from: "Obj_Rupee_Blue" }), "prize" marked restart

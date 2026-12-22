@@ -22,7 +22,12 @@ A mod's content module runs once while the game starts, before the game opens it
 `game_init` (`content_begin`, the module run in the `content` context, `content_end`, or `content_abort` when it fails).
 Its calls declare what the mod adds into a `content::plan::Content`; the loader makes the outputs from it, and a later
 start with the same files takes the plan from the cache instead of running the module (one whose module read the
-game's data at the call: only while what it read is the same, [the ordered view](#the-ordered-view)). Every mod's declarations are
+game's data at the call: only while what it read is the same, [the ordered view](#the-ordered-view)). A plan's first
+line says which Longshot and game build made it (`plan_stamp`: the version, the build id, the schema's hash): the first
+start on another Longshot or game build runs the module again, and the new plan takes the old one's place. A module that
+fails adds nothing, and the player is told: its row says why (`Row::content_note`), and the notice as play begins counts
+it (`startup_failed`). Two development builds of one commit that differ only in `game/`'s Rust have the same stamp:
+delete `modcache/content/plans/` to run the modules again. Every mod's declarations are
 given to the runtime's services at the first acquire phase and kept for the session, so `items.grant("owner/name:id")`,
 `actors.list` and the others resolve a mod's own names, and the declarations are features (`has()`) from then on.
 
