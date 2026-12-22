@@ -65,7 +65,7 @@ again with `accept_key`. The repo format is in the modding spec's chapter 15.
 
 | Op | Args | Result | Game |
 |---|---|---|---|
-| `search` | *`text`*, *`tags`* (all of them), *`sort`* (`"relevance"`, `"name"`, `"updated"`), *`page`* (from 0), *`per_page`* (≤ 100), *`source`*, *`unsafe`* (bool: unsafe-tier mods too), *`fits`* (bool: only what fits this game's API) | `{total, page, mods: [Summary]}` | yes |
+| `search` | *`text`*, *`tags`* (all of them), *`sort`* (`"relevance"`, `"name"`, `"updated"`), *`page`* (from 0), *`per_page`* (≤ 100), *`source`*, *`unsafe`* (bool: unsafe-tier mods too), *`fits`* (bool: only mods with a release that loads here; one that names no API minor, as a content-only mod's, counts) | `{total, page, mods: [Summary]}` | yes |
 | `tags` | *`source`* | `{tags: [{name, mods}], categories: [{name, mods}]}` | yes |
 | `details` | `id`, *`source`* | `Details` | yes |
 | `installed` | *`profile`* | `{format: 1, game, mods: [...]}`, every mod the profile's next start sees as the game's loader reads it (its manifest, state, trust, warning, build), each with its entry's `sha256`, `source`, `pinned` (the version it is pinned at, or null), `update` (the newest release of the mod's source that loads here and is newer, `{version, sha256, size, prerelease}`, or null; a pinned mod: null), `held` (a newer one that does not load, as `Summary`'s) and `beta`: `docs/modding/tools.md`, "What the game will do" | yes |

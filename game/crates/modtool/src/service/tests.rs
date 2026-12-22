@@ -1011,20 +1011,24 @@ fn each_release_says_whether_it_fits_this_game() {
     let rel = |v: &str, api: u32, minor: Option<u16>, h: char| {
         let mut r = release(v, &h.to_string().repeat(64), "https://cdn.example/x.lsmod");
         r["api"] = json!(api);
-        if let Some(m) = minor {
-            r["api_minor"] = json!(m);
+        // (no minor: left out, as the index does for a mod that names no API)
+        match minor {
+            Some(m) => r["api_minor"] = json!(m),
+            None => drop(r.as_object_mut().unwrap().remove("api_minor")),
         }
         r
     };
     let mods = json!([
         {"id": "a/fits", "releases": [rel("1.0.0", major.into(), Some(minor), '1')]},
         {"id": "a/old", "releases": [rel("1.0.0", u32::from(major) + 1, Some(0), '2')]},
+        {"id": "a/content", "releases": [rel("1.0.0", major.into(), None, '3')]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
     let r = w.cli(Op::Search(SearchArgs { fits: true, ..SearchArgs::default() }));
-    assert_eq!(r["total"], 1);
-    assert_eq!(r["mods"][0]["id"], "a/fits");
+    let ids: Vec<&str> = r["mods"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+    // (a content-only mod names no API, so its release gives no minor: it loads on every one)
+    assert_eq!((r["total"].as_u64(), ids), (Some(2), vec!["a/content", "a/fits"]));
     let d = w.cli(Op::Details(DetailsArgs { id: "a/old".into(), source: None }));
     assert_eq!((d["fits"].as_bool(), d["versions"][0]["fits"].as_bool()), (Some(false), Some(false)));
     assert_eq!(d["game_api"], api::bindings::API_VERSION);

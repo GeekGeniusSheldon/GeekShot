@@ -544,8 +544,9 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
             Hit { r, o, beta, latest, held }
         })
         .filter(|h| a.include_unsafe || !h.shown().is_some_and(crate::tier::is_unsafe))
-        // (what fits: a release that loads here, and whose API this game can tell)
-        .filter(|h| !a.fits || h.latest.as_ref().and_then(repo::fits) == Some(true))
+        // (what fits: a release that loads here, unless its API is known to be another; one that names no minor stays,
+        // as a content-only mod names no API and loads on every one)
+        .filter(|h| !a.fits || h.latest.as_ref().is_some_and(|r| repo::fits(r) != Some(false)))
         .collect();
     let name = |h: &Hit| h.o.m.name.clone().unwrap_or_else(|| h.o.m.id.clone()).to_lowercase();
     match a.sort {

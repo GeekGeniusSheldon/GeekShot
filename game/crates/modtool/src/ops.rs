@@ -253,7 +253,7 @@ pub struct SearchArgs {
     /// Mods of the unsafe tier too (left out by default).
     #[serde(default, rename = "unsafe")]
     pub include_unsafe: bool,
-    /// Only mods whose newest release fits this game's API.
+    /// Only mods with a release that loads here (one that names no API minor, as a content-only mod's, counts).
     #[serde(default)]
     pub fits: bool,
 }
