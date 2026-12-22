@@ -1,6 +1,9 @@
 // The frame dumps' readback (vk_dump.cpp) run for real against stubbed Vulkan calls: typed output (float, uint, sint,
 // NaN/Inf, depth formats, RGB9E5), buffers, raw and statistics-only dumps, an open burst deferring, the wait for the
-// completed submission and the cleanup; each with coherent or not and implicit host visibility or not (56 runs).
+// completed submission and the cleanup; each with coherent or not and implicit host visibility or not (80 runs).
+// A dump name at and past its 1024-byte buffer: one that fits is written whole, the name at the buffer's edge (1023
+// bytes) included; a cut one (1024 bytes, a multi-byte character's second byte included) writes no file, raw file
+// included, and is reported.
 #define VK_NO_PROTOTYPES
 #define _CRT_SECURE_NO_WARNINGS
 #include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
@@ -12,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 namespace mkwvk {
 struct Allocation {
     std::vector<uint8_t> gpu, cpu;
@@ -84,11 +88,29 @@ void wait_value(uint64_t) {
     waits++;
     for(auto& a:allocations) if(a->copied&&!a->destroyed){a->completed=true;if(coherent&&a->host)a->cpu=a->gpu;}
 }
-void write_png(const char*,const uint8_t* p,uint32_t w,uint32_t h){png.assign(p,p+(size_t)w*h*4);}
+std::string png_path;
+void write_png(const char* path,const uint8_t* p,uint32_t w,uint32_t h){png_path=path;png.assign(p,p+(size_t)w*h*4);}
+std::optional<std::string> env_path(const char* name){const char* v=std::getenv(name);return v?std::optional<std::string>(v):std::nullopt;}
 int _mkdir(const char*){return 0;}
+#ifdef _WIN32
+int _wmkdir(const wchar_t*){return 0;}
+#endif
 #include "cut/dump_full_barrier.inc"
 } // namespace mkwvk
+bool raw_opened=false;   // (the raw file's open, recorded: a path cut by the buffer must never reach it)
+FILE* raw_open(const char* path,const char* mode){raw_opened=true;return fopen(path,mode);}
+#ifdef _WIN32
+FILE* raw_wopen(const wchar_t* path,const wchar_t* mode){raw_opened=true;return _wfopen(path,mode);}
+#define _wfopen raw_wopen
+#else
+#define fopen raw_open
+#endif
 #include "cut/dump_source.inc"
+#ifdef _WIN32
+#undef _wfopen
+#else
+#undef fopen
+#endif
 } // namespace mkwvk
 namespace mkwvk {
 void consume_dump(bool burst_open) {
@@ -107,6 +129,15 @@ template<class T> void upload(const std::vector<T>& v) {
 static int run_one(const std::string& which,bool coh,bool imp) {
     using namespace mkwvk;
     dir=".";
+    if(which.starts_with("long-path")) {   // (the formatted name, at and past the 1024-byte buffer)
+        // The name snprintf makes: dir "/" %03d seq "_" what " #" id "_" %llx gpu ".png"; seq 0, id 1, gpu 0 here, so
+        // the folder is as long as the wanted name less the rest: 1023 is the last that fits a 1024-byte buffer.
+        const int fixed=1+3+1+(int)(which+" #1").size()+1+1+4;
+        const int dirlen=which=="long-path-fit"?900:which=="long-path-over"?1100:which=="long-path-utf8"?1024:
+                         (which=="long-path-at"?1023:1024)-fixed;
+        dir=std::string(dirlen,'a');
+        if(which=="long-path-utf8") dir[dir.size()-2]='\xc3',dir[dir.size()-1]='\xa9';   // (é, cut after its first byte)
+    }
     coherent=coh;implicit_host=imp;
     Texture t;t.image=reinterpret_cast<VkImage>(1);
     const auto cmd=reinterpret_cast<VkCommandBuffer>(1);
@@ -174,6 +205,17 @@ static int run_one(const std::string& which,bool coh,bool imp) {
         require(lines[0].find(which=="ssbo"?"[7]=0x3":"[16383]=0x3")!=std::string::npos,"buffer tail visible");
     } else if(which=="stats") {
         require(png.empty() && lines.size()==1 && lines[0].find("mean 0.375 0.375 0.875 1")!=std::string::npos,"statistics-only values");
+    } else if(which.starts_with("long-path")) {
+        if(which=="long-path-fit" || which=="long-path-at") {
+            require(!png.empty() && png_path.starts_with(dir+"/") && png_path.ends_with(".png"),"a path that fits is written whole");
+            if(which=="long-path-at") require(png_path.size()==1023,"the name at the buffer's edge is 1023 bytes, whole");
+        } else {
+            require(png.empty(),"a path cut by the buffer writes no PNG");
+            require(!lines.empty() && lines.back().find("path too long")!=std::string::npos,"the cut path is reported");
+            if(which=="long-path-cut" || which=="long-path-raw")
+                require(lines.back().find("path too long (1024 bytes")!=std::string::npos,"the name past the edge is exactly 1024 bytes");
+            if(which=="long-path-raw") require(!raw_opened,"a raw file is not opened for a cut path");
+        }
     } else {
         require(png==expected,"actual typed dump output");
         if(which=="nan-inf")require(lines[0].find("NaN 1, Inf 1 of 3")!=std::string::npos,"NaN/Inf statistics");
@@ -204,7 +246,8 @@ static int run_case(const char* name) {
 
 TEST_CASE("dump readback: typed output, cache and domain controls, wait and cleanup") {
     const char* cases[] = {"float", "uint", "sint", "nan-inf", "d16", "d24", "d32", "depth-scaled", "rgb9e5", "ssbo",
-                           "ssbo-tail", "raw", "stats", "empty"};
+                           "ssbo-tail", "raw", "stats", "empty", "long-path-fit", "long-path-over", "long-path-utf8",
+                           "long-path-at", "long-path-cut", "long-path-raw"};
     for (const char* c : cases)
         for (int coherent : {1, 0})
             for (int implicit : {1, 0}) {
@@ -212,7 +255,7 @@ TEST_CASE("dump readback: typed output, cache and domain controls, wait and clea
                 ScopedEnv d0("RX_VK_DUMP", nullptr), d1("RX_VK_DUMP_DIR", nullptr), d2("RX_VK_DUMP_PIXELS", nullptr);
                 ScopedEnv w("RX_VK_DUMP_W", "16");
                 ScopedEnv e9("RX_VK_DUMP_9E5", which == "rgb9e5" ? "1" : nullptr);
-                ScopedEnv raw("RX_VK_DUMP_RAW", which == "raw" ? "1" : nullptr);
+                ScopedEnv raw("RX_VK_DUMP_RAW", which == "raw" || which == "long-path-raw" ? "1" : nullptr);
                 ScopedEnv nopng("RX_VK_DUMP_NOPNG", which == "stats" ? "1" : nullptr);
                 const std::string name = which + ":" + std::to_string(coherent) + ":" + std::to_string(implicit);
                 CAPTURE(name);

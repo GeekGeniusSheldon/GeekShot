@@ -19,7 +19,9 @@
 #undef max
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace mkwvk {
@@ -99,6 +101,28 @@ inline std::string log_path(const char* name) { return game_sub_path(organized_g
 /// --user names, else beside the game), "" when it has none (no file: every row at its default). Without the host (a tool), the
 /// game folder's. vk_main.cpp. The build's compile_shaders= stays in the game folder's file (vk_draw.cpp compile_all)
 std::string options_path();
+/// An environment variable as a UTF-8 path: on Windows read through the wide environment (_wgetenv), never the ANSI
+/// code page, so a folder whose name is outside it is still the folder named; the bytes as they are elsewhere. Unset
+/// when the variable is not there (an empty one is empty, not unset).
+inline std::optional<std::string> env_path(const char* name) {
+#ifdef _WIN32
+    // (a value that is not valid UTF-16, or no memory for the conversion: as unset, where the reader then takes its
+    // other source; the narrow read this replaces could only fail, never end the caller)
+    try {
+        const std::wstring wname(name, name + std::strlen(name));
+        const wchar_t* value = _wgetenv(wname.c_str());
+        if (!value) return std::nullopt;
+        const auto bytes = std::filesystem::path(value).u8string();
+        return std::string(bytes.begin(), bytes.end());
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+#else
+    const char* value = std::getenv(name);
+    if (!value) return std::nullopt;
+    return std::string(value);
+#endif
+}
 /// The game folder as a path, game_module_path's rule. On Windows from GetModuleFileNameW: a folder with characters outside
 /// the ANSI code page, or longer than kPathCap, is still the right one (open it with std::filesystem or the streams)
 inline std::filesystem::path game_dir_path() {

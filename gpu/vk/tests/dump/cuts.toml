@@ -42,6 +42,10 @@ parts = [
   { block = "bool write_png(" },
 ]
 
+[shot_directory]
+source = "gpu/vk/vk_replay.cpp"
+block = "const char* shot_directory()"
+
 [png_announce]
 source = "gpu/vk/vk_replay.cpp"
 between = ["thread_stack::thread([px, path, at_present] {\n", "            }).detach();"]

@@ -6,6 +6,7 @@
 #include <string_view>
 #include <condition_variable>
 #include <filesystem>
+#include <optional>
 #include <utility>
 #include <sys/stat.h>
 using VkCommandBuffer = int;
@@ -120,6 +121,12 @@ const char* test_getenv(std::string_view name) {
     if (name == "RX_VK_SHOT_GO") return "shot.go";
     return nullptr;
 }
+namespace mkwvk {   // (vk_paths.h is not in this cut: its env_path, over the test's environment)
+std::optional<std::string> env_path(const char* name) {
+    const char* v = test_getenv(name);
+    return v ? std::optional<std::string>(v) : std::nullopt;
+}
+}  // namespace mkwvk
 #define getenv test_getenv
 #include "cut/shot_admission.inc"
 #undef getenv

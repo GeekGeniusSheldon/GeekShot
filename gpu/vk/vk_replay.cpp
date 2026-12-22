@@ -6908,14 +6908,22 @@ static bool write_png_file(const char* path, const uint8_t* rgba, uint32_t w, ui
         static std::atomic<uint64_t> next{0};
         std::string temporary;
         std::filesystem::path staged;
+#ifdef _WIN32
+        // The path is UTF-8 whatever this process's narrow CRT reads (the ANSI code page on Windows): every caller
+        // opens, publishes and cleans up through the wide path there, the mod API's full shot included. The
+        // destination is made first, so a path that cannot be converted leaves no temporary file behind.
+        std::filesystem::path destination;
+        if (!complete) destination = std::filesystem::path(std::u8string(path, path + std::strlen(path)));
+#endif
         FILE* f = nullptr;
         for (int attempt = 0; attempt < 128; attempt++) {
             temporary = std::string(path) + ".part." + std::to_string(next.fetch_add(1, std::memory_order_relaxed));
-            // A paired bridge request carries UTF-8 even when this process's narrow CRT does not.
-            if (complete) staged = std::filesystem::path(std::u8string(temporary.begin(), temporary.end()));
 #ifdef _WIN32
-            f = complete ? _wfopen(staged.c_str(), L"wbx") : fopen(temporary.c_str(), "wbx");
+            staged = std::filesystem::path(std::u8string(temporary.begin(), temporary.end()));
+            f = _wfopen(staged.c_str(), L"wbx");
 #else
+            // (a paired bridge request carries UTF-8: only its path is needed here)
+            if (complete) staged = std::filesystem::path(std::u8string(temporary.begin(), temporary.end()));
             f = fopen(temporary.c_str(), "wbx");
 #endif
             if (f || errno != EEXIST) break;
@@ -6958,7 +6966,7 @@ static bool write_png_file(const char* path, const uint8_t* rgba, uint32_t w, ui
         if (ok) {
             phase = "publish";
 #ifdef _WIN32
-            ok = MoveFileExA(temporary.c_str(), path, MOVEFILE_REPLACE_EXISTING) != 0;
+            ok = MoveFileExW(staged.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
             if (!ok) error = GetLastError();
 #else
             ok = rename(temporary.c_str(), path) == 0;
@@ -6967,7 +6975,7 @@ static bool write_png_file(const char* path, const uint8_t* rgba, uint32_t w, ui
         }
         if (!ok) {
 #ifdef _WIN32
-            const int removed = complete ? _wremove(staged.c_str()) : remove(temporary.c_str());
+            const int removed = _wremove(staged.c_str());
 #else
             const int removed = remove(temporary.c_str());
 #endif
@@ -6976,7 +6984,7 @@ static bool write_png_file(const char* path, const uint8_t* rgba, uint32_t w, ui
         }
         return true;
     } catch (const std::exception&) {
-        return failed("encoding allocation");
+        return failed("path conversion or encoding allocation");
     }
 }
 
@@ -7562,8 +7570,9 @@ uint64_t pause_marker = 0;   // display visit recorded with the first native pau
 thread_local uint64_t present_pause_display = 0;   // visit already in the picture, zero for presenter fallback
 
 const char* shot_directory() {
-    static const char* dir = getenv("RX_VK_SHOTS");
-    return dir;
+    // (UTF-8 on Windows whatever the ANSI code page, the way every caller of the PNG writer takes a path)
+    static const std::optional<std::string> dir = mkwvk::env_path("RX_VK_SHOTS");
+    return dir ? dir->c_str() : nullptr;
 }
 
 // Before the first native pause draw, or at present if there was none. Sample the file trigger

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
+#include "vk_paths.h"   // (env_path: a folder from the environment as UTF-8, not through the ANSI code page)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -231,7 +233,14 @@ void write_item(Item& it) {
     if (no_png) return;
     // (RX_VK_DUMP_RAW: float pictures also as raw RGBA32F)
     char path[1024];
-    snprintf(path, sizeof path, "%s/%03d_%s_%llx.png", dir.c_str(), it.seq, it.what.c_str(), (unsigned long long)it.gpu);
+    const int path_len = snprintf(path, sizeof path, "%s/%03d_%s_%llx.png", dir.c_str(), it.seq, it.what.c_str(),
+                                 (unsigned long long)it.gpu);
+    const bool path_fits = path_len > 0 && (size_t)path_len < sizeof path;   // (a cut path is no file's name)
+    if (!path_fits) {
+        logf("vk: dump %03d %s: path too long (%d bytes for %d): no file written", it.seq, it.what.c_str(), path_len,
+             (int)sizeof path);
+        return;
+    }
     for (char* c = path + dir.size() + 1; *c; c++)
         if (*c == ' ' || *c == ':' || *c == '/' || *c == '\\') *c = '_';
     write_png(path, rgba.data(), it.w, it.h);
@@ -239,7 +248,17 @@ void write_item(Item& it) {
     if (raw && it.kind == KIND_FLOAT) {
         std::string rp(path);
         rp.replace(rp.size() - 4, 4, ".f32");
-        if (FILE* f = fopen(rp.c_str(), "wb")) {
+#ifdef _WIN32
+        FILE* f = nullptr;
+        try {
+            f = _wfopen(std::filesystem::path(std::u8string(rp.begin(), rp.end())).c_str(), L"wb");
+        } catch (const std::exception&) {
+            f = nullptr;   // (no file, as the narrow open failed for a name it could not read)
+        }
+#else
+        FILE* f = fopen(rp.c_str(), "wb");
+#endif
+        if (f) {
             fwrite(&it.w, 4, 1, f), fwrite(&it.h, 4, 1, f);
             fwrite(it.map, 16, n, f);
             fclose(f);
@@ -275,9 +294,16 @@ void dump_present(int64_t presents) {
     for (size_t i = 0; i < targets.size(); i++)
         if (targets[i] == presents) armed_until = presents + counts[i];
     seq = 0;
-    const char* base = getenv("RX_VK_DUMP_DIR") ? getenv("RX_VK_DUMP_DIR") : getenv("RX_VK_SHOTS");
-    dir = std::string(base ? base : ".") + "/dump_" + std::to_string(presents);
+    // (the folder as UTF-8, as the PNG writer takes a path: the wide environment, not the ANSI code page)
+    std::string base = ".";
+    if (const auto d = env_path("RX_VK_DUMP_DIR")) base = *d;
+    else if (const auto s = env_path("RX_VK_SHOTS")) base = *s;
+    dir = base + "/dump_" + std::to_string(presents);
+#ifdef _WIN32
+    _wmkdir(std::filesystem::path(std::u8string(dir.begin(), dir.end())).c_str());
+#else
     _mkdir(dir.c_str());
+#endif
     logf("vk: dumping the frame after present %lld to %s", (long long)presents, dir.c_str());
 }
 

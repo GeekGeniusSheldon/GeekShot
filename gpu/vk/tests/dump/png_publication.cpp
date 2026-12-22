@@ -38,17 +38,25 @@ int png_rename(const char* from,const char* to){
     std::lock_guard lk(mu);if(mode=="publish-failure"){errno=EACCES;return -1;}
     files[to]=std::move(files.at(from));files.erase(from);return 0;
 }
-[[maybe_unused]] int png_move(const char* from,const char* to,unsigned){return png_rename(from,to)==0;}
 [[maybe_unused]] unsigned png_last_error(){return 5;}
 #ifndef MOVEFILE_REPLACE_EXISTING
 #define MOVEFILE_REPLACE_EXISTING 1
+#endif
+#ifdef _WIN32
+// (the writer takes UTF-8 as wide paths on Windows: the stand-ins spell them back as the fake file system's names)
+static std::string narrow(const wchar_t* text){const auto bytes=std::filesystem::path(text).u8string();return std::string(bytes.begin(),bytes.end());}
+static FILE* png_wopen(const wchar_t* name,const wchar_t* access){return png_open(narrow(name).c_str(),narrow(access).c_str());}
+static int png_wremove(const wchar_t* name){return png_remove(narrow(name).c_str());}
+static int png_wmove(const wchar_t* from,const wchar_t* to,unsigned){return png_rename(narrow(from).c_str(),narrow(to).c_str())==0;}
+#define _wfopen png_wopen
+#define _wremove png_wremove
+#define MoveFileExW png_wmove
 #endif
 #define fopen png_open
 #define fwrite png_write
 #define fclose png_close
 #define remove png_remove
 #define rename png_rename
-#define MoveFileExA png_move
 #define GetLastError png_last_error
 #include "cut/png_writer.inc"
 #undef fopen
@@ -56,8 +64,12 @@ int png_rename(const char* from,const char* to){
 #undef fclose
 #undef remove
 #undef rename
-#undef MoveFileExA
 #undef GetLastError
+#ifdef _WIN32
+#undef _wfopen
+#undef _wremove
+#undef MoveFileExW
+#endif
 const uint32_t kShotW=257,kShotH=251;
 void announce(std::shared_ptr<std::vector<uint8_t>> px, std::string path, long long at_present) {
 #include "cut/png_announce.inc"
