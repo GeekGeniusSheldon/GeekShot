@@ -590,6 +590,10 @@ pub(crate) unsafe fn hos_input_taken() -> c_int {
     with(|h| c_int::from(h.input_taken || h.ui_focus))
 }
 
+pub(crate) unsafe fn hos_pads_taken() -> c_int {
+    with(|h| c_int::from((h.input_taken || h.ui_focus) && !h.popout_focus))
+}
+
 /// Every key reads up while the player's input is taken.
 pub(crate) unsafe fn hos_key_down(vk: c_int) -> c_int {
     with(|h| c_int::from(h.keys.get(&vk).is_some_and(|d| *d && !(h.input_taken || h.ui_focus))))

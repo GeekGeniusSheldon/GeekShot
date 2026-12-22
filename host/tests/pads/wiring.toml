@@ -37,7 +37,7 @@ has = ["controlled += hos_headset_pads(&raw, s);", "return env ? !env_value_off(
        "hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);",
        "const int r2 = hos_headset_hookshot(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &fell);",
        "        const int n = hos_sdl_pads(&raw, s, &deck_builtin, &r2, &touch);\n        pads_r2_seen = r2, pads_touch_seen = touch;",
-       "            *buttons |= pb | pads_touch_buttons();",
+       "            *buttons |= pads_touch_buttons();",
        "    *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */",
        "                                                : input_source == HS_SOURCE_BEHIND;",
        "HOS_SETTING(hookshot_cancel, 0), menu_open || fell);",
@@ -48,7 +48,7 @@ has = ["controlled += hos_headset_pads(&raw, s);", "return env ? !env_value_off(
        "(void)hos_headset_hookshot(0, 0, HS_SOURCE_NONE, 0, &fell);",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_BRIDGE;",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_SCRIPT;",
-       "pads_read(&pb, ps, NULL);\n            pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);\n            input_source = HS_SOURCE_BEHIND;",
+       "pads_read(&pb, ps, deck_builtin_input);\n    pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);", "input_source = HS_SOURCE_BEHIND;\n            pads_for_game(buttons, stick, ps, NULL);",
        "input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */"]
 why = "the controllers are one more pad before the player's mapping, play the game's vibration and its stop, and their right trigger's pull is the Hookshot's squeeze where their ZR reaches the game"
 

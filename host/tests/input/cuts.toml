@@ -49,7 +49,19 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
          {block = "static uint64_t flight_climb("}, {block = "static int flight_takes_input("},
-         {block = "static void read_input("}]
+         {block = "static uint64_t pads_for_game("}, {block = "static void read_input("}]
+
+[[input_hid_read.mutant]]
+name = "a key typed in a pop-out window reaches the game"
+replace = [["    return front && !hos_popout_focused();", "    return front;"]]
+
+[[input_hid_read.mutant]]
+name = "a click in a pop-out window takes the controller from the game"
+replace = [["    if (hos_popout_focused()) return 1;\n", ""]]
+
+[[input_hid_read.mutant]]
+name = "the controller behind another window reaches the game over the Insert menu"
+replace = [["    const int menu = hos_input_held();\n    uint64_t next_after", "    const int menu = 0;\n    uint64_t next_after"]]
 
 [[input_hid_read.mutant]]
 name = "the touchpad's press not given"
@@ -189,7 +201,7 @@ replace = [["(zr_item != RENHDRUM_ITEM_BOW && zr_item != RENHDRUM_ITEM_AIM_TOOL)
 
 [aim_pad_block]
 source = "host/nn_hid.c"
-block = "{   /* (longshot) while the Insert menu is open the pads are its own"
+block = "static uint64_t pads_for_game("
 
 # (test_alt_enter: Enter hidden under Alt; the window procedures' Alt cases, each alone)
 [alt_syschar_game]
@@ -549,7 +561,7 @@ replace = [["(uint64_t)kind << 32", "(uint64_t)(kind == PAD_PLAYER_GIVEN ? PAD_P
 
 [walk_read_input]
 source = "host/nn_hid.c"
-block = "static void read_input("
+parts = [{block = "static uint64_t pads_for_game("}, {block = "static void read_input("}]
 
 [[walk_read_input.mutant]]
 name = "the movement keys never walk"

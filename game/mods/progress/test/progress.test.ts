@@ -2285,6 +2285,44 @@ export default {
     assert.ok(!shows(`map:${VALLEY}_00`), "the adult's no longer");
   },
 
+  // (Longshot 4.2, a player with the window popped out on a second screen: Link played on, his arrow stayed where it was
+  //  until the window was clicked)
+  "the Map tab open follows Link as he walks and turns, and his area as he leaves it, no line changing": async (game, assert) => {
+    valley(game);
+    game.setPlayer({ position: { x: 0, y: 0, z: 25 } });
+    game.camera.set({ position: { x: 0, y: 3, z: 30 }, target: { x: 0, y: 1, z: 25 } });
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    await drawn(game);
+    const arrow = (): UiTreeNode | undefined =>
+      game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path"));
+    const at = (): [number, number] => {
+      const b = game.ui.layout(arrow()!), [p] = game.ui.findAll({ kind: "Image" }), m = game.ui.layout(p);
+      return [(b.x + 32 - m.x) / m.width, (b.y + 16 - m.y) / m.height];
+    };
+    const tip = (): number[] => (game.ui.canvas(arrow()!).find((d) => d.op === "path")!.points as unknown[]).flat() as number[];
+    const near = (a: number[], b: number[], within: number): boolean => a.every((x, i) => Math.abs(x - b[i]) < within);
+    assert.ok(near(at(), [0.5, 0.875], 0.01), `Link where he was: ${at()}`);
+    // (he walks ten metres right and twenty up the picture, and looks to its right)
+    game.setPlayer({ position: { x: 10, y: 0, z: 5 } });
+    game.camera.set({ position: { x: 5, y: 3, z: 5 }, target: { x: 10, y: 1, z: 5 } });
+    await game.frames(15);
+    assert.ok(near(at(), [0.75, 0.375], 0.01), `where he walked: ${at()}`);
+    assert.ok(near(tip().slice(0, 2), [45, 16], 0.05), `turned right: ${tip().slice(0, 2)}`);
+    const still = game.ui.commits;
+    await game.frames(60);
+    assert.equal(game.ui.commits, still, "standing still, nothing drawn again");
+    game.enterMap("LakeHylia_Adult");
+    await game.frames(READ);
+    assert.ok(!arrow(), "gone from the valley's map");
+    const shown = game.ui.text(), lake = shown.indexOf("Lake Hylia"), left = shown.indexOf("Gerudo Valley");
+    assert.ok(lake >= 0 && (left < 0 || lake < left), "his area first, the lake: " + shown.slice(0, 400));
+  },
+
   // (HumanBean, 16/12: the pages turning on their own by default were in the way; off by default, a key turns them)
   "the side panel's pages stay put by default, and it goes at its 8 s": async (game, assert) => {
     await kakariko(game);

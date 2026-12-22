@@ -782,7 +782,7 @@ impl Tools {
 
         if !returning {
             let dt = (elapsed as f32 * 1e-9).min(0.05);
-            let desired = if host_sys::input::input_taken() || free_camera() {
+            let desired = if host_sys::input::pads_taken() || free_camera() {
                 [0.0; 3]
             } else {
                 steer(host_sys::input::flight_axes(), key_axis("PageUp", "PageDown"), camera_right())
@@ -1318,7 +1318,7 @@ impl FreeCamera {
         }
         self.last_tick = now;
         let dt = if elapsed > 0 && elapsed < 100_000_000 { elapsed as f64 * 1e-9 } else { 0.0 };
-        let control = !host_sys::input::input_taken();
+        let control = !host_sys::input::pads_taken();
         let (input, height) = if control { host_sys::input::free_camera_axes() } else { (0, 0) };
         let axis = |shift: u32| f64::from((input >> shift) as i16) / 32767.0;
         if control {

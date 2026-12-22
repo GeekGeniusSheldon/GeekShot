@@ -88,12 +88,10 @@ typedef int64_t LONG64;   /* (the chords' word: read_input's pad block sets it, 
 static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
 #include "cut/input_pad_player.inc"
 static void ff_pad_poll(uint64_t raw) { (void)raw; }   /* (nn_hid.c's Fast-forward toggle: a poll's trigger presses; its latch is host/tests/input/fast_forward_toggle.c's) */
-static void game_pads(uint64_t *buttons, int32_t stick[4]) {
-    uint64_t down = 0;
-    int deck_builtin_input = 0;
-    (void)deck_builtin_input;
 #include "cut/aim_pad_block.inc"
-    (void)down;
+static void game_pads(uint64_t *buttons, int32_t stick[4]) {
+    int32_t ps[4] = {0};
+    pads_for_game(buttons, stick, ps, NULL);
 }
 static uint64_t game(int32_t stick[4]) {
     now_ns += 16000000;   /* (past pads_read's 2 ms cache) */

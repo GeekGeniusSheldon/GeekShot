@@ -44,6 +44,13 @@ pub const PRESSES_A_FRAME: u32 = 64;
 /// Rumbles of one mod in one second (more are dropped, not refused).
 pub const RUMBLES_A_SECOND: u32 = 10;
 
+/// What of an action was held from while the input was not the game's: no press by it until let go.
+#[derive(Clone, Copy, Default)]
+struct Waits {
+    key: bool,
+    pad: bool,
+}
+
 struct Action {
     key: String,
     /// Its controller chord as the setting keeps it (`binds::chord`'s text; `""` none).
@@ -59,8 +66,7 @@ struct Action {
     consume: bool,
     held: bool,
     by_pad: bool,
-    /// Its key or chord held from while the input was not the game's: no press until let go.
-    wait_up: bool,
+    wait_up: Waits,
     pressed_once: bool,
     /// Its key or chord held at the last step, taken or not (a press while taken: its edge).
     down: bool,
@@ -516,7 +522,9 @@ impl Services {
                 .inputs_pressing(pad.filter(|p| p.connected).map_or(0, |p| host_sys::input::hid_from_api(p.buttons))),
         } & binds::chord::INPUTS;
         let mut menu_inputs = None;
+        // (a popped-out window with the keyboard leaves the controllers to the game: each has its own)
         let taken = host_sys::input::input_taken();
+        let pads_taken = host_sys::input::pads_taken();
         // (Shift+F8 reloads every folder mod: an action on F8 is not held while Shift is)
         let shift = host_sys::input::key_down("Shift") == Some(true);
         let mut fired: Vec<(EventId, Handle)> = Vec::new();
@@ -550,10 +558,11 @@ impl Services {
                 host_sys::log::info(&format!(
                     "mods: {owner}: action {}'s key {} seen (a tap {tapped}, held {held_key}, the input taken {taken}; \
                      the action held {}, waiting for a let-go {})",
-                    a.setting, a.key, a.held, a.wait_up
+                    a.setting, a.key, a.held, a.wait_up.key
                 ));
             }
-            if taken && ((down && !a.down) || (tapped && !a.down)) {
+            let down_taken = (taken && held_key) || (pads_taken && by_chord);
+            if !a.down && (down_taken || (taken && tapped)) {
                 host_sys::log::info(&format!(
                     "mods: {owner}: action {} pressed while the input is taken: its window's closeOn asked",
                     a.setting
@@ -562,18 +571,16 @@ impl Services {
             }
             a.down = down;
             let by_key = !taken && held_key;
-            let by_pad = !taken && by_chord;
+            let by_pad = !pads_taken && by_chord;
             // (only a key or chord held while taken waits for its let-go: a scripted run's unfocused window reads
             // taken at every frame no bridge key is held, and an action whose key was up all that while fires at once)
-            if taken && down {
-                a.wait_up = true;
-            } else if !taken && a.wait_up && !by_key && !by_pad {
-                a.wait_up = false;
-            }
-            a.by_pad = by_pad && !a.wait_up;
-            let held = (by_key && !a.wait_up) || a.by_pad;
+            // (each by itself: a key held in a popped-out window never keeps the chord from the controller)
+            a.wait_up.key = held_key && (taken || a.wait_up.key);
+            a.wait_up.pad = by_chord && (pads_taken || a.wait_up.pad);
+            a.by_pad = by_pad && !a.wait_up.pad;
+            let held = (by_key && !a.wait_up.key) || a.by_pad;
             // (a tap no frame saw held: pressed and released at once, both this frame)
-            if !taken && tapped && !held && !a.held && !a.wait_up {
+            if !taken && tapped && !held && !a.held && !a.wait_up.key {
                 log_first(a, owner, true);
                 fired.push((EventId::ActionPressed, h));
                 fired.push((EventId::ActionReleased, h));
@@ -816,7 +823,7 @@ impl InputApi for Services {
                 consume,
                 held: false,
                 by_pad: false,
-                wait_up: false,
+                wait_up: Waits::default(),
                 pressed_once: false,
                 down: false,
                 setting: setting.to_owned(),
@@ -1187,7 +1194,7 @@ mod tests {
                     consume: false,
                     held: false,
                     by_pad: false,
-                    wait_up: false,
+                    wait_up: Waits::default(),
                     pressed_once: false,
                     down: false,
                     setting: "open".into(),
@@ -1241,7 +1248,7 @@ mod tests {
                     consume: false,
                     held: false,
                     by_pad: false,
-                    wait_up: false,
+                    wait_up: Waits::default(),
                     pressed_once: false,
                     down: false,
                     setting: setting.into(),
@@ -1297,7 +1304,7 @@ mod tests {
                     consume: false,
                     held: false,
                     by_pad: false,
-                    wait_up: false,
+                    wait_up: Waits::default(),
                     pressed_once: false,
                     down: false,
                     setting: setting.into(),
@@ -1331,6 +1338,42 @@ mod tests {
         let mut e = Fired::default();
         s.input_step(&main, &mut e);
         assert_eq!(e.0, [(EventId::ActionPressed as u16, h)], "both sticks' presses held: pressed");
+    }
+
+    #[test]
+    fn a_popped_out_window_with_the_keyboard_leaves_the_actions_their_chords_not_their_keys() {
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        for slot in [4, 5] {
+            binds::bind(Set::Pad, slot, 0, slot + 3);
+        }
+        running(&mut s, "system/progress");
+        let chord = action_on_pad(&mut s, "system/progress", "progress_open", "ls+rs");
+        let key = action_on(&mut s, "system/progress", "progress_mark", "P");
+        // (the chord's action on P too: the key held in the window does not keep the chord from it)
+        for (h, _, a) in s.input.get_mut().actions.iter_mut() {
+            if h == chord {
+                a.key = "P".into();
+            }
+        }
+        fake::set_ui_focus(true);
+        fake::set_popout_focus(true);
+        fake::set_key("P", true);
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert!(e.0.is_empty(), "P typed in the window: its own");
+        fake::set_pad_raw(Some(1 << 7 | 1 << 8));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, chord)], "the controller's chord: pressed");
+        fake::set_key("P", false);
+        s.input_step(&main, &mut e);
+        fake::set_ui_focus(false);
+        fake::set_popout_focus(false);
+        fake::set_key("P", true);
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0.last(), Some(&(EventId::ActionPressed as u16, key)), "the game's window in front: its key");
     }
 
     /// A mod that runs and holds `input.read`, so the player's reads are watched.

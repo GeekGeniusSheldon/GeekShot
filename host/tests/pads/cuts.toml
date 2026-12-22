@@ -50,7 +50,7 @@ replace = [["pads_r2_seen = r2, pads_touch_seen = touch;", "pads_r2_seen = r2;"]
 
 [pads_menu_block]
 source = "host/nn_hid.c"
-block = "{   /* (longshot) while the Insert menu is open the pads are its own"
+block = "static uint64_t pads_for_game("
 
 [pads_headphones]
 source = "host/hos_sdl.c"

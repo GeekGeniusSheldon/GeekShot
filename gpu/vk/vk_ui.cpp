@@ -672,7 +672,7 @@ static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool wai
 
 bool ui_captures_input() {
     const uint32_t a = asked.load(std::memory_order_relaxed);
-    return (a & MKW_UI_OUT_FOCUS) && !(a & MKW_UI_OUT_PASS_INPUT);
+    return (a & MKW_UI_OUT_FOCUS) && !(a & (MKW_UI_OUT_PASS_INPUT | MKW_UI_OUT_LEAVES_PAD));
 }
 bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_TEXT) != 0; }
 
@@ -855,6 +855,7 @@ void ui_tick() {
     last_tick = now;
     // (the pop-out windows, input updated in version 99: those the last present asked opened, closed or sized by the
     //  host, and what the shown ones did since; their pictures read back since shown. Not headless: no desktop)
+    const uint32_t raw = host->pad_raw ? host->pad_raw() : 0;   // (the controller, read once: whose it is and what it does)
     const bool pop_host = !dev.offscreen && host->popouts && host->popout_show && host->popouts_able;
     const MkwVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
     MkwUiPopoutIn pop_in[8];
@@ -867,6 +868,11 @@ void ui_tick() {
             if (g.pointer_in && !pop_ptr) pop_ptr = &g;
             if (g.focused && !pop_focus) pop_focus = &g;
         }
+        static ui_keys::PopoutFocus pop_keeps;
+        const bool used = pop_focus && (pop_focus->pressed || pop_focus->nkeys || pop_focus->nrepeats || pop_focus->ntext);
+        if (!pop_keeps.tick(pop_focus ? pop_focus->key : 0, raw, used,
+                            (last & (MKW_UI_OUT_TEXT | MKW_UI_OUT_LISTENS)) != 0))
+            pop_focus = nullptr;
         for (auto it = pop_draws.begin(); it != pop_draws.end();) {   // (a window no longer shown: its picture let go)
             bool shown = false;
             for (uint32_t i = 0; i < pop_ngot; i++) shown |= pop_got[i].key == it->first;
@@ -961,15 +967,16 @@ void ui_tick() {
         // (the keyboard's state as the system has it)
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
         if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= MKW_UI_IN_CTRL;
-        const bool ours = hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus;
+        // (LEAVES_PAD: the last focus was a popped-out window's, gone since)
+        const bool ours = hosting || ((last & MKW_UI_OUT_FOCUS) && !(last & MKW_UI_OUT_LEAVES_PAD)) || pop_focus;
         const bool pass = ours && (last & MKW_UI_OUT_PASS_INPUT) && !(last & MKW_UI_OUT_TEXT);
-        const uint32_t raw = host->pad_raw ? host->pad_raw() : 0, press = raw & ~pad_held;
+        const uint32_t press = raw & ~pad_held;
         pad_held = raw;
         uint32_t ways = 0;
         const uint32_t way_press = menu_ways.tick(raw, modal, &ways);
-        if (ours && !pass) {
-            // the controller: its D-pad, and its left stick in the Insert menu (held: repeated as the menu's), the buttons
-            // chosen for Confirm and Back, and the shoulders
+        if (ours && !pass && !pop_focus) {
+            // the controller (never a popped-out window's: the game's): its D-pad, and its left stick in the Insert menu
+            // (held: repeated as the menu's), the buttons chosen for Confirm and Back, and the shoulders
             const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
                 const bool pressed = (way_press >> i & 1) != 0;
@@ -981,6 +988,8 @@ void ui_tick() {
             if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_PREV;
             if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_NEXT;
             if (press) pad_last = true;
+        }
+        if (ours && !pass) {
             if (pop_focus) {
                 // a popped-out window has the system's focus: its own window's keys and text (the game window has none)
                 popout_keys(in, keys, repeats, typed, *pop_focus, last);

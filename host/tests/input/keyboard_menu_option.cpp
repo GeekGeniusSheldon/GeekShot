@@ -14,6 +14,7 @@ static int row_mode, pending_key, menu_key = VK_INSERT;   /* (Controls > Keyboar
 #define SETTING_menu_shortcut menu_key
 #define HOS_SETTING(field, otherwise) ((void)(otherwise), SETTING_##field)
 static int hos_input_held() { return 0; }
+int hos_popout_focused() { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 #include "cut/kmo_policy.inc"
 static int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
 static void hos_vk_note_key_press(unsigned key) { pending_key = (int)key; }

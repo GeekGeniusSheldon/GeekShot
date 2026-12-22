@@ -395,6 +395,8 @@ unsafe extern "C" {
     pub fn hos_hid_tap(presses: *const c_char);
     /// 1 while the player's input is not the game's (the Insert menu is open, or another window is in front).
     pub fn hos_input_taken() -> c_int;
+    /// hos_input_taken for the controllers: 0 too while a pop-out window of the game's has the keyboard.
+    pub fn hos_pads_taken() -> c_int;
     /// 1 while the key of this Windows key code (1 to 255) is down for the game; 0 while the input is not the game's.
     pub fn hos_key_down(vk: c_int) -> c_int;
     /// 1 while the key is down, the input the game's or not.
@@ -852,6 +854,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_prompts_face() -> c_int { 0 }
     pub unsafe extern "C" fn hos_hid_tap(_: *const c_char) {}
     pub unsafe extern "C" fn hos_input_taken() -> c_int { 0 }
+    pub unsafe extern "C" fn hos_pads_taken() -> c_int { 0 }
     pub unsafe extern "C" fn hos_key_down(_: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_key_held(_: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_key_take_presses(_: *mut u8) {}

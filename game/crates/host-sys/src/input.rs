@@ -294,6 +294,13 @@ pub fn input_taken() -> bool {
     unsafe { crate::host::hos_input_taken() != 0 }
 }
 
+/// [`input_taken`] for the controllers: they stay the game's while a window popped out beside it has the keyboard.
+#[must_use]
+pub fn pads_taken() -> bool {
+    // SAFETY: reads the host's flags.
+    unsafe { crate::host::hos_pads_taken() != 0 }
+}
+
 /// A rumble on the player's controller, strength 0 to 1 (held there; a value that is no number is none), for
 /// `ms` (0 or less ends one), over the game's own, which resumes after it (`hos_rumble_mod`).
 pub fn rumble(strength: f64, ms: i32) {

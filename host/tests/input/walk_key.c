@@ -302,4 +302,5 @@ int main(int argc, char **argv) {
     if (!fails) printf("PASS %s\n", mode);
     return fails != 0;
 }
+int hos_popout_focused(void) { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 int hos_headset_live(void) { return 0; }   /* (host/headset_pad.c: no headset) */

@@ -15,6 +15,7 @@ static int game_setting_get(const char *key) {
 static void game_setting_set(const char *key, int v) { if (!strcmp(key, "no-clip_flight")) row = v; }
 static int game_flight_shortcut_ready(void) { return ready; }
 static int game_in_front(void) { return 1; }
+int hos_popout_focused(void) { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 static int notes, menu_screen;
 static int game_note_wait(void) { return notes; }
 static int game_menu_screen_up(void) { return menu_screen; }

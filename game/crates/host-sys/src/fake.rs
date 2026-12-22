@@ -82,6 +82,7 @@ struct Host {
     key_taps: std::collections::HashSet<c_int>,
     input_taken: bool,
     ui_focus: bool,
+    popout_focus: bool,
     romfs: BTreeMap<String, Vec<u8>>,
     files: HashMap<PathBuf, Vec<u8>>,
     version: String,
@@ -733,6 +734,11 @@ pub fn set_input_taken(taken: bool) {
 /// Sets whether a UI window has the focus (and the player's input with it), as the renderer's UI tells the host.
 pub fn set_ui_focus(focus: bool) {
     with(|h| h.ui_focus = focus);
+}
+
+/// Sets whether the UI window with the focus is popped out beside the game, which keeps its controllers.
+pub fn set_popout_focus(focus: bool) {
+    with(|h| h.popout_focus = focus);
 }
 
 /// A file of the game's RomFS.

@@ -15,4 +15,5 @@ TEST_CASE("motion counts as the buttons do") {
         CHECK(motion_counts(c.front, c.env, c.menu) == c.want);
     }
 }
+int hos_popout_focused(void) { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 int hos_headset_live(void) { return 0; }   /* (host/headset_pad.c: no headset) */

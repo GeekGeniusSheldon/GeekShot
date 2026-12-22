@@ -221,6 +221,7 @@ impl FakeUi {
             g.events.extend(ev);
             // (a focused window takes the player's input from the game, as in the game; passInput leaves it)
             host_sys::fake::set_ui_focus(output.flags & game_ui::input::out::FOCUS != 0);
+            host_sys::fake::set_popout_focus(output.flags & game_ui::input::out::LEAVES_PAD != 0);
         });
     }
 

@@ -1,5 +1,5 @@
 // vk_ui_keys.h pad_ways and PadWays: the Insert menu moves on the D-pad, and on the left stick only while it is open;
-// a stick held as the menu opens is held, not pressed.
+// a stick held as the menu opens is held, not pressed. PopoutFocus: the controller is never a popped-out window's.
 #include "check.h"
 #include "gpu/vk/vk_ui_keys.h"
 #include "gpu/vk/vk_api.h"
@@ -45,5 +45,32 @@ TEST_CASE("pad_ways and PadWays") {
         const uint32_t pressed = w.tick(s.raw, s.menu, &down);
         CAPTURE(s.why);
         CHECK((pressed == s.pressed && down == s.down));
+    }
+}
+
+TEST_CASE("PopoutFocus: a press of the controller gives the UI's focus back to the game's picture") {
+    struct Step { uint64_t focused; uint32_t held; bool used, captures; uint64_t want; const char* why; };
+    const uint32_t a = 1u << HOS_PAD_SOUTH, b = 1u << HOS_PAD_EAST;
+    const Step steps[] = {
+        {0, a, false, false, 0, "none popped out in front"},
+        {7, a, false, false, 7, "clicked with A held from before: its keys"},
+        {7, 0, false, false, 7, "A let go"},
+        {7, b, false, false, 0, "B pressed: the game's"},
+        {7, b, false, false, 0, "still held"},
+        {7, 0, false, false, 0, "let go: still the game's"},
+        {7, a, false, true, 0, "A on a field of the Insert menu, typed into now: the menu keeps the controller"},
+        {7, 0, false, false, 0, "the field left"},
+        {7, 0, true, false, 7, "a key typed in the window: its again"},
+        {7, a, true, false, 7, "a click in it as A is pressed: its"},
+        {7, a | b, false, false, 0, "B pressed: the game's"},
+        {9, a | b, false, false, 9, "another window clicked"},
+        {9, 0, false, false, 9, "let go"},
+        {9, a, false, true, 9, "a field typed into in it, or a Keybind listening: it keeps the keys"},
+        {0, 0, false, false, 0, "the game's window in front"},
+    };
+    PopoutFocus f;
+    for (const Step& s : steps) {
+        CAPTURE(s.why);
+        CHECK(f.tick(s.focused, s.held, s.used, s.captures) == s.want);
     }
 }

@@ -478,6 +478,8 @@ int hos_prompts_face(void);
 void hos_hid_tap(const char *presses);
 /* 1 while the player's input is not the game's (the Insert menu is open, or another window is in front). */
 int hos_input_taken(void);
+/* hos_input_taken for the controllers: 0 too while a pop-out window of the game's has the keyboard. */
+int hos_pads_taken(void);
 /* 1 while the key of this Windows key code (1 to 255) is down for the game; 0 while the input is not the game's. */
 int hos_key_down(int vk);
 /* 1 while the key is down, the input the game's or not. */

@@ -84,6 +84,8 @@
 #define MKW_UI_OUT_LISTENS_PAD 4096u /* with LISTENS: it is a pad Keybind, which takes the controller's buttons (the game's
                                         read of them, not the renderer's: longshot-game menu_input.rs) and no key but
                                         Esc and Delete; the controller's moves are none meanwhile */
+#define MKW_UI_OUT_LEAVES_PAD 8192u  /* with FOCUS: the focused window is popped out: the keys and the text are its, the
+                                        controller stays the game's (but while a pad's Keybind listens in it) */
 /* the cursor's shape the UI asks for (MkwUiOutput.cursor; input.rs's cursor): what a click under the pointer does */
 #define MKW_UI_CURSOR_DEFAULT 0u      /* the arrow: nothing to click, the keys' or the pad's mode, a disabled control */
 #define MKW_UI_CURSOR_POINTER 1u      /* a hand: a click works (a button, a checkbox, a choice, a slider, a tab...) */

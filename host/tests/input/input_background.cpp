@@ -20,7 +20,7 @@ TEST_CASE("scripted parse, routing and Npad states, each case with its switches"
                            "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons",
                            "screen-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
                            "stick-directions", "background-stick", "background-stick-exclusive", "touch-buttons",
-                           "free-camera"};
+                           "free-camera", "popout"};
     TempDir tmp;
     for (const std::string c : cases) {
         CAPTURE(c);

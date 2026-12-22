@@ -49,6 +49,25 @@ inline void confirm_back(int a, int b, int* confirm, int* back) {
     *back = face_b && b != *confirm ? b : *confirm == kEast ? kSouth : kEast;
 }
 
+/// Which popped-out window has the UI's focus, of the one with the system's (`focused`, 0 none): it, until a button of
+/// the controller is pressed. The controller is never a popped-out window's, so the UI's focus goes back with it to the
+/// game's picture (the Insert menu, a page, a mod's window opened there since), until the player clicks or types in the
+/// popped-out window again, or its focus changes. `held`: the controller's inputs down; `used`: a click, a key or text in
+/// it since the last present; `captures`: a field is typed into or a Keybind listens, which keeps the focus where it is
+struct PopoutFocus {
+    uint64_t window = 0;
+    uint32_t held_before = 0;
+    bool away = false;
+    uint64_t tick(uint64_t focused, uint32_t held, bool used, bool captures) {
+        const bool press = (held & ~held_before) != 0;
+        held_before = held;
+        if (focused != window || used) away = false;
+        window = focused;
+        if (focused && press && !used && !captures) away = true;
+        return away ? 0 : focused;
+    }
+};
+
 struct FaceButtons {
     int confirm = kSouth, back = kEast, compact = -1, face = -1;
     bool custom = false;

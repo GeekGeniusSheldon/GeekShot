@@ -5310,6 +5310,42 @@ fn popped_out_list() -> (Ui, Input) {
 }
 
 #[test]
+fn a_popped_out_window_with_the_focus_leaves_the_game_its_controller() {
+    let (mut u, shown) = popped_out_list();
+    let flags = |u: &mut Ui| u.core.output().flags & (out::FOCUS | out::LEAVES_PAD);
+    assert_eq!(flags(&mut u), out::FOCUS | out::LEAVES_PAD, "its keys are its, the controller the game's");
+    u.tick(&Input { focus_in: 0, ..shown.clone() });
+    assert_eq!(flags(&mut u), 0, "the game's window in front");
+    u.tick(&shown);
+    assert_eq!(flags(&mut u), out::FOCUS | out::LEAVES_PAD);
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true}], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input { flags: flag::POPOUTS, ..Input::default() });
+    assert_eq!(flags(&mut u), out::FOCUS, "in the game's picture it has both");
+}
+
+#[test]
+fn a_pads_keybind_listening_in_a_popped_out_window_takes_the_controller() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true}], ["style", 1, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 1, "pad": true, "autoFocus": true, "onChange": true}], ["insert", 1, 2, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false, size: None, size_gen: 0 }],
+        focus_in: POPPED,
+        ..can
+    };
+    u.tick(&shown);
+    assert_ne!(u.core.output().flags & out::LEAVES_PAD, 0);
+    u.tick(&Input { nav: navb::CONFIRM, keys: vec![vk::RETURN], ..shown });
+    let flags = u.core.output().flags;
+    assert_eq!(flags & (out::LISTENS_PAD | out::LEAVES_PAD), out::LISTENS_PAD, "the button pressed is its answer");
+}
+
+#[test]
 fn a_popped_out_list_confirms_the_current_row_with_a_down_repeat_queued() {
     let (mut u, shown) = popped_out_list();
     let events = |u: &mut Ui| -> Vec<(Ev, Payload)> {

@@ -24,7 +24,8 @@ row to row, the selected one's sheet beside (what is within reach, found / total
 area's map on the Map's parchment, its lines' icons at their places and Link's arrow, their legend beside (the D-pad circles one on the
 map). Its frames, rules and cursors are the game's own UI textures (`uiTexture:`), and the Map's parchment runs under
 the menu's frame (`underFrame`);
-Esc, B or its close box closes it. The pop-out box in its title bar shows it in a system window of its own, beside the game. Show and the rewards row are controls of the header (the mouse, or the controller's
+Esc, B or its close box closes it. The pop-out box in its title bar shows it in a system window of its own, beside the game: Link plays on, the controller
+stays the game's when the window is clicked, and his arrow, his area and the lines follow him there. Show and the rewards row are controls of the header (the mouse, or the controller's
 focus): a focused window gets no other action than the one that closes it, so they have no key of their own.
 
 The right column shows the list or the map: the window's tabs, List and Map (a click, or the controller's L and R,

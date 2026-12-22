@@ -1326,6 +1326,16 @@ static Pop *pop_of_window(HWND w) {
     return NULL;
 }
 
+/* (under pop_lock) whether one of them has the keyboard, for hos_popout_focused: read by the input's threads, no lock */
+static volatile LONG pop_focused_now;
+static void pop_focus_publish(void) {
+    LONG any = 0;
+    for (int i = 0; i < POP_MAX; i++) any |= pops[i].w && pops[i].focused;
+    InterlockedExchange(&pop_focused_now, any);
+}
+/* A pop-out window has the keyboard, not the game's: the keys are its, the controllers still the game's (nn_hid.c) */
+int hos_popout_focused(void) { return InterlockedCompareExchange(&pop_focused_now, 0, 0) != 0; }
+
 static float pop_scale(HWND w) { return (float)window_dpi(w) / 96.0f; }
 
 int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
@@ -1630,6 +1640,7 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             p->focused = msg == WM_SETFOCUS;
             if (!p->focused) p->released |= p->held, p->held = 0;
         }
+        pop_focus_publish();
         ReleaseSRWLockExclusive(&pop_lock);
         hos_background_focus_changed();   /* (it is the game's: Pause in background holds nothing while it is in front) */
         return 0;
@@ -1663,6 +1674,7 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         AcquireSRWLockExclusive(&pop_lock);
         Pop *p = pop_of_window(w);
         if (p) p->close = 1, p->focused = 0, p->pointer_in = 0, p->held = 0;
+        pop_focus_publish();
         ReleaseSRWLockExclusive(&pop_lock);
         ShowWindow(w, SW_HIDE);
         return 0;
@@ -1706,6 +1718,7 @@ static void popouts_sync(void) {
             free(p->pix), free(p->spare);
             if (p->dib) DeleteObject(p->dib);
             memset(p, 0, sizeof *p);
+            pop_focus_publish();
         } else if (p->made && p->w) {
             if (!p->titled) wcscpy(title, p->title), p->titled = 1, retitle = 1;
             retop = p->topped != top && p->top_tries < POP_TOP_TRIES;

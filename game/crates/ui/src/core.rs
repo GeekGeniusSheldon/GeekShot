@@ -3920,6 +3920,10 @@ impl Core {
             // prevent the game from receiving the tab turns and the button that closes the pause menu.
             let pause_routes_input = pause == Some(k) && self.editor.is_none() && self.widgets.listening.is_none();
             f |= if pause_routes_input || self.passes_input(k) { out::PASS_INPUT } else { out::FOCUS };
+            // (the player plays on beside a popped-out window: a click in it takes the keys, never the controller)
+            if self.popped_out(k) && !self.listens_pad() {
+                f |= out::LEAVES_PAD;
+            }
         }
         let mut ime = [0.0; 4];
         if let Some((k, e, _)) = &self.editor {

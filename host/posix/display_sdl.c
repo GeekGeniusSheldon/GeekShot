@@ -997,6 +997,10 @@ static void pop_focus_publish(void) {
     for (int i = 0; i < POP_MAX; i++) any |= pops[i].w && pops[i].focused;
     __atomic_store_n(&hos_posix_window[4], any, __ATOMIC_RELEASE);
 }
+/* A pop-out window has the keyboard, not the game's: the keys are its, the controllers still the game's (nn_hid.c) */
+int hos_popout_focused(void) {
+    return __atomic_load_n(&hos_posix_window[4], __ATOMIC_ACQUIRE) && !__atomic_load_n(&hos_posix_window[0], __ATOMIC_ACQUIRE);
+}
 
 int hos_display_popouts_able(void) {
     static int able = -1;

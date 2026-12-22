@@ -138,6 +138,10 @@ pub mod out {
     /// ([`super::Input::pad`]): none of them is the menu's meanwhile (the menu's Select and Start do not close it).
     /// Every present while it holds.
     pub const LISTENS_PAD: u32 = 4096;
+    /// With [`FOCUS`]: the focused window is popped out, so it has the keys and the text of its own system window, and
+    /// the game keeps its controller (but while a pad's Keybind listens in it: [`LISTENS_PAD`]). Every present while it
+    /// holds.
+    pub const LEAVES_PAD: u32 = 8192;
 }
 
 /// `MKW_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the

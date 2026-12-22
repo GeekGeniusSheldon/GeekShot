@@ -78,12 +78,15 @@ int hos_window_focused(void) {
     return front && owner == GetCurrentProcessId();
 }
 
-/* Whether the player's input is not the game's now: the Insert menu is open (its option 1), or another window is in front
+int hos_popout_focused(void);   /* (display.c, posix/display_sdl.c) */
+
+/* Whether the player's input is not the game's now: the Insert menu is open (its option 1), or another window is in front,
+   a pop-out window of the game's own included (its keys are its; the controllers stay the game's: hos_pads_taken)
    (as the Debug tools' free camera tested before it read a key). On Linux a key the control bridge holds counts as the
    game's window in front: a scripted run's window has no focus (headless, or unfocused), and its key (a mod's action
    key, F8's inspector) must reach hos_key_down as a player's does */
 int hos_input_taken(void) {
-    if (hos_input_held()) return 1;
+    if (hos_input_held() || hos_popout_focused()) return 1;
     HWND front = GetForegroundWindow();
     DWORD owner = 0;
 #ifndef _WIN32
@@ -93,6 +96,9 @@ int hos_input_taken(void) {
     GetWindowThreadProcessId(front, &owner);
     return owner != GetCurrentProcessId();
 }
+
+/* hos_input_taken for the controllers: a pop-out window in front leaves them to the game */
+int hos_pads_taken(void) { return hos_popout_focused() ? hos_input_held() : hos_input_taken(); }
 
 /* Whether the key with this Windows key code (VK_*: a letter's capital, a digit's character, VK_SHIFT...; 1 to 255) is down
    now for the game: never while hos_input_taken. GetAsyncKeyState (host/posix's on Linux: the window's keyboard) */

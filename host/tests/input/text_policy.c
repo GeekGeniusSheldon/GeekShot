@@ -19,6 +19,7 @@ volatile int hos_scene_rgba16f;
 void hos_display_text_area(void) {}
 void hos_display_clipboard(void) {}
 void hos_display_paste(void) {}
+int hos_popout_focused(void) { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 #include "cut/text_policy_counts.inc"
 int hos_keyboard_counts(int key) { return keyboard_counts(key); }
 #include "cut/text_policy_queue.inc"

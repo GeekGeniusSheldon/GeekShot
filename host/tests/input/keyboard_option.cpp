@@ -13,6 +13,7 @@ static volatile LONG pad_count_now;
 static int menu_open, keyboard_mode, key_down, mouse_button;
 #define HOS_SETTING(field, otherwise) (std::strcmp(#field, "keyboard") ? (std::abort(), 0) : keyboard_mode < 0 ? (otherwise) : keyboard_mode)
 static int hos_input_held() { return menu_open; }
+int hos_popout_focused() { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 static SHORT GetAsyncKeyState(int vk) {
     const int button = vk >= 0x01 && vk <= 0x06 && vk != 0x03;
     return (button ? mouse_button : key_down) ? (SHORT)0x8000 : 0;

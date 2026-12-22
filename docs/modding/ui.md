@@ -1105,7 +1105,9 @@ The player closing a window always closes it: `isOpen` turns false and `onClose`
 
 A window stays in the game's picture unless its mod opts in with `popOut`: then, where the host can show a window in a
 system window of its own (a desktop), the title bar has a pop-out box left of the close box: the player moves the
-window out of the game's picture, and the same box (or its close box, Esc or B) puts it back. Give it to a window the
+window out of the game's picture, and the same box (or its close box, or Esc) puts it back. The player plays on beside it:
+a click in it gives it the keyboard, never the controller, which stays the game's whatever Controller in background says (but
+while a `Keybind` with `pad` listens in it). So what it shows has to follow the game by itself. Give it to a window the
 player may want beside the game (a tracker, a log, a tool); a window taking `popOut` away again while out comes back.
 Out, the player can resize its system window by its edges (or the desktop's own ways, such as Alt+drag) on Linux: the
 window is laid out at that size, whether or not it is `resizable`, and `onResize` tells the mod once the player lets go;
@@ -1124,8 +1126,9 @@ for a window the player puts on a second monitor or looks at now and then. A cha
 popup or a menu of the mod's own (a window draws no fill of its own: give it a `background` in its style, such as
 `$card`). The player cannot drag it, so place it with `x`, `y` or `dock`; Esc, B and its
 `closeOn` key close it while it has the focus, so mount it with `focus: true` when the player opens it, and give it a
-way to close a mouse can reach (a Close button). With `passInput` the game keeps the keys and the controller, so
-neither Back nor `closeOn` reaches it: such a window needs a Close control (or an action of the mod's) of its own.
+way to close a mouse can reach (a Close button). With `passInput` the game keeps the keys and the controller (popped
+out and clicked, the controller alone: the keys go nowhere), so neither Back nor `closeOn` reaches it: such a window
+needs a Close control (or an action of the mod's) of its own.
 
 ```tsx
 // (practice_menu: a keybind setting of the mod's; its key opens the menu and, pressed in it, closes it)

@@ -85,13 +85,14 @@ static volatile LONG pad_count_now;   /* (the controllers connected at the last 
 static volatile LONG keyboard_dropped_noted;   /* (Auto's note said once a run) */
 
 static int keyboard_counts(int vk) {
+    int hos_popout_focused(void);   /* (display.c, posix/display_sdl.c) */
     if (vk >= 0x01 && vk <= 0x06 && vk != 0x03) return 1;   /* (VK_LBUTTON to VK_XBUTTON2 but VK_CANCEL: the mouse's buttons) */
     const int mode = HOS_SETTING(keyboard, 1);   /* (On before the game's snapshot: the row's default) */
     const int no_pad = __atomic_load_n(&pad_count_now, __ATOMIC_ACQUIRE) == 0;   /* (pads_read stores it atomically) */
     /* (no controller and the menu open: the keyboard drives the menu whatever the row says, or Off would leave a player
        without a mouse unable to set it back to On. Gameplay's key() refuses the keyboard while the menu is open, so this
        is the menu's input alone.) */
-    if (no_pad && hos_input_held()) return 1;
+    if (no_pad && (hos_input_held() || hos_popout_focused())) return 1;   /* (a pop-out window's keys too) */
     return mode == 1 ? 1 : mode == 2 ? 0 : no_pad;
 }
 /* (the row is dropping the keyboard's keys: say so once a run, where a press arrives, so a bug report shows why the
@@ -105,7 +106,10 @@ void hos_keyboard_note_dropped(void) {
 /* The menu shares gameplay's keyboard policy, even while the connected controller is idle. */
 int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
 /* (the Insert menu takes the keyboard while it is open) */
-static int key(int vk) { return !hos_input_held() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+static int key(int vk) {
+    int hos_popout_focused(void);   /* (a pop-out window's keys are its own) */
+    return !hos_input_held() && !hos_popout_focused() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
 
 int hos_mouse_take(int32_t *dx, int32_t *dy);   /* display.c */
 
@@ -425,7 +429,10 @@ static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     return 1;
 }
 
+/* Whether the player's keyboard and mouse are the game's: its window in front, not one it popped out (whose keys and
+   clicks are its own; the controllers are still the game's: pads_in_background) */
 static int game_in_front(void) {
+    int hos_popout_focused(void);   /* (display.c, posix/display_sdl.c) */
     DWORD pid = 0;
     HWND w = GetForegroundWindow();
     if (w) GetWindowThreadProcessId(w, &pid);
@@ -448,7 +455,7 @@ static int game_in_front(void) {
         was_front = front;
     }
 #endif
-    return front;
+    return front && !hos_popout_focused();
 }
 
 /* HOS_INPUT_SCRIPT, and HOS_INPUT_LIVE=<file>: lines appended to that file while the game runs are presses in the
@@ -1093,9 +1100,12 @@ static uint64_t pads_touch_buttons(void) {
 
 /* Whether the controllers count while another window is in front: HOS_INPUT_BACKGROUND=1 or 0 decides when it is set,
    otherwise the Insert menu's "Controller in background" row, or (longshot) the headset's controllers being there: the
-   player is in the headset, not at the desktop, so they count, with the pads (host/headset_pad.c) */
+   player is in the headset, not at the desktop, so they count, with the pads (host/headset_pad.c). A pop-out window of the
+   game's in front always leaves them to the game: a click in a tracker beside it must not stop Link */
 static int pads_in_background(const char *env, int menu) {
     int hos_headset_live(void);
+    int hos_popout_focused(void);
+    if (hos_popout_focused()) return 1;
     return env ? !env_value_off(env) : menu != 0 || hos_headset_live();
 }
 
@@ -1413,8 +1423,9 @@ static int free_camera_on(void) {
 static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int free_camera) {
     static int64_t first_press;
     static int held, consume_jump;
+    int hos_popout_focused(void);   /* (beside a pop-out window the controller plays on) */
     if (mode < 0 || !game_setting_get("double-tap_to_fly") || menu_open || free_camera || game_note_wait() ||
-        !game_flight_shortcut_ready() || !game_in_front()) {
+        !game_flight_shortcut_ready() || !(game_in_front() || hos_popout_focused())) {
         first_press = 0;
         held = 1;
         consume_jump = 0;
@@ -1587,6 +1598,33 @@ static void aim_invert(uint64_t buttons, int32_t stick[4]) {
    Controls tab's Walk mode on Toggle), to the Walk speed row's share of the way. Only the movement keys: the camera keys,
    the mouse, the controllers and scripted input keep their tilt. The host reads the key (readable 0 while the keys are
    not the game's: the menu open, the window behind another one) and hands it over; the mod decides */
+/* (longshot) The pads read for the game: into *buttons and stick, but not while the Insert menu or a mod's window has
+   them, as the keyboard (key()). After it closes each input it had waits until it is let go (the press that closed it
+   never reaches the game); the others and the sticks count again at once, so one input that stays down (a worn trigger, a
+   second pad) no longer keeps the rest from the game. Returns the buttons read, ps their sticks */
+static uint64_t pads_for_game(uint64_t *buttons, int32_t stick[4], int32_t ps[4], int *deck_builtin_input) {
+    uint64_t pb = 0;
+    pads_read(&pb, ps, deck_builtin_input);
+    pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);
+    static int menu_was;
+    const int menu = hos_input_held();
+    uint64_t next_after = __atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED);
+    if (menu || menu_was) next_after |= (uint32_t)pad_raw_now;   /* (the first read after the close too) */
+    else next_after &= (uint32_t)pad_raw_now;
+    /* Publish pad_after_menu atomically so readers on other threads, such as
+       hos_fast_forward_held(), can inspect it without a data race (no lock
+       guards it since #3108 removed pad_bind_lock). */
+    __atomic_store_n(&pad_after_menu, next_after, __ATOMIC_RELAXED);
+    menu_was = menu;
+    if (!menu) {
+        *buttons |= next_after ? bound_pad_buttons(pad_raw_game & ~next_after) : pb;
+        pads_stick_in(stick, ps);   /* (the axes the pads win: Invert aiming's, once the toggles are applied; a scripted or
+                                       bridge tilt already in stick stays as it is) */
+        sprint_now = pad_sprint_down();
+    }
+    return pb;
+}
+
 /* *taps: the host's own presses (hos_hid_tap), apart from the rest */
 static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int *reorder) {
     static int pause_chord_held;
@@ -1651,22 +1689,19 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             hos_log("hid: HOS_INPUT_SCRIPT_BACKGROUND is no longer needed: scripted and control-bridge presses count with "
                     "the game's window behind another one, and the player's keyboard and mouse stay out");
     }
+    int hos_popout_focused(void);
     input_in_front = game_in_front();
     if (!input_in_front) {   /* (the pads alone, when the player asked for them behind other windows) */
         static const char *env;
         static int looked;
         if (!looked) looked = 1, env = getenv("HOS_INPUT_BACKGROUND");
         if (pads_in_background(env, PADS_IN_BACKGROUND_SETTING)) {
-            uint64_t pb = 0;
             int32_t ps[4] = {0};
-            pads_read(&pb, ps, NULL);
-            pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);
             input_source = HS_SOURCE_BEHIND;
-            *buttons |= pb | pads_touch_buttons();
-            pads_stick_in(stick, ps);   /* (as in front: a scripted or bridge tilt already in stick stays as it is) */
-            sprint_now = pad_sprint_down();
+            pads_for_game(buttons, stick, ps, NULL);
+            *buttons |= pads_touch_buttons();
         }
-        hud_shortcut(0, 0);
+        hud_shortcut(hos_popout_focused() && !hos_input_held(), 0);   /* (its controller input, beside a pop-out window) */
         memset(mouse_counts, 0, sizeof mouse_counts);   /* (behind: a held press stops counting; the click that brings the window back is nobody's) */
         memset(mouse_armed, 0, sizeof mouse_armed);
         mouse_carried = 0;
@@ -1685,30 +1720,9 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     int deck_builtin_input = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
     uint64_t down = 0;   /* (the pads' buttons and the bound keys down at this read) */
     input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */
-    {   /* (longshot) while the Insert menu is open the pads are its own, as the keyboard is (key()), and after it
-           closed each input it had waits until it is let go (the press that closed it never reaches the game); the
-           others and the sticks count again at once, so one input that stays down (a worn trigger, a second pad)
-           no longer keeps the rest from the game */
-        uint64_t pb = 0;
+    {
         int32_t ps[4] = {0};
-        pads_read(&pb, ps, &deck_builtin_input);
-        pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);
-        down = pb;
-        static int menu_was;
-        const int menu = hos_input_held();
-        uint64_t next_after = __atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED);
-        if (menu || menu_was) next_after |= (uint32_t)pad_raw_now;   /* (the first read after the close too) */
-        else next_after &= (uint32_t)pad_raw_now;
-        /* Publish pad_after_menu atomically so readers on other threads, such as
-           hos_fast_forward_held(), can inspect it without a data race (no lock
-           guards it since #3108 removed pad_bind_lock). */
-        __atomic_store_n(&pad_after_menu, next_after, __ATOMIC_RELAXED);
-        menu_was = menu;
-        if (!menu) {
-            *buttons |= next_after ? bound_pad_buttons(pad_raw_game & ~next_after) : pb;
-            pads_stick_in(stick, ps);   /* (the axes the pads win: Invert aiming's, once the toggles are applied) */
-            sprint_now = pad_sprint_down();
-        }
+        down = pads_for_game(buttons, stick, ps, &deck_builtin_input);
         if (ps[0] > 12000 || ps[0] < -12000 || ps[1] > 12000 || ps[1] < -12000 || ps[2] > 12000 || ps[2] < -12000 ||
             ps[3] > 12000 || ps[3] < -12000)
             player_used();
