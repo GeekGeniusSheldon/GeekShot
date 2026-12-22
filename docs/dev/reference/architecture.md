@@ -909,7 +909,10 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    `Effect.setSplit`) draws its last pass right of the line only, and left of it the picture it was given, through
    `fx_copy.frag` in the same rendering: a live before/after for `longshot/ui`'s `Compare`, at no extra pass. An effect's nits are RGBA16F, or RGBA32F (`GamePass.hdr`
    2, version 62: `hdr_encode.comp`'s `HDR_NITS32`, the stage's images) while one that asks for them runs on a GPU that is
-   not small (`device_policy.h` `small_vram_textures`, or integrated: half floats there, logged once; each output effect's "made" line names the format it got).
+   not small (`device_policy.h` `small_vram_textures`, or integrated: half floats there, logged once; each output effect's "made" line names the formats it was made for).
+   Every effect with `hdr` there makes its last pass's RGBA32F pipeline too, since the stage draws all its effects in one
+   format: one that asks for full floats, or one the driver refused its full-float pipeline (the effect is kept, the stage
+   in half floats), counts while it is on and in the nits stage, even on frames its `when` skips (`nits_format`).
 8. **The scene's depth, before the upscale only.** A `gfx.effect` at `beforeUpscale` with `inputs: ["depth"]` is still a
    `GAME_PASS_SHADER` pass, with a `GameOutStep` as `out` (null for every other screen effect): the picture at binding 0,
    `GAME_OUT_FROM_DEPTH` at binding 1, and at most the fill `GAME_FILL_DEPTH_MODEL` (`gpu/vk/fx_depth.h` reads it; any

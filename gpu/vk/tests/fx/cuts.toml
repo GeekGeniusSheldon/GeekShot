@@ -69,3 +69,43 @@ block = "ON_SETTINGS(reshade,"
 replace = [
   ["ON_SETTINGS(reshade, \"reshade_preset\", \"reshade_user_pick\")", "void settings(const Now& now)"],
 ]
+
+[fx_nits_pipelines]
+source = "gpu/vk/vk_effects.cpp"
+block = "for (int f = 0; f < 3; f++) {"
+
+[[fx_nits_pipelines.mutant]]
+name = "only an effect that asks has a full-float pipeline"
+replace = [["(ef.hdr && f == GAME_OUT_RGBA32F && !small_gpu())", "(ef.hdr == 2 && f == GAME_OUT_RGBA32F)"]]
+
+[[fx_nits_pipelines.mutant]]
+name = "a small GPU makes full-float pipelines too"
+replace = [[" && !small_gpu()", ""]]
+
+[[fx_nits_pipelines.mutant]]
+name = "a refused full-float pipeline fails the effect"
+replace = [["if (last && f == GAME_OUT_RGBA32F) {", "if (false) {"]]
+
+[[fx_nits_pipelines.mutant]]
+name = "a refused pipeline of a pass before the last is let go"
+replace = [["if (last && f == GAME_OUT_RGBA32F) {", "if (f == GAME_OUT_RGBA32F) {"]]
+
+[fx_nits_stage]
+source = "gpu/vk/vk_effects.cpp"
+parts = [
+  { block = "bool runs(const State& s, const Effect& ef) {" },
+  { block = "bool in_stage(const Effect& ef, int stage, int present) {" },
+  { block = "int nits_format(State& s, int present) {" },
+]
+
+[[fx_nits_stage.mutant]]
+name = "full floats though an effect of the stage has no pipeline in them"
+replace = [[" && all_full ?", " ?"]]
+
+[fx_nits_stage_format]
+source = "gpu/vk/vk_effects.cpp"
+between = ["const int stage_fi = ", "\n"]
+
+[fx_nits_pass_format]
+source = "gpu/vk/vk_effects.cpp"
+between = ["const int fi = last ? stage_fi", "\n"]
