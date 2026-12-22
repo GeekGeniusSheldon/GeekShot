@@ -270,7 +270,10 @@ HTTPS. Each job prints sccache's statistics at its end (ccache's are in its own 
 - **Cleanup.** The bucket's lifecycle rule drops every object after 30 days; `main`'s pushes write again what is
   still used.
 - **Paths.** sccache keys a Rust compile on its absolute paths; [scripts/ci_fixed_path.sh](../../../scripts/ci_fixed_path.sh)
-  puts every checkout at one path, so every runner's keys match. ccache hashes relative to `CCACHE_BASEDIR`.
+  puts every checkout at one path, so every runner's keys match. ccache hashes relative to `CCACHE_BASEDIR`, so an
+  object fits a checkout at any path. A precompiled header does not (it holds absolute paths): the checks build each one
+  outside ccache, in a target of its own (`ls_pch_only`, [tests/CMakeLists.txt](../../../tests/CMakeLists.txt)), and a
+  file that uses one hits only what a checkout at the same path compiled.
 - **Not for what ships.** Releases, nightlies and deploys never use it: only `ci.yml`'s checks set it up
   (`tests/py/test_ci_cache.py` checks the other workflows don't).
 

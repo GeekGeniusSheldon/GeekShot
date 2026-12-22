@@ -148,7 +148,8 @@ fail with (a regex), or a `!` before its name in `MUTANTS`, which must fail with
 
 Python tests only the Python tools in `scripts/` (and the lifter's semantics against Unicorn, `test_lifter_semantics.py`:
 about 5 s warm, 10 s with its modules to compile; it lifts and compiles in chunks at once, keeps the objects in the
-build folder by their `.ll`'s hash, and runs its cases in a worker process a CPU). Each module gets `LS_BUILD`, the
+build folder by their `.ll`'s hash, and runs its cases in a worker process a CPU; and the C/C++ checks' build rules,
+`test_pch_ccache.py`: one CMake configure, nothing built, 15 to 30 s). Each module gets `LS_BUILD`, the
 build folder, for what it keeps between runs. A check is a `tests/py/test_<tool>.py` of standard `unittest` cases,
 run in parallel one module at a time, isolated (`python3 -I`, the checkout put on the path by test.py, so no `PYTHONPATH`
 or user site changes what they import):

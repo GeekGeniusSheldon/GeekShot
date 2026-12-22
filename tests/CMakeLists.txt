@@ -110,6 +110,24 @@ if(NOT cuts_status EQUAL 0)
 endif()
 include("${CMAKE_BINARY_DIR}/cuts.cmake")
 
+# ---- a precompiled header's own target: it compiles the header and nothing else ----
+# (never through ccache: a .pch holds its inputs' absolute paths, but under CCACHE_BASEDIR checkouts at different paths
+# (CI's runners) share one result, the last one written: one is then served another path's .pch, which clang refuses,
+# "malformed or corrupted AST file". The files that use it still go through ccache, which hashes the .pch's bytes, so a
+# file compiled against another path's .pch is a miss, never served. A launcher is a whole target's, never one file's:
+# a library takes its header from a target of this kind (REUSE_FROM) and stays cached itself)
+if(LS_PCH)
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pch/pch.cpp" CONTENT "// (the precompiled headers' own unit)\n")
+endif()
+function(ls_pch_only t)   # (the target, its headers)
+  add_library(${t} OBJECT "${CMAKE_BINARY_DIR}/pch/pch.cpp")
+  set_target_properties(${t} PROPERTIES CXX_COMPILER_LAUNCHER "" C_COMPILER_LAUNCHER "")
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")   # (the same PCH bytes every build: the files using it can hit)
+    target_compile_options(${t} PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
+  endif()
+  target_precompile_headers(${t} PRIVATE ${ARGN})
+endfunction()
+
 # ---- shared libraries every check links instead of compiling again ----
 add_library(ls_doctest_main STATIC support/doctest_main.cpp support/env_windows.cpp)
 target_include_directories(ls_doctest_main PUBLIC support "${REPO}/third_party/doctest")
@@ -150,10 +168,16 @@ if(LS_HAVE_spirv_headers)
   if(LS_PCH)   # (each library's own precompiled header: the eden and fmt headers nearly all its files parse)
     set(env "${REPO}/gpu/vk/compat/longshot_env.h")
     set(fmt "${REPO}/gpu/compat/fmt/format.h" "${REPO}/gpu/compat/fmt/ranges.h")
-    target_precompile_headers(ls_recompiler PRIVATE "${env}" ${fmt} "${eden}/environment.h"
+    ls_pch_only(ls_recompiler_pch "${env}" ${fmt} "${eden}/environment.h"
       "${eden}/frontend/ir/program.h" "${eden}/frontend/ir/ir_emitter.h" "${eden}/backend/spirv/spirv_emit_context.h")
-    target_precompile_headers(ls_recompiler_maxwell PRIVATE "${env}" ${fmt} "${eden}/environment.h"
+    ls_pch_only(ls_recompiler_maxwell_pch "${env}" ${fmt} "${eden}/environment.h"
       "${eden}/frontend/maxwell/translate/impl/impl.h")
+    foreach(l ls_recompiler ls_recompiler_maxwell)   # (the library's own flags: a PCH serves only a compile with the same)
+      target_include_directories(${l}_pch PRIVATE "$<TARGET_PROPERTY:${l},INCLUDE_DIRECTORIES>")
+      target_compile_definitions(${l}_pch PRIVATE "$<TARGET_PROPERTY:${l},COMPILE_DEFINITIONS>")
+      target_compile_options(${l}_pch PRIVATE "$<TARGET_PROPERTY:${l},COMPILE_OPTIONS>")
+      target_precompile_headers(${l} REUSE_FROM ${l}_pch)
+    endforeach()
     # (these two define SPV_ENABLE_UTILITY_CODE before spirv.hpp11, which the header above has already included)
     set_source_files_properties("${eden}/backend/spirv/msl_depth.cpp" "${eden}/backend/spirv/msl_scope.cpp"
       PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
@@ -164,13 +188,12 @@ endif()
 # harness may name its own CHECK). They define nothing: clang takes a check's extra -D beside a PCH, never one less.
 # One pair per -O level a check uses. A check whose FLAGS or DEFINES change what a PCH may serve (-std=, any -f..
 # such as -fsanitize or -fwrapv, NDEBUG, _GLIBCXX_..) or whose sources are all C gets none (ls_test). ccache: the PCH itself is
-# never cached (its absolute paths), built with -fno-pch-timestamp; its users need sloppiness pch_defines,time_macros,include_file_mtime,include_file_ctime ----
+# never cached (ls_pch_only); its users need sloppiness pch_defines,time_macros,include_file_mtime,include_file_ctime ----
 if(LS_PCH)
   set(LS_PCH_HEADERS <algorithm> <array> <atomic> <chrono> <cmath> <condition_variable> <cstdarg> <cstddef> <cstdint>
       <cstdio> <cstdlib> <cstring> <deque> <filesystem> <fstream> <functional> <initializer_list> <iterator> <map>
       <memory> <mutex> <new> <random> <regex> <set> <sstream> <stdexcept> <string> <thread> <tuple> <unordered_map>
       <unordered_set> <utility> <vector> "${CMAKE_CURRENT_SOURCE_DIR}/support/pch_instances.h")
-  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pch/pch.cpp" CONTENT "// (the precompiled headers' own unit)\n")
   add_library(ls_pch_instances STATIC support/pch_instances.cpp)   # (what pch_instances.h declares extern)
   target_compile_options(ls_pch_instances PRIVATE -O1 -w)
 endif()
@@ -183,17 +206,8 @@ function(ls_pch_target kind opt out)
     if(kind STREQUAL "doctest")
       list(APPEND h "${REPO}/third_party/doctest/doctest.h")
     endif()
-    add_library(${t} OBJECT "${CMAKE_BINARY_DIR}/pch/pch.cpp")
+    ls_pch_only(${t} ${h})
     target_compile_options(${t} PRIVATE ${opt})
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")   # (the same PCH bytes every build: the checks using it can hit)
-      target_compile_options(${t} PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
-    endif()
-    # (never through ccache: a .pch holds its inputs' absolute paths, and CCACHE_BASEDIR makes a .pch built in a checkout
-    # at another path (another runner's) a hit, which clang then refuses: "malformed or corrupted AST file". The checks
-    # that use it still go through ccache, which hashes the .pch's bytes, so a check compiled against another path's
-    # .pch is a miss, never served)
-    set_target_properties(${t} PROPERTIES CXX_COMPILER_LAUNCHER "" C_COMPILER_LAUNCHER "")
-    target_precompile_headers(${t} PRIVATE ${h})
     if(LS_PCH_CODEGEN)   # (the PCH's own object: clang compiles the .pch file itself)
       target_compile_options(${t} PRIVATE -fpch-codegen)
       set(pch_file "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${t}.dir/cmake_pch.hxx.pch")
