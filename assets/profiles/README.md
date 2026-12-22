@@ -71,7 +71,7 @@ measured on an RTX 4070 SUPER, a Steam Deck and an RX 580: no clear gain over a 
 It ages rather than breaks: a function changed since the recording is compiled as
 if there were no profile, the rest keep theirs. Record it again before a release, and when the renderer has changed much.
 
-Recorded (7,938 functions have counts; compiler: LLVM 23.1.5's clang on each, llvm-mingw's on Windows):
+Recorded (8,355 functions have counts; compiler: LLVM 23.1.5's clang on each, llvm-mingw's on Windows):
 
 - **linux-rtx3090**: 2026-12-22, main 90d2936b, NVIDIA GeForce RTX 3090 (driver 620.70.06, native mesh shaders), CachyOS,
   Ryzen 9 7900X, headless, 1280x720, uncapped, three sessions, the counters cleared once warm in the first scene of each.
@@ -85,6 +85,13 @@ Recorded (7,938 functions have counts; compiler: LLVM 23.1.5's clang on each, ll
   Deku Tree, Zora's Domain and Lake Hylia; main 73d9745b, 9.4 minutes at 2560x1440 with the same upscalers, no ray
   tracing, the same places but Lake Hylia, and Death Mountain Trail, for what had changed between the two (`draw`,
   `build_descriptors`, `replay`).
+- **windows-rtx3080**: 2026-12-22, main 2c147526 with the renderer changes merged after it, up to c584be81, NVIDIA GeForce
+  RTX 3080 10 GB (driver 621.47, native mesh shaders), Windows 11, Ryzen 9 3900X, in a window, 2560x1440, uncapped, V-Sync
+  off, Threaded rendering at Auto, played by a script: Link running and the camera turning, two games, the counters cleared
+  once warm in the first scene of each. As a child in the Market, Hyrule Field, Kakariko, Kokiri Forest, the Deku Tree,
+  Zora's River and the Lost Woods; as an adult in Hyrule Field, Kakariko, Lake Hylia, Goron City, the Fire Temple and the
+  Water Temple. In each scene 25 s of each: the game's own upscaler, DLSS, DLAA, FSR 3.1, GSR 2, no upscaler, MAKO, DLSS
+  with Dynamic resolution, DLSS with ray tracing on Medium, and FSR 3.1 with its frame generation at 2x.
 - **steam-deck**: 2026-12-22, main 90d2936b, Steam Deck (LCD), Van Gogh APU, Mesa RADV 26.2.0-devel (no VRAM mirrors, mesh
   shaders as compute), SteamOS: the game's benchmark (the Market, Hyrule Field, Zora's Domain) at the Deck's own settings,
   3 passes, the counters cleared when pass 2 started.
@@ -97,4 +104,7 @@ Recorded (7,938 functions have counts; compiler: LLVM 23.1.5's clang on each, ll
   only the renderer differing (main 90d2936b, headless, 1280x720, resolution 67 %, uncapped, three alternating pairs of
   60 s): in the Market fps 156.7 to 152.1, 134.5 to 163.2 and 153.1 to 168.4, within the runs' spread; in Hyrule Field
   216.8 to 219.3, 217.6 to 218.3 and 214.8 to 218.0 (median +0.7 %), its 1 % lows within the runs' spread.
-- Not yet: AMD and Intel GPUs on Windows, RDNA cards, FSR 4, XeSS, frame generation, adult Link's towns and dungeons.
+- Measured on the RTX 3080 PC, with windows-rtx3080 in the profile against the same profile without it, only the renderer
+  differing (in a window, 1280x720, resolution 67 %, uncapped, two alternating pairs of 60 s): in the Market fps 85.8 to
+  86.7 and 87.2 to 86.9, no difference; in Hyrule Field 113.7 to 114.3 and 112.9 to 114.0 (median +0.7 %).
+- Not yet: AMD and Intel GPUs on Windows, RDNA cards, FSR 4, XeSS, DLSS frame generation.
