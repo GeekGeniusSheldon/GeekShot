@@ -58,8 +58,8 @@ const here = pageAt(player.state()!.position!);   // { page, floor } or null
 
 - `screen(options?)` is a screen as it is this frame: `{ kind, page, floor, view, open }`. `kind` is `"pause"` or
   `"minimap"`; `page` the page loaded into it (empty while none is); `floor` the floor shown, null for a page without
-  floors; `view` `"area"` or `"world"` (the pause map's world page); `open` whether it is drawn now. Null before the
-  game has made the screen.
+  floors; `view` `"area"` or `"world"` (the pause map's world page); `open` whether it is drawn now (not a minimap the game
+  hides, in a grotto, or `setHudVisibility` hides). Null before the game has made the screen.
 - `changed` fires when a screen opens or closes, or its page, floor or view changes: the screen now, and as it was
   (`was`, null the first time it is seen).
 - `pageAt(pos, { map }?)` is the page (and floor) a point of the world is on: on the page `map` names, else on the page

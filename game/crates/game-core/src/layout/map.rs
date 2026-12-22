@@ -19,6 +19,9 @@ use crate::mem::Field;
 pub const SCREEN_LAYOUT: Field<u64> = Field::new(0x28);
 /// Its state: 0 closed, 1 opening, 2 open, 3 closing (`layout::menus::minimap::STATE`).
 pub const SCREEN_STATE: Field<u8> = Field::new(0x1a6);
+/// 0 while it is not drawn (`layout::menus::minimap::VISIBLE`): the player's Minimap switch, and the game's own during
+/// loads, conversations and menus.
+pub const SCREEN_VISIBLE: Field<u8> = Field::new(0x1a8);
 /// Its icons object (a pointer): the page loaded and its icons.
 pub const SCREEN_ICONS: Field<u64> = Field::new(0x390);
 /// 1 while the pause map shows an area's page, 0 its world page.
@@ -39,6 +42,9 @@ pub const SCREEN_FLOOR_TAB_COUNT: Field<u32> = Field::new(0x380);
 pub const FLOOR_TABS_MAX: u32 = 5;
 /// 1 while it draws the minimap (the HUD's), 0 the pause map's page.
 pub const SCREEN_IS_MINIMAP: Field<u8> = Field::new(0x2350);
+/// The minimap's "may show here" latch: 0 while the game hides the minimap where Link is (in a grotto), its picture,
+/// icons and frame faded out with the screen still open.
+pub const SCREEN_MAY_SHOW: Field<u8> = Field::new(0x2356);
 /// 1 while the world is drawn mirrored (the page load: a GameData bool, or the icons' mode 2): a spot's X is negated
 /// on the map (f_80228b60).
 pub const SCREEN_MIRRORED: Field<u8> = Field::new(0x2362);

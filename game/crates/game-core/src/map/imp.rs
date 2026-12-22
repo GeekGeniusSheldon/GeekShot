@@ -222,9 +222,11 @@ fn note_drawn(icons: u64) {
     }
 }
 
-/// Whether the screen whose icons are `icons` drew them this frame or the last.
-fn open(icons: u64) -> bool {
-    drawn_at(icons).is_some_and(|p| host_sys::time::present_count() - p <= OPEN_PRESENTS)
+/// Whether a screen is open: its icons drawn this frame or the last, and a minimap not hidden
+/// ([`game::minimap_shown`]: its icons go on updating while the game or the player hides it).
+fn open(r: &Rec) -> bool {
+    drawn_at(r.icons).is_some_and(|p| host_sys::time::present_count() - p <= OPEN_PRESENTS)
+        && (game::kind(r.screen) != Some(MapKind::Minimap) || game::minimap_shown(r.screen))
 }
 
 fn drawn_at(icons: u64) -> Option<i64> {
@@ -383,13 +385,13 @@ impl Engine {
                     && game::is_map_screen(r.screen)
                     && game::icons(r.screen) == Some(r.icons)
             })
-            .map(|(i, r)| (i, game::kind(r.screen), open(r.icons)));
+            .map(|(i, r)| (i, game::kind(r.screen), open(r)));
         screen_showing(showing, on)
     }
 
     fn screen(&self, kind: MapKind) -> Option<Screen> {
         let r = self.of(kind)?;
-        let open = open(r.icons);
+        let open = open(r);
         Some(Screen {
             kind,
             page: game::page(r.icons),
@@ -673,9 +675,8 @@ impl Engine {
         // (as the screen showing it draws it)
         let screen = on.or_else(|| rec.and_then(|r| game::kind(r.screen))).unwrap_or(MapKind::Pause);
         // (drawn by an open screen on an area page: the world page fades the area's icons out, still laid out)
-        let drawing = rec.filter(|r| {
-            open(r.icons) && game::kind(r.screen).is_some_and(|k| game::view(r.screen, k) == MapView::Area)
-        });
+        let drawing =
+            rec.filter(|r| open(r) && game::kind(r.screen).is_some_and(|k| game::view(r.screen, k) == MapView::Area));
         let to_page = drawing.and_then(|r| game::map_to_layout(r.screen, r.icons)).and_then(|m| m.inverse());
         let top = drawing.and_then(|r| game::root_pane(r.screen));
         let reads = &mut self.drawn_reads;
@@ -2031,6 +2032,42 @@ mod tests {
         host_sys::fake::write_u64(at, MAP_CLASS);
         let _ = lm::SCREEN_ICONS.write(at, icons);
         let _ = lm::SCREEN_IS_MINIMAP.write(at, u8::from(kind == MapKind::Minimap));
+        let _ = lm::SCREEN_MAY_SHOW.write(at, 1);
+        let _ = lm::SCREEN_VISIBLE.write(at, 1);
+    }
+
+    /// The minimap the game hides (in a grotto: its "may show" latch 0) or the player hides (its draw switch 0) is
+    /// not open, though its icons still update; the pause map is not judged by them.
+    #[test]
+    fn a_minimap_the_game_hides_is_not_open() {
+        let _one = lock(&SEEN_TESTS);
+        const MINI: u64 = 0x8a10_0000;
+        const MINI_ICONS: u64 = 0x8a20_0000;
+        const PAUSE: u64 = 0x8a30_0000;
+        const PAUSE_ICONS: u64 = 0x8a40_0000;
+        host_sys::fake::reset();
+        fake_screen(MINI, MapKind::Minimap, MINI_ICONS);
+        fake_screen(PAUSE, MapKind::Pause, PAUSE_ICONS);
+        let _ = lm::SCREEN_MAY_SHOW.write(PAUSE, 0);
+        let _ = lm::SCREEN_VISIBLE.write(PAUSE, 0);
+        let mut e = Engine::default();
+        e.screens.push(Rec { screen: MINI, icons: MINI_ICONS, ..Rec::default() });
+        e.screens.push(Rec { screen: PAUSE, icons: PAUSE_ICONS, ..Rec::default() });
+        seen_set(&e.screens);
+        let open = |e: &Engine, kind| {
+            note_drawn(MINI_ICONS);
+            note_drawn(PAUSE_ICONS);
+            e.screen(kind).is_some_and(|s| s.open)
+        };
+        assert!(open(&e, MapKind::Minimap), "shown");
+        assert!(open(&e, MapKind::Pause), "the pause map by its icons alone");
+        let _ = lm::SCREEN_MAY_SHOW.write(MINI, 0);
+        assert!(!open(&e, MapKind::Minimap), "hidden by the game");
+        let _ = lm::SCREEN_MAY_SHOW.write(MINI, 1);
+        let _ = lm::SCREEN_VISIBLE.write(MINI, 0);
+        assert!(!open(&e, MapKind::Minimap), "hidden by the player");
+        let _ = lm::SCREEN_VISIBLE.write(MINI, 1);
+        assert!(open(&e, MapKind::Minimap), "shown again");
     }
 
     const MAP_CLASS: u64 = 0x8f00_0000;

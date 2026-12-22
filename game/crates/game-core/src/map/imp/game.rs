@@ -29,6 +29,14 @@ pub fn kind(screen: u64) -> Option<MapKind> {
     lm::SCREEN_IS_MINIMAP.read(screen).map(|m| if m != 0 { MapKind::Minimap } else { MapKind::Pause })
 }
 
+/// Whether a minimap screen is drawn: not while the game hides it where Link is ([`lm::SCREEN_MAY_SHOW`], in a grotto)
+/// or it is not drawn at all ([`lm::SCREEN_VISIBLE`], the player's Minimap switch). A field that reads nothing leaves it
+/// drawn.
+#[must_use]
+pub fn minimap_shown(screen: u64) -> bool {
+    lm::SCREEN_MAY_SHOW.read(screen) != Some(0) && lm::SCREEN_VISIBLE.read(screen) != Some(0)
+}
+
 /// A map screen's icons object.
 #[must_use]
 pub fn icons(screen: u64) -> Option<u64> {

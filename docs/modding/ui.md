@@ -1217,9 +1217,10 @@ mount(<MapPanel notes={notes} />, { surface: "map", map: "pause" });   // "minim
 `mount(el, { surface: "map", map })` needs `ui.hud`, as a HUD root (8 map roots a mod). `map` is `"pause"` (the default),
 `"minimap"`, or `"both"`: on the pause map while it is up, else on the minimap. The root is any element, laid out over
 the whole screen; a root that is itself a `MapAnchor` or a `MapSide` is as large as what it holds, as one inside a `Box`
-is. It shows only while its map is up, faded with the map as it slides or fades in and out. A game build
-where the map screens are not placed has the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false,
-and there a map root never shows (`has()` them first: [features](api-guide.md#features-has-and-notavailableerror)).
+is. It shows only while its map is up, faded with the map as it slides or fades in and out; a minimap the game hides
+where Link is (a grotto) takes its roots away at once, not faded. A game build where the map screens are not placed has
+the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false, and there a map root never shows (`has()`
+them first: [features](api-guide.md#features-has-and-notavailableerror)).
 
 **`MapAnchor`**: its children, centred on a spot of the map.
 
