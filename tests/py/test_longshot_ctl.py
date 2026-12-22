@@ -777,13 +777,15 @@ class Sessions(unittest.TestCase):
         self.assertIsNone(attached.request("status")["game"])
 
     def relaunched(self, session, timeout):
+        """The first answer of the game started again, None when none comes. Asked only once the stand-in has logged a new
+        start: the old one can't answer by then, and a delay on either side only means one more look"""
+        starts = len(self.requests("_start"))
         session.request("relaunch")
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             try:
-                st = session.request("status", timeout=2)
-                if st.get("uptime", float("inf")) <= time.monotonic() - t0 + 0.05:
-                    return st
+                if len(self.requests("_start")) > starts:
+                    return session.request("status", timeout=2)
             except self.m.Failed:
                 pass
             time.sleep(0.05)
@@ -800,7 +802,6 @@ class Sessions(unittest.TestCase):
 
     def test_the_session_goes_on_through_a_relaunch(self):
         session = self.start(profile="test")
-        time.sleep(0.15)   # (the client takes a status for the new game's when its uptime is no longer than the wait: an old one
         before = session.info()
         self.assertTrue(self.relaunched(session, 30)["ok"])
         after = session.info()
@@ -817,7 +818,6 @@ class Sessions(unittest.TestCase):
 
     def test_a_relaunch_that_does_not_come_back_ends_the_run(self):
         session = self.start(profile="test", env={"FAKE_RELAUNCH_EXIT": "1"})
-        time.sleep(0.15)   # (as above: older than the client's wait)
         self.assertIsNone(self.relaunched(session, 0.5), "it did not answer again")
         deadline = time.monotonic() + 10
         while session.info()["state"] not in ("finished", "failed") and time.monotonic() < deadline:
@@ -1110,14 +1110,14 @@ class Sessions(unittest.TestCase):
         cursor = session.log(lines=0)["cursor"]
         self.assertGreater(cursor, 0)
         session.request("press", buttons="A", frames=2)
-        self.assertIn("input press", session.expect_log("input press", cursor, timeout=1)["text"])
+        self.assertIn("input press", session.expect_log("input press", cursor, timeout=20)["text"])
         cursor = session.log(lines=0)["cursor"]
         with self.assertRaisesRegex(self.m.Failed, "timed out"):
             session.expect_log("input press", cursor, timeout=0.05)
         timer = threading.Timer(0.05, lambda: session.request("stick", stick="R", x=1, y=0, frames=4))
         timer.start()
         try:
-            got = session.expect_log(r"input st.ck completed", cursor, timeout=2, regex=True)
+            got = session.expect_log(r"input st.ck completed", cursor, timeout=20, regex=True)   # (20 s: a loaded PC took over 2, #4436)
             self.assertTrue(got["matched"])
         finally:
             timer.join()
@@ -1149,7 +1149,7 @@ class Sessions(unittest.TestCase):
         self.assertFalse(os.path.exists(reply["game_path"]), "the staged shot is taken, not left")
         written = reply["game_path"]
         line = "vk: present %d written to %s (the control bridge)" % (reply["present"], written)
-        self.assertTrue(session.expect_log(line, cursor, timeout=1)["matched"])
+        self.assertTrue(session.expect_log(line, cursor, timeout=20)["matched"])
         data = Path(reply["path"]).read_bytes()
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         offset, image = 8, b""
@@ -1314,7 +1314,7 @@ class Sessions(unittest.TestCase):
         second = session.log(since=first["cursor"], limit=7)
         self.assertEqual(first["text"] + second["text"], payload.decode("utf-8"))
         self.assertEqual(second["cursor"], len(payload))
-        self.assertTrue(session.expect_log("\u20ac", 0, timeout=1, limit=7)["matched"])
+        self.assertTrue(session.expect_log("\u20ac", 0, timeout=20, limit=7)["matched"])
         log.write_bytes(b"abcde\xe2\x82")
         self.assertEqual(session.log(since=0)["cursor"], 5)
         self.assertEqual(session.log(lines=0)["cursor"], 5)
@@ -1492,6 +1492,9 @@ class LongshotCtl(unittest.TestCase):
                 os.kill(cls.info["pid"], 9)
         except OSError:
             pass
+        if not WINDOWS:   # (the run's supervisor writes its end into the run folder once the game is gone: that first)
+            m = client_module()
+            m.wait_owners(m.Session(cls.run_dir))
         cls.tmp.cleanup()
 
     def last(self, cmd):
@@ -1681,13 +1684,14 @@ class LongshotCtl(unittest.TestCase):
             run = os.path.join(self.dir, "run-save")
             r = ctl("--json", "launch", self.game, "--run", run, "--headless", "--save", src, "--slot", "03",
                     "--timeout", "20", check=0)
+            self.addCleanup(m.Session(run).cancel)   # (also when a check below fails: its supervisor is gone before the folder goes)
             info = json.loads(r.stdout)
             got = os.path.join(run, "profile", "saves", "save", m.SAVE_USER)
             self.assertEqual(info["environment"]["LONGSHOT_PROFILE"], os.path.join(os.path.realpath(run), "profile"))   # (macOS's /tmp is a link)
             self.assertEqual(sorted(os.listdir(got)), ["account.sav", "option.sav", "slot_03"])
             with open(self.log) as f:
                 starts = [json.loads(line) for line in f if '"_start"' in line]
-            self.assertEqual([s["xdg"] for s in starts if s["control"] == info["socket"]], 
+            self.assertEqual([s["xdg"] for s in starts if s["control"] == info["socket"]],
                              [os.path.join(os.path.realpath(run), "data")])   # (launch resolves --run; macOS's /tmp is a link)
             quitting = m.Bridge(info["socket"])
             quitting.request("quit")
