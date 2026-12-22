@@ -291,7 +291,7 @@ max = 1000001
 step = 1
 default = 0
 label = "Texture prepare ahead"
-help = "The time, in microseconds, a light frame may spend preparing textures ahead of their first draw (with RX_VK_TEX_AHEAD=1). 0 Auto: 12000; else the value minus one. Applies after a restart."
+help = "The time, in microseconds, a light frame may spend preparing textures ahead of their first draw (unless RX_VK_TEX_AHEAD=0). 0 Auto: 12000; else the value minus one. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -705,7 +705,7 @@ min = 0
 max = 1024
 default = 0
 label = "Image pool block"
-help = "The size, in MB, of the image pools' memory blocks (16 and up). 0 Auto: 32. Applies after a restart."
+help = "The size, in MB, of the image pools' memory blocks (16 and up). 0 Auto: 32, except 8 for the pool of the scratch, DLSS and frame interpolation images while the textures are compacted; a set value sizes that pool too. The render targets' pool is capped at 16 MB blocks on a card with 8 GB of VRAM or less, whatever this is. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true

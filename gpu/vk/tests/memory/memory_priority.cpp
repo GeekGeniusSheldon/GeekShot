@@ -86,7 +86,7 @@ TEST_CASE("the switch guards the extension; every pool and allocation through VM
         {"bool vma_init(PFN_vkGetInstanceProcAddr gipa) {", {"if (dev.memory_priority) ci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;",
                                                               "logf(\"vk: memory priority (RX_VK_MEMORY_PRIORITY", "if (memory_tiers().unread)"}},
         {"VmaPool target_images_pool() {", {"pi.priority = memory_tiers().targets;"}},
-        {"VmaPool images_pool() {", {"pi.priority = memory_tiers().rest;"}},
+        {"static void make_images_pool() {", {"pi.priority = memory_tiers().rest;"}},
         {"VmaPool textures_pool() {", {"pi.priority = memory_tiers().textures;"}},
         {"bool create_image(const VkImageCreateInfo& ci", {"ai.priority = memory_priority::image(memory_tiers(), target, textures);", "sai.priority = ai.priority;"}},
         {"bool create_buffer(", {"ai.priority = memory_tiers().rest;"}}, {"bool create_buffer_cached(", {"ai.priority = memory_tiers().rest;"}},

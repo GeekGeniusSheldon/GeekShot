@@ -96,8 +96,11 @@ VmaPool sparse_pool = VK_NULL_HANDLE;   // (the sparse mirrors' blocks': sparse_
 uint32_t sparse_pool_type = UINT32_MAX;
 std::atomic<uint32_t> sparse_pool_refused{0};   // (pages a new block of the pool was refused for, made in VMA's own blocks then: alloc_sparse_block)
 VmaPool image_pool = VK_NULL_HANDLE;
-bool image_pool_tried = false;
-// (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 32. VMA keeps one block empty for
+std::atomic<bool> image_pool_tried{false};   // (set last, once image_pool and image_pool_small are written: a reader that sees it sees both)
+std::once_flag image_pool_once;
+bool image_pool_small = false;   // (its blocks the 8 MB ones: an image they do not take gets a memory object of its own)
+// (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 32, and 8 for the images' pool while
+// the textures are compacted (images_pool). VMA keeps one block empty for
 // the next image, 128 MB of VRAM that a 64 MB block would halve, at twice the memory objects: the driver allows ~4096, the
 // imported pools take ~2400. Read at the first pool, not at the start of the library: the settings are not there yet)
 uint64_t image_block() {
@@ -175,9 +178,8 @@ static size_t make_pool(VmaPoolCreateInfo pi, size_t n, VmaPool& pool) {
     return 0;
 }
 
-VmaPool images_pool() {
-    if (image_pool_tried) return image_pool;
-    image_pool_tried = true;
+static void make_images_pool() {
+    struct Publish { ~Publish() { image_pool_tried.store(true, std::memory_order_release); } } publish;
     VkImageCreateInfo rep{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};   // (a representative image: the pool's memory type)
     rep.imageType = VK_IMAGE_TYPE_2D;
     rep.format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -189,19 +191,29 @@ VmaPool images_pool() {
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     ai.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     uint32_t type = 0;
-    if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return;
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
     // (longshot) Compacted, the textures have a pool of their own and this one holds the scratch images and DLSS's and the frame
     // interpolation's: 3 to 5 images of 6 MB all play long, in one 32 MB block (26 MB of it free: VRAM, or the machine's RAM on
-    // an integrated GPU). Blocks of 8 MB there; an image bigger than that is a memory object of its own (create_image)
-    pi.blockSize = vram_compact::enabled(getenv("RX_VK_COMPACT")) ? std::min<uint64_t>(image_block(), 8ull << 20) : image_block();
+    // an integrated GPU). Blocks of 8 MB there; an image bigger than that is a memory object of its own (create_image). The
+    // image_block_mb setting, when set, sizes them as it does the other pools' (RX_VK_IMAGE_BLOCK_MB=32: as before #3259)
+    image_pool_small = vram_compact::enabled(getenv("RX_VK_COMPACT")) && settings_start().image_block_mb <= 0;
+    pi.blockSize = image_pool_small ? 8ull << 20 : image_block();
     pi.priority = memory_tiers().rest;   // (the textures' too when they are made here: RX_VK_COMPACT=0)
     const size_t n = make_pool(pi, blocks_at_start(!vram_compact::enabled(getenv("RX_VK_COMPACT"))), image_pool);
     logf("vk: images from a pool of %llu MB blocks (memory type %u), %zu made at the start%s", (unsigned long long)(pi.blockSize >> 20), type,
          n, image_pool ? "" : ": not made");
+}
+
+/// The images' pool, made once under a once_flag (the startup painter and the first game thread can both come here first)
+/// and published with its policy (image_pool_small): readers that must not make it use image_pool_if_made()
+VmaPool images_pool() {
+    if (image_pool_tried.load(std::memory_order_acquire)) return image_pool;
+    std::call_once(image_pool_once, make_images_pool);
     return image_pool;
 }
+static VmaPool image_pool_if_made() { return image_pool_tried.load(std::memory_order_acquire) ? image_pool : VK_NULL_HANDLE; }
 
 // (longshot) The sampled textures' own pool, when they are compacted (unless RX_VK_COMPACT=0): VMA's defragmentation asks to move any
 // allocation of the pool it works on, and only vk_texture.cpp's images can be moved (it knows what they hold and who uses
@@ -406,13 +418,42 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         pai.pool = pool;
         pai.usage = VMA_MEMORY_USAGE_UNKNOWN;
         if (pool == target_image_pool) pai.pUserData = &target_blocks_tag;
-        if ((pool != target_image_pool || target_pool_takes(ci, need)) && vmaCreateImage(vma, &ci, &pai, &image, &allocation,
-                                                                                     nullptr) == VK_SUCCESS)
-            return made();
-        if (pool == image_pool && !dedicated) {   // (bigger than its 8 MB blocks: one of its own, not in a 64 MB block of VMA's)
+        // (the images' pool's blocks the 8 MB ones: what the pool, then the memory object of its own an image bigger than them
+        // gets, cost, each timed right after its call)
+        const bool small = pool == image_pool_if_made() && image_pool_small && !dedicated;
+        const auto ms_since = [](std::chrono::steady_clock::time_point t) {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        };
+        double pool_ms = 0;
+        bool tried_pool = false, pool_ok = false;
+        if (pool != target_image_pool || target_pool_takes(ci, need)) {
+            // (the clock is read only for the 8 MB pool, the one whose refusal is told)
+            const auto t0 = small ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            pool_ok = vmaCreateImage(vma, &ci, &pai, &image, &allocation, nullptr) == VK_SUCCESS;
+            if (small) pool_ms = ms_since(t0);
+            tried_pool = true;
+        }
+        if (pool_ok) return made();
+        if (small) {   // (bigger than its 8 MB blocks: one of its own, not in a 64 MB block of VMA's)
             VmaAllocationCreateInfo dai = ai;
             dai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-            if (vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
+            const auto t1 = std::chrono::steady_clock::now();
+            const bool own_ok = vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS;
+            const double own_ms = ms_since(t1);
+            // (a vkAllocateMemory each, ~170 ms on AMD's driver for 128 MB ones: the first 16 told, then the 32nd, 64th..., failed
+            // or not. The size is the one made, or, refused, the one the image asked for. The count is process-wide: in a long session a
+            // resize burst can land past 16, where only the powers of two are told)
+            static std::atomic<int> own{0};
+            if (const int k = ++own; k <= 16 || !(k & (k - 1))) {
+                VkMemoryRequirements asked{};
+                const VkMemoryRequirements* mr = need ? need->get() : image_requirements(ci, &asked) ? &asked : nullptr;
+                const double mb = own_ok ? allocation_size(allocation) / 1048576.0 : mr ? mr->size / 1048576.0 : -1.0;
+                logf("vk: a %ux%u image (format %d, %s%.2f MB) not taken by the images' pool (8 MB blocks): the pool %s in %.1f ms, "
+                     "a memory object of its own %s in %.1f ms (%d so far)", ci.extent.width, ci.extent.height, (int)ci.format,
+                     mb < 0 ? "size unknown, " : own_ok ? "" : "asked ", mb < 0 ? 0.0 : mb, tried_pool ? "refused it" : "not tried",
+                     pool_ms, own_ok ? "made" : "refused", own_ms, k);
+            }
+            if (own_ok) return made();
         }
     }
     if (vmaCreateImage(vma, &ci, &ai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
@@ -1044,7 +1085,7 @@ void destroy_sparse_buffer(VkBuffer buffer) {   // (its blocks' memory is the ca
 /// (every heap: what VMA has in blocks and allocations there, what the process uses of it, its budget; one line)
 /// The image pools: their blocks, the images in them, and the free ranges between them (every 600 presents, with the heaps)
 void vma_log_image_blocks() {
-    for (VmaPool pool : {image_pool, target_image_pool, texture_pool}) {
+    for (VmaPool pool : {image_pool_if_made(), target_image_pool, texture_pool}) {
         if (!pool) continue;
         VmaDetailedStatistics d{};
         vmaCalculatePoolStatistics(vma, pool, &d);
@@ -1068,10 +1109,16 @@ void vma_log_image_blocks() {
 /// The free space in VMA's blocks a texture or a whole buffer can take: block_free (vram_usage's, every block's) less the sparse
 /// mirrors' pool's, which only their 64 KB pages take
 uint64_t reusable_block_free(uint64_t block_free) {
-    if (!sparse_pool) return block_free;
-    VmaStatistics s{};
-    vmaGetPoolStatistics(vma, sparse_pool, &s);
-    return block_free - std::min(block_free, s.blockBytes - std::min(s.blockBytes, s.allocationBytes));
+    // (and the images' pool's, when the sampled textures have a pool of their own: only the scratch images, DLSS's and the frame
+    // interpolation's take it. With the textures made in it, RX_VK_COMPACT=0, its free space is theirs too)
+    VmaPool only_others[2] = {sparse_pool, texture_pool ? image_pool_if_made() : VK_NULL_HANDLE};
+    for (VmaPool pool : only_others) {
+        if (!pool) continue;
+        VmaStatistics s{};
+        vmaGetPoolStatistics(vma, pool, &s);
+        block_free -= std::min(block_free, s.blockBytes - std::min(s.blockBytes, s.allocationBytes));
+    }
+    return block_free;
 }
 /// What VMA's default blocks hold (the buffers and the images no pool takes), by device-local memory type: read from its default
 /// block vectors themselves, with no pool's blocks and no allocation of a memory object of its own in it

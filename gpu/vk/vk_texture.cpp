@@ -1837,7 +1837,7 @@ constexpr uint64_t kBc3tOutBlocks = (1ull << 18) + (1ull << 15);
 VkDescriptorSetLayout bc3t_set = VK_NULL_HANDLE;
 VkPipelineLayout bc3t_layout = VK_NULL_HANDLE;
 VkPipeline bc3t_dec = VK_NULL_HANDLE, bc3t_dec_spec[14] = {}, bc3t_enc = VK_NULL_HANDLE;
-// (longshot, RX_VK_ASTC_BC_FUSED, on unless 0) The texel route in one pass, a footprint (astc_decoder.comp built with ASTC_TO_BC):
+// (longshot, RX_VK_ASTC_BC_FUSED, off when unset; on for a value env_value_off does not read as off, such as 1 or on, with the ASTC specialization on) The texel route in one pass, a footprint (astc_decoder.comp built with ASTC_TO_BC):
 // each workgroup decodes its tile into shared memory and encodes the tile's blocks, so no texel buffer (16 MB, of VRAM or of the
 // shared memory of an iGPU), none of its 8 bytes of traffic a texel and no barrier between decode and encode. Its side in blocks:
 // 8, or 4 where a tile of 8 x 8 blocks would pass 16 KB (from 10x8) or the device's shared memory

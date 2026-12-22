@@ -12,7 +12,7 @@ replace = [["&& stamp == cached_stamp", ""]]
 [mem_pools]
 source = "gpu/vk/vk_vma.cpp"
 parts = [{block = "static uint64_t device_local_heap_bytes()"}, {block = "static const memory_priority::Tiers& memory_tiers() {"},
-         {block = "static size_t blocks_at_start("}, {block = "static size_t make_pool("}, {block = "VmaPool images_pool() {"},
+         {block = "static size_t blocks_at_start("}, {block = "static size_t make_pool("}, {block = "static void make_images_pool() {"}, {block = "VmaPool images_pool() {"},
          {block = "VmaPool textures_pool() {"}]
 
 [[mem_pools.mutant]]
@@ -852,3 +852,7 @@ replace = [["prev->second.late_done, prev->second.late_reached, prev->second.rep
 [[u8_baseline_holds.mutant]]
 name = "completed writes dropped before older captures retire"
 replace = [["if (u8_big_direct.size() >= 64) {", "std::erase_if(u8_big_direct, [](const U8BigDirect& w) { return w.value <= vk_timeline_completed(); }); if (u8_big_direct.size() >= 64) {"]]
+
+[image_create_retry]
+source = "gpu/vk/vk_vma.cpp"
+parts = [{block = "bool create_image(const VkImageCreateInfo& ci"}]
