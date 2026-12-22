@@ -312,6 +312,7 @@ fn a_native_system_mods_keybinds_are_on_the_keybinds_page() {
         renamed_from: Vec::new(),
         shown_if: None,
         locked_by: None,
+        preset_values: None,
         format: Format::PLAIN,
         native: crate::settings::NativeUse::default(),
     };

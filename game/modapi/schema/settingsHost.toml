@@ -135,6 +135,9 @@ export interface SettingsHostRow {
   readonly hint: string;
   /** Why it is locked (`""`: it is not). */
   readonly locked: string;
+  /** A preset's row whose option chosen fills in a row that is not at its value now: shown as "<option> (changed)".
+   *  Absent on any other row. */
+  readonly presetChanged?: boolean;
   /** A choice's note for each of its values from `lo` (`""` none), shown after the value's text: Render resolution's
    *  3D size, `1920x1080`. Absent on a row with none. */
   readonly notes?: readonly string[];

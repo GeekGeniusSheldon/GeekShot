@@ -1901,8 +1901,17 @@
             },
             "then": {
               "not": {
-                "required": [
-                  "place"
+                "anyOf": [
+                  {
+                    "required": [
+                      "place"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "presetValues"
+                    ]
+                  }
                 ]
               }
             }
@@ -2476,6 +2485,34 @@
           "presetExempt": {
             "description": "Quality presets leave its row alone",
             "type": "boolean"
+          },
+          "presetValues": {
+            "additionalProperties": false,
+            "description": "Its value under each option of a preset setting, a suggestion: choosing one of those options fills the row in with its value, and the row stays the player's to change",
+            "properties": {
+              "setting": {
+                "description": "The preset: a choice of the mod's own, by its id, kept where this one is, with no presetValues of its own",
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "values": {
+                "description": "Each option's label it names, and this setting's value under it",
+                "maxProperties": 1024,
+                "minProperties": 1,
+                "propertyNames": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "setting",
+              "values"
+            ],
+            "type": "object"
           },
           "presets": {
             "description": "(Longshot's own area mods only; slider) named values of its scale: the menu lists them with a Custom after them, and shows the slider's field while the value is none of them",

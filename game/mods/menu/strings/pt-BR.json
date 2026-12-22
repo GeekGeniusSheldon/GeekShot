@@ -1233,6 +1233,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Restaurar as atribuições e voltar a «Seguir atribuições» para Confirmar e Voltar no menu Insert?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Restaura as atribuições padrão. Confirmar e Voltar no menu Insert voltam a «Seguir atribuições».",
   "Top": "Em cima",
+ "{option} (changed)": "{option} (alterado)",
  "Adaptive": "Adaptativa",
  "GPU performance": "Desempenho da GPU",
  "Maximum performance": "Desempenho máximo",

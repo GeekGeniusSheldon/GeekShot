@@ -20,9 +20,9 @@ fn why(validator: &jsonschema::Validator, v: &J) -> String {
 }
 
 /// The refused vectors a schema cannot say: a value twice across lists or objects, a mod naming itself, a default
-/// against its own bounds, a read-only row's place, a pad's button names (case-insensitive), the reserved owners, all
-/// the origins together.
-const NOT_FOR_A_SCHEMA: [&str; 22] = [
+/// against its own bounds (a preset's value too), a preset's setting, options and store, a pad's
+/// button names (case-insensitive), the reserved owners, all the origins together.
+const NOT_FOR_A_SCHEMA: [&str; 28] = [
     "an id under longshot/",
     "an id under system/ (Longshot's own system mods: never one a player installs)",
     "an optional permission that is required too",
@@ -44,6 +44,12 @@ const NOT_FOR_A_SCHEMA: [&str; 22] = [
     "save flags: an id twice",
     "a shownIf naming no setting of the mod",
     "a choice's hints not one an option",
+    "a row's preset values naming no setting of the mod",
+    "a row's preset values naming no option of the preset",
+    "a row's preset value not one it takes",
+    "a row's preset values under a preset kept elsewhere",
+    "a row's preset values under a preset in the other of the launcher profile's two files",
+    "a preset with preset values of its own",
     "a player's mod's button (a built-in mod's may be one: one schema for both)",
 ];
 

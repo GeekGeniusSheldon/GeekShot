@@ -282,8 +282,11 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   const index = Math.max(shown.indexOf(s.value), 0);
   // Auto and Custom describe the closed control. The dropdown always names the preset it selects. The Aspect ratio's
   // names the picture drawn while it is locked (graphics mod.toml's textWhen: HOS_ASPECT's).
-  const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : undefined;
   const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));
+  // (a preset whose option's values were changed since says so: "Beginner (changed)")
+  const changed = s.presetChanged && texts[values.indexOf(s.value)] !== undefined
+    ? t("{option} (changed)", { option: texts[values.indexOf(s.value)]! }) : undefined;
+  const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : changed;
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}

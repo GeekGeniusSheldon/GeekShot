@@ -171,9 +171,9 @@ fn setting() -> J {
                "then": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_:-]{{0,{}}}$", ID_MAX - 1)}}},
                "else": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_]{{0,{}}}$", ID_MAX - 1)}}}}),
         json!({"if": {"required": ["store"]}, "then": {"not": {"required": ["scope"]}}}),
-        // (a read-only setting is no Insert-menu row: the player cannot change it)
+        // (a read-only setting is no Insert-menu row and has no preset's value: the player cannot change it)
         json!({"if": {"properties": {"readOnly": {"const": true}}, "required": ["readOnly"]},
-               "then": {"not": {"required": ["place"]}}}),
+               "then": {"not": {"anyOf": [{"required": ["place"]}, {"required": ["presetValues"]}]}}}),
     ]);
     let number = |d: &str| json!({"type": "number", "description": d});
     let place = json!({
@@ -291,6 +291,20 @@ fn setting() -> J {
                    "why": {"type": "string", "pattern": paras_pattern(1, HELP_MAX),
                            "description": "Why it is locked, shown under its help"},
                    "value": {"description": "The value its row shows while locked: one the setting takes"}
+               }}),
+        ),
+        (
+            "presetValues",
+            json!({"type": "object", "additionalProperties": false, "required": ["setting", "values"], "description":
+            "Its value under each option of a preset setting, a suggestion: choosing one of those options fills the \
+             row in with its value, and the row stays the player's to change",
+               "properties": {
+                   "setting": {"type": "string", "minLength": 1, "maxLength": ID_MAX,
+                               "description": "The preset: a choice of the mod's own, by its id, kept where this one is, \
+                                               with no presetValues of its own"},
+                   "values": {"type": "object", "minProperties": 1, "maxProperties": OPTIONS_MAX,
+                              "propertyNames": {"minLength": 1, "maxLength": LABEL_MAX, "pattern": NO_CONTROL},
+                              "description": "Each option's label it names, and this setting's value under it"}
                }}),
         ),
         (

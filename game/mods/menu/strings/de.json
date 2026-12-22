@@ -1233,6 +1233,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Belegungen zurücksetzen und für Bestätigen und Zurück im Insert-Menü wieder „Tastenbelegung übernehmen“ wählen?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Stellt die Standardbelegungen wieder her. Für Bestätigen und Zurück im Insert-Menü gilt wieder „Tastenbelegung übernehmen“.",
   "Top": "Oben",
+ "{option} (changed)": "{option} (geändert)",
  "Adaptive": "Adaptiv",
  "GPU performance": "GPU-Leistung",
  "Maximum performance": "Maximale Leistung",

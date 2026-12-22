@@ -181,6 +181,7 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
                     default: d.default.clone(),
                     shown: true,
                     locked: String::new(),
+                    preset_changed: false,
                     native: d.native.clone(),
                 });
             }
@@ -641,6 +642,7 @@ mod tests {
             default: SettingValue::Int(45),
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: api::settings::NativeUse::default(),
         }
     }

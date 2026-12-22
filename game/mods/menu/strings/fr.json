@@ -1235,6 +1235,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Rétablir les commandes et repasser à « Suivre les commandes » pour Confirmer et Retour dans le menu Insert ?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Rétablit les commandes par défaut. Confirmer et Retour repassent à « Suivre les commandes » dans le menu Insert.",
   "Top": "Haut",
+ "{option} (changed)": "{option} (modifié)",
  "Adaptive": "Adaptatif",
  "GPU performance": "Performances du GPU",
  "Maximum performance": "Performances maximales",

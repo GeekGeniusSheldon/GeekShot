@@ -157,6 +157,7 @@ mod tests {
                 preset_exempt: false,
                 shown_if: None,
                 locked_by: None,
+                preset_values: None,
                 hints: Vec::new(),
                 default_text: None,
                 display_scale: None,
@@ -170,6 +171,7 @@ mod tests {
             editable: true,
             hint: String::new(),
             locked: String::new(),
+            preset_changed: false,
         }
     }
 

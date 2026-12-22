@@ -422,6 +422,7 @@ mod tests {
             default: crate::settings::SettingValue::None,
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: declared(key),
         }
     }

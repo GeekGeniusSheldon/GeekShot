@@ -358,6 +358,8 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
       return (
         <Field label={label}>
           <Choice {...props} options={options} value={typeof s.value === "number" ? s.value : 0}
+            valueText={s.presetChanged && options[s.value as number] !== undefined
+              ? t("{option} (changed)", { option: options[s.value as number]! }) : undefined}
             onChange={set} />
         </Field>
       );

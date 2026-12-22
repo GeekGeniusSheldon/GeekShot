@@ -733,10 +733,12 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     let options = Arc::new(options);
     let mut service = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
     let mut changes: Vec<(String, Option<Value>)> = sets.into_iter().map(|(k, v)| (k, Some(v))).collect();
+    // (a reset of every key: Custom's remembered values forgotten too)
+    let every = a.has("--reset") && keys.is_empty();
     if a.has("--reset") {
         // (every key: those this changes, a save's and a run's left to the game and a read-only one to the mod; a key
         // named of theirs is refused)
-        let named: Vec<String> = if keys.is_empty() {
+        let named: Vec<String> = if every {
             m.settings
                 .iter()
                 .filter(|s| !matches!(s.store, api::settings::Store::Save | api::settings::Store::Run))
@@ -746,7 +748,12 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
         } else {
             keys.to_vec()
         };
-        changes.extend(named.into_iter().map(|k| (k, None)));
+        // (a preset's reset first: it fills its rows in, or puts Custom's back, and the rows' own resets after it leave
+        // each at its default, whatever order the manifest declares them in)
+        let is_preset =
+            |k: &String| m.settings.iter().any(|s| s.preset_values.as_ref().is_some_and(|p| &p.setting == k));
+        let (presets, rows): (Vec<String>, Vec<String>) = named.into_iter().partition(is_preset);
+        changes.extend(presets.into_iter().chain(rows).map(|k| (k, None)));
     }
     let mut changed = Vec::new();
     for (key, value) in &changes {
@@ -777,9 +784,16 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
         }
         changed.push(key.clone());
     }
+    if every {
+        service.forget_custom_values(&mut storage, id, &m);
+    }
     if writes {
         if !storage.wait_written(5_000_000_000) {
             return Err(Error::Failed(format!("{id}: its settings store could not be written in time")));
+        }
+        // (a store whose file was not written: said, and the options file left as it is too)
+        if storage.write_failed() {
+            return Err(Error::Failed(format!("{id}: its settings store could not be written")));
         }
         options.save().map_err(|e| Error::io(&st.places.options, e))?;
     }
@@ -798,6 +812,8 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
             .unwrap_or_else(|| api::settings::value_text(&r.spec, &value))
             .into();
             v["value"] = value;
+            // (a preset's row whose option's values were changed since: a launcher says "<option> (changed)")
+            v["presetChanged"] = r.preset_changed.into();
             v["is_default"] = r.is_default.into();
             v["editable"] = (r.editable && !matches!(r.spec.store, api::settings::Store::Run)).into();
             v

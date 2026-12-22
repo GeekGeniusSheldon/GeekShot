@@ -1233,6 +1233,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Przywrócić przypisania oraz opcję „Zgodnie z przypisaniami” dla Potwierdzenia i Powrotu w menu Insert?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Przywraca domyślne przypisania. Potwierdzenie i Powrót w menu Insert wracają do opcji „Zgodnie z przypisaniami”.",
   "Top": "Góra",
+ "{option} (changed)": "{option} (zmieniono)",
  "Adaptive": "Adaptacyjna",
  "GPU performance": "Wydajność GPU",
  "Maximum performance": "Maksymalna wydajność",

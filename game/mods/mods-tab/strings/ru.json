@@ -182,5 +182,6 @@
  "{n} mods did not load. See why in the Mods tab.": "Не загрузились моды: {n}. Причина на вкладке «Моды».",
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Может рисовать свои метки на карте и мини-карте, показывать или скрывать значки карты игры, а также перемещать курсор и этаж карты",
  "Can make Navi say one of her lines": "Может заставить Нави произнести одну из её фраз",
- "Can make the game's characters and objects play their own sounds": "Может заставлять персонажей и объекты игры воспроизводить их собственные звуки"
+ "Can make the game's characters and objects play their own sounds": "Может заставлять персонажей и объекты игры воспроизводить их собственные звуки",
+ "{option} (changed)": "{option} (изменено)"
 }

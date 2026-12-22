@@ -1314,6 +1314,349 @@
    }
   },
   {
+   "name": "a row's preset values, under options of a preset choice",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner",
+       "Standard"
+      ]
+     },
+     {
+      "id": "hearts",
+      "type": "toggle",
+      "label": "Hearts",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": true,
+        "Standard": false
+       }
+      }
+     },
+     {
+      "id": "size",
+      "type": "slider",
+      "label": "Size",
+      "min": 1,
+      "max": 4,
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": 2
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values naming no setting of the mod",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values naming no option of the preset",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Expert": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset value not one it takes",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": 3
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values with no values",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "values": {}
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values with a field of another kind",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "value": true,
+       "values": {
+        "Beginner": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a read-only row's preset values",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "readOnly": true,
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values under a preset kept elsewhere",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ],
+      "scope": "global"
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "scope": "save",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a row's preset values under a preset in the other of the launcher profile's two files",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ],
+      "store": "options"
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a preset with preset values of its own",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/heart-tracker",
+    "name": "Heart Tracker",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "preset",
+      "type": "choice",
+      "label": "Preset",
+      "options": [
+       "Custom",
+       "Beginner"
+      ]
+     },
+     {
+      "id": "b",
+      "type": "choice",
+      "label": "B",
+      "options": [
+       "Custom",
+       "Hard"
+      ],
+      "presetValues": {
+       "setting": "preset",
+       "values": {
+        "Beginner": 1
+       }
+      }
+     },
+     {
+      "id": "a",
+      "type": "toggle",
+      "label": "A",
+      "presetValues": {
+       "setting": "b",
+       "values": {
+        "Hard": true
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
    "name": "a choice's hints not one an option",
    "valid": false,
    "field": "settings",

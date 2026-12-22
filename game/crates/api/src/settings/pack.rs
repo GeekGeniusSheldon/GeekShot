@@ -109,6 +109,18 @@ impl PackSettings {
         Self::get(&self.overrides.lock().unwrap_or_else(PoisonError::into_inner), id, s)
     }
 
+    /// Whether the player's settings keep anything for `s`, one of its values or not.
+    pub(super) fn keeps(&self, id: &str, s: &SettingSpec) -> bool {
+        let tables = self.overrides.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = tables.get(id).and_then(Value::as_table);
+        table.is_some_and(|t| std::iter::once(&s.id).chain(&s.renamed_from).any(|k| t.contains_key(k)))
+    }
+
+    /// Whether the player's settings are written: not when their file could not be read.
+    pub(super) fn writable(&self) -> bool {
+        self.writable
+    }
+
     pub(super) fn preset(&self, id: &str, s: &SettingSpec) -> Option<Json> {
         if s.secret() { None } else { Self::get(&self.presets, id, s) }
     }

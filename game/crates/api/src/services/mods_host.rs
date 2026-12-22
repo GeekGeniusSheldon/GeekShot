@@ -107,6 +107,7 @@ pub fn setting_json(r: &SettingRow) -> J {
         "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
         "isDefault": r.is_default, "editable": r.editable, "hint": r.hint, "locked": r.locked,
+        "presetChanged": r.preset_changed,
     })
 }
 
@@ -929,6 +930,7 @@ mod tests {
             is_default: true,
             editable: true,
             hint: String::new(),
+            preset_changed: false,
             locked: String::new(),
         }
     }

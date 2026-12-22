@@ -1784,7 +1784,7 @@ Exports: `get`, `set`, `setHints`, `setLocked`, `changed`, `readChanged`, and `d
 get(id: string) -> value
 ```
 
-A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null). A mod whose settings page needs a launcher's layout (a setting's `group`, `developer` and `experimental`: the [settings guide](settings.md#a-launchers-layout)) names `settings.get.layout` in its manifest's `requires`.
+A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null). A mod whose settings page needs a launcher's layout (a setting's `group`, `developer` and `experimental`: the [settings guide](settings.md#a-launchers-layout)) names `settings.get.layout` in its manifest's `requires`; one whose preset setting fills in its rows (a setting's `presetValues`: [Set by a preset](settings.md#set-by-a-preset)) names `settings.get.presetValues`.
 
 | | |
 |---|---|
@@ -10850,6 +10850,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `settings.changed` | event |
 | `settings.get` | function |
 | `settings.get.layout` | option |
+| `settings.get.presetValues` | option |
 | `settings.readChanged` | event |
 | `settings.set` | function |
 | `settings.setHints` | function |

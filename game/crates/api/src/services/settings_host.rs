@@ -1157,6 +1157,12 @@ fn service_state_json_in(
     };
     let mut row = json!({ "value": value, "shown": shown, "fixed": false, "text": text, "hint": hint,
         "locked": text_json(&locked) });
+    // (a preset's row, its option's values changed since: "<option> (changed)")
+    if r.preset_changed
+        && let J::Object(o) = &mut row
+    {
+        o.insert("presetChanged".to_owned(), J::Bool(true));
+    }
     // (a keybind's controller button or chord, binds::chord's names, `""` none)
     if let SettingValue::Keybind { pad, .. } = &r.value
         && let J::Object(o) = &mut row
@@ -2605,6 +2611,7 @@ mod tests {
             default: SettingValue::None,
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let rows = [row("test_microphone", "audio"), row("vsync", "graphics"), row("fov", "mods")];
@@ -2740,6 +2747,7 @@ mod tests {
             default: SettingValue::Int(0),
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse { choices_from: list.map(str::to_owned), ..Default::default() },
         }
     }
@@ -3243,6 +3251,7 @@ mod tests {
             default: SettingValue::Int(0),
             shown: true,
             locked: "Visit an area with simulated turf to tune it.".into(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let d = service_decl_json(&r, None);
@@ -3287,6 +3296,7 @@ mod tests {
             default: SettingValue::Bool(false),
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let j = binding_json(Some(&r), a, 0, false);

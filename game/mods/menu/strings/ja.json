@@ -1242,6 +1242,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "割り当てをリセットし、Insertメニューの決定と戻るを「割り当てに従う」に戻しますか？",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "初期の割り当てを復元します。Insertメニューの決定と戻るは「割り当てに従う」に戻ります。",
   "Top": "上",
+ "{option} (changed)": "{option} (変更済み)",
  "Adaptive": "適応型",
  "GPU performance": "GPU パフォーマンス",
  "Maximum performance": "最大パフォーマンス",

@@ -1242,6 +1242,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "重設綁定並將 Insert 選單的確認鍵和返回鍵恢復為「跟隨按鍵綁定」嗎？",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "恢復預設綁定。Insert 選單的確認鍵和返回鍵將恢復為「跟隨按鍵綁定」。",
   "Top": "上方",
+ "{option} (changed)": "{option} (已變更)",
  "Adaptive": "自適應",
  "GPU performance": "GPU 效能",
  "Maximum performance": "最高效能",

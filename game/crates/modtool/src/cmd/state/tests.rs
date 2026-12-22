@@ -465,6 +465,196 @@ fn settings_give_a_rows_heading_and_refuse_a_read_only_rows_change() {
     assert_eq!(doc["error"]["code"], "refused", "{text}");
 }
 
+/// A launcher shows what a preset fills in: `mod settings` gives each row's `presetValues` (the preset setting and the
+/// value under each of its options by label), `null` for a row with none.
+#[test]
+fn settings_give_a_rows_preset_values() {
+    let (s, b) = fixture("state-settings-presets");
+    s.write(
+        "profile/mods/preset/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/preset", "name": "Preset", "version": "1.0.0",
+            "settings": [{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"]},
+                         {"id": "doors", "type": "toggle", "label": "Doors",
+                          "presetValues": {"setting": "preset", "values": {"Beginner": true}}}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/preset", "--user", &user]);
+    let rows = &r["settings"];
+    assert_eq!(rows[0]["presetValues"], Value::Null);
+    assert_eq!(rows[1]["presetValues"]["setting"], "preset");
+    assert!(rows[1]["presetValues"].get("why").is_none(), "no reason: nothing is locked");
+    assert_eq!(rows[0]["presetChanged"], Value::from(false));
+    assert_eq!(rows[1]["presetValues"]["values"]["Beginner"], Value::from(true));
+}
+
+/// A preset's `--set` fills its rows in, as the game's Mods tab does; every row stays editable, a row changed after
+/// makes the preset's row `presetChanged`, and Custom brings the player's own values back.
+#[test]
+fn settings_fill_in_a_presets_rows_and_bring_customs_back() {
+    let (s, b) = fixture("state-settings-preset-fill");
+    s.write(
+        "profile/mods/preset/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/preset", "name": "Preset", "version": "1.0.0",
+            "settings": [{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"]},
+                         {"id": "doors", "type": "toggle", "label": "Doors",
+                          "presetValues": {"setting": "preset", "values": {"Beginner": true}}}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let set = |what: &str| result(&b, &["settings", "me/preset", "--user", &user, "--set", what]);
+    let doors = |r: &Value| (r["settings"][1]["value"].clone(), r["settings"][1]["editable"].clone());
+    let changed = |r: &Value| r["settings"][0]["presetChanged"].clone();
+    set("doors=false");
+    let r = set("preset=1");
+    assert_eq!(doors(&r), (Value::from(true), Value::from(true)), "Beginner's value, still editable");
+    assert_eq!(changed(&r), Value::from(false));
+    let r = set("doors=false");
+    assert_eq!(doors(&r), (Value::from(false), Value::from(true)), "the player's change taken");
+    assert_eq!(changed(&r), Value::from(true), "Beginner (changed)");
+    let r = set("preset=1");
+    assert_eq!((doors(&r).0, changed(&r)), (Value::from(true), Value::from(false)), "Beginner again: its values");
+    set("doors=true");
+    let r = set("preset=0");
+    assert_eq!(doors(&r).0, Value::from(false), "Custom: the player's own value from before Beginner");
+}
+
+/// The mod with an options-file preset (Custom, Beginner) setting `hearts` (Beginner: 10).
+fn options_preset_mod(s: &Scratch) {
+    s.write(
+        "profile/mods/preset/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/preset", "name": "Preset", "version": "1.0.0",
+            "settings": [{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"],
+                          "store": "options"},
+                         {"id": "hearts", "type": "slider", "label": "Hearts", "min": 1, "max": 20, "store": "options",
+                          "presetValues": {"setting": "preset", "values": {"Beginner": 10}}}]}"#,
+        ),
+    );
+}
+
+/// The options file `mod settings` writes: the one holding `key`.
+fn options_file_with(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if p.file_name().is_some_and(|n| n == "settings.toml")
+                && std::fs::read_to_string(&p).is_ok_and(|t| t.contains(key))
+            {
+                return p;
+            }
+        }
+    }
+    panic!("no settings.toml holds {key}")
+}
+
+/// Custom's values of rows kept in the options file are kept there too, beside them, written with them: the mod's
+/// settings store (another file) is not needed, and one that cannot be written loses none of them.
+#[test]
+fn settings_keep_customs_values_of_the_options_file_in_it() {
+    let (s, b) = fixture("state-settings-preset-in-options");
+    options_preset_mod(&s);
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let set = |what: &str| b.run(&["settings", "me/preset", "--user", &user, "--set", what]).0;
+    let hearts = || result(&b, &["settings", "me/preset", "--user", &user])["settings"][1]["value"].clone();
+    set("hearts=5").unwrap();
+    s.write("user/modstore", "a file, where the folder goes");
+    set("preset=1").unwrap();
+    assert_eq!(hearts(), 10);
+    set("preset=0").unwrap();
+    assert_eq!(hearts(), 5, "Custom's own");
+}
+
+/// A reset of every key whose options file cannot be written leaves Custom's values with the preset and the rows that
+/// stay on the disk: the next Custom still brings them back.
+#[test]
+fn settings_a_reset_that_cannot_be_written_keeps_customs_values() {
+    let (s, b) = fixture("state-settings-preset-reset-unwritten");
+    options_preset_mod(&s);
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let run = |args: &[&str]| {
+        let mut all = vec!["settings", "me/preset", "--user", user.as_str()];
+        all.extend_from_slice(args);
+        b.run(&all).0
+    };
+    run(&["--set", "hearts=5"]).unwrap();
+    run(&["--set", "preset=1"]).unwrap();
+    let file = options_file_with(s.path(), "hearts");
+    let mut perms = std::fs::metadata(&file).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&file, perms.clone()).unwrap();
+    assert!(run(&["--reset"]).is_err(), "said to the launcher");
+    #[allow(clippy::permissions_set_readonly_false, reason = "the test's own file, writable again")]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&file, perms).unwrap();
+    run(&["--set", "preset=0"]).unwrap();
+    let r = result(&b, &["settings", "me/preset", "--user", &user]);
+    assert_eq!(r["settings"][1]["value"], 5, "Custom's own: {r}");
+}
+
+/// A reset of every key leaves every row at its default whatever order the manifest declares the preset and its rows
+/// in (the preset is reset first: its own reset puts Custom's values back), and forgets Custom's values.
+#[test]
+fn settings_reset_every_key_to_its_default_whatever_the_presets_place() {
+    for (n, preset_first) in [(0, true), (1, false)] {
+        let (s, b) = fixture(&format!("state-settings-preset-reset-{n}"));
+        let preset = r#"{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"]}"#;
+        let doors = r#"{"id": "doors", "type": "toggle", "label": "Doors",
+                       "presetValues": {"setting": "preset", "values": {"Beginner": false}}}"#;
+        let list = if preset_first { format!("{preset}, {doors}") } else { format!("{doors}, {preset}") };
+        s.write(
+            "profile/mods/preset/mod.toml",
+            crate::testing::toml_of(&format!(
+                r#"{{"id": "me/preset", "name": "Preset", "version": "1.0.0", "settings": [{list}]}}"#
+            )),
+        );
+        let user = s.path().join("user").to_string_lossy().into_owned();
+        let run = |args: &[&str]| {
+            let mut all = vec!["settings", "me/preset", "--user", user.as_str()];
+            all.extend_from_slice(args);
+            result(&b, &all)
+        };
+        run(&["--set", "doors=true"]);
+        run(&["--set", "preset=1"]);
+        let r = run(&["--reset"]);
+        let value = |r: &Value, id: &str| {
+            let row = r["settings"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone();
+            (row["value"].clone(), row["is_default"].clone())
+        };
+        assert_eq!(value(&r, "doors"), (Value::from(false), Value::from(true)), "preset first: {preset_first}");
+        assert_eq!(value(&r, "preset"), (Value::from(0), Value::from(true)), "preset first: {preset_first}");
+    }
+    // (Custom's values forgotten: under a preset that is the default, Custom chosen after the reset has none to bring)
+    let (s, b) = fixture("state-settings-preset-reset-forgets");
+    s.write(
+        "profile/mods/preset/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/preset", "name": "Preset", "version": "1.0.0",
+            "settings": [{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"],
+                          "default": 1},
+                         {"id": "doors", "type": "toggle", "label": "Doors",
+                          "presetValues": {"setting": "preset", "values": {"Beginner": false}}}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let run = |args: &[&str]| {
+        let mut all = vec!["settings", "me/preset", "--user", user.as_str()];
+        all.extend_from_slice(args);
+        result(&b, &all)
+    };
+    run(&["--set", "preset=0"]);
+    run(&["--set", "doors=true"]);
+    run(&["--set", "preset=1"]);
+    run(&["--reset"]);
+    let r = run(&["--set", "preset=0"]);
+    assert_eq!(r["settings"][1]["value"], Value::from(false), "nothing remembered from before the reset");
+}
+
 /// A read-only row's stored value (the mod's own, written while it was an ordinary row here) is the mod's to change: a
 /// named `--reset` of it is refused, and a bare `--reset` puts back the ordinary rows and leaves it.
 #[test]

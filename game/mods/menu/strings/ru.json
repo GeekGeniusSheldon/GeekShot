@@ -1246,6 +1246,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Восстановить стандартные назначения и вернуть «По назначению в игре» для подтверждения и возврата в меню Insert?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Восстанавливает стандартные назначения. Для подтверждения и возврата в меню Insert снова будет выбрано «По назначению в игре».",
   "Top": "Верхняя",
+ "{option} (changed)": "{option} (изменено)",
  "Adaptive": "Адаптивное",
  "GPU performance": "Производительность GPU",
  "Maximum performance": "Максимальная производительность",

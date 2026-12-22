@@ -1241,6 +1241,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "¿Restablecer las asignaciones y volver a «Usar asignaciones» para Confirmar y Volver en el menú Insert?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Restaura las asignaciones predeterminadas. Confirmar y Volver en el menú Insert vuelven a «Usar asignaciones».",
   "Top": "Arriba",
+ "{option} (changed)": "{option} (modificado)",
  "Adaptive": "Adaptativa",
  "GPU performance": "Rendimiento de la GPU",
  "Maximum performance": "Rendimiento máximo",

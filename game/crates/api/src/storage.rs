@@ -1913,10 +1913,23 @@ impl Storage {
         Ok(true)
     }
 
+    /// Each write made as it is handed over, on this thread: a test sees every one, none replaced by a later one.
+    #[cfg(test)]
+    pub(crate) fn write_at_once_for_tests(&mut self) {
+        Arc::get_mut(&mut self.writer).expect("no other handle").synchronous = true;
+    }
+
     /// Up to `timeout_ns` waiting for everything handed over to be written (the tests', and the close's after its
     /// flush).
     pub fn wait_written(&self, timeout_ns: i64) -> bool {
         self.writer.wait(timeout_ns)
+    }
+
+    /// Whether a global or profile file handed over could not be written, and has not been written since: the disk has
+    /// its last copy ([`Self::wait_written`] first).
+    #[must_use]
+    pub fn write_failed(&self) -> bool {
+        !self.writer.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
     }
 }
 

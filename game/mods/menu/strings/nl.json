@@ -1226,6 +1226,7 @@
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Toewijzingen herstellen en Bevestigen en Terug in het Insert-menu terugzetten op ‘Toewijzingen volgen’?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Herstelt de standaardtoewijzingen. Bevestigen en Terug in het Insert-menu gaan terug naar ‘Toewijzingen volgen’.",
   "Top": "Boven",
+ "{option} (changed)": "{option} (gewijzigd)",
  "Adaptive": "Adaptief",
  "GPU performance": "GPU-prestaties",
  "Maximum performance": "Maximale prestaties",

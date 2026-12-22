@@ -45,6 +45,9 @@ export interface ModsHostSetting {
   readonly hint: string;
   /** Why its row is locked now (its mod's `setLocked`, else its `lockedBy`); empty when it is not. */
   readonly locked: string;
+  /** A preset's row (a choice other rows' `presetValues` name) whose option chosen fills in a row that is not at its
+   *  value now: shown as "<option> (changed)". */
+  readonly presetChanged: boolean;
 }
 /** A permission of a mod's page. */
 export interface ModsHostPermission {

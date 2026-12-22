@@ -182,5 +182,6 @@
  "{n} mods did not load. See why in the Mods tab.": "No se han cargado {n} mods. Mira por qué en Mods.",
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Puede dibujar sus propios marcadores en el mapa y el minimapa, mostrar u ocultar los iconos del mapa del juego, y mover el cursor y la planta del mapa",
  "Can make Navi say one of her lines": "Puede hacer que Navi diga una de sus frases",
- "Can make the game's characters and objects play their own sounds": "Puede hacer que los personajes y objetos del juego reproduzcan sus propios sonidos"
+ "Can make the game's characters and objects play their own sounds": "Puede hacer que los personajes y objetos del juego reproduzcan sus propios sonidos",
+ "{option} (changed)": "{option} (modificado)"
 }

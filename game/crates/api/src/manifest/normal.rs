@@ -59,11 +59,12 @@ pub fn store_name(s: Store) -> &'static str {
 }
 
 /// One declared setting, in the one-setting format: `{id, type, label, help, default, store, scope, restart, place,
-/// presetExempt, shownIf, lockedBy, hints, defaultText, secret, group, developer, experimental, heading, readOnly}` and
-/// its type's own fields (a choice's `options`; a slider's or a number's `min`, `max`, `step`, `unit`, unscaled, and
-/// `displayScale`, `null` for none; a text's `maxLength`). `default` is its canonical value; `place` is `{tab, section,
-/// after, before, order}` or `null` (the mod's own page alone); `group` its launcher tab's name and `heading` its
-/// heading in that tab, or `null`.
+/// presetExempt, shownIf, lockedBy, presetValues, hints, defaultText, secret, group, developer, experimental, heading,
+/// readOnly}` and its type's own fields (a choice's `options`; a slider's or a number's `min`, `max`, `step`, `unit`,
+/// unscaled, and `displayScale`, `null` for none; a text's `maxLength`). `default` is its canonical value; `place` is
+/// `{tab, section, after, before, order}` or `null` (the mod's own page alone); `presetValues` is `{setting,
+/// values: {<option's label>: <value>}}` or `null`; `group` its launcher tab's name and `heading` its heading in that
+/// tab, or `null`.
 #[must_use]
 pub fn setting(s: &SettingSpec) -> J {
     let place = s.place.as_ref().map(|p| {
@@ -84,6 +85,10 @@ pub fn setting(s: &SettingSpec) -> J {
         "presetExempt": s.preset_exempt,
         "shownIf": s.shown_if,
         "lockedBy": s.locked_by.as_ref().map(|l| json!({"setting": l.setting, "why": l.why, "value": l.value})),
+        "presetValues": s.preset_values.as_ref().map(|p| {
+            let values: serde_json::Map<String, J> = p.values.iter().cloned().collect();
+            json!({"setting": p.setting, "values": values})
+        }),
         "hints": s.hints,
         "defaultText": s.default_text,
         "secret": s.secret(),
@@ -313,6 +318,28 @@ mod tests {
         );
         assert!(s[2].as_object().unwrap().contains_key("group"), "said, as null");
         assert_eq!((&s[2]["heading"], &s[2]["readOnly"]), (&J::Null, &json!(false)), "said, as null and false");
+    }
+
+    /// A launcher fills in the rows a preset sets: `presetValues` gives the preset setting and each option's value by
+    /// the option's label; `null` for a row with none.
+    #[test]
+    fn a_setting_gives_its_preset_values() {
+        let m = parse(
+            br#"{"id": "me/a", "name": "A", "version": "1.0.0", "api": "0.1", "runtime": "js", "entry": "main.js",
+                "settings": [{"id": "preset", "type": "choice", "label": "Preset",
+                              "options": ["Custom", "Beginner", "Standard"]},
+                             {"id": "doors", "type": "toggle", "label": "Doors",
+                              "presetValues": {"setting": "preset", "values": {"Beginner": true, "Standard": false}}},
+                             {"id": "speed", "type": "slider", "label": "Speed", "min": 1, "max": 9,
+                              "presetValues": {"setting": "preset", "values": {"Beginner": 3}}}]}"#,
+            Reader::Player,
+        )
+        .unwrap();
+        let j = to_json(&m);
+        let s = &j["settings"];
+        assert_eq!(s[0]["presetValues"], J::Null);
+        assert_eq!(s[1]["presetValues"], json!({"setting": "preset", "values": {"Beginner": true, "Standard": false}}));
+        assert_eq!(s[2]["presetValues"]["values"]["Beginner"].as_f64(), Some(3.0));
     }
 
     #[test]

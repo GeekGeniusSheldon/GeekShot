@@ -805,6 +805,13 @@ mod tests {
         assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
     }
 
+    /// A mod whose rows a preset setting greys (`presetValues`) names it in `requires`.
+    #[test]
+    fn preset_values_are_a_manifest_requirement() {
+        let name = "settings.get.presetValues";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
+    }
+
     #[test]
     fn a_content_declaration_is_absent_until_a_stage_begins() {
         assert!(is_stage_declaration("content.item") && is_stage_declaration("content.patch"));

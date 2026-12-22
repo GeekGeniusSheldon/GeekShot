@@ -658,6 +658,7 @@ fn lamp_manifest(id: &'static str, required: bool) -> Manifest {
         renamed_from: Vec::new(),
         shown_if: None,
         locked_by: None,
+        preset_values: None,
         format: Format::PLAIN,
         native: NativeUse::default(),
     };
@@ -7110,4 +7111,68 @@ fn a_pages_settings_are_in_the_menus_language_from_the_mods_strings() {
     let crate::manifest::SettingType::Choice { options } = &page.settings[0].spec.kind else { panic!("a choice") };
     assert_eq!(options, &["Slow", "Fast"], "a word its new strings lack: as written");
     fake_set(None, None);
+}
+
+/// A mod with no script (it only loads: no runtime, nothing started) declares no settings at its start, but choosing
+/// a preset on its page in the Mods tab still fills in the rows it sets (`presetValues`), from its manifest: every row
+/// stays editable, and Custom's own values come back. Switched off, its page fills in the same.
+#[test]
+fn a_mod_with_no_script_fills_in_the_rows_its_preset_sets() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put(
+        "/p/mods/a/rando/mod.toml",
+        "id = \"a/rando\"\nname = \"R\"\nversion = \"1.0.0\"\n\n[[settings]]\nid = \"preset\"\ntype = \"choice\"\n\
+         label = \"Preset\"\noptions = [\"Custom\", \"Beginner\"]\n\n[[settings]]\nid = \"count\"\ntype = \"choice\"\n\
+         label = \"Count\"\noptions = [\"One\", \"Two\", \"Three\"]\n\
+         presetValues = { setting = \"preset\", values = { Beginner = 2 } }\n",
+    );
+    disk.put("/p/profile.json", r#"{"v":1,"mods":[{"id":"a/rando","on":true}]}"#);
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    let frames = |l: &mut Loader, services: &mut Services, s: &mut Scripts| {
+        for _ in 0..2 {
+            l.frame(&main, services, s);
+        }
+    };
+    frames(&mut l, &mut services, &mut s);
+    assert_eq!(l.rows()[l.row("a/rando").unwrap()].state, State::Content, "it loads, nothing started");
+    assert!(s.started.is_empty());
+    let row = |l: &mut Loader, services: &mut Services, s: &mut Scripts, key: &str| {
+        let _ = l.tab().snapshot(true);
+        l.frame(&main, services, s);
+        let snap = l.tab().snapshot(false);
+        let page = snap.rows.iter().find(|r| r.id == "a/rando").and_then(|r| r.page.clone()).expect("its page");
+        let row = page.settings.iter().find(|r| r.spec.id == key).cloned().expect("its row");
+        (row.value, row.editable, row.preset_changed)
+    };
+    let set = |l: &mut Loader, services: &mut Services, s: &mut Scripts, key: &str, json: &str| {
+        l.tab().edit(Edit::Setting { id: "a/rando".into(), key: key.into(), json: Some(json.into()) });
+        frames(l, services, s);
+    };
+    // (Custom: the player's Two)
+    set(&mut l, &mut services, &mut s, "count", "1");
+    assert_eq!(row(&mut l, &mut services, &mut s, "count"), ("1".into(), true, false));
+    // (Beginner: Three filled in, still editable; changed after, the preset's row says so)
+    set(&mut l, &mut services, &mut s, "preset", "1");
+    assert_eq!(row(&mut l, &mut services, &mut s, "count"), ("2".into(), true, false), "Beginner's Three");
+    set(&mut l, &mut services, &mut s, "count", "0");
+    assert_eq!(row(&mut l, &mut services, &mut s, "count").0, "0", "the player's change taken");
+    assert!(row(&mut l, &mut services, &mut s, "preset").2, "Beginner (changed)");
+    // (switched off, at the next start: Beginner again fills in, Custom brings Two back)
+    l.tab().edit(Edit::Switch { id: "a/rando".into(), on: false });
+    frames(&mut l, &mut services, &mut s);
+    assert!(services.storage.get_mut().wait_written(5_000_000_000), "written before the next start reads it");
+    drop((l, services));
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    frames(&mut l, &mut services, &mut s);
+    assert_eq!(l.rows()[l.row("a/rando").unwrap()].state, State::Off, "off at the next start");
+    set(&mut l, &mut services, &mut s, "preset", "1");
+    assert_eq!(row(&mut l, &mut services, &mut s, "count"), ("2".into(), true, false), "off: Beginner fills in");
+    set(&mut l, &mut services, &mut s, "preset", "0");
+    assert_eq!(row(&mut l, &mut services, &mut s, "count"), ("1".into(), true, false), "Custom: the player's Two");
 }

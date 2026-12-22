@@ -813,6 +813,7 @@ pub fn put(a: &J) -> Result<J, String> {
                             editable: true,
                             hint: String::new(),
                             locked: String::new(),
+                            preset_changed: false,
                             spec,
                         }
                     }),
@@ -1009,6 +1010,7 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
             editable: d.get("editable").and_then(J::as_bool).unwrap_or(true) && locked.is_empty(),
             hint: said(d, "hint"),
             locked,
+            preset_changed: d.get("presetChanged").and_then(J::as_bool).unwrap_or(false),
             spec,
         });
     }
