@@ -27,6 +27,7 @@
 pub mod binds;
 pub mod builder_link;
 pub mod cheats;
+pub mod coat;
 pub mod control;
 pub mod control_mods;
 pub mod engine_rules;

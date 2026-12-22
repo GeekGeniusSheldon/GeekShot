@@ -632,6 +632,11 @@ impl CameraService {
 }
 
 impl Services {
+    /// Where the camera is, in play (`None`: no gameplay camera now).
+    pub(crate) fn camera_eye(&self) -> Option<[f32; 3]> {
+        self.camera.borrow_mut().read_view().map(|v| v.eye.map(|c| c as f32))
+    }
+
     /// Whether any mod holds the game still.
     #[must_use]
     pub fn pause_held(&self) -> bool {

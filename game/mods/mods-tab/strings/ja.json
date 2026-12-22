@@ -139,6 +139,7 @@
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "キャラクター、敵、物をゲームに出現させ、自分で出したものを消せます",
  "Can move the camera, pause the game and hide its HUD": "カメラを動かし、ゲームを一時停止し、HUDを隠せます",
  "Can add pages and buttons to the game's pause menu": "ゲームのポーズメニューにページやボタンを追加できます",
+ "Can cover the game's world with a coat of one colour (snow)": "ゲームの世界を一色の層で覆えます（雪）",
  "Can replace the title screen's Continue and choose which of your saves it loads": "タイトル画面の「つづきから」を置き換え、どのセーブデータをロードするか選べます",
  "Can open its own windows": "独自のウィンドウを開けます",
  "Can play its own sounds": "独自の音を鳴らせます",

@@ -559,6 +559,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(json!({ "id": m.id }))
         }
+        "systemSetting" => {
+            let name = str_of(&a["name"], "systemMod(name): the name")?;
+            let key = str_of(&a["id"], "setting(id): the id")?;
+            let m = g.systems.iter().find(|m| m.name == name).ok_or("systemMod: no such system mod")?;
+            let (Some(s), Some(main)) = (services, main) else { return Ok(J::Null) };
+            let text = s
+                .settings
+                .borrow()
+                .get(main, &s.storage.borrow(), &m.id, &m.manifest, key)
+                .map_err(|e| format!("setting(\"{key}\"): {}", e.message))?;
+            serde_json::from_str(&text).map_err(|e| e.to_string())
+        }
         "systemSetSetting" => {
             let name = str_of(&a["name"], "systemMod(name): the name")?;
             let key = str_of(&a["id"], "setSetting(id, value): the id")?.to_owned();
@@ -1397,6 +1409,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "gfxRenderer" => g.post.set_renderer(a).map(|()| J::Null),
         "gfxReshadeSplit" => Ok(json!(g.post.reshade_split_now())),
         "gfxConstants" => Ok(g.programs.constants()),
+        "gfxCoat" => Ok(g.coat.now()),
         "gfxReport" => {
             let id = a["id"].as_u64().ok_or("gfx.report(effect): an effect of game.gfx.effects")?;
             g.post.set_report(id, &a["report"]);

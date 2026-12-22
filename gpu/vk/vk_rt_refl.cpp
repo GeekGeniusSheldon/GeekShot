@@ -832,7 +832,7 @@ void refl_bind_set(VkCommandBuffer cmd, const Program& p, const DrawTargets& at)
     // recording thread's own)
     VkDescriptorSet set = k.set_none;
     uint32_t offset = 0;
-    if (k.prepared && k.set_scene && scene_sized(at) && at.color[0] == k.scene && at.color[0]->id == k.scene_id)
+    if (refl_on() && k.prepared && k.set_scene && scene_sized(at) && at.color[0] == k.scene && at.color[0]->id == k.scene_id)
         set = k.set_scene, offset = k.block_offset, k.bound++;
     if (!set) return;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, p.rt_refl, 1, &set, 1, &offset);

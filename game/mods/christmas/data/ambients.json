@@ -1,0 +1,10 @@
+{
+  "default": { "outdoor": "#9fb4c6", "indoor": "#b18a5c", "fogStart": 6, "fogEnd": 130 },
+  "maps": {
+    "Market_Child": { "outdoor": "#748ea6", "indoor": "#8f7250", "fogStart": 5, "fogEnd": 95 },
+    "Market_Adult": { "outdoor": "#748ea6", "indoor": "#8f7250", "fogStart": 5, "fogEnd": 95 },
+    "KokiriForest_Child": { "outdoor": "#94a693", "fogStart": 5, "fogEnd": 85 },
+    "KokiriForest_Adult": { "outdoor": "#94a693", "fogStart": 5, "fogEnd": 85 },
+    "DeathMountainTrail_Child": { "outdoor": "#a5a09a", "fogStart": 6, "fogEnd": 140 }
+  }
+}

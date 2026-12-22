@@ -53,6 +53,7 @@ export const BADGES = [
   { test: /\bnot shown in the menu for now\b/i, label: 'Not in the menu for now', shown: true },
   { test: /\bshown unless the Upscaler is Off\b/i, label: 'Unless the Upscaler is Off', shown: true },
   { test: /\bshown only on a GPU with ray tracing\b/i, label: 'GPUs with ray tracing', shown: true },
+  { test: /\bshown on 24 and 25 December\b/i, label: 'On 24 and 25 December', shown: true },
   { test: /\bshown while DualSense HD Haptics is On\b/i, label: 'While DualSense HD Haptics is On', shown: true },
   { test: /\bshown while Xbox direct rumble is On\b/i, label: 'While Xbox direct rumble is On', shown: true },
   { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },

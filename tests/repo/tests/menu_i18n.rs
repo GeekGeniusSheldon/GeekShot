@@ -110,7 +110,8 @@ fn menu() -> BTreeSet<String> {
             menu.extend(c_strings(&unbreak.replace_all(&read(&p), "")));
         }
     }
-    // (and a built-in mod's rows as its manifest declares them: a Rust mod's every setting, a script mod's with a place)
+    // (and a built-in mod's rows as its manifest declares them: a Rust mod's every setting, a script mod's but the
+    // hidden ones: one with no place is on the mod's own page, as i18n_complete.rs counts them)
     for m in &mods {
         if !root().join(m).join("mod.toml").is_file() {
             continue;
@@ -119,7 +120,7 @@ fn menu() -> BTreeSet<String> {
             toml::from_str(read(&format!("{m}/mod.toml")).trim_start_matches('\u{feff}')).expect(m);
         let rust = root().join(m).join("Cargo.toml").is_file();
         for s in manifest.get("settings").and_then(|s| s.as_array()).into_iter().flatten() {
-            if rust || s.get("place").is_some() {
+            if rust || s.get("place").is_some() || s.get("hidden").and_then(|h| h.as_bool()) != Some(true) {
                 strings_in(s, &mut menu);
             }
         }

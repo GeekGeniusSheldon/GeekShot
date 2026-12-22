@@ -142,6 +142,24 @@ impl api::services::host::ProgramSink for FakePrograms {
     }
 }
 
+/// The fake game's renderer side of `gfx.coat`: the coat last published (`game.gfx.coat`).
+#[derive(Default)]
+pub struct FakeCoat(Mutex<api::services::host::CoatDraw>);
+
+impl api::services::host::CoatSink for FakeCoat {
+    fn publish(&self, coat: &api::services::host::CoatDraw, _: Option<api::services::host::Shelter>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = coat.clone();
+    }
+}
+
+impl FakeCoat {
+    /// `{ amount, color }`.
+    pub fn now(&self) -> J {
+        let c = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        json!({ "amount": c.amount, "color": c.color })
+    }
+}
+
 impl FakePrograms {
     /// The constant hooks last published, in their order: `{ owner, program, buffer, word, factor, reciprocal }`, the
     /// program as its 16 hex digits.

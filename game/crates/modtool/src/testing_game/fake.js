@@ -1357,6 +1357,9 @@
             call("systemSetSetting", { name, id: key, value });
             return this;
           },
+          setting(key) {
+            return call("systemSetting", { name, id: key });
+          },
           get logs() {
             return call("logs", { mod: id }).filter((l) => !/^fault in |^stopped after /.test(l.text));
           },
@@ -1402,6 +1405,8 @@
           get reshadeSplit() { return call("gfxReshadeSplit"); },
           /** the program hooks' constants as the renderer was last given them (gfx.programs.scaleConstant) */
           get constants() { return call("gfxConstants"); },
+          /** the coat as the renderer was last given it (gfx.coat): `{ amount, color }`, the colour linear */
+          get coat() { return call("gfxCoat"); },
           info(id) {
             const e = effects().find((x) => x.id === id);
             return e ? { at: e.at, enabled: e.enabled, state: e.state, reason: e.reason, gpuMs: e.gpuMs } : null;

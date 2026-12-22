@@ -48,7 +48,8 @@ variant (`vk_rt_lit.cpp`), made on a worker the first time the draw wants it, wi
 and, on the mesh fallback, its compute pipelines) built behind every build of the game's own (`jobs_push_late`). Until all
 of them are made the draw keeps the plain program, so a row switched on shows the game's own lighting for a moment, never a
 missing object, and no draw waits for a variant. A variant's pipelines are not in the pipeline state lists, so each start
-makes them again as they are drawn (from the driver's pipeline cache once it has them).
+makes them again as they are drawn (from the driver's pipeline cache once it has them). A mod's
+[coat](architecture.md#the-coat) is a lit variant too, with either row, both or none.
 
 ## Requirements
 

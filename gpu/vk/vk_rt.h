@@ -203,7 +203,7 @@ void scene_xfb_drop();
 /// positions are read at the upscale
 bool xfb_available();
 /// scene_xfb_module by a program's key and variant: a ray tracing lit variant (vk_rt_lit.cpp make: its variant number is the
-/// plain program's XOR 0x5254000000000000 | bits << 48 | 0x4c49) has the plain program's vertex stage, which the program cache keeps
+/// plain program's XOR lit_mark) has the plain program's vertex stage, which the program cache keeps
 /// extra 1: the module that also captures the stage's outputs at Locations 6, 8 and 10 (64 bytes a vertex: the motion
 /// capture's flow-map water, vk_temporal.h CaptureFlow); extra 2: the one that also captures its output at Location 6 (32 bytes a
 /// vertex: a fragment-stage scroll, CaptureScroll)
@@ -304,7 +304,27 @@ int refl_state();
 /// or it is not made yet (a later draw asks again). The caller draws with it only when its pipelines are made (its graphics
 /// pipeline, and on the mesh fallback its compute pipelines), each on a worker behind the game's own builds: the program's own
 /// is drawn with until then, so a row switched on shows no gap and no draw waits
-Program* lit_variant(const Program& plain);
+/// `coated`: the draw takes a mod's coat (vk_coat.h coat::takes), whose patch is a bit of the variant beside the rows'.
+/// `ask` false: only a variant drawn with before, none made
+Program* lit_variant(const Program& plain, bool coated, bool ask = true);
+/// What a draw tries, nth 0 to 2, the first whose pipelines are made: the variant wanted (asked for); while that one is being made, the
+/// one with the coat last drawn with, whatever rows it has (a row switched changes the light, never takes the coat away: a row's set
+/// is neutral while the row is off); else the rows' own (a coat coming takes no traced light away). null: none in that place
+Program* lit_choice(const Program& plain, bool coated, bool rows, int nth);
+/// A variant of plain drawn with (the render thread's). One with the coat comes in from its first draw, or goes on where the one before
+/// it was
+void lit_drawn(const Program& plain, Program& variant);
+/// Once a present: the variants of the coat drawn with for the first time lately come in a step (Program::coat_fade)
+void lit_present();
+/// The variant numbers of a program's lit variants: the plain program's XOR this, bits as lit_variant() makes them
+/// (0 to 7: XORed in, not OR'ed, as the mark's own bits lie where theirs go: two variants of one number would share their pipelines)
+constexpr uint64_t lit_mark(int bits) { return 0x5254000000004c49ull ^ static_cast<uint64_t>(bits) << 48; }
+static_assert([] {
+    for (int a = 0; a < 8; a++)
+        for (int b = 0; b < a; b++)
+            if (lit_mark(a) == lit_mark(b)) return false;
+    return true;
+}(), "each kind of lit variant has a number of its own");
 
 // ---- vk_rt_refl.cpp ---------------------------------------------------------------------------------------------------
 // RX_VK_RT bit 8: ray-traced specular reflections. A ray is traced inside the game's lit programs,

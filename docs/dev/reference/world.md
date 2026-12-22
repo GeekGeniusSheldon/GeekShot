@@ -46,6 +46,12 @@ a lock each that the state's owner alone takes, so it is never contended. A ray 
 step to free. A stopped mod's rays are let go (`world_gone`). With no ray asked the sites are off, and a step costs its
 flag's load. A mod may ask 64 rays a frame, `ray` and `rayAll` together.
 
+A coat's shelter map ([the coat](architecture.md#the-coat)) needs thousands of places looked at from above, and no answer
+soon, so it has a hand-over of its own: one batch of columns (`game_core::rays::columns_ask`), each a ray for the ground
+and one for the water. After the slots the step casts columns until 150 µs have passed (`COLUMNS_TIME`) and leaves the
+rest to the next steps; the main thread takes the batch once it is whole. Asking, casting and
+taking try the lock and go on without it; giving a batch up (another map) waits for the step that holds it, 150 µs at most.
+
 ### The query
 
 The query object is built as the game's own ground check (f_80e865e0) builds it on its stack: 0x180 bytes, its

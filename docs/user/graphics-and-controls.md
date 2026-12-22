@@ -140,7 +140,8 @@ preset.
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
-| Gameplay | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
+| Gameplay | Christmas | Off, On: Longshot's Christmas event (shown on 24 and 25 December; the same switch as on the Seasonal events page; [Seasonal events](#seasonal-events)) | On |
+| | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
 | | Customize HUD Placement | Opens the Customize HUD Placement page: the hearts and magic, the item buttons and the minimap, each moved and sized on its own, and Reset HUD placement (shown while HUD layout is Middle 16:9 or Custom) | — |
 | | Ultrawide menus | Full width; Centred, blurred sides; Centred, black bars; Extended (with the Aspect ratio at the monitor's shape) | Centred, blurred sides |
 | | Fill title screen | Off, On: on a screen wider than 16:9, with the Aspect ratio at the monitor's shape, the title screen's movies are zoomed to the screen's width, a little of their top and bottom cut off; Off keeps them in the middle 16:9 like the story movies (changes at once) | On |
@@ -160,6 +161,7 @@ preset.
 | | Area name banner | Off, On (the place's name at the top of the screen for a few seconds as you enter a new area) | Off |
 | | Skip opening | Off, On (skips the new-game opening: the story movie and the fairy waking your character; later cutscenes and the title screen stay) | Off |
 | | Discord status | Opens the Discord status page ([Discord status](#discord-status)): Status text, Picture, Picture's text, Discord application id, Let mods set my Discord status (Off, On) | |
+| | Seasonal events | Opens the Seasonal events page: each event's switch and settings, under its name ([Seasonal events](#seasonal-events)) | — |
 | | Bug report | Saves a report into a new folder in `diagnostics/bug-reports` (`bug-reports` before 4.0) | |
 | | Open the Progress window | Any key: select it, press the key (Delete there clears it: no key; Delete on the row puts F2 back). Opens what the save being played has done and what is left, area by area; Esc, B or its close box closes it. A controller's chord (both stick presses, LS+RS) is rebound on the mod's page of the Mods tab | F2 |
 | | Side panel | Off, On entering an area, Always (at the right of the screen while you play: the lines you pinned in the Progress window first, then what you can get now in the area you are in, and the story's next step) | Off |
@@ -260,6 +262,7 @@ preset.
 | | Developer: Intel shader compiles | Auto, Side by side, One at a time (after a restart; Intel graphics on Windows only) | Auto |
 | | Developer: Intel quick compute builds | Off, On (changes at once; Intel graphics on Windows only) | On |
 | | Developer: Mod inspector corner line | Off, On: a line in the screen's corner, always shown: the mods' script time and their faults (the mod inspector, <kbd>F8</kbd>, is the Mods tab's) | Off |
+| | Seasonal events: pretend the date is | A date, as 2026-12-25, or a date and time, as 2026-12-25 18:00 (your PC's time zone): the seasonal events go by it instead of your PC's clock, to try an event's start and end; empty, your PC's clock | Empty |
 | | Input recording: Record input | Records your input from the game's next update until you press it again: the controller, motion, the mouse camera, and the cheats' teleports and switches. The file goes in your folder, `recordings/`. For tests and bug reports | |
 | | Input recording: Play recording | Opens a page: Stop playback while one plays, Last recording, then your recordings, newest first. your character is taken to a recording's age and map and put where it started; your controller does nothing for the game until it ends or you stop it, and the menu turns compact so you can watch | |
 | | Input recording: Drift correction | Off, Every update, Every second, Every 5 s: how often a replay puts your character and the camera back on the recording while they are within 1 m of it | Every update |
@@ -277,7 +280,8 @@ while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Fram
 **Picture** (including ReShade presets) and **Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset,
 the Profile, GPU performance, the frame rate cap and the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
 **Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the graphics
-card and the **VR Headset**. The **Gameplay** tab starts with the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
+card and the **VR Headset**. The **Gameplay** tab starts, on a seasonal event's days, with that event's switch ([Seasonal events](#seasonal-events)),
+then the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
 on), then the menu's own size, theme and languages under **Interface**, then the game's own rows under **General**.
 
 ### The Debug tab
@@ -660,6 +664,22 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   text box) and starts no sprint. Sprint is disabled while the instrument is waiting for a note. Turning the row on moves <kbd>Shift</kbd> from B
   to Sprint (B goes to <kbd>V</kbd>, when no control has V) and the left stick's press from LS to Sprint; turning it off
   puts them back. Controls you rebound yourself are left alone, and the Bindings page's **Sprint** row rebinds it.
+
+### Seasonal events
+
+Longshot has events for the time of year, each on within its own dates: **Christmas**, on 24 and 25 December,
+brings snow, lying and falling, coloured lights in the streets and decorations. While an event is on, a welcome shows
+once each time you start the game. **Seasonal events** on the Gameplay tab opens their page, with each event's switch
+and settings under its name. On an event's days, its switch is also the first row of the Gameplay tab:
+
+- **Christmas:** Christmas (the whole event, on), Falling snow (the mod's overlay) (on), Lying snow (on the ground) (on), Falling snow (the game
+  engine's) (off; after a restart).
+- **Christmas editors:** Lights helper: allow editing (off), bulb spacing and sag, and Props builder: allow editing
+  (off).
+
+Each event is a built-in mod (**Christmas**) with its own switch on the Mods tab as well; the event's switch leaves that as
+you set it. To try an event out of its dates, the Debug tab's
+Developer page has **Seasonal events: pretend the date is**.
 
 ### Discord status
 

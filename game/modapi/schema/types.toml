@@ -2104,6 +2104,28 @@ contexts = ["mod"]
 doc = "Takes the effect off the picture from the next frame. A second release does nothing."
 
 [[handle]]
+name = "Coat"
+since = "0.1"
+release = "release"
+doc = "A coat of the mod's over the world (`gfx.coat`), until it is released or the mod stops: it fades out then."
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "gfx.coat"
+contexts = ["mod"]
+doc = "Changes some of the coat from the next frame, the amount over `options.fade`. Nothing is built again for it."
+ts = "set(options: CoatOptions): void"
+params = [{ name = "options", type = "value", doc = "What changes: `{ amount?, color?, fade?, shelters? }`, each left out as it was." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Takes the coat off: it fades out. A second release does nothing."
+
+[[handle]]
 name = "ProgramHook"
 since = "0.1"
 release = "release"

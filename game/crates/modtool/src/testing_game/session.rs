@@ -109,6 +109,8 @@ pub struct Game {
     pub post: Arc<super::gfx::FakePost>,
     /// The fake renderer's program hooks (`game.gfx.constants`).
     pub programs: Arc<super::gfx::FakePrograms>,
+    /// The fake renderer's coat (`game.gfx.coat`).
+    pub coat: Arc<super::gfx::FakeCoat>,
     /// The game's memory as the host maps it (`game.memory`).
     pub memory: Arc<super::memory::FakeMemory>,
     /// Every voice the mod started (`game.audio.plays`), and the voices seen so far.
@@ -296,6 +298,7 @@ impl Session {
         let drawn = Arc::new(super::gfx::FakeWorld::default());
         let post = Arc::new(super::gfx::FakePost::default());
         let programs = Arc::new(super::gfx::FakePrograms::default());
+        let coat = Arc::new(super::gfx::FakeCoat::default());
         let memory = Arc::new(super::memory::FakeMemory::default());
         let reader = Arc::new(super::reader::FakeReader::default());
         // (the pouch's add takes none of a name the test's PouchActorInfo has no row of, as the game's)
@@ -307,6 +310,7 @@ impl Session {
             post: Some(Arc::clone(&post) as Arc<dyn api::services::host::PostSink>),
             // (the renderer's side of gfx.programs: the hooks kept, nothing drawn)
             programs: Some(Arc::clone(&programs) as Arc<dyn api::services::host::ProgramSink>),
+            coat: Some(Arc::clone(&coat) as Arc<dyn api::services::host::CoatSink>),
             memory: Some(Arc::clone(&memory) as Arc<dyn api::services::host::GameMemory>),
             decode: Some(Arc::new(api::services::ogg::Ogg)),
             streams: Some(Arc::new(api::services::ogg::Ogg)),
@@ -328,6 +332,7 @@ impl Session {
                 world: true,
                 models: true,
                 programs: true,
+                coat: true,
                 map: true,
             },
             ..Default::default()
@@ -407,6 +412,7 @@ impl Session {
             drawn,
             post,
             programs,
+            coat,
             memory,
             plays: Vec::new(),
             voices_seen: BTreeSet::new(),

@@ -1,0 +1,378 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+# The Christmas event: snow, lights and props.
+# - snow weather (falling snow, the snowy palette, wind) on the outdoor maps, the setting "Falling snow": typed
+#   patches of each map's WorldParam naming the game's own Snowy weather, as Zora's Fountain (adult) does (src/content.ts);
+# - snow lying on what faces the sky, on every outdoor map but the Haunted Wasteland and the Desert Colossus (not
+#   indoors, not on water): src/snow/lying.ts, a coat over the game's own materials (gfx.coat).
+# - lights: strings of coloured bulbs on cords (src/lights/strings.ts, data/lights.json), billboards of the world layer; a
+#   placing helper in the game (src/lights/helper.ts). Keyboard/mouse: F5 on, click mark a point, right-click new string,
+#   F9 undo, Page Up/Down sag, wheel depth, W A S D fly the free camera (mouse look). Controller: L+R (both bumpers)
+#   on and off (place_toggle), A mark, B new string, R3 undo, L/R sag, D-pad up/down depth,
+#   left stick fly / right stick look, ZL/ZR down/up, LS held faster. The pad names below are the engine's Switch
+#   geometry (A right, B
+#   bottom); on a Steam Deck the bottom button is labelled A and the right one B.
+# - props: trees, presents and toys, original glTF models (src/props/, data/props.json, models/) that sit on the
+#   game's collision; a builder in the game (src/props/builder.ts). Keyboard/mouse: F6 on, click place, right-click
+#   remove, Q/E turn, wheel size, [ ] prop, F8 tilt. Controller: ZL+ZR, or the pause menu's "Build mode" button.
+#   Edits stay in the mod's storage until tools/merge-event-config.py folds them into data/props.json.
+# One editor at a time has the view: starting one stands the other down (src/editor/session.ts).
+id = "system/christmas"
+name = "Christmas"
+version = "0.5.0"
+license = "CC0-1.0"
+description = "Snow falls on Kakariko Village and the Market and lies across Hyrule, with coloured lights strung in the streets, and trees, presents and toys to find."
+api = "0.1"
+runtime = "js"
+system = { enabled = "always", required = false }
+content = "src/content.ts"
+entry = "src/main.ts"
+permissions = ["state.read", "actors.read", "gfx.world", "gfx.coat", "storage", "input.read", "input.write", "camera.write", "content.patch", "ui.pausemenu", "ui.hud", "settings.read"]
+# Whether the event is on (system/seasonal-events: within its dates, and its switch on): off, the mod stands down
+# (src/event.ts)
+reads = ["system/seasonal-events:christmas_live", "system/seasonal-events:christmas_event"]
+multiplayer = "local"
+
+[game]
+builds = ["*"]
+
+# The event's switch, on this mod's own page: the same as system/seasonal-events' christmas_event, which keeps it (here it
+# is for the run, and follows that one: src/event.ts)
+[[settings]]
+id = "christmas_enabled"
+type = "toggle"
+label = "Enabled"
+help = "Longshot's Christmas event, on 24 and 25 December: snow, lights and decorations."
+default = true
+store = "run"
+
+[[settings]]
+id = "weather"
+type = "toggle"
+label = "Falling snow (the game engine's)"
+help = "The game's own snow, decided at the game's start. Applies after restart. The mod's own falling snow has its own switch as well."
+default = false
+restart = true
+# (placed by hand, as every row that needs a restart is. Off: for a player who wants the game's own snowfall as well)
+place = { tab = "seasonal_events_page", section = "christmas", order = 30 }
+store = "options"
+
+[[settings]]
+id = "fall_snow"
+type = "toggle"
+label = "Falling snow (the mod's overlay)"
+help = "The mod's own falling snow, in flurries through the day, off and on at once. With the game engine's snow on as well, you get both."
+default = true
+
+# (a new row goes into the menu's layout test, game/mods/menu/test/menu.test.ts, and docs/user/graphics-and-controls.md too)
+place = { tab = "seasonal_events_page", section = "christmas", order = 10 }
+store = "options"
+
+[[settings]]
+id = "lie_snow"
+type = "toggle"
+label = "Lying snow (on the ground)"
+help = "The mod's snow lying on the ground and the roofs, off and on at once. Off leaves the ground bare. The falling snow above is separate."
+default = true
+place = { tab = "seasonal_events_page", section = "christmas", order = 20 }
+store = "options"
+
+# The editor gate: off (as shipped) keeps the lights helper's keys from doing anything, so the mod never takes over
+# the player's controls. On lets F5 / L+R edit the local light strings.
+[[settings]]
+id = "lights_editor"
+type = "toggle"
+label = "Lights helper: allow editing"
+group = "Lights helper"
+help = "Allows the lights helper (F5, or L+R on a controller) to edit the local light strings. Off keeps those keys from doing anything, so the mod never takes over your controls."
+default = false
+
+# The lights' placing helper (src/lights/helper.ts)
+place = { tab = "seasonal_events_page", section = "christmas_editors", order = 40 }
+store = "options"
+
+[[settings]]
+id = "place_toggle"
+type = "keybind"
+label = "Lights helper: on and off"
+group = "Lights helper"
+default = "F5"
+pad = "l+r"
+
+[[settings]]
+id = "lights_place_mark"
+type = "keybind"
+label = "Lights helper: mark a point"
+group = "Lights helper"
+default = "MouseLeft"
+pad = "b"
+
+[[settings]]
+id = "place_new"
+type = "keybind"
+label = "Lights helper: start a new string"
+group = "Lights helper"
+default = "MouseRight"
+pad = "a"
+
+[[settings]]
+id = "place_undo"
+type = "keybind"
+label = "Lights helper: take back the last string"
+group = "Lights helper"
+default = "F9"
+pad = "rs"
+
+[[settings]]
+id = "place_sag_up"
+type = "keybind"
+label = "Lights helper: more sag"
+group = "Lights helper"
+default = "PageDown"
+pad = "l"
+
+[[settings]]
+id = "place_sag_down"
+type = "keybind"
+label = "Lights helper: less sag"
+group = "Lights helper"
+default = "PageUp"
+pad = "r"
+
+[[settings]]
+id = "place_nearer"
+type = "keybind"
+label = "Lights helper: target nearer (a notch, or held)"
+group = "Lights helper"
+default = "WheelDown"
+pad = "dpadDown"
+
+[[settings]]
+id = "place_farther"
+type = "keybind"
+label = "Lights helper: target farther (a notch, or held)"
+group = "Lights helper"
+default = "WheelUp"
+pad = "dpadUp"
+
+[[settings]]
+id = "lights_fly_forward"
+type = "keybind"
+label = "Lights helper: Free camera: forward"
+group = "Lights helper"
+default = "W"
+
+[[settings]]
+id = "lights_fly_back"
+type = "keybind"
+label = "Lights helper: Free camera: back"
+group = "Lights helper"
+default = "S"
+
+[[settings]]
+id = "lights_fly_left"
+type = "keybind"
+label = "Lights helper: Free camera: left"
+group = "Lights helper"
+default = "A"
+
+[[settings]]
+id = "lights_fly_right"
+type = "keybind"
+label = "Lights helper: Free camera: right"
+group = "Lights helper"
+default = "D"
+
+[[settings]]
+id = "lights_fly_up"
+type = "keybind"
+label = "Lights helper: Free camera: up"
+group = "Lights helper"
+default = "Space"
+pad = "zr"
+
+[[settings]]
+id = "lights_fly_down"
+type = "keybind"
+label = "Lights helper: Free camera: down"
+group = "Lights helper"
+default = "LCtrl"
+pad = "zl"
+
+[[settings]]
+id = "lights_fly_fast"
+type = "keybind"
+label = "Lights helper: Free camera: faster (held)"
+group = "Lights helper"
+default = "LShift"
+pad = "ls"
+
+[[settings]]
+id = "spacing"
+type = "slider"
+label = "Lights helper: bulb spacing"
+group = "Lights helper"
+help = "The gap between the bulbs on the light string you are laying."
+min = 0.15
+max = 1.0
+step = 0.05
+default = 0.3
+unit = "m"
+place = { tab = "seasonal_events_page", section = "christmas_editors", order = 50 }
+store = "options"
+
+[[settings]]
+id = "sag"
+type = "choice"
+label = "Lights helper: sag"
+group = "Lights helper"
+help = "How far a light string hangs between its two ends."
+options = ["Taut", "A little", "Droopy"]
+default = 1
+place = { tab = "seasonal_events_page", section = "christmas_editors", order = 60 }
+store = "options"
+
+# The editor gate: off (as shipped) keeps the builder's keys and its pause-menu button from doing anything, so the
+# mod never takes over the player's controls. On lets F6 / the Build mode button edit the local decorations.
+[[settings]]
+id = "props_editor"
+type = "toggle"
+label = "Props builder: allow editing"
+group = "Props builder"
+help = "Allows the props builder (F6, ZL+ZR on a controller, or the pause menu's Build mode button) to edit the local decorations. Off keeps the builder's keys and buttons from doing anything, so the mod never takes over your controls."
+default = false
+place = { tab = "seasonal_events_page", section = "christmas_editors", order = 70 }
+store = "options"
+
+# The props builder (src/props/builder.ts)
+
+[[settings]]
+id = "build_toggle"
+type = "keybind"
+label = "Props builder: on and off"
+group = "Props builder"
+default = "F6"
+pad = "zl+zr"
+
+# Pad names are the engine's Nintendo geometry: a is the right button, b the bottom. The Steam Deck labels them the
+# Xbox way (its A is the bottom, its B the right), so place ships on b and remove on a: on a Deck, A places, B removes.
+[[settings]]
+id = "props_place_mark"
+type = "keybind"
+label = "Props builder: place the prop"
+group = "Props builder"
+default = "MouseLeft"
+pad = "b"
+[[settings]]
+id = "place_remove"
+type = "keybind"
+label = "Props builder: take away the prop under the ghost"
+group = "Props builder"
+default = "MouseRight"
+pad = "a"
+[[settings]]
+id = "turn_tilt"
+type = "keybind"
+label = "Props builder: tilt the prop (second plane)"
+group = "Props builder"
+default = "F8"
+pad = "x"
+[[settings]]
+id = "place_select"
+type = "keybind"
+label = "Props builder: pick the placed prop to adjust"
+group = "Props builder"
+default = "R"
+pad = "y"
+[[settings]]
+id = "prop_prev"
+type = "keybind"
+label = "Props builder: previous prop"
+group = "Props builder"
+default = "["
+pad = "dpadUp"
+[[settings]]
+id = "prop_next"
+type = "keybind"
+label = "Props builder: next prop"
+group = "Props builder"
+default = "]"
+pad = "dpadDown"
+[[settings]]
+id = "turn_left"
+type = "keybind"
+label = "Props builder: turn left"
+group = "Props builder"
+default = "Q"
+pad = "dpadLeft"
+[[settings]]
+id = "turn_right"
+type = "keybind"
+label = "Props builder: turn right"
+group = "Props builder"
+default = "E"
+pad = "dpadRight"
+[[settings]]
+id = "size_up"
+type = "keybind"
+label = "Props builder: bigger"
+group = "Props builder"
+default = "WheelUp"
+pad = "l"
+[[settings]]
+id = "size_down"
+type = "keybind"
+label = "Props builder: smaller"
+group = "Props builder"
+default = "WheelDown"
+pad = "r"
+
+# The builder's free camera (src/editor/fly.ts)
+[[settings]]
+id = "props_fly_forward"
+type = "keybind"
+label = "Props builder: free camera forward"
+group = "Props builder"
+default = "W"
+
+[[settings]]
+id = "props_fly_back"
+type = "keybind"
+label = "Props builder: free camera back"
+group = "Props builder"
+default = "S"
+
+[[settings]]
+id = "props_fly_left"
+type = "keybind"
+label = "Props builder: free camera left"
+group = "Props builder"
+default = "A"
+
+[[settings]]
+id = "props_fly_right"
+type = "keybind"
+label = "Props builder: free camera right"
+group = "Props builder"
+default = "D"
+
+[[settings]]
+id = "props_fly_up"
+type = "keybind"
+label = "Props builder: free camera up"
+group = "Props builder"
+default = "Space"
+pad = "zr"
+[[settings]]
+id = "props_fly_down"
+type = "keybind"
+label = "Props builder: free camera down"
+group = "Props builder"
+default = "LCtrl"
+pad = "zl"
+[[settings]]
+id = "props_fly_fast"
+type = "keybind"
+label = "Props builder: free camera faster (held)"
+group = "Props builder"
+default = "LShift"
+pad = "ls"

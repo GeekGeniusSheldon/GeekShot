@@ -269,9 +269,11 @@ TEST_CASE("the chain and the draw recording hang the mesh capture where the othe
     const size_t turf = src_at(chain, "const int turfed = turf_motion(cmd, cam, previous, rw, rh, dview, motion, seen);");
     CHECK(chain.find("const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, seen);", turf) != std::string::npos);
     CHECK(src_has(chain, "if (show_motion && (actors || captured || turfed || meshed)) {"));
-    // (both of the indirect mesh draws' calls are followed by the runs)
+    // (both of the indirect mesh draws' calls are followed by the runs, by the game's own program and not its lit variant, which no
+    // program cache has)
+    CHECK(src_has(draw, "const Program& looked = lit_pipe && !seg ? *unlit : p;"));
     size_t n = 0;
-    const std::string call = "mesh_capture_after(cmd, p, s, at, topo, d, [&](VkCommandBuffer c) {";
+    const std::string call = "mesh_capture_after(cmd, looked, s, at, topo, d, [&](VkCommandBuffer c) {";
     for (size_t at = draw.find(call); at != std::string::npos; at = draw.find(call, at + 1)) n++;
     CHECK(n == 2);
     // (the copy's layout has set 1 after the program's own, and only there: a copy with another set 1 is not drawn with)

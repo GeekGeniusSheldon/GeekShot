@@ -46,6 +46,7 @@ pub mod audio_mix;
 mod benchmark;
 pub mod calls;
 pub mod camera;
+pub mod coat;
 pub mod content;
 pub mod curve;
 mod dev;
@@ -197,6 +198,7 @@ pub struct Services {
     hosts: RefCell<Rc<host::Hosts>>,
     gfx: RefCell<gfx::GfxService>,
     programs: RefCell<gfx_programs::ProgramsService>,
+    coat: RefCell<coat::CoatService>,
     particles: RefCell<particles::ParticlesService>,
     pad: RefCell<pad_routes::PadRoutesService>,
     models: RefCell<models::ModelsService>,
@@ -302,6 +304,7 @@ impl Services {
             hosts: RefCell::default(),
             gfx: RefCell::new(gfx::GfxService::with_shots_dir(shots_dir)),
             programs: RefCell::default(),
+            coat: RefCell::default(),
             particles: RefCell::default(),
             pad: RefCell::default(),
             models: RefCell::default(),
@@ -335,7 +338,12 @@ impl Services {
     /// Services for a test: the stores under `/u/modstore` of `disk`, an options file in memory.
     #[must_use]
     pub fn for_tests(disk: Arc<dyn Disk>) -> Self {
-        Self::new(ServicesConfig {
+        Self::new(Self::config_for_tests(disk))
+    }
+
+    /// Their configuration, for a test that changes a part of it.
+    pub fn config_for_tests(disk: Arc<dyn Disk>) -> ServicesConfig {
+        ServicesConfig {
             disk,
             storage_root: "/u/modstore".into(),
             save_storage_root: None,
@@ -345,7 +353,7 @@ impl Services {
             save_user: Box::new(|| None),
             options: Arc::new(MemOptions::default()),
             setting_switch: Box::new(|_, _| None),
-        })
+        }
     }
 
     /// A mod's manifest, as the loader chose it (the services read its settings, save flags and permissions).

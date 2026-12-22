@@ -57,6 +57,10 @@ fn setting_of(d: &J) -> Result<J, String> {
     if !help.is_empty() {
         x["help"] = json!(help);
     }
+    let group = said(d, "group");
+    if !group.is_empty() {
+        x["group"] = json!(group);
+    }
     match kind.as_str() {
         "toggle" => {
             x["type"] = json!("toggle");

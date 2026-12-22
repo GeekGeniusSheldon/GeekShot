@@ -68,7 +68,7 @@ pub fn program_key(s: &str) -> ApiResult<u64> {
     u64::from_str_radix(s, 16).map_err(|_| ApiError::argument("not a program key"))
 }
 
-fn object<'v>(
+pub(super) fn object<'v>(
     v: &'v serde_json::Value,
     what: &str,
     fields: &[&str],
@@ -86,7 +86,7 @@ fn object<'v>(
     Ok(o)
 }
 
-fn number(o: &serde_json::Map<String, serde_json::Value>, what: &str, key: &str) -> ApiResult<Option<f64>> {
+pub(super) fn number(o: &serde_json::Map<String, serde_json::Value>, what: &str, key: &str) -> ApiResult<Option<f64>> {
     match o.get(key) {
         None => Ok(None),
         Some(v) => v

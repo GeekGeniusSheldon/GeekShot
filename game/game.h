@@ -71,6 +71,9 @@ struct MkwUiOutput;
 // The files' slot.
 #define GAME_BUILDER_FILES_SLOT 1
 
+// The shelter map's cells a side.
+#define GAME_COAT_SIDE 128
+
 // A row's kind (`GameSettingRow.kind`): on or off.
 #define GAME_SETTING_TOGGLE 0
 
@@ -339,6 +342,20 @@ typedef struct GameBinds {
     // Sprint's Toggle: 1 on.
     uint8_t sprint_toggle;
 } GameBinds;
+
+// `GameCoat` of `game.h`: a coat over what faces the sky.
+typedef struct GameCoat {
+    // Changes with the shelter map alone, 0 before there is one.
+    uint64_t shelter_generation;
+    // How much lies, 0 (none) to 1.
+    float amount;
+    // Its colour, linear.
+    float color[3];
+    // The place of the shelter map's first cell's corner, and the height its heights are from.
+    float shelter_corner[3];
+    // Metres a cell.
+    float shelter_cell;
+} GameCoat;
 
 // The native buttons and whether the pause body owns the left stick for this read.
 typedef struct GameMenuInput {
@@ -993,6 +1010,19 @@ int game_builder_hid_imu(uint32_t families,
 // The live input file's `"!cheat <action>"` (test runs, `host/nn_hid.c`): kept, and taken at the next acquire phase
 // ([`take_live`]); a later one before then takes its place. Any thread.
 void game_live_cheat(int action);
+
+// The coat to draw, copied into `coat`; and its shelter map into `shelter`, when it is not the one of `have` (a
+// `shelter_generation`, 0 for none): `GAME_COAT_SIDE` rows (along z) of as many cells (along x), four half floats each: the
+// height of what is over the cell, the water's, how sure of both (0 to 1), 0. 0 while no mod ever had a coat (nothing is
+// written), 1 with the coat, 2 with the coat and the map. Any thread.
+//
+// # Safety
+//
+// `coat` points at one writable `GameCoat`; `shelter` is null (no map is wanted) or points at 4 * `GAME_COAT_SIDE` *
+// `GAME_COAT_SIDE` writable half floats.
+int game_coat(struct GameCoat *coat,
+              uint64_t have,
+              uint16_t *shelter);
 
 // The destination `index`'s maps for the child and the adult (NULL when it has none): 1, or 0 past the last.
 //

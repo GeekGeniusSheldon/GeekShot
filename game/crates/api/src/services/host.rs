@@ -541,6 +541,30 @@ pub trait ProgramSink: Send + Sync {
     fn seen(&self, program: u64) -> Option<u64>;
 }
 
+/// A coat over what faces the sky, as the renderer takes it (`game.h`'s `GameCoat`): the mod's asks, eased.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CoatDraw {
+    /// How much of it lies, 0 to 1 (0: none, nothing is drawn of it).
+    pub amount: f32,
+    /// Its colour, linear.
+    pub color: [f32; 3],
+}
+
+/// What is over each cell of a square around the camera (`services::coat`'s), row by row along z.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shelter {
+    /// The place of its first cell's corner, and the height the others are from.
+    pub corner: [f32; 3],
+    /// Four numbers a cell: the height of what is over it, the water's, how sure of both (0 to 1), 0.
+    pub cells: Vec<[f32; 4]>,
+}
+
+/// Where a mod's coat goes: `longshot-game::coat` publishes it to the renderer (`game_coat`).
+pub trait CoatSink: Send + Sync {
+    /// The coat from the next frame on; `shelter` when it is not the one of the last time.
+    fn publish(&self, coat: &CoatDraw, shelter: Option<Shelter>);
+}
+
 /// Where the controller speaker's routes go (`audio.routeToPad`): `longshot-game::pad_routes` keeps them for the host,
 /// which reads the player's sound archives and routes each sound it finds (`game.h`'s `game_pad_route_*`).
 pub trait PadRouteSink: Send + Sync {
@@ -817,6 +841,8 @@ pub struct Drawn {
     pub models: bool,
     /// The renderer applies the program hooks (`game_program_hooks`, `game_programs_seen`): `gfx.programs`.
     pub programs: bool,
+    /// The renderer draws a coat (`game_coat`): `gfx.coat`.
+    pub coat: bool,
     /// A stand-in draws the map screens ([`Hosts::map`], the fake game's): `longshot/map` and `longshot/navi` are here
     /// whatever map sites the build places. The game's own map is `game_core::map`'s to say (false here).
     pub map: bool,
@@ -877,6 +903,8 @@ pub struct Hosts {
     pub world: Option<Arc<dyn WorldSink>>,
     /// The program hooks' sink.
     pub programs: Option<Arc<dyn ProgramSink>>,
+    /// The coat's sink.
+    pub coat: Option<Arc<dyn CoatSink>>,
     /// The controller speaker's routes' sink.
     pub pad: Option<Arc<dyn PadRouteSink>>,
     /// The audio mix's output.

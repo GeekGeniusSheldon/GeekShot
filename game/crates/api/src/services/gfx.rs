@@ -1172,6 +1172,11 @@ impl GfxApi for Services {
         Ok(())
     }
 
+    fn coat(&self, cx: &mut CallCx<'_>, options: &Json) -> ApiResult<Handle> {
+        let main = cx.main()?;
+        self.coat_make(main, cx.mod_id, &options.to_value()?)
+    }
+
     fn renderer(&self, _cx: &mut CallCx<'_>) -> ApiResult<RendererState> {
         Ok(self.renderer_state())
     }

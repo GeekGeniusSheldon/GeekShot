@@ -881,7 +881,8 @@ void gi_bind_set(VkCommandBuffer cmd, const Program& p, const DrawTargets& at, b
     // (no lock: set_none is made before the first draw is recorded (gi_before_draw), and the frame's flags are the
     // recording thread's own)
     VkDescriptorSet set = k.set_none;
-    if (k.light_ok && k.set_light && scene_sized(at) && at.color[0] == k.scene && at.color[0]->id == k.scene_id) {
+    // (the row off, and a variant with it still drawn with: the frame's flags are an old frame's)
+    if (gi_on() && k.light_ok && k.set_light && scene_sized(at) && at.color[0] == k.scene && at.color[0]->id == k.scene_id) {
         set = k.set_light;
         if (blended) {   // (the water: its pixels' light is the bed's, the depth having no water; with the bed in shade the stream went dark and opaque)
             set = k.set_none;

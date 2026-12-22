@@ -3721,7 +3721,7 @@ import gfx from "longshot/gfx";
 
 Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders the renderer runs as a pass over the picture at a point the mod names (`effect`), or as a chain of passes over the finished picture at present (`outputEffect`). A shader sees the picture and its params, nothing else, and nothing reads its output back; and the mod's own glTF models (`model`), which its world layer (`gfx.world`) draws inside the scene with its shapes. Since 0.1.
 
-Exports: `effect`, `outputEffect`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
+Exports: `effect`, `outputEffect`, `coat`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
 
 ### effect()
 
@@ -3757,6 +3757,24 @@ Runs a chain of the mod's shaders over the finished picture from the next frame 
 | Feature | `gfx.outputEffect` |
 | `options` | [`value`](#values): `{ passes, hdr?, order?, when? }`. |
 | Returns | [Effect](#effect-handle): The effect, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### coat()
+
+```
+coat(options: value) -> Coat
+```
+
+Lays a coat over whatever faces the sky, snow for one: the ground, the roofs, the treetops, the ledges of a cliff. It is drawn inside the game's own materials, so it is lit as they are (the sun, the shadows, a lamp) and lies on what the game draws, whatever its shape. It does not lie on what moves on bones (Link, people, animals), on water, or under a roof, an arch or a cave's: the game finds what is over the 128 m around the camera by its own collision, the nearest first, over the first seconds on a map; `options.shelters` names the places the mod knows to be under a roof, bare from the first frame. The first coat of a session builds its graphics programs in the background: a surface takes it once its own is ready. The mod's one coat (LimitError for a second); of several mods' coats, the last made lies. Where the renderer cannot draw one, the picture is the game's.
+
+| | |
+|---|---|
+| Permission | `gfx.coat` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.coat` |
+| `options` | [`value`](#values): `{ amount?, color?, fade?, shelters? }`: how much lies (0 to 1; left out, 1), its colour (`#rrggbb`; left out, white), the seconds the amount takes to change (0 to 60; left out, 1) and the places it stays out of (at most 512). |
+| Returns | [Coat](#coat-handle): The coat, until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### renderer()
@@ -7312,6 +7330,39 @@ release() -> void
 ```
 
 Takes the effect off the picture from the next frame. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
+### Coat (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A coat of the mod's over the world (`gfx.coat`), until it is released or the mod stops: it fades out then. Since 0.1.
+
+#### Coat.set()
+
+```
+set(options: value) -> void
+```
+
+Changes some of the coat from the next frame, the amount over `options.fade`. Nothing is built again for it.
+
+| | |
+|---|---|
+| Permission | `gfx.coat` |
+| Since | 0.1 |
+| `options` | [`value`](#values): What changes: `{ amount?, color?, fade?, shelters? }`, each left out as it was. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### Coat.release()
+
+```
+release() -> void
+```
+
+Takes the coat off: it fades out. A second release does nothing.
 
 | | |
 |---|---|
@@ -10915,6 +10966,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.titleMenu.replaceButton` | function |
 | `game.update` | event |
 | `gfx` | namespace |
+| `gfx.coat` | function |
 | `gfx.effect` | function |
 | `gfx.model` | function |
 | `gfx.outputEffect` | function |

@@ -401,6 +401,9 @@ typedef struct MkwVkHost {
        presents) */
     const GameProgramHookList *(*game_program_hooks)(void);
     void (*game_programs_seen)(const uint64_t *programs, const int64_t *ago, uint32_t n);
+    /* (longshot) a mod's coat over what faces the sky, snow (gfx.coat; gpu/vk/vk_coat.h): copied into the caller's
+       memory, its shelter map when that is not the one of `have`; 0, 1 or 2 as game/game.h's game_coat says. Any thread */
+    int (*game_coat)(GameCoat *coat, uint64_t have, uint16_t *shelter);
     /* (version 73, longshot) whether the scene buffer is RGBA16F now, not the game's R11G11B10F (host/nn_vi.c
        hos_scene_rgba16f, the hook site render.sceneFormat): a mod asks for it, and the host takes it with Native HDR
        alone (HDR on Native). The upscalers take that scene then. Any thread */

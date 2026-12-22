@@ -648,6 +648,21 @@ export default {
     assert.equal(shown()[0], "@setting:s48");
   },
 
+  "a mod's settings in sections by their group, the first open, a label without its group's name": async (game: Game,
+    assert: Assert) => {
+    const row = (key: string, label: string, group?: string) => ({ kind: "toggle", key, label, ...(group ? { group } : {}) });
+    await start(game, { mods: [{ id: "local/groups", name: "Groups", page: { settings: [
+      row("a", "Lights: more sag", "Lights"), row("snow", "Snow"), row("b", "Lights: less sag", "Lights"),
+      row("c", "Lightsaber", "Lights")] } }] });
+    await press(game, "local/groups");
+    const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
+    assert.deepEqual(shown(), ["@setting:snow"], "Settings first and open, the group shut");
+    await press(game, "@section:local/groups:Lights");
+    assert.deepEqual(shown(), ["@setting:snow", "@setting:a", "@setting:b", "@setting:c"], "opened, as declared");
+    assert.deepEqual(["a", "b", "c"].map((k) => key(game, `@setting:${k}`).props.label),
+      ["More sag", "Less sag", "Lightsaber"]);
+  },
+
   "a setting's help says its option's line and why it is locked, and a locked row is greyed out": async (game: Game,
     assert: Assert) => {
     // (`hint`: the line of help of the option chosen now; `locked`: why its row is locked now, as the Insert menu says)

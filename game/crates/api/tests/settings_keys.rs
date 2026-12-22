@@ -29,6 +29,9 @@ const FROZEN: &[(&str, &str)] = &[
     ("benchmark_preset", "game:BENCHMARK"),      // (#2501: the Benchmark system mod's settings for Run benchmark)
     ("button_prompts", "&opts.prompts"),
     ("camera_speed", "&opts.camera_speed"),
+    ("fall_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+    ("lie_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+    ("lights_editor", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("menu_confirm_button", "&opts.menu_confirm_button"),
     ("menu_back_button", "&opts.menu_back_button"),
     ("colour_vision", "&opts.colour_vision"),
@@ -38,6 +41,10 @@ const FROZEN: &[(&str, &str)] = &[
     ("controller_in_background", "&opts.pad_background"),
     ("controller_menu_button", "&opts.pad_menu"), // (RETIRED: the Open menu keybind's chord, menu_shortcut's, since 2026-12)
     ("cpu_and_gpu_lines", "&opts.fps_dev_show[11]"),
+    ("props_editor", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+    ("christmas_event", "game:SEASONAL_EVENTS"), // (#4352: the Christmas event's switch, on the Seasonal events page)
+    ("mock_now", "game:SEASONAL_EVENTS"), // (#4352: the Developer page's date the seasonal events pretend it is)
+    ("christmas_live", "game:SEASONAL_EVENTS"), // (#4352: no row: whether Christmas is on, which its mods read)
     ("render_lines", "&opts.fps_dev_show[12]"),
     ("crt_filter", "&opts.crt_filter"),
     ("crt_lines", "&opts.crt_lines"),
@@ -81,11 +88,14 @@ const FROZEN: &[(&str, &str)] = &[
     ("dualsense_hd_haptics", "&opts.ds_hd_haptics"),
     ("dualsense_hd_triggers", "&opts.ds_hd_triggers"),
     ("dualsense_light_bar", "&opts.dualsense_light_bar"),
+    ("sag", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+    ("spacing", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("touchpad_map_pause", "&opts.touchpad_map_pause"),
     ("hookshot_deep_fire", "&opts.hookshot_deep_fire"),
     ("hookshot_cancel", "&opts.hookshot_cancel"),
     ("dualsense_crisp_notes", "&opts.dualsense_crisp_notes"),
     ("rumble_low_boost", "&opts.rumble_low_boost"),
+    ("weather", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("xbox_rumble_direct", "&opts.xbox_rumble_direct"),
     ("xbox_rumble_detail", "&opts.xbox_rumble_detail"),
     ("xbox_rumble_accents", "&opts.xbox_rumble_accents"),

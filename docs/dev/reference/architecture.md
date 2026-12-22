@@ -273,7 +273,7 @@ Why Vulkan: the game draws its detailed geometry with NVN2 task and mesh program
 they are. `VK_EXT_external_memory_host` lets the GPU use the game's pools in place instead of through copies, SPIR-V
 comes straight from Eden's IR, and a program's own descriptors are one set, pushed at the draw
 (`VK_KHR_push_descriptor`, `bind_descriptors` in `vk_draw.cpp`; a set from a pool where `layout_pushes` says the set
-cannot be pushed). The ray tracing terms and the mesh capture add a set of their own each. Nothing is bindless. The
+cannot be pushed). The ray tracing terms, a mod's coat and the mesh capture add a set of their own each. Nothing is bindless. The
 renderer is a library of its own
 (`longshot_vk.dll`, `longshot_vk.so`), loaded by `host/rx_backend.c`. Where its code comes from is in
 [`gpu/PROVENANCE.md`](../../../gpu/PROVENANCE.md).
@@ -988,6 +988,49 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
    (`settings/options.h scene_rgba16f`), and where the ray tracing parts do (`rt::scene_format`,
    [ray tracing](ray-tracing.md#hdr)).
+
+## The coat
+
+A mod's coat over whatever faces the sky (`gfx.coat`: the Christmas mod's snow). The game side eases the amount and
+finds where the sky is (`api::services::coat`), and publishes both as `game_coat` (`longshot-game::coat`,
+`game.h`'s `GameCoat`); the renderer draws it inside the game's own lit programs (`gpu/vk/vk_coat.cpp`, the patch in
+`gpu/vk/coat_spirv.h`). `gpu/vk/tests/coat` checks the patch on a module of its own making, and the block's math.
+
+1. **It is a lit variant.** The variants of `gpu/vk/vk_rt_lit.cpp`, first the ray tracing rows', take the coat as one
+   more bit: a copy of the program with its fragment module patched, built on a worker after everything the frame
+   waits for, drawn once its pipeline is ready. It goes with either row or both: its patch goes in first (after
+   theirs the ambient is no longer the shape it looks for), its descriptor set is numbered after theirs
+   (`Program::coat_set`). Like theirs it is noted in no pipeline list and no program cache, so what looks a stage's
+   code up by its program's number (the mesh capture, the scene's emitters) is given the game's own program. While the
+   variant wanted is being made (`rt::lit_choice`), the one with the coat last drawn with is, whatever rows it has: a
+   row switched changes the light and never takes the coat away. With none, the rows' own. A draw that would wait for
+   another pipeline (a descriptor in pieces, a triangle list for the provoking vertex) goes without the coat instead.
+2. **No coat, nothing asked.** `coat::wanted()` is one relaxed load a draw; no variant is made until a mod's coat
+   has an amount above 0, and at 0 the game's own programs are drawn. `RX_VK_COAT=0` is the kill switch.
+3. **The patch goes before the light.** It finds the base colour, the normal, the roughness and the ambient by the
+   shape of the game's lighting (the account is at the top of `coat_spirv.h`), and changes them where the surface
+   faces up, before the lighting loop reads them. A module without the colour or the normal is left alone; no value is
+   guessed. Which of the colour's three values is red, green and blue is told by the sun's colour words, else by the
+   samples they come from, else by the ambient each is multiplied with; where none tells, all three take the coat's
+   luminance. Two looks: a broad surface is judged by its geometric normal as well, covered whole and its detail
+   levelled; what mesh programs draw (leaves, grass) by its own normals alone.
+4. **The place of a pixel is the draw's own camera's.** The block (`coat_view.h`) is made from the scene block the draw
+   has bound, jitter and all, so nothing is a frame late, and the motion vectors and the depth are the game's.
+5. **What takes it** (`coat::takes`): draws into a target of the scene's format and size, opaque, or blended with the
+   depth test EQUAL (another layer of a surface already there), and not skinned.
+6. **The shelter map.** 128 x 128 cells of 1 m around the camera, a tile of 16 x 16 cells at a time: the physics step
+   casts two rays straight down a cell, the ground's kind and the water's over it, for 150 µs a step at most
+   (`game_core::rays`'s columns), the nearest tiles first, and each tile is kept while the map stays. A tile that is
+   known is looked at again by 16 of its cells, others each time, after 30 s and then ever later (4 minutes at most)
+   while they say the same; one that says something else is cast whole, and all are after a load. The shader
+   compares the sixteen cells around a place each by itself and blends the answers, and shelters only what most of them
+   are over: a post or the foot of a wall shelters nothing, and the coat thins out over the first two metres under a
+   roof, not at a line. A cell not known yet shelters nothing and comes in over 1 s. The square
+   is handed to the renderer five times a second while cells come in, and not at all otherwise.
+7. **The amount and the fades are in the block.** A variant first drawn comes in over eight steps
+   (`Program::coat_fade`), each a copy of the block at its own dynamic offset, so nothing pops as pipelines finish;
+   one that takes another's place goes on from its step.
+8. **A device that cannot** (a set too many, an object not made) draws the game's own programs, said once in the log.
 
 ## The world layer
 

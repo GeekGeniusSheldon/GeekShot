@@ -26,9 +26,14 @@
 //! f_83010540 builds it): the same query in its every-hit mode, Havok's all-hits collector, each hit made a record in
 //! the query's own hit list; each hit's kind its body's own layer, an actor's several bodies one hit.
 //! docs/dev/reference/world.md has what was read and run.
+//!
+//! Besides the slots there is one batch of columns ([`columns_ask`]): places on the map looked at straight down from the
+//! sky, thousands of them for a coat's shelter map (`services::coat`). They are nobody's answer this frame, so a step
+//! casts them last and only for a set time ([`COLUMNS_TIME`]), and the rest at the steps after.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
+use std::time::{Duration, Instant};
 
 use game_sites::chain::{self, Handler};
 use game_sites::{MainThread, SiteCx, SiteId};
@@ -786,6 +791,141 @@ struct Rays {
 
 static RAYS_NOW: Rays = Rays::new();
 
+// ---- the columns ----
+
+/// The longest a step goes on casting columns, past the one it is at.
+pub const COLUMNS_TIME: Duration = Duration::from_micros(150);
+
+/// How far over a column's ground its water is looked for, in metres: a cast costs by its length, and most places have none.
+pub const DEEPEST: f32 = 60.0;
+
+/// One place seen straight down from above.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Column {
+    /// Where: x and z.
+    pub at: [f32; 2],
+    /// The heights it is looked at from and down to.
+    pub from: f32,
+    /// See `from`.
+    pub to: f32,
+    /// The highest of the ground's kind there (an answer's; `None`: nothing between the two).
+    pub top: Option<f32>,
+    /// The water's surface over that ground (`None`: none, or none in its first [`DEEPEST`] metres).
+    pub water: Option<f32>,
+}
+
+/// The batch: `next` of its columns are cast. `left` is how many are not, read by a step with no lock.
+struct Columns {
+    left: AtomicU32,
+    batch: Mutex<(Vec<Column>, usize)>,
+}
+
+static COLUMNS_NOW: Columns = Columns::new();
+
+impl Columns {
+    const fn new() -> Self {
+        Self { left: AtomicU32::new(0), batch: Mutex::new((Vec::new(), 0)) }
+    }
+
+    /// The lock when no one has it: asking, casting and taking never wait for the other side (`cancel` alone does).
+    fn try_batch(&self) -> Option<std::sync::MutexGuard<'_, (Vec<Column>, usize)>> {
+        match self.batch.try_lock() {
+            Ok(b) => Some(b),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// The main thread: a new batch, when there is none.
+    fn ask(&self, columns: Vec<Column>) -> bool {
+        let Some(mut b) = self.try_batch() else { return false };
+        if !b.0.is_empty() || columns.is_empty() {
+            return false;
+        }
+        let n = u32::try_from(columns.len()).unwrap_or(u32::MAX);
+        *b = (columns, 0);
+        self.left.store(n, Ordering::Release);
+        true
+    }
+
+    /// The stepping thread: the next columns cast, until `done` says so (asked after each).
+    fn step(
+        &self,
+        g: &mut GuestCtx<'_>,
+        mut cast: impl FnMut(&mut GuestCtx<'_>, &mut Column) -> Option<()>,
+        mut done: impl FnMut() -> bool,
+    ) {
+        if self.left.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let Some(mut b) = self.try_batch() else { return };
+        let (columns, next) = &mut *b;
+        while let Some(c) = columns.get_mut(*next) {
+            // (a cast the build refuses reads as nothing there)
+            let _ = cast(g, c);
+            *next += 1;
+            if done() {
+                break;
+            }
+        }
+        self.left.store(u32::try_from(columns.len() - *next).unwrap_or(u32::MAX), Ordering::Release);
+    }
+
+    /// The main thread: the whole batch, once every column is cast.
+    fn take(&self) -> Option<Vec<Column>> {
+        if self.left.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        let mut b = self.try_batch()?;
+        (!b.0.is_empty()).then(|| std::mem::take(&mut *b).0)
+    }
+
+    /// The main thread: the batch dropped, cast or not.
+    fn cancel(&self) {
+        // (a step holds the lock for its set time at most, and only while a batch is there)
+        *lock(&self.batch) = (Vec::new(), 0);
+        self.left.store(0, Ordering::Release);
+    }
+}
+
+/// A column cast: the ground from above, then the water.
+fn cast_column(g: &mut GuestCtx<'_>, c: &mut Column) -> Option<()> {
+    let at = |y: f32| [c.at[0], y, c.at[1]];
+    let top = raw(g, at(c.from), at(c.to), Kind::Ground.layers(), None)?.map(|h| h.pos[1]);
+    // (what is under the ground, or under a bridge, is no matter: the water over it alone)
+    let from = top.map_or(c.from, |t| c.from.min(t + DEEPEST));
+    let water = raw(g, at(from), at(top.unwrap_or(c.to)), Kind::Water.layers(), None)?.map(|h| h.pos[1]);
+    (c.top, c.water) = (top, water);
+    Some(())
+}
+
+/// Whether this build casts any.
+#[must_use]
+pub fn supported() -> bool {
+    features() & ON != 0
+}
+
+/// The columns asked for, on the main thread, cast by the steps from the next on: false when the batch before is not
+/// taken yet, or the build has no rays.
+pub fn columns_ask(_main: &MainThread, columns: Vec<Column>) -> bool {
+    if features() & ON == 0 || !COLUMNS_NOW.ask(columns) {
+        return false;
+    }
+    sites_wanted();
+    true
+}
+
+/// The batch's answers, on the main thread, once all of it is cast: a new one can be asked then.
+#[must_use]
+pub fn columns_take(_main: &MainThread) -> Option<Vec<Column>> {
+    COLUMNS_NOW.take()
+}
+
+/// The batch given up, on the main thread.
+pub fn columns_cancel(_main: &MainThread) {
+    COLUMNS_NOW.cancel();
+}
+
 impl Rays {
     const fn new() -> Self {
         Self { slots: [const { Slot::new() }; RAYS], waiting: AtomicU32::new(0), sites_on: AtomicBool::new(false) }
@@ -878,10 +1018,15 @@ pub fn ask(_main: &MainThread, ask: &Ask) -> Option<usize> {
         return None;
     }
     let slot = RAYS_NOW.ask(ask)?;
+    sites_wanted();
+    Some(slot)
+}
+
+/// The step sites on, if they are not.
+fn sites_wanted() {
     if !RAYS_NOW.sites_on.swap(true, Ordering::Relaxed) {
         sites(true);
     }
-    Some(slot)
 }
 
 /// The slot's answer, on the main thread (`game_rays_take`): when it was cast, the answer (the slot freed); `None`
@@ -905,7 +1050,8 @@ pub fn waiting() -> u32 {
 /// The step sites off, on the main thread, once nothing waits (`game_rays_idle`): the asker calls it when it has no
 /// ray left.
 pub fn idle(_main: &MainThread) {
-    if !RAYS_NOW.sites_on.load(Ordering::Relaxed) || RAYS_NOW.waiting() != 0 {
+    let waiting = RAYS_NOW.waiting() != 0 || COLUMNS_NOW.left.load(Ordering::Acquire) != 0;
+    if !RAYS_NOW.sites_on.load(Ordering::Relaxed) || waiting {
         return;
     }
     RAYS_NOW.sites_on.store(false, Ordering::Relaxed);
@@ -916,6 +1062,10 @@ pub fn idle(_main: &MainThread) {
 /// (every register kept).
 pub(crate) fn on_physics_stepped(cx: &mut SiteCx<'_, '_>) -> i32 {
     RAYS_NOW.step(cx.guest(), cast);
+    let end = COLUMNS_NOW.left.load(Ordering::Acquire).ne(&0).then(|| Instant::now() + COLUMNS_TIME);
+    if let Some(end) = end {
+        COLUMNS_NOW.step(cx.guest(), cast_column, || Instant::now() >= end);
+    }
     0
 }
 
@@ -992,6 +1142,42 @@ mod tests {
         });
         assert_eq!(r.slots[i].state.load(Ordering::Relaxed), FREE);
         assert_eq!(r.take(i), None);
+    }
+
+    #[test]
+    fn columns_are_cast_a_few_a_step_and_taken_whole() {
+        let c = Columns::new();
+        let column = |x: f32| Column { at: [x, 0.0], from: 9.0, to: -9.0, ..Column::default() };
+        assert!(!c.ask(Vec::new()));
+        assert!(c.ask((0..5).map(|i| column(i as f32)).collect()));
+        assert!(!c.ask(vec![column(7.0)]), "one batch at a time");
+        let mut raw = ctx();
+        let mut g = GuestCtx::new(&mut raw);
+        for step in 1..=3 {
+            assert_eq!(c.take(), None, "not all cast before step {step}");
+            let mut n = 0;
+            c.step(
+                &mut g,
+                |_, k| {
+                    k.top = Some(k.at[0] * 2.0);
+                    (k.at[0] != 3.0).then_some(())
+                },
+                || {
+                    n += 1;
+                    n == 2
+                },
+            );
+        }
+        let out = c.take().unwrap();
+        assert_eq!(
+            out.iter().map(|k| k.top).collect::<Vec<_>>(),
+            (0..5).map(|i| Some(i as f32 * 2.0)).collect::<Vec<_>>()
+        );
+        assert_eq!(c.take(), None, "taken once");
+        assert!(c.ask(vec![column(1.0)]));
+        c.cancel();
+        assert_eq!((c.left.load(Ordering::Relaxed), c.take()), (0, None));
+        assert!(c.ask(vec![column(1.0)]), "given up, there is room again");
     }
 
     #[test]

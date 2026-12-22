@@ -1,0 +1,97 @@
+[
+  {
+    "prop": "tree",
+    "label": "Christmas tree",
+    "scale": 1.4
+  },
+  {
+    "prop": "tree-decorated",
+    "label": "Decorated tree",
+    "scale": 1.4
+  },
+  {
+    "prop": "candy",
+    "label": "Candy cane",
+    "scale": 1.2
+  },
+  {
+    "prop": "wreath",
+    "label": "Wreath"
+  },
+  {
+    "prop": "bow",
+    "label": "Red bow"
+  },
+  {
+    "prop": "stocking",
+    "label": "Stocking"
+  },
+  {
+    "prop": "snowman",
+    "label": "Snowman"
+  },
+  {
+    "prop": "poinsettia",
+    "label": "Poinsettia"
+  },
+  {
+    "prop": "present-red",
+    "label": "Present, red"
+  },
+  {
+    "prop": "present-green",
+    "label": "Present, green"
+  },
+  {
+    "prop": "present-stripes",
+    "label": "Present, stripes"
+  },
+  {
+    "prop": "present-dots",
+    "label": "Present, dots"
+  },
+  {
+    "prop": "present-stars",
+    "label": "Present, stars"
+  },
+  {
+    "prop": "present-gold",
+    "label": "Present, gold"
+  },
+  {
+    "prop": "nutcracker",
+    "label": "Nutcracker"
+  },
+  {
+    "prop": "rocking-horse",
+    "label": "Rocking horse"
+  },
+  {
+    "prop": "balloon-cluster",
+    "label": "Balloon cluster"
+  },
+  {
+    "prop": "teddy-bear",
+    "label": "Teddy bear"
+  },
+  {
+    "prop": "icicles",
+    "label": "Icicles (ceiling)"
+  },
+  {
+    "prop": "jack-in-box",
+    "label": "Jack-in-the-box"
+  },
+  {
+    "prop": "antlers",
+    "label": "Antler headband"
+  },
+  {
+    "prop": "toy-train",
+    "label": "Toy train"
+  },
+  {
+    "prop": "santa-sack",
+    "label": "Santa sack"
+  }
+]

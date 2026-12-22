@@ -342,14 +342,15 @@ pub struct ControlRow {
     pub granted: Grants,
 }
 
-/// A page's rows with the mod's own words in the menu's language: each declared setting's label, help and choices
-/// looked up in its strings (`words`); the host's rows (an id starting `$`: Sound volume, Open debug page) as they are,
+/// A page's rows with the mod's own words in the menu's language: each declared setting's label, help, group and
+/// choices looked up in its strings (`words`); the host's rows (an id starting `$`: Sound volume, Open debug page) as they are,
 /// worded by the Mods tab in its own strings.
 fn worded(mut rows: Vec<SettingRow>, words: &crate::services::i18n::ManifestWords) -> Vec<SettingRow> {
     for r in rows.iter_mut().filter(|r| !r.spec.id.starts_with('$')) {
         let s = &mut r.spec;
         s.label = words.of(&s.label);
         s.help = s.help.as_deref().map(|h| words.of(h));
+        s.layout.group = s.layout.group.as_deref().map(|g| words.of(g));
         if let crate::manifest::SettingType::Choice { options } = &mut s.kind {
             for o in options.iter_mut() {
                 *o = words.of(o);

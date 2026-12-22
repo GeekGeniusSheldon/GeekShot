@@ -93,10 +93,10 @@ TEST_CASE("only pipelines draw() made reach the list") {
     const std::string note = src_block(draw, "bool pipeline_note(");
     CHECK(src_count(note, "if (color_types) state_record(") == 1);
     const std::string gp = src_block(draw, "PipeEntry* graphics_pipeline(");
-    CHECK(src_has(gp, "(p.rt_gi || p.rt_refl) ? false : pipeline_note("));   // (a lit variant's pipelines noted in no list)
+    CHECK(src_has(gp, "p.lit_made() ? false : pipeline_note("));   // (a lit variant's pipelines noted in no list)
     const std::string d = src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {");
-    CHECK((src_count(d, "graphics_pipeline(*variant, ") == 1 && src_count(d, "graphics_pipeline(") == 4));   // (longshot: the segmented variant's and the retry's too)
-    CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 4);
+    CHECK((src_count(d, "graphics_pipeline(*variant, ") == 2 && src_count(d, "graphics_pipeline(") == 5));   // (longshot: the segmented variant's and the retry's too)
+    CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 5);
     // (one definition, play and both preparation calls: only play supplies colour types)
     CHECK(src_count(draw, "pipeline_note(") == 4);
     CHECK(src_count(gp, "pipeline_note(key, p, s, at, topo, color_types)") == 1);

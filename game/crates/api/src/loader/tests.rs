@@ -2844,6 +2844,13 @@ impl crate::script::ContentRunner for Declares {
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
+                "setting" => {
+                    // (`settings.get(<def>)`, its answer said in `ran`)
+                    let id: String = serde_json::from_str(def.as_str()).map_err(|e| e.to_string())?;
+                    let v = crate::bindings::SettingsApi::get(services, &mut cx, &id).map_err(|e| e.message)?;
+                    self.ran.push(format!("setting {}", v.as_str()));
+                    Ok(())
+                }
                 "copy" => {
                     // (`{"from": <row>, "to": <row>}`: the actor table's row `from` read at the call (`read.rowSync`),
                     // its Size said in `ran` and set into the row `to` by a patch)
@@ -3275,6 +3282,50 @@ fn a_kept_plan_is_not_used_once_a_grant_its_declarations_need_is_taken_back() {
     grant("\"content.patch\"");
     start(&mut run);
     assert_eq!(run.ran.len(), 2, "content.add taken back: the module runs again, its alias refused");
+}
+
+#[test]
+fn a_content_module_reads_the_other_mods_settings_its_reads_names_and_its_plan_follows_them() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put(
+        "/p/mods/mooki/events/mod.toml",
+        "id = \"mooki/events\"\nname = \"e\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\nmultiplayer = \
+         \"all\"\nentry = \"main.js\"\n[[settings]]\nid = \"live\"\ntype = \"toggle\"\nlabel = \"Live\"\ndefault = false\n",
+    );
+    disk.put("/p/mods/mooki/events/main.js", "");
+    disk.put(
+        "/p/mods/mooki/snow/mod.toml",
+        "id = \"mooki/snow\"\nname = \"s\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\nmultiplayer = \
+         \"all\"\ncontent = \"content.js\"\npermissions = [\"content.patch\", \"settings.read\"]\nreads = [\"mooki/events:live\"]\n",
+    );
+    disk.put("/p/mods/mooki/snow/content.js", "setting \"mooki/events:live\"");
+    let list = |events: bool| {
+        disk.put(
+            "/p/profile.json",
+            format!(
+                "{{\"mods\":[{{\"id\":\"mooki/snow\",\"granted\":[\"content.patch\",\"settings.read\"]}},\
+                 {{\"id\":\"mooki/events\",\"on\":{events}}}]}}"
+            ),
+        );
+    };
+    let rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut start = |live: &'static str| {
+        let mut stage = Services::new(crate::services::ServicesConfig {
+            setting_switch: Box::new(move |id, key| (id == "mooki/events" && key == "live").then(|| live.to_owned())),
+            ..Services::config_for_tests(Arc::clone(&disk) as Arc<dyn Disk>)
+        });
+        run.ran.clear();
+        let mut l = Loader::new(config(&disk, &[]));
+        l.content_stage(&mut stage, &mut run, rom.stage());
+        run.ran.clone()
+    };
+    list(true);
+    assert_eq!(start("0"), ["mooki/snow", "setting false"]);
+    assert_eq!(start("1"), ["mooki/snow", "setting true"], "the plan made while it was off is not used");
+    assert!(start("1").is_empty(), "the kept plan is used while it stays");
+    list(false);
+    assert_eq!(start("1"), ["mooki/snow", "setting null"], "a mod switched off has no settings to read");
 }
 
 #[test]

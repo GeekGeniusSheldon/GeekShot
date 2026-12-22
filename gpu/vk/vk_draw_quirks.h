@@ -135,11 +135,14 @@ void draw_fan_indirect_report(const char* when, double frames);
 bool provoking_first();
 void provoking_note(const NvnState& s, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo);
 ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo);
+/// Whether it may make one for this draw: what it asks before it looks at the recording
+bool provoking_may(const Program& p, const DrawArgs& d, VkPrimitiveTopology topo);
 #else
 // (mac_paths.h: provoking_first is macOS's alone, so off Apple nothing is counted or converted, as there at run time)
 inline bool provoking_first() { return false; }
 inline void provoking_note(const NvnState&, const Program&, const DrawArgs&, VkPrimitiveTopology) {}
 inline ProvokingList provoking_list(VkCommandBuffer, const Program&, const DrawArgs&, VkPrimitiveTopology) { return {}; }
+inline bool provoking_may(const Program&, const DrawArgs&, VkPrimitiveTopology) { return false; }
 #endif
 uint32_t provoking_write(const NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo, const ProvokingList& l,
                          const ProvokingRoom& room);

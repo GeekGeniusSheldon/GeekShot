@@ -865,6 +865,7 @@ static const MkwVkHost vk_host = {
     .text_area = host_text_area,
     .clipboard_put = host_clipboard_put,   /* (version 66, longshot: UI's input method and clipboard) */
     .game_program_hooks = game_program_hooks,
+    .game_coat = game_coat,   /* (longshot: a mod's coat over what faces the sky, game/game.h) */
     .game_programs_seen = game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
     .scene_rgba16f = host_scene_rgba16f,   /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
     .game_settings_changed = game_settings_changed,   /* (version 77, #2434: the bug report's changed settings, game/game.h) */

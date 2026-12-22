@@ -139,6 +139,7 @@
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "可以让角色、敌人和物体出现在你的游戏中，并移除它自己生成的那些",
  "Can move the camera, pause the game and hide its HUD": "可以移动镜头、暂停游戏并隐藏其 HUD",
  "Can add pages and buttons to the game's pause menu": "可以在游戏的暂停菜单中添加页面和按钮",
+ "Can cover the game's world with a coat of one colour (snow)": "可以用单一颜色的覆盖层覆盖游戏世界（雪）",
  "Can replace the title screen's Continue and choose which of your saves it loads": "可以替换标题画面的“继续”，并选择加载你的哪个存档",
  "Can open its own windows": "可以打开自己的窗口",
  "Can play its own sounds": "可以播放自己的声音",

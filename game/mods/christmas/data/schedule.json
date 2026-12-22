@@ -1,0 +1,6 @@
+{
+  "force": null,
+  "day": { "base_seed": 20261219, "clear": 0.0, "storms_min": 1, "storms_max": 3 },
+  "storm": { "peak_min": 0.06, "peak_max": 1.0, "hours_min": 6, "hours_max": 16, "max_cards": 2010 },
+  "maps": {}
+}

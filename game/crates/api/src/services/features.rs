@@ -256,6 +256,7 @@ fn drawn_for(name: &str, drawn: Drawn) -> bool {
         "permissions.request" => drawn.prompts,
         "gfx.effect" | "gfx.outputEffect" => drawn.effects,
         "gfx.model" | "gfx.world.model" => drawn.world && drawn.models,
+        "gfx.coat" => drawn.coat,
         _ if name == "gfx.world" || name.starts_with("gfx.world.") => drawn.world,
         _ if name == "gfx.programs" || name.starts_with("gfx.programs.") => drawn.programs,
         _ => true,

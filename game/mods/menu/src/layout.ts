@@ -99,6 +99,7 @@ export const TABS: readonly Panel[] = [
     { heading: "benchmark", label: "Benchmark" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [
+    // (first, within a seasonal event's dates: that event's switch, system/seasonal-events's)
     // (where the HUD sits; its groups' own places and sizes on a page, its link shown from Middle 16:9 on)
     { heading: "hud", label: "HUD" },
     { link: "hud_custom", opens: "hud_custom", label: "Customize HUD Placement", after: "hud_layout", shownWith: "hud_layout",
@@ -109,6 +110,9 @@ export const TABS: readonly Panel[] = [
     { heading: "general", label: "General" },
     { link: "discord_settings", opens: "discord_settings", label: "Discord status", before: "bug_report", order: 650,
       help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
+    // (each event's switch and its own rows, all year)
+    { link: "seasonal_events_page", opens: "seasonal_events_page", label: "Seasonal events", before: "bug_report", order: 660,
+      help: "Opens the Seasonal events page: each event's switch and settings, under its name." },
     // (the Progress window's settings, under their own heading at the tab's end, as Controls groups its own)
     { heading: "progress", label: "Progress" },
   ] },
@@ -165,6 +169,11 @@ export const PAGES: readonly Panel[] = [
   ] },
   { key: "ray_tracing_settings", label: "Ray tracing settings", entries: [] },
   { key: "discord_settings", label: "Discord status", entries: [] },
+  // (system/seasonal-events's page: a heading an event: its switch, then its mod's own rows)
+  { key: "seasonal_events_page", label: "Seasonal events", entries: [
+    { heading: "christmas", label: "Christmas" },
+    { heading: "christmas_editors", label: "Christmas editors" },
+  ] },
   // (every binding on one page, a line each: its key and its button side by side, its … the rest of it (a second key
   //  and button, its Toggle, Clear, Reset: the binding's own page, main.tsx); the game's controls, then the menu's
   //  shortcuts (system mods' keybinds placed in "shortcuts"), the mods' keybinds, and the keys that are always the same)

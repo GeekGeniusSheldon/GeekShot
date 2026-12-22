@@ -99,6 +99,24 @@ returns = { type = "Effect", doc = "The effect, live until it is released or the
 throws = ["LimitError"]
 
 [[function]]
+name = "coat"
+since = "0.1"
+permission = "gfx.coat"
+contexts = ["mod"]
+doc = """Lays a coat over whatever faces the sky, snow for one: the ground, the roofs, the treetops, the ledges of a \
+cliff. It is drawn inside the game's own materials, so it is lit as they are (the sun, the shadows, a lamp) and lies \
+on what the game draws, whatever its shape. It does not lie on what moves on bones (Link, people, animals), on water, or \
+under a roof, an arch or a cave's: the game finds what is over the 128 m around the camera by its own collision, the \
+nearest first, over the first seconds on a map; `options.shelters` names the places the mod knows to be under a roof, \
+bare from the first frame. The first coat of a session builds its graphics programs in the background: a surface takes \
+it once its own is ready. The mod's one coat (LimitError for a second); of several mods' coats, the last made lies. \
+Where the renderer cannot draw one, the picture is the game's."""
+ts = "coat(options: CoatOptions): Coat"
+params = [{ name = "options", type = "value", doc = "`{ amount?, color?, fade?, shelters? }`: how much lies (0 to 1; left out, 1), its colour (`#rrggbb`; left out, white), the seconds the amount takes to change (0 to 60; left out, 1) and the places it stays out of (at most 512)." }]
+returns = { type = "Coat", doc = "The coat, until it is released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
 name = "renderer"
 since = "0.1"
 permission = "none"

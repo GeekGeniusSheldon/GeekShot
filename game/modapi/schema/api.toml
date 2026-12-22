@@ -691,6 +691,14 @@ since = "0.1"
 # checks WebGL's, and GPU time, which the renderer measures and caps (docs/modding/gfx.md).
 
 [[permission]]
+name = "gfx.coat"
+risk = "low"
+told = "Can cover the game's world with a coat of one colour (snow)"
+since = "0.1"
+# (gfx.coat.) Low: one colour and an amount over the game's own surfaces, by code of ours in the game's own programs
+# (gpu/vk/vk_coat.cpp); no shader of the mod's, nothing read back, its GPU time the same whatever the mod asks.
+
+[[permission]]
 name = "gfx.capture"
 risk = "medium"
 told = "Can save screenshots of the game to your screenshots folder"

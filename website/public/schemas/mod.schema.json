@@ -826,6 +826,10 @@
             "description": "Can run its own graphics effects on your GPU"
           },
           {
+            "const": "gfx.coat",
+            "description": "Can cover the game's world with a coat of one colour (snow)"
+          },
+          {
             "const": "gfx.capture",
             "description": "Can save screenshots of the game to your screenshots folder"
           },
@@ -1086,6 +1090,10 @@
           {
             "const": "gfx.shader",
             "description": "Can run its own graphics effects on your GPU"
+          },
+          {
+            "const": "gfx.coat",
+            "description": "Can cover the game's world with a coat of one colour (snow)"
           },
           {
             "const": "gfx.capture",

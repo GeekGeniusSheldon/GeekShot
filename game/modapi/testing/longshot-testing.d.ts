@@ -465,7 +465,7 @@ declare module "longshot/testing" {
   /** A world shape as the mod set it (gfx.world). */
   export interface FakeWorldShape {
     readonly id: number;
-    readonly kind: "line" | "box" | "circle" | "billboard";
+    readonly kind: "line" | "box" | "circle" | "billboard" | "model";
     readonly a: Vec3;
     readonly b: Vec3 | null;
     readonly radius: number | null;
@@ -515,6 +515,8 @@ declare module "longshot/testing" {
     readonly reshadeSplit: number | null;
     /** The program hooks' scaled words (gfx.programs.scaleConstant) as the renderer was last given them, every mod's. */
     readonly constants: { owner: string; program: string; buffer: number; word: number; factor: number; reciprocal: boolean }[];
+    /** The coat (gfx.coat) as the renderer was last given it: how much lies now, faded, and its colour, linear. */
+    readonly coat: { readonly amount: number; readonly color: readonly [number, number, number] };
     /** What the effect's handle's info() answers now. */
     info(id: number): { at: string; enabled: boolean; state: FakeEffect["state"]; reason: string | null; gpuMs: number | null };
     readonly world: {
@@ -1261,7 +1263,7 @@ declare module "longshot/testing" {
      * One of Longshot's system mods in this game, from this checkout (game/mods/<name>), as the game runs the one its
      * build ships: "discord" or "system/discord". A mod naming one in its dependencies, or one of its settings in
      * "reads", gets it at start() anyway; this reaches its game (its log, its settings: `setSetting` there is what the
-     * mod's `settings.get("<mod>:<id>")` reads, and its settings.changed tells). `{ off: true }`: the player switched it off. Before the first frame.
+     * mod's `settings.get("<mod>:<id>")` reads, and its settings.changed tells; `setting` reads one). `{ off: true }`: the player switched it off. Before the first frame.
      */
     systemMod(name: string, options?: Omit<FakeGameOptions, "modDir">): FakeGame;
     /** (`Longshot.exe mod test`) A fake Discord app on the PC at `endpoint` (Discord's first on Linux by default), as the

@@ -1,0 +1,90 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+# Seasonal events: when each of Longshot's built-in events is on (its dates, src/events.ts), each event's own switch, the
+# page the events' settings sit on, and each event's welcome, once a run.
+# - An event's switch (christmas_event) is the first row under its heading on the Seasonal events page (the menu's
+#   layout.ts), all year, before the rows its mod places there. Within its dates the same switch is at the top of the
+#   Gameplay tab too: a second setting (christmas_event_now), kept for the run and in step with the first by src/main.ts,
+#   as a setting has one row. The event's own mod shows it on its page as well (`onMod`, christmas_enabled).
+# - An event's own mod (system/christmas) reads its event's live flag here (`reads`): on within its dates while its
+#   switch is on, off otherwise, and it stands down while it is off. The mod's own switch on the Mods tab is the
+#   player's: this mod never changes it.
+# - "Pretend the date is" (the Developer page) puts the clock the dates are read by anywhere in the year, to try an
+#   event's start and end.
+id = "system/seasonal-events"
+name = "Seasonal events"
+version = "1.0.0"
+author = "Longshot"
+license = "GPL-3.0-or-later"
+description = "Turns Longshot's seasonal events, such as Christmas, on within their dates, and off for everyone who would rather not."
+api = "0.1"
+runtime = "js"
+system = { enabled = "always", required = false }
+entry = "src/main.ts"
+permissions = ["state.read", "ui.hud", "settings.read"]
+# (the same switch on the Christmas mod's own page, kept in step by both mods)
+reads = ["system/christmas:christmas_enabled"]
+
+[game]
+builds = ["*"]
+
+# (an event's switch: a new event adds its own two, its dates' flag and its live flag, as these)
+[[settings]]
+id = "christmas_event"
+type = "toggle"
+label = "Christmas"
+help = "Longshot's Christmas event, on 24 and 25 December: snow, lights and decorations."
+default = true
+place = { tab = "seasonal_events_page", section = "christmas", order = 0 }
+store = "options"
+
+[[settings]]
+id = "christmas_event_now"
+type = "toggle"
+label = "Christmas"
+help = "Longshot's Christmas event, on 24 and 25 December: snow, lights and decorations."
+default = true
+shownIf = "christmas_dates"
+# (the tab's untitled top: before the HUD heading, the tab's first line)
+place = { tab = "gameplay", order = -100 }
+store = "run"
+# (a view of the switch above: the mod's own page lists that one alone)
+codec = "view"
+
+[[settings]]
+id = "mock_now"
+type = "text"
+label = "Seasonal events: pretend the date is"
+help = "The date and time the events' dates are read by, as 2026-12-25 or 2026-12-25 18:00 (the PC's own time zone). Empty: the PC's clock. For trying an event's start and end."
+default = ""
+maxLength = 32
+place = { tab = "debug", section = "developer", order = 920 }
+store = "options"
+
+# (set by the mod, no row: whether an event is within its dates, which shows its switch on the Gameplay tab)
+[[settings]]
+id = "christmas_dates"
+type = "toggle"
+label = "Christmas is within its dates"
+default = false
+hidden = true
+store = "run"
+
+# (set by the mod, no row: an event's live flag, which its mods read. Kept in the options file rather than for the run:
+# an event's start-up content (the Christmas mod's weather patches) reads it before this mod's first frame, so it reads
+# the last run's, and those apply at a restart in any case)
+[[settings]]
+id = "christmas_live"
+type = "toggle"
+label = "Christmas is on"
+default = false
+hidden = true
+store = "options"
+
+# (set by the mod, no row: the events whose welcome this run has shown, by id, a comma between)
+[[settings]]
+id = "welcomed"
+type = "text"
+label = "Welcomes shown this run"
+default = ""
+hidden = true
+store = "run"

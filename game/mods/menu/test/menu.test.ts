@@ -464,11 +464,17 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   // (Gameplay: the HUD first (from Graphics), then Interface, then the game's own rows under General)
   gameplay: [
-    "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
+    "christmas_event_now", "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language", "# general", "game_speed",
-    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "disable_low_health_warning", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
+    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves",
+    "disable_low_health_warning", "area_name_banner",
+    "skip_opening", "> discord_settings", "> seasonal_events_page", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_corner_scroll", "progress_corner_page",
     "progress_corner_toggle", "progress_page", "progress_marks", "progress_marks_distance",
+  ],
+  // (system/seasonal-events's page: a heading an event: its switch, then its mod's rows)
+  seasonal_events_page: [
+    "# christmas", "christmas_event", "fall_snow", "lie_snow", "weather", "# christmas_editors", "lights_editor", "spacing", "sag", "props_editor",
   ],
   hud_custom: [
     "hud_health_x", "hud_health_y", "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale",
@@ -496,7 +502,7 @@ const PLACED: Record<string, readonly string[]> = {
   developer: [
     "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering", "descriptor_reuse",
     "sampler_cache", "robust_buffers", "present_queue", "skip_upscaler_wait", "astc_as_rgba8", "intel_shader_compiles",
-    "intel_quick_compute_builds", "overlay", "pause_menu_button",
+    "intel_quick_compute_builds", "overlay", "pause_menu_button", "mock_now",
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [
@@ -621,7 +627,9 @@ const FOUND = {
 
 /** The system mods' settings that are no row of the menu, and why: each looked at when it is added. (A hidden setting,
  *  `hidden = true`, is none: the menu is never handed it, and its manifest refuses it a place.) */
-const NOT_ROWS: Record<string, string> = {};
+const NOT_ROWS: Record<string, string> = {
+  christmas_enabled: "on the Christmas mod's own page: the switch christmas_event, whose row is on the Seasonal events page",
+};
 /** The kinds the menu has no input for when they have no place: a mod's keybind is rebound on the Bindings page's Mods
  *  section, every mod's together, and on its mod's page (a placed one, a shortcut, is a row of its own). */
 const NOT_ROW_KINDS = new Set(["keybind"]);
@@ -958,10 +966,10 @@ export default {
     assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");
     assert.equal(out.find((d) => d.key === "late")?.section, "accessibility",
       "a section the page has not: the page's end");
-    assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud", "hud_custom", "interface",
-      "general", "discord_settings", "progress"],
-      "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD layout; " +
-      "Discord status's, before Bug report; the Progress heading after)");
+    assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud",
+      "hud_custom", "interface", "general", "discord_settings", "seasonal_events_page", "progress"],
+      "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD " +
+      "layout; Discord status's and Seasonal events', before Bug report; the Progress heading after)");
     assert.ok(!out.some((d) => d.key === "lost"), "a page the menu has not: not shown");
     assert.deepEqual(out.filter((d) => d.kind === "tab").map((d) => d.key), TABS.map((t) => t.key), "the tabs first");
   },

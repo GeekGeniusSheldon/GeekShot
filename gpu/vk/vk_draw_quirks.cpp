@@ -952,14 +952,17 @@ ProvokingList provoking_kept(const DrawArgs& d, const char* why) {
 /// and an indexed draw's indices read on the CPU as they were submitted (as draw()'s quads are). Not made (made false): another device
 /// or draw, or logged at error level and counted, the draw then drawn as it was
 #if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
-ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo) {
-    if (!provoking_first()) return {};
-    if (d.mesh || d.indirect || d.prim == NVN_DRAW_PRIMITIVE_QUADS || d.count <= 0) return {};
+bool provoking_may(const Program& p, const DrawArgs& d, VkPrimitiveTopology topo) {
+    if (!provoking_first()) return false;
+    if (d.mesh || d.indirect || d.prim == NVN_DRAW_PRIMITIVE_QUADS || d.count <= 0) return false;
     const provoking::Topo t = provoking::topo_of((uint32_t)topo, false);
-    if (!provoking::convertible(t)) return {};
+    if (!provoking::convertible(t)) return false;
     for (const Stage& st : p.stages)
-        if (st.vk_stage == VK_SHADER_STAGE_GEOMETRY_BIT) return {};   // (its primitives are the geometry stage's own)
-    if (!provoking_need(p)) return {};
+        if (st.vk_stage == VK_SHADER_STAGE_GEOMETRY_BIT) return false;   // (its primitives are the geometry stage's own)
+    return provoking_need(p);
+}
+ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo) {
+    if (!provoking_may(p, d, topo)) return {};
     if (!draw_glue::into_recording(cmd)) return provoking_kept(d, "outside the recording's command buffer");
     if (!draw_glue::reserve(provoking::list_bound((uint32_t)d.count) * 4, 4)) return provoking_kept(d, "no room in the recording's stream");
     ProvokingList l;

@@ -200,8 +200,8 @@ pub struct SettingSpec {
 }
 
 /// How a launcher lays a setting's row out on the mod's settings page (`"group"`, `"heading"`, `"developer"`,
-/// `"experimental"`, `"readOnly"`). The game's own rows (the Insert menu's, the Mods tab's) read only `read_only`;
-/// `mod settings` gives it all.
+/// `"experimental"`, `"readOnly"`). The game's own rows (the Insert menu's, the Mods tab's) read only `read_only`,
+/// and the Mods tab `group`; `mod settings` gives it all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingLayout {
     /// The tab its row is in (`"group"`: `"World"`), rows keeping their declared order within it; `None` for none.

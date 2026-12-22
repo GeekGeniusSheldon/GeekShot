@@ -1535,7 +1535,8 @@ impl Settings {
         }
     }
 
-    /// A mod's page's rows: its declared settings, then the host's Sound volume (a mod that asks for `audio`).
+    /// A mod's page's rows: its declared settings (but those with no row, and the views of another, which has its row
+    /// there), then the host's Sound volume (a mod that asks for `audio`).
     #[must_use]
     pub fn rows(
         &self,
@@ -1545,7 +1546,8 @@ impl Settings {
         save_open: bool,
         storage: &Storage,
     ) -> Vec<SettingRow> {
-        let mut specs: Vec<SettingSpec> = m.settings.iter().filter(|s| !s.native.hidden).cloned().collect();
+        let shown = |s: &&SettingSpec| !s.native.hidden && s.native.codec != super::Codec::View;
+        let mut specs: Vec<SettingSpec> = m.settings.iter().filter(shown).cloned().collect();
         if m.asks(Permission::Audio) {
             specs.push(sound_volume());
         }
@@ -2855,6 +2857,26 @@ mod tests {
         assert!(s.player_set(&mut st, "system/x", &m, SOUND_VOLUME, Some("50"), true));
         assert!((s.sound_volume(&st, "system/x", m.version) - 0.25).abs() < 1e-9);
         assert!(s.fire(&main, &mut st, &[("system/x".into(), m)]).is_empty(), "the host's rows tell nothing");
+    }
+
+    /// A view of a setting is a second row of it elsewhere in the menu: the mod's own page has the setting alone.
+    #[test]
+    fn a_mods_page_lists_neither_a_hidden_setting_nor_a_view_of_another() {
+        host_sys::fake::reset();
+        let st = storage();
+        let s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let toggle = |id: &str, more: &str| {
+            format!(r#"{{"id":"{id}","type":"toggle","label":"{id}","default":true,"store":"run"{more}}}"#)
+        };
+        let settings =
+            [toggle("on", ""), toggle("on_now", r#","codec":"view""#), toggle("flag", r#","hidden":true"#)].join(",");
+        let m = parse(
+            format!(r#"{{"id":"system/x","name":"X","version":"1.0.0","settings":[{settings}]}}"#).as_bytes(),
+            Reader::System,
+        )
+        .unwrap();
+        let ids: Vec<String> = s.rows("system/x", &m, true, false, &st).into_iter().map(|r| r.spec.id).collect();
+        assert_eq!(ids, ["on"]);
     }
 
     /// The "Open debug page" key is read from the renderer's key queue, which the wheel never reaches: a wheel's notch

@@ -48,6 +48,8 @@ export interface ModsHostSetting {
   /** A preset's row (a choice other rows' `presetValues` name) whose option chosen fills in a row that is not at its
    *  value now: shown as "<option> (changed)". */
   readonly presetChanged: boolean;
+  /** The section of the page its row is in (its `group`), in the menu's language; null: the Settings section. */
+  readonly group: string | null;
 }
 /** A permission of a mod's page. */
 export interface ModsHostPermission {

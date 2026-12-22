@@ -115,7 +115,8 @@ test('HDR Native condition accepts current prose but remains required', () => {
 test('the tabs follow the table in the menu\'s order, Display first, and Debug stays out', () => {
   const groups = readGraphicsSettings(page, menu);
   assert.deepEqual([...new Set(groups.map(group => group.tab))], ['Display', 'Graphics', 'Gameplay', 'Audio', 'Controls', 'NFC']);
-  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['Audio', 'Controls', 'NFC']);
+  // (Gameplay's top, before its first heading: Christmas's switch, a group of the tab's name)
+  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['Gameplay', 'Audio', 'Controls', 'NFC']);
   assert(groups.find(group => group.name === 'Controls').settings.some(setting => setting.name === 'Vibration strength'));
   assert.equal(new Set(groups.flatMap(group => group.settings).map(setting => setting.id)).size, groups.flatMap(group => group.settings).length);
 });
@@ -168,8 +169,9 @@ test('upstream value, label and section-name edits flow through without another 
     headings('graphics'));
   assert.deepEqual(groups.filter(group => group.tab === 'Display').map(group => group.name),
     [...headings('display'), ...pages(['hdr_custom'])]);
+  // (Gameplay's top first, before its first heading: Christmas's switch, a group of the tab's name)
   assert.deepEqual(groups.filter(group => group.tab === 'Gameplay').map(group => group.name),
-    [...headings('gameplay'), ...pages(['hud_custom'])]);
+    ['Gameplay', ...headings('gameplay'), ...pages(['hud_custom'])]);
 });
 
 test('missing tables, incomplete cells, added/removed/reordered rows stop publication', () => {

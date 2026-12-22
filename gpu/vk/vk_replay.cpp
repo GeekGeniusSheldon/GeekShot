@@ -40,6 +40,7 @@
 #include "vk_effects.h"   // (longshot: fx_poll, once a present)
 #include "vk_world_layer.h"   // (longshot: world_layer_poll, once a present)
 #include "vk_program_hooks.h"   // (longshot: program_hooks_poll, once a present)
+#include "vk_coat.h"   // (longshot: a mod's coat, taken once a present)
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
 #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
 #include "status_line.h"
@@ -8123,10 +8124,12 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     if (reshade::needs_tick.load(std::memory_order_relaxed)) reshade::tick();
     fx_poll();   // (longshot: script mods' screen effects, the game side's list and their GPU times; nothing with none)
     program_hooks_poll();   // (longshot: the mods' program hooks, the game side's newest list, and the watched programs told)
+    coat::poll();   // (longshot: a mod's coat over what faces the sky: nothing with none)
     world_layer_poll();   // (longshot: script mods' world layer, the game side's newest list; one generation compared with none)
     sharpen_poll();   // (longshot: the Sharpness row's copy, let go while unused)
     if (rt::on()) rt::scene_present(), rt::mask_present();   // (vk_rt.h)
     else rt::scene_idle();   // (the structures of rows long off let go)
+    rt::lit_present();   // (a mod's coat's variants coming in)
     rt::latch_mode();   // (the rows as the next frame takes them)
     status_tick();   // (the status line, and the video-memory warning)
     reflex_present_begins();

@@ -1,0 +1,5 @@
+# The piece of the lit variants the coat's checks compile (tests/README.md, "Cuts").
+
+[lit_choice]
+source = "gpu/vk/vk_rt_lit.cpp"
+between = ["Program* lit_variant(const Program& plain, bool coated, bool ask) {", "void lit_present() {"]

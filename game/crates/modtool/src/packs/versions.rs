@@ -72,6 +72,7 @@ fn features() -> Vec<String> {
                     world: true,
                     models: true,
                     programs: true,
+                    coat: true,
                     map: false,
                 },
             )

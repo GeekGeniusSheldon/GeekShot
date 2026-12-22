@@ -156,6 +156,7 @@ pub fn hosts() -> Hosts {
         post: Some(Arc::new(crate::post::Sink)),
         world: Some(Arc::new(crate::world::Sink)),
         programs: Some(Arc::new(crate::programs::Sink)),
+        coat: Some(Arc::new(crate::coat::Sink)),
         pad: Some(Arc::new(crate::pad_routes::Sink)),
         audio: Some(Arc::new(Audio)),
         decode: Some(Arc::new(Ogg)),
@@ -185,11 +186,11 @@ fn mod_effects_cache() -> Option<std::path::PathBuf> {
 /// What the renderer draws of the mods' asks: the permission prompt (the Mods tab's page 6, `gpu/vk/settings/`
 /// `draw_prompt`, answered by `game_mod_prompt_answer`), a mod's shader passes (`gpu/vk/vk_effects.cpp`, which reports
 /// each through `game_post_report`), the world layer (`gpu/vk/vk_world_layer.cpp`, over `game_world_draws`) and its
-/// models (the same, over `game_world_models`), and the program hooks (`gpu/vk/vk_program_hooks.cpp`, over
-/// `game_program_hooks` and `game_programs_seen`).
+/// models (the same, over `game_world_models`), the program hooks (`gpu/vk/vk_program_hooks.cpp`, over
+/// `game_program_hooks` and `game_programs_seen`), and a coat (`gpu/vk/vk_coat.cpp`, over `game_coat`).
 #[must_use]
 pub fn drawn() -> Drawn {
-    Drawn { prompts: true, effects: true, world: true, models: true, programs: true, map: false }
+    Drawn { prompts: true, effects: true, world: true, models: true, programs: true, coat: true, map: false }
 }
 
 static MIXER: OnceLock<Arc<Mixer>> = OnceLock::new();

@@ -358,6 +358,42 @@ within the current generation of the hook list.
 An `afterDraw` effect is drawn only on a target that is one plain 2D image in B10G11R11 or RGBA16F the renderer can
 store into; on another, `info()` says why it is not drawn. A system mod (Rust) has the same calls on `ModApi::gfx()`.
 
+## A coat
+
+`gfx.coat()` (permission `gfx.coat`, low) lays a coat over whatever faces the sky: snow, for one, or ash or sand by its
+colour. It is drawn inside the game's own materials, so the sun, the shadows and the lamps light it as they light the
+ground, and it lies on what the game draws, roofs, treetops and ledges as well as flat ground.
+
+```ts
+import gfx from "longshot/gfx";
+const snow = gfx.coat({ amount: 1, color: "#c2ccd3", fade: 3 });   // (it comes in over 3 s)
+snow.set({ amount: 0.4 });   // (over 1 s: each amount has its own `fade`)
+snow.set({ color: "#ffffff" });   // (at once, and a fade on its way goes on)
+snow.release();              // (it fades out over 1 s, its shelters kept till it is gone)
+```
+
+| Option | Default | What it is |
+|---|---|---|
+| `amount` | 1 | how much lies, 0 to 1. At 0 it costs nothing |
+| `color` | white | `#rrggbb`. White burns out in the sun: snow is nearer `#c2ccd3` |
+| `fade` | 1 | seconds this change of the amount takes from where it is now, 0 to 60 |
+| `shelters` | none | places it stays out of, at most 512: `{ x, z, halfX, halfZ, yaw?, top }`, a turned rectangle on the map, bare up to the height `top` |
+
+- **Where it does not lie:** on what moves on bones (Link, people, animals), on water, and under a roof, an arch or a
+  cave's ceiling. The game finds what is over the 128 m around the camera by its own collision, the nearest first,
+  over the first seconds on a map; past that nothing is known to be over anything. What it learns fades in. Name the
+  rooms you know in `shelters`: they are bare from the first frame. A `shelters` list belongs to a map, so give the new
+  one as the map changes (`fade: 0` behind the load).
+- **It comes in once its programs are ready.** The first coat of a session builds a copy of each of the game's lit
+  programs as it is met, in the background; a surface is the game's own until its copy is ready, then takes the coat
+  over half a second. Changing the amount, the colour or the shelters builds nothing.
+- **One a mod.** A second `gfx.coat()` is a LimitError. Of several mods' coats, the last one made lies.
+- On a GPU that cannot draw it the picture is the game's own (the log says so once). `has("gfx.coat")` says whether the
+  game has it at all.
+
+In the fake game `game.gfx.coat` is the coat as the renderer was last given it, `{ amount, color }`: the amount as faded
+so far, the colour linear.
+
 ## The game's particle effects
 
 `gfx.particles` (permission `gfx.particles`, low: *Can hide or change the game's own particle effects*) replaces or

@@ -41,7 +41,7 @@ struct DrawArgs {
     int max = 0, stride = 0;
 };
 struct NvnState { bool restart = false; };
-struct Program { uint64_t key = 0; bool draw_base = false; VkPipelineLayout layout = nullptr; VkShaderStageFlags push_stages = 0; };
+struct Program { uint64_t key = 0, variant = 0; bool draw_base = false; VkPipelineLayout layout = nullptr; VkShaderStageFlags push_stages = 0; };
 namespace Shader::Backend::SPIRV { constexpr uint32_t DRAW_BASE_PUSH_OFFSET = 60; }   // (emit_spirv.h)
 struct Targets {};
 
@@ -174,7 +174,7 @@ static void scene_xfb_drop() {}
 static void rt_xfb_capture(VkCommandBuffer, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const DrawArgs&, uint32_t) {}
 // (the motion capture after an indexed draw, #1449: a function of its own in vk_draw.cpp, not this check's)
 template <class Query>
-static void motion_capture_after(VkCommandBuffer, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const DrawArgs&,
+static void motion_capture_after(VkCommandBuffer, const Program&, uint64_t, const NvnState&, const Targets&, VkPrimitiveTopology, const DrawArgs&,
                                  uint32_t, bool, Query&) {}
 static int st_draws, skipped_at;
 static struct { int draws; } ps;
@@ -215,6 +215,7 @@ static bool perf_timeline_on() { return false; }
 namespace perf_lines { inline bool lines() { return false; } }
 static void draw_tail(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo) {
     const Program p;
+    const Program& looked = p;
     const Targets at;
     struct { void* cmd = nullptr; } stats_query;
     Occ occ;

@@ -27,7 +27,8 @@ import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, failedLine, fitKey, fitLabel, hostWords, hudLabel, join, listStatus, modHelp, modName, nameOf,
+import { LIST, about, failedLine, fitKey, fitLabel, groupsOf, hostWords, hudLabel, join, labelIn,
+  listStatus, modHelp, modName, nameOf,
   placeLabel, restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
@@ -337,11 +338,31 @@ function PartNav({ part, parts, go }: { part: number; parts: number; go: (to: nu
 const goPart = (key: string) => (to: number) =>
   cur.set({ ...cur.st, parts: { ...cur.st.parts, [key]: to }, target: undefined });
 
+/** A mod's settings: those of no group under Settings, then a section a group (the first section open, the others shut
+ *  until the player opens them or a search leads into them), and the way to the next part. */
+function SettingSections({ cx, modId, settings, nav }: { cx: Cx; modId: string; settings: readonly ModsHostSetting[];
+  nav: UiNode }) {
+  const wanted = cx.st.target?.startsWith("@setting:") ? settingOfFocus(cx.st.target) : null;
+  const groups = groupsOf(settings);
+  const rows = (of: readonly ModsHostSetting[]) => of.map((s) => <SettingInput key={s.id} cx={cx} modId={modId} s={s} />);
+  if (groups.length < 2 && !groups[0]?.group)
+    return <Section title={t("Settings")} reveal={wanted !== null}>{rows(settings)}{nav}</Section>;
+  return (
+    <Column>
+      {groups.map(({ group, of }, i) => (
+        <Section key={group ?? ""} id={`${modId}:${group ?? ""}`} title={group ?? t("Settings")} shut={i > 0}
+          reveal={of.some((s) => s.id === wanted)}>{rows(of)}</Section>
+      ))}
+      {nav}
+    </Column>
+  );
+}
+
 /** A mod's setting as its input: a toggle, a choice, a slider, a number or a text (a color's too), a keybind. */
 function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHostSetting }) {
   // (the game's own rows in the menu's language: a mod's own come in it already)
   const s = hostWords(row);
-  const label = fitLabel(s.label);
+  const label = fitLabel(labelIn(s.group, s.label));
   const set = (value: unknown) => edit("setting", { id: modId, key: s.id, value });
   // (a choice's labels read for its row alone, while it is shown: the tab holds none of them)
   const options = useHost(() => s.type === "choice" ? host.options(modId, s.id) : [],
@@ -463,10 +484,8 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
         ) : null}
       </Head>
       {p && p.settingCount ? (
-        <Section title={t("Settings")} reveal={cx.st.target?.startsWith("@setting:") === true}>
-          {settings.map((s) => <SettingInput key={s.id} cx={cx} modId={r.id} s={s} />)}
-          <PartNav part={got?.part ?? 0} parts={got?.parts ?? 1} go={goPart(key)} />
-        </Section>
+        <SettingSections cx={cx} modId={r.id} settings={settings}
+          nav={<PartNav part={got?.part ?? 0} parts={got?.parts ?? 1} go={goPart(key)} />} />
       ) : null}
       {p && p.permissions.some((q) => q.name === "ui.settings" && q.granted) ? (
         // (the page the mod draws itself, if it mounted one: its own nodes and events)

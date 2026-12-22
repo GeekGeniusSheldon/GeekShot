@@ -71,6 +71,7 @@
 #include "vk_progcache.h"
 #include "hidden_mesh.h"      // (longshot: a hidden mesh's depth draws left out, hidden_depth_draw)
 #include "span_xfer.h"   // (SegXfer: the side readers' copies of a range across a segment's cut, per piece)
+#include "vk_coat.h"   // (longshot: a mod's coat over what faces the sky)
 #include "vk_rt.h"
 #include "vk_temporal.h"
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
@@ -1437,16 +1438,18 @@ void ensure_layout(Program& p) {
     pi.pSetLayouts = &p.set_layout;
     // a lit program with global illumination's term samples one more texture, in a set 1 of its own (vk_rt.h)
     // (and one with the traced reflection lookup the set after: 2 with both, else 1; vk_rt.h)
-    VkDescriptorSetLayout rt_sets[3] = {p.set_layout, p.rt_gi ? rt::gi_set_layout() : VK_NULL_HANDLE, VK_NULL_HANDLE};
+    // (and a mod's coat's after those, vk_coat.h: Program::coat_set)
+    VkDescriptorSetLayout rt_sets[4] = {p.set_layout, p.rt_gi ? rt::gi_set_layout() : VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     uint32_t rt_set_count = p.rt_gi ? 2 : 1;
     if (p.rt_refl) rt_sets[rt_set_count++] = rt::refl_set_layout();
+    if (p.coat_set) rt_sets[rt_set_count++] = coat::set_layout();
     // (longshot, #1449: the mesh capture's copy samples a set of its own, mesh_capture_spirv.h kSet. A copy has no ray
     // tracing set, so that is set 1; a program with one would put it elsewhere, and is not drawn with)
     if (p.mesh_cap) {
         if (rt_set_count == mesh_capture_spirv::kSet) rt_sets[rt_set_count++] = temporal_meshcap_set_layout();
         else p.failed = true;
     }
-    if (rt_set_count > 1 && rt_sets[1] && rt_sets[rt_set_count - 1]) {
+    if (rt_set_count > 1 && rt_sets[1] && rt_sets[rt_set_count - 1] && (rt_set_count < 4 || rt_sets[2])) {
         pi.setLayoutCount = rt_set_count, pi.pSetLayouts = rt_sets;
     } else if (rt_set_count > 1) {   // (rt::gi_patch_fragment / refl_patch_fragment patch no module without their layout: not reached)
         static std::atomic<bool> told{false};
@@ -5058,7 +5061,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     pcache_init();
     PipeEntry* e = pipelines.emplace(key, std::make_unique<PipeEntry>()).first->second.get();
     // (its first draw this session: the next start keeps it alive, precompile_run. A lit variant's are not in the notes)
-    if (!p.rt_gi && !p.rt_refl) pipeline_drawn(key);
+    if (!p.lit_made()) pipeline_drawn(key);
     if (kept_ready_n.load(std::memory_order_acquire)) {   // (made at its program's create call: ready, as one the precompile built)
         VkPipeline kept = VK_NULL_HANDLE;
         bool deferred = false, released = false;
@@ -5103,7 +5106,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     use_counters.pipes_new++, census.play_pipes_new++;
     // (new to the notes and one the preparation predicted: only the prediction put it in a cache. Counted once made, by how)
     // (a lit variant's pipelines are not in the state lists: the lists are the game's own, vk_rt_lit.cpp)
-    const bool fresh = (p.rt_gi || p.rt_refl) ? false : pipeline_note(key, p, s, at, topo, color_types);
+    const bool fresh = p.lit_made() ? false : pipeline_note(key, p, s, at, topo, color_types);
     const bool predicted = fresh && predicted_key(key);
     static const bool sync = env_on("RX_VK_SYNC_PIPELINES");
     if (sync) {
@@ -5181,7 +5184,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     };
     // (a draw that waits for it runs it at once if it is still queued: jobs_wait. A lit variant's, which no draw waits for, behind
     // every build of the game's own: vk_rt_lit.cpp)
-    if (p.rt_gi || p.rt_refl) jobs_push_late(std::move(build), &e->ready, std::move(failed));
+    if (p.lit_made()) jobs_push_late(std::move(build), &e->ready, std::move(failed));
     else jobs_push(std::move(build), false, &e->ready, std::move(failed));
     return remember(e);
 }
@@ -9610,6 +9613,8 @@ struct CmdBound {
     uint32_t vrs_rate = 0;   // (0: 1x1 {KEEP,KEEP}, 1: 2x2 {KEEP,KEEP}, 2: 1x1 {KEEP,REPLACE})
     DynFast dyn_fast;       // (the inputs dyn was made from; read only while dyn_valid)
     DescBound desc;
+    const Program* coat_prog = nullptr;   // (the program whose draw bound a mod's coat's set, vk_coat.h: that set outlasts a change of
+                                          // the program's own descriptors, not another program's layout)
     VkPipelineLayout push_layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = 0;
     uint8_t push_data[kPushSize]{};
@@ -9618,6 +9623,7 @@ struct CmdBound {
     /// clear): the next draw binds its pipeline, vertex streams and descriptors and sets its dynamic state again
     void reset_keeping_index() {
         dyn_valid = false, vrs_valid = false, vrs_cmd = VK_NULL_HANDLE, desc.valid = false, vb_valid = false, pipeline = VK_NULL_HANDLE;
+        coat_prog = nullptr;
         push_valid = false, push_layout = VK_NULL_HANDLE, push_stages = 0;
         vertex_set.on = false;   // (the next draw binds its vertex streams again, as vb_valid above asks)
     }
@@ -9819,7 +9825,7 @@ bool desc_carry(VkCommandBuffer to, bool record) {
 void draw_binds_carry(VkCommandBuffer to) {
     CmdBound& cb = bound();
     cb.dyn_valid = false, cb.vrs_valid = false, cb.vrs_cmd = VK_NULL_HANDLE, cb.vb_valid = false, cb.pipeline = VK_NULL_HANDLE;
-    cb.vertex_set.on = false, cb.ib.on = false;
+    cb.vertex_set.on = false, cb.ib.on = false, cb.coat_prog = nullptr;
     pushed()[1].cmd = VK_NULL_HANDLE;
     if (!desc_carry(to, true)) cb.desc.valid = false, pushed()[0].cmd = VK_NULL_HANDLE;
     else if (!cb.desc.valid) pushed()[0].cmd = VK_NULL_HANDLE;
@@ -11267,7 +11273,7 @@ void clear_stats(int64_t* clears, int64_t* masked, int64_t* load_op) {
     *clears = st_clears, *masked = st_masked_clears;
     if (load_op) *load_op = st_load_op_clears;
 }
-void push_constants_disturbed() { bound().push_valid = false; }
+void push_constants_disturbed() { bound().push_valid = false, bound().coat_prog = nullptr; }
 
 namespace {
 } // namespace
@@ -15849,18 +15855,10 @@ static bool uv_scroll(const UvScroll& x, const Program& p, const NvnState& s, Ca
 /// temporal_capture_take): rt_xfb_pipeline's pipeline (the draw's own state, its vertex stage the copy that captures its
 /// position, and with extra 1 its three UVs, with extra 2 its UV), nothing rasterized, into buf at off. Unlike the ray tracing scene's capture the
 /// pass stays open (the positions are read at the upscale); the next draw sets its own pipeline and state again
-static void motion_capture(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+/// (own: the number of the game's own program, whose stages' code the program cache has: p may be a lit variant of it)
+static void motion_capture(VkCommandBuffer cmd, const Program& p, uint64_t own, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
                            const DrawArgs& d, uint32_t first_index, VkBuffer buf, VkDeviceSize off, uint32_t corners, int extra) {
-    VkShaderModule m = rt::scene_xfb_module_of(p.key, p.variant, extra);
-    // (a ray tracing lit variant, made at run time and in no program cache: its vertex stage is its plain program's, whose
-    // capturing copy the program cache can give. Its bits as vk_rt_lit.cpp make() numbered it: the patches it has first)
-    if (!m && (p.rt_gi || p.rt_refl)) {
-        const int own = (p.rt_gi ? 1 : 0) | (p.rt_refl ? 2 : 0);
-        for (const int bits : {own, 3, 1, 2}) {
-            m = rt::scene_xfb_module_of(p.key, p.variant ^ (0x5254000000000000ull | (uint64_t)bits << 48 | 0x4c49), extra);
-            if (m) break;
-        }
-    }
+    VkShaderModule m = rt::scene_xfb_module_of(p.key, own, extra);
     const VkPipeline pl = m ? rt_xfb_pipeline(p, s, at, topo, m) : VK_NULL_HANDLE;
     if (!pl) {
         static std::mutex told_mu;   // (one line a program and variant, 64 at most)
@@ -16142,6 +16140,7 @@ static void mesh_capture_after(VkCommandBuffer cmd, const Program& p, const NvnS
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl), cb.pipeline = pl;
     vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
     cb.dyn_valid = false;   // (the rasterizer's state is not the draws' any more: the next one sets its own)
+    cb.coat_prog = nullptr;   // (a mod's coat's set may have the capture's number)
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, mesh_capture_spirv::kSet, 1, &a, 0, nullptr);
     issue(cmd);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, mesh_capture_spirv::kSet, 1, &b, 0, nullptr);
@@ -16150,7 +16149,7 @@ static void mesh_capture_after(VkCommandBuffer cmd, const Program& p, const NvnS
 }
 
 template <class Query>
-static void motion_capture_after(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+static void motion_capture_after(VkCommandBuffer cmd, const Program& p, uint64_t own, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
                                  const DrawArgs& d, uint32_t first_index, bool stats, Query& occ) {
     const bool listed = temporal_capture_program(p.key);
     const uint32_t corners = listed ? capture_corners(d.count, d.instances) : 0u;
@@ -16193,7 +16192,7 @@ static void motion_capture_after(VkCommandBuffer cmd, const Program& p, const Nv
             temporal_capture_take(model, corners, at.depth, &buf, &off, is_flow ? 64 : is_scroll ? 32 : 16, is_flow ? &flow : nullptr,
                                   is_scroll ? &scroll : nullptr)) {
             occ.end();
-            motion_capture(cmd, p, s, at, topo, d, first_index, buf, off, corners, is_flow ? 1 : is_scroll ? 2 : 0);
+            motion_capture(cmd, p, own, s, at, topo, d, first_index, buf, off, corners, is_flow ? 1 : is_scroll ? 2 : 0);
         }
     }
 }
@@ -17297,15 +17296,29 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (cp->failed) SKIP_HERE();
     // (the Ray tracing rows that change the game's own lighting, global illumination and reflections: a lit program's variant,
     // vk_rt_lit.cpp, drawn with once everything it needs is made on a worker, its full pipeline and, for the mesh fallback, its
-    // compute pipelines; the program's own until then, so a row switched on shows no gap and the draw never waits for it)
-    if (rt::on() && (rt::mode() & (rt::kGI | rt::kRefl)) && !rt_capture_only && !cp->compute) {
-        if (Program* variant = rt::lit_variant(*cp)) {
+    // compute pipelines; the program's own until then, so a row switched on shows no gap and the draw never waits for it. And a
+    // mod's coat over what faces the sky, vk_coat.h: a variant as well, for the draws that take it)
+    const Program* const unlit = cp;   // (the game's own: what is asked of its code is asked of this one, a variant is in no program cache)
+    PipeEntry* lit_pipe = nullptr;   // (the variant's pipeline, found here: not looked up again below)
+    VkPrimitiveTopology lit_topo = topo;
+    const bool coated = coat::wanted() && coat::takes(s, at.n, at.color_format[0], at.width, at.height);
+    const bool rows = rt::on() && (rt::mode() & (rt::kGI | rt::kRefl));
+    if ((coated || rows) && !rt_capture_only && !cp->compute) {
+        for (int nth = 0; nth < 3 && !lit_pipe; nth++) {
+            Program* variant = rt::lit_choice(*unlit, coated, rows, nth);
+            if (!variant || (variant->coat_set && !coat::drawable())) continue;
             if (!variant->layout) ensure_layout(*variant);
             // (failed: no layout for its sets, ensure_layout; the program's own is drawn with)
-            PipeEntry* variant_pipe = variant->failed ? nullptr : graphics_pipeline(*variant, s, at, pipeline_topology(*variant, topo), types);
-            if (variant_pipe && variant_pipe->ready.load(std::memory_order_acquire) && variant_pipe->pipeline.load(std::memory_order_acquire) &&
+            if (variant->failed) continue;
+            lit_topo = pipeline_topology(*variant, topo);
+            PipeEntry* pipe = graphics_pipeline(*variant, s, at, lit_topo, types);
+            const auto made = [](const PipeEntry* e) {
+                return e && e->ready.load(std::memory_order_acquire) && e->pipeline.load(std::memory_order_acquire);
+            };
+            // (a draw that may go as a list of its triangles, ProvokingFirst below, has the list's pipeline made as well: neither is waited for)
+            if (made(pipe) && (!provoking_may(*variant, d, lit_topo) || made(graphics_pipeline(*variant, s, at, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, types))) &&
                 (!variant->fallback || fallback_pipelines_made_late(*variant)))
-                cp = variant;
+                cp = variant, lit_pipe = pipe, rt::lit_drawn(*unlit, *variant);
         }
     }
     // (the program for the bound state; after the seam, p: it, or its segmented variant, SegBind)
@@ -17351,7 +17364,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             ensure_layout(plain);
         }
         const int64_t pipes_new = use.on ? use_counters.pipes_new : 0;   // (another file's thread-local: read for the life log only)
-        pe = graphics_pipeline(plain, s, at, topo, types);
+        pe = lit_pipe && topo == lit_topo ? lit_pipe : graphics_pipeline(plain, s, at, topo, types);
         if (use.on) use.pipeline(pe->ready.load(std::memory_order_acquire), use_counters.pipes_new != pipes_new);
     }
     if (!pe->ready.load(std::memory_order_acquire)) {
@@ -17418,7 +17431,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         const SegSig sig = seg_sig_of(s, plain, &refused);
         if (refused) SKIP_HERE();
         if (sig.hash != 0) {
-            const Program* sp = program_segmented(s, plain, sig, types);
+            const Program* sp = program_segmented(s, *unlit, sig, types);   // (of a lit variant's draw too: the game's own light, no snow)
             if (!sp) {
                 seg_variant_lost(plain, sig);
                 SKIP_HERE();
@@ -17432,6 +17445,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     }
     Program& p = seg ? *seg : plain;
+    // (whose stages' code is looked up by the program's number, for the ray tracing scene and the mesh capture: a lit variant is in no
+    // program cache, and has the vertex and mesh stages of the game's own)
+    const Program& looked = lit_pipe && !seg ? *unlit : p;
     static const bool kHasDlssTrace = getenv("RX_VK_DLSS_TRACE") && atoi(getenv("RX_VK_DLSS_TRACE")) > 0;
     if (lean_mode != 1 || kHasDlssTrace) [[unlikely]]
     dlss_trace_draw(s, p, d, at);
@@ -17501,7 +17517,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             ra.color_layer[i] = at.color_layer[i];
         ra.depth = at.depth, ra.depth_view = at.depth_view, ra.depth_format = at.depth_format;
         ra.depth_level = at.depth_level, ra.depth_layer = at.depth_layer, ra.n = at.n, ra.width = at.width, ra.height = at.height;
-        rt::scene_note_draw(s, p, d, ra);
+        rt::scene_note_draw(s, looked, d, ra);
         rt::mask_note_draw(s, p, d, ra);
         rt::mask_before_draw(cmd, s, p, d, ra);   // (the traced AO into the game's SSAO image, before the combine samples it)
         rt_guard.cmd = cmd, rt_guard.s = &s, rt_guard.p = &p, rt_guard.d = &d;
@@ -17699,6 +17715,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         reactive_scene_draw(cmd, p, s, at);
     }
     if (rt::on()) rt::gi_before_draw(cmd, s, p, d, rt_guard.at), rt::refl_before_draw(cmd, s, p, d, rt_guard.at), rt::lamps_before_draw(cmd, s, p, d, rt_guard.at);   // (vk_rt.h: they may end the pass)
+    if (coated) coat::before_draw(cmd);   // (as they may)
     uint16_t writes, samples;
     {
         FINE_SCOPE(FT_HAZARD);
@@ -18005,6 +18022,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             cb.vertex_set.on = false;
         }
     }
+    if (pre_recorded || cb.coat_prog != &p) cb.coat_prog = nullptr;   // (another program's layout below: what was bound past its own set is gone)
     if (!same_desc || pre_recorded) {   // (longshot: after DLAA's commands, its pushes are gone: temporal_pre_bloom)
         FINE_SCOPE(FT_BINDDESC);
         if (ubo_delta && !pre_recorded) {
@@ -18028,6 +18046,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     if (p.rt_gi) rt::gi_bind_set(cmd, p, rt_guard.at, (s.color.blend_en & 1) != 0);   // (vk_rt.h: its set 1, once its own set is bound; blended: the water takes none of the surface behind it)
     if (p.rt_refl) rt::refl_bind_set(cmd, p, rt_guard.at);   // (and the traced reflection lookup's set)
+    if (p.coat_set) coat::bind_set(cmd, s, p, at.width, at.height, cb.coat_prog == &p), cb.coat_prog = &p;   // (vk_coat.h: a mod's coat's)
     {
         FINE_SCOPE(FT_PUSHC);
         push_constants(cmd, p, &at);
@@ -18198,7 +18217,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 if (temporal_meshcap_program(p.key)) [[unlikely]] {
                     const VkBuffer cb_ = mesh_conv_buf;
                     const VkDeviceSize co = mesh_conv_off;
-                    mesh_capture_after(cmd, p, s, at, topo, d, [&](VkCommandBuffer c) {
+                    mesh_capture_after(cmd, looked, s, at, topo, d, [&](VkCommandBuffer c) {
                         if (cnt && vkCmdDrawMeshTasksIndirectCountEXT)
                             vkCmdDrawMeshTasksIndirectCountEXT(c, cb_, co, cnt.buffer, cnt.offset, conv_n, 12);
                         else
@@ -18230,7 +18249,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 vkCmdDrawMeshTasksIndirectEXT(cmd, mesh_args.buffer, mesh_args.offset, (uint32_t)std::max(d.max, 1), step);
             // (longshot, #1449: a listed program's two runs for its motion, the same arguments)
             if (temporal_meshcap_program(p.key)) [[unlikely]]
-                mesh_capture_after(cmd, p, s, at, topo, d, [&](VkCommandBuffer c) {
+                mesh_capture_after(cmd, looked, s, at, topo, d, [&](VkCommandBuffer c) {
                     if (cnt && vkCmdDrawMeshTasksIndirectCountEXT)
                         vkCmdDrawMeshTasksIndirectCountEXT(c, mesh_args.buffer, mesh_args.offset, cnt.buffer, cnt.offset, d.max, step);
                     else
@@ -18493,7 +18512,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                                                 d.base_vertex, (uint32_t)d.base_instance);   // (DrawIdDirect: the one record on MoltenVK)
         if (!drawid_indirect(cmd, p, topo, ri)) vkCmdDrawIndexed(cmd, ri.w[0], ri.w[1], ri.w[2], (int32_t)ri.w[3], ri.w[4]);
         // (longshot, #1449) the motion capture of a listed program's draw (motion_capture_after)
-        motion_capture_after(cmd, p, s, at, topo, d, first_index, !!stats_query.cmd, occ);
+        motion_capture_after(cmd, p, looked.variant, s, at, topo, d, first_index, !!stats_query.cmd, occ);
         if (rt::on() && rt::scene_xfb_wanted(p)) {
             // (the capture ends the pass: a query begun in it for the game's draw ends first, never across vkCmdEndRendering.
             // RX_VK_DRAW_STATS's own query would straddle it the same way: no capture while it runs)

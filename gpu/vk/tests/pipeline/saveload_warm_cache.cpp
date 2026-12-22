@@ -43,6 +43,8 @@ struct Program {
     bool fallback = false;
     bool rt_gi = false;       // (a Ray tracing row's lit variant, vk_rt_lit.cpp: none here)
     uint8_t rt_refl = 0;
+    uint8_t coat_set = 0;     // (a mod's coat, vk_coat.h)
+    bool lit_made() const { return rt_gi || rt_refl || coat_set; }
     bool modules_dropped = false;
     bool mesh = false;
     struct StageStub {
@@ -643,6 +645,11 @@ TEST_CASE("save-load warm cache: play-cache init, load-at-create index, marker g
     kept_ready[pipeline_key(p7, s, at, 3)] = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(0x7777));   // (taken)
     kept_ready_n.store(kept_ready.size(), std::memory_order_release);
     CHECK(graphics_pipeline(p7, s, at, 3, types)->ready.load());
+    Program p8{0x35, 1, false, false};
+    p8.coat_set = 1;
+    kept_ready[pipeline_key(p8, s, at, 3)] = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(0x8888));   // (taken)
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    CHECK(graphics_pipeline(p8, s, at, 3, types)->ready.load());
     CHECK(stub_drawn.size() == drawn_before + 2);
     CHECK((std::count(stub_drawn.begin(), stub_drawn.end(), k4) == 1 && std::count(stub_drawn.begin(), stub_drawn.end(), k5) == 1));
 

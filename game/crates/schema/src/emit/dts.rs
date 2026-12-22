@@ -10,6 +10,33 @@ use crate::paths;
 use crate::text::{idents, json_str_ascii as q, py_rstrip, squash, strip_block_comments, wrap};
 use crate::ty::Type;
 
+/// `gfx.coat`'s options, which `Coat.set` takes too.
+const COAT_TYPES: &str = r"/** A place a coat stays out of (`CoatOptions.shelters`): a rectangle on the map, and everything in it up to a height. */
+export interface CoatShelter {
+  /** Its middle, in metres. */
+  readonly x: number;
+  readonly z: number;
+  /** Half its size along its own x and z axes, 0 to 1,000 m. */
+  readonly halfX: number;
+  readonly halfZ: number;
+  /** Its turn in degrees, as an actor's yaw: its own z axis points along +x at 90. Left out, 0. */
+  readonly yaw?: number;
+  /** The height it is bare up to: under the roof's own top, which keeps its coat. */
+  readonly top: number;
+}
+/** A coat over what faces the sky (`gfx.coat`): each field may be left out, at `Coat.set` keeping what it was. */
+export interface CoatOptions {
+  /** How much lies, 0 (none: it costs nothing then) to 1. Left out, 1. */
+  readonly amount?: number;
+  /** Its colour, `#rrggbb`. Left out, white. */
+  readonly color?: string;
+  /** How many seconds this change of the amount takes, 0 to 60. Left out, 1. */
+  readonly fade?: number;
+  /** The places it stays out of, at most 512. Left out, none. */
+  readonly shelters?: readonly CoatShelter[];
+}
+";
+
 /// A type as TypeScript writes it; with a feature, `Opt<"feature", T>`.
 pub(crate) fn ts_type(t: &Type, feature: Option<&str>) -> String {
     let inner = match t {
@@ -324,6 +351,7 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
         o += &format!(
             "{ind}export type KeybindValue = {{ readonly key: string | null; readonly pad: string | null }};\n\n"
         );
+        o += &format!("{ind}{}\n\n", COAT_TYPES.trim_end().replace('\n', &format!("\n{ind}")));
         o += &doc(
             &[
                 "A screen effect's params (`gfx.effect`, `Effect.set`): each a member of the shader's params block by name,",
@@ -646,6 +674,8 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
         "SettingValue",
         "KeybindValue",
         "Feature",
+        "CoatOptions",
+        "CoatShelter",
         "EffectOptions",
         "EffectParams",
     ]

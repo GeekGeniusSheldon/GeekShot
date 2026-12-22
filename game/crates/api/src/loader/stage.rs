@@ -368,7 +368,7 @@ impl Loader {
     }
 
     /// The plan's key: the mod's script files and mod.toml by content, its other files by path, size and last write,
-    /// and its settings marked `restart` by value.
+    /// and by value its settings marked `restart` and the other mods' settings its `reads` lists.
     fn plan_key(&self, services: &Services, id: &ModId, root: &Path, m: &ModManifest, grants: &[bool]) -> u64 {
         let mut h = mix_str(SEED, "longshot content plan 1");
         // (the grants the module's run depends on: a plan made with one is not kept once it is taken back, nor one made
@@ -378,6 +378,15 @@ impl Loader {
         for s in m.settings.iter().filter(|s| s.restart) {
             h = mix_str(h, &s.id);
             let v = services.settings.borrow().value(&services.storage.borrow(), id.as_str(), m, &s.id);
+            h = mix_str(h, v.as_deref().unwrap_or("(none)"));
+        }
+        // (and the other mods' settings it may read: `reads`)
+        for read in &m.reads {
+            h = mix_str(h, read);
+            let v = read.split_once(':').and_then(|(other, key)| {
+                let om = services.manifest(other);
+                services.settings.borrow().other_value(&services.storage.borrow(), other, om.as_deref(), key)
+            });
             h = mix_str(h, v.as_deref().unwrap_or("(none)"));
         }
         let (mut names, mut others) = (Vec::new(), 0u64);
@@ -453,6 +462,16 @@ impl Loader {
             }
         };
         services.set_manifest(&id, Some(Arc::clone(m)));
+        // (the mods its `reads` names that load in this run: their settings are read by their manifests, whether or not
+        // they have a content module of their own; a mod that does not load reads as null, as it does in play)
+        for other in m.reads.iter().filter_map(|r| r.split_once(':')).map(|(other, _)| other) {
+            if services.manifest(other).is_none()
+                && self.loads(other)
+                && let Some(om) = self.manifest(other)
+            {
+                services.set_manifest(&ModId::new(other), Some(om));
+            }
+        }
         services.set_mod_root(&id, Some(root.clone()));
         // (granted, and the run plays in the mod's own profile that is not vanilla-compatible: the player's saves never
         // get a mod's flags)

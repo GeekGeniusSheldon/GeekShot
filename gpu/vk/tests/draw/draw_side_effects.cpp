@@ -38,6 +38,7 @@ struct Stages {
 struct Program {
     std::atomic<bool> ready{false};
     bool failed = false, fallback = false, fallback_task = false, compute = false;
+    int coat_set = 0;   // (a lit variant's: none here)
     int layout = 1, fallback_topology = 0;
     Stages stages{&ready, {}};
 };
@@ -49,7 +50,10 @@ struct PipeEntry {
 // (the census's first-use report, gpu/vk/vk_programs.h: off here)
 struct { bool on = false; void skipped() {} void pipeline(bool, bool) {} void pipeline_made(unsigned char) {} } use;
 struct { long long pipes_new = 0; } use_counters;
-struct Targets { bool persistent = true; };
+struct Targets {
+    bool persistent = true;
+    int n = 0, color_format[1] = {}, width = 0, height = 0;   // (what coat::takes is asked with: never here)
+};
 struct NvnState {};
 struct DrawArgs { bool indirect = true; uint64_t count_addr = 0; int max = 1; int groups[3]{1, 1, 1}; int first_task = 0; void* occ_pool = nullptr; };
 #define VK_NULL_HANDLE nullptr
@@ -69,7 +73,14 @@ namespace rt {
 enum : int { kGI = 4, kRefl = 8 };
 inline bool on() { return false; }
 inline int mode() { return 0; }
-inline Program* lit_variant(const Program&) { std::abort(); }
+inline Program* lit_choice(const Program&, bool, bool, int) { std::abort(); }
+inline void lit_drawn(const Program&, Program&) { std::abort(); }
+}
+// (a mod's coat, vk_coat.h: none here)
+namespace coat {
+inline bool wanted() { return false; }
+inline bool drawable() { std::abort(); }
+inline bool takes(const NvnState&, int, int, int, int) { std::abort(); }
 }
 bool fallback_pipelines_made_late(Program&) { std::abort(); }
 Program* current;
@@ -149,6 +160,7 @@ using VkPrimitiveTopology = int;
 constexpr int VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3;
 struct ProvokingList { bool made = false; };
 ProvokingList provoking_list(int, const Program&, const DrawArgs&, int) { return {}; }
+bool provoking_may(const Program&, const DrawArgs&, int) { return false; }
 struct ProvokingRoom { explicit operator bool() const { return false; } };
 ProvokingRoom provoking_room(int, const DrawArgs&) { std::abort(); }
 PipeEntry* graphics_pipeline(const Program& p, NvnState&, const Targets&, int, const unsigned char*) {

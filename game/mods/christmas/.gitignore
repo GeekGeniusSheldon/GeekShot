@@ -1,0 +1,5 @@
+# Water geometry is derived from each player's own dump: never publish it.
+# data/rooms.json ships as factual room coordinates (published fact; project
+# owner authorization 2026-12-20). API types are regenerated per player.
+data/water.json
+types/
