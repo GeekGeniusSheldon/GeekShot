@@ -160,7 +160,7 @@ from. It has four sections and a checklist:
 
 | Section | What goes in it |
 |---|---|
-| Summary | What was wrong or missing, what this changes, the result, in plain words; for a fix, how to see the bug on `main`; the files to read first; `Fixes #N` / `See #N` |
+| Summary | What was wrong or missing, what this changes, the result, in plain words (what a player notices, who it helps, what stays unchanged); for a fix, how to see the bug on `main`; the files to read first; `Fixes #N` / `See #N` |
 | Testing | **Affects:** nothing the game runs, any platform, or what behaves differently ([hardware tiers](#hardware-tiers)). **Tested:** where you ran it and what you saw. **Still to test:** what hasn't run, each item with where, what to expect and who runs it (`@Beanstalk ...` or by hand), or None |
 | Measurements | A **Verdict:**, the setup and a table of `main` against this PR ([below](#measurements)), or one line saying why there is nothing to measure |
 | Risks | What could break, how to turn it off, what a player notices after updating |

@@ -1,10 +1,15 @@
 ## Summary
 
 <!-- In plain words a player could follow: what was wrong or missing, what this changes, and the result. For a fix,
-     how to see the bug on main (where, the steps, what happens). Then the files or functions a reviewer should read
-     first. "Fixes #N" closes an issue on merge, "See #N" links one. -->
+     how to see the bug on main (where, the steps, what happens). Remove bullets below that do not apply (e.g. docs or
+     internal cleanups). Then the files or functions a reviewer should read first. "Fixes #N" closes an issue on merge,
+     "See #N" links one. -->
 
 <what was wrong or missing, what this changes, the result>
+
+- **What a player notices:** <visible change, or "nothing" for internal/dev-only changes>
+- **Helps:** <which players, hardware, or setups benefit>
+- **Unchanged:** <defaults or setups unaffected>
 
 ## Testing
 
