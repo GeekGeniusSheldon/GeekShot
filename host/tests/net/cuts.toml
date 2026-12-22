@@ -1,0 +1,25 @@
+# Pieces of the host its network checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[net_guest_range]
+source = "host/hos.h"
+block = "static inline void *hos_guest_range(uint64_t a, uint64_t n) {"
+
+[net_crypto_random]
+source = "host/nn_applet.c"
+block = "ENTRY_HOOK_SYM(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm) {"
+
+[[net_crypto_random.mutant]]
+name = "no hook: every call left to the SDK"
+replace = [["    if (!n) return 1;\n", "    return 0;\n"]]
+
+[[net_crypto_random.mutant]]
+name = "a range outside the window handed to the generator"
+replace = [["    if (!hos_guest_range(out, n)) return 0;\n", ""]]
+
+[[net_crypto_random.mutant]]
+name = "a partial failure left unmarked"
+replace = [["    HOS_WRITTEN(GP(out), n);", "    if (ok) HOS_WRITTEN(GP(out), n);"]]
+
+[[net_crypto_random.mutant]]
+name = "the range marked before it is written"
+replace = [["    const int ok = hos_random_bytes(GP(out), (size_t)n);\n    HOS_WRITTEN(GP(out), n);", "    HOS_WRITTEN(GP(out), n);\n    const int ok = hos_random_bytes(GP(out), (size_t)n);"]]

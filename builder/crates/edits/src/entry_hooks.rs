@@ -1,7 +1,8 @@
 //! The host's entry hooks of the SDK's functions (host/hos.h `ENTRY_HOOK_SYM`): `int entry_sym_<sym>(Ctx *)` runs first
 //! in the SDK's function of that symbol, and when it answers non-zero it did the call (X0 the result) and the function
 //! returns at once; else the function runs as the SDK has it. `ENTRY_HOOK_SYM_FROM(sym, min)` asks only when X2, the
-//! size, is `min` or more. host/nn_libc.c's memcpy, memmove, memset, memcmp, strlen and strcmp are such hooks.
+//! size, is `min` or more. host/nn_libc.c's memcpy, memmove, memset, memcmp, strlen and strcmp are such hooks, and host/nn_applet.c's
+//! nn::crypto::GenerateCryptographicallyRandomBytes.
 //!
 //! The hooks are read from the host's C (every `.c` of `host/` and of `game/` beside it, the files every game build compiles),
 //! and each symbol found where the SDK's module defines it (the image's exports): a symbol no module exports, one

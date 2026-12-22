@@ -2,6 +2,7 @@
    The answers describe a docked console in English (HOS_LANGUAGE / the settings' game_language: another language) with one user,
    "Player". */
 #include "hos.h"
+#include "hos_report_run.h"   /* (hos_random_bytes) */
 #include "hos_paths.h"
 #include "hos_wide_size.h"
 #include "shadow_res.h"
@@ -373,6 +374,21 @@ static void socket_poll(Ctx *c) {
 }
 HLE(_ZN2nn6socket6detail4PollEP6pollfdmi) { socket_poll(c); }
 HLE(_ZN2nn6socket6detail4PollEPNS0_6PollFdEmi) { socket_poll(c); }
+
+/* (longshot) nn::crypto::GenerateCryptographicallyRandomBytes(void* out, size_t n): the host's own random bytes. The
+   SDK fetches them from the csrng service over HIPC, which the runtime does not serve (sm: answers empty), and
+   aborts. The game's online thread (Porter) asks for them as it seeds its TLS, which a save linked to a Nintendo
+   Account wakes at the title screen: the svcBreak about 15 s in, nn::diag Abort from this function (2026-12-06, a
+   console save; the account file and the slots each wake it). Only random bytes: nothing goes online, and the
+   thread then idles on the offline Poll above. A range outside the guest window is left to the SDK's own. */
+ENTRY_HOOK_SYM(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm) {
+    const uint64_t out = ARG(0), n = ARG(1);
+    if (!n) return 1;
+    if (!hos_guest_range(out, n)) return 0;
+    const int ok = hos_random_bytes(GP(out), (size_t)n);
+    HOS_WRITTEN(GP(out), n);   /* (a failure may have written part of it: marked either way, before the SDK's own) */
+    return ok;
+}
 
 /* (longshot) nn::account::EnsureNetworkServiceAccountIdTokenCacheAsync(AsyncContext*, UserHandle const&): offline,
    so no network service account. The generic stub's 0 said the task started, and the game's npln worker (main

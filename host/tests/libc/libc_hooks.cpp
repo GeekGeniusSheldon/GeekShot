@@ -20,7 +20,9 @@ TEST_CASE("the hooks the host defines, with their size gates") {
             for (std::sregex_iterator m(text.begin(), text.end(), hook), end; m != end; ++m)
                 got[(*m)[1].matched ? (*m)[1].str() : (*m)[2].str()] = (*m)[3].matched ? std::stoi((*m)[3]) : 0;
         }
-    CHECK(got == std::map<std::string, int>{{"memcpy", 0}, {"memmove", 0}, {"memset", 8}, {"memcmp", 16}, {"strlen", 0}, {"strcmp", 0}});
+    // (every ENTRY_HOOK_SYM of host/ and game/, not the libc ones alone: nn::crypto's is host/tests/net's)
+    CHECK(got == std::map<std::string, int>{{"memcpy", 0}, {"memmove", 0}, {"memset", 8}, {"memcmp", 16}, {"strlen", 0}, {"strcmp", 0},
+                                            {"_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm", 0}});
 }
 
 TEST_CASE("a copy goes in pieces below Windows' non-temporal size (about 1.75 MB)") {

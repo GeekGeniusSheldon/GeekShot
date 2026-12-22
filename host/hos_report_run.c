@@ -11,31 +11,36 @@
 #include <sys/random.h>
 #endif
 
+int hos_random_bytes(void *out, size_t n) {
+    unsigned char *p = (unsigned char *)out;
+    while (n) {
+#ifdef _WIN32
+        const ULONG k = n > 0x40000000u ? 0x40000000u : (ULONG)n;   /* (RtlGenRandom takes a ULONG) */
+        if (!RtlGenRandom(p, k)) return 0;
+        p += k, n -= k;
+#elif defined(__APPLE__)
+        /* macOS has no getrandom. getentropy(2) returns 0 with all of a call from the kernel generator, or -1, at
+           most 256 bytes a call, and Fortuna does not block (random(4)): a longer ask goes in pieces of 256. */
+        const size_t k = n > 256 ? 256 : n;
+        if (getentropy(p, k)) return 0;
+        p += k, n -= k;
+#else
+        const ssize_t k = getrandom(p, n, 0);   /* (a long ask may come back short, or interrupted: go on) */
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return 0;
+        p += k, n -= (size_t)k;
+#endif
+    }
+    return 1;
+}
+
 const char *hos_report_run_id(void) {
     static char id[33] = "unknown";
     static int state; /* 0: new, 1: generating, 2: immutable */
     int expected = 0;
     if (__atomic_compare_exchange_n(&state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         unsigned char bytes[16];
-        int ok;
-#ifdef _WIN32
-        ok = RtlGenRandom(bytes, sizeof bytes) != 0;
-#elif defined(__APPLE__)
-        /* macOS has no getrandom. getentropy(2) returns 0 with all 16 bytes from the
-           kernel generator, or -1: no partial result to loop over (at most 256 bytes
-           per call), and Fortuna does not block (random(4)). Failure keeps "unknown". */
-        ok = getentropy(bytes, sizeof bytes) == 0;
-#else
-        size_t used = 0;
-        while (used < sizeof bytes) {
-            const ssize_t n = getrandom(bytes + used, sizeof bytes - used, 0);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break;
-            used += (size_t)n;
-        }
-        ok = used == sizeof bytes;
-#endif
-        if (ok) {
+        if (hos_random_bytes(bytes, sizeof bytes)) {   /* (a failure keeps "unknown") */
             for (size_t i = 0; i < sizeof bytes; ++i) {
                 id[i * 2] = "0123456789abcdef"[bytes[i] >> 4];
                 id[i * 2 + 1] = "0123456789abcdef"[bytes[i] & 15];
