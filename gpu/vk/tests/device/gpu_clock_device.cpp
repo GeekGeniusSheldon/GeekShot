@@ -46,7 +46,7 @@ struct VkPhysicalDeviceDrmPropertiesEXT {
 void vkGetPhysicalDeviceProperties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2* p);
 namespace mkwvk {
 struct Settings {
-    int32_t gpu_clock = 0;   // (0 Auto, 1 Off, 2 Peak, 3 Standard, 4 Adaptive)
+    int32_t gpu_clock = 0;   // (0 Auto, 1 Off, 2 Peak, 3 legacy Standard, 4 legacy Adaptive, 5 Maximum)
 };
 const Settings& settings_start();
 struct DevicePolicy {
@@ -130,6 +130,7 @@ static_assert(DRM_IOCTL_VERSION == mkwvk::kIoctlVersion && sizeof(struct drm_ver
 const char* const kLevelPath = "/sys/dev/char/226:128/device/power_dpm_force_performance_level";
 const char* const kNodePath = "/dev/dri/renderD128";
 struct System {
+    int lock_error = ENOENT;
     int fd = kFd;                   // (the render node's descriptor: 0 is one too)
     int refusal = EPERM;            // (the errno amdgpu's refusals give)
     bool refuse_peak = false;       // (the peak alone refused)
@@ -490,7 +491,13 @@ int __wrap_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void
         record("unexpected " #name);                                                                                       \
         return fail;                                                                                                       \
     }
-NOT_OURS(int, openat, (int, const char*, int, ...), -1)
+int __wrap_openat(int dir, const char* path, int flags, ...) {
+    if (dir != AT_FDCWD || path != fmt("/run/user/%lu/longshot-deck-gpu.lock", (unsigned long)getuid()) ||
+        flags != (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK))
+        record("unexpected openat");
+    errno = sys.lock_error;
+    return -1;
+}
 NOT_OURS(int, open64, (const char*, int, ...), -1)
 NOT_OURS(int, creat, (const char*, mode_t), -1)
 NOT_OURS(int, access, (const char*, int), -1)
@@ -1030,7 +1037,7 @@ void device(uint32_t vendor, const char* name, bool integrated, bool adapt_polic
     mkwvk::the_settings.gpu_clock = setting;
 }
 const char* const kDeck = "AMD Custom GPU 0405 (RADV VANGOGH)";
-enum { kAuto = 0, kOff = 1, kPeak = 2, kStandard = 3, kAdaptive = 4 };
+enum { kAuto = 0, kOff = 1, kPeak = 2, kAdaptive = 4, kMaximum = 5 };
 
 // (RX_VK_GPU_CLOCK=adaptive off the Deck: gpu_clock.h Apu, as the device code reads it)
 void handheld_cases() {
@@ -1372,17 +1379,47 @@ void whole_cases() {
     mkwvk::gpu_clock_device_created(true);
     calls_are("Peak, another device's node: closed, nothing asked",
               seq({vk_props(), level_read(n, 48), kOpen, kFstat, kClose}));
-    device(0x1002, "AMD Radeon RX 6600 (RADV NAVI23)", false, false, kStandard);
+    device(0x1002, "AMD Radeon RX 6600 (RADV NAVI23)", false, false, kMaximum);
     reset();
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("an AMD GPU, Standard: held", seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc,
-                                                  pstate(gpu_clock::STANDARD), level_read(n + 1, 48)}));
+    calls_are("an AMD GPU, Maximum: peak fallback held", seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc,
+                                                  pstate(gpu_clock::PEAK), level_read(n + 1, 48)}));
 
-    // (Auto and Adaptive leave a level someone chose alone; Peak and Standard, asked for, hold theirs over it)
+    device(0x1002, kDeck, true, true, kMaximum);
+    reset();
+    check(!mkwvk::gpu_clock_probe(false), "the clock row locks without the DRM extension");
+    calls_are("no DRM extension: nothing opened", {});
+    System other;
+    other.driver = "virtio_gpu";
+    reset(other);
+    check(!mkwvk::gpu_clock_probe(true), "the clock row locks on another driver");
+    calls_are("wrong driver: no power context", seq({vk_props(), kOpen, kFstat, kVersion, kClose}));
+    reset();
+    check(mkwvk::gpu_clock_probe(true), "the clock row is available on amdgpu");
+    calls_are("clock probe alone: no power context", seq({vk_props(), kOpen, kFstat, kVersion, kClose}));
+
+    for (int setting : {kPeak, kMaximum}) {
+        device(0x1002, kDeck, true, true, setting);
+        System confined;
+        confined.lock_error = EACCES;
+        reset(confined);
+        n = stream();
+        mkwvk::gpu_clock_device_created(true);
+        calls_are("confined Deck: inaccessible lock falls back to peak",
+                  seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::PEAK),
+                       level_read(n + 1, 48)}));
+        confined.level = "manual";
+        reset(confined);
+        n = stream();
+        mkwvk::gpu_clock_device_created(true);
+        calls_are("confined Deck: preserve a manual level", seq({vk_props(), level_read(n, 48)}));
+    }
+
+    // (All menu choices respect a level someone chose)
     System theirs;
     theirs.level = "manual";
-    for (int32_t setting : {(int32_t)kAuto, (int32_t)kAdaptive}) {
+    for (int32_t setting : {(int32_t)kAuto, (int32_t)kAdaptive, (int32_t)kPeak, (int32_t)kMaximum}) {
         device(0x1002, kDeck, true, true, setting);
         reset(theirs);
         n = stream();
@@ -1402,18 +1439,26 @@ void whole_cases() {
     reset();
     mkwvk::gpu_clock_device_created(false);
     calls_are("an AMD GPU, Peak, no VK_EXT_physical_device_drm: nothing", {});
-    // (the Deck, Auto, the render node on descriptor 0 and no thread to be had: the rule's start on it, then the peak)
-    device(0x1002, kDeck, true, true, kAuto);
+    // (the Deck, Adaptive, the render node on descriptor 0 and no thread to be had: the rule's start on it, then the peak)
+    device(0x1002, kDeck, true, true, kAdaptive);
     System zero_fd;
     zero_fd.fd = 0;
     zero_fd.no_thread = true;
     reset(zero_fd);
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("the Deck, Auto, descriptor 0: the rule's start on it",
+    calls_are("the Deck, Adaptive, descriptor 0: the rule's start on it",
               seq({vk_props(), level_read(n, 48), kOpen, "fstat 0", version_on(0), alloc_on(0), pstate(gpu_clock::STANDARD, 0),
                    level_read(n + 1, 48), "pthread_create refused", level_read(n + 2, 48), pstate(gpu_clock::PEAK, 0)}));
 
+    for (const char* name : {kDeck, "AMD Custom GPU 0932 (RADV VANGOGH)"}) {
+        device(0x1002, name, true, true, kAuto);
+        reset();
+        n = stream();
+        mkwvk::gpu_clock_device_created(true);
+        calls_are("Auto without the render thread holds peak on both Decks",
+                  seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::PEAK), level_read(n + 1, 48)}));
+    }
     // (the Deck with the render thread, Auto or Adaptive: the peak held, no rule's thread (its waits are not the GPU's alone))
     for (int32_t setting : {(int32_t)kAuto, (int32_t)kAdaptive}) {
         const char* what = setting == kAuto ? "Auto" : "Adaptive";
@@ -1455,9 +1500,9 @@ void whole_cases() {
     check(logged("not a handheld-class AMD APU: no battery"), "Adaptive, an APU with no battery: not handheld-class, said");
     mkwvk::dev.props.deviceID = 0;
 
-    // (the Deck, Auto, a level set elsewhere between the state's request and its read back: said, and no rule's thread,
+    // (the Deck, Adaptive, a level set elsewhere between the state's request and its read back: said, and no rule's thread,
     // which would take that level for its own)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     {
         System later;
         later.reads = {"auto", "manual"};
@@ -1465,14 +1510,14 @@ void whole_cases() {
     }
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("the Deck, Auto, the level set elsewhere after the state: no rule's thread",
+    calls_are("the Deck, Adaptive, the level set elsewhere after the state: no rule's thread",
               seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD), level_read(n + 1, 48)}));
     check(logged("now reads manual (set elsewhere meanwhile, or the driver did not take it): it stays as it is, and the rule "
                  "does not start") && !mkwvk::gpu_clock_adapting.load(),
-          "the Deck, Auto, the level set elsewhere after the state: logged, no rule's thread");
-    // (the Deck, Auto, the level not read back after the state: the rule's thread, to read it first (BeanBot L1); the
+          "the Deck, Adaptive, the level set elsewhere after the state: logged, no rule's thread");
+    // (the Deck, Adaptive, the level not read back after the state: the rule's thread, to read it first (BeanBot L1); the
     // game's waits not sampled meanwhile. Its first read here is a level set elsewhere: it ends, nothing asked, never begun)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     {
         System gone;
         // (the start's, its read back's, the thread's first two: not read, so it sleeps confirming, then someone else's)
@@ -1485,19 +1530,19 @@ void whole_cases() {
         n = stream();
         mkwvk::gpu_clock_device_created(true);
         const bool sampling = mkwvk::gpu_clock_adapting.load();
-        must(code_threads_end(ended0 + 1, 30000), "the Deck, Auto, the level not read back: the thread ended within 30 s");
-        calls_are("the Deck, Auto, the level not read back after the state: the thread reads it, someone else's: nothing more",
+        must(code_threads_end(ended0 + 1, 30000), "the Deck, Adaptive, the level not read back: the thread ended within 30 s");
+        calls_are("the Deck, Adaptive, the level not read back after the state: the thread reads it, someone else's: nothing more",
                   seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD),
                        fmt("fopen %s r (none)", kLevelPath), "pthread_create", fmt("fopen %s r (none)", kLevelPath),
                        level_read(n + 1, 48)}));
         check(logged("once the level reads back (not read yet)") && !sampling && !mkwvk::gpu_clock_adapting.load() &&
                   sampling_at_sleep.load() == 0 &&
                   logged("adaptive ends: the power level is manual") && !logged("the rule begins"),
-              "the Deck, Auto, the level not read back: said, the waits not sampled, the thread's end logged");
+              "the Deck, Adaptive, the level not read back: said, the waits not sampled, the thread's end logged");
     }
     // (the same, the read back failing after copying a part that reads as another level: not read, not someone else's
     // level (BeanBot F1): the thread starts confirming, and ends at the manual level it reads)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     {
         System back;
         back.reads = {"auto", "(torn)manual", "manual"};
@@ -1508,17 +1553,17 @@ void whole_cases() {
         n = stream();
         mkwvk::gpu_clock_device_created(true);
         const bool ended = code_threads_end(ended0 + 1, 10000);
-        must(ended, "the Deck, Auto, the read back torn: the thread started, and ended at the manual level");
-        calls_are("the Deck, Auto, the read back torn: read as not read, the thread's read",
+        must(ended, "the Deck, Adaptive, the read back torn: the thread started, and ended at the manual level");
+        calls_are("the Deck, Adaptive, the read back torn: read as not read, the thread's read",
                   seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD),
                        level_read(n + 1, 48), "pthread_create", level_read(n + 2, 48)}));
         check(logged("once the level reads back (not read yet)") && logged("adaptive ends: the power level is manual"),
-              "the Deck, Auto, the read back torn: said as not read yet (BeanBot F1), the thread's end logged");
+              "the Deck, Adaptive, the read back torn: said as not read yet (BeanBot F1), the thread's end logged");
     }
     // (the same, the thread's first read the standard the start asked: the rule begins there and the game's waits are
     // sampled from then (DrmIo begin), while the game runs timed work; its next read is someone else's level: it ends
     // there, nothing asked)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     {
         System back;
         back.reads = {"auto", "(none)", "profile_standard", "manual"};   // (the start's, its read back's, the thread's two)
@@ -1540,13 +1585,13 @@ void whole_cases() {
         const bool ended = code_threads_end(ended0 + 1, 30000);
         stop.store(true);
         game.join();
-        must(ended, "the Deck, Auto, the level read back late: the rule began, and ended at someone else's level within 30 s");
-        calls_are("the Deck, Auto, the level read back late: the standard read, the rule's look, then someone else's level",
+        must(ended, "the Deck, Adaptive, the level read back late: the rule began, and ended at someone else's level within 30 s");
+        calls_are("the Deck, Adaptive, the level read back late: the standard read, the rule's look, then someone else's level",
                   seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD),
                        fmt("fopen %s r (none)", kLevelPath), "pthread_create", level_read(n + 1, 48), level_read(n + 2, 48)}));
         check(logged("the power level reads back the standard state: the rule begins") && sampling_at_sleep.load() > 0 &&
                   logged("adaptive ends: the power level is manual") && !mkwvk::gpu_clock_adapting.load(),
-              "the Deck, Auto, the level read back late: the rule began, the waits sampled from then (BeanBot F3), its end logged");
+              "the Deck, Adaptive, the level read back late: the rule began, the waits sampled from then (BeanBot F3), its end logged");
     }
 
     // (SteamDeck=0 on another integrated AMD GPU, Adaptive: not the Deck)
@@ -1572,7 +1617,7 @@ void whole_cases() {
 
     // (no thread to be had for the rule: the peak asked on the start's context where the level is still the standard it
     // set, and nothing else; the peak refused: the standard stays)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     for (bool refuse : {false, true}) {
         System none;
         none.no_thread = true;
@@ -1580,7 +1625,7 @@ void whole_cases() {
         reset(none);
         n = stream();
         mkwvk::gpu_clock_device_created(true);
-        calls_are(fmt("the Deck, Auto, no thread%s", refuse ? ", the peak refused" : ""),
+        calls_are(fmt("the Deck, Adaptive, no thread%s", refuse ? ", the peak refused" : ""),
                   seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD), level_read(n + 1, 48),
                        "pthread_create refused", level_read(n + 2, 48), pstate(gpu_clock::PEAK)}));
         check(logged(refuse ? "no thread for it" : "the peak held instead"), fmt("no thread%s: logged", refuse ? ", refused" : ""));
@@ -1594,7 +1639,7 @@ void whole_cases() {
         n = stream();
         mkwvk::gpu_clock_device_created(true);
         const bool unread = !strcmp(meanwhile, "(none)");
-        calls_are(fmt("the Deck, Auto, no thread, the level %s before the fallback", unread ? "not read" : "the player's"),
+        calls_are(fmt("the Deck, Adaptive, no thread, the level %s before the fallback", unread ? "not read" : "the player's"),
                   seq({vk_props(), level_read(n, 48), kOpen, kFstat, kVersion, kAlloc, pstate(gpu_clock::STANDARD), level_read(n + 1, 48),
                        "pthread_create refused",
                        unread ? fmt("fopen %s r (none)", kLevelPath) : level_read(n + 2, 48)}));
@@ -1605,7 +1650,7 @@ void whole_cases() {
     // (a rule's thread on descriptor 0 whose peak amdgpu refuses: the level read, the peak asked on descriptor 0, then the
     // thread ends there, nothing closed (the context stays, the clocks as the driver left them))
     {
-        device(0x1002, kDeck, true, true, kAuto);
+        device(0x1002, kDeck, true, true, kAdaptive);
         System z;
         z.fd = 0;
         z.refuse_peak = true;
@@ -1613,7 +1658,7 @@ void whole_cases() {
         n = stream();
         const int ended = code_threads_ended.load();
         mkwvk::gpu_clock_device_created(true);
-        calls_are("the Deck, Auto, descriptor 0: the standard state, then the rule's thread",
+        calls_are("the Deck, Adaptive, descriptor 0: the standard state, then the rule's thread",
                   seq({vk_props(), level_read(n, 48), kOpen, "fstat 0", version_on(0), alloc_on(0), pstate(gpu_clock::STANDARD, 0),
                        level_read(n + 1, 48), "pthread_create"}));
         System zs = z;
@@ -1637,9 +1682,9 @@ void whole_cases() {
         check(logged("amdgpu refused the peak"), "descriptor 0, the peak refused: logged");
     }
 
-    // (last: the rule's thread lasts as long as the process. The Deck by Auto: the standard state held, then the thread,
+    // (last: the rule's thread lasts as long as the process. The Deck by Adaptive: the standard state held, then the thread,
     // whose ticks read the same level file and ask nothing else; its first tick half a second on)
-    device(0x1002, kDeck, true, true, kAuto);
+    device(0x1002, kDeck, true, true, kAdaptive);
     System ctx41;
     ctx41.ctx_id = 41;   // (amdgpu's id, whatever it is, is the one asked on)
     ctx41.minor = 129;   // (and the second render node: its own level file, read by the thread too)
@@ -1652,10 +1697,10 @@ void whole_cases() {
     }
     n = stream();
     mkwvk::gpu_clock_device_created(true);
-    calls_are("the Deck, Auto: the standard state, then the rule's thread",
+    calls_are("the Deck, Adaptive: the standard state, then the rule's thread",
               seq({vk_props(), level_read(n, 48, l129.c_str()), fmt("open /dev/dri/renderD129 %#x", O_RDWR | O_CLOEXEC), kFstat,
                    kVersion, kAlloc, pstate(gpu_clock::STANDARD, kFd, 41), level_read(n + 1, 48, l129.c_str()), "pthread_create"}));
-    check(mkwvk::gpu_clock_adapting.load(), "the Deck, Auto: the rule's thread runs");
+    check(mkwvk::gpu_clock_adapting.load(), "the Deck, Adaptive: the rule's thread runs");
     // (the game then waits for the GPU most of each tick, timed as the renderer's entries time their waits: the rule moves
     // to the peak after its settling and two looks, about 5 s. Its calls: the level read first (still the standard the start
     // set), then the peak asked on the start's file and context; nothing more)

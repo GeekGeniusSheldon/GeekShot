@@ -268,7 +268,7 @@ test('cards take the menu\'s help, the source restart flag and the table\'s cond
   assert(settings.every(setting => setting.summary), 'every card has the menu\'s description');
   assert(!settings.some(setting => /Applies after/.test(setting.summary)));
   assert.deepEqual(settings.filter(setting => setting.restart).map(setting => setting.name),
-    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'GPU device', 'VR Headset', 'Game language', 'Skip title screen', 'Autosaves to keep', 'Speaker layout', 'Button prompts']);
+    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'GPU performance', 'GPU device', 'VR Headset', 'Game language', 'Skip title screen', 'Autosaves to keep', 'Speaker layout', 'Button prompts']);
   assert.deepEqual(find('Customize HUD Placement').badges, ['While HUD layout is Middle 16:9 or Custom']);
   assert.deepEqual(find('Customize FPS Counter').badges, ['While the FPS counter is on']);
   assert(find('Customize HDR').badges.includes('While HDR is on'));

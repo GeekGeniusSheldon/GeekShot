@@ -35,7 +35,9 @@ why = "the GPU row's card is saved as gpu_device_id="
 [[rule]]
 file = "gpu/vk/vk_main.cpp"
 has = [
-  "gpu_clock_device_created(has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME));",
+  "const bool clock_drm = has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);",
+  "dev.gpu_clock_supported = gpu_clock_probe(clock_drm);",
+  "if (dev.gpu_clock_supported) gpu_clock_device_created(clock_drm);",
   "gpu_clock::deck_variant(deck_identity(), p.deviceName)",
   "static const DeckIdentity id = deck_identity_read();",
 ]
@@ -86,8 +88,11 @@ why = "the flag the renderer reads, and the start vk_main.cpp calls (its system 
 file = "game/mods/renderer-settings/mod.toml"
 has = [
   "switch = \"RX_VK_GPU_CLOCK\"",
-  "options = [\"Auto\", \"Off\", \"Peak\", \"Standard\", \"Adaptive\"]",
-  "switchValues = [\"\", \"0\", \"peak\", \"standard\", \"adaptive\"]",
+  "options = [\"Auto\", \"System managed\", \"Balanced\", \"Standard\", \"Adaptive\", \"Maximum performance\"]",
+  "switchValues = [\"\", \"0\", \"peak|standard|adaptive\", \"\", \"\", \"maximum\"]",
+  "notPickable = [0, 3, 4]",
+  "shownOrder = [2, 5, 1, 0, 3, 4]",
+  "label = \"GPU performance\"",
 ]
 why = "the gpu_clock setting's choices map to the switch's values"
 

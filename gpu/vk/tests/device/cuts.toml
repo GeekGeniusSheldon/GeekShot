@@ -66,6 +66,14 @@ whole = true
 # line: a run that fails elsewhere or crashes is no catch. A layout control must be refused by the build at its
 # static_assert)
 [[gpu_clock_rules.mutant]]
+name = "maximum overrides a manual clock"
+replace = [
+  ['if (!f.amd) return {NONE, "not an AMD GPU"};', 'if (!f.amd) return {NONE, "not an AMD GPU"}; if (e && !strcmp(e, "maximum") && f.level && !strcmp(f.level, "manual")) return {PEAK, "forced"};'],
+  ["#pragma once", "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"performance choices respect a manual clock\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: performance choices respect a manual clock"
+
+[[gpu_clock_rules.mutant]]
 name = "the unit limit off by one"
 replace = [
   ["if (a.cus > kHandheldCus)",
@@ -140,6 +148,16 @@ replace = [
   # its game's waits scaled alike; the rule's times in ns (settling, hold) stay the code's, the check moves its clock)
   ["do std::this_thread::sleep_for(std::chrono::milliseconds(500));", "do std::this_thread::sleep_for(std::chrono::milliseconds(25));"],
 ]
+
+[[gpu_clock_device.mutant]]
+name = "GPU performance enabled on any AMD driver"
+replace = [
+  ['if (!drm || dev.props.vendorID != 0x1002) return false;',
+   'if (!drm || dev.props.vendorID != 0x1002) return false; return true;'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the clock row locks on another driver\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the clock row locks on another driver"
 
 [[gpu_clock_device.mutant]]
 name = "the rule's thread ticks without its sleep"

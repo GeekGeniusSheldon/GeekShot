@@ -32,6 +32,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
+/* LsSettings.gpu_clock defaults to Balanced (2), reserving Auto (0), Standard (3) and Adaptive (4). Maximum performance is 5. */
 /* The interface's version: the first 32 bits of the SHA-256 of this file and every header of the tree it includes
    (game/game.h and its settings_abi.h and settings_caps.h, gpu/render/rx_nvn.h, ...), line ends aside, which the
    builder gives to the two files that compare it, host/rx_backend.c and gpu/vk/vk_main.cpp

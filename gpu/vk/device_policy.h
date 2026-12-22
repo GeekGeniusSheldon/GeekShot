@@ -747,11 +747,7 @@ struct DevicePolicy {
     // < 60 MB peak compile RAM measured on RX 6700 XT and Radeon 860M) may build with 256 MiB of commit memory to spare,
     // not 8 GiB; other compilers keep 8 GiB until measured there. Read (vk_fsr4.cpp build_want)
     bool fsr4_compact_builds = false;
-    // The Steam Deck's own APU, on Linux (the clock is asked through amdgpu's context ioctl there; on Windows nothing is
-    // asked: vk_gpu_clock.cpp): GPU clock Auto is Adapt's rule, the standard state and the peak while the game waits for the
-    // GPU (the peak +8% to +46% for about 4 W against automatic clocks; Adapt against the peak held, the OLED uncapped:
-    // 1% lows +5.1%, CPU time -2.7%). Read (vk_gpu_clock.cpp gpu_clock_device_created, as gpu_clock::Facts auto_adapt; the
-    // power level and the render thread still decide there, at the start: gpu_clock.h choose). RX_VK_GPU_CLOCK over it
+    // Auto uses Balanced on the Deck's APU on Linux. Keep the policy flag's existing name.
     bool gpu_clock_adapt = false;
     // The Steam Deck and the handhelds Steam runs as one (auto_profile's hw.handheld): a CPU read of GPU results whose writer
     // is the newest submission handed out is read without its wait, a frame late (readback_late.h `newest`), on top of the

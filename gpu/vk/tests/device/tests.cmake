@@ -7,6 +7,7 @@ ls_test(gcn_mesh_shared_warp SOURCES gcn_mesh_shared_warp.cpp CUTS gcn_shared_wa
         INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall)
 ls_test(gpu_arch SOURCES gpu_arch.cpp INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN)
 ls_test(gpu_choice SOURCES gpu_choice.cpp WARN)
+ls_test(deck_gpu_clock SOURCES deck_gpu_clock.cpp NEEDS linux WARN)
 ls_test(gpu_clock SOURCES gpu_clock.cpp CUTS gpu_clock_rules gpu_clock_waits INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(gpu_clock_old_drm SOURCES gpu_clock.cpp CUTS gpu_clock_rules gpu_clock_waits DEFINES OLD_DRM NEEDS linux
         INCLUDES "${REPO}/gpu/vk" WARN)

@@ -1242,5 +1242,11 @@
   "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Insert 메뉴의 확인 버튼을 선택합니다. 버튼 할당 따르기는 게임의 A 버튼 할당을 사용합니다.",
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "버튼 할당을 초기화하고 Insert 메뉴의 확인과 뒤로를 ‘버튼 할당 따르기’로 되돌릴까요?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "기본 버튼 할당을 복원합니다. Insert 메뉴의 확인과 뒤로는 다시 ‘버튼 할당 따르기’로 설정됩니다.",
-  "Top": "위"
+  "Top": "위",
+ "Adaptive": "적응형",
+ "GPU performance": "GPU 성능",
+ "Maximum performance": "최대 성능",
+ "System managed": "시스템 관리",
+ "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply.": "균형은 AMD 피크 프로필(Deck에서 1300 MHz)을 요청합니다. 최대 성능은 SteamOS에서 1600 MHz를 요청하며 게임 샌드박스 등 다른 환경에서는 피크 프로필을 요청합니다. 시스템 관리에서는 OS가 클럭을 제어합니다. 수동 설정이 우선합니다. 클럭이 높을수록 전력 소모가 늘어납니다. 재시작하면 적용됩니다.",
+ "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "GPU 성능에는 Linux용 AMD amdgpu 드라이버가 필요합니다. 이 기기에서는 시스템이 클럭을 관리합니다."
 }

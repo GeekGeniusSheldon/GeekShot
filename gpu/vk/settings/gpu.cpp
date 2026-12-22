@@ -19,4 +19,9 @@ ON_SETTINGS(gpu_rows, "gpu_device") {
     take_setting(opts.gpu_device, at_start.gpu_device);
 }
 
+static const char* lock_gpu_clock() {
+    return dev.gpu_clock_supported ? nullptr : "gpu_clock_driver";
+}
+RENDERER_LOCK(lock_gpu_clock, "gpu_clock")
+
 } // namespace mkwvk

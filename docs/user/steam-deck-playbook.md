@@ -124,20 +124,25 @@ that way is back to the blur). Measured on an LCD Deck in Kokiri Forest's turn a
 that Deck, 100% costs about 18% of the frame rate against 50% (44 fps against 35, clocks pinned, no frame over 60 ms in
 either arm), so a player who wants the frames more than the sharpness can set the row by hand; the game then leaves it
 where they put it. The Output resolution starts at your own screen's size, 1280x800 on a Deck at its screen; the
-frame-rate cap is its own row, 60 by default, and
-two settings measured on Decks ship on there. On SteamOS the game holds the Deck's GPU a step below its peak clock
-while the CPU is the limit, which leaves the CPU more of the Deck's power. That clock rule asks the graphics driver what the
-render node is (its name, `Custom GPU 0405` or `0932`) rather than the model name the machine carries, which on SteamOS is
-the Deck's APU either way; a Deck recognised for its picture by its model alone is a Deck whose driver has renamed the APU,
-and it gets the same picture and the same clock rule to earn. Where the GPU is what holds the game back
-(roughly, the game waiting for it through more than a tenth of each second for a few seconds), it raises the GPU to the
-peak, and keeps it there at least 30 seconds before it tries the lower step again; the exact rule is the renderer's
-(`gpu/vk/gpu_clock.h`, `Adapt`). With Threaded rendering set to On (the developer mod's Debug tab; the Deck's Auto
-keeps the recorder thread alone) it holds the peak throughout instead, as before this rule. The peak gave +8 to 20%
-frame rate on the LCD against the Deck's own clocks, more on the OLED. The rule as a whole gave about 5% better 1% lows
-than the peak held throughout, measured on the OLED only (15 W, no frame-rate cap); on the LCD it is not measured yet.
-It gives the clock back when it closes (no settings, nothing to install). Under Windows on a Deck the game leaves the
-GPU's clock to the driver. And small GPU results are read
+frame-rate cap is its own row, 60 by default.
+
+**Graphics → Global → GPU performance** applies after a restart. On SteamOS, leave your own manual clock in place
+to keep using it. With automatic clocks in SteamOS, choose one of the following.
+
+- **Balanced** (default) requests AMD’s peak profile (1,300 MHz on LCD and OLED). Older Auto selections use Balanced.
+- **Maximum performance** asks SteamOS for 1,600 MHz. This can increase heat and battery use. On the LCD Deck
+  on battery in Hyrule Field, it gave 40.87 FPS against 37.69 FPS with Balanced. The SteamOS helper can grant the
+  deck group write access to the two clock controls until reboot. A user service restores automatic clocks when
+  the game exits or crashes, unless you select a different clock during play. If the service cannot start, the
+  game tries the peak profile. To recover after an interrupted service, toggle manual GPU control off in SteamOS.
+
+- **System managed** leaves GPU clocks entirely to SteamOS.
+
+These controls use Linux amdgpu. On other supported AMD GPUs both Balanced and Maximum request the peak profile. Choose System managed to leave clocks to the driver.
+With the game sandbox enabled (`HOS_SANDBOX=1` or `strict`), the game cannot launch the SteamOS helper, so Maximum falls back to Balanced.
+Other drivers and Windows keep their own clocks.
+
+On the Deck, small GPU results are read
 a frame late where the game's own console behaviour means it can't be relying on them being finished yet (about +20%
 more in busy outdoor views). Leave these alone:
 
@@ -150,11 +155,6 @@ more in busy outdoor views). Leave these alone:
 
 You don't need any of the `longshot_env.txt` switches to play well. If a page or a report ever asks you for one line,
 it names the line exactly ([common problems](common-issues.md)).
-
-One thing a player can still raise, per game, is Steam's own GPU clock: Steam's per-game performance settings can take
-the clock past what the game's own hold keeps, and measured about 10% more in steady play at Steam's 1600 MHz ceiling.
-It keeps the fan up and costs battery, so don't leave it on in a bag or for a child, and put it back when you're done.
-Longshot reads the clock setting when it starts and leaves a clock you've chosen to you.
 
 ## What to expect
 

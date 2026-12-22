@@ -446,7 +446,7 @@ const PLACED: Record<string, readonly string[]> = {
   // (Graphics: Global (the preset, the profile, the frame rate cap, the FPS counter), Upscaling, Neural Rendering, then
   //  Detail as a section, Ray tracing first, and More graphics settings)
   graphics: [
-    "# global", "quality_preset", "handheld_profile", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
+    "# global", "quality_preset", "handheld_profile", "gpu_clock", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "shadow_resolution", "shadow_steady_fit",
@@ -667,6 +667,15 @@ const saveFailures: [string, string][] = [
 ];
 
 export default {
+  "GPU performance shows only the current modes in menu order": async (game: Game, assert: Assert) => {
+    const decls = menuDecls(game);
+    await started(game, decls.map(d => d.key === "gpu_clock" ? { ...d, default: 2 } : d));
+    await showTabOf(game, "graphics");
+    const clock = input(game, "gpu_clock");
+    assert.deepEqual(clock.props.options, ["Balanced", "Maximum performance", "System managed"]);
+    assert.equal(clock.value, 0, "Balanced is the first choice");
+  },
+
   "layout: every tab draws its rows, headings and links in the menu's own order, each with its label": async (game: Game,
     assert: Assert) => {
     const decls = menuDecls(game);
@@ -4226,7 +4235,7 @@ export default {
     await reread(game);
     assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [`set dlss ${UPSCALER.FSR4}`],
       "another engine is set directly");
-    // (the fake game's declarations take no notPickable: the list's rule on its own)
+    // (check the list's rule independently of the fake renderer)
     const noNvidiaOrFsr4 = { ...dlssDecl, notPickable: [UPSCALER.DLSS, UPSCALER.FSR4] };
     assert.deepEqual(upscalerEngines(noNvidiaOrFsr4, UPSCALER.GAME),
       [UPSCALER.OFF, UPSCALER.GAME, UPSCALER.FSR3, UPSCALER.XESS, UPSCALER.SGSR2, UPSCALER.MAKO],

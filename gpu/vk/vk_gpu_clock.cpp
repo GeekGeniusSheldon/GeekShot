@@ -23,6 +23,7 @@
 #include <thread>
 
 #ifdef __linux__
+#include "deck_clock.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -206,7 +207,9 @@ struct DrmStart {
     bool drm;   // (VK_EXT_physical_device_drm enabled on the device)
     VkPhysicalDeviceDrmPropertiesEXT props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
     char path[kLevelPath] = "", node_path[kNodePath] = "";
+    bool threaded = replay_render_thread_on();
     bool node() {
+        if (path[0]) return true;
         if (drm) {
             VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             p2.pNext = &props;
@@ -223,7 +226,7 @@ struct DrmStart {
         return true;
     }
     bool level(char* out, size_t n) const { return read_line(path, out, n); }
-    static bool render_thread() { return replay_render_thread_on(); }   // (vk_internal.h; decided once, from the settings)
+    bool render_thread() const { return threaded; }   // (vk_internal.h; decided once, from the settings)
     static void own(const gpu_clock::Choice& c, const char* level) {
         logf("vk: GPU clock: the driver's own: %s (the power level: %s)", c.why, level ? level : "not read");
     }
@@ -401,20 +404,60 @@ struct DrmStart {
 
 } // namespace
 
+bool gpu_clock_probe(bool drm) {
+    if (!drm || dev.props.vendorID != 0x1002) return false;
+    DrmStart io{drm};
+    if (!io.node()) return false;
+    const int fd = io.open();
+    if (fd < 0) return false;
+    io.close(fd);
+    return true;
+}
+
 void gpu_clock_device_created(bool drm) {
     const VkPhysicalDeviceProperties& p = dev.props;
     gpu_clock::Facts f;
     f.amd = p.vendorID == 0x1002;
     f.deck = gpu_clock::steam_deck(p.deviceName, getenv("SteamDeck"), p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     f.auto_adapt = dev.policy.gpu_clock_adapt;   // (device_policy.h: the Deck's own APU, on Linux)
-    // (the gpu_clock setting, RX_VK_GPU_CLOCK, as the switch's text: Auto none, Off "0", Peak "peak", Standard "standard",
-    // Adaptive "adaptive")
-    f.env = setting_word(settings_start().gpu_clock, {nullptr, "0", "peak", "standard", "adaptive"});
+    // Saved values are independent of menu order. Balanced defaults to peak (2). Maximum is opt-in (5).
+    f.env = setting_word(settings_start().gpu_clock, {nullptr, "0", "peak", "standard", "adaptive", "maximum"});
     DrmStart io{drm};
-    gpu_clock::start(io, f);
+    if (!f.amd || !gpu_clock::deck_apu(p.deviceName) || !gpu_clock::looked_at(f)) {
+        gpu_clock::start(io, f);
+        return;
+    }
+    // Resolve the Vulkan node now. The retry owns its paths and thread policy
+    // and never looks up a Vulkan device after initialization.
+    if (!io.node()) return;
+    const bool maximum = f.env && !strcmp(f.env, "maximum") &&
+                         p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    static std::jthread pending;
+    char path[96];
+    snprintf(path, sizeof path, "/run/user/%lu/longshot-deck-gpu.lock", (unsigned long)getuid());
+    const bool scheduled = gpu_clock::after_release(path, pending, [io, f, maximum]() mutable {
+        if (maximum) {
+            char level[48] = "";
+            if (!io.level(level, sizeof level) || strcmp(level, "auto")) {
+                logf("vk: GPU clock: manual or unavailable level, it stays");
+                return;
+            }
+            if (gpu_clock::deck_maximum(io.props.renderMajor, io.props.renderMinor)) {
+                logf("vk: GPU clock: SteamOS confirmed 1600 MHz");
+                return;
+            }
+            logf("vk: GPU clock: SteamOS manual control unavailable, trying peak");
+            // Re-read the level. SteamOS may have changed it while starting the service.
+        }
+        gpu_clock::start(io, f);
+    });
+    // A sandbox can deny access to the runtime directory. Skip the SteamOS
+    // service and ask the driver only if the level is still automatic.
+    if (!scheduled) gpu_clock::start(io, f);
 }
 
 #else
+bool gpu_clock_probe(bool) { return false; }
 void gpu_clock_device_created(bool) {}
 #endif
 

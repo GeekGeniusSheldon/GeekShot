@@ -441,3 +441,30 @@ fn upscaler_coupled_native_aa_round_trips_toml_overrides_and_presets() {
     assert_eq!(shadowed_on.doc.value_text("dlss"), Some("1"));
     assert_eq!(shadowed_on.doc.value_text("resolution"), Some("12"));
 }
+
+#[test]
+fn gpu_performance_default_and_run_values() {
+    let s = schema();
+    let id = "system/renderer-settings";
+    let key = "gpu_clock";
+    let (_, owner) = s.find(id, key).expect("GPU performance");
+    let d = owner.decl.as_ref().expect("native setting");
+    let names = choice_names(d).unwrap();
+    assert_eq!(d.default, api::settings::decl::SettingValue::Int(2));
+    assert_eq!(names[2], "balanced");
+    assert_eq!(d.native.not_pickable, [0, 3, 4]);
+    assert_eq!(&d.native.shown_order[..3], &[2, 5, 1]);
+    for old in ["0", "3", "4", "auto"] {
+        let mut bad = Vec::new();
+        assert_eq!(one_value(&s, id, key, old, &mut bad), vec![(key.to_owned(), "2".to_owned())], "{bad:?}");
+    }
+    assert_eq!(names[d.native.shown_order[1] as usize], "maximum-performance");
+    for (switch, value) in [("maximum", "5"), ("0", "1"), ("peak", "2")] {
+        let raw = api::settings::decl::switch_value(d, switch).unwrap();
+        let mut bad = Vec::new();
+        assert_eq!(one_value(&s, id, key, &raw, &mut bad), vec![(key.to_owned(), value.to_owned())], "{bad:?}");
+    }
+    for (old, value) in [("off", "1"), ("peak", "2"), ("standard", "2"), ("adaptive", "2")] {
+        assert_eq!(decode(d, &Value::String(old.into())).unwrap(), value);
+    }
+}

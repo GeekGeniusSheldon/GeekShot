@@ -1,6 +1,5 @@
 // (longshot) The GPU's clock on the Steam Deck: whether the renderer asks amdgpu for a stable power state (vk_gpu_clock.cpp
-// asks), and which. On by default on the Steam Deck (choose: Adapt's rule, the standard state and the peak where the game
-// waits for the GPU); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
+// asks), and which. On by default on the Steam Deck (choose: the peak profile); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
 // driver. The rules
 // alone: no Vulkan, no system calls (gpu/vk/tests/device/gpu_clock.cpp).
 //
@@ -131,21 +130,9 @@ inline bool asked(const char* env) {
     return env && *env && strcmp(env, "0") && strcmp(env, "off");
 }
 
-/// The Steam Deck's rule by default: Adapt's (the standard state, the peak while the game waits for the GPU) on its APU while
-/// its level is auto, so that a level someone chose (manual, a profile) stays theirs. The peak held throughout (#1053) costs
-/// about 4 W where the APU is under its 15 W limit, for +19% to +46% (the OLED) and +8% to +20% (the LCD) against automatic
-/// clocks; Adapt keeps that where the GPU limits and gives the CPU the budget where it does not (Deck OLED, 15 W, 12 pairs,
-/// 2026-12-07: 1% lows +5.1%, CPU time a frame -2.7%, frames over 50 ms 11 -> 4, fps +0.8%). With the render thread, the
-/// peak (Adapt's numbers are the Deck's without it). Unset or 1: that rule; elsewhere the driver's own, where it was not
-/// measured (on a discrete card the peak state may sit below the clock the driver boosts to). peak or standard: that state on
-/// any AMD GPU, whatever its level (asked by name: peak is the Deck's default before Adapt); adaptive: Adapt's rule where 1
-/// asks for it, the Deck's APU (or SteamDeck=1 on an integrated GPU), and on a handheld-class AMD APU (Apu), whose level is auto (the level the driver gives back at
-/// the end is auto, so a level someone chose is never taken), and the driver's own on any other GPU: its thresholds and its
-/// two states were measured on the Deck only, and on a discrete card the states may sit below the clock the driver boosts
-/// to. Empty, 0 or off: the driver's own. (These are the values as the renderer is given them. The game's launcher takes the
-/// switch through the setting's own values, 0, peak, standard and adaptive (mod.toml switchValues; its empty entry is
-/// Auto's, which no launch value picks): an empty value, 1, off and any other leave the saved setting in place, with a
-/// warning in the log, and never reach this)
+/// Auto holds the peak profile on the Deck's own APU, independent of threading.
+/// Balanced and Maximum's profile fallback ask for peak explicitly on AMD.
+/// Keep the legacy adaptive and standard paths for older snapshots.
 inline Choice adapt_or_peak(const Facts& f, const char* why, const char* why_rt) {
     // (with the render thread the frame limiter's wait holds its replay of the frame too: the share is not the GPU's alone,
     // and the rule's numbers are the Deck's without it)
@@ -156,6 +143,11 @@ inline Choice choose(const Facts& f) {
     const char* e = f.env;
     if (e && !asked(e)) return {NONE, "RX_VK_GPU_CLOCK=0"};
     if (!f.amd) return {NONE, "not an AMD GPU"};
+    if (e && (!strcmp(e, "maximum") || !strcmp(e, "peak") || !strcmp(e, "standard"))) {
+        if (!f.level) return {NONE, "the GPU's power level could not be read"};
+        if (strcmp(f.level, "auto")) return {NONE, "the GPU's power level was chosen (not auto): it stays"};
+        if (!strcmp(e, "maximum")) return {PEAK, "RX_VK_GPU_CLOCK=maximum (peak profile)"};
+    }
     if (e && !strcmp(e, "peak")) return {PEAK, "RX_VK_GPU_CLOCK=peak"};
     if (e && !strcmp(e, "standard")) return {STANDARD, "RX_VK_GPU_CLOCK=standard"};
     if (e && !strcmp(e, "adaptive")) {   // (only from auto: the driver gives back the level it found as auto at the end)
@@ -171,18 +163,15 @@ inline Choice choose(const Facts& f) {
         return adapt_or_peak(f, "RX_VK_GPU_CLOCK=adaptive",
                              "RX_VK_GPU_CLOCK=adaptive with the render thread, whose waits are not the GPU's alone: the peak");
     }
-    if (e && strcmp(e, "1")) return {NONE, "RX_VK_GPU_CLOCK is not 0, 1, peak, standard or adaptive"};
+    if (e && strcmp(e, "1")) return {NONE, "RX_VK_GPU_CLOCK is not 0, 1, peak, standard, maximum or adaptive"};
     if (!(e ? f.deck : f.auto_adapt))   // (unset: where the device policy says, the Deck's own APU on Linux; another handheld
                                         // with SteamDeck=1 was not measured)
         return {NONE, "measured on the Steam Deck only (peak or standard asks a state here)"};
     if (!f.level) return {NONE, "the GPU's power level could not be read"};
     if (strcmp(f.level, "auto")) return {NONE, "the GPU's power level was chosen (not auto): it stays"};
-    return e ? adapt_or_peak(f, "RX_VK_GPU_CLOCK=1 on the Steam Deck's APU",
-                             "RX_VK_GPU_CLOCK=1 on the Steam Deck's APU with the render thread, whose waits are not the GPU's "
-                             "alone: the peak")
-             : adapt_or_peak(f, "the default on the Steam Deck's APU",
-                             "the default on the Steam Deck's APU with the render thread, whose waits are not the GPU's alone: "
-                             "the peak");
+    if (!e) return {PEAK, f.render_thread ? "Deck Auto with the render thread: balanced" : "Deck Auto: balanced"};
+    return adapt_or_peak(f, "RX_VK_GPU_CLOCK=1 on the Steam Deck's APU",
+                         "RX_VK_GPU_CLOCK=1 on the Steam Deck's APU with the render thread: the peak");
 }
 
 /// Whether anything is read or opened at all: an AMD GPU, and RX_VK_GPU_CLOCK asking for something, or unset where the device

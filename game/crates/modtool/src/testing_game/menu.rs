@@ -143,6 +143,11 @@ fn setting_of(d: &J) -> Result<J, String> {
     }
     // (the row's sentences and views as data, as the area mods declare them: settings-declarations.md)
     for k in DATA_FIELDS {
+        // UI declarations include an empty list when all choices are available.
+        // The manifest represents that by omitting the field.
+        if k == "notPickable" && d.get(k).and_then(J::as_array).is_some_and(Vec::is_empty) {
+            continue;
+        }
         if let Some(v) = d.get(k) {
             x[k] = v.clone();
         }
@@ -155,7 +160,7 @@ fn setting_of(d: &J) -> Result<J, String> {
 }
 
 /// The fields of a row's data (`hintWhen` and the like) a declaration carries as the area mods' do.
-const DATA_FIELDS: [&str; 10] = [
+const DATA_FIELDS: [&str; 11] = [
     "hintWhen",
     "textWhen",
     "noteWhen",
@@ -164,6 +169,7 @@ const DATA_FIELDS: [&str; 10] = [
     "valueFrom",
     "restartWhen",
     "restartLabel",
+    "notPickable",
     "shownOrder",
     "presets",
 ];

@@ -2,14 +2,14 @@
 id = "system/renderer-settings"
 name = "Renderer settings"
 version = "1.0.0"
-description = "The renderer's hidden settings, each an environment switch before: the GPU replay, the pipelines and shaders, draws, presents and the device's rules."
+description = "The renderer's settings, each an environment switch before: the GPU replay, the pipelines and shaders, draws, presents and the device's rules."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
 permissions = []
 system = { enabled = "always", required = true }
 
-# (every setting here is hidden: no row in the menu. One is set for a run with its old switch, in the game's environment
+# (GPU performance appears in Graphics. The remaining settings are hidden. One is set for a run with its old switch, in the game's environment
 # (the builder resolves longshot_env.txt into it; "switch": gpu/vk/switches.def's SETTING row), or with LONGSHOT_SET=system/renderer-settings:<key>=<value>)
 
 [[settings]]
@@ -707,15 +707,19 @@ abi = ["renderer"]
 [[settings]]
 id = "gpu_clock"
 switch = "RX_VK_GPU_CLOCK"
-switchValues = ["", "0", "peak", "standard", "adaptive"]
+switchValues = ["", "0", "peak|standard|adaptive", "", "", "maximum"]
 type = "choice"
-options = ["Auto", "Off", "Peak", "Standard", "Adaptive"]
-label = "GPU clock"
-help = "The GPU power state held during play, on amdgpu, Linux 5.18+ (else the driver's clocks): Peak or Standard, or Off. Adaptive: Standard, and Peak while the game waits for the GPU, so the CPU gets more power (the Deck, SteamDeck=1 on an AMD iGPU, an APU with a battery, up to 16 CUs and a memory bus under 256 bits; Peak throughout with the render thread; else the driver's clocks). Auto: Adaptive on the Steam Deck's APU, else nothing. Auto and Adaptive start only at the automatic power level and leave a GPU clock set in SteamOS during play as it is, but for one set as the game asks one; Peak and Standard replace one set before. At quit, amdgpu puts back the level it saw at the game's request if a profile level (Peak, Standard, minimum), else the automatic one: a clock set in SteamOS before is not restored, one set during play stays. Older kernels may put back the automatic one over a profile level (before 5.18.18, 5.19.2) or the level they saw over any set later, a clock too (before 7.2). Applies after a restart."
+options = ["Auto", "System managed", "Balanced", "Standard", "Adaptive", "Maximum performance"]
+default = 2
+# Reserve Auto, Standard and Adaptive. Older profiles and run overrides migrate to Balanced.
+notPickable = [0, 3, 4]
+shownOrder = [2, 5, 1, 0, 3, 4]
+label = "GPU performance"
+help = "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply."
 store = "options"
 restart = true
 presetExempt = true
-hidden = true
+place = { tab = "graphics", section = "global", after = "handheld_profile", order = 5 }
 abi = ["renderer"]
 
 [[settings]]

@@ -1230,5 +1230,11 @@
   "Picks the Insert menu's Confirm button. Follow bindings uses the game's A binding.": "Escolhe o botão de confirmação do menu Insert. Seguir atribuições usa o botão atribuído a A no jogo.",
   "Reset bindings and return Insert Confirm and Back to Follow bindings?": "Restaurar as atribuições e voltar a «Seguir atribuições» para Confirmar e Voltar no menu Insert?",
   "Restores the default bindings. Insert Confirm and Back return to Follow bindings.": "Restaura as atribuições padrão. Confirmar e Voltar no menu Insert voltam a «Seguir atribuições».",
-  "Top": "Em cima"
+  "Top": "Em cima",
+ "Adaptive": "Adaptativa",
+ "GPU performance": "Desempenho da GPU",
+ "Maximum performance": "Desempenho máximo",
+ "System managed": "Gerenciado pelo sistema",
+ "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply.": "Equilibrada solicita o perfil de pico da AMD (1300 MHz no Deck). Desempenho máximo solicita 1600 MHz no SteamOS ou o perfil de pico nos demais casos, inclusive no ambiente isolado do jogo. No modo do sistema, o SO controla a frequência. O ajuste manual tem prioridade. Frequências maiores consomem mais energia. Reinicie para aplicar.",
+ "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "O desempenho da GPU requer o driver amdgpu da AMD no Linux. Neste dispositivo, o sistema gerencia as frequências."
 }

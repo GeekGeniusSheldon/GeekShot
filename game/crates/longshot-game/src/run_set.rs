@@ -474,7 +474,7 @@ mod tests {
             .find(|d| d.key == "gpu_clock")
             .expect("the row");
         for off in ["0", "\n0", " 0\r\n", "\t0"] {
-            assert_eq!(api::settings::decl::switch_value(d, off), Ok(d.native.saved(1).to_string()), "={off:?}: Off");
+            assert_eq!(api::settings::decl::switch_value(d, off), Ok("1".to_owned()), "={off:?}: System managed");
         }
     }
 

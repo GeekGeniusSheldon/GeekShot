@@ -41,4 +41,7 @@ int gpu_clock_timed(uint64_t timeout_ns, Wait&& wait) {
 /// which says which render node is its own. One log line either way on an AMD GPU when asked; adaptive, one at each change
 void gpu_clock_device_created(bool drm);
 
+/// Check the Vulkan render node and its driver without allocating a power context.
+bool gpu_clock_probe(bool drm);
+
 } // namespace mkwvk

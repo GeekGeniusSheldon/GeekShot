@@ -281,6 +281,13 @@ pub fn decode(d: &SettingDecl, v: &Value) -> Result<String, String> {
             }
             Ok(format!("{w}x{h}"))
         }
+        // Keep the old hidden clock choices when the player opens an existing profile.
+        Value::String(s) if d.key == "gpu_clock" && name_of(s) == "off" => Ok("1".into()),
+        Value::String(s)
+            if d.key == "gpu_clock" && matches!(name_of(s).as_str(), "auto" | "peak" | "standard" | "adaptive") =>
+        {
+            Ok("2".into())
+        }
         // The picker now uses the same labels as the selected row. Keep old profile spellings.
         Value::String(s) if d.key == "sim_turf_actor_renderer" && name_of(s) == name_of("Game's") => Ok("0".into()),
         Value::String(s) if d.key == "sim_turf_actor_preset" && name_of(s) == "default" => Ok("2".into()),
@@ -760,6 +767,10 @@ fn one_value(schema: &Schema, id: &str, key: &str, value: &str, bad: &mut Vec<St
         Value::Integer,
     );
     let v = match (&v, &d.kind) {
+        // Auto, Standard and Adaptive used to occupy 0, 3 and 4. Never upgrade a legacy override to Maximum.
+        (Value::Integer(0 | 3 | 4), SettingKind::Choice { .. }) if d.key == "gpu_clock" => {
+            return vec![(line.to_owned(), "2".to_owned())];
+        }
         // (a number for a toggle: 1 on, 0 off)
         (Value::Integer(n), SettingKind::Toggle) => Value::Boolean(*n != 0),
         // (a choice's index, as LONGSHOT_SET has always taken it: its line is the setting's first plus it;
