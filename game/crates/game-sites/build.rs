@@ -2,7 +2,7 @@
 //! `game/mods/<name>/sites.toml`, read by the lifter's own reader, site-table): a flag and a slot for each site that is
 //! not a data rule (the core's then each built-in mod's, in the rows' order), with its form, its engine callback's name
 //! (`engine`) and whether it changes the outcome on a worker thread; the values (`[[value]]`) and the tables
-//! (`[[table]]`) the data rules read; and which sites each supported build places.
+//! (`[[table]]`) the data rules read; which sites each supported build places; and which named locations it has.
 //!
 //! For each site the lifted code names two symbols, which must be defined with exactly these names:
 //! `hos_site_on_<ident>` (a byte: the hook calls the slot when it is not 0) and `hos_site_fn_<ident>` (the slot: the
@@ -79,6 +79,40 @@ fn placed_tables(tables: &site_table::Tables, host: &site_table::HostList) -> Ve
     out
 }
 
+/// Each supported build and the named locations the core's `[[location]]` tables give it (an entry for the build), by
+/// name, each with what it is (`Function` for a `fn` entry, else `Data`): those the lift checks the game has before it
+/// runs.
+fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, &'static str)>)> {
+    let path = tables.definitions();
+    let doc: toml::Table = tables
+        .read(&path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .parse()
+        .unwrap_or_else(|e| panic!("{}: {e}", tables.shown(&path)));
+    let rows: Vec<&toml::Table> = doc
+        .get("location")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        .collect();
+    let builds = tables.builds().unwrap_or_else(|e| panic!("{e}"));
+    builds
+        .into_iter()
+        .map(|b| {
+            let mut named: Vec<(String, &str)> = rows
+                .iter()
+                .filter_map(|r| {
+                    let kind = if site_table::build_entry(r, &b)?.contains_key("fn") { "Function" } else { "Data" };
+                    Some((r.get("name")?.as_str()?.to_owned(), kind))
+                })
+                .collect();
+            named.sort();
+            (b, named)
+        })
+        .collect()
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let game = manifest.join("../..");
@@ -150,6 +184,18 @@ fn main() {
     o.push_str("pub static PLACED: &[(&str, &[&str])] = &[\n");
     for (build, names) in placed_tables(&tables, &host) {
         writeln!(o, "    ({build:?}, &{names:?}),").unwrap();
+    }
+    o.push_str("];\n\n");
+    // ---- each build's named locations (each [[location]]'s builds.<id> entry): what the lift checks the game has ----
+    o.push_str(
+        "/// Each supported game build (its id's first digits) and the named locations its tables give it, by name, each \
+         with what it is (the lift checks the game has each).\n",
+    );
+    o.push_str("pub static NAMED: &[(&str, &[(&str, crate::NamedKind)])] = &[\n");
+    for (build, named) in named_tables(&tables) {
+        let named: Vec<String> =
+            named.iter().map(|(name, kind)| format!("({name:?}, crate::NamedKind::{kind})")).collect();
+        writeln!(o, "    ({build:?}, &[{}]),", named.join(", ")).unwrap();
     }
     o.push_str("];\n\n");
     writeln!(

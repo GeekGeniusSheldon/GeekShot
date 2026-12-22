@@ -34,7 +34,8 @@ mods-stamp.workspace = true
 profile-mods.workspace = true
 script.workspace = true
 # (`mod test`'s fake game: the game under the API's services as the stand-in host, guest memory laid out as the game's
-#  and the main thread's token, the same stand-ins the game's crates test with)
+#  and the main thread's token, the same stand-ins the game's crates test with; `version-info` poses it as the supported
+#  build)
 host-sys = { workspace = true, features = ["fake"] }
 # (a controller chord's inputs: the fake game's UI hears the test's controller as the game's does)
 binds.workspace = true

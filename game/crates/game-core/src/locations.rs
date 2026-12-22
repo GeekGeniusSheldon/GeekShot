@@ -542,7 +542,8 @@ fn resolved() -> &'static [u64; COUNT] {
     })
 }
 
-/// Named locations a test sets: each test thread has its own, empty (every location 0) until set.
+/// Named locations a test sets, or the builder's stand-in for a game of a build ([`fake::set_for_build`]): each thread
+/// has its own, empty (every location 0) until set.
 #[cfg(any(test, feature = "fake"))]
 pub mod fake {
     use std::cell::RefCell;
@@ -565,6 +566,22 @@ pub mod fake {
     /// Every location back to 0 for this test thread.
     pub fn reset() {
         TABLE.with(|t| *t.borrow_mut() = [0; COUNT]);
+    }
+
+    /// Where [`set_for_build`] puts its locations: above the guest's first megabyte, which no read takes.
+    const STAND_IN: u64 = 0x4000_0000;
+
+    /// Each location the site tables give the build `build_id` ([`game_sites::named_in`]) set for this thread at an
+    /// address of its own, with a function of the game's there (never called) for one they name a function: the
+    /// locations a game of that build has, as the lift checks them.
+    pub fn set_for_build(build_id: &str) {
+        for (addr, &at) in (STAND_IN..).step_by(8).zip(Location::ALL) {
+            let Some(kind) = game_sites::named_in(build_id, at.name()) else { continue };
+            if kind == game_sites::NamedKind::Function {
+                host_sys::fake::add_function(addr, |_| host_sys::call::CallResult::default());
+            }
+            set(at, addr);
+        }
     }
 }
 

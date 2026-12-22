@@ -72,14 +72,34 @@ pub fn placed_in_build(name: &str) -> Option<bool> {
     placed_here().map(|names| names.binary_search(&name).is_ok())
 }
 
+/// What a named location is in a build ([`named_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedKind {
+    /// A function of the game's (a `fn` entry).
+    Function,
+    /// A datum of the game's: a global's slot, a vtable, a string (a `data` entry).
+    Data,
+}
+
+/// What the site tables say the named location `name` is in the build `build_id` (its `[[location]]` entry for the
+/// build, which the lift checks the game has); `None` where they give it none, or name no such build.
+#[must_use]
+pub fn named_in(build_id: &str, name: &str) -> Option<NamedKind> {
+    let named = of_build(table::NAMED, build_id)?;
+    named.binary_search_by_key(&name, |(n, _)| n).ok().map(|i| named[i].1)
+}
+
+/// A per-build table's entries for the build `build_id` (its row by the id's first digits); `None` for one it does not
+/// name.
+fn of_build<T>(table: &'static [(&str, &'static [T])], build_id: &str) -> Option<&'static [T]> {
+    let build = build_id.to_ascii_lowercase();
+    table.iter().find(|(b, _)| !b.is_empty() && build.starts_with(b)).map(|(_, entries)| *entries)
+}
+
 /// This build's placed sites, sorted; `None` for a build with no site table. Looked up once a run (every API call
 /// asks it through `has()`); the stand-in host's build can change between tests, so there it is looked up each time.
 fn placed_here() -> Option<&'static [&'static str]> {
-    let find = || {
-        let build = host_sys::info::build_id();
-        let build = build.to_ascii_lowercase();
-        table::PLACED.iter().find(|(b, _)| !b.is_empty() && build.starts_with(b)).map(|(_, names)| *names)
-    };
+    let find = || of_build(table::PLACED, &host_sys::info::build_id());
     #[cfg(not(feature = "fake"))]
     {
         static HERE: std::sync::OnceLock<Option<&'static [&'static str]>> = std::sync::OnceLock::new();

@@ -22,23 +22,26 @@ pub const VALUE: &str = "hud.lockOnHidden";
 
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 #[cfg(any(test, feature = "fake"))]
-static LACKING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// This thread's fake game's build lacks the cursor's sites ([`lack_for_tests`]).
+    static LACKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Whether this game build places the cursor's two sites, the arrows' and the 2D screen's: without either, the element
 /// is refused (`NotAvailableError`) rather than hiding one part alone.
 #[must_use]
 pub fn available() -> bool {
     #[cfg(any(test, feature = "fake"))]
-    if LACKING.load(Ordering::Acquire) {
+    if LACKING.get() {
         return false;
     }
     game_sites::placed(SITE) && game_sites::placed(SCREEN_SITE)
 }
 
-/// A fake game's build without the cursor's sites (`lacking`: `allowHideLockOn(false)`), or with it again.
+/// This thread's fake game's build without the cursor's sites (`lacking`: `allowHideLockOn(false)`), or with it again.
 #[cfg(any(test, feature = "fake"))]
 pub fn lack_for_tests(lacking: bool) {
-    LACKING.store(lacking, Ordering::Release);
+    LACKING.set(lacking);
 }
 
 /// The cursor hidden (`true`) or left to the game (`false`): the rule's value and the 2D screen's.

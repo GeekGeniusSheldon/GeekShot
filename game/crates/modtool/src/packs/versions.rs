@@ -51,19 +51,36 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
                 }
             })
     });
-    let features = api::services::features::present(
-        true,
-        api::services::host::Drawn {
-            prompts: true,
-            effects: true,
-            world: true,
-            models: true,
-            programs: true,
-            map: false,
-        },
-    );
-    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features,"system_mods":systems(),"game_build":game_files::checks::SUPPORTED_BUILD})
+    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features(),"system_mods":systems(),"game_build":game_files::checks::SUPPORTED_BUILD})
 }
+
+/// The features a player's game of the supported build has with this release, as the game judges them at its start
+/// ([`api::services::features::present`]). No game runs here, so the stand-in host poses as that build: its id, which
+/// places the sites its site table names, and the named locations the site tables give it, which the lift checks the
+/// game has. It does so on a thread of its own, leaving the caller's stand-in as it was.
+fn features() -> Vec<String> {
+    let build = game_files::checks::SUPPORTED_BUILD_ID;
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            host_sys::fake::set_build("", build);
+            game_core::locations::fake::set_for_build(build);
+            api::services::features::present(
+                true,
+                api::services::host::Drawn {
+                    prompts: true,
+                    effects: true,
+                    world: true,
+                    models: true,
+                    programs: true,
+                    map: false,
+                },
+            )
+        })
+        .join()
+    })
+    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 pub(super) fn number(s: &str) -> Option<Version> {
     Version::parse(s.trim_start_matches('v'), false)
 }

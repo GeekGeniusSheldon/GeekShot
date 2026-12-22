@@ -30,9 +30,8 @@ pub struct Here {
     pub api: (u32, u32),
     /// The game build it supports: its whole id, as the game's loader has it ([`resolve::same_build`]).
     pub game_build: Option<String>,
-    /// The API features it has: every feature this API knows. Whether this game build places a feature's hooks, and
-    /// whether one player's renderer draws it, only the game knows (the builder has no game running): the loader
-    /// says so at the start, and a release is never held back for it here.
+    /// The API features it has: every feature this API knows. Whether the player's game places a feature's hooks, and
+    /// whether its renderer draws it, the loader says at the start: a release is never held back for it here.
     pub features: Vec<String>,
 }
 

@@ -797,7 +797,9 @@ The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func(
 has (`builder/crates/sites` `named`): one the game's list does not have, a function the lift did not find or a datum in
 main's code stops it, naming each, as a signature not found does; the addresses go into `gen/locations.c`
 (`hos_locations_resolved`, the game module's `a64_locations_resolved` through its table, written for every build: none, NULL). A build a location has no entry for has 0 for it, so
-what needs it is off there. Struct offsets are not locations: they stay in `game_core::layout`, beside what reads them.
+what needs it is off there. The builder, which runs no game, knows which locations each supported build has from the
+same tables (`game_sites::named_in`): `version-info` judges a release's features as a game of the supported build would
+([mod packs](mod-packs.md)). Struct offsets are not locations: they stay in `game_core::layout`, beside what reads them.
 
 The host's C reads a few by their names too, through `hos_locations_resolved` (each still has its line in the Rust
 list): `thread.wrapperEntry`, `thread.coreTlsKey` and `thread.coreTlsOwner` (`host/hos_thread.c`'s CPU pinning: the

@@ -29,7 +29,7 @@ success, 1 for a failed operation and 2 for usage errors. Play, build and info k
 | `modpack export FOLDER --id ID --version X.Y.Z --out FILE` | Takes `--name`, `--icon PNG`, `--summary`, `--description`, `--long-description FILE`, `--license`, `--source-code`, `--longshot`, repeated `--author`, `--tag`, `--screenshot`, and switches `--presets`, `--check-index`. |
 | `mod --modpack FOLDER COMMAND` | Use the pack's profile with all the ordinary mod operations. The cache and sources are shared. |
 | `fits [--modpack FOLDER] --versions TAG,TAG` | Returns `versions`, each with `version`, `fits` and `reason`. Accepts repeated `--version-info FILE`. |
-| `version-info --version TAG` | The version, API, features, enabled system mod versions (`system_mods`) and game build for a release. Publish the result object as `longshot-version.json`. |
+| `version-info --version TAG` | The version, API, features (those a player's game of the supported build has, judged by the game's own rules from its site tables: its hook sites and named locations; no game runs, so Preview features and those only a running game can tell, `net`, `ipc`, `world.cast` and `world.overlap`, are left out), enabled system mod versions (`system_mods`) and game build for a release. Publish the result object as `longshot-version.json`. |
 | `info`, `build`, `play` with `--modpack FOLDER` | Inspect, prepare or play that list. The normal play switches including `--safe-start` still apply. |
 
 A version outside the declared range fails immediately. A result of `fits: null` means the builder lacks a
