@@ -1135,8 +1135,8 @@ pub(super) fn tabs() -> Tabs {
 /// menu's first three tabs.
 pub(super) const PANEL_STOCK: usize = 3;
 
-/// The Minus menu panel's tabs while it is open with mod pages after its Map, and the caption its game page has
-/// (0 Key Items, 1 Threads of Time, 2 the Map).
+/// The Minus menu panel's tabs while it is open (the stock three when no mod page follows its Map), and the caption its
+/// game page has (0 Key Items, 1 Threads of Time, 2 the Map).
 pub(super) fn panel_tabs() -> Option<(Tabs, usize)> {
     let mut r = lock(&REGISTRY);
     let wall = host_sys::time::now_ns();
@@ -1156,9 +1156,7 @@ pub(super) fn panel_tabs() -> Option<(Tabs, usize)> {
                 .map(|(i, _)| Entry::Custom(i)),
         )
         .collect();
-    if order.len() == PANEL_STOCK {
-        return None;
-    }
+    // (with no page of its own the row is still the panel's: the stock tabs, never the pause menu's)
     // (its pages by key too: one added again after a reload takes the index of the one before it)
     let keys: Vec<u64> = r.panel_pages().collect();
     if *r.panel_order != order || r.panel_keys != keys {
@@ -2113,6 +2111,20 @@ mod tests {
     fn panel_read(native: u32, buttons: u64, wall: i64) -> u64 {
         panel_update(Some(native), wall);
         route_read(Controls { buttons, ..Controls::default() }, false, wall, false, 0, true).0
+    }
+
+    #[test]
+    fn the_minus_menu_without_pages_of_its_own_has_its_row_of_stock_tabs_not_the_pause_menus() {
+        let _alone = lock(&crate::menus::PAUSE_TESTS);
+        // (a pause menu page, none for the Minus menu)
+        assert!(add_page(143, "test", "plus", "Plus", 100.0, After(Items)));
+        let t = host_sys::time::now_ns();
+        panel_update(Some(3), t);
+        let (tabs, native) = panel_tabs().expect("the open panel has the say on its row, even a bare one");
+        assert_eq!((tabs.order.len(), native), (PANEL_STOCK, 2), "Key Items, Threads of Time, Map");
+        remove_page(143);
+        panel_update(None, 0);
+        assert!(panel_tabs().is_none(), "closed: no row");
     }
 
     #[test]
