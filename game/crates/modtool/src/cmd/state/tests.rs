@@ -588,7 +588,11 @@ fn settings_a_reset_that_cannot_be_written_keeps_customs_values() {
     let mut perms = std::fs::metadata(&file).unwrap().permissions();
     perms.set_readonly(true);
     std::fs::set_permissions(&file, perms.clone()).unwrap();
-    assert!(run(&["--reset"]).is_err(), "said to the launcher");
+    // (as root a read-only file still takes a write: nothing to check then)
+    let held = std::fs::OpenOptions::new().write(true).open(&file).is_err();
+    if held {
+        assert!(run(&["--reset"]).is_err(), "said to the launcher");
+    }
     #[allow(clippy::permissions_set_readonly_false, reason = "the test's own file, writable again")]
     perms.set_readonly(false);
     std::fs::set_permissions(&file, perms).unwrap();
