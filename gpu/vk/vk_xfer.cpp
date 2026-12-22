@@ -537,6 +537,7 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
     }
     full_barrier(cmd);
     const bool fresh = !s.tex->gpu_written || s.tex->released || s.tex->only_cleared;
+    // (any clear drops what a failed upload had to take: the retry would write the CPU's older texels over the cleared ones)
     texture_written(s.tex);
     s.tex->only_cleared = fresh && s.tex->aspect == VK_IMAGE_ASPECT_COLOR_BIT;
 }

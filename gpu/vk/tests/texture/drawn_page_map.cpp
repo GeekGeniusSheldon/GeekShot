@@ -38,6 +38,8 @@ struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h 
     uint32_t gpu_gen = 0;
     bool released = false;
     uint32_t release_gen = 0;
+    uint64_t retry_frame = 0;
+    Ranges retry_dirty;
     uint64_t last_written = 0, first_written = 0, bytes = 0;
     uint32_t id = 0;
     uint64_t first_seen = 0, pool_key = 0, last_value = 0;
@@ -319,6 +321,32 @@ static int run_case(const char*) {
     kept = live(glyphs);
     expect(!kept && dirty == span(0x5000, 0x6000), "a texture only cleared, then written by the CPU: that page alone, as before",
            &dirty);
+
+    // A failed upload over the GPU's texels leaves its ranges in retry_dirty (and a deadline). The next GPU write, a clear of
+    // a part of the texture too (the retry would write older texels over the cleared ones), supersedes them and the wait
+    glyphs->retry_dirty = span(0x7000, 0x8000), glyphs->retry_frame = frame_no + 30;
+    texture_written(glyphs);
+    expect(glyphs->retry_dirty.empty() && glyphs->retry_frame == 0,
+           "a texture clear: what a failed upload had to take is dropped, and its wait with it");
+    glyphs->only_cleared = true;
+    cpu_write(0x80205000, 0x40);
+    kept = live(glyphs);
+    expect(!kept && dirty == span(0x5000, 0x6000),
+           "... so a letter the CPU writes after that clear is taken at the next check, not 30 frames on", &dirty);
+    // ... and, finalized in between, the check of a finalized texture takes it too (a remap is reported once)
+    Texture* fin = make(vpool + 0x1f300000, 0x80300000, 0x10000);
+    first_upload(fin);
+    texture_written(fin, "a pass's colour target");
+    fin->retry_dirty = span(0x7000, 0x8000);
+    finalize(fin);
+    kept = touch(fin);
+    expect(!kept, "a finalized texture with ranges a failed upload had to take: uploaded again, with no CPU write since");
+    Texture* fin2 = make(vpool + 0x1f400000, 0x80400000, 0x10000);
+    first_upload(fin2);
+    texture_written(fin2, "a pass's colour target");
+    finalize(fin2);
+    kept = touch(fin2);
+    expect(kept == fin2, "a finalized texture with nothing pending and nothing written since: as before", &dirty);
 
     // Below 1 TB the pages are checked where they are: no map
     Texture* low = make(0x90000000, 0x90000000, 0x8000);

@@ -153,6 +153,39 @@ TEST_CASE("GpuWriteHistoryBTree answers as GpuWriteHistory over a 20,000-op fuzz
     }
 }
 
+// A leaf's first span cut short at its start by a write the leaf before took in (absorbed into its last span, or inserted
+// there): the leaf's min_lo has to follow, or newest() picks it for addresses that are now the leaf before's, steps back
+// one span only, and misses the write (a GPU write into a texture's storage not seen: the texture not read again).
+// Both places publish cuts one: the leaf's own and the neighbour's (c == 0 absorbed, c == 1 inserted)
+TEST_CASE("GpuWriteHistoryBTree: a leaf's first span clipped at its start keeps newest() right") {
+    for (int c = 0; c < 2; ++c) {
+        CAPTURE(c);
+        GpuWriteHistory ref;
+        GpuWriteHistoryBTree bt;
+        // 128 spans, values 1 and 2 in turn: sync_from packs 64 a leaf, [0x3F00, 0x3F80) v2 ends L0, [0x4000, 0x4080) v1 starts L1
+        for (int i = 0; i < 128; ++i) {
+            const uint64_t lo = static_cast<uint64_t>(i) * 0x100ULL;
+            ref.record(lo, lo + 0x80ULL, (i % 2) + 1);
+        }
+        ref.complete(2);
+        bt.sync_from(ref);
+        CHECK(bt.leaf_count() == 2);
+        const uint64_t steps[3][3] = {
+            {c == 0 ? 0x3F80ULL : 0x3E80ULL, 0x4040ULL, c == 0 ? 2ULL : 3ULL},
+            {c == 0 ? 0x4010ULL : 0x4020ULL, 0x4030ULL, 4},   // (a write between L1's old start and its new one)
+            {0x4012ULL, 0x4014ULL, 5},
+        };
+        for (const auto& st : steps) {
+            ref.record(st[0], st[1], st[2]);
+            bt.record(st[0], st[1], st[2]);
+            ref.complete(st[2]);
+            bt.complete(st[2]);
+            for (uint64_t a = 0x3E00ULL; a < 0x4200ULL; a += 2)
+                CHECK(bt.newest(a, a + 2) == ref.newest(a, a + 2));
+        }
+    }
+}
+
 TEST_CASE("GpuWriteHistoryBTree: eviction keeps the floor; overflow") {
     GpuWriteHistory ref;
     GpuWriteHistoryBTree bt;

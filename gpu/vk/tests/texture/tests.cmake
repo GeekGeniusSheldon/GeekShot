@@ -39,6 +39,8 @@ ls_test(dead_targets_sweep SOURCES dead_targets_sweep.cpp FLAGS -O2)
 ls_test(drawn_writeback SOURCES drawn_writeback.cpp NO_DOCTEST WARN)
 ls_test(drawn_page_map OPTIMIZE SOURCES drawn_page_map.cpp NO_DOCTEST CUTS dpm_mix dpm_dirty dpm_declaration dpm_written dpm_released
         dpm_seed dpm_since dpm_check dpm_live INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS WARN)
+# A texture the GPU only cleared (the font cache): the CPU's pages survive a failed upload
+ls_test(cleared_upload_retry SOURCES cleared_upload_retry.cpp CUTS cleared_touch INCLUDES "${REPO}/gpu/vk" WARN)
 # (batch 11: how long an unused texture the GPU drew is kept)
 ls_test(keep_rendered SOURCES keep_rendered.cpp WARN)
 ls_test(guest_holes SOURCES guest_holes.cpp WARN)

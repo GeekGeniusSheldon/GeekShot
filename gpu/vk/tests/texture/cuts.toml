@@ -171,7 +171,7 @@ replace = [["const char* why = \"?\")", "const char* why = \"?\");"]]
 
 [dpm_written]
 source = "gpu/vk/vk_texture.cpp"
-block = "void texture_written(Texture* tex, const char* why) {"
+parts = [{block = "void texture_written(Texture* tex, const char* why) {"}]
 
 [dpm_released]
 source = "gpu/vk/vk_texture.cpp"
@@ -187,11 +187,12 @@ between = ["    const uint64_t since = ", "\n"]
 
 [dpm_check]
 source = "gpu/vk/vk_texture.cpp"
-between = ["    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty)) return ", "\n"]
+between = ["    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty) && tex->retry_dirty.empty()) return ", "\n"]
 
 [dpm_live]
 source = "gpu/vk/vk_texture.cpp"
-between = ["if (!texture_dirty(*tex, std::max(tex->upload_gen, tex->gpu_gen), cpu)) return tex;", "\n"]
+parts = [{between = ["if (tex->retry_frame > frame_no) return tex;   // (an upload of what", "\n"]},
+         {between = ["if (!texture_dirty(*tex, std::max(tex->upload_gen, tex->gpu_gen), cpu) && tex->retry_dirty.empty()) return tex;", "        const uint64_t first = (0x1000"]}]
 
 # (upload_all_zero: the all-zero upload check over the guest memfd's data extents)
 [upload_all_zero]
@@ -296,6 +297,10 @@ whole = true
 [[tex_btree_header.mutant]]
 name = "no split min lo"
 replace = [["std::memcpy(right.items, lf.items + kLeafHalf, kLeafHalf * sizeof(FinishedSpan));\n            right.min_lo = right.items[0].lo;", "std::memcpy(right.items, lf.items + kLeafHalf, kLeafHalf * sizeof(FinishedSpan));\n            right.min_lo = 0;"]]
+
+[[tex_btree_header.mutant]]
+name = "no leaf min lo follows a clipped first span"
+replace = [["if (j == 0) lf.min_lo = hi;", ""], ["if (k == 0) nf.min_lo = hi;", ""]]
 
 [[tex_btree_header.mutant]]
 name = "no prev split"
@@ -485,6 +490,27 @@ parts = [{block = "VkImageSubresourceLayers layers("}, {block = "VkOffset3D offs
 [tex_widen]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{block = "uint32_t widen_alpha(VkFormat f) {"}, {block = "void widen_rows("}]
+
+# ---- cleared_upload_retry.cpp: the CPU's pages over a texture the GPU only cleared survive an upload that failed ----
+[cleared_touch]
+source = "gpu/vk/vk_texture.cpp"
+block = "if (tex->gpu_written && !tex->released) {"
+
+[[cleared_touch.mutant]]
+name = "a failed upload moves upload_gen on, its pages lost"
+replace = [["if (!inner.empty() && !taken && !upload_never(*tex)) {", "if (false) {"]]
+
+[[cleared_touch.mutant]]
+name = "no wait before the retry"
+replace = [["if (tex->retry_frame > frame_no) return tex;", ""]]
+
+[[cleared_touch.mutant]]
+name = "a wait of 31 frames"
+replace = [["tex->retry_frame = frame_no + 30;", "tex->retry_frame = frame_no + 31;"]]
+
+[[cleared_touch.mutant]]
+name = "a remapped page lost with the failed upload"
+replace = [["tex->retry_dirty = inner;", ""]]
 
 [gpu_upload_rows]
 source = "gpu/vk/vk_texture.cpp"
