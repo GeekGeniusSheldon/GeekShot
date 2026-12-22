@@ -64,6 +64,7 @@ pub mod text;
 #[cfg(feature = "runtime")]
 pub mod texts;
 pub mod textures;
+pub mod xlink;
 
 /// A part of a path inside a mod, or of a file the content stage writes: what every system can hold as a name, and
 /// nothing that leaves the folder or names a device (`CON`, `NUL`, `COM1`, ..., with any extension, and with a

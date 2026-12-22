@@ -24,6 +24,8 @@ struct Romfs {
     game_actor_info: &'static str,
     pouch_actor_info: &'static str,
     flags: &'static str,
+    sound_links: &'static str,
+    sound_lists: &'static str,
 }
 
 const ROMFS: Romfs = Romfs {
@@ -32,6 +34,8 @@ const ROMFS: Romfs = Romfs {
     game_actor_info: "RSDB/GameActorInfo.Product.100.rstbl.byml.zs",
     pouch_actor_info: "RSDB/PouchActorInfo.Product.100.rstbl.byml.zs",
     flags: "GameData/GameDataList.Product.100.byml.zs",
+    sound_links: "SLink2/slink2.Product.100.bslnk.zs",
+    sound_lists: "Sound/ResourceListPack/BarslistPack.Product.100.byml.zs",
 };
 
 const POUCH_TABLE: &str = "UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml";
@@ -118,6 +122,8 @@ fn report(c: &Content, id: &ModId, root: &Path, actors: Option<&[String]>) -> J 
         pouch_actor_info: Some(ROMFS.pouch_actor_info),
         game_data_list: Some(ROMFS.flags),
         pouch_table: Some(POUCH_TABLE),
+        sound_links: Some(ROMFS.sound_links),
+        sound_lists: Some(ROMFS.sound_lists),
         files: Some(&FakeFiles),
     };
     let (outputs, error) = match c.outputs(&game) {

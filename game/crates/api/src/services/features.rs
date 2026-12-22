@@ -783,6 +783,14 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_actors_sounds_are_a_feature_a_mod_can_ask_for() {
+        // (a mod falls back to its SLink's UserName in a build without it)
+        let name = "content.changeActor.sounds";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing {name}");
+        assert!(is_stage_declaration(name));
+    }
+
+    #[test]
     fn a_flow_patchs_actor_keys_are_a_manifest_requirement() {
         let name = "content.patch.flowActor";
         assert!(present(false, Drawn::default()).iter().any(|n| n == name), "a patches/ file's too, with no script");

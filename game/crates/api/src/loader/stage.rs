@@ -86,13 +86,16 @@ fn script_name(name: &str) -> bool {
         || crate::manifest::file::is_name(name)
 }
 
-/// What the outputs read of the player's game: its text archives, tables, flag list and pause-menu table.
+/// What the outputs read of the player's game: its text archives, tables, flag list, pause-menu table and sound
+/// links and lists.
 #[derive(Debug, Default)]
 struct Facts {
     mals: Vec<String>,
     tables: [Option<String>; 3],
     flags: Option<String>,
     pouch: Option<String>,
+    sound_links: Option<String>,
+    sound_lists: Option<String>,
 }
 
 /// The last file by name of a folder of the game's whose name starts with `prefix` and ends with `suffix`.
@@ -121,6 +124,8 @@ fn facts(rom: &dyn Rom) -> Facts {
         tables: prefix.map(|p| last_of(rom, "RSDB", p, ".rstbl.byml.zs")),
         flags: last_of(rom, "GameData", "GameDataList.Product.", ".byml.zs"),
         pouch: [POUCH_TABLE.to_owned(), format!("{POUCH_TABLE}.zs")].into_iter().find(|p| rom.game_size(p).is_some()),
+        sound_links: last_of(rom, "SLink2", "slink2.Product.", ".bslnk.zs"),
+        sound_lists: last_of(rom, "Sound/ResourceListPack", "BarslistPack.Product.", ".byml.zs"),
     }
 }
 
@@ -184,6 +189,19 @@ impl GameFiles for GameRom<'_> {
 
     fn has(&self, path: &str) -> bool {
         self.0.game_size(path).is_some()
+    }
+
+    fn sound_set(&self, actor: &str) -> Result<String, String> {
+        let Some(pack) = self.0.game(&format!("Pack/Actor/{actor}.pack.zs")) else {
+            return Err(format!("the game has no actor {actor}"));
+        };
+        let none = || format!("the game's {actor} has no sound set (its SLink names none)");
+        let (doc, _) = content::pack::component(&pack, actor, "SLink").map_err(|e| match e {
+            content::pack::PackError::NoSuchComponent { .. } | content::pack::PackError::TakenAway { .. } => none(),
+            e => format!("the game's {actor}: its SLink is not read: {e}"),
+        })?;
+        let user = doc.root.as_ref().and_then(|r| r.get("UserName")).and_then(content::byml::Node::text);
+        user.filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(none)
     }
 
     fn animations_of(&self, actor: &str) -> Result<Vec<String>, String> {
@@ -597,6 +615,8 @@ impl Loader {
             pouch_actor_info: f.tables[2].as_deref(),
             game_data_list: f.flags.as_deref(),
             pouch_table: f.pouch.as_deref(),
+            sound_links: f.sound_links.as_deref(),
+            sound_lists: f.sound_lists.as_deref(),
             files: Some(&game_rom),
         };
         if c.entries().any(|e| e.kind == content::plan::Kind::Flag) && f.flags.is_none() {

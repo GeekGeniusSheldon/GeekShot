@@ -31,6 +31,12 @@ pub struct Game<'a> {
     pub game_data_list: Option<&'a str>,
     /// The pause menu's table ("UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml"); `None` none.
     pub pouch_table: Option<&'a str>,
+    /// The sound links ("SLink2/slink2.Product.111.bslnk.zs") and the sound lists
+    /// ("Sound/ResourceListPack/BarslistPack.Product.111.byml.zs"); `None`: a changed actor's `sounds` is the outputs'
+    /// error.
+    pub sound_links: Option<&'a str>,
+    /// See `sound_links`.
+    pub sound_lists: Option<&'a str>,
     /// The player's game files, `None` when there is no game to read: a modelOf declared is then the outputs' error,
     /// and so are an item's slot and a patrol.
     pub files: Option<&'a dyn GameFiles>,
@@ -68,6 +74,11 @@ pub trait GameFiles {
     }
     /// Whether one of these animation files of the game has a clip of one of these names.
     fn plays(&self, animations: &[String], clips: &[&str]) -> bool;
+    /// The sound set of one of the game's actors (its SLink component's `UserName`), or why not (no such actor, one
+    /// with no sound set). A stand-in without the game takes the actor's name for it.
+    fn sound_set(&self, actor: &str) -> Result<String, String> {
+        Ok(actor.to_owned())
+    }
 }
 
 /// The path of a game animation file, by its name.
@@ -283,6 +294,14 @@ pub enum OutputError {
         /// Why (the effective distances).
         why: String,
     },
+    /// A changed actor's `sounds` names an actor with no sound set, or the game has no sound links this reads.
+    #[error("the sounds of {actor}: {why}")]
+    Sounds {
+        /// The changed actor's game name.
+        actor: String,
+        /// Why (no such actor, an actor with no sound set, no sound links).
+        why: String,
+    },
     /// A patrol or a schedule names a placement or an actor the game does not have so.
     #[error("content.{kind} of the placement {placement}: {why}")]
     Patrol {
@@ -445,6 +464,7 @@ impl Content {
             }
         }
         self.ranges_ok(g)?;
+        let sounds = self.sounds_patches(g)?;
         let mut o = Out { models, anims, files: Vec::new() };
         for (path, table) in [g.actor_info, g.game_actor_info, g.pouch_actor_info].into_iter().zip(TABLES) {
             if let Some(path) = path {
@@ -471,6 +491,9 @@ impl Content {
         self.aliases(&mut o);
         if let Some(p) = pouch {
             o.emit("patches/pouch.json", p);
+        }
+        for (path, p) in sounds {
+            o.emit(path, p);
         }
         let mut files = o.files;
         files.push(Output { path: "plan.json".to_owned(), file: OutputFile::Bytes(self.plan().into_bytes()) });
@@ -948,6 +971,88 @@ impl Content {
                 o.emit(format!("patches/place-{fi}.json"), b);
             }
         }
+    }
+
+    /// The changed actors' `sounds`: one links patch of the sound links and one of the sound lists, a fallback op for
+    /// each, in the declarations' order (none when no changed actor has `sounds`). Each actor's sound set is read from
+    /// the player's game: one the game lacks makes nothing.
+    fn sounds_patches(&self, g: &Game<'_>) -> Result<Vec<(&'static str, Buf)>, OutputError> {
+        let mut ops = Vec::new();
+        for e in self.decls.iter().filter(|e| e.kind == Kind::ChangeActor) {
+            let Some(of) = super::declare::sounds_use(&e.json) else { continue };
+            let fail = |why: String| OutputError::Sounds { actor: e.name.clone(), why };
+            let set = |actor: &str| match g.files {
+                Some(f) => f.sound_set(actor),
+                None => Ok(actor.to_owned()),
+            };
+            let user = set(&e.name).map_err(fail)?;
+            let uses = set(of).map_err(fail)?;
+            if user == uses {
+                return Err(fail(format!("{of} plays the sound set {user} already")));
+            }
+            ops.push((user, uses, e.json.get("sounds").filter(|v| v.as_object().is_some())));
+        }
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (Some(links), Some(lists)) = (g.sound_links, g.sound_lists) else {
+            let e = self.decls.iter().find(|e| e.kind == Kind::ChangeActor && e.json.get("sounds").is_some());
+            let actor = e.map(|e| e.name.clone()).unwrap_or_default();
+            return Err(OutputError::Sounds { actor, why: "this game has no sound links or sound lists".to_owned() });
+        };
+        let mut out = Vec::new();
+        for (path, target, what) in
+            [("patches/sounds-links.json", links, "sound links"), ("patches/sounds-lists.json", lists, "sound lists")]
+        {
+            let mut b = Buf::default();
+            b.s(&format!("{{\"description\": \"the content stage: changed actors' sounds, the {what}\", \"target\": "));
+            b.js(target);
+            b.s(", \"links\": [");
+            let mut any = 0;
+            for (user, uses, how) in &ops {
+                b.sep(&mut any, ",");
+                b.s("\n  {\"op\": \"fallback\", \"user\": ");
+                b.js(user);
+                b.s(", \"use\": ");
+                b.js(uses);
+                // (its choice of its own sounds, as the mod wrote it)
+                if let Some(own) = how.and_then(|h| str_field(h, "own")) {
+                    b.s(", \"own\": ");
+                    b.js(own);
+                }
+                if let Some(voices) = how.and_then(|h| str_field(h, "voices")) {
+                    b.s(", \"voices\": ");
+                    b.js(voices);
+                }
+                for k in ["keep", "drop", "skip"] {
+                    let Some(names) = how.and_then(|h| h.get(k)).and_then(Json::as_array) else { continue };
+                    b.s(&format!(", \"{k}\": ["));
+                    for (i, n) in names.iter().filter_map(Json::as_str).enumerate() {
+                        if i > 0 {
+                            b.s(", ");
+                        }
+                        b.js(n);
+                    }
+                    b.s("]");
+                }
+                if let Some(map) = how.and_then(|h| h.get("map")).and_then(Json::as_object) {
+                    b.s(", \"map\": {");
+                    for (i, (k, t)) in map.iter().enumerate() {
+                        if i > 0 {
+                            b.s(", ");
+                        }
+                        b.js(k);
+                        b.s(": ");
+                        b.js(t.as_str().unwrap_or_default());
+                    }
+                    b.s("}");
+                }
+                b.s("}");
+            }
+            b.s("\n]}\n");
+            out.push((path, b));
+        }
+        Ok(out)
     }
 
     /// The changes of the game's placements: a patch of set ops for each map file they change, in their order.
@@ -1451,7 +1556,10 @@ impl Content {
 
     /// Each new or changed actor's pack spec (`packs/<name>.txt`) and its component patches.
     fn pack_specs(&self, o: &mut Out<'_>, routines: &[Routine<'_>], schedules: &[(usize, GameSchedule)]) {
-        for e in self.decls.iter().filter(|e| e.kind.packed()) {
+        // (a changed actor given only another's sounds changes its sound set, not its pack)
+        let sounds_only =
+            |e: &Decl| e.kind == Kind::ChangeActor && e.json.get("sounds").is_some() && count(&e.json) == 2;
+        for e in self.decls.iter().filter(|e| e.kind.packed() && !sounds_only(e)) {
             self.pack_spec(o, e, routines, schedules);
         }
     }

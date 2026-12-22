@@ -56,6 +56,13 @@
 //!   `action` (`"id"`, `"actor"`, `"action"`, `"params"`, `"next"`) and `branch` (`"id"`, `"before"`, `"flag"`,
 //!   `"then"`). Applied by [`crate::evfl`], not here; flow patches never conflict.
 //!
+//! - `"links"`: sound sets of the sound links (`SLink2/slink2.Product.<n>.bslnk.zs`), by name: `fallback` (`"user"`, the
+//!   set changed; `"use"`, the set whose sounds it plays, its own where that set has none; `"own"`, `"voices"`,
+//!   `"keep"`, `"drop"`, `"skip"` and `"map"`, which of its own, and which play as that set's: [`OwnSounds`]). Applied
+//!   to the sound links by [`crate::xlink`]; to the sound lists
+//!   (`Sound/ResourceListPack/BarslistPack.Product.<n>.byml.zs`) here, `user`'s lists given `use`'s names. Links
+//!   patches never conflict: two mods' fallbacks for one set chain, the later's set first.
+//!
 //! Each op of the keyed kinds has a path for conflicts and the log: the key (escaped as a JSON pointer's part), then the
 //! op's own path inside the row or placement. So two mods setting one row's field to different values conflict as two
 //! keys do.
@@ -81,7 +88,8 @@ mod apply;
 mod parse;
 pub(crate) mod value;
 
-pub use apply::apply;
+pub(crate) use apply::glob;
+pub use apply::{apply, apply_sound_list_op, sound_list_holds, sound_list_needs};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -112,6 +120,17 @@ pub const DEPTH: usize = 64;
 pub const PARTS: usize = 64;
 /// A row's key, a label or a flag's name: shorter than this many bytes.
 pub const KEY_MAX: usize = 256;
+
+/// Sound names a links op's `keep`, `drop`, `skip` and `map` hold at most, each ([`OwnSounds`]).
+pub const SOUND_NAMES_MAX: usize = 256;
+
+/// A sound name of a links op's `"keep"`, `"drop"`, `"skip"` or `"map"`: 1 to [`KEY_MAX`] bytes, no control character
+/// (`*` stands for any run of characters; not in a `map` target).
+#[must_use]
+pub fn sound_name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= KEY_MAX && !s.chars().any(char::is_control)
+}
+
 /// An enum flag's names, at most.
 pub const FLAG_VALUES: usize = 512;
 /// A string flag's bytes, its NUL included: its text is shorter.
@@ -145,6 +164,8 @@ pub enum PatchKind {
     Rails,
     /// `"flow"`: new events in an event flow, by its events' names ([`crate::evfl`]).
     Flow,
+    /// `"links"`: sound sets given another's sounds in the sound links, their own as the fallback ([`crate::xlink`]).
+    Links,
 }
 
 impl PatchKind {
@@ -159,6 +180,7 @@ impl PatchKind {
             PatchKind::Flags => "flags",
             PatchKind::Rails => "rails",
             PatchKind::Flow => "flow",
+            PatchKind::Links => "links",
         }
     }
 }
@@ -226,6 +248,83 @@ impl FlagKind {
     }
 }
 
+/// Which of a set's own sounds a links op keeps beside the sounds of the set it uses ([`crate::xlink`]): `own`, the
+/// rule, then the author's say by sound name (a name, `*` standing for any run of characters): `keep`, own sounds
+/// played wherever their trigger is, `drop`, own sounds never played (`drop` wins), and `map`, own sounds played as a
+/// sound of the used set; `skip`, the used set's sounds no trigger plays; and `voices`, whether its own voice lines
+/// play at all (`theirs`: only the used set's, but those `keep` or `map` names).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnSounds {
+    /// The rule for the set's own sounds.
+    pub own: Own,
+    /// Whether its own voice lines (the sounds of a voice group) play where the rule plays its own.
+    pub voices: Voices,
+    /// Own sounds played wherever their trigger is, beside the used set's for the same moment.
+    pub keep: Vec<String>,
+    /// Own sounds never played.
+    pub drop: Vec<String>,
+    /// The used set's sounds no trigger plays (its own triggers, nor one of this set's that would play it): sounds of
+    /// that set that would sound a moment wrongly for this actor. The game's code asking for one by name still plays
+    /// it.
+    pub skip: Vec<String>,
+    /// Own sounds played as a sound of the used set: each a name of its own (`*` any run of characters) and the used
+    /// set's sound it plays in its place, the first that takes a name its own (not a dropped one, nor one the used set
+    /// has itself).
+    pub map: Vec<(String, String)>,
+}
+
+/// The rule for a set's own sounds beside the set it uses (`"own"` of a links op).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Own {
+    /// `"moves"`: its own sounds only for the moments (an action, by its name in any slot; a property) the used set
+    /// has none for; in a moment of its own where one of its sounds is one the used set has, only that one.
+    #[default]
+    Moves,
+    /// `"all"`: its own sounds for every trigger the used set lacks (by slot and action, property, always), even where
+    /// the used set sounds the same moment under another trigger: both may play at once.
+    All,
+    /// `"none"`: none of its own, but those `keep` names.
+    None,
+}
+
+/// Whose voice lines a set plays beside the set it uses (`"voices"` of a links op). A voice line is a sound whose every
+/// sound file is in a sound group of voices (a group whose name ends in `Voice`, as the game's `PlayerVoice` and
+/// `ActorVoice`), the rest its effects.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Voices {
+    /// `"own"`: its own voice lines as the rule plays its own sounds.
+    #[default]
+    Own,
+    /// `"theirs"`: none of its own voice lines (the used set's play where it has them), but those `keep` or `map`
+    /// names; its effects as the rule plays them.
+    Theirs,
+}
+
+impl Voices {
+    /// The choice `"voices"` names.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Voices> {
+        match name {
+            "own" => Some(Voices::Own),
+            "theirs" => Some(Voices::Theirs),
+            _ => None,
+        }
+    }
+}
+
+impl Own {
+    /// The rule `"own"` names.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Own> {
+        match name {
+            "moves" => Some(Own::Moves),
+            "all" => Some(Own::All),
+            "none" => Some(Own::None),
+            _ => None,
+        }
+    }
+}
+
 /// One op of a patch.
 #[derive(Debug, Clone)]
 pub struct PatchOp {
@@ -260,6 +359,8 @@ pub struct PatchOp {
     pub relative: Option<Relative>,
     /// The value with its numbers as written, what applying reads.
     pub(crate) raw: Option<Arc<value::Value>>,
+    /// A links op's choice of the set's own sounds (`None`: the default, [`Own::Moves`]).
+    pub sounds: Option<Box<OwnSounds>>,
 }
 
 /// A `"where"`: which rows, placements or rails of the file a set or remove changes. Each one given must match.
@@ -297,6 +398,7 @@ impl PatchOp {
             select: None,
             relative: None,
             raw: None,
+            sounds: None,
         }
     }
 }
@@ -515,7 +617,9 @@ fn conflicts_in_up_to(uses: &[PatchUse<'_>], doc: Option<&crate::byml::Document>
     // set one param of one event to different values do)
     flow_conflicts(uses, max, &mut checks, &mut out);
     // (flow patches left out before the pairs: many mods' flow patches would be pairs visited outside the bound)
-    let others: Vec<usize> = (0..uses.len()).filter(|&k| uses[k].patch.kind != PatchKind::Flow).collect();
+    // (links patches chain, so none of them conflicts: crate::xlink::apply)
+    let others: Vec<usize> =
+        (0..uses.len()).filter(|&k| !matches!(uses[k].patch.kind, PatchKind::Flow | PatchKind::Links)).collect();
     for (n, &j) in others.iter().enumerate() {
         for &i in &others[..n] {
             if uses[i].layer == uses[j].layer {
@@ -904,6 +1008,54 @@ mod tests {
 
     fn patch(text: &str) -> Patch {
         Patch::parse(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_links_op_reads_its_choice_of_its_own_sounds() {
+        let links = |op: &str| format!(r#"{{"target": "a.bslnk.zs", "links": [{op}]}}"#);
+        let p = patch(&links(r#"{"op": "fallback", "user": "A", "use": "B"}"#));
+        assert_eq!(p.ops[0].sounds, None, "none given: the default");
+        let p = patch(&links(
+            r#"{"op": "fallback", "user": "A", "use": "B", "own": "none", "voices": "theirs",
+                "keep": ["Swim*", "宝箱_Voice"], "drop": ["X"], "skip": ["Death_*"],
+                "map": {"Damage_*": "Vo_Damage", "Grunt": "Vo_Grunt"}}"#,
+        ));
+        let want = OwnSounds {
+            own: Own::None,
+            voices: Voices::Theirs,
+            keep: vec!["Swim*".into(), "宝箱_Voice".into()],
+            drop: vec!["X".into()],
+            skip: vec!["Death_*".into()],
+            map: vec![("Damage_*".into(), "Vo_Damage".into()), ("Grunt".into(), "Vo_Grunt".into())],
+        };
+        assert_eq!(p.ops[0].sounds.as_deref(), Some(&want));
+        let p = patch(&links(r#"{"op": "fallback", "user": "A", "use": "B", "drop": ["X"]}"#));
+        assert_eq!(p.ops[0].sounds.as_ref().map(|s| s.own), Some(Own::Moves), "own left out: moves");
+        assert_eq!(p.ops[0].sounds.as_ref().map(|s| s.voices), Some(Voices::Own), "voices left out: its own");
+        let p = patch(&links(r#"{"op": "fallback", "user": "A", "use": "B", "voices": "own"}"#));
+        assert_eq!(p.ops[0].sounds.as_ref().map(|s| s.voices), Some(Voices::Own), "voices alone: an op of its own");
+        for (op, why) in [
+            (r#""own": "some""#, "\"own\" is \"moves\""),
+            (r#""own": 1"#, "\"own\" is \"moves\""),
+            (r#""voices": "none""#, "\"voices\" is \"own\""),
+            (r#""voices": true"#, "\"voices\" is \"own\""),
+            (r#""keep": "X""#, "\"keep\" is a list"),
+            (r#""drop": [""]"#, "\"drop\" is a list"),
+            (r#""skip": "X""#, "\"skip\" is a list"),
+            (r#""keep": ["a\nb"]"#, "\"keep\" is a list"),
+            (r#""map": ["X"]"#, "\"map\" is an object"),
+            (r#""map": {"X": "Vo_*"}"#, "\"map\" is an object"),
+            (r#""map": {"": "Vo_X"}"#, "\"map\" is an object"),
+            (r#""map": {"X": 1}"#, "\"map\" is an object"),
+            (r#""loud": true"#, "op, user, use, own, voices, keep, drop, skip, map"),
+        ] {
+            let text = links(&format!(r#"{{"op": "fallback", "user": "A", "use": "B", {op}}}"#));
+            let e = Patch::parse(text.as_bytes()).unwrap_err().to_string();
+            assert!(e.contains(why), "{op}: {e}");
+        }
+        let many: Vec<String> = (0..=SOUND_NAMES_MAX).map(|i| format!("\"S{i}\"")).collect();
+        let text = links(&format!(r#"{{"op": "fallback", "user": "A", "use": "B", "keep": [{}]}}"#, many.join(",")));
+        assert!(Patch::parse(text.as_bytes()).is_err(), "more names than a list holds");
     }
 
     #[test]

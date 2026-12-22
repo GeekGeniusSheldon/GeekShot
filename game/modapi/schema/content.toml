@@ -362,6 +362,40 @@ export type ContentActorChange = {
   readonly holds?: ContentHolds;
   /** How far from the player it lives and is drawn. */
   readonly range?: ContentRange;
+  /** The game's actor whose sounds it plays (`Enemy_MiddleBoss_DarkLink`), its own for the moments that one has no
+   *  sound for; or which of its own it keeps beside them. Not with its SLink's `UserName`
+   *  (docs/modding/content.md#sounds-of-another-actor). */
+  readonly sounds?: string | ContentSounds;
+};
+/** A changed actor's sounds: another game actor's, and which of its own play beside them
+ *  (docs/modding/content.md#sounds-of-another-actor). */
+export type ContentSounds = {
+  /** The game's actor whose sounds it plays. */
+  readonly use: string;
+  /** Its own sounds: for the moments `use` has no sound for (`"moves"`, the default), for whatever `use` lacks by name,
+   *  both at once where the two name one moment differently (`"all"`), or only those `keep` names (`"none"`). */
+  readonly own?: "moves" | "all" | "none";
+  /** Its own voice lines (the sounds the game files in a voice group): where `own` plays its own sounds (`"own"`, the
+   *  default), or none of them, but those `keep` or `map` names (`"theirs"`): `use`'s voice lines play where it has
+   *  them, and (by `own: "moves"`) no two voices sound one moment. Its other sounds as `own` says. */
+  readonly voices?: "own" | "theirs";
+  /** Its own sound names played even where `use` sounds the moment (at most 256; `*` any run of characters); one
+   *  `use` plays itself at that moment plays once. */
+  readonly keep?: readonly string[];
+  /** Its own sound names never played (at most 256; `*` any run of characters); over `keep`. A sound that is a group
+   *  plays whole: name the group, not a member. */
+  readonly drop?: readonly string[];
+  /** Sound names of `use`'s that no trigger plays (at most 256; `*` any run of characters): `use`'s own moments, and
+   *  one of the actor's that would play it. For a sound of `use`'s that sounds wrong on this actor, such as Dark Link's
+   *  `Death_Omen` when adult Link lands after a knockdown. The game's code asking for one by name still plays it, and
+   *  so does a `map` entry naming it. */
+  readonly skip?: readonly string[];
+  /** Its own sounds played as one of `use`'s: each of its own sound names (`*` any run of characters) with the sound of
+   *  `use` it plays in their place (a name of one of `use`'s own sounds, not a member of a group), the first that takes
+   *  a name; at most 256. For its sounds `use` has under another name, such as the game's code asking for `Damage_S_01`
+   *  where `use` has `Vo_Damage_S`. Asked for by name it plays `use`'s sound; a moment of its own plays it as `own`
+   *  says. Not a dropped name, nor one `use` has itself; a sound `use` has not fails the change. */
+  readonly map?: { readonly [own: string]: string };
 };
 export type ContentFlag = {
   /** The mod's own name for it: a letter, then letters and digits, at most 24. A `bool64` flag's is the id of one of the
@@ -635,17 +669,19 @@ returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits."
 
 [[function]]
 name = "changeActor"
+features = ["content.changeActor.sounds"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
 doc = """Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, \
 its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes \
-(docs/modding/content.md#changing-the-games-actors). Not `change.actor`: `change` is the function that changes a \
-placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the \
+(docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what \
+that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function \
+that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the \
 log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is \
 changed in its `actor()`."""
 params = [
-  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range? }` \
+  { name = "def", type = "value", doc = """The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range?, sounds? }` \
 (docs/modding/content.md#changing-the-games-actors)""" },
 ]
 ts = "changeActor(def: ContentActorChange): string"

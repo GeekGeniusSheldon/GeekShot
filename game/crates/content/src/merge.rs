@@ -550,9 +550,55 @@ struct Step<'a, 'l, 'b> {
     /// The last packs [`Step::served_pack`] read, by their keys, at most
     /// [`UNPACKED_MAX`] bytes of them; a pack served anew leaves it.
     unpacked: RefCell<VecDeque<(String, Rc<Served>)>>,
+    /// The game's sound lists as patched and served, by the game version in their name ([`product`],
+    /// [`Step::record_lists`]): the sound links of that version apply a links op only where they hold its half
+    /// ([`SoundLists::holds`]; the lists are patched first), so a set never names sounds of archives it does not load.
+    /// Only the game's lists file counts ([`is_sound_lists`]): a copy elsewhere is not what the game loads, and a lists
+    /// member of a pack is put in later, by [`Step::write_packs`], which can still fail. (The other way is not held: a
+    /// lists op whose links half is not applied leaves the set loading archives it plays nothing of, memory alone.)
+    lists: BTreeMap<String, SoundLists>,
     /// The new actors that draw a mesh, or copy one that does, and have no pack ([`Step::new_packs`]): not added, nor
     /// the rows and placements the patches give them ([`Step::withhold`]).
     unmade: BTreeSet<String>,
+}
+
+/// The game's sound lists of one version as the merge patched and served them, for its sound links' ops.
+struct SoundLists {
+    /// The lists before their patches: what each set loaded in the game's file.
+    base: Document,
+    /// The lists as served.
+    made: Document,
+    /// The links ops (set, the set it uses) of the lists' patches: a links op none of them has is not applied.
+    ops: BTreeSet<(String, String)>,
+}
+
+impl SoundLists {
+    /// Whether these lists hold a links op's half: `set`'s lists in `then` (the lists before their patches, with the
+    /// links ops the sound links applied before this one: the used set as the links stand now) all in `user`'s as
+    /// served, and the lists' patches have the op.
+    fn holds(&self, then: &Document, user: &str, set: &str) -> bool {
+        self.ops.contains(&(user.to_owned(), set.to_owned()))
+            && crate::patch::sound_list_needs(then, set)
+                .is_some_and(|n| crate::patch::sound_list_holds(&self.made, user, n))
+    }
+}
+
+/// Whether `target` is the game's sound lists (`Sound/ResourceListPack/BarslistPack.Product.<n>.byml.zs`, that name
+/// exactly, the one the game loads): the one file whose patches let a links op apply to the sound links
+/// ([`Step::lists`]).
+fn is_sound_lists(target: &str) -> bool {
+    let key = layers::key(target);
+    let Some(rest) = key.strip_prefix("sound/resourcelistpack/barslistpack.product.") else { return false };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && &rest[digits..] == ".byml.zs"
+}
+
+/// The game version a sound file is of: the digits after `Product.` in its name (`slink2.Product.111.bslnk.zs`,
+/// `BarslistPack.Product.111.byml.zs`), empty when it has none.
+fn product(target: &str) -> String {
+    let name = leaf(target).to_ascii_lowercase();
+    name.find("product.")
+        .map_or_else(String::new, |i| name[i + "product.".len()..].chars().take_while(char::is_ascii_digit).collect())
 }
 
 /// The bytes the layers serve for a path, decoded, and the layer of its top copy (`None`: the game's own).
@@ -1721,8 +1767,9 @@ impl Step<'_, '_, '_> {
         format!("mods lower in the list put their own in: {}", each.join("; "))
     }
 
-    /// The patches of one target applied to `base` (a BYML document, a text archive or an event flow): the bytes
-    /// made, `None` when nothing applied. Says the conflicts and the ops that failed, and counts each file.
+    /// The patches of one target applied to `base` (a BYML document, a text archive, an event flow or the sound
+    /// links): the bytes made, `None` when nothing applied. Says the conflicts and the ops that failed, and counts each
+    /// file.
     fn apply(&mut self, target: &str, base: &[u8], reads: &[&Read], parts: &Parts) -> Option<Vec<u8>> {
         let uses: Vec<PatchUse<'_>> = reads
             .iter()
@@ -1731,10 +1778,18 @@ impl Step<'_, '_, '_> {
                 layer: i32::try_from(parts.patches[r.file].layer).unwrap_or(i32::MAX),
             })
             .collect();
-        // (the target's own header picks the applier: an event flow takes the flow patches, any other file the rest; a
-        // patch of the other kind fails alone, and the others still apply)
+        // (the target's own header picks the applier: an event flow takes the flow patches, the sound links the links
+        // patches, any other file the rest, the links patches too (the sound lists' half); a patch of another kind
+        // fails alone, and the others still apply)
         let flow = crate::evfl::is_flow(base);
-        let fits = |u: &PatchUse<'_>| (u.patch.kind == PatchKind::Flow) == flow;
+        let links = crate::xlink::is_sound_links(target, base);
+        // (a text archive is the file its texts patches name: a links patch has no half there)
+        let text_archive = !flow && !links && uses.iter().any(|u| u.patch.kind == PatchKind::Texts);
+        let fits = |u: &PatchUse<'_>| match u.patch.kind {
+            PatchKind::Flow => flow,
+            PatchKind::Links => !flow && !text_archive,
+            _ => !flow && !links,
+        };
         let index: Vec<usize> = (0..uses.len()).filter(|&i| fits(&uses[i])).collect();
         let fit: Vec<PatchUse<'_>> = index.iter().map(|&i| uses[i]).collect();
         let mut wrong: Vec<OpFailure> = Vec::new();
@@ -1744,6 +1799,13 @@ impl Step<'_, '_, '_> {
                     "{target} is an event flow: only flow patches apply to it ({} patches do not)",
                     u.patch.kind.key()
                 )
+            } else if links {
+                format!(
+                    "{target} is the sound links: only links patches apply to it ({} patches do not)",
+                    u.patch.kind.key()
+                )
+            } else if u.patch.kind == PatchKind::Links {
+                format!("{target} is a text archive: a links patch does not apply to it")
             } else {
                 format!("{target} is no event flow: a flow patch does not apply to it")
             };
@@ -1764,6 +1826,21 @@ impl Step<'_, '_, '_> {
             let mod_id = |layer: i32| usize::try_from(layer).map(names).unwrap_or_default();
             let out = crate::evfl::apply(base, &fit, &mod_id);
             (out.flow, out.failures)
+        } else if links {
+            // (each op judged by the lists as the links stand when it applies: the lists before their patches, with
+            // the links ops applied so far, in the links' own order)
+            let lists = self.lists.get(&product(target));
+            let then = RefCell::new(lists.map(|l| l.base.clone()));
+            let listed = |user: &str, set: &str| {
+                lists.zip(then.borrow().as_ref()).is_some_and(|(l, then)| l.holds(then, user, set))
+            };
+            let applied = |user: &str, set: &str| {
+                if let Some(then) = then.borrow_mut().as_mut() {
+                    crate::patch::apply_sound_list_op(then, user, set);
+                }
+            };
+            let out = crate::xlink::apply(base, &fit, &listed, &applied);
+            (out.links, out.failures)
         } else if texts {
             let out = text::apply(base, &fit, Tags::game());
             (out.archive, out.failures)
@@ -1925,13 +2002,23 @@ impl Step<'_, '_, '_> {
     /// in every pack that carries it. With `using_new`, the targets a patch uses a new actor in ([`Read::uses_new`]);
     /// without, the others.
     fn patches(&mut self, reads: &[Read], parts: &Parts, using_new: bool) {
+        let mut groups: Vec<(usize, usize)> = Vec::new();
         let mut at = 0;
         while at < reads.len() {
             let key = layers::key(&reads[at].patch.target);
             let end =
                 reads[at..].iter().position(|r| layers::key(&r.patch.target) != key).map_or(reads.len(), |n| at + n);
-            let group: Vec<&Read> = reads[at..end].iter().collect();
+            groups.push((at, end));
             at = end;
+        }
+        // (the links patches' sound lists before the sound links: an op applies to the links where the lists hold its
+        // half, Step::lists)
+        groups.sort_by_cached_key(|&(at, end)| {
+            let links = reads[at..end].iter().any(|r| r.patch.kind == PatchKind::Links);
+            !(links && !layers::key(&reads[at].patch.target).starts_with("slink2/"))
+        });
+        for (at, end) in groups {
+            let group: Vec<&Read> = reads[at..end].iter().collect();
             if group.iter().any(|r| r.uses_new) != using_new {
                 continue;
             }
@@ -1972,7 +2059,27 @@ impl Step<'_, '_, '_> {
         // (the made bytes too: a newer writer of the same patches, a check it now refuses, makes another file, never
         // the one an older version left in the cache)
         key = mix(key, &made);
-        self.serve(target, key, &made);
+        if self.serve(target, key, &made) {
+            self.record_lists(target, &base, &made, &kept);
+        }
+    }
+
+    /// The game's sound lists `made` (from `base`), served at `target`, kept for the sound links of their version
+    /// ([`Step::lists`]) with the links ops of `reads`. Whether an op's half is held is read from what was made, after
+    /// every patch of the file (a later one can take the names away again).
+    fn record_lists(&mut self, target: &str, base: &[u8], made: &[u8], reads: &[&Read]) {
+        if !is_sound_lists(target) {
+            return;
+        }
+        let ops: BTreeSet<(String, String)> = (reads.iter().filter(|r| r.patch.kind == PatchKind::Links))
+            .flat_map(|r| &r.patch.ops)
+            .filter_map(|op| Some((op.key.clone()?, op.value.as_ref()?.as_str()?.to_owned())))
+            .collect();
+        if ops.is_empty() {
+            return;
+        }
+        let (Ok(base), Ok(made)) = (Document::read(base), Document::read(made)) else { return };
+        self.lists.insert(product(target), SoundLists { base, made, ops });
     }
 
     fn patch_member(&mut self, member: &str, group: &[&Read], parts: &Parts) {
@@ -2017,6 +2124,7 @@ impl Step<'_, '_, '_> {
                 self.put(&pack, member, made.into(), true, None);
             }
         }
+        // (a member's lists are not kept for the links: Step::lists)
     }
 
     /// Every pack with members to put into it written again and served in its place.
@@ -2854,6 +2962,7 @@ pub fn merge(
         patched: BTreeSet::new(),
         build: rom.game_build(),
         unpacked: RefCell::new(VecDeque::new()),
+        lists: BTreeMap::new(),
         unmade: BTreeSet::new(),
     };
     // (kept with the table: removed while the layers are held, what was made of them goes too, Builder::drop_gone)
@@ -4276,6 +4385,351 @@ mod tests {
         assert_eq!(text(b"Boots_Name"), "Boots of Iron");
         assert_eq!(text(b"Boots_Caption"), "Lower wins.");
         assert!(file.get(b"Typo_Name").is_none(), "a label the file has not is not added");
+    }
+
+    #[test]
+    fn two_mods_links_patches_give_a_set_their_sounds_in_turn_and_a_byml_file_takes_none() {
+        use crate::xlink::tests::{C, U, link, made_up, shadow};
+        let target = "SLink2/slink2.Product.1.bslnk.zs";
+        let lists = "Sound/ResourceListPack/BarslistPack.Product.1.byml.zs";
+        let third = U { name: "Third", calls: vec![C("Swim", None, -1)], ..U::default() };
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), third]));
+        rom.game.insert("Param/A.bgyml".into(), byml(&[("Life", Node::Int(3))]));
+        let strings = |names: &[&str]| Node::Array(names.iter().map(|n| Node::string(n)).collect());
+        let set = |bars: &[&str], choices: &[&str]| {
+            let mut d = Dict::new();
+            d.insert("Bars", strings(bars));
+            if !choices.is_empty() {
+                d.insert("ChoiceAsset", strings(choices));
+            }
+            Node::Dict(d)
+        };
+        let mut table = Dict::new();
+        table.insert("Hero", set(&["Player.bars", "Hero.bars"], &["Hero_Step.casset.byml"]));
+        table.insert("Shadow", set(&["Enemy.bars", "Shadow.bars"], &["Shadow_Flip.casset.byml"]));
+        table.insert("Third", set(&["Enemy.bars", "Third.bars"], &[]));
+        rom.game.insert(lists.into(), byml(&[("BarslistTable", Node::Dict(table))]));
+        let mut parts = Parts::default();
+        // (with the first: a set with no line of its own, and a used set with none)
+        let more = r#", {"op": "fallback", "user": "Lonely", "use": "Shadow"}, {"op": "fallback", "user": "Hero", "use": "Nameless"}"#;
+        for (layer, set, more) in [(1, "Shadow", more), (2, "Third", "")] {
+            let text = format!(
+                r#"{{"target": "{lists}", "links": [{{"op": "fallback", "user": "Hero", "use": "{set}"}}{more}]}}"#
+            );
+            patch(&rom, &mut parts, layer, &format!("patches/{set}_lists.json"), &text);
+        }
+        patch(
+            &rom,
+            &mut parts,
+            1,
+            "patches/shadow.json",
+            r#"{"target": "SLink2/slink2.Product.1.bslnk.zs", "links": [
+                {"op": "fallback", "user": "Hero", "use": "Shadow", "own": "none", "keep": ["Climb"],
+                 "skip": ["Laugh"]}]}"#,
+        );
+        patch(
+            &rom,
+            &mut parts,
+            2,
+            "patches/third.json",
+            r#"{"target": "SLink2/slink2.Product.1.bslnk.zs", "links": [
+                {"op": "fallback", "user": "Hero", "use": "Third"}]}"#,
+        );
+        patch(
+            &rom,
+            &mut parts,
+            2,
+            "patches/wrong.json",
+            r#"{"target": "Param/A.bgyml", "links": [{"op": "fallback", "user": "Hero", "use": "Third"}]}"#,
+        );
+        let served = run(&rom, &parts, &[], &[target, "Param/A.bgyml", lists]);
+        let links = served[0].as_ref().expect("the sound links are made");
+        // (the first op's options reach the merge: its links as `fallback` makes them with those, not the default)
+        let opts = crate::patch::OwnSounds {
+            own: crate::patch::Own::None,
+            keep: vec!["Climb".into()],
+            skip: vec!["Laugh".into()],
+            ..crate::patch::OwnSounds::default()
+        };
+        let first = crate::xlink::fallback(&rom.game[target], "Hero", "Shadow", &opts).unwrap();
+        let plain = crate::xlink::fallback(&rom.game[target], "Hero", "Shadow", &crate::patch::OwnSounds::default());
+        assert_ne!(Some(&first), plain.as_ref().ok(), "the options make other links than the default");
+        let want = crate::xlink::fallback(&first, "Hero", "Third", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(links, &want, "the second mod's fallback on what the first made");
+        assert!(served[1].is_none(), "a links patch applies to no parameter file");
+        let table = field(served[2].as_ref().expect("the sound lists are made"), "BarslistTable");
+        let hero = table.get("Hero").cloned();
+        assert_eq!(
+            hero,
+            Some(set(
+                &["Player.bars", "Hero.bars", "Enemy.bars", "Shadow.bars", "Third.bars"],
+                &["Hero_Step.casset.byml", "Shadow_Flip.casset.byml"]
+            )),
+            "the set loads both sets' archives, each once, its own first"
+        );
+        assert_eq!(
+            table.get("Lonely").cloned(),
+            Some(set(&["Enemy.bars", "Shadow.bars"], &["Shadow_Flip.casset.byml"])),
+            "a set with no line of its own loads the archives of the set it uses"
+        );
+        assert!(table.get("Nameless").is_none(), "a used set with no line is not made one");
+    }
+
+    #[test]
+    fn a_links_op_applies_to_the_sound_links_only_where_it_applied_to_the_sound_lists() {
+        use crate::xlink::tests::{link, made_up, shadow};
+        let target = "SLink2/slink2.Product.1.bslnk.zs";
+        let lists = "Sound/ResourceListPack/BarslistPack.Product.1.byml.zs";
+        let table = |names: &[&str]| {
+            let mut t = Dict::new();
+            for n in names {
+                let mut d = Dict::new();
+                d.insert("Bars", Node::Array(vec![Node::string(&format!("{n}.bars"))]));
+                t.insert(*n, Node::Dict(d));
+            }
+            byml(&[("BarslistTable", Node::Dict(t))])
+        };
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert(lists.into(), table(&["Hero", "Shadow"]));
+        let mut parts = Parts::default();
+        let op = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"}]"#;
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        // (both halves apply)
+        let served = run(&rom, &parts, &[], &[target, lists]);
+        assert!(served[0].is_some() && served[1].is_some(), "both halves");
+        // (a mod lower in the list serves the sound lists whole: the lists' half is not used, nor the links')
+        rom.put("/mods/2/romfs/lists.byml", &table(&["Hero", "Shadow"]));
+        let served = run(&rom, &parts, &[(lists, 2, "/mods/2/romfs/lists.byml")], &[target, lists]);
+        assert_eq!((served[0].is_some(), served[1].is_some()), (false, false), "neither half");
+        // (a links patch of the sound links alone: refused, no half in the lists)
+        let mut alone = Parts::default();
+        patch(&rom, &mut alone, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        assert_eq!(run(&rom, &alone, &[], &[target])[0], None, "no lists half: the links' not applied");
+        // (an op that fails in the sound lists (Hero's line is no set of lists) while another applies: the links take
+        // the other alone)
+        let third = || crate::xlink::tests::U { name: "Third", ..shadow() };
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), third()]));
+        let mut t = Dict::new();
+        t.insert("Hero", Node::string("Hero.bars"));
+        for n in ["Shadow", "Third"] {
+            let mut d = Dict::new();
+            d.insert("Bars", Node::Array(vec![Node::string(&format!("{n}.bars"))]));
+            t.insert(n, Node::Dict(d));
+        }
+        rom.game.insert(lists.into(), byml(&[("BarslistTable", Node::Dict(t))]));
+        let ops = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"},
+                      {"op": "fallback", "user": "Shadow", "use": "Third"}]"#;
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {ops}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {ops}}}"#));
+        let served = run(&rom, &parts, &[], &[target]);
+        let want =
+            crate::xlink::fallback(&rom.game[target], "Shadow", "Third", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(served[0].as_deref(), Some(&want[..]), "Shadow's op alone");
+    }
+
+    #[test]
+    fn a_links_op_waits_for_the_sound_lists_to_be_served_as_a_file_of_their_own() {
+        use crate::xlink::tests::{link, made_up, shadow};
+        let target = "SLink2/slink2.Product.1.bslnk.zs";
+        let mut d = Dict::new();
+        for n in ["Hero", "Shadow"] {
+            let mut l = Dict::new();
+            l.insert("Bars", Node::Array(vec![Node::string(&format!("{n}.bars"))]));
+            d.insert(n, Node::Dict(l));
+        }
+        let table = byml(&[("BarslistTable", Node::Dict(d))]);
+        let op = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"}]"#;
+        // (the made sound lists cannot be written to the cache: the game's are served, and the links op not applied)
+        let lists = "Sound/ResourceListPack/BarslistPack.Product.1.byml.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert(lists.into(), table.clone());
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        rom.fail_write.set(true);
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+        assert!([target, lists].iter().all(|t| b.find(&layers::key(t)).is_none_or(|e| e.made().is_none())));
+        assert_eq!(out.counts[&1].patch_failed, 1, "the links op refused, not only its file unwritten");
+        // (the sound lists a member of a pack: put in by the packs' writing, after the links, so the links op waits)
+        let member = "Sound/Lists.byml";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert("Pack/Sound.pack.zs".into(), sarc::build(&[(member, &table)]).unwrap());
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{member}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        let served = run(&rom, &parts, &[], &[target, "Pack/Sound.pack.zs"]);
+        assert_eq!(served[0], None, "a member's lists: the links op not applied");
+        let pack = served[1].as_deref().expect("the lists member put in");
+        let members = sarc::Archive::read(pack).unwrap().members();
+        let put = members.iter().find(|m| m.name == member.as_bytes()).unwrap();
+        let doc = Document::read(put.data).unwrap();
+        let needs = crate::patch::sound_list_needs(&doc, "Shadow").unwrap();
+        assert!(crate::patch::sound_list_holds(&doc, "Hero", needs), "the member patched");
+        // (a mod lower in the list takes Hero's list away again in the same lists file: the links op not applied)
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert(lists.into(), table.clone());
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        let off = r#"[{"op": "remove", "path": "BarslistTable/Hero/Bars"}]"#;
+        patch(&rom, &mut parts, 2, "patches/off.json", &format!(r#"{{"target": "{lists}", "ops": {off}}}"#));
+        let served = run(&rom, &parts, &[], &[target, lists]);
+        assert!(served[1].is_some(), "the lists patched");
+        assert_eq!(served[0], None, "the names taken away again: the links op not applied");
+        // (the sound lists of another game version: they count for that version's sound links alone)
+        let other = "Sound/ResourceListPack/BarslistPack.Product.2.byml.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert(other.into(), table);
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{other}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        let served = run(&rom, &parts, &[], &[target, other]);
+        assert_eq!((served[0].is_some(), served[1].is_some()), (false, true), "Product.2's lists, Product.1's links");
+    }
+
+    #[test]
+    fn only_the_games_sound_lists_let_a_links_op_apply_each_op_by_what_it_needed_then() {
+        use crate::xlink::tests::{U, link, made_up, shadow};
+        let target = "SLink2/slink2.Product.1.bslnk.zs";
+        let lists = "Sound/ResourceListPack/BarslistPack.Product.1.byml.zs";
+        let table = |names: &[&str]| {
+            let mut t = Dict::new();
+            for n in names {
+                let mut d = Dict::new();
+                d.insert("Bars", Node::Array(vec![Node::string(&format!("{n}.bars"))]));
+                t.insert(*n, Node::Dict(d));
+            }
+            byml(&[("BarslistTable", Node::Dict(t))])
+        };
+        let third = || U { name: "Third", ..shadow() };
+        // (a copy of the lists, of the same version, at another path: patched, but no leave for the links)
+        let copy = "Mods/BarslistPack.Product.1.byml.zs";
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow()]));
+        rom.game.insert(lists.into(), table(&["Hero", "Shadow"]));
+        rom.game.insert(copy.into(), table(&["Hero", "Shadow"]));
+        let op = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"}]"#;
+        let mut parts = Parts::default();
+        patch(&rom, &mut parts, 1, "patches/copy.json", &format!(r#"{{"target": "{copy}", "links": {op}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {op}}}"#));
+        let served = run(&rom, &parts, &[], &[target, copy, lists]);
+        assert_eq!(served.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, false], "the copy alone");
+        // (Hero takes Shadow's sounds, then a mod lower in the list gives Shadow Third's: Hero needs Shadow's as they
+        // were, and both ops apply, in turn)
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), third()]));
+        rom.game.insert(lists.into(), table(&["Hero", "Shadow", "Third"]));
+        let mut parts = Parts::default();
+        for (layer, (user, set)) in [(1, ("Hero", "Shadow")), (2, ("Shadow", "Third"))] {
+            let op = format!(r#"[{{"op": "fallback", "user": "{user}", "use": "{set}"}}]"#);
+            for (name, t) in [("lists", lists), ("links", target)] {
+                patch(
+                    &rom,
+                    &mut parts,
+                    layer,
+                    &format!("patches/{name}.json"),
+                    &format!(r#"{{"target": "{t}", "links": {op}}}"#),
+                );
+            }
+        }
+        let served = run(&rom, &parts, &[], &[target]);
+        let hero =
+            crate::xlink::fallback(&rom.game[target], "Hero", "Shadow", &crate::patch::OwnSounds::default()).unwrap();
+        let want = crate::xlink::fallback(&hero, "Shadow", "Third", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(served[0].as_deref(), Some(&want[..]), "Hero's op, then Shadow's");
+        // (the same two ops, in the links in the other order: Shadow takes Third's sounds first, so Hero's op would
+        // play Third's, whose archives the lists (Hero's op first) never gave Hero: Hero's op not applied)
+        let mut parts = Parts::default();
+        let ops = |a: (&str, &str), b: (&str, &str)| {
+            format!(
+                r#"[{{"op": "fallback", "user": "{}", "use": "{}"}}, {{"op": "fallback", "user": "{}", "use": "{}"}}]"#,
+                a.0, a.1, b.0, b.1
+            )
+        };
+        let (hero_op, shadow_op) = (("Hero", "Shadow"), ("Shadow", "Third"));
+        let lists_ops = ops(hero_op, shadow_op);
+        let links_ops = ops(shadow_op, hero_op);
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {lists_ops}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {links_ops}}}"#));
+        let served = run(&rom, &parts, &[], &[target]);
+        let want =
+            crate::xlink::fallback(&rom.game[target], "Shadow", "Third", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(served[0].as_deref(), Some(&want[..]), "Shadow's op alone");
+        // (a links op refused leaves the lists Hero's op is judged by as they were: Shadow's op has no lists half, so
+        // Hero needs Shadow's own names alone, which the lists gave it: Hero's op applied)
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), third()]));
+        rom.game.insert(lists.into(), table(&["Hero", "Shadow", "Third"]));
+        let mut parts = Parts::default();
+        let lists_ops = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"}]"#;
+        let links_ops = ops(shadow_op, hero_op);
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {lists_ops}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {links_ops}}}"#));
+        let served = run(&rom, &parts, &[], &[target]);
+        let want =
+            crate::xlink::fallback(&rom.game[target], "Hero", "Shadow", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(served[0].as_deref(), Some(&want[..]), "Shadow's op refused, Hero's applied");
+        // (a links op the lists' patches have not, though the lists hold all it needs (Nameless has no line): not
+        // applied)
+        let nameless = || U { name: "Nameless", ..shadow() };
+        let mut rom = MemRom::default();
+        rom.game.insert(target.into(), made_up(&[link(), shadow(), nameless()]));
+        rom.game.insert(lists.into(), table(&["Hero", "Shadow"]));
+        let mut parts = Parts::default();
+        let lists_ops = r#"[{"op": "fallback", "user": "Hero", "use": "Shadow"}]"#;
+        let links_ops = ops(hero_op, ("Shadow", "Nameless"));
+        patch(&rom, &mut parts, 1, "patches/lists.json", &format!(r#"{{"target": "{lists}", "links": {lists_ops}}}"#));
+        patch(&rom, &mut parts, 1, "patches/links.json", &format!(r#"{{"target": "{target}", "links": {links_ops}}}"#));
+        let served = run(&rom, &parts, &[], &[target]);
+        let want =
+            crate::xlink::fallback(&rom.game[target], "Hero", "Shadow", &crate::patch::OwnSounds::default()).unwrap();
+        assert_eq!(served[0].as_deref(), Some(&want[..]), "Hero's op alone");
+        // (a name like the game's lists', but not theirs: no leave for the links either)
+        assert!(!is_sound_lists("Sound/ResourceListPack/BarslistPack.Product.1.extra.byml.zs"));
+        assert!(!is_sound_lists("Sound/ResourceListPack/BarslistPack.Product.3.byml"));
+        assert!(is_sound_lists("sound\\resourcelistpack\\BarslistPack.Product.111.byml.zs"));
+    }
+
+    #[test]
+    fn the_sound_lists_hold_an_op_when_every_name_of_the_used_sets_lists_is_in_the_sets() {
+        let line = |bars: Vec<Node>| {
+            let mut d = Dict::new();
+            d.insert("Bars", Node::Array(bars));
+            Node::Dict(d)
+        };
+        let lists = |hero: Option<Node>, shadow: Option<Node>| {
+            let mut t = Dict::new();
+            for (n, l) in [("Hero", hero), ("Shadow", shadow)] {
+                if let Some(l) = l {
+                    t.insert(n, l);
+                }
+            }
+            Document::read(&byml(&[("BarslistTable", Node::Dict(t))])).unwrap()
+        };
+        let holds = |d: &Document| {
+            crate::patch::sound_list_needs(d, "Shadow").is_some_and(|n| crate::patch::sound_list_holds(d, "Hero", n))
+        };
+        let s = |n: &str| Node::string(n);
+        // (every name in: holds; one missing, or no line of its own: not)
+        assert!(holds(&lists(Some(line(vec![s("H.bars"), s("S.bars")])), Some(line(vec![s("S.bars")])))));
+        assert!(!holds(&lists(Some(line(vec![s("H.bars")])), Some(line(vec![s("S.bars")])))));
+        assert!(!holds(&lists(None, Some(line(vec![s("S.bars")])))));
+        // (a used set with no line has nothing to load; a name that is no string is not one, as the lists' patch has it)
+        assert!(holds(&lists(Some(line(vec![s("H.bars")])), None)));
+        assert!(holds(&lists(Some(line(vec![s("H.bars")])), Some(line(vec![Node::Int(3)])))));
+        // (no BarslistTable: not)
+        assert!(!holds(&Document::read(&byml(&[("Other", Node::Int(1))])).unwrap()));
     }
 
     #[test]

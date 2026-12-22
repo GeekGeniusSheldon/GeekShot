@@ -270,6 +270,8 @@ mod tests {
             game_data_list: None,
             pouch_table: None,
             files: None,
+            sound_links: None,
+            sound_lists: None,
         };
         c.outputs(&g).unwrap().into_iter().map(|o| (o.path, o.file)).collect()
     }

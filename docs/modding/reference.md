@@ -4476,7 +4476,7 @@ Changes one of the game's own placements in a map: its actor (what is placed the
 changeActor(def: value) -> string
 ```
 
-Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
+Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
 
 | | |
 |---|---|
@@ -4484,7 +4484,7 @@ Changes one of the game's own actors: `actor()`'s kit (a model, a skin, componen
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.changeActor` |
-| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range? }` (docs/modding/content.md#changing-the-games-actors) |
+| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
 | Returns | `string`: The actor's name, as given. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -10573,6 +10573,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.alias` | function |
 | `content.change` | function |
 | `content.changeActor` | function |
+| `content.changeActor.sounds` | option |
 | `content.flag` | function |
 | `content.flag.saved` | option |
 | `content.item` | function |

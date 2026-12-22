@@ -11,8 +11,9 @@ use crate::json::{self, Json};
 
 const VECTORS: &str = include_str!("../../vectors/content.json");
 
-/// The case's game models by name, and no other game file.
-struct Models<'a>(&'a [(String, Json)]);
+/// The case's game models by name, its actors' sound sets (`soundSets`: a set's name, or null for an actor with none;
+/// an actor not named has the set of its name), and no other game file.
+struct Models<'a>(&'a [(String, Json)], &'a [(String, Json)]);
 
 impl GameFiles for Models<'_> {
     fn model_of(&self, name: &str) -> Result<GameModel, String> {
@@ -39,6 +40,13 @@ impl GameFiles for Models<'_> {
 
     fn plays(&self, _animations: &[String], _clips: &[&str]) -> bool {
         true
+    }
+    fn sound_set(&self, actor: &str) -> Result<String, String> {
+        match self.1.iter().find(|(k, _)| k == actor).map(|(_, v)| v.as_str()) {
+            None => Ok(actor.to_owned()),
+            Some(Some(set)) => Ok(set.to_owned()),
+            Some(None) => Err(format!("{actor} has no sound set")),
+        }
     }
 }
 
@@ -87,7 +95,10 @@ fn the_vectors() {
         let table = |t: &str| tables.and_then(|x| x.get(t)).and_then(Json::as_str);
         let mals: Vec<&str> =
             game.get("mals").and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect();
-        let models = Models(game.get("models").and_then(Json::as_object).unwrap_or_default());
+        let models = Models(
+            game.get("models").and_then(Json::as_object).unwrap_or_default(),
+            game.get("soundSets").and_then(Json::as_object).unwrap_or_default(),
+        );
         let g = Game {
             mals: &mals,
             actor_info: table("ActorInfo"),
@@ -95,6 +106,8 @@ fn the_vectors() {
             pouch_actor_info: table("PouchActorInfo"),
             game_data_list: game.get("flags").and_then(Json::as_str),
             pouch_table: None,
+            sound_links: game.get("soundLinks").and_then(Json::as_str),
+            sound_lists: game.get("soundLists").and_then(Json::as_str),
             files: Some(&models),
         };
         let want_error = case.get("outputsError").and_then(Json::as_str);

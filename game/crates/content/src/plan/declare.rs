@@ -811,12 +811,12 @@ fn modelof_ok(d: &Json) -> R<String> {
     Ok(of.to_owned())
 }
 
-/// A changed game actor (`{ actor, model, skin, components, add, remove, rows, animations }`: actor()'s kit on the
-/// game's own actor's pack, under its own name); `own_id`: the stage's own for it, "C" and the FNV-1a 32 of the actor's
-/// name.
+/// A changed game actor (`{ actor, model, skin, components, add, remove, rows, animations, sounds }`: actor()'s kit on
+/// the game's own actor's pack, under its own name, and another's sounds); `own_id`: the stage's own for it, "C" and
+/// the FNV-1a 32 of the actor's name.
 fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     const KNOWN: &[&str] =
-        &["actor", "model", "skin", "components", "add", "remove", "rows", "animations", "holds", "range"];
+        &["actor", "model", "skin", "components", "add", "remove", "rows", "animations", "holds", "range", "sounds"];
     let what = "a changed actor";
     only(d, KNOWN, what)?;
     let Some(actor) = str_field(d, "actor").filter(|a| game_name_ok(a)) else {
@@ -834,7 +834,7 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     if count(d) < 2 {
         bail!(
             "a changed actor changes something: \"model\", \"skin\", \"components\", \"add\", \"remove\", \"rows\", \
-             \"animations\", \"holds\" or \"range\""
+             \"animations\", \"holds\", \"range\" or \"sounds\""
         );
     }
     model_named_ok(c, d, what)?;
@@ -845,8 +845,113 @@ fn change_actor_ok(c: &Content, d: &Json, own_id: &mut String) -> R<String> {
     rows_ok(d, what, true, "ActorInfo, GameActorInfo or PouchActorInfo")?;
     holds_ok(c, d, what)?;
     range_ok(d, what)?;
+    sounds_ok(d, actor)?;
     *own_id = id;
     Ok(actor.to_owned())
+}
+
+/// The game's actor a changed actor's `sounds` plays the sound set of: `sounds` itself, or its `"use"`.
+pub(super) fn sounds_use(d: &Json) -> Option<&str> {
+    let v = d.get("sounds")?;
+    v.as_str().or_else(|| str_field(v, "use"))
+}
+
+/// A changed actor's `sounds`: the game's actor whose sound set it plays, its own set's sounds where that one has none,
+/// or `{ use, own?, voices?, keep?, drop?, skip?, map? }`, which of its own it keeps, which of the other's no trigger
+/// plays, and which of its own it plays as the other's sounds
+/// (`docs/modding/content.md#sounds-of-another-actor`).
+fn sounds_ok(d: &Json, actor: &str) -> R {
+    let Some(v) = d.get("sounds") else { return Ok(()) };
+    if let Some(m) = v.as_object() {
+        let known = ["use", "own", "voices", "keep", "drop", "skip", "map"];
+        if let Some((k, _)) = m.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+            bail!(
+                "{actor}'s \"sounds\" has \"use\", \"own\", \"voices\", \"keep\", \"drop\", \"skip\" and \"map\", \
+                 not \"{}\"",
+                cut(k, 40)
+            );
+        }
+        if v.get("voices").is_some_and(|o| o.as_str().and_then(crate::patch::Voices::of).is_none()) {
+            bail!(
+                "{actor}'s \"sounds\": \"voices\" is \"own\" (its own voice lines where its own sounds play) or \
+                 \"theirs\" (only the other's voice lines, but those \"keep\" or \"map\" names)"
+            );
+        }
+        let map_ok = |l: &Json| {
+            l.as_object().is_some_and(|o| {
+                o.len() <= crate::patch::SOUND_NAMES_MAX
+                    && o.iter().all(|(k, t)| {
+                        crate::patch::sound_name_ok(k)
+                            && t.as_str().is_some_and(|t| crate::patch::sound_name_ok(t) && !t.contains('*'))
+                    })
+            })
+        };
+        if v.get("map").is_some_and(|l| !map_ok(l)) {
+            bail!(
+                "{actor}'s \"sounds\": \"map\" is an object of at most {} of its own sound names (`*` any run of \
+                 characters), each with the sound of \"use\" it plays in their place (a name, no `*`; `sounds(actor)` \
+                 lists an actor's)",
+                crate::patch::SOUND_NAMES_MAX
+            );
+        }
+        if v.get("own").is_some_and(|o| o.as_str().and_then(crate::patch::Own::of).is_none()) {
+            bail!(
+                "{actor}'s \"sounds\": \"own\" is \"moves\" (its own sounds for the moments the other has none for), \
+                 \"all\" (for every trigger the other lacks, both may play at once) or \"none\""
+            );
+        }
+        for k in ["keep", "drop", "skip"] {
+            let names_ok = |l: &Json| {
+                l.as_array().is_some_and(|a| {
+                    a.len() <= crate::patch::SOUND_NAMES_MAX
+                        && a.iter().all(|x| x.as_str().is_some_and(crate::patch::sound_name_ok))
+                })
+            };
+            if v.get(k).is_some_and(|l| !names_ok(l)) {
+                bail!(
+                    "{actor}'s \"sounds\": \"{k}\" is a list of at most {} sound names (`*` any run of characters; \
+                     `sounds(actor)` lists an actor's)",
+                    crate::patch::SOUND_NAMES_MAX
+                );
+            }
+        }
+    }
+    let Some(of) = sounds_use(d).filter(|s| game_name_ok(s)) else {
+        bail!(
+            "a changed actor's \"sounds\" is the game's actor whose sounds it plays (letters, digits and _), or \
+             {{ use, own?, voices?, keep?, drop?, skip?, map? }}"
+        );
+    };
+    if names_a_word(of) {
+        bail!("{actor}'s \"sounds\": {of} is a mod's actor, which has the sounds of the game's actor it copies");
+    }
+    if of == actor {
+        bail!("{actor}'s \"sounds\" names another actor than itself");
+    }
+    // (the sound set its SLink names: one in place of its own, none of its own kept; "sounds" keeps it, so the SLink
+    // stays the game's: its UserName unchanged (by any spelling of its path), the component neither replaced by a file
+    // or another actor's, added, nor removed)
+    let is_slink = |r: &str| r == "SLink" || r == "SLinkRef";
+    let names_user = |v: &Json| {
+        v.as_object().is_none_or(|m| {
+            m.iter().any(|(k, _)| {
+                let k = k.trim_start_matches('/');
+                k == "UserName" || k.starts_with("UserName/")
+            })
+        })
+    };
+    let changed = (d.get("components").and_then(Json::as_object))
+        .is_some_and(|m| m.iter().any(|(k, v)| is_slink(k) && names_user(v)));
+    let list = |f: &str| d.get(f).and_then(Json::as_array).unwrap_or_default();
+    let removed = list("remove").iter().any(|x| x.as_str().is_some_and(is_slink));
+    let added = list("add").iter().any(|a| str_field(a, "ref").is_some_and(is_slink));
+    if changed || removed || added {
+        bail!(
+            "{actor}: \"sounds\" or its SLink's UserName changed, or the SLink replaced, added or removed, not both \
+             (\"sounds\" plays {of}'s and keeps its own for what {of}'s has none of)"
+        );
+    }
+    Ok(())
 }
 
 fn number_list(v: Option<&Json>, n: usize) -> bool {

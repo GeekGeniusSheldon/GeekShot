@@ -1,6 +1,7 @@
 //! Applying patches to a BYML document: the keys' ops by path, a table's rows, a map's placements and rails and the
-//! flag list's new entries (`host/mod_patch.c`'s `mod_patch_apply` and the `apply_*` functions). A texts patch's ops
-//! apply to a text archive instead ([`crate::text`]): here each fails. Every reason is the C's (the rails' are new).
+//! flag list's new entries (`host/mod_patch.c`'s `mod_patch_apply` and the `apply_*` functions), and a links patch's
+//! fallbacks in the sound lists. A texts patch's ops apply to a text archive instead ([`crate::text`]): here each
+//! fails. Every reason is the C's (the rails' and the links' are new).
 
 use super::parse::{POINT_NUMBERS, POINT_VECTORS, hash_text, split_path};
 use super::value::{Num, Value};
@@ -144,6 +145,7 @@ fn bare(op: &PatchOp) -> PatchOp {
         select: None,
         relative: op.relative,
         raw: op.raw.clone(),
+        sounds: op.sounds.clone(),
     }
 }
 
@@ -221,7 +223,7 @@ fn selects(sel: &Select, item: &Node, name: Option<&[u8]>) -> bool {
 }
 
 /// `name` matched by `pat`, a `*` of it any run of bytes.
-fn glob(pat: &[u8], name: &[u8]) -> bool {
+pub(crate) fn glob(pat: &[u8], name: &[u8]) -> bool {
     let (mut p, mut n) = (0, 0);
     // (the last '*' seen, and where in the name it took up to)
     let mut star: Option<(usize, usize)> = None;
@@ -298,6 +300,7 @@ fn apply_op(doc: &mut Document, p: &Patch, op: &PatchOp, copied: &mut usize) -> 
         PatchKind::Placements => apply_place(doc, op),
         PatchKind::Texts => Err("a text's op applies to a text archive, not to BYML"),
         PatchKind::Flow => Err("a flow's op applies to an event flow, not to BYML"),
+        PatchKind::Links => apply_sound_list(doc, op),
         PatchKind::Flags => apply_flag(doc, op),
         PatchKind::Rails => apply_rail(doc, op),
         PatchKind::Keys => {
@@ -1186,6 +1189,90 @@ fn entry_hash(e: &Node) -> Option<u32> {
         Node::Int(h) => Some(*h as u32),
         _ => None,
     }
+}
+
+/// A links op on the sound lists (`Sound/ResourceListPack/BarslistPack.*.byml.zs`): the set it changes (its key) loads
+/// the archives and choice assets of the set it uses (its value) too, each of that set's lists' names it has not added
+/// at its list's end. A set with no line of its own gets one (the archives of the set it uses, then, are all it
+/// loads); a used set with no line has no archive to add. Either way the sound links' half, [`crate::xlink`]'s, finds
+/// the archives its calls play loaded.
+fn apply_sound_list(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
+    let (Some(user), Some(set)) = (op.key.as_deref(), op.value.as_ref().and_then(crate::json::Json::as_str)) else {
+        return Err("a links op names a set and the set it uses");
+    };
+    sound_list_fallback(doc, user, set)
+}
+
+/// The sound lists `doc` with `user`'s set loading `set`'s archives too: each of `set`'s lists' names it has not added
+/// at the end of its own list.
+fn sound_list_fallback(doc: &mut Document, user: &str, set: &str) -> Result<(), Why> {
+    const NOT_LISTS: Why = "the file is neither the sound links nor the sound lists (a BarslistTable)";
+    let table = doc.root.as_mut().and_then(|r| r.get_mut("BarslistTable")).and_then(Node::as_dict_mut);
+    let table = table.ok_or(NOT_LISTS)?;
+    let Some(used) = table.get(set) else { return Ok(()) };
+    let used = used.as_dict().ok_or("the set it uses is not a set of lists")?.clone();
+    if table.get(user).is_none() {
+        table.insert(user, Node::Dict(crate::byml::Dict::new()));
+    }
+    let own = table.get_mut(user).and_then(Node::as_dict_mut).ok_or("the set is not a set of lists")?;
+    // (each of its lists the other set has is a list, or the op changes nothing)
+    if used
+        .iter()
+        .any(|(name, list)| list.as_array().is_some() && own.get(name).is_some_and(|n| n.as_array().is_none()))
+    {
+        return Err("the set's list is not a list");
+    }
+    for (name, list) in used.iter() {
+        let Some(names) = list.as_array() else { continue };
+        if own.get(name).is_none() {
+            own.insert(name, Node::Array(Vec::new()));
+        }
+        let mine = own.get_mut(name).and_then(Node::as_array_mut).ok_or("the set's list is not a list")?;
+        for n in names {
+            if matches!(n, Node::String(_)) && !mine.contains(n) {
+                mine.push(n.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The sound lists' table of `doc` (its `BarslistTable`), `None` when it has none.
+fn sound_table(doc: &Document) -> Option<&Dict> {
+    doc.root.as_ref().and_then(|r| r.get("BarslistTable")).and_then(Node::as_dict)
+}
+
+/// What a links op of `set` needs the set it changes to load, as the sound lists `doc` stand when it applies: `set`'s
+/// lists (`Some(None)`: `set` has no line, nothing to load, as [`apply_sound_list`] leaves it), `None` when `doc` is
+/// no sound lists or `set`'s line no set of lists.
+#[must_use]
+pub fn sound_list_needs<'a>(doc: &'a Document, set: &str) -> Option<Option<&'a Dict>> {
+    match sound_table(doc)?.get(set) {
+        None => Some(None),
+        Some(line) => line.as_dict().map(Some),
+    }
+}
+
+/// A links op (`user`'s set given `set`'s sounds) applied to the sound lists `doc` alone ([`apply_sound_list`]):
+/// whether it applied.
+pub fn apply_sound_list_op(doc: &mut Document, user: &str, set: &str) -> bool {
+    sound_list_fallback(doc, user, set).is_ok()
+}
+
+/// Whether the sound lists `doc` hold what a links op needs `user` to load ([`sound_list_needs`]): every name of each
+/// of the needed lists in `user`'s list of the same name. Read from the lists as made, so a later patch that took the
+/// names away again counts.
+#[must_use]
+pub fn sound_list_holds(doc: &Document, user: &str, needs: Option<&Dict>) -> bool {
+    let Some(table) = sound_table(doc) else { return false };
+    let Some(used) = needs else { return true };
+    let own = table.get(user).and_then(Node::as_dict);
+    used.iter().all(|(name, list)| {
+        let mine = own.and_then(|o| o.get(name)).and_then(Node::as_array);
+        list.as_array().is_none_or(|names| {
+            names.iter().filter(|n| matches!(n, Node::String(_))).all(|n| mine.is_some_and(|m| m.contains(n)))
+        })
+    })
 }
 
 fn apply_flag(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {

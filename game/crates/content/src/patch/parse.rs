@@ -134,6 +134,7 @@ fn new_op(op: OpKind) -> PatchOp {
         select: None,
         relative: None,
         raw: None,
+        sounds: None,
     }
 }
 
@@ -765,6 +766,104 @@ fn params_numbers(flow: &[Value]) -> Vec<Option<Why>> {
         .collect()
 }
 
+/// A links op: `{"op": "fallback", "user": <set>, "use": <set>, "own"?, "voices"?, "keep"?, "drop"?, "skip"?, "map"?}`,
+/// the set `user` playing the sounds of the set `use`, its own where that set has none ([`crate::xlink`],
+/// [`super::OwnSounds`]). Its key is the set changed, its value the set it uses.
+fn read_links_op(o: &Value) -> Result<PatchOp, Why> {
+    keys_only(
+        o,
+        &["op", "user", "use", "own", "voices", "keep", "drop", "skip", "map"],
+        "op, user, use, own, voices, keep, drop, skip, map",
+    )?;
+    if o.get("op").and_then(Value::as_str) != Some("fallback") {
+        return Err("a links op is \"fallback\" (a sound set given another's sounds, its own where that set has none)"
+            .to_owned());
+    }
+    let set = o.get("use").filter(|v| v.as_str().is_some_and(|s| name_ok(s, KEY_MAX)));
+    let (Some(user), Some(set)) = (name_at(o, "user"), set) else {
+        return Err("a fallback op names its \"user\" (the sound set changed) and \"use\" (the set whose sounds it \
+                    plays), each a sound set's name"
+            .to_owned());
+    };
+    if Some(user) == set.as_str() {
+        return Err("a fallback op's \"use\" is another set than its \"user\"".to_owned());
+    }
+    let mut op = new_op(OpKind::Set);
+    set_value(&mut op, set);
+    key_path(&mut op, user, None)?;
+    op.sounds = own_sounds(o)?.map(Box::new);
+    Ok(op)
+}
+
+/// A links op's `"own"`, `"voices"`, `"keep"`, `"drop"`, `"skip"` and `"map"` (`None` when it has none of them).
+fn own_sounds(o: &Value) -> Result<Option<super::OwnSounds>, Why> {
+    if ["own", "voices", "keep", "drop", "skip", "map"].iter().all(|k| o.get(k).is_none()) {
+        return Ok(None);
+    }
+    let own = match o.get("own") {
+        None => super::Own::default(),
+        Some(v) => v.as_str().and_then(super::Own::of).ok_or_else(|| {
+            "a fallback op's \"own\" is \"moves\" (its own sounds for the moments the used set has none for), \"all\" \
+             (for every trigger it lacks) or \"none\""
+                .to_owned()
+        })?,
+    };
+    let voices = match o.get("voices") {
+        None => super::Voices::default(),
+        Some(v) => v.as_str().and_then(super::Voices::of).ok_or_else(|| {
+            "a fallback op's \"voices\" is \"own\" (its own voice lines as \"own\" plays its sounds) or \"theirs\" \
+             (only the used set's, but those \"keep\" or \"map\" names)"
+                .to_owned()
+        })?,
+    };
+    let names = |k: &str| -> Result<Vec<String>, Why> {
+        let Some(v) = o.get(k) else { return Ok(Vec::new()) };
+        let bad = || {
+            format!(
+                "a fallback op's \"{k}\" is a list of at most {} sound names (1 to {KEY_MAX} bytes each, no control \
+                 character; `*` stands for any run of characters)",
+                super::SOUND_NAMES_MAX
+            )
+        };
+        let Value::Arr(items) = v else { return Err(bad()) };
+        if items.len() > super::SOUND_NAMES_MAX {
+            return Err(bad());
+        }
+        (items.iter())
+            .map(|x| match x {
+                Value::Str(s) if super::sound_name_ok(s) => Ok(s.clone()),
+                _ => Err(bad()),
+            })
+            .collect()
+    };
+    let map = match o.get("map") {
+        None => Vec::new(),
+        Some(v) => {
+            let bad = || {
+                format!(
+                    "a fallback op's \"map\" is an object of at most {} of its own sound names (`*` any run of \
+                     characters), each with the used set's sound it plays in its place (a name, no `*`), 1 to \
+                     {KEY_MAX} bytes each, no control character",
+                    super::SOUND_NAMES_MAX
+                )
+            };
+            let Value::Obj(m) = v else { return Err(bad()) };
+            if m.len() > super::SOUND_NAMES_MAX {
+                return Err(bad());
+            }
+            (m.iter())
+                .map(|(k, t)| match t {
+                    Value::Str(t) if super::sound_name_ok(k) && super::sound_name_ok(t) && !t.contains('*') => {
+                        Ok((k.clone(), t.clone()))
+                    }
+                    _ => Err(bad()),
+                })
+                .collect::<Result<_, _>>()?
+        }
+    };
+    Ok(Some(super::OwnSounds { own, voices, keep: names("keep")?, drop: names("drop")?, skip: names("skip")?, map }))
+}
+
 /// A texts op.
 fn read_text_op(o: &Value) -> Result<PatchOp, Why> {
     keys_only(o, &["op", "label", "text"], "op, label, text")?;
@@ -966,7 +1065,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
     let line = 1 + text.iter().filter(|&&c| c == b'\n').count();
     let file = |why: String| PatchError::File { line, why };
     let Value::Obj(m) = &root else { return Err(file("the file is not one JSON object".to_owned())) };
-    const KNOWN: [&str; 12] = [
+    const KNOWN: [&str; 13] = [
         "target",
         "ops",
         "rows",
@@ -975,6 +1074,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         "flags",
         "rails",
         "flow",
+        "links",
         "column",
         "file",
         "create",
@@ -983,8 +1083,8 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
     for (k, _) in m {
         if !allowed(k, &KNOWN) {
             return Err(file(format!(
-                "the key \"{}\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file, create or \
-                 replace",
+                "the key \"{}\" is not target, ops, rows, placements, texts, flags, rails, flow, links, column, file, \
+                 create or replace",
                 cut(k, 60)
             )));
         }
@@ -997,10 +1097,13 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         PatchKind::Flags,
         PatchKind::Rails,
         PatchKind::Flow,
+        PatchKind::Links,
     ];
     let present: Vec<PatchKind> = kinds.into_iter().filter(|k| root.get(k.key()).is_some()).collect();
     if present.len() > 1 {
-        return Err(file("one kind of ops a file: ops, rows, placements, texts, flags, rails or flow".to_owned()));
+        return Err(file(
+            "one kind of ops a file: ops, rows, placements, texts, flags, rails, flow or links".to_owned(),
+        ));
     }
     let kind = present.first().copied().unwrap_or(PatchKind::Keys);
     let ops = root.get(kind.key());
@@ -1062,6 +1165,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
             PatchKind::Flags => read_flag_op(o),
             PatchKind::Rails => read_rail_op(o),
             PatchKind::Flow => read_flow_op(o),
+            PatchKind::Links => read_links_op(o),
         }
         .map_err(|why| PatchError::Op { op: i + 1, why })?;
         if let Some(Some(why)) = numbers.get(i) {
@@ -1185,12 +1289,12 @@ mod tests {
         assert_eq!(err("[1]"), "line 1: the file is not one JSON object");
         assert_eq!(
             err("{\"target\": \"a\",\n \"x\": 1}"),
-            "line 2: the key \"x\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file, create or \
-             replace"
+            "line 2: the key \"x\" is not target, ops, rows, placements, texts, flags, rails, flow, links, column, file, \
+             create or replace"
         );
         assert_eq!(
             err(r#"{"target": "a", "ops": [], "rows": []}"#),
-            "line 1: one kind of ops a file: ops, rows, placements, texts, flags, rails or flow"
+            "line 1: one kind of ops a file: ops, rows, placements, texts, flags, rails, flow or links"
         );
         assert_eq!(err(r#"{"target": "/a", "ops": [1]}"#).split(':').next(), Some("line 1"));
         assert_eq!(
