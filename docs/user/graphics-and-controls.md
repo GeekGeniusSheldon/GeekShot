@@ -380,9 +380,13 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   distances and grass renderer. Reset to recommended follows the quality tier. Restore original also resets the hidden Longshot sliders to Balanced.
 - **Auto (this PC)** chooses for the PC it runs on: the memory tier from the card's video memory (Minimum on an
   integrated GPU, a Steam Deck or a card without mesh shaders), DLSS on an NVIDIA RTX card or FSR 4 on an AMD RDNA 4 card (RX 9000)
-  where the build has them. Each tier carries its own **Render resolution** with it, on the game's own upscaler: Minimum
-  50%, Low 75%, and Balanced, High and Ultra 100%. An RTX or RDNA 4 card that gets its hardware upscaler gets that
-  upscaler's own share instead (Low: Performance at 50%, Balanced: 58%, High and up: 67%). Half is the floor, and the
+  where the build has them. An integrated GPU on a PC that reports 4 CPU threads or fewer (not a Steam Deck) gets
+  **Upscaler** Off at 33%, since the game's own upscaler has no 33% step and would run 50%. A PC already on Auto keeps its
+  old choice until Auto chooses again, which it does by itself when the card or the screen changes; to get this one now,
+  set another preset and back to **Auto (this PC)**. Each tier carries its own **Render resolution** with it, on the game's
+  own upscaler: Minimum 50%, Low 75%, and Balanced, High and Ultra 100%. An RTX or RDNA 4 card that gets its hardware
+  upscaler gets that upscaler's own share instead (Low: Performance at 50%, Balanced: 58%, High and up: 67%). The game's
+  own upscaler has a 50% floor (Off at 33% on a 4-thread integrated GPU is the one exception), and the
   reason is the cost of pixels: on an integrated GPU or a card without mesh shaders, what a frame pays for is usually the
   pixels it has to fill, and half of each side is a quarter of them. The floor is deliberately low because Auto has to be
   safe on a PC it has never seen: on an Intel i3-1115G4's integrated graphics, even Minimum's 50% measured 60 to 220 ms of
