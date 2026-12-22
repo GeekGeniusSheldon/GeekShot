@@ -80,6 +80,7 @@ unsigned full_size_logs = 0;
 struct {
     VkPhysicalDevice physical{};
     bool hdr = false;
+    bool vrs = false;
 } dev;
 struct {
     int hdr = 0;
@@ -183,6 +184,13 @@ bool movie_upscale(VkCommandBuffer, uint64_t, uint64_t, Texture *) {
 }
 static bool framegen_on() { return false; }
 static bool temporal_note_scene_upscale(bool, const Texture *, const Texture *, uint32_t) { std::abort(); }
+unsigned vrs_notes = 0;
+bool vrs_noted_known = false;
+const Texture *vrs_noted_in = nullptr, *vrs_noted_out = nullptr;
+uint32_t vrs_noted_level = 99;
+static void vrs_note_upscale_pair(bool known, const Texture *in, const Texture *out, uint32_t level) {
+    vrs_notes++, vrs_noted_known = known, vrs_noted_in = in, vrs_noted_out = out, vrs_noted_level = level;
+}
 enum class ViewUse { Sample, Storage };
 VkImageView texture_view(Texture *t, const nvn_tex *, const nvn_view *v, VkImageViewType type,
                          ViewUse use, VkFormat *f, VkFormat forced = VK_FORMAT_UNDEFINED) {
@@ -369,8 +377,17 @@ static int run_case(const std::string &mode) {
         } else {
             dispatch_key = 0x0775215f8da720e6ull;
         }
+        dev.vrs = true;
         dispatch_stub_branch((VkCommandBuffer)5, state, &prog, false);
         assert(st_dispatches == 1);
+        const bool want_vrs_known = mode != "finish-movie";
+        if (vrs_notes != 1 || vrs_noted_known != want_vrs_known || vrs_noted_in != &src || vrs_noted_out != &dst ||
+            vrs_noted_level != 0) {
+            printf("RED: %s: vrs_note_upscale_pair (calls=%u known=%d in=%p out=%p level=%u), want known=%d\n",
+                   mode.c_str(), vrs_notes, (int)vrs_noted_known, (const void *)vrs_noted_in, (const void *)vrs_noted_out,
+                   vrs_noted_level, (int)want_vrs_known);
+            return 13;
+        }
         const unsigned want_takes = mode == "finish-movie" ? 0u : 1u;
         const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine") ? 1u : 0u;
         if (world_layer_calls != want_takes || sharpen_calls != want_takes ||

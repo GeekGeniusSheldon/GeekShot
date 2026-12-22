@@ -147,6 +147,9 @@ struct Device {
     std::atomic<bool> coopmat_ready{false};   // (coopmat_init finished: mma_* and left_out_path are final)
     bool float_atomic_add = false;   // (longshot) VK_EXT_shader_atomic_float's shaderBufferFloat32AtomicAdd: the translator's float adds
     bool eds3_polygon = false, eds3_clamp = false, eds3_blend = false, eds3_a2c = false;
+    bool vrs = false;   // (VK_KHR_fragment_shading_rate pipelineFragmentShadingRate, kept out of vk_state.h)
+    bool vrs_attach = false;   // (attachmentFragmentShadingRate + R8_UINT attachment support)
+    VkExtent2D vrs_tile{0, 0};   // (minFragmentShadingRateAttachmentTexelSize when vrs_attach is true)
     bool swapchain_colorspace = false;   // (longshot) VK_EXT_swapchain_colorspace: HDR10 surfaces are listed
     bool hdr = false;                    // (longshot) the swapchain is HDR10 (ST 2084, Rec. 2020): framegen_hdr writes it
     // (longshot) why it is SDR with HDR on, for the log and the menu's hint: written by create_swapchain and read by the menu on
@@ -226,6 +229,9 @@ struct Device {
     VkPresentModeKHR swap_mode = VK_PRESENT_MODE_FIFO_KHR;   // (the swapchain's present mode, as made)
 };
 extern Device dev;
+int vrs_base_mode();
+const char* vrs_mode_name(int mode);
+void vrs_close();
 
 /// (longshot) Windows Intel's compiler (igvk64, UHD and Arc) faults when two threads hand it shaders at once (four compute
 /// pipelines can freeze the PC; on a UHD, a read of address 0x170 inside igvk64 during the first scene's compiles, outside

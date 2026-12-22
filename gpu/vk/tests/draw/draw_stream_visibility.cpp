@@ -92,6 +92,7 @@ void ubo_ssbo_fast_begin_recording() {}
 void span_heat_plain_begin_recording() {}
 void draw_overhead_lean_begin_recording() {}
 void push_words_bulk_begin_recording() {}
+void vrs_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: no indirect mesh draws converted here)
 std::atomic<uint64_t> seg_arena_made{0};   // (SegBind's arena bytes and null_storage: the arena is never taken here)
 void null_storage_make() {}

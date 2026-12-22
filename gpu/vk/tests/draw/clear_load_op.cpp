@@ -79,6 +79,7 @@ struct Pass {
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
     uint64_t rt_serial = ~0ull;
+    bool vrs_attached = false;
     PendingClears pending;
 };
 
@@ -159,6 +160,8 @@ static std::vector<ClearAttRec> g_clear_atts;
 static int g_masked_draws = 0;
 static int g_barriers = 0;
 static int g_desc_disturbed = 0;
+static struct { bool vrs_attach = false; } dev;
+static bool vrs_begin_pass(VkCommandBuffer, const Targets&, VkRenderingFragmentShadingRateAttachmentInfoKHR&) { return false; }
 
 static void reset_log() {
     g_trans.clear();

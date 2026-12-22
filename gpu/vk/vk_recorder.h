@@ -97,7 +97,8 @@ void logf(const char* fmt, ...);        // (vk_main.cpp)
     V(vkCmdSetDepthClampEnableEXT) V(vkCmdSetAlphaToCoverageEnableEXT)                                                             \
     A(vkCmdSetColorBlendEnableEXT) A(vkCmdSetColorBlendEquationEXT) A(vkCmdSetColorWriteMaskEXT)                                   \
     V(vkCmdWriteBufferMarkerAMD) A(vkCmdSetCheckpointNV) V(vkCmdWriteTimestamp2) V(vkCmdResetQueryPool) V(vkCmdCopyQueryPoolResults) \
-    A(vkCmdBindTransformFeedbackBuffersEXT) A(vkCmdBeginTransformFeedbackEXT) A(vkCmdEndTransformFeedbackEXT)
+    A(vkCmdBindTransformFeedbackBuffersEXT) A(vkCmdBeginTransformFeedbackEXT) A(vkCmdEndTransformFeedbackEXT) \
+    A(vkCmdSetFragmentShadingRateKHR)
 
 // (DEFER) The calls that drain the thread's held packets first (vk_work.h has a macro for each: the test checks the two lists agree,
 // and that every file making one of these calls includes vk_work.h or is on its list of known exceptions). K: a ::vkx function,
@@ -1839,16 +1840,37 @@ RX_REC_PACKER void pk_vkCmdPipelineBarrier2(VkCommandBuffer cb, const VkDependen
 }
 inline constexpr auto& rx_vkCmdPipelineBarrier2 = Route<::vkx::vkCmdPipelineBarrier2, pk_vkCmdPipelineBarrier2>::call;
 
+inline std::atomic<uint64_t> g_begin_rendering_fallbacks{0};
+inline uint64_t begin_rendering_fallbacks() {
+    return g_begin_rendering_fallbacks.load(std::memory_order_relaxed);
+}
+
 RX_REC_PACKER void pk_vkCmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo* ri) {
-    if (ri->pNext || chained(ri->pColorAttachments, ri->colorAttachmentCount) || (ri->pDepthAttachment && ri->pDepthAttachment->pNext) ||
-        (ri->pStencilAttachment && ri->pStencilAttachment->pNext))
+    const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(ri->pNext);
+    const VkRenderingFragmentShadingRateAttachmentInfoKHR* fsr = nullptr;
+    if (next) {
+        if (next->sType == VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR && !next->pNext)
+            fsr = reinterpret_cast<const VkRenderingFragmentShadingRateAttachmentInfoKHR*>(next);
+        else {
+            g_begin_rendering_fallbacks.fetch_add(1, std::memory_order_relaxed);
+            return fallback([&] { ::vkx::vkCmdBeginRendering(cb, ri); });
+        }
+    }
+    if (chained(ri->pColorAttachments, ri->colorAttachmentCount) || (ri->pDepthAttachment && ri->pDepthAttachment->pNext) ||
+        (ri->pStencilAttachment && ri->pStencilAttachment->pNext)) {
+        g_begin_rendering_fallbacks.fetch_add(1, std::memory_order_relaxed);
         return fallback([&] { ::vkx::vkCmdBeginRendering(cb, ri); });
+    }
     Enc e;
     VkRenderingInfo c = *ri;
+    c.pNext = fsr ? e.dup(fsr, 1) : nullptr;
     c.pColorAttachments = e.dup(ri->pColorAttachments, ri->colorAttachmentCount);
     c.pDepthAttachment = e.dup(ri->pDepthAttachment, 1);
     c.pStencilAttachment = e.dup(ri->pStencilAttachment, 1);
-    e.emit(OP_vkCmdBeginRendering, [=] { ::vkx::vkCmdBeginRendering(cb, &c); }, [&] { ::vkx::vkCmdBeginRendering(cb, ri); });
+    e.emit(OP_vkCmdBeginRendering, [=] { ::vkx::vkCmdBeginRendering(cb, &c); }, [&] {
+        if (fsr) g_begin_rendering_fallbacks.fetch_add(1, std::memory_order_relaxed);
+        ::vkx::vkCmdBeginRendering(cb, ri);
+    });
 }
 inline constexpr auto& rx_vkCmdBeginRendering = Route<::vkx::vkCmdBeginRendering, pk_vkCmdBeginRendering>::call;
 
@@ -2228,6 +2250,21 @@ RX_REC_PACKER void pk_vkCmdSetColorWriteMaskEXT(VkCommandBuffer cb, uint32_t fir
            [&] { ::vkx::vkCmdSetColorWriteMaskEXT(cb, first, n, wm); });
 }
 inline constexpr auto& rx_vkCmdSetColorWriteMaskEXT = Route<::vkx::vkCmdSetColorWriteMaskEXT, pk_vkCmdSetColorWriteMaskEXT>::call;
+
+RX_REC_PACKER void pk_vkCmdSetFragmentShadingRateKHR(VkCommandBuffer cb, const VkExtent2D* fragmentSize,
+                                                     const VkFragmentShadingRateCombinerOpKHR combinerOps[2]) {
+    Enc e;
+    const VkExtent2D size = fragmentSize ? *fragmentSize : VkExtent2D{1, 1};
+    const VkFragmentShadingRateCombinerOpKHR c0 = combinerOps ? combinerOps[0] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    const VkFragmentShadingRateCombinerOpKHR c1 = combinerOps ? combinerOps[1] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    e.emit(OP_vkCmdSetFragmentShadingRateKHR,
+           [=] {
+               const VkFragmentShadingRateCombinerOpKHR ops[2] = {c0, c1};
+               ::vkx::vkCmdSetFragmentShadingRateKHR(cb, &size, ops);
+           },
+           [&] { ::vkx::vkCmdSetFragmentShadingRateKHR(cb, fragmentSize, combinerOps); });
+}
+inline constexpr auto& rx_vkCmdSetFragmentShadingRateKHR = Route<::vkx::vkCmdSetFragmentShadingRateKHR, pk_vkCmdSetFragmentShadingRateKHR>::call;
 
 /// (the marker is an opaque value the driver hands back, never read through: kept as the pointer value)
 RX_REC_PACKER void pk_vkCmdSetCheckpointNV(VkCommandBuffer cb, const void* marker) {

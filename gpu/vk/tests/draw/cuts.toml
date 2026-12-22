@@ -850,3 +850,19 @@ parts = [
   { block = "[[gnu::noinline, gnu::cold]] const Program* pm_miss_and_store_cold(" },
   { block = "[[gnu::noinline, gnu::hot]] const Program* program_for_fast(" },
 ]
+
+[vrs_state_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct VrsState {"
+
+[vrs_gameplay_active]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool vrs_gameplay_active_locked("
+
+[vrs_note_upscale]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static void vrs_note_upscale_pair("}, {block = "static void vrs_note_upscale_dispatch("}]
+
+[vrs_retired_and_memwrite]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void vrs_collect_retired("}, {block = "bool vrs_frag_writes_memory("}]

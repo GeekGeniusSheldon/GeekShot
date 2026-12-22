@@ -215,6 +215,7 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_TEST_ALLOC_REFUSE=<label text>` | Refuse host allocations whose label contains the text, to see what a player sees at the commit limit (`renderer`, `Rust`: one huge C++ or Rust allocation at the 600th present) |
 | `RX_VK_UI_GAME_FONT=0` | The menu, counter and start-up screen in the included Libertinus, even where the game's files have its own fonts |
 | `RX_VK_UI_PROMPTS=pad\|keys` | The menu's button prompts for a controller or the keyboard, whatever was used last (screenshots) |
+| `RX_VK_VRS=0\|1x1\|2x2_3d\|2x2_lightmask\|2x2_all\|foveated` | Opt-in `VK_KHR_fragment_shading_rate` experiment (`1`–`5` also accepted): dynamic pipeline shading rate or static foveated `R8_UINT` attachment VRS on pre-bloom scene passes; `HOS_AB` may flip it |
 | `RX_VK_INDEX8_RAW=0` or `1` | On MoltenVK, a restart-off 8-bit indexed draw draws vertex 255 where an index is 0xFF, as NVN does: its indices are widened zero-extended by LS at the draw and bound as `VK_INDEX_TYPE_UINT16` (`widen8.h`). On by default |
 | `RX_VK_INDEX8_SIZE=0` or `1` | On MoltenVK, a direct draw's 8-bit indices are bound with their own size (`VK_KHR_maintenance5`), so MoltenVK widens only those. On for MoltenVK's driver |
 

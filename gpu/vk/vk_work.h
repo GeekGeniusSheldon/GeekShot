@@ -90,7 +90,7 @@ struct GprofGlue {
 // (diag, RX_VK_CALL_COUNT=1) The replay's Vulkan calls counted by kind (vk_replay.cpp logs them a frame and a draw): which calls a
 // draw still makes once the repeats are skipped, the per-call cost being the driver's (about twice NVIDIA's on AMD's)
 namespace mkwvk {
-enum CallKind : int { CK_BindPipeline, CK_PushDescriptorSetKHR, CK_PushDescriptorSetWithTemplateKHR, CK_PushConstants, CK_BindDescriptorSets, CK_BindVertexBuffers2, CK_BindIndexBuffer, CK_SetViewportWithCount, CK_SetScissorWithCount, CK_SetViewport, CK_SetScissor, CK_SetBlendConstants, CK_SetStencilReference, CK_SetStencilCompareMask, CK_SetStencilWriteMask, CK_SetDepthBias, CK_SetDepthBiasEnable, CK_SetLineWidth, CK_SetDepthBoundsTestEnable, CK_SetCullMode, CK_SetFrontFace, CK_SetPrimitiveTopology, CK_SetPrimitiveRestartEnable, CK_SetDepthTestEnable, CK_SetDepthWriteEnable, CK_SetDepthCompareOp, CK_SetStencilTestEnable, CK_SetStencilOp, CK_SetRasterizerDiscardEnable, CK_SetDepthClampEnableEXT, CK_SetPolygonModeEXT, CK_SetColorBlendEnableEXT, CK_SetColorBlendEquationEXT, CK_SetColorWriteMaskEXT, CK_SetAlphaToCoverageEnableEXT, CK_SetCheckpointNV, kCallKinds };
+enum CallKind : int { CK_BindPipeline, CK_PushDescriptorSetKHR, CK_PushDescriptorSetWithTemplateKHR, CK_PushConstants, CK_BindDescriptorSets, CK_BindVertexBuffers2, CK_BindIndexBuffer, CK_SetViewportWithCount, CK_SetScissorWithCount, CK_SetViewport, CK_SetScissor, CK_SetBlendConstants, CK_SetStencilReference, CK_SetStencilCompareMask, CK_SetStencilWriteMask, CK_SetDepthBias, CK_SetDepthBiasEnable, CK_SetLineWidth, CK_SetDepthBoundsTestEnable, CK_SetCullMode, CK_SetFrontFace, CK_SetPrimitiveTopology, CK_SetPrimitiveRestartEnable, CK_SetDepthTestEnable, CK_SetDepthWriteEnable, CK_SetDepthCompareOp, CK_SetStencilTestEnable, CK_SetStencilOp, CK_SetRasterizerDiscardEnable, CK_SetDepthClampEnableEXT, CK_SetPolygonModeEXT, CK_SetColorBlendEnableEXT, CK_SetColorBlendEquationEXT, CK_SetColorWriteMaskEXT, CK_SetAlphaToCoverageEnableEXT, CK_SetFragmentShadingRateKHR, CK_SetCheckpointNV, kCallKinds };
 extern const char* const call_kind_names[kCallKinds];
 bool call_count_on();
 inline bool g_call_count_on = false;
@@ -135,6 +135,7 @@ inline void call_count(int k) {
 #define vkCmdSetColorBlendEquationEXT(...) (::mkwvk::call_count(::mkwvk::CK_SetColorBlendEquationEXT), ::mkwvk::rec::rx_vkCmdSetColorBlendEquationEXT(__VA_ARGS__))
 #define vkCmdSetColorWriteMaskEXT(...) (::mkwvk::call_count(::mkwvk::CK_SetColorWriteMaskEXT), ::mkwvk::rec::rx_vkCmdSetColorWriteMaskEXT(__VA_ARGS__))
 #define vkCmdSetAlphaToCoverageEnableEXT(...) (::mkwvk::call_count(::mkwvk::CK_SetAlphaToCoverageEnableEXT), ::mkwvk::rec::rx_vkCmdSetAlphaToCoverageEnableEXT(__VA_ARGS__))
+#define vkCmdSetFragmentShadingRateKHR(...) (::mkwvk::call_count(::mkwvk::CK_SetFragmentShadingRateKHR), ::mkwvk::rec::rx_vkCmdSetFragmentShadingRateKHR(__VA_ARGS__))
 #define vkCmdSetCheckpointNV(...) (::mkwvk::call_count(::mkwvk::CK_SetCheckpointNV), MKWVK_GLUE("vkCmdSetCheckpointNV", __VA_ARGS__), ::mkwvk::rec::rx_vkCmdSetCheckpointNV(__VA_ARGS__))
 
 // (RX_VK_RECORDER=defer) the calls that begin, end or reset command buffers, submit, present or wait, read back what the GPU did,

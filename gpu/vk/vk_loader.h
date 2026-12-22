@@ -168,7 +168,8 @@
     X(vkCmdSetDepthClipEnableEXT) X(vkCmdSetLogicOpEXT) X(vkCmdClearAttachments) X(vkCmdSetDepthBoundsTestEnable) \
     X(vkCmdSetCheckpointNV) X(vkGetQueueCheckpointDataNV) X(vkGetDeviceFaultInfoEXT) X(vkCmdWriteBufferMarkerAMD) \
     X(vkGetDeviceImageMemoryRequirements) X(vkGetDeviceBufferMemoryRequirements) X(vkCmdBindIndexBuffer2KHR) X(vkCmdExecuteCommands) \
-    X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)
+    X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT) \
+    X(vkCmdSetFragmentShadingRateKHR)
 
 namespace vkx {
 #define VKX_DECLARE(f) extern PFN_##f f;

@@ -213,6 +213,7 @@ struct Pass {
   std::vector<const Texture*> sampled;
   uint16_t sampled_targets = 0, written = 0;
   uint64_t rt_serial = ~0ull;
+  bool vrs_attached = false;
   PendingClears pending;
 };
 bool cmd_fast_on() { return true; }
@@ -257,6 +258,8 @@ void gprof_begin(VkCommandBuffer) {}
 void logf(const char*, ...) {}
 bool depth_aspect(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT || f == VK_FORMAT_D24_UNORM_S8_UINT; }
 bool has_stencil(VkFormat f) { return f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_S8_UINT; }
+struct { bool vrs_attach = false; } dev;
+bool vrs_begin_pass(VkCommandBuffer, const Targets&, VkRenderingFragmentShadingRateAttachmentInfoKHR&) { return false; }
 void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayout target, bool discard = false) {
   if (!is_depth_texture(tex) || !tex->image || (tex->layout == target && !discard)) return;
   transitions.push_back({tex, tex->layout, target, discard});

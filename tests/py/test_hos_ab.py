@@ -53,6 +53,8 @@ WIRED = {
     "RX_VK_WB_CPU_WORDS_FAST": "gpu/vk/vk_main.cpp",
     "RX_VK_UBO_SSBO_FAST": "gpu/vk/vk_draw.cpp",
     "RX_VK_SPAN_HEAT_PLAIN": "gpu/vk/vk_draw.cpp",
+    # (vk_main.cpp enables VK_KHR_fragment_shading_rate when HOS_AB names RX_VK_VRS; vrs_begin_recording() reads ab_value once per recording)
+    "RX_VK_VRS": "gpu/vk/vk_draw.cpp",
 }
 
 def wiring_checks():

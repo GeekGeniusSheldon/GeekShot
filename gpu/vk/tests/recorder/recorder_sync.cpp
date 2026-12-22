@@ -269,7 +269,13 @@ static void frame() {   // (every packed call at least once)
         VkRect2D rect{{0, 0}, {64, 32}};
         vkCmdSetViewport(cmd, 0, 1, &v);
         vkCmdSetScissor(cmd, 0, 1, &rect);
-        if (g_mutate) poison(&ca), poison(&cr), poison(&v), poison(&rect);
+        VkExtent2D fsr_sz{2, 2};
+        VkFragmentShadingRateCombinerOpKHR fsr_ops[2] = {
+            VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR,
+            VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR,
+        };
+        vkCmdSetFragmentShadingRateKHR(cmd, &fsr_sz, fsr_ops);
+        if (g_mutate) poison(&ca), poison(&cr), poison(&v), poison(&rect), poison(&fsr_sz), poison(fsr_ops, 2);
         vkCmdEndRendering(cmd);
         barrier(cmd, 1 + pass);
     }
@@ -900,5 +906,94 @@ TEST_CASE("B_DIRECT: packed, direct, packed reach the driver in order") {
         CAPTURE(mode);
         CHECK(order(mode, true) == "1293");
         CHECK(order(mode, false) != "1293");
+    }
+}
+
+static void vrs_pass_and_rate() {
+    const VkCommandBuffer cmd = H<VkCommandBuffer>(0x400);
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = H<VkImageView>(0xB100), ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingFragmentShadingRateAttachmentInfoKHR fsr{VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR};
+    fsr.imageView = H<VkImageView>(0xB200);
+    fsr.imageLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+    fsr.shadingRateAttachmentTexelSize = {16, 16};
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.pNext = &fsr;
+    ri.renderArea = {{0, 0}, {1920, 1080}};
+    ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd, &ri);
+    if (g_mutate) poison(&fsr), poison(&ca), poison(&ri);
+
+    VkExtent2D sz{2, 2};
+    VkFragmentShadingRateCombinerOpKHR ops[2] = {
+        VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR,
+        VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR,
+    };
+    vkCmdSetFragmentShadingRateKHR(cmd, &sz, ops);
+    if (g_mutate) poison(&sz), poison(ops, 2);
+    vkCmdSetFragmentShadingRateKHR(cmd, nullptr, nullptr);
+    vkCmdEndRendering(cmd);
+}
+
+TEST_CASE("VRS: vkCmdBeginRendering FSR pNext and vkCmdSetFragmentShadingRateKHR pack cleanly under poison") {
+    rec::g_parts = false;
+    const uint64_t fb0 = rec::begin_rendering_fallbacks();
+    const std::vector<Call> ref = run(vrs_pass_and_rate, rec::OFF, false);
+    CHECK(rec::begin_rendering_fallbacks() == fb0);
+    CHECK(ref.size() == 4);
+    compare("vrs, sync", ref, run(vrs_pass_and_rate, rec::SYNC, true));
+    compare("vrs, defer", ref, run(vrs_pass_and_rate, rec::DEFER, true));
+    for (const bool parts : {false, true}) {
+        rec::g_rec.stop();
+        rec::g_parts = parts;
+        compare(parts ? "vrs, thread by part" : "vrs, thread", ref, run(vrs_pass_and_rate, rec::THREAD, true));
+    }
+    rec::g_rec.stop();
+    rec::g_parts = false;
+    CHECK(rec::begin_rendering_fallbacks() == fb0);
+
+    // Chained fsr.pNext must fall back and increment begin_rendering_fallbacks().
+    const auto chained_fsr = [] {
+        const VkCommandBuffer cmd = H<VkCommandBuffer>(0x401);
+        VkBaseInStructure extra{VK_STRUCTURE_TYPE_RENDERING_INFO, nullptr};
+        VkRenderingFragmentShadingRateAttachmentInfoKHR fsr{VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR};
+        fsr.pNext = &extra;
+        fsr.imageView = H<VkImageView>(0xB300);
+        fsr.imageLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+        fsr.shadingRateAttachmentTexelSize = {8, 8};
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.pNext = &fsr;
+        ri.renderArea = {{0, 0}, {1280, 720}};
+        ri.layerCount = 1;
+        vkCmdBeginRendering(cmd, &ri);
+        if (g_mutate) poison(&extra), poison(&fsr), poison(&ri);
+        vkCmdEndRendering(cmd);
+    };
+    const uint64_t fb_before = rec::begin_rendering_fallbacks();
+    const std::vector<Call> ref_chain = run(chained_fsr, rec::OFF, false);
+    compare("vrs chained pNext, sync", ref_chain, run(chained_fsr, rec::SYNC, true));
+    compare("vrs chained pNext, defer", ref_chain, run(chained_fsr, rec::DEFER, true));
+    compare("vrs chained pNext, thread", ref_chain, run(chained_fsr, rec::THREAD, true));
+    CHECK(rec::begin_rendering_fallbacks() == fb_before + 3);
+
+    // Packet allocation failure with FSR pNext must fall back directly and increment begin_rendering_fallbacks().
+    {
+        const auto vrs_tracked = [] {
+            const VkCommandBuffer cmd = H<VkCommandBuffer>(0x400);
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            vkBeginCommandBuffer(cmd, &bi);
+            vrs_pass_and_rate();
+            vkEndCommandBuffer(cmd);
+        };
+        const uint64_t fb_alloc = rec::begin_rendering_fallbacks();
+        const Out oref = direct(vrs_tracked);
+        const size_t hard = rec::g_hard_budget;
+        rec::g_hard_budget = 1;
+        const Out o = run_tracked(vrs_tracked, rec::DEFER, true, true);
+        rec::g_hard_budget = hard;
+        check_run("vrs alloc failure fallback", oref.log, o);
+        CHECK(o.failures > 0);
+        CHECK(rec::begin_rendering_fallbacks() == fb_alloc + 1);
     }
 }

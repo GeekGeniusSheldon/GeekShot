@@ -67,6 +67,7 @@ static void opt(const T* p, F f) {
 static void L(const VkImageSubresourceRange& r) { put(r.aspectMask), put(r.baseMipLevel), put(r.levelCount), put(r.baseArrayLayer), put(r.layerCount); }
 static void L(const VkImageSubresourceLayers& r) { put(r.aspectMask), put(r.mipLevel), put(r.baseArrayLayer), put(r.layerCount); }
 static void L(const VkOffset3D& o) { put(o.x), put(o.y), put(o.z); }
+static void L(const VkExtent2D& e) { put(e.width), put(e.height); }
 static void L(const VkExtent3D& e) { put(e.width), put(e.height), put(e.depth); }
 static void L(const VkRect2D& r) { put(r.offset.x), put(r.offset.y), put(r.extent.width), put(r.extent.height); }
 static void L(const VkViewport& v) { put(v.x), put(v.y), put(v.width), put(v.height), put(v.minDepth), put(v.maxDepth); }
@@ -191,6 +192,14 @@ F(vkCmdPipelineBarrier2, (VkCommandBuffer cb, const VkDependencyInfo* d), handle
   A(d->pMemoryBarriers, d->memoryBarrierCount), A(d->pBufferMemoryBarriers, d->bufferMemoryBarrierCount);
   A(d->pImageMemoryBarriers, d->imageMemoryBarrierCount);)
 F(vkCmdBeginRendering, (VkCommandBuffer cb, const VkRenderingInfo* r), handle(cb); put(r->sType), put((uint8_t)!!r->pNext), put(r->flags);
+  if (r->pNext) {
+      const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(r->pNext);
+      put(next->sType), put((uint8_t)!!next->pNext);
+      if (next->sType == VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR) {
+          const auto* fsr = reinterpret_cast<const VkRenderingFragmentShadingRateAttachmentInfoKHR*>(next);
+          handle(fsr->imageView), put(fsr->imageLayout), L(fsr->shadingRateAttachmentTexelSize);
+      }
+  }
   L(r->renderArea), put(r->layerCount), put(r->viewMask); A(r->pColorAttachments, r->colorAttachmentCount);
   opt(r->pDepthAttachment, [](const VkRenderingAttachmentInfo& a) { L(a); }); opt(r->pStencilAttachment, [](const VkRenderingAttachmentInfo& a) { L(a); });)
 F(vkCmdEndRendering, (VkCommandBuffer cb), handle(cb);)
@@ -265,6 +274,11 @@ F(vkCmdSetColorBlendEnableEXT, (VkCommandBuffer cb, uint32_t first, uint32_t n, 
 F(vkCmdSetColorBlendEquationEXT, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkColorBlendEquationEXT* v), handle(cb), put(first); A(v, n);)
 F(vkCmdSetColorWriteMaskEXT, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkColorComponentFlags* v), handle(cb), put(first);
   each(v, n, [](VkColorComponentFlags x) { put(x); });)
+F(vkCmdSetFragmentShadingRateKHR, (VkCommandBuffer cb, const VkExtent2D* sz, const VkFragmentShadingRateCombinerOpKHR ops[2]),
+  handle(cb); const VkExtent2D s = sz ? *sz : VkExtent2D{1, 1};
+  const VkFragmentShadingRateCombinerOpKHR c0 = ops ? ops[0] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+  const VkFragmentShadingRateCombinerOpKHR c1 = ops ? ops[1] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+  L(s); put(c0); put(c1);)
 F(vkCmdWriteBufferMarkerAMD, (VkCommandBuffer cb, VkPipelineStageFlagBits s, VkBuffer b, VkDeviceSize o, uint32_t m), handle(cb), put(s), handle(b), put(o), put(m);)
 F(vkCmdSetCheckpointNV, (VkCommandBuffer cb, const void* m), handle(cb), handle(m); fx(cb, 2, (uint64_t)(uintptr_t)m);)
 F(vkCmdWriteTimestamp2, (VkCommandBuffer cb, VkPipelineStageFlags2 s, VkQueryPool p, uint32_t q), handle(cb), put(s), handle(p), put(q);

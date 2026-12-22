@@ -78,6 +78,7 @@ struct Pass {
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
     uint64_t rt_serial = ~0ull;
+    bool vrs_attached = false;
     PendingClears pending;
 };
 struct DescWriter {
@@ -127,6 +128,8 @@ static uint64_t mesh_args_address = 0;
 static thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0, fallback_indirect_input = 0;
 static thread_local uint32_t fallback_draw_id = 0;   // (MeshCountDraws: a single draw)
 static int g_begin_calls = 0, g_end_calls = 0;
+static struct { bool vrs_attach = false; } dev;
+static bool vrs_begin_pass(VkCommandBuffer, const Targets&, VkRenderingFragmentShadingRateAttachmentInfoKHR&) { return false; }
 static void end_pass(VkCommandBuffer) { if (g_pass.open) { g_pass.open = false; g_end_calls++; } }
 static void full_barrier(VkCommandBuffer, const char* = "") {}
 static void pass_start_barrier(VkCommandBuffer) {}
