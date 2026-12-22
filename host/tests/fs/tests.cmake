@@ -25,7 +25,7 @@ ls_test(fs_read_refused SOURCES read_refused.cpp "${REPO}/host/romfs_index.c" CU
 #  locks the pthread rwlocks, HOS_SRW_PTHREAD, whose calls it wraps to count save_lock's takes)
 set(sc_wraps)
 foreach(w hos_romfs_file_read MoveFileExA DeleteFileA CloseHandle FlushFileBuffers pthread_rwlock_wrlock pthread_rwlock_rdlock Sleep pread
-          MessageBoxA)
+          MessageBoxA fdatasync fsync)
   list(APPEND sc_wraps "-Wl,--wrap=${w}")
 endforeach()
 ls_test(fs_save_commit SOURCES save_commit.cpp save_commit_stubs.c "${REPO}/host/nn_fs.c" "${REPO}/host/romfs.c"

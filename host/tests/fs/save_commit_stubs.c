@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -138,6 +139,40 @@ static int ends(const char *s, const char *end) {
     const size_t n = strlen(s), m = strlen(end);
     return n >= m && !strcmp(s + n - m, end);
 }
+/* (the steps a save's publication is ordered by, one a line while test_disk_on: "flush <file> <its bytes by then>",
+   "sync <folder>", "move <from> <to>" and "delete <file>". The flushes are taken where win32_posix.c asks the system, and
+   made only while they are noted: on a slow disk every case's together take minutes (#4420)) */
+int test_disk_on;
+char test_disk[32768];   /* (a Commit's 18 paths, each as long as nn_fs.c takes) */
+static void disk_step(const char *fmt, ...) {
+    if (!test_disk_on) return;
+    const size_t at = strlen(test_disk);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(test_disk + at, sizeof test_disk - at, fmt, ap);
+    va_end(ap);
+}
+static const char *fd_path(int fd, char *out, size_t cap) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    const ssize_t n = readlink(link, out, cap - 1);
+    out[n < 0 ? 0 : n] = 0;
+    return out;
+}
+int __real_fdatasync(int fd);
+int __wrap_fdatasync(int fd) {
+    char path[4096];
+    struct stat st;
+    if (test_disk_on && !fstat(fd, &st)) disk_step("flush %s %lld\n", fd_path(fd, path, sizeof path), (long long)st.st_size);
+    return test_disk_on ? __real_fdatasync(fd) : 0;
+}
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    char path[4096];
+    if (test_disk_on) disk_step("sync %s\n", fd_path(fd, path, sizeof path));
+    return test_disk_on ? __real_fsync(fd) : 0;
+}
+
 int test_pause_publish;
 BOOL __real_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags);
 BOOL __wrap_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) {
@@ -150,6 +185,7 @@ BOOL __wrap_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) {
         if (test_crash_apply && ++test_apply_count == test_crash_apply) _exit(86);
         if (test_fail_renames) return test_fail_renames--, SetLastError(ERROR_ACCESS_DENIED), FALSE;
     }
+    disk_step("move %s %s\n", a, b);
     return __real_MoveFileExA(a, b, flags);
 }
 /* (a rename's retries wait 50 ms each, 20 times: a failure injected for good made each such Commit a second long.
@@ -160,6 +196,7 @@ BOOL __real_DeleteFileA(LPCSTR path);
 BOOL __wrap_DeleteFileA(LPCSTR path) {
     if (strstr(path, "/save/")) test_committed_deletes++;
     if (ends(path, ".journal") && test_fail_journal_delete) return SetLastError(ERROR_ACCESS_DENIED), FALSE;
+    disk_step("delete %s\n", path);
     return __real_DeleteFileA(path);
 }
 

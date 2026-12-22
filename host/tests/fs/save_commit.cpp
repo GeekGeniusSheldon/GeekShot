@@ -13,10 +13,12 @@ extern "C" {
 #include <csignal>
 #include <fcntl.h>
 #include <functional>
+#include <linux/magic.h>
 #include <map>
 #include <regex>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <thread>
 #include <tuple>
@@ -89,7 +91,8 @@ void test_release_save_lock(void);
 void test_pause_next_save_lock(void);
 void test_wait_for_save_pause(void);
 void test_resume_save(void);
-extern int test_pause_publish, test_hold_clock;
+extern int test_pause_publish, test_hold_clock, test_disk_on;
+extern char test_disk[];
 extern HosRomfsIndex *hos_romfs_index;
 extern int test_fail_pread, test_pread_first;
 extern pthread_t test_box_thread;
@@ -220,9 +223,36 @@ static std::pair<uint64_t, uint64_t> saves(bool writing = false, int32_t* begun_
   if (done_ns) *done_ns = at;
   return {b, d};
 }
-static fs::path base() {
-  static TempDir t;
+// (the cases' folders are in memory where there is a RAM file system with room, and the game's flushes are left out
+// (save_commit_stubs.c): on a slow or busy disk the flushes, and the files made and renamed, take longer than this check has
+// (#4420). The cases can't tell: their crashes are killed processes, and what one wrote is there, flushed or not. The
+// flushes' own case makes them, on the disk)
+static fs::path on_disk() {
+  static const TempDir t;
   return t.path;
+}
+static bool ram_has_room() {
+  struct statfs s;
+  return !statfs("/dev/shm", &s) && s.f_type == TMPFS_MAGIC && s.f_bavail * s.f_bsize > 16 << 20;
+}
+static fs::path base() {
+  struct Ram {
+    fs::path path;
+    Ram() {
+      char name[] = "/dev/shm/longshot-save-commit-XXXXXX";
+      if (ram_has_room() && mkdtemp(name)) path = name;
+      std::fprintf(stderr, "the cases' folders: %s\n", path.empty() ? "on the disk" : path.c_str());
+    }
+    ~Ram() {
+      std::error_code e;
+      if (!path.empty()) fs::remove_all(path, e);
+    }
+  };
+  static const Ram ram;
+  if (ram.path.empty()) return on_disk();
+  if (ram_has_room()) return ram.path;   // (asked for each case: another program may fill it)
+  std::fprintf(stderr, "/dev/shm has too little room left: this case's folder is on the disk\n");
+  return on_disk();
 }
 static Fs fresh(const std::string& name) { return Fs(base() / name); }
 static std::map<fs::path, int64_t> stamps(const fs::path& d, bool files_only = false) {
@@ -550,11 +580,58 @@ TEST_CASE("(b) three files committed together, nothing staged left, a no-op Comm
   CHECK(rd(f.c / "slot_00/progress.sav") == "progress");
   CHECK(rd(f.c / "slot_00/caption.sav") == "caption");
   f.clean();
+  for (auto& e : fs::recursive_directory_iterator(f.c))   // (an hour old: a rewrite shows, however soon it comes)
+    fs::last_write_time(e, fs::last_write_time(e) - std::chrono::hours(1));
   const auto before = stamps(f.c);
   CHECK(f.commit() == 0);
   CHECK(stamps(f.c) == before);
   for (const char* s : {"fs: save: published 3 files in ", "create file", "write save:", "resize save:", "close save:", "fs: Commit:"})
     CHECK_MESSAGE(f.said(s) > 0, s);
+  f.unmount();
+}
+
+// (what a save needs to outlive a power cut, which no other case can see: each step is on the disk before one relies on it)
+TEST_CASE("a Commit flushes the staged files and their folders, publishes the journal, then the files, then ends the journal") {
+  Fs f(fs::canonical(on_disk()) / "flush-order");   // (the flushes name the files as the system does)
+  wr(f.c / "option.sav", "old");
+  f.mount();
+  auto steps = [&](const std::function<uint64_t()>& work) {
+    test_disk[0] = 0, test_disk_on = 1;
+    CHECK(work() == 0);
+    test_disk_on = 0;
+    std::string s = test_disk;
+    std::replace(s.begin(), s.end(), '\\', '/');
+    for (const auto& [path, name] : {std::pair{f.j, "JOURNAL"}, {f.c, "SAVE"}, {f.w, "WORK"}, {f.root, "USER"},
+                                     {f.root.parent_path(), "ABOVE"}})
+      for (size_t at; (at = s.find(path.string())) != std::string::npos;) s.replace(at, path.string().size(), name);
+    return s;
+  };
+  f.replace("slot_00/progress.sav", "progress");
+  const uint64_t h = f.open("option.sav");
+  CHECK(f.call(H_resize, {h, 7}) == 0);
+  CHECK(f.write(h, "options") == 0);
+  CHECK(steps([&] { return f.call(H_flush, {h}); }) == "flush WORK/option.sav 7\n");
+  f.close(h);
+  CHECK(steps([&] { return f.commit(); }) ==
+        "flush SAVE/0.longshot-new 7\n"   // (whole, and their names, before the journal that promises them)
+        "flush SAVE/2.longshot-new 8\n"
+        "sync SAVE\n"
+        "sync USER/save\n"
+        "sync USER\n"
+        "sync ABOVE\n"
+        "flush JOURNAL.tmp 48\n"
+        "move JOURNAL.tmp JOURNAL\n"
+        "sync USER/save-work\n"   // (the journal's own name, before a committed file changes)
+        "move SAVE/0.longshot-new SAVE/option.sav\n"
+        "move SAVE/2.longshot-new SAVE/slot_00/progress.sav\n"
+        "sync SAVE/slot_00\n"   // (each changed folder, the save's own last, before the journal goes)
+        "sync SAVE\n"
+        "delete JOURNAL\n"
+        "sync USER/save-work\n");
+  CHECK(steps([&] { return f.commit(); }) == "");   // (nothing new: no step at all)
+  CHECK(rd(f.c / "option.sav") == "options");
+  CHECK(rd(f.c / "slot_00/progress.sav") == "progress");
+  f.clean();
   f.unmount();
 }
 
