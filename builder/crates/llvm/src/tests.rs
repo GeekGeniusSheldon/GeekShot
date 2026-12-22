@@ -2613,6 +2613,70 @@ fn what_a_function_gives_back_is_told_by_the_places_of_its_frame() {
 }
 
 #[test]
+fn a_low_lane_insert_still_reads_the_other_lanes_of_a_saved_register() {
+    let own = Loc::V(8);
+    for lanes in [None, Some(mir::V128), Some(Type::Vec(4, mir::Elem::I32))] {
+        let mut f = Function::new(0x8000_2000);
+        let b = f.start;
+        let sp = f.push(b, Op::Get(Loc::Sp));
+        let k = f.push(b, Op::Const { ty: Type::I64, value: 16 });
+        let addr = f.push(b, Op::Bin(mir::BinOp::Sub, sp, k));
+        let value = f.push(b, Op::Get(own));
+        let save = f.push(b, Op::Store { addr, value, space: mir::Space::Stack, order: None });
+        let saved = f.push(b, Op::Load { ty: own.ty(), addr, order: None });
+        f.push(b, Op::Set(own, saved));
+        if let Some(ty) = lanes {
+            let base = f.push(b, Op::Bitcast(ty, saved));
+            let zero = f.push(b, Op::Const { ty: ty.elem(), value: 0 });
+            let result = f.push(b, Op::Insert(base, 0, zero));
+            let result = f.push(b, Op::Bitcast(own.ty(), result));
+            f.push(b, Op::Set(Loc::V(0), result));
+        }
+        f.terminate(b, Term::Return);
+        f.verify().unwrap();
+        let sums = summaries_from(&[(&f, true)]);
+        assert_eq!(sums[&f.entry].reads & own.bit() != 0, lanes.is_some(), "{f}");
+        assert_eq!(sync::saves(&f, &sums).contains(&save), lanes.is_none(), "{f}");
+    }
+}
+
+#[test]
+fn a_single_precision_move_cannot_save_or_restore_a_d_register() {
+    let own = Loc::V(8);
+    for (narrow_save, narrow_restore) in [(false, false), (true, false), (false, true)] {
+        let mut f = Function::new(0x8000_2000);
+        let b = f.start;
+        let sp = f.push(b, Op::Get(Loc::Sp));
+        let k = f.push(b, Op::Const { ty: Type::I64, value: 16 });
+        let addr = f.push(b, Op::Bin(mir::BinOp::Sub, sp, k));
+        let narrow = |f: &mut Function, v| {
+            let lanes = Type::Vec(4, mir::Elem::F32);
+            let x = f.push(b, Op::Bitcast(lanes, v));
+            let s = f.push(b, Op::Extract(x, 0));
+            let zero = f.push(b, Op::Const { ty: Type::I128, value: 0 });
+            let zero = f.push(b, Op::Bitcast(lanes, zero));
+            let low = f.push(b, Op::Insert(zero, 0, s));
+            f.push(b, Op::Bitcast(own.ty(), low))
+        };
+        let v = f.push(b, Op::Get(own));
+        // An earlier full save does not survive overwriting the slot with just the low S lane.
+        if narrow_save {
+            f.push(b, Op::Store { addr, value: v, space: mir::Space::Stack, order: None });
+        }
+        let value = if narrow_save { narrow(&mut f, v) } else { v };
+        f.push(b, Op::Store { addr, value, space: mir::Space::Stack, order: None });
+        let v = f.push(b, Op::Load { ty: own.ty(), addr, order: None });
+        let v = if narrow_restore { narrow(&mut f, v) } else { v };
+        f.push(b, Op::Set(own, v));
+        f.terminate(b, Term::Return);
+        f.verify().unwrap();
+        let sums = summaries_from(&[(&f, true)]);
+        assert_eq!(sums[&f.entry].changes & own.bit() != 0, narrow_save || narrow_restore, "{f}");
+        assert_eq!(sync::saves(&f, &sums).is_empty(), narrow_save || narrow_restore, "{f}");
+    }
+}
+
+#[test]
 fn a_save_whose_address_goes_to_other_code_stays() {
     use mir::Space::Stack;
     const F: u64 = 0x8000_1000;

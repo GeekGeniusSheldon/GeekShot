@@ -483,13 +483,21 @@ fn settle(shapes: &BTreeMap<u64, Shape>, mut step: impl FnMut(u64) -> Vec<u64>) 
     }
 }
 
-/// The value whose 64 bits or more `v` holds in its low ones: as another type, or a D register's half taken out of its
-/// location's or put back.
-fn whole(f: &Function, v: Value) -> Value {
+/// Follow bitcasts and lane zero when they carry the entire low 64 bits of a D-register save.
+fn carries_low_half(f: &Function, v: Value) -> Option<Value> {
     match f.inst(v).op {
-        Op::Bitcast(_, x) | Op::Extract(x, 0) | Op::Insert(_, 0, x) => whole(f, x),
-        _ => v,
+        Op::Bitcast(_, x) => Some(x),
+        Op::Extract(x, 0) if f.ty(v)?.bits() >= 64 => Some(x),
+        Op::Insert(_, 0, x) if f.ty(x)?.bits() >= 64 => Some(x),
+        _ => None,
     }
+}
+
+fn whole(f: &Function, mut v: Value) -> Value {
+    while let Some(x) = carries_low_half(f, v) {
+        v = x;
+    }
+    v
 }
 
 /// The values of `f` that are at a constant from the SP it starts with, with that constant: through SP and the frame
@@ -636,7 +644,12 @@ fn slots_of(f: &Function, found: u128) -> HashSet<Value> {
         for &v in &b.insts {
             match f.inst(v).op {
                 Op::Set(l, x) if l.bit() & found != 0 => goes(x, (!unsaved.contains(&v)).then_some(l)),
-                Op::Bitcast(..) | Op::Extract(_, 0) | Op::Insert(_, 0, _) => {}
+                _ if carries_low_half(f, v).is_some() => {
+                    // whole() follows the inserted D lane. The upper half still reads the base.
+                    if let Op::Insert(base, ..) = f.inst(v).op {
+                        goes(base, None);
+                    }
+                }
                 ref op => op.operands().into_iter().for_each(|x| goes(x, None)),
             }
         }
@@ -1232,3 +1245,6 @@ pub(crate) fn check(f: &Function, s: &Sync, callee_saved: bool, sums: Option<&Su
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

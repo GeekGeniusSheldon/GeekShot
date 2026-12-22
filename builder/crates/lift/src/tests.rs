@@ -262,6 +262,78 @@ impl Drop for Harness {
     }
 }
 
+#[test]
+fn a_low_lane_write_keeps_the_saved_upper_lane_in_the_result() {
+    // The wrapper gives its private callee V1 in V8. The callee saves and reloads Q8,
+    // substitutes X0 for D8 and returns the combined vector in Q0. It need only restore D8.
+    let img = image(&[
+        0xd100_83ff, // sub sp, sp, #32
+        0x3d80_03e8, // str q8, [sp]
+        0xf900_0bfe, // str x30, [sp, #16]
+        0x4ea1_1c28, // mov v8.16b, v1.16b
+        0x9400_0007, // bl callee
+        0x9e66_0100, // fmov x0, d8
+        0xf940_0bfe, // ldr x30, [sp, #16]
+        0x3dc0_03e8, // ldr q8, [sp]
+        0x4ea8_1d02, // mov v2.16b, v8.16b (check the wrapper's own save)
+        0x9100_83ff, // add sp, sp, #32
+        RET,
+        0xd100_43ff, // callee: sub sp, sp, #16
+        0x3d80_03e8, // str q8, [sp]
+        0x3dc0_03e8, // ldr q8, [sp]
+        0x4e08_3d09, // mov x9, v8.d[0]
+        0x4e08_1c08, // mov v8.d[0], x0
+        0x4ea8_1d00, // mov v0.16b, v8.16b
+        0x4e08_1d28, // mov v8.d[0], x9
+        0xaa1f_03e9, // mov x9, xzr (keep no other use of the reload live)
+        0x9100_43ff, // add sp, sp, #16
+        RET,
+    ]);
+    let callee = BASE + 11 * 4;
+    let p = plan(&[(BASE, 11), (callee, 10)]);
+    let prog = Program::new(&img, &p, &NONE);
+    let fs = [BASE, callee].map(|entry| {
+        let mut f = prog.lift(entry).unwrap().body;
+        passes::share_marks(&mut f);
+        passes::simplify(&mut f);
+        f.verify().unwrap();
+        f
+    });
+    let shapes = fs.iter().map(|f| (f.entry, llvm::Shape::of(f, true))).collect();
+    let mut m = llvm::Module::new(llvm::Options { polls: false, ..Default::default() });
+    m.set_summaries(std::sync::Arc::new(llvm::summarize_all(&shapes, &Default::default())));
+    for f in &fs {
+        m.add(f, llvm::Runs::default());
+    }
+    let check = r#"
+#include "a64.h"
+#include <stdio.h>
+FUNCTIONS
+int main(void) {
+    Ctx c = {0};
+    _Alignas(16) uint64_t stack[6] = {0};
+    uint64_t sp = (uintptr_t)(stack + 6) - A64_HOST_BASE;
+    c.x[31] = sp;
+    c.x[0] = 1;
+    c.vreg[1][0] = 2; c.vreg[1][1] = 3;
+    c.vreg[8][0] = 4; c.vreg[8][1] = 5;
+    fns[0](&c);
+    if (c.vreg[0][0] != 1 || c.vreg[0][1] != 3) {
+        printf("returned Q0 = {%llu, %llu}, expected {1, 3}\n",
+               (unsigned long long)c.vreg[0][0], (unsigned long long)c.vreg[0][1]);
+        return 1;
+    }
+    if (c.x[0] != 2 || c.vreg[2][0] != 4 || c.vreg[2][1] != 5 || c.x[31] != sp) {
+        puts("D8 or the wrapper's saved Q8 or SP changed");
+        return 2;
+    }
+    return 0;
+}
+"#;
+    let Some(h) = Harness::new("saved-lanes", check, &(m.finish(), vec![fs[0].name()])) else { return };
+    h.run(&["-O2", "-I", concat!(env!("CARGO_MANIFEST_DIR"), "/../../rt")]);
+}
+
 /// That clang compiles `text` at -O2.
 fn compiles(text: &str) {
     let Some(clang) = clang() else { return };
