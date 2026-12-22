@@ -1,8 +1,8 @@
-//! `mod anim <file.gltf|.glb> [--out FILE] [--fps 30] [--loop] [--name NAME]`: a glTF's named animations written as an
+//! `mod anim <file.gltf|.glb> [--out FILE] [--fps 60] [--loop] [--name NAME]`: a glTF's named animations written as an
 //! animation file the game reads ([`crate::anim`]; docs/modding/assets.md, "Making a clip"). `--out` defaults to the
 //! glTF's name with `.anim.bfres`; `--name`, the file's name in its header, to that file's name without it. Keep the
 //! glTF beside the file under the same name: `mod check` makes the file again from it to see it is the author's own
-//! (at 30 frames a second), not a file of the game's.
+//! (at 60 frames a second, [`anim::FPS`]), not a file of the game's.
 //!
 //! The result (`--output json`): `{"file", "size", "animations": [{"name", "frames", "bones"}]}`.
 
@@ -25,7 +25,7 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
     };
     let fps =
         match a.value("--fps") {
-            None => 30.0,
+            None => anim::FPS,
             Some(v) => v.parse::<f64>().ok().filter(|f| f.is_finite() && *f > 0.0 && *f <= 240.0).ok_or_else(|| {
                 Error::Usage(format!("mod anim: --fps {v}: frames a second, above 0 and at most 240"))
             })?,

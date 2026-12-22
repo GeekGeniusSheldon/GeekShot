@@ -241,12 +241,13 @@ of the game's ships, and a name the player's game does not have is the stage's e
 3. **Write the game's file**:
 
    ```sh
-   Longshot.exe mod anim anims/puff.glb --loop    # anims/puff.anim.bfres: every animation of the glTF, 30 frames a second
+   Longshot.exe mod anim anims/puff.glb --loop    # anims/puff.anim.bfres: every animation of the glTF, 60 frames a second
    ```
 
-   It holds your curves only (the bones' names and your keys), so it ships with the mod. `--fps` samples at another rate,
-   `--loop` marks the clips looping, `--out` names the file, `--name` the name written inside it (the file's name
-   without `.anim.bfres` when left out). A clip is at most 1023 frames.
+   It holds your curves only (the bones' names and your keys), so it ships with the mod. `--fps` samples at another rate
+   (the game plays 60 frames a second, so a clip written at 30 plays twice as fast), `--loop` marks the clips looping,
+   `--out` names the file, `--name` the name written inside it (the file's name without `.anim.bfres` when left out). A
+   clip is at most 1023 frames.
 
 `Longshot.exe mod check` reads the mod's PNGs and glTF files as the game and `anim` take them, and says which would be refused.
 

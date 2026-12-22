@@ -91,7 +91,7 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     pack [folder] [--out FILE]          an .lsmod of the mod
     shaders [folder] [--check]          the screen effects' .glsl compiled to .glsl.spv beside them (--check: only
                                         compare)
-    anim <file.gltf> [--out FILE] [--fps 30] [--loop] [--name NAME]
+    anim <file.gltf> [--out FILE] [--fps 60] [--loop] [--name NAME]
                                         a glTF's animations as an animation file the game reads
     mesh <file.glb> [--out FILE.lsmesh] [--image FILE.png] [--height M | --scale S] [--yaw DEG] [--atlas PX]
                                         a glTF made a static mesh (.lsmesh) and its base colour image, for

@@ -312,12 +312,14 @@ hash](publishing.md#the-content-hash), the same for the folder and the package.
 ### anim
 
 ```text
-Longshot.exe mod anim <file.gltf|.glb> [--out FILE] [--fps 30] [--loop] [--name NAME]
+Longshot.exe mod anim <file.gltf|.glb> [--out FILE] [--fps 60] [--loop] [--name NAME]
 ```
 
 A glTF's named animations written as an animation file the game plays (`.anim.bfres`; [assets](assets.md)): `--out`
 defaults to the glTF's name with `.anim.bfres`, `--name` (the name in the file's header) to that file's name, `--fps`
-to 30. Keep the glTF beside the file under the same name: `check` makes the file again from it to see it is your own.
+to 60, the frames a second the game plays a clip at. Keep the glTF beside the file under the same name: `check` makes
+the file again from it, at 60 or 30, to see it is your own. A file an earlier `mod anim` wrote at its old default, 30,
+plays twice as fast: write it again.
 
 Result: `{"file", "size", "animations": [{"name", "frames", "bones"}]}`.
 
