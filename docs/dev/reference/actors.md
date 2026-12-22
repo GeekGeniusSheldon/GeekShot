@@ -531,8 +531,18 @@ with the code index, a write-watch and a function-hit trace, then run:
 - **The speed.** The player's step resets his slots 0 to 4 to a speed of 1 when it is 0.1 or more, at the start of his
   update; no other actor is reset, and slots 5 and up never are. The controller's advance, later in the same update, steps
   each slot's time by its speed. The inline rule `actors.animAdvance` (`anim_advance`, at the advance's entry) writes the
-  held speeds there from the table `actors.animRates`; clearing writes 1 for four frames more, so a speed no one puts
-  back is put back.
+  held speeds there from the table `actors.animRates`. A hold keeps one state per controller it was published for (an actor
+  may switch controllers, at most sixteen, the registry's; a controller without the slot, or one the actor left before
+  anything was written there, takes none of that room). The state is behind a lock the rule and the main thread take; the
+  rule reads and writes the slot inside it, so a row of an older table that a worker resumes late finds the hold as the
+  clear left it. The first write keeps what the slot held (the speed from before); clearing a written hold makes it a
+  put-back, written at that controller's next advance however late (the game paused, the actor frozen out of range) and
+  once: the put-back is marked done by its own write, a failed write stays to be tried, and a speed the game sets after
+  is its own. A hold never written is over at once, and a clear before any table had it drops it. A put-back is written
+  only while the memory still holds the GameActor it was made for (a GameActor there, the same components and serial, no
+  teardown state): a frozen actor removed from the list keeps it. Held again before the put-back, the speed from before
+  the first hold is kept; held again after a hold that never wrote, the speed is read at the first write. The speed word is read
+  and written whole (an atomic 32-bit access): the job threads write it while the main thread reads it.
 - **Variables.** The controller's variables are an object (+0x40) with three setters by name (integer, float, boolean),
   each answering 1 when the variable exists; the name is the real string, not a hash. The game sets its own constantly,
   the face's emotion on events.

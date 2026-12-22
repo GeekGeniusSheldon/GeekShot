@@ -708,7 +708,9 @@ clearAnimRate(link.actor);
 - **`setAnimRate(actor, slot, rate)`** holds a slot's speed (0 to 16: 1 normal, 0.5 half, 0 stopped) until
   `clearAnimRate(actor, { slot? })`, the actor going, or the mod stopping. The game puts Link's first slots' speeds back
   to 1 at the start of each of his updates, so the engine writes the held speed every frame, after that and right
-  before the controller advances the animations. One mod holds a slot's speed at once; at most 64 a mod.
+  before the controller advances the animations. Cleared, the slot gets back the speed it had before the hold at the
+  next animation step of the controller it was written in, however late (a hold cleared before any was written puts
+  nothing back). One mod holds a slot's speed at once; at most 64 a mod.
 - **`stopAnimation(actor, slot, { blend? })`** removes the slot's animation with a cross-fade, as the game's own
   nodes do: the slot reads as the game's empty state (`Wait`, for Link's face) from the actor's next update, and the
   game's behaviour plays its own again at once, as for `play`: cancel its plays of the slot to keep it empty. A slot the
