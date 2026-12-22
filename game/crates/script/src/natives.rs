@@ -132,6 +132,8 @@ pub static NATIVES: &[NativeSpec] = &[
         undo: None,
         rejects: false,
     },
+    ui(NativeGroup::Behaviour, "resetFlag", 1, reset_flag),
+    ui(NativeGroup::Behaviour, "keepFlag", 1, keep_flag),
     // (longshot/ui's channel: api::services::ui, UI)
     ui(NativeGroup::Ui, "commit", 2, ui_commit),
     ui(NativeGroup::Ui, "onEvents", 1, ui_on_events),
@@ -311,6 +313,17 @@ fn reload(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value>
 fn attached(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
     let pairs = s.content_scripts(cx.mod_id);
     Ok(Value::List(pairs.into_iter().map(|(t, c)| Value::List(vec![Value::String(t), Value::String(c)])).collect()))
+}
+
+/// `resetFlag(flag)`: a tree's call's flag set back to 0 once the game can write it (`Services::flag_reset`).
+fn reset_flag(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.flag_reset(cx, text_arg(args, 0, "the flag")?).map(|()| Value::Null)
+}
+
+/// `keepFlag(flag)`: that taken back, waiting or not made yet.
+fn keep_flag(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.flag_keep(cx, text_arg(args, 0, "the flag")?);
+    Ok(Value::Null)
 }
 
 // ---- the services' members

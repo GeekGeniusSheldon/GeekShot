@@ -40,7 +40,7 @@ use std::collections::VecDeque;
 
 use game_sites::MainThread;
 
-use crate::bindings::{GameMode, PlayerChanges};
+use crate::bindings::{GameMode, Permission, PlayerChanges};
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::journal::{Ask, FlagKind, NativeChange, NativeWrite, UndoGame, Undone, Write};
@@ -50,6 +50,8 @@ use super::game::flag_hash;
 
 /// Writes all mods may queue in one frame (`MODRT_WRITES_A_FRAME`).
 pub const WRITES_A_FRAME: usize = 64;
+/// What a write of 0 to a tree's call's flag is called in the trace and the log ([`Services::flag_reset`]).
+const RESET_CALL: &str = "behaviour.call";
 /// Attempts kept for dev mode and the tests (`MODRT_WRITE_TRACE`).
 pub const WRITE_TRACE: usize = 64;
 /// Frames Link's life is held to a write (the site's frames to make it, and one).
@@ -154,6 +156,8 @@ struct Pending {
 #[derive(Default)]
 pub(crate) struct Writes {
     queue: Vec<Pending>,
+    /// The trees' calls' flags to set back to 0 that could not be yet, by mod and name ([`Services::resets_step`]).
+    resets: Vec<(ModId, String)>,
     trace: VecDeque<WriteAttempt>,
     taken: std::collections::BTreeMap<ModId, u64>,
     pub(super) life: LifeHold,
@@ -241,6 +245,7 @@ impl Writes {
 
     /// A stopped mod's queued writes dropped.
     pub(crate) fn gone(&mut self, id: &ModId) {
+        self.resets.retain(|(of, _)| of != id);
         let (gone, keep): (Vec<Pending>, Vec<Pending>) =
             std::mem::take(&mut self.queue).into_iter().partition(|p| &p.attempt.mod_id == id);
         self.queue = keep;
@@ -487,7 +492,7 @@ impl Services {
         self.writes.borrow().queue.iter().rev().find(|p| p.hash == hash).map(|p| p.attempt.value)
     }
 
-    fn enqueue(&self, cx: &CallCx<'_>, ps: Vec<Pending>) -> ApiResult<bool> {
+    fn enqueue(&self, id: &ModId, ps: Vec<Pending>) -> ApiResult<bool> {
         let mut w = self.writes.borrow_mut();
         if w.queue.len() + ps.len() > WRITES_A_FRAME {
             for mut p in ps {
@@ -500,10 +505,10 @@ impl Services {
         }
         w.batches += 1;
         let batch = w.batches;
-        let setup = self.perms.borrow().setup_run(cx.mod_id.as_str());
+        let setup = self.perms.borrow().setup_run(id.as_str());
         for mut p in ps {
             (p.batch, p.setup) = (batch, setup);
-            let n = w.taken.entry(cx.mod_id.clone()).or_default();
+            let n = w.taken.entry(id.clone()).or_default();
             p.first = *n == 0;
             *n += 1;
             w.queue.push(p);
@@ -518,7 +523,7 @@ impl Services {
                 self.writes.borrow_mut().record(&a, "");
                 Ok(false)
             }
-            Ok(Checked::Take(p)) => self.enqueue(cx, vec![p]),
+            Ok(Checked::Take(p)) => self.enqueue(cx.mod_id, vec![p]),
             Err(refused) => {
                 let (a, e) = *refused;
                 self.writes.borrow_mut().record(&a, &e.message);
@@ -553,7 +558,74 @@ impl Services {
                 "player.set was given no field to change (PlayerChanges: maxLife, life, rupees)",
             ));
         }
-        self.enqueue(cx, ps)
+        self.enqueue(cx.mod_id, ps)
+    }
+
+    /// A tree's call's flag (`longshot/behaviour`'s `call`) set back to 0, so the tree's next set of it changes it: a
+    /// write as [`Services::flag_set`]'s, made with the frame's. Out of play, before the game's flags are made or with
+    /// the frame's writes full it waits for the first frame that can take it ([`Services::resets_step`]). A flag at 0
+    /// needs none, and one asked again is made once, in its last place.
+    ///
+    /// # Errors
+    ///
+    /// Those of `game.flags.set`, but for a full frame; `PermissionError` though the reset would only wait.
+    pub fn flag_reset(&self, cx: &CallCx<'_>, name: &str) -> ApiResult<()> {
+        self.flag_keep(cx, name);
+        // (whether it can be made now or waits: a mod that may not write hears it at the call, not never)
+        if !self.holds_p(cx.mod_id, Permission::StateWrite) {
+            return Err(ApiError::permission("state.write"));
+        }
+        if matches!(find(flag_hash(name)), Ok(Some((_, 0)))) {
+            return Ok(());
+        }
+        match self.write_check(cx, RESET_CALL, name, 0, false, None) {
+            Ok(Checked::Take(p)) if self.writes.borrow().queue.len() < WRITES_A_FRAME => {
+                self.enqueue(cx.mod_id, vec![p])?;
+            }
+            Ok(_) => self.writes.borrow_mut().resets.push((cx.mod_id.clone(), name.to_owned())),
+            Err(refused) => {
+                let (a, e) = *refused;
+                self.writes.borrow_mut().record(&a, &e.message);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Services::flag_reset`] taken back, waiting or queued this frame: the flag stays as it is.
+    pub fn flag_keep(&self, cx: &CallCx<'_>, name: &str) {
+        let mut w = self.writes.borrow_mut();
+        w.resets.retain(|(id, n)| id != cx.mod_id || n != name);
+        w.queue.retain(|p| p.attempt.call != RESET_CALL || &p.attempt.mod_id != cx.mod_id || p.attempt.flag != name);
+    }
+
+    /// Before any script runs in the frame: the calls' flags still to set back queued first of the frame's writes, once
+    /// the game is in play and has its flags. One at 0 by then, or that no write can change, is let go.
+    pub(crate) fn resets_step(&mut self) {
+        if !self.writes.get_mut().resets.is_empty() && self.game_mode() == GameMode::Play {
+            self.resets_queue();
+        }
+    }
+
+    fn resets_queue(&mut self) {
+        for (id, name) in std::mem::take(&mut self.writes.get_mut().resets) {
+            let hash = flag_hash(&name);
+            let Ok(found) = find(hash) else {
+                self.writes.get_mut().resets.push((id, name));
+                continue;
+            };
+            let Some((kind, before)) = found.and_then(|(k, v)| Some((kind_bounds(k)?.0, v))) else { continue };
+            if before == 0 || !self.holds_p(&id, Permission::StateWrite) {
+                continue;
+            }
+            let attempt =
+                WriteAttempt { mod_id: id, call: RESET_CALL, flag: name, value: 0, before, status: WriteStatus::Ok };
+            let id = attempt.mod_id.clone();
+            let p = Pending { attempt, hash, kind, first: false, batch: 0, setup: None };
+            if self.enqueue(&id, vec![p.clone()]).is_err() {
+                self.writes.get_mut().resets.push((id, p.attempt.flag));
+            }
+        }
     }
 
     /// The last writes tried, newest first (dev mode, the tests).
@@ -1050,6 +1122,11 @@ mod tests {
     /// A fake game with one Int flag, `COUNTER`, its live value `live`, and the game's Int adder, whose deltas are
     /// recorded (and not applied: the game applies its queue at its next update) in what it returns.
     fn fake_counter(live: i32) -> std::rc::Rc<std::cell::RefCell<Vec<i32>>> {
+        fake_int(COUNTER, live)
+    }
+
+    /// [`fake_counter`] of the flag of that hash.
+    fn fake_int(hash: u32, live: i32) -> std::rc::Rc<std::cell::RefCell<Vec<i32>>> {
         use game_core::locations::{Location, fake as places};
         use host_sys::fake;
         const TABLE: u64 = 0x8001_0000;
@@ -1067,13 +1144,13 @@ mod tests {
         fake::write_u64(MGR + c.at + 16, ENTRIES);
         fake::write_u64(MGR + c.at + 24, TABLE);
         fake::write_u32(MGR + c.at + 36, 4);
-        fake::write_u32(TABLE + u64::from(COUNTER % 4) * 8, COUNTER);
+        fake::write_u32(TABLE + u64::from(hash % 4) * 8, hash);
         #[allow(clippy::cast_sign_loss, reason = "the value's 32 bits")]
         fake::write_u32(ENTRIES + c.value, live as u32);
         let added = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = std::rc::Rc::clone(&added);
         fake::add_function(ADDER, move |a| {
-            if a[0] == MGR && a[2] == u64::from(COUNTER) {
+            if a[0] == MGR && a[2] == u64::from(hash) {
                 #[allow(clippy::cast_possible_truncation, reason = "the adder's delta is its 32 bits")]
                 seen.borrow_mut().push(a[1] as u32 as i32);
             }
@@ -1128,6 +1205,92 @@ mod tests {
             status: WriteStatus::Ok,
         };
         Pending { attempt, hash: COUNTER, kind: FlagKind::Int, first: false, batch: 0, setup: None }
+    }
+
+    #[test]
+    fn a_calls_flag_waits_for_the_games_flags_and_is_set_back_unless_kept() {
+        use crate::perms::Grants;
+        const PING: &str = "M1a2b3c4d.Ping";
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::default()));
+        let id = ModId::new("app/w");
+        s.running.get_mut().insert(id.clone(), false);
+        s.perms.get_mut().started(id.as_str(), Grants::from_names(["state.write"]));
+        let mut host = crate::call::Unasked;
+        let cx = CallCx::on_main(&main, &id, &mut host);
+        // (the frame as `acquire` runs it, in play)
+        let frame = |s: &mut Services| {
+            s.resets_queue();
+            s.writes_apply_step(&main);
+        };
+        // (a call at the mod's start, the game's flags not made: its flag first seen at 1)
+        game_core::locations::fake::reset();
+        s.flag_reset(&cx, PING).unwrap();
+        frame(&mut s);
+        assert_eq!(s.writes.get_mut().resets.len(), 1, "it waits for the flags");
+        let added = fake_int(flag_hash(PING), 1);
+        frame(&mut s);
+        assert_eq!(added.take(), [-1], "set back once the flag is there");
+        frame(&mut s);
+        assert!(added.take().is_empty(), "once");
+        // (one ended while it waits, and one ended in the frame it was queued)
+        s.flag_reset(&cx, PING).unwrap();
+        s.flag_keep(&cx, PING);
+        frame(&mut s);
+        s.flag_reset(&cx, PING).unwrap();
+        s.resets_queue();
+        s.flag_keep(&cx, PING);
+        s.writes_apply_step(&main);
+        assert!(added.take().is_empty(), "no write after its call ended");
+        // (its mod stopped)
+        s.flag_reset(&cx, PING).unwrap();
+        s.writes.get_mut().gone(&id);
+        frame(&mut s);
+        assert!(added.take().is_empty());
+    }
+
+    #[test]
+    fn a_calls_flag_is_never_left_waiting_for_a_mod_that_may_not_write() {
+        use crate::perms::Grants;
+        const PING: &str = "M1a2b3c4d.Ping";
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::default()));
+        let id = ModId::new("app/r");
+        s.running.get_mut().insert(id.clone(), false);
+        s.perms.get_mut().started(id.as_str(), Grants::from_names(["state.read"]));
+        let mut host = crate::call::Unasked;
+        let cx = CallCx::on_main(&main, &id, &mut host);
+        // (the game's flags not made: the reset would wait)
+        game_core::locations::fake::reset();
+        assert_eq!(s.flag_reset(&cx, PING).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert!(s.writes.get_mut().resets.is_empty(), "nothing waits for a write it may not make");
+    }
+
+    #[test]
+    fn calls_flags_past_a_frames_writes_wait_for_the_next_frames() {
+        use crate::perms::Grants;
+        // (three mods at their 32 calls each: 96 resets waiting, 64 writes a frame)
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::default()));
+        let _added = fake_int(flag_hash("M1a2b3c4d.Ping"), 1);
+        for m in 0..3 {
+            let id = ModId::new(format!("app/m{m}"));
+            s.running.get_mut().insert(id.clone(), false);
+            s.perms.get_mut().started(id.as_str(), Grants::from_names(["state.write"]));
+            // (the fake game has the one flag: each mod's 32 are of it, told apart by their mod alone)
+            s.writes.get_mut().resets.extend((0..32).map(|_| (id.clone(), "M1a2b3c4d.Ping".to_owned())));
+        }
+        let mut left = Vec::new();
+        for _ in 0..3 {
+            s.resets_queue();
+            left.push((s.writes.get_mut().queue.len(), s.writes.get_mut().resets.len()));
+            s.writes_apply_step(&main);
+        }
+        assert_eq!(
+            left,
+            [(WRITES_A_FRAME, 32), (32, 0), (0, 0)],
+            "the first 64, then the rest, none lost or made twice"
+        );
     }
 
     #[test]

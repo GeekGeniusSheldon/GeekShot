@@ -54,7 +54,10 @@ declare module "longshot/behaviour" {
    * Calls `fn` when one of the game's behaviour trees sets one of this mod's flags (a `bool` or `int` flag of
    * `content.flag`, by its game name: `"M1a2b3c4d.Ping"`): a tree's `OneShotSetNonStructGameDataBool` (or `...Int`) node
    * naming the flag sets it, and `fn(value)` runs at the next frame's serial point, then the flag is set back to 0 so the
-   * next set is heard too. The sets of one frame are one call. No actor is passed: the flag is the game's, not the actor's.
+   * next set is heard too (out of play, or when the frame's writes are full, once it can be: until then a set of the same
+   * value is not heard). After `off()` the flag is never set back (ended from `fn`: in that frame or not at all); a new
+   * `call()` on a flag left at a value sets it back. The sets of one frame are one call. No actor is passed: the flag is
+   * the game's, not the actor's.
    * Needs `state.read` and `state.write` (it listens to `flagChanged` and writes the flag). At most 32 calls a mod.
    * **Preview**: a tree's set heard is not shown by a game run yet.
    */
@@ -64,8 +67,9 @@ declare module "longshot/behaviour" {
    * Answers a tree's question with this mod's script: once a frame, at the serial point, `fn()` gives true, false or a
    * whole number, which is written to one of this mod's flags (`content.flag`, by its game name) when the flag holds
    * another; a tree's `QueryGetNonStructGameDataBool` (or `...Int`) node pointed at the flag (`content.tree`'s `patch`)
-   * reads it, a frame late. One answer for every actor: an answer for each actor is not yet. Needs `state.write`. At
-   * most 32 queries a mod. **Preview**: a query answered so is not shown by a game run yet.
+   * reads it, a frame late (it keeps the old answer for as many frames as the frame's writes stay full, and `fn()` is
+   * asked again each frame). One answer for every actor: an answer for each actor is not yet. Needs `state.write`. At most 32 queries a
+   * mod. **Preview**: a query answered so is not shown by a game run yet.
    */
   export function query(flag: string, fn: () => boolean | number): { off(): void };
 

@@ -43,6 +43,7 @@ impl Services {
         game_sites::cost_step!("services.frame_begin", scripts.frame_begin(main, frame));
         // (before any script runs or reads: Link's life and heart containers held to a write)
         game_sites::cost_step!("services.writes_frame", self.writes_frame_step(main));
+        game_sites::cost_step!("services.resets", self.resets_step());
         // (the save's moments: the stores and the journal follow them)
         let on_title = game_core::state::read().map(|s| s.mode == game_core::state::Mode::Title);
         game_sites::cost_step!("services.save_frame", self.save_frame(main, host_sys::time::now_ns(), on_title));

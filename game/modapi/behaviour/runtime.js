@@ -9,7 +9,9 @@
 // It is one function expression (no `;` after it), called once a runtime with:
 //
 //   native  the host's part (host/modapi/ui_module.c behaviour_module): attached(), the [type, component name] pairs the
-//           mod's content module declared (content.actor's `scripts`), the actor types its own new actors are
+//           mod's content module declared (content.actor's `scripts`), the actor types its own new actors are;
+//           resetFlag(flag), a call's flag set back to 0 once the game can write it, and keepFlag(flag), that taken back
+//           (game/crates/api/src/services/writes.rs)
 //   api     { longshot, actors, game, log }: the runtime's own (frozen) objects of those modules
 //
 // and returns { "longshot/behaviour": ... }, frozen.
@@ -123,8 +125,8 @@
       return;
     try {
       run(componentsOf(rec.type).map((c) => () => {
-        if (c.def.onRemoved && rec.states.has(c.name))
-          c.def.onRemoved(e, rec.states.get(c.name));
+        if (c.def.onRemoved && rec.last.has(c.name))   // (the component ran for it: its state, made now if no callback made it)
+          c.def.onRemoved(e, stateOf(rec, c));
       }));
     } finally {
       live.delete(e.key);   // (its state dropped)
@@ -233,8 +235,12 @@
     t.names.push(name);
     watchUpdate();
     if (defs.has(name))
-      for (const info of A.list({ type }))
-        spawnOne(info, defs.get(name));
+      run(A.list({ type }).map((info) => () => owns(type, name) && spawnOne(info, defs.get(name))));
+  }
+  // whether `name` is attached to `type` now (a spawn queued before a callback detached it is dropped)
+  function owns(type, name) {
+    const t = types.get(type);
+    return !!t && t.names.includes(name);
   }
   // a component newly attached to an actor already there: its own onSpawn only
   function spawnOne(info, c) {
@@ -286,15 +292,29 @@
       throw limitError("component()", "a mod has at most " + COMPONENTS + " components");
     const c = freeze({ name, def: freeze(ObjectC.assign({}, def)), rate });
     defs.set(name, c);
-    // (the types the mod's content attached it to, now that it exists)
+    // (the types the mod's content attached it to, now that it exists; each attach and each actor's onSpawn run though
+    //  one throws, the first throw thrown at the end)
+    const todo = [];
     for (const pair of native.attached())
       if (pair[1] === name)
-        attachOne(pair[0], name);
+        todo.push(() => attachOne(pair[0], name));
     for (const [type, t] of types)
       if (t.names.includes(name))
         for (const info of A.list({ type }))
-          spawnOne(info, c);
-    watchUpdate();
+          todo.push(() => owns(type, name) && spawnOne(info, c));
+    // (the update subscription taken before any callback runs, so a callback that takes the last slot cannot make its own
+    //  throw give way to a LimitError, nor leave the component without updates; refused, nothing is defined)
+    const attached = todo.length > 0 || [...types.values()].some((t) => t.names.includes(name));
+    if (def.onUpdate && attached && !updateSub) {
+      try {
+        updateSub = G.update.on(update);
+      } catch (e) {
+        defs.delete(name);
+        throw e;
+      }
+    }
+    todo.push(watchUpdate);   // (a callback may have detached it)
+    run(todo);
     return freeze({ name });
   }
 
@@ -325,7 +345,7 @@
   }
 
   // ---- calls and queries from a tree, over the mod's flags
-  const calls = new MapC();     // flag -> { fn, sub }
+  const calls = new MapC();     // flag -> { sub }: its registration
   const queries = new MapC();   // flag -> fn
   let querySub = null, called = 0, answered = 0;
 
@@ -338,6 +358,16 @@
     return freeze({ off, [typeof SymbolC.dispose === "symbol" ? SymbolC.dispose : "dispose"]: off });
   }
 
+  // a flag written now, or not at all: a frame's writes already full leave it as it is
+  function setNow(name, value) {
+    try {
+      G.flags.set(name, value);
+    } catch (e) {
+      if (!(e instanceof L.LimitError))
+        throw e;
+    }
+  }
+
   function call(name, fn) {
     name = flagOf("call()", name);
     if (typeof fn !== "function")
@@ -347,26 +377,40 @@
     if (calls.size >= CALLS)
       throw limitError("call()", "a mod has at most " + CALLS + " calls");
     // (a tree's write of anything but 0 is a call: fn(value), then the flag back to 0, so the next write is heard too;
-    // writes of one frame are one call, the last value)
-    const sub = G.flagChanged.on((e) => {
-      if (!e.value || !calls.has(name))
+    // writes of one frame are one call, the last value. The host makes that 0 (native.resetFlag): with the frame's writes,
+    // or, out of play or with those full, once it can. off() takes it back, asked or waiting: the flag is the mod's again)
+    const reg = { sub: null };
+    reg.sub = G.flagChanged.on((e) => {
+      if (!e.value || calls.get(name) !== reg)
         return;
       called++;
-      try {
-        fn(e.value);
-      } finally {
-        G.flags.set(name, 0);
-      }
+      run([() => fn(e.value), () => {
+        // (fn may have ended its call: its flag set back now or never; a new call on it, from fn too, sees to its own)
+        const now = calls.get(name);
+        if (now === reg)
+          native.resetFlag(name);
+        else if (now === undefined)
+          setNow(name, 0);
+      }]);
     }, { flag: name });
-    calls.set(name, { fn, sub });
+    calls.set(name, reg);
     let done = false;
-    return disposer(() => {
+    const off = () => {
       if (done)
         return;
       done = true;
-      sub.off();
+      reg.sub.off();
       calls.delete(name);
-    });
+      native.keepFlag(name);
+    };
+    // (a flag left at a value by an ended call or before this one, else its first set would change nothing)
+    try {
+      native.resetFlag(name);
+    } catch (e) {
+      off();
+      throw e;
+    }
+    return disposer(off);
   }
 
   // each query's function at the serial point (game.update), its answer written to its flag when it is not the flag's
@@ -378,7 +422,7 @@
         throw argError("query()", name + ": its function returns true, false or a whole number of 32 bits");
       answered++;
       if (G.flags.get(name) !== n)
-        G.flags.set(name, n);
+        setNow(name, n);   // (the frame's writes full: the next game.update asks again)
     }));
   }
 
@@ -391,8 +435,13 @@
     if (queries.size >= QUERIES)
       throw limitError("query()", "a mod has at most " + QUERIES + " queries");
     queries.set(name, fn);
-    if (!querySub)
-      querySub = G.update.on(answer);
+    try {
+      if (!querySub)
+        querySub = G.update.on(answer);
+    } catch (e) {
+      queries.delete(name);
+      throw e;
+    }
     let done = false;
     return disposer(() => {
       if (done)
