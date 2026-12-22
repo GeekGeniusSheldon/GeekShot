@@ -638,7 +638,7 @@ A namespace: `pauseMenu` and its members. For a tab with automatic body and foot
 pauseMenu.addButton(options: PauseMenuButtonOptions) -> PauseMenuButton
 ```
 
-Adds a button to the pause menu's System page, until it is released or the mod stops. The page is made with the buttons there are when the game makes its pause menu: add the button as the mod starts (one added later shows from the next time the game makes the menu). A mod has 1 button; the page has room for 2, all mods together: past either, LimitError. Choosing the button does nothing in the game: the mod hears `pressed`, and the pause menu stays open.
+Adds a button to the pause menu's System page, until it is released or the mod stops. The page is made with the buttons there are when the game makes its pause menu: add the button as the mod starts (one added later takes a slot the page already made, if one is free, and shows at once, as a mod switched off and on again does; with no such slot it shows from the next time the game makes the menu). A mod has 1 button; the page has room for 2, all mods together: past either, LimitError. Choosing the button does nothing in the game: the mod hears `pressed`, and the pause menu stays open.
 
 | | |
 |---|---|
@@ -7865,7 +7865,7 @@ An [event](#event) of this handle. The player chose the button (A, or a click). 
 
 ### PauseMenuButton (handle)
 
-A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A button of the mod's on the pause menu. Released (`release()`, a `using` block's end, the mod's stop), it is not heard at once and is gone the next time the game makes the menu. Since 0.1.
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A button of the mod's on the pause menu. Released (`release()`, a `using` block's end, the mod's stop), it is not heard and is hidden from the page at once. Since 0.1.
 
 #### PauseMenuButton.setVisible()
 

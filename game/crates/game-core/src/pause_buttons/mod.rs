@@ -14,8 +14,8 @@
 //! other's.
 //! - `pauseButtons.gone`: the screen destroyed: its buttons forgotten.
 //!
-//! The page is made when the game makes its pause screen, so a button added or removed shows from the next time it
-//! does.
+//! The page is made when the game makes its pause screen. A button removed hides at once; one added takes a slot the page
+//! already made and shows at once, and one added to a page with no such slot shows from the next time the game makes it.
 
 pub mod layout;
 
@@ -151,6 +151,9 @@ struct Page {
     updated: bool,
     /// A button's label changed since the page was given it.
     relabel: bool,
+    /// A slot's button was replaced on the made page: its pane stays hidden, and no press of it counts, until its label
+    /// is given on the game's thread ([`relabel_page`]).
+    fresh: [bool; SLOTS],
 }
 
 #[derive(Debug, Default)]
@@ -183,6 +186,7 @@ static STATE: Mutex<State> = Mutex::new(State {
         ready: [false; SLOTS],
         updated: false,
         relabel: false,
+        fresh: [false; SLOTS],
     },
     taken: [0; SLOTS],
     playing: 0,
@@ -204,8 +208,8 @@ fn cut(label: &str) -> String {
     label[..end].to_owned()
 }
 
-/// A new text for `key`'s button: on the page the next time one of its buttons changes state (the game's thread), which
-/// is as the menu is opened or its cursor moved.
+/// A new text for `key`'s button: on the page at the next pause-screen update (the game's thread), so within a frame
+/// while the menu is open.
 pub fn relabel(key: u64, label: &str) {
     let mut s = state();
     for b in s.buttons.iter_mut().flatten().filter(|b| b.key == key) {
@@ -220,12 +224,32 @@ pub fn labels() -> Vec<String> {
     state().buttons.iter().flatten().filter(|b| b.granted).map(|b| b.label.clone()).collect()
 }
 
-/// Puts a button of `key` (not 0) in the first free slot: false when every slot is taken.
+/// Puts a button of `key` (not 0) in a slot the page already made for a released button, else in the first free
+/// slot: false when every slot is taken.
 #[must_use]
 pub fn add(key: u64, label: &str) -> bool {
     let mut s = state();
-    let Some(free) = s.buttons.iter_mut().find(|b| b.is_none()) else { return false };
-    *free = Some(Button { key, label: cut(label), visible: true, granted: true });
+    // (a free slot the page already made a button for, with no button behind its key, is preferred: the new button takes
+    // it, so it shows at once. Else the first free slot)
+    let reusable = |s: &State, i: usize| {
+        s.buttons[i].is_none()
+            && s.page.parts[i] != 0
+            && s.page.objects[i] != 0
+            && !s.buttons.iter().flatten().any(|b| b.key == s.page.keys[i])
+    };
+    let reuse = (0..SLOTS).find(|&i| reusable(&s, i));
+    let Some(slot) = reuse.or_else(|| s.buttons.iter().position(Option::is_none)) else { return false };
+    s.buttons[slot] = Some(Button { key, label: cut(label), visible: true, granted: true });
+    if reuse.is_some() {
+        s.page.keys[slot] = key;
+        // (nothing of the old button's carries over: a click playing, a press ready or counted by the host)
+        s.page.deciding[slot] = false;
+        s.page.ready[slot] = false;
+        s.taken[slot] = host_sys::input::pad_menu_presses(slot as i32 + 1);
+        s.page.fresh[slot] = true;
+        s.page.relabel = true;
+        draw(&s);
+    }
     true
 }
 
@@ -268,9 +292,9 @@ fn draw_pane(pane: u64, visible: bool) {
 /// Each slot's pane on the page shown as its button is (hidden once it is taken out). Memory writes alone, under the
 /// lock, which [`on_gone`] takes before the page goes.
 fn draw(s: &State) {
-    for (&pane, &key) in s.page.panes.iter().zip(&s.page.keys) {
+    for (slot, &pane) in s.page.panes.iter().enumerate() {
         if pane != 0 {
-            draw_pane(pane, shown(s, key));
+            draw_pane(pane, shown(s, s.page.keys[slot]) && !s.page.fresh[slot]);
         }
     }
 }
@@ -362,11 +386,11 @@ pub fn frame(playing: bool) -> Vec<u64> {
             let count = host_sys::input::pad_menu_presses(slot as i32 + 1);
             let new = count.wrapping_sub(s.taken[slot]);
             s.taken[slot] = count;
-            if new != 0 && shown(&s, key) {
+            if new != 0 && shown(&s, key) && !s.page.fresh[slot] {
                 pressed.push(key);
             }
         }
-        if std::mem::take(&mut s.page.ready[slot]) && shown(&s, key) {
+        if std::mem::take(&mut s.page.ready[slot]) && shown(&s, key) && !s.page.fresh[slot] {
             pressed.push(key);
         }
     }
@@ -385,9 +409,16 @@ pub fn frame(playing: bool) -> Vec<u64> {
 /// steps the animations. For the pause screen, a press of a mod's button makes its effects here, so they start in the
 /// frame the press is read in, as the game's own buttons' do.
 pub(crate) fn on_update(g: &mut GuestCtx<'_>, screen: u64) {
+    if screen == 0 || state().page.screen != screen {
+        return;
+    }
+    // (a replaced button's label first, on the game's thread, before it shows or can be pressed)
+    if let Err(e) = relabel_page(g) {
+        host_sys::log::warn(&format!("pause menu: a button's new text was not given: {e}"));
+    }
     let effects = {
         let mut s = state();
-        if screen == 0 || s.page.screen != screen {
+        if s.page.screen != screen {
             return;
         }
         s.page.updated = true;
@@ -433,7 +464,7 @@ fn effects_step(s: &mut State) -> Vec<Effect> {
         let new = count.wrapping_sub(s.taken[slot]);
         s.taken[slot] = count;
         // (a press while `Decide` plays is ignored, as on the game's own buttons)
-        if new == 0 || !shown(s, s.page.keys[slot]) || s.page.deciding[slot] {
+        if new == 0 || !shown(s, s.page.keys[slot]) || s.page.fresh[slot] || s.page.deciding[slot] {
             continue;
         }
         if object != 0 && s.memory != 0 && flags.is_some() {
@@ -708,9 +739,21 @@ fn relabel_page(c: &mut impl Caller) -> Result<(), GameCallError> {
     for (slot, &part) in page.parts.iter().enumerate() {
         let Some(button) = buttons.iter().flatten().find(|b| b.key == page.keys[slot]) else { continue };
         if part != 0 && ours != 0 {
-            set_label(c, part, ours + SLOT_BYTES * slot as u64, &button.label)?;
+            if let Err(e) = set_label(c, part, ours + SLOT_BYTES * slot as u64, &button.label) {
+                state().page.relabel = true;
+                return Err(e);
+            }
+            // (given: a replaced button shows now, if it is still the page's)
+            let mut s = state();
+            if s.page.keys[slot] == button.key && s.page.fresh[slot] {
+                // (only a button that was not showing yet: a press made while it was hidden is not its, counted as
+                // read before it shows. A button already visible keeps its presses, a relabel never swallows one)
+                s.taken[slot] = host_sys::input::pad_menu_presses(slot as i32 + 1);
+                s.page.fresh[slot] = false;
+            }
         }
     }
+    draw(&state());
     Ok(())
 }
 
@@ -816,6 +859,123 @@ mod tests {
         assert!(frame(false).is_empty(), "a hidden button is not pressed");
         show(5, true);
         assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4b));
+    }
+
+    /// A caller whose every game call returns 0 (the fake game has no guest thread to call on).
+    struct NoLayout;
+
+    impl Caller for NoLayout {
+        fn call_with(
+            &mut self,
+            _: GameFn,
+            _: guest::CallOpts,
+            _: &[u64],
+        ) -> Result<host_sys::call::CallResult, guest::CallError> {
+            Ok(host_sys::call::CallResult::default())
+        }
+
+        fn stack_pointer(&self) -> Option<u64> {
+            None
+        }
+    }
+
+    /// The changed labels given, as [`on_update`] gives them (no part has a layout here: their text calls have nothing
+    /// to set, but the function must be there).
+    fn labels_given() {
+        host_sys::fake::add_function(PART_LAYOUT.0, |_| host_sys::call::CallResult::default());
+        assert!(relabel_page(&mut NoLayout).is_ok());
+    }
+
+    #[test]
+    fn a_button_added_again_on_a_made_page_shows_at_once() {
+        let _one = two_on_a_page();
+        host_sys::fake::map(0x80_0000, 0x100);
+        host_sys::fake::write_u32(0x80_0000 + PANE_FLAGS, 0x4b);
+        {
+            let mut s = state();
+            s.page.panes = [0x80_0000, 0];
+            s.page.objects = [0x80_4000, 0];
+            s.memory = 0x90_0000;
+        }
+        remove(5);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4a), "hidden as it is taken out");
+        assert!(add(9, "Nine"));
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4a), "hidden until its own text is given");
+        assert_eq!(state().page.keys[0], 9);
+        assert!(state().page.relabel, "its text is given again");
+        labels_given();
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4b), "shown with the new key");
+        show(9, false);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4a), "its own setting hides it");
+        show(9, true);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4b), "and shows it");
+    }
+
+    #[test]
+    fn a_replacement_does_not_inherit_the_old_buttons_click_or_press() {
+        let _one = two_on_a_page();
+        a_button_to_press();
+        assert!(host_sys::fake::press_menu_button());
+        assert_eq!(effects_step(&mut state()).len(), 1, "the click plays");
+        remove(5);
+        assert!(add(9, "Nine"));
+        labels_given();
+        decide_ends();
+        assert!(effects_step(&mut state()).is_empty(), "no end of a click to settle");
+        assert!(frame(false).is_empty(), "the replacement was not chosen");
+        assert!(!state().page.deciding[0] && !state().page.ready[0]);
+        // (a press ready or counted by the host before the swap)
+        state().page.ready[0] = true;
+        remove(9);
+        assert!(add(10, "Ten"));
+        labels_given();
+        assert!(frame(false).is_empty(), "a ready press is dropped with the old button");
+    }
+
+    #[test]
+    fn a_replacement_takes_the_slot_whose_page_object_exists() {
+        let _one = two_on_a_page();
+        remove(5);
+        remove(6);
+        // (the page made only slot 1's button)
+        {
+            let mut s = state();
+            s.page.parts = [0, 0x20];
+            s.page.objects = [0, 0x80_4000];
+        }
+        assert!(add(9, "Nine"));
+        assert!(state().buttons[1].is_some() && state().buttons[0].is_none(), "the slot with an object");
+        assert_eq!(state().page.keys[1], 9);
+    }
+
+    #[test]
+    fn a_replaced_button_is_not_pressed_before_its_label_is_given() {
+        let _one = two_on_a_page();
+        a_button_to_press();
+        remove(5);
+        assert!(add(9, "Nine"));
+        note(0x10, true);
+        assert!(effects_step(&mut state()).is_empty());
+        assert!(frame(false).is_empty());
+        // (a press while it is hidden, read by nothing before its label is given, is not its either)
+        assert!(host_sys::fake::press_menu_button());
+        labels_given();
+        assert!(effects_step(&mut state()).is_empty(), "pressed before it showed");
+        assert!(host_sys::fake::press_menu_button());
+        assert_eq!(effects_step(&mut state()).len(), 1, "and once it shows, pressed");
+    }
+
+    #[test]
+    fn a_relabel_keeps_the_press_of_a_button_already_showing() {
+        let _one = two_on_a_page();
+        a_button_to_press();
+        assert!(!state().page.fresh[0], "slot 0's button is already showing");
+        assert!(host_sys::fake::press_menu_button());
+        relabel(5, "Cinq");
+        labels_given();
+        assert!(!state().page.relabel, "the relabel ran");
+        assert_eq!(effects_step(&mut state()).len(), 1, "the press survived the relabel, once");
+        assert!(effects_step(&mut state()).is_empty(), "and is not given again");
     }
 
     #[test]
