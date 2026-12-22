@@ -779,6 +779,8 @@ fn engine_target(target: &str, sites: &[Site], placed: Option<&[Placed]>) -> Res
 /// One mod placed: its new hooks, each row's slot, the shared points with its own added, the next free slot.
 struct Mine {
     new: Vec<Placed>,
+    /// What the sites that share a slot read besides what that slot's hook was placed with.
+    more: Vec<(usize, Vec<Arg>)>,
     slots: Vec<Option<usize>>,
     /// Each row's site as the build has it (its registers the build's), `None` for a row naming a game's site.
     built: Vec<Option<Site>>,
@@ -805,6 +807,7 @@ fn place_one(
 ) -> Result<Mine, String> {
     let mut mine = Mine {
         new: Vec::new(),
+        more: Vec::new(),
         slots: Vec::new(),
         built: Vec::new(),
         points: before.points.clone(),
@@ -869,6 +872,8 @@ fn place_one(
         {
             // (one slot, one hook: the game calls each row's listeners in turn)
             let slot = sh.slot;
+            let more = site.args.iter().filter(|a| !sh.regs.contains_key(&bank(a))).cloned().collect();
+            mine.more.push((slot, more));
             mine.points.insert(key, Shared { slot, thread: site.thread, regs });
             mine.slots.push(Some(slot));
             continue;
@@ -985,6 +990,12 @@ pub fn place_mods(mods: &[ModTable], image: &Image, plan: &Plan, around: &Around
             points = mine.points;
             next = mine.next;
             out.sites.extend(mine.new);
+            // (the hook reads what every listener of its slot does: a caller stores for it what its hook reads)
+            for (slot, more) in mine.more {
+                let name = format!("modsite.s{slot}");
+                let hook = out.sites.iter_mut().find(|p| p.name == name).expect("a shared slot has its hook");
+                hook.args.extend(more);
+            }
         }
     }
     out

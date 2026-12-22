@@ -82,6 +82,8 @@ fn each_mod_is_placed_whole_or_left_out_and_one_point_is_one_slot() {
     assert_eq!(names, ["modsite.s0", "modsite.s1", "modsite.s2"], "{:#?}", out.log);
     assert_eq!(out.sites[0].point, Point::Entry { can_return: false });
     assert_eq!(out.sites[0].ident, "modsite_s0", "its hook tests hos_site_on_modsite_s0");
+    let read: Vec<(RegClass, u8)> = out.sites[0].args.iter().map(|a| (a.class, a.reg)).collect();
+    assert_eq!(read, [(RegClass::X, 0), (RegClass::W, 1)], "the hook reads what both its listeners do");
     assert_eq!(out.sites[1].point, Point::After { pc: F + 4 });
     assert_eq!(
         out.sites[2].hook,
