@@ -284,6 +284,7 @@ fn build_with(
         out: o.out.clone(),
         work: Work::at(work.to_path_buf()),
         stores: Stores { root: d.join("store") },
+        cache: d.join("cache"),
         jobs: 2,
     };
     let ffmpeg = GameOnly { ffmpeg: d.join("ffmpeg") };

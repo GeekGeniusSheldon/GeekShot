@@ -23,6 +23,12 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// The places of a build of `o`, its cache beside its work folder: a build prunes its cache, never the PC's own here.
+fn places(o: &BuildOptions) -> Places {
+    let cache = o.work.as_ref().unwrap().with_file_name("cache");
+    Places { cache, ..Places::of(o).unwrap() }
+}
+
 /// The image's memory: one module, `main`, f0 calling f1 calling a hooked address (builder/crates/lift's own test
 /// image), `writes` (offset from main's start, byte: a mod's patch) over it.
 fn memory(writes: &[(u64, u8)]) -> Vec<u8> {
@@ -430,7 +436,7 @@ fn an_update_from_an_older_game_keeps_the_language_its_menu_chose() {
         let compile = FakeCompile { fail: AtomicBool::new(false) };
         let lift = build_driver::stages::LiftStage;
         let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-        let p = Places::of(&o).unwrap();
+        let p = places(&o);
         let r = Reporter::to(Format::Json, Box::new(Buf::default()));
 
         build::build(&o, &p, &st, &r).unwrap();
@@ -487,7 +493,7 @@ fn a_menu_choice_is_kept_when_the_first_update_asks_for_the_same_language() {
     let compile = FakeCompile { fail: AtomicBool::new(false) };
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
 
     build::build(&o, &p, &st, &r).unwrap();
@@ -529,7 +535,7 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     let compile = FakeCompile { fail: AtomicBool::new(false) };
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
 
     build::build(&o, &p, &st, &r).unwrap();
@@ -541,6 +547,38 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     build::build(&o, &p, &st, &r).unwrap();
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "game_language=ja\nfps=60\n", "the choice kept");
     assert!(!out.join("config/language.txt").exists(), "no language.txt");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A build's end lets go of the trees and tools an update replaced: its own lock on its work folder, which holds every one
+/// of them, is let go first. Its `done` is still its last event.
+#[test]
+fn a_build_s_end_lets_go_of_the_trees_an_update_replaced() {
+    let d = scratch("prune-at-end");
+    let cache = d.join("cache");
+    let used = |rel: &str, hours: u64| {
+        let p = cache.join(rel);
+        std::fs::create_dir_all(&p).unwrap();
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::create(p.join(build_driver::sources::USED)).unwrap().set_modified(t).unwrap();
+        p
+    };
+    let [tree_old, tree_new, tool_old, tool_new] =
+        [("sources/aaaa", 50), ("sources/bbbb", 1), ("tools/llvm-1", 50), ("tools/llvm-2", 1)]
+            .map(|(rel, hours)| used(rel, hours));
+    let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), d.join("Longshot"));
+    (o.root, o.work, o.store) = (Some(tree(&d)), Some(cache.join("work/game-1")), Some(d.join("store")));
+    (o.jobs, o.prepare_shaders) = (Some(2), false);
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let p = Places { cache: cache.clone(), ..Places::of(&o).unwrap() };
+    let buf = Buf::default();
+    build::build(&o, &p, &st, &Reporter::to(Format::Json, Box::new(buf.clone()))).unwrap();
+    assert!(!tree_old.exists() && !tool_old.exists(), "replaced, and unused for two days");
+    assert!(tree_new.is_dir() && tool_new.is_dir());
+    assert_eq!(events(&buf).last().unwrap()["type"], "done");
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -561,7 +599,7 @@ fn a_build_without_the_openxr_tool_takes_out_the_loader_an_earlier_one_installed
     let compile = LoaderCompile { loader: AtomicBool::new(true) };
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
     let name = loader_name(build_compile::Settings::from_env().windows);
     let loader = out.join(name);
@@ -597,7 +635,7 @@ fn a_build_an_update_and_a_failed_link() {
     let compile = FakeCompile { fail: AtomicBool::new(false) };
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let buf = Buf::default();
     let r = Reporter::to(Format::Json, Box::new(buf.clone()));
 
@@ -723,7 +761,7 @@ fn a_build_into_the_dump_or_with_its_work_folder_in_it_is_refused_before_anythin
     for (out, work) in [(dump.clone(), d.join("work")), (d.join("Longshot"), dump.clone())] {
         let mut o = BuildOptions::new(source.clone(), &out);
         (o.root, o.work, o.store, o.prepare_shaders) = (Some(root.clone()), Some(work), Some(d.join("store")), false);
-        let p = Places::of(&o).unwrap();
+        let p = places(&o);
         let e = build::build(&o, &p, &st, &r).unwrap_err();
         assert!(matches!(e, Error::Player { code: "game_files_overlap", .. }), "{e}");
     }
@@ -746,7 +784,7 @@ fn a_second_build_into_the_same_game_folder_from_another_work_folder_is_refused(
     let held = build_base::lock::GameLock::take(&out).unwrap(); // (the other build, in its own work folder)
     let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), &out);
     (o.root, o.work, o.store, o.prepare_shaders) = (Some(root), Some(d.join("work2")), Some(d.join("store")), false);
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let e = build::build(&o, &p, &st, &Reporter::to(Format::Json, Box::new(Buf::default()))).unwrap_err();
     assert!(matches!(e, Error::Player { code: "game_folder_busy", .. }), "{e}");
     let e = build::index_only(&o.game, &out, &st, &Reporter::to(Format::Json, Box::new(Buf::default()))).unwrap_err();
@@ -875,7 +913,7 @@ fn a_build_whose_compile_fails_leaves_the_old_build_s_assets_in_the_game_folder(
     let out = d.join("Longshot");
     let mut o = BuildOptions::new(GameSource::Nup(d.join("game.nup")), &out);
     (o.root, o.work, o.store, o.prepare_shaders) = (Some(root), Some(d.join("work")), Some(d.join("store")), false);
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let quiet = || Reporter::to(Format::Json, Box::new(Buf::default()));
     build::build(&o, &p, &st, &quiet()).unwrap();
     let text = out.join("data/texts/msg.sarc");
@@ -981,7 +1019,7 @@ fn switched_build(name: &str, on: bool) -> (Result<()>, PathBuf, Vec<serde_json:
     let compile = FakeCompile { fail: AtomicBool::new(false) };
     let lift = build_driver::stages::LiftStage;
     let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
-    let p = Places::of(&o).unwrap();
+    let p = places(&o);
     let buf = Buf::default();
     let built = build::build(&o, &p, &st, &Reporter::to(Format::Json, Box::new(buf.clone()))).map(|_| ());
     (built, out, events(&buf))

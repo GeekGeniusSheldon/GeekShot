@@ -644,7 +644,8 @@ impl Host for Player<'_> {
         if let Some(dir) =
             build_driver::shaders::shared_dir(program.parent().unwrap_or(Path::new(".")), build_driver::env)
         {
-            build_driver::storage::mark_used(&dir); // (its last use, for the cache's budget)
+            // (its last use and whose, for the cache's budget)
+            build_driver::shaders::note_user(&dir, &crate::after::folder_of(program));
             c.env(build_driver::shaders::SHADER_CACHE_VAR, dir);
         }
         // (Windows: out of the builder's job, which ends what is in it with the builder; Linux: SIGTERM and SIGINT

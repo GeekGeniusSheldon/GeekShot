@@ -477,7 +477,7 @@ fn seed(
             && fill_xess(&src, &dst, Some(identity))
         {
             from_shared.push(XESS_CACHE.to_string());
-            crate::storage::mark_used(shared);
+            shaders::note_user(shared, game);
         }
     }
     (s.from_base, s.from_shared) = (from_base.len(), from_shared.len());
@@ -570,7 +570,24 @@ pub fn publish(game: &Path, profile: Option<&Path>, shared: &Path, r: &Reporter)
         let _ = profile;
         None
     };
-    publish_caches(&cache, shared, identity, r)
+    publish_noted(game, &cache, shared, identity, r)
+}
+
+/// [`publish_caches`] of game folder `game`'s caches `cache`, `game` noted as a user of `shared`: before anything is made
+/// in it, and again at its last use.
+fn publish_noted(
+    game: &Path,
+    cache: &Path,
+    shared: &Path,
+    identity: Option<shaders::PipelineCacheIdentity>,
+    r: &Reporter,
+) -> Vec<String> {
+    shaders::note_user(shared, game);
+    let published = publish_caches(cache, shared, identity, r);
+    if !published.is_empty() {
+        shaders::note_user(shared, game);
+    }
+    published
 }
 
 fn publish_caches(
@@ -624,7 +641,6 @@ fn publish_caches(
         not(format!("{} could not be written", failed.join(", ")));
     }
     if !published.is_empty() {
-        crate::storage::mark_used(shared); // (its last use, for the cache's budget)
         r.log(format!("the PC's shared shader cache {}: {} published", shared.display(), published.join(", ")));
     }
     published
@@ -727,7 +743,7 @@ pub fn give_back(runtime: &Path, base: &Path, shared: Option<&Path>, r: &Reporte
         if runtime_xess {
             publish(&runtime, None, shared, r);
         } else {
-            publish_caches(&from, shared, None, r);
+            publish_noted(&runtime, &from, shared, None, r);
         }
     }
     Ok(())

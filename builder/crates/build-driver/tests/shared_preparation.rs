@@ -106,12 +106,27 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         get,
         &reporter
     ));
+    assert_eq!(shaders::in_use_by_a_game_folder(&cache), Some(true), "a reused preparation's game folder is noted");
     assert!(stale(&second), "an old key cannot certify the shared cache for another installation");
     shaders::remember(&first, None, cfg!(windows), CompileShaders::Most, get);
     assert!(
         !stale(&second),
         "a fresh folder with identical inputs and completed shared caches should skip preparation"
     );
+    // The second installation reuses it too: the cache is its own as well once the first is gone.
+    assert!(shaders::prepare_unless_kept(
+        &second.join("no executable"),
+        &second,
+        None,
+        cfg!(windows),
+        CompileShaders::Most,
+        1,
+        get,
+        &reporter
+    ));
+    fs::rename(&first, root.join("away")).unwrap();
+    assert_eq!(shaders::in_use_by_a_game_folder(&cache), Some(true), "the second installation still uses it");
+    fs::rename(root.join("away"), &first).unwrap();
     assert!(shaders::would_prepare(&second, None, cfg!(windows), CompileShaders::All, get));
     // The HDR mod still replaces the curve when the scene format is forced off.
     let profile = root.join("profile-curve");

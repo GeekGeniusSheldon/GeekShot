@@ -359,6 +359,9 @@ pub fn tree_root(given: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> 
         .or_else(|| get("LONGSHOT_ROOT").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from));
     if let Some(dir) = named {
         if is_tree(&dir) {
+            if dir.join(crate::sources::COMPLETE).is_file() {
+                crate::storage::mark_used(&dir); // (a carried tree, unpacked, named: its last use, as unpacking marks it)
+            }
             return Ok(std::path::absolute(&dir).unwrap_or(dir));
         }
         return Err(Error::player(
@@ -385,6 +388,24 @@ pub fn tree_root(given: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_carried_tree_named_by_its_folder_is_marked_used_and_a_checkout_is_not() {
+        let dir = crate::scratch("named-tree");
+        let [carried, checkout] = ["sources/1234", "checkout"].map(|n| dir.join(n));
+        for root in [&carried, &checkout] {
+            for d in ["host", "game", "gpu/vk", "third_party", "assets"] {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+        }
+        std::fs::write(carried.join(crate::sources::COMPLETE), b"key 0\n").unwrap();
+        for root in [&carried, &checkout] {
+            assert_eq!(&tree_root(Some(root), |_| None).unwrap(), root);
+        }
+        assert!(carried.join(crate::sources::USED).is_file(), "the cache's budget keeps it as one just used");
+        assert!(!checkout.join(crate::sources::USED).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn windows_installed_cache_preserves_populated_previous_locations() {

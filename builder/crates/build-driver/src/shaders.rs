@@ -45,6 +45,174 @@ pub fn cache_dir(cache: &Path, translator: &str, driver: &str) -> Option<PathBuf
     ok.then(|| cache.join(SHADERS).join(translator).join(&build_base::key::sha1_hex(driver.as_bytes())[..16]))
 }
 
+/// The shared SPIR-V store's folder in the builder's cache ([`shader_store`]).
+pub const SHADER_STORE: &str = "shader-store";
+
+/// The folder in a shared shader cache folder that notes the game folders using it ([`note_user`]).
+const USERS: &str = ".users";
+/// The file in [`USERS`] that says every user is noted: the shader cache folder had nothing in it at its first note. One
+/// an earlier builder made has users of whom nothing is known.
+const ALL_NOTED: &str = ".all";
+/// How much later than its last note a shader cache folder's last use may be and still be the noted user's: the coarsest
+/// file time (FAT's).
+const NOTE_SLACK: Duration = Duration::from_secs(2);
+
+/// Shared shader cache folder `dir` ([`shared_dir`]) marked used now, by game folder `game`, noted in it as a user, so
+/// the cache's budget lets `dir` go once no game folder uses it ([`in_use_by_a_game_folder`]). Called before anything is
+/// made in `dir`, and at each use, in place of [`crate::storage::mark_used`]: a mark with no note after it is an earlier
+/// builder's, and `dir` then has a user that is not known from there on. A file for each game folder ([`note_text`]): its path, its path from `dir`, which still holds once a
+/// portable folder is moved, and its drive when it is not `dir`'s ([`drive_of`]). Best effort: an unnoted one is kept
+/// longer.
+pub fn note_user(dir: &Path, game: &Path) {
+    let (Ok(dir), Ok(game)) = (std::path::absolute(dir), std::path::absolute(game)) else { return };
+    let users = dir.join(USERS);
+    let new = !users.is_dir()
+        && std::fs::read_dir(&dir).map_or(true, |d| d.flatten().all(|e| e.file_name() == crate::sources::USED));
+    if !new && used_unnoted(&dir) {
+        let _ = std::fs::remove_file(users.join(ALL_NOTED));
+    }
+    if std::fs::create_dir_all(&users).is_err() {
+        return;
+    }
+    crate::storage::mark_used(&dir); // (before the note, which is then the later)
+    let drive = drive_of(&game).filter(|d| drive_of(&dir).as_ref() != Some(d)).unwrap_or_default();
+    let note = note_text(&[&game, &path_from(&dir, &game).unwrap_or_default(), &drive]);
+    let name = &build_base::key::sha1_hex(&note_text(&[&game]))[..16];
+    // (written each time: its time is this user's last use)
+    if build_base::fsx::write_atomic(&users.join(name), &note).is_ok() && new {
+        let _ = std::fs::write(users.join(ALL_NOTED), b"");
+    }
+}
+
+/// Whether shared shader cache folder `dir` was used after its last note: by an earlier builder, which marks a use and
+/// notes no one.
+fn used_unnoted(dir: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let notes = std::fs::read_dir(dir.join(USERS)).into_iter().flatten().flatten().map(|e| e.path());
+    let last = notes.filter(|p| is_note(p)).filter_map(|p| time(&p)).max();
+    time(&dir.join(crate::sources::USED)).is_some_and(|used| last.is_none_or(|noted| used > noted + NOTE_SLACK))
+}
+
+/// Whether file `p` of [`USERS`] is a note by its name: not [`ALL_NOTED`], nor what a stopped write left.
+fn is_note(p: &Path) -> bool {
+    let name = p.file_name().and_then(|n| n.to_str());
+    name.is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// `paths` as a note's bytes, each ended by a zero, which no path has: as the system spells them (Unix: their bytes;
+/// Windows: their UTF-16, little endian), so any path is read back as it was ([`note_paths`]).
+fn note_text(paths: &[&Path]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in paths {
+        #[cfg(not(windows))]
+        {
+            out.extend_from_slice(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()));
+            out.push(0);
+        }
+        #[cfg(windows)]
+        for unit in std::os::windows::ffi::OsStrExt::encode_wide(p.as_os_str()).chain([0]) {
+            out.extend(unit.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// A [`note_user`] note's three paths, `None` for bytes that are not one.
+fn note_paths(note: &[u8]) -> Option<[PathBuf; 3]> {
+    #[cfg(not(windows))]
+    let (units, path) =
+        (note.to_vec(), |p: &[u8]| PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(p)));
+    #[cfg(windows)]
+    let (units, path) = {
+        let (pairs, []) = note.as_chunks::<2>() else { return None };
+        (pairs.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<u16>>(), |p: &[u16]| {
+            PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(p))
+        })
+    };
+    let paths: Vec<PathBuf> = units.strip_suffix(&[0])?.split(|u| *u == 0).map(path).collect();
+    paths.try_into().ok().filter(|p: &[PathBuf; 3]| p[0].is_absolute())
+}
+
+/// Path `to` as seen from folder `from` (`../..` and down again), when they are on one drive.
+fn path_from(from: &Path, to: &Path) -> Option<PathBuf> {
+    let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    (same > 0).then(|| {
+        std::iter::repeat_n(std::path::Component::ParentDir, a.len() - same).chain(b[same..].iter().copied()).collect()
+    })
+}
+
+/// Whether folder `p` is where a drive is mounted: `/`, or a folder on another file system than the one it is in.
+#[cfg(unix)]
+fn is_mounted(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    dev(p).is_some_and(|d| p.parent().is_none_or(|up| dev(up) != Some(d)))
+}
+
+/// Whether drive `p` (`X:\`, `\\server\share\`) is there.
+#[cfg(not(unix))]
+fn is_mounted(p: &Path) -> bool {
+    p.exists()
+}
+
+/// The drive absolute path `p` is on: on Unix the folder it is mounted at, elsewhere the path's root.
+fn drive_of(p: &Path) -> Option<PathBuf> {
+    let mut up = p.ancestors();
+    if cfg!(unix) { up.find(|a| is_mounted(a)) } else { up.last() }.map(Path::to_path_buf)
+}
+
+/// Whether game folder `game` uses the shader cache folders named `stamp`: those of its build's translator, or, a
+/// runtime's, of its translator and program cache format (crate::dev_runtime's `CacheStamp`). `None`: it can't be read.
+fn is_of_stamp(game: &Path, stamp: &str) -> Option<bool> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::metadata(game.join("longshot_version.txt")) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Some(false),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    let translator = translator_of(game)?;
+    let runtime = program_cache_format_of(game).is_some_and(|f| format!("{translator}f{f}") == stamp);
+    Some(translator == stamp || runtime)
+}
+
+/// Whether a game folder noted in shared shader cache folder `dir` ([`note_user`]) still uses it: it is there, and its
+/// build is of `dir`'s stamp. One on a drive that is not there now counts as using it. `None`: not known, as `dir` may
+/// have users that are not noted (an earlier builder made it, or used it since the last note), or a note or a game
+/// folder can't be read.
+pub fn in_use_by_a_game_folder(dir: &Path) -> Option<bool> {
+    let stamp = dir.parent()?.file_name()?.to_str()?;
+    let users = dir.join(USERS);
+    let mut known = users.join(ALL_NOTED).is_file() && !used_unnoted(dir);
+    let mut noted = false;
+    for e in std::fs::read_dir(&users).ok()? {
+        let Ok(e) = e else {
+            known = false;
+            continue;
+        };
+        if !is_note(&e.path()) {
+            continue;
+        }
+        noted = true;
+        let Some([game, from_dir, drive]) = std::fs::read(e.path()).ok().and_then(|n| note_paths(&n)) else {
+            known = false;
+            continue;
+        };
+        if !drive.as_os_str().is_empty() && !is_mounted(&drive) {
+            return Some(true);
+        }
+        let moved = (!from_dir.as_os_str().is_empty()).then(|| dir.join(from_dir));
+        for at in std::iter::once(game).chain(moved) {
+            match is_of_stamp(&at, stamp) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => known = false,
+            }
+        }
+    }
+    (known && noted).then_some(false)
+}
+
 /// The translator stamp a build wrote in game folder `folder`'s `longshot_version.txt` (`translator_stamp=`).
 pub fn translator_of(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
@@ -122,7 +290,7 @@ pub(crate) fn shader_store(windows: bool, get: impl Fn(&str) -> Option<std::ffi:
             return previous;
         }
     }
-    crate::layout::cache_root_for(windows, get).join("shader-store")
+    crate::layout::cache_root_for(windows, get).join(SHADER_STORE)
 }
 
 /// The environment the game runs in when the builder starts it: without what the launcher (an AppImage's own
@@ -218,6 +386,9 @@ fn prepare_in(
     r: &Reporter,
 ) -> bool {
     r.stage(Stage::Shaders, "Preparing the shaders");
+    if cache != folder.join("cache") {
+        note_user(cache, folder);
+    }
     match supervised(
         exe,
         folder,
@@ -325,9 +496,6 @@ fn supervised(
 ) -> std::result::Result<(), NotPrepared> {
     let _ = std::fs::create_dir_all(cache);
     let shared = (cache != folder.join("cache")).then_some(cache);
-    if let Some(dir) = shared {
-        crate::storage::mark_used(dir); // (its last use, for the cache's budget)
-    }
     let limit = crate::supervisor::entry_limit(crate::env);
     let cache_unavailable = std::cell::Cell::new(false);
     // The renderer reports coverage of RGBA16F pipelines only when scene expansion was requested.
@@ -834,6 +1002,9 @@ impl Early {
             Some(cache) => Some(shader_receipt::lock(cache, false).ok()?),
             None => None,
         };
+        if let Some(cache) = shared {
+            note_user(cache, out); // (before anything is made in it)
+        }
         let early = std::sync::Arc::new(Early {
             windows,
             due: Default::default(),
@@ -1074,6 +1245,9 @@ impl Early {
     pub fn finish(&self, r: &Reporter) -> Option<bool> {
         self.due.store(true, std::sync::atomic::Ordering::SeqCst);
         let result = self.collect(r);
+        if let Some(shared) = &self.shared {
+            note_user(shared, &self.out);
+        }
         if result == Some(true) {
             let cache = self.shared.clone().unwrap_or_else(|| self.out.join("cache"));
             let scene = *self.scene_mode.lock().unwrap_or_else(|e| e.into_inner());
@@ -1149,9 +1323,6 @@ impl Early {
                  folder ({e}): they are prepared there now"
             ));
             return None;
-        }
-        if self.shared.is_some() {
-            crate::storage::mark_used(&caches); // (its last use, for the cache's budget)
         }
         r.progress(1.0);
         Some(true)
@@ -1496,6 +1667,9 @@ pub fn prepare_unless_kept(
         && let Some(reuse) = p.reuse
     {
         p.record.write(folder);
+        if cache != folder.join("cache") {
+            note_user(&cache, folder);
+        }
         if matches!(reuse, Reuse::Legacy) {
             // Its historical key describes this installation. Another instance needs a
             // confirmed run against the current cache before it can skip preparation.

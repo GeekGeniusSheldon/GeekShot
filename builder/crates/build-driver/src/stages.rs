@@ -738,10 +738,10 @@ mod tests {
 
     #[test]
     fn a_build_checks_the_tree_s_module_abi_before_its_work_folder() {
-        // (build.rs build, read as code, its comments, strings' text and spaces out: the check a statement of the function
+        // (build.rs build_locked, build's work, read as code, its comments, strings' text and spaces out: the check a statement of the function
         // itself, right after check_places, before the work folder is made, locked or written)
         let src = include_str!("build.rs");
-        let f = fn_code(src, "pub fn build(");
+        let f = fn_code(src, "fn build_locked(");
         let open = f.find('{').unwrap();
         let check = statement_of(&f, open, "stages::check_tree_module_abi(&p.root)?;");
         let places = "folder::check_places(&p.out,&p.work.dir,&apart,&o.game)?;";

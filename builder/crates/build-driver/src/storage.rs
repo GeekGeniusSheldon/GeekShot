@@ -5,6 +5,7 @@
 //! objects    <store>/compile/v1/objects/: the object store, an object a file (build_compile::store)
 //! lifts      <store>/lifts/<key>/: whole lifts (lift::whole::store)
 //! shaders    <cache>/shaders/<translator stamp>/<driver>/: a profile's game folders' shader caches (crate::shaders)
+//! shader-store <cache>/shader-store/: the SPIR-V every shader cache points into (gpu/vk/spirv_pack.h): counted, kept
 //! runtimes   <cache>/runtimes/: the upscalers' vendor files (crate::runtimes)
 //! tools      <cache>/tools/<name>-<hash>/: the carried build tools, unpacked (crate::sources)
 //! sources    <cache>/sources/<hash>/: the carried trees, unpacked (crate::sources)
@@ -15,11 +16,12 @@
 //! Each kind lists its entries ([`Kind::entries`]): a path, the bytes it holds (a file hard-linked elsewhere counts
 //! its share: the work folders' objects are links of the store's), when it was last used (each store marks that as it
 //! did before: an object's time, a lift's `complete`, a folder's `.used`, a work folder's log) and whether something
-//! holds it now. [`prune`] removes the least recently used first while the whole is over the budget
+//! holds it now. [`prune`] first removes what has no use left whatever the budget: what a newer version replaced
+//! ([`Entry::replaced`]: an update leaves gigabytes of it), and what a stopped write left (a `.part`, a `.tmp`) a day
+//! old. It then removes the least recently used first while the whole is over the budget
 //! ([`budget`]: `LONGSHOT_CACHE_MB`, else [`DEFAULT_MB`]), never one used within [`MIN_AGE`] nor one held (a running
 //! build's work folder, a lift a build holds, a game's shader caches, and while any build runs its tools, sources and
-//! runtimes), nor the most recently used of each kind. What a stopped write left (a `.part`, a `.tmp`) a day old goes
-//! whatever the budget. Builds and play prune at their end; `longshot-builder storage` reports and prunes.
+//! runtimes), nor the most recently used of each kind. Builds and play prune at their end; `longshot-builder storage` reports and prunes.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -38,6 +40,11 @@ pub const MIN_AGE: Duration = Duration::from_secs(3600);
 /// How old what a stopped write left (`.part`, `.tmp`) must be to go whatever the budget: another build may be
 /// writing it.
 pub const STALE_AFTER: Duration = Duration::from_secs(86_400);
+/// How long an unpacked tree or tool is kept once a newer one of its name was used: seconds to unpack again.
+pub const OLD_TREE_AFTER: Duration = Duration::from_secs(86_400);
+/// How long a shader cache folder whose users are not all known ([`crate::shaders::in_use_by_a_game_folder`]: an earlier
+/// builder made or used it) is kept once a newer one was used: a game still played marks it.
+pub const UNKNOWN_SHADERS_AFTER: Duration = Duration::from_secs(14 * 86_400);
 
 /// The budget in bytes: `LONGSHOT_CACHE_MB` (`get`, the environment), else [`DEFAULT_MB`].
 pub fn budget(get: impl Fn(&str) -> Option<String>) -> u64 {
@@ -67,12 +74,14 @@ pub struct Entry {
     pub held: bool,
     /// What a stopped write left: let go once [`STALE_AFTER`] old, whatever the budget.
     pub stale: bool,
+    /// A newer version took its place: let go once unused this long, whatever the budget.
+    pub replaced: Option<Duration>,
 }
 
 impl Entry {
     /// An entry of `path`, its bytes and last use as given, not held.
     pub fn new(path: PathBuf, bytes: u64, used: SystemTime) -> Entry {
-        Entry { path, bytes, used, held: false, stale: false }
+        Entry { path, bytes, used, held: false, stale: false, replaced: None }
     }
 }
 
@@ -114,10 +123,11 @@ pub fn register(kind: Arc<dyn Kind>) {
 /// Every kind, in the report's order: the builder's own, each replaced by one registered of its name.
 pub fn kinds() -> Vec<Arc<dyn Kind>> {
     let registered = REGISTERED.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let own: [Arc<dyn Kind>; 8] = [
+    let own: [Arc<dyn Kind>; 9] = [
         Arc::new(Objects),
         Arc::new(Lifts),
         Arc::new(Shaders),
+        Arc::new(ShaderStore),
         Arc::new(Runtimes),
         Arc::new(Folders { name: "tools", dir: "tools" }),
         Arc::new(Folders { name: "sources", dir: "sources" }),
@@ -196,10 +206,15 @@ pub fn prune_with(at: &Places, budget: u64, now: SystemTime, kinds: &[Arc<dyn Ki
     let mut gone = vec![false; all.len()];
     let mut removed = Vec::new();
     if apply {
-        for (n, (i, e)) in all.iter().enumerate() {
-            let stale = e.stale && age(e) >= STALE_AFTER;
-            let over = total > budget && age(e) >= MIN_AGE && newest[*i] != Some(n);
-            if e.held || !(stale || over) {
+        // (what has no use left first: the budget then takes only what is still over it)
+        let passes = [false, true].into_iter().flat_map(|over| all.iter().enumerate().map(move |x| (over, x)));
+        for (over, (n, (i, e))) in passes {
+            let goes = if over {
+                total > budget && age(e) >= MIN_AGE && newest[*i] != Some(n)
+            } else {
+                (e.stale && age(e) >= STALE_AFTER) || e.replaced.is_some_and(|after| age(e) >= after)
+            };
+            if e.held || gone[n] || !goes {
                 continue;
             }
             if kinds[*i].in_use_now(at, e) {
@@ -229,15 +244,14 @@ pub fn prune_with(at: &Places, budget: u64, now: SystemTime, kinds: &[Arc<dyn Ki
     Report { budget, kinds: usage, removed }
 }
 
-/// [`prune`] of this process's cache and stores (`store`: the build's, else crate::layout's), said in the log when it
-/// let anything go. What builds and play call at their end.
-pub fn prune_here(store: Option<&Path>, r: &build_core::report::Reporter) -> Report {
-    let cache = crate::layout::cache_root(crate::env_os);
-    let store = store.map_or_else(|| crate::layout::store_root(None, &cache, crate::env), Path::to_path_buf);
-    let report = prune(&Places { cache, store }, budget(crate::env));
+/// [`prune`] of the cache and stores `at` to the environment's budget, said in the log when it let anything go. What
+/// builds and play call at their end, once they hold no lock. `since`: when the build or the play started: each last use
+/// is as old as it was then, so what it used stays, however long ago in it.
+pub fn prune_said(at: &Places, since: SystemTime, r: &build_core::report::Reporter) -> Report {
+    let report = prune_with(at, budget(crate::env), since, &kinds(), true);
     if !report.removed.is_empty() {
         r.log(format!(
-            "the cache: {} MB of {} MB, within its budget of {} MB: {} least recently used let go ({} MB: {})",
+            "the cache: {} MB of {} MB, its budget {} MB: {} replaced or least recently used let go ({} MB: {})",
             report.total() >> 20,
             (report.total() + report.freed()) >> 20,
             report.budget >> 20,
@@ -258,7 +272,7 @@ fn prune_due(last: Option<SystemTime>, now: SystemTime) -> bool {
     last.is_none_or(|t| now.duration_since(t).map_or(true, |a| a >= MIN_AGE))
 }
 
-/// [`prune_here`] at play's end, at most once in [`MIN_AGE`] (measuring the whole cache is slow on a hard drive, and play
+/// [`prune_said`] of this process's cache at play's end, at most once in [`MIN_AGE`] (measuring the whole cache is slow on a hard drive, and play
 /// adds little to it: a build's end prunes every time). None when it was not due.
 pub fn prune_if_due(r: &build_core::report::Reporter) -> Option<Report> {
     let cache = crate::layout::cache_root(crate::env_os);
@@ -268,7 +282,8 @@ pub fn prune_if_due(r: &build_core::report::Reporter) -> Option<Report> {
     }
     let _ = std::fs::create_dir_all(&cache);
     let _ = std::fs::write(&mark, b"");
-    Some(prune_here(None, r))
+    let store = crate::layout::store_root(None, &cache, crate::env);
+    Some(prune_said(&Places { cache, store }, SystemTime::now(), r))
 }
 
 /// The kinds of what was let go, with how many of each.
@@ -434,6 +449,16 @@ impl Kind for Shaders {
                 out.push(Entry { held: shaders_held(&d), ..Entry::new(d.clone(), bytes_of(&d), used) });
             }
         }
+        // (an update's new translator has a folder of its own: the old one goes once no game folder uses it; `None`: not
+        // known, so kept longer)
+        let newest = out.iter().map(|e| e.used).max();
+        for e in &mut out {
+            e.replaced = match crate::shaders::in_use_by_a_game_folder(&e.path) {
+                Some(true) => None,
+                Some(false) => Some(MIN_AGE),
+                None => (Some(e.used) < newest).then_some(UNKNOWN_SHADERS_AFTER),
+            };
+        }
         out
     }
 
@@ -452,6 +477,25 @@ impl Kind for Shaders {
         }
         remove_any(&e.path)?;
         Ok(true)
+    }
+}
+
+/// The shared shader store (crate::shaders::shader_store, when it is the cache's): one entry, counted in the budget and
+/// never let go, since every shader cache folder points into it. The renderer keeps it to a size itself
+/// (gpu/vk/spirv_pack.h: compaction, prune_program_copies).
+struct ShaderStore;
+
+impl Kind for ShaderStore {
+    fn name(&self) -> &'static str {
+        "shader-store"
+    }
+
+    fn entries(&self, at: &Places) -> Vec<Entry> {
+        let d = at.cache.join(crate::shaders::SHADER_STORE);
+        if !d.is_dir() {
+            return Vec::new();
+        }
+        vec![Entry { held: true, ..Entry::new(d.clone(), bytes_of(&d), used_of(&d, &[])) }]
     }
 }
 
@@ -512,7 +556,7 @@ impl Kind for Folders {
 
     fn entries(&self, at: &Places) -> Vec<Entry> {
         let held = building(&at.cache);
-        children(&at.cache.join(self.dir))
+        let mut all: Vec<Entry> = children(&at.cache.join(self.dir))
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|p| {
@@ -522,7 +566,21 @@ impl Kind for Folders {
                 e.held = held && !e.stale;
                 e
             })
-            .collect()
+            .collect();
+        // (`<name>-<hash>`, a tree's the hash alone: another of its name used since is a newer release's)
+        let name = |e: &Entry| {
+            let n = e.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            n.rsplit_once('-').map_or(String::new(), |(name, _)| name.to_string())
+        };
+        let mut newest = std::collections::BTreeMap::new();
+        for e in all.iter().filter(|e| !e.stale) {
+            let t = newest.entry(name(e)).or_insert(e.used);
+            *t = e.used.max(*t);
+        }
+        for e in all.iter_mut().filter(|e| !e.stale) {
+            e.replaced = (e.used < newest[&name(e)]).then_some(OLD_TREE_AFTER);
+        }
+        all
     }
 
     fn in_use_now(&self, at: &Places, e: &Entry) -> bool {
@@ -765,8 +823,11 @@ mod tests {
         register(Arc::new(Theirs));
         let all = kinds();
         let names: Vec<&str> = all.iter().map(|k| k.name()).collect();
-        assert_eq!(names, ["objects", "lifts", "shaders", "runtimes", "tools", "sources", "work", "mods"]);
-        assert!(all[7].entries(&at())[0].held, "the Mod API's own answer");
+        assert_eq!(
+            names,
+            ["objects", "lifts", "shaders", "shader-store", "runtimes", "tools", "sources", "work", "mods"]
+        );
+        assert!(all[8].entries(&at())[0].held, "the Mod API's own answer");
         REGISTERED.lock().unwrap().clear();
     }
 
@@ -871,6 +932,205 @@ mod tests {
         assert!(!Mods.in_use_now(&at, &entries[0]));
         assert!(Mods.remove(&at, &entries[0]).unwrap());
         assert!(store.record("a/b", "1.0.0").unwrap().is_some() && store.record("a/b", "0.9.0").unwrap().is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Folder `rel` of `at`'s cache with 100 bytes in it, last used `hours` ago.
+    fn used_ago(at: &Places, rel: &str, hours: u64) -> PathBuf {
+        let p = at.cache.join(rel);
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("x.bin"), [0u8; 100]).unwrap();
+        let t = SystemTime::now() - Duration::from_secs(hours * 3600);
+        std::fs::File::create(p.join(crate::sources::USED)).unwrap().set_modified(t).unwrap();
+        p
+    }
+
+    #[test]
+    fn what_an_update_replaced_goes_within_the_budget() {
+        let d = crate::scratch("storage-replaced");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        // (a tree a release, hours since its last use)
+        let [s_old, s_day, s_new] =
+            [("aaaa", 50), ("bbbb", 20), ("cccc", 2)].map(|(n, h)| used_ago(&at, &format!("sources/{n}"), h));
+        // (this release's tools, unused for days but each the newest of its name; sdl-1 is not)
+        let [llvm, sdl, sdl_old] =
+            [("llvm-1", 80), ("sdl-2", 80), ("sdl-1", 90)].map(|(n, h)| used_ago(&at, &format!("tools/{n}"), h));
+        // (shader caches no game folder is noted in, made by an earlier builder: kept two weeks)
+        let [t_old, t_lately, t_new] = [("t1", 400), ("t2", 300), ("t3", 2)]
+            .map(|(t, h)| used_ago(&at, &format!("shaders/{t}/0123456789abcdef"), h));
+
+        let r = prune(&at, 1 << 30);
+        for gone in [&s_old, &sdl_old, &t_old] {
+            assert!(!gone.exists(), "{} was replaced", gone.display());
+        }
+        for stays in [&s_day, &s_new, &llvm, &sdl, &t_lately, &t_new] {
+            assert!(stays.is_dir(), "{} is the newest, or was used lately", stays.display());
+        }
+        assert_eq!(r.removed.len(), 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_shader_cache_goes_once_no_game_folder_uses_it() {
+        let d = crate::scratch("storage-shader-users");
+        let root = d.join("Longshot");
+        let at = Places { cache: root.join("cache"), store: root.join("cache/store") };
+        let game = |name: &str, translator: &str| {
+            let g = root.join("versions").join(name).join("builds/default");
+            std::fs::create_dir_all(&g).unwrap();
+            std::fs::write(g.join("longshot_version.txt"), format!("translator_stamp={translator}\n")).unwrap();
+            g
+        };
+        let used_by = |translator: &str, hours: u64, games: &[&PathBuf]| {
+            let rel = format!("shaders/{translator}/0123456789abcdef");
+            games.iter().for_each(|g| crate::shaders::note_user(&at.cache.join(&rel), g));
+            used_ago(&at, &rel, hours)
+        };
+        // (one version updated in place from t1 to t2, one still installed of t0, one of t3 removed since)
+        let (updated, installed, removed) = (game("a", "t2"), game("b", "t0"), game("c", "t3"));
+        let t0 = used_by("t0", 900, &[&removed, &installed]);
+        let (t1, t2, t3) =
+            (used_by("t1", 5, &[&updated]), used_by("t2", 9, &[&updated]), used_by("t3", 5, &[&removed]));
+        std::fs::remove_dir_all(root.join("versions/c")).unwrap();
+        // (within the budget, and t1 the most recently used of them: replaced all the same)
+        prune(&at, 1 << 30);
+        assert!(!t1.exists() && !t3.exists(), "no game folder is of their translators");
+        assert!(t0.is_dir() && t2.is_dir(), "a version not played for weeks keeps its own");
+        // (a portable folder moved: its versions are found from the cache)
+        let moved = d.join("elsewhere");
+        std::fs::rename(&root, &moved).unwrap();
+        let at = Places { cache: moved.join("cache"), store: moved.join("cache/store") };
+        assert!(prune(&at, 1 << 30).removed.is_empty(), "both are still used");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_shader_cache_a_game_holds_or_used_within_the_hour_stays() {
+        let d = crate::scratch("storage-replaced-held");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        let p = at.cache.join("shaders/t1/0123456789abcdef");
+        crate::shaders::note_user(&p, &d.join("versions/gone/builds/default"));
+        used_ago(&at, "shaders/t1/0123456789abcdef", 0);
+        assert!(prune(&at, 1 << 30).removed.is_empty(), "used within the hour");
+        used_ago(&at, "shaders/t1/0123456789abcdef", 5);
+        let lease = crate::shaders::preparation_lease(&p, false).unwrap();
+        assert!(prune(&at, 1 << 30).removed.is_empty(), "held");
+        drop(lease);
+        assert!(p.is_dir());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_shader_cache_not_all_of_whose_users_are_known_is_kept_two_weeks() {
+        let d = crate::scratch("storage-shader-legacy");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        let gone = d.join("versions/gone/builds/default");
+        used_ago(&at, "shaders/new/0123456789abcdef", 2);
+        // (made by an earlier builder, whose own game folder is not noted; then played by this one's, removed since)
+        let legacy = used_ago(&at, "shaders/t1/0123456789abcdef", 300);
+        crate::shaders::note_user(&legacy, &gone);
+        // (made by this builder, then used by an earlier one, which notes no one)
+        let shared = at.cache.join("shaders/t2/0123456789abcdef");
+        crate::shaders::note_user(&shared, &gone);
+        used_ago(&at, "shaders/t2/0123456789abcdef", 300);
+        for note in children(&shared.join(".users")) {
+            let t = SystemTime::now() - Duration::from_secs(301 * 3600);
+            std::fs::File::options().write(true).open(note).unwrap().set_modified(t).unwrap();
+        }
+        // (and noted again since by this one, whose newer note does not make up for the use no one noted)
+        let again = at.cache.join("shaders/t4/0123456789abcdef");
+        crate::shaders::note_user(&again, &gone);
+        used_ago(&at, "shaders/t4/0123456789abcdef", 300);
+        for note in children(&again.join(".users")) {
+            let t = SystemTime::now() - Duration::from_secs(301 * 3600);
+            std::fs::File::options().write(true).open(note).unwrap().set_modified(t).unwrap();
+        }
+        crate::shaders::note_user(&again, &gone);
+        used_ago(&at, "shaders/t4/0123456789abcdef", 300);
+        // (a note that can't be read says nothing of who uses it)
+        let unread = at.cache.join("shaders/t3/0123456789abcdef");
+        crate::shaders::note_user(&unread, &gone);
+        used_ago(&at, "shaders/t3/0123456789abcdef", 300);
+        std::fs::write(unread.join(".users/0123456789abcdef"), b"cut sho").unwrap();
+        assert!(prune(&at, 1 << 30).removed.is_empty(), "each may have a user that is not known");
+        for t in ["t1", "t2", "t3", "t4"] {
+            used_ago(&at, &format!("shaders/{t}/0123456789abcdef"), 400);
+        }
+        prune(&at, 1 << 30);
+        assert!(!legacy.exists() && !shared.exists() && !unread.exists() && !again.exists(), "unused for two weeks");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_runtime_s_shader_cache_stays_while_the_runtime_is_there() {
+        let d = crate::scratch("storage-shader-runtime");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        let runtime = d.join("runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let version = |format: u32| {
+            let text = format!("translator_stamp=abcd\nprogram_cache_format={format}\n");
+            std::fs::write(runtime.join("longshot_version.txt"), text).unwrap();
+        };
+        version(7);
+        // (dev_runtime::CacheStamp::shared: `<translator stamp>f<format>`)
+        let rel = "shaders/abcdf7/0123456789abcdef";
+        crate::shaders::note_user(&at.cache.join(rel), &runtime);
+        let p = used_ago(&at, rel, 900);
+        assert!(prune(&at, 1 << 30).removed.is_empty(), "the runtime is of this stamp");
+        version(8);
+        prune(&at, 1 << 30);
+        assert!(!p.exists(), "the runtime is of another program cache format now");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Folder names a line or a string can't hold: a newline, and on Linux bytes that are no UTF-8.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_game_folder_of_any_name_keeps_its_shader_cache() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = crate::scratch("storage-shader-names");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        for (i, name) in [&b"two\nlines"[..], b"not \xff utf-8"].into_iter().enumerate() {
+            let game = d.join(std::ffi::OsStr::from_bytes(name));
+            std::fs::create_dir_all(&game).unwrap();
+            std::fs::write(game.join("longshot_version.txt"), format!("translator_stamp=t{i}\n")).unwrap();
+            let rel = format!("shaders/t{i}/0123456789abcdef");
+            crate::shaders::note_user(&at.cache.join(&rel), &game);
+            let p = used_ago(&at, &rel, 900);
+            prune(&at, 1 << 30);
+            assert!(p.is_dir(), "{} is still installed", game.display());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_a_newer_version_replaced_goes_before_anything_the_budget_lets_go() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10 * 86_400);
+        let e = |name: &str, mb: u64, hours: u64| {
+            Entry::new(PathBuf::from(name), mb << 20, now - Duration::from_secs(hours * 3600))
+        };
+        let kind = Arc::new(Fixed {
+            name: "objects",
+            entries: vec![
+                e("useful-old", 1, 100),
+                Entry { replaced: Some(MIN_AGE), ..e("replaced", 2, 50) },
+                e("newest", 4, 2),
+            ],
+            removed: Mutex::default(),
+        });
+        let r = prune_with(&at(), 6 << 20, now, &[kind as Arc<dyn Kind>], true);
+        assert_eq!(r.removed.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), [PathBuf::from("replaced")]);
+    }
+
+    #[test]
+    fn the_shader_store_counts_in_the_budget_and_is_never_let_go() {
+        let d = crate::scratch("storage-shader-store");
+        let at = Places { cache: d.join("cache"), store: d.join("cache/store") };
+        std::fs::create_dir_all(at.cache.join("shader-store")).unwrap();
+        std::fs::write(at.cache.join("shader-store/spirv.zpack"), [0u8; 500]).unwrap();
+        let r = prune_with(&at, 0, SystemTime::now() + Duration::from_secs(7200), &kinds(), true);
+        assert_eq!(r.total(), 500);
+        assert!(r.removed.is_empty() && at.cache.join("shader-store/spirv.zpack").is_file());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
