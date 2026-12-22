@@ -1,5 +1,5 @@
 // Reflex's consumers (vk_reflex.cpp) against a swapchain retired, replaced or reused before their lock or during their wait;
-// frame generation's game and made frames; submit tags; the row Off with RX_VK_REFLEX_OFF_PACED (default off) and at 1;
+// frame generation's game and made frames; submit tags; the row Off with RX_VK_REFLEX_OFF_PACED (default on) and at 0;
 // and NVIDIA Streamline's own Reflex under DLSS FG.
 #define _CRT_SECURE_NO_WARNINGS
 #include "check.h"
@@ -42,7 +42,6 @@ struct Reflex {
     TestMutex mu;
     PresentId pid;
     uint64_t pid_value = 0, presenting = 0, last_present_id = 0, handed = 0;
-    bool latency_seen = true;
     VkSwapchainLatencyCreateInfoNV latency_info;
     void (*marker)(int, uint64_t, const VkSetLatencyMarkerInfoNV*) = marker_call;
     int (*sleep)(int, uint64_t, const VkLatencySleepInfoNV*) = sleep_call;
@@ -57,12 +56,10 @@ static void dlssg_sleep() { ++sl_sleeps; }
 static int wanted_mode() { return wanted; }
 static int decide_mode() { return wanted; }
 std::atomic<int> mode_taken{-1};
-std::atomic<bool> fg_runs{false};   // (decide_mode's: frame generation runs)
 static void apply_mode(uint32_t) { invalid |= !state.swapchain, ++modes; }
 static uint32_t fifo_min_interval_us() { return 0; }
 static void log_timings() {}
-static std::string last_log;
-template <class... T> void logf(const char* f, T...) { last_log = f; }
+template <class... T> void logf(const char*, T...) {}
 namespace rec { struct Settled {}; }
 int vkWaitSemaphores(int, const VkSemaphoreWaitInfo*, uint64_t);
 constexpr uint64_t kReflexThisFrame = ~0ull;
@@ -88,15 +85,26 @@ static void reset() {
     state.swapchain = 42, state.swapchain_generation = 0, state.ready = state.latency = state.latency_next = state.frame_marked = true;
     state.wake_value = 0, state.id = 1, state.mode = 1, markers = sleeps = modes = 0, invalid = fg = false, wanted = 1;
     before_lock = nullptr, action = Keep, state.pid_value = state.presenting = state.last_present_id = state.handed = 0, marked_id = 0;
-    state.latency_seen = true, fg_runs = false, last_log.clear();
     reflex_present_frame = kReflexThisFrame;
 }
+// The present ids the driver gets: as the presenter picks them (vk_replay.cpp presenter_loop), Reflex's when it goes up from
+// the last, else the next of its own
+struct PresenterIds {
+    uint64_t last = 0;
+    bool reflex = false;
+    uint64_t present() {
+        int next = 1;
+        const uint64_t ours = reflex_present_id(&next) == &next ? 0 : state.pid_value;
+        reflex = ours > last;
+        return last = reflex ? ours : last + 1;
+    }
+};
 static void retire_before_lock() { reflex_swapchain_destroyed(); }
 
 TEST_CASE("Reflex across swapchain retirement, frame generation, submit tags and the row Off") {
     for (const bool paced : {true, false}) {
         CAPTURE(paced);
-        ScopedEnv env("RX_VK_REFLEX_OFF_PACED", paced ? "1" : nullptr);   // (unset: the default, off)
+        ScopedEnv env("RX_VK_REFLEX_OFF_PACED", paced ? nullptr : "0");   // (unset: the default, on)
         CHECK(off_paced() == paced);
         reset(), reflex_sleep();
         CHECK((!invalid && markers == 2 && sleeps == 1 && state.frame_marked));
@@ -195,27 +203,26 @@ TEST_CASE("Reflex across swapchain retirement, frame generation, submit tags and
         CHECK(reflex_submit_id(&next) == &next);
         streamline = false;
     }
-    // RX_VK_REFLEX=0 while frame generation runs: NVIDIA's Off by default (its presents held without the calls), =0 none
-    reset(), wanted = 0, fg_runs = true;
-    CHECK(off_paced());
-    reflex_sleep();
-    CHECK((sleeps == 1 && markers == 2));
-    {
-        ScopedEnv none("RX_VK_REFLEX_OFF_PACED", "0");
-        CHECK_FALSE(off_paced());
+}
+
+TEST_CASE("Reflex's markers name the present the driver gets, from a swapchain's second present on") {
+    for (const int row : {0, 1}) {   // (the row Off, its calls made by default, and On)
+        CAPTURE(row);
+        reset(), wanted = row, state.id = 1, reflex_swapchain_created(7);
+        PresenterIds presenter;
+        CHECK((presenter.present() == 1 && !presenter.reflex));   // (the first present: made before any frame was marked)
+        for (int frame = 0; frame < 5; frame++) {
+            CAPTURE(frame);
+            reflex_sleep();
+            const uint64_t shown = presenter.present();
+            CHECK((presenter.reflex && shown == state.id && marked_id == shown));
+        }
+        reflex_swapchain_created(8), presenter = {};   // (made again: the presenter's ids from 1, ours go on)
+        CHECK((presenter.present() == 1 && !presenter.reflex));
+        reflex_sleep();
+        CHECK((presenter.present() == state.id && presenter.reflex));
     }
-    // the row turned on after frames presented without it: the new swapchain's presenter ids come first, and the frame's id
-    // goes past them, so its present carries it
-    reset(), state.frame_marked = false, state.id = 1, wanted = 0;
-    state.latency_next = true, reflex_swapchain_created(7);
-    int next = 1;
-    wanted = 0;
-    CHECK(reflex_present_id(&next) == &next);   // (presented unmarked: the presenter's own id 1)
-    wanted = 1, reflex_sleep();
-    CHECK((state.frame_marked && state.id == 2));
-    const void* shown = reflex_present_id(&next);
-    CHECK((shown != (const void*)&next && state.pid_value == 2 && state.handed == 2));
-    // the row turned Off: the swapchain made again without latency mode says so
-    reset(), reflex_swapchain_destroyed(), state.latency_next = false, reflex_swapchain_created(8);
-    CHECK(last_log == "vk: NVIDIA Reflex: off");
+    // frame generation running: the frame's id is left as it is
+    reset(), fg = true, state.id = 3, state.handed = 9, reflex_sleep();
+    CHECK(state.id == 4);
 }

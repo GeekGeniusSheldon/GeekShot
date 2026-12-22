@@ -23,7 +23,7 @@ struct Reflex { bool ready = true; int swapchain = 1, mode = -1, refused = -1; u
                 VkResult (*set_mode)(int, int, const VkLatencySleepModeInfoNV*) = set_mode_stub; };
 static Reflex& rx() { static Reflex r; return r; }
 std::atomic<int> mode_now{-1}, mode_taken{-1};
-std::atomic<bool> fg_holds{false}, fg_runs{false};
+std::atomic<bool> fg_holds{false};
 #include "cut/reflex_mode.inc"
 
 TEST_CASE("Reflex's mode: the row, frame generation and RX_VK_REFLEX") {
@@ -41,7 +41,6 @@ TEST_CASE("Reflex's mode: the row, frame generation and RX_VK_REFLEX") {
                 reflex_row = 2, fg = false;   // (the settings change after it: the hooks still read the decision)
                 CHECK(wanted_mode() == want);
                 CHECK(fg_holds.load() == (!env && f && row == 0));
-                CHECK(fg_runs.load() == f);   // (also under RX_VK_REFLEX: off_paced reads it)
             }
     }
 }
