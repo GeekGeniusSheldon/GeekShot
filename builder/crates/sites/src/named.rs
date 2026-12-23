@@ -4,9 +4,11 @@
 //! `parse_named`, `check_named` and `locations_table_c`.
 //!
 //! A location's entry for a build (`builds.e0f3ccfa = { fn = "f_<address>" }`) names its function there (one the lift
-//! must find) or its datum (`{ data = <address> }`, which must lie in main's read-only data, data or bss). The lift checks every one and writes
-//! them into `gen/locations.c` ([`locations_c`]): the host's `hos_locations_resolved`, which the game's Rust reads
-//! once.
+//! must find) or its datum (`{ data = <address> }`, which must lie in main's read-only data, data or bss), or a field's
+//! offset in one of the game's structs (`{ field = <offset> }`: a number, never an address, where that build has the
+//! field; what the game side read in its own struct by a name, as `layout/`'s fields are, so that a build with no entry
+//! turns the feature off as one with no address does). The lift checks every one and writes them into
+//! `gen/locations.c` ([`locations_c`]): the host's `hos_locations_resolved`, which the game's Rust reads once.
 
 use crate::table::{FILE_KEYS, FORMAT, TableError, function_address, ident, is_name, parse_toml, top};
 use site_table::{build_entry, is_build_key};
@@ -18,7 +20,9 @@ use toml::Value;
 /// The keys a `[[location]]` table may have.
 const KEYS: &[&str] = &["name", "builds"];
 /// The keys of a location's entry for one build.
-const ENTRY_KEYS: &[&str] = &["fn", "data"];
+const ENTRY_KEYS: &[&str] = &["fn", "data", "field"];
+/// The largest field offset a `field` entry gives: a struct's, never an address.
+pub const FIELD_MAX: u64 = 0xf_ffff;
 
 /// What a named location is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,9 +31,11 @@ pub enum NamedKind {
     Function,
     /// A datum of the game's (a global's slot, a vtable, a string): in main's read-only data, data or bss.
     Data,
+    /// A field's offset in one of the game's structs (1 to [`FIELD_MAX`]): its `address` is the offset.
+    Field,
 }
 
-/// A build's named location: its name and its guest address in that build.
+/// A build's named location: its name and its guest address in that build (for a field, its offset in its struct).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// Its name, dot-separated words as a site's (`items.pouchAdd`).
@@ -46,8 +52,8 @@ fn fault(place: &str, label: &str, what: impl std::fmt::Display) -> TableError {
 }
 
 /// The core's `[[location]]` tables (in `game/sites/sites.toml`, beside its sites) as build `build_id` has them,
-/// checked, in the file's order: each `{ name, builds = { <build> = { fn = "f_<address>" } or { data = <address> } } }`,
-/// nothing else; no name twice. A location with no entry for the build is not in it.
+/// checked, in the file's order: each `{ name, builds = { <build> = { fn = "f_<address>" }, { data = <address> } or
+/// { field = <offset> } } }`, nothing else; no name twice. A location with no entry for the build is not in it.
 pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>, TableError> {
     let doc = parse_toml(text, place)?;
     top(&doc, place, FILE_KEYS, FORMAT, None)?;
@@ -82,8 +88,8 @@ pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>
                 return Err(fault(
                     place,
                     &label,
-                    "builds: a table from each build (its id's first 8 or more hex digits) to { fn = \"f_<address>\" } \
-                     or { data = <address> }",
+                    "builds: a table from each build (its id's first 8 or more hex digits) to { fn = \"f_<address>\" }, \
+                     { data = <address> } or { field = <offset> }",
                 ));
             }
         }
@@ -92,23 +98,39 @@ pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>
         }
         let Some(e) = build_entry(t, build_id) else { continue };
         if let Some(k) = e.keys().find(|k| !ENTRY_KEYS.contains(&k.as_str())) {
-            return Err(fault(place, &label, format!("builds: {k} unknown (fn or data)")));
+            return Err(fault(place, &label, format!("builds: {k} unknown (fn, data or field)")));
         }
-        let (kind, address) = match (e.get("fn"), e.get("data")) {
-            (Some(f), None) => {
+        let (kind, address) = match (e.get("fn"), e.get("data"), e.get("field")) {
+            (Some(f), None, None) => {
                 let a = f.as_str().and_then(function_address).ok_or_else(|| {
                     fault(place, &label, "fn: the function's name in this build, f_ and 8 hex digits")
                 })?;
                 (NamedKind::Function, a)
             }
-            (None, Some(d)) => {
+            (None, Some(d), None) => {
                 let a = d
                     .as_integer()
                     .filter(|&a| a > 0)
                     .ok_or_else(|| fault(place, &label, "data: the datum's guest address in this build"))?;
                 (NamedKind::Data, a.unsigned_abs())
             }
-            _ => return Err(fault(place, &label, "one of fn (\"f_<address>\") or data (an address)")),
+            (None, None, Some(f)) => {
+                let o = f.as_integer().filter(|&o| o > 0 && o.unsigned_abs() <= FIELD_MAX).ok_or_else(|| {
+                    fault(
+                        place,
+                        &label,
+                        format!("field: the field's offset in its struct in this build, 1 to {FIELD_MAX:#x}"),
+                    )
+                })?;
+                (NamedKind::Field, o.unsigned_abs())
+            }
+            _ => {
+                return Err(fault(
+                    place,
+                    &label,
+                    "one of fn (\"f_<address>\"), data (an address) or field (an offset)",
+                ));
+            }
         };
         out.push(Named { name: name.to_string(), kind, address });
     }
@@ -234,6 +256,7 @@ mod tests {
             match line.split_once(" = ") {
                 Some(("function", v)) => out.push_str(&format!("builds.{key} = {{ fn = {} }}\n", v.trim())),
                 Some(("data", v)) => out.push_str(&format!("builds.{key} = {{ data = {} }}\n", v.trim())),
+                Some(("field", v)) => out.push_str(&format!("builds.{key} = {{ field = {} }}\n", v.trim())),
                 _ => out.push_str(line),
             }
         }
@@ -266,6 +289,25 @@ mod tests {
             ]
         );
         assert_eq!(parsed("").unwrap(), []);
+    }
+
+    /// A field's offset in one of the game's structs, by its name: a number where that build has it, never checked
+    /// against the image as an address is; out of its range, or beside fn or data, a fault naming the location.
+    #[test]
+    fn a_fields_offset_by_its_name() {
+        let locs = parsed("[[location]]\nname = \"actors.frozenDamage\"\nfield = 0x2bc\n").unwrap();
+        assert_eq!(locs, [Named { name: "actors.frozenDamage".into(), kind: NamedKind::Field, address: 0x2bc }]);
+        fails(
+            "[[location]]\nname = \"a.b\"\nfield = 0\n",
+            &["location a.b", "field: the field's offset", "1 to 0xfffff"],
+        );
+        fails("[[location]]\nname = \"a.b\"\nfield = 0x84c9e180\n", &["field: the field's offset"]);
+        let both = format!("[[location]]\nname = \"a.b\"\nbuilds.{} = {{ data = 0x1000, field = 8 }}\n", &BUILD[..8]);
+        let e = parse_named(&file(&both), "game/sites/sites.toml", BUILD).expect_err("both").to_string();
+        assert!(e.contains("or field (an offset)"), "{e}");
+        // (no image check: a field is no address, so neither \"not a function\" nor \"not in main's data\")
+        let list: BTreeMap<String, String> = [("actors_frozenDamage".into(), "actors.frozenDamage".into())].into();
+        assert_eq!(check_named(&locs, &|_| false, &[], Some(&list)), Vec::<String>::new());
     }
 
     #[test]

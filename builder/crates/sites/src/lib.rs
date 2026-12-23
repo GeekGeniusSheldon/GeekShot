@@ -222,9 +222,9 @@ pub fn apply(tables: &Tables, image: &Image, plan: &Plan) -> Result<Option<(Vec<
     Ok(Some((sites, placement)))
 }
 
-/// The build's named locations, checked: each a function the lift found or a datum in main's data, and each a name
-/// the game's Rust reads (when its list, [`Tables::game_list`], is there). Empty when the core's file names none for
-/// the image's build; the lift writes them into `gen/locations.c` either way ([`locations_c`]).
+/// The build's named locations, checked: each a function the lift found, a datum in main's data or a field's offset in
+/// range, and each a name the game's Rust reads (when its list, [`Tables::game_list`], is there). Empty when the core's
+/// file names none for the image's build; the lift writes them into `gen/locations.c` either way ([`locations_c`]).
 pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, ResolveError> {
     let build_id = image.module("main").map(|m| m.build_id.clone()).unwrap_or_default();
     let id: String = build_id.to_ascii_lowercase().chars().take(40).collect();

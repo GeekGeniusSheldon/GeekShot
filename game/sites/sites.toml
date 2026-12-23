@@ -4997,6 +4997,27 @@ builds.e0f3ccfa = { fn = "f_80bcd3c0" }
 name = "saves.screenOpened"       # (whether a screen is open: (screen), bit 0; SeqExecuteOpenScreen's update waits on it)
 builds.e0f3ccfa = { fn = "f_80a887f0" }
 [[location]]
+name = "ui.textBoxVtable"        # (a layout part's text box class, the four layers of a list button's part)
+builds.e0f3ccfa = { data = 0x8489ab90 }
+[[location]]
+name = "ui.buttonName"           # (in a list's button: its pane's name, a pointer to the text (the title list's Pa_Button_00 to 03))
+builds.e0f3ccfa = { field = 0x18 }
+[[location]]
+name = "ui.buttonPart"           # (in a list's button: its own layout part (the row's text boxes))
+builds.e0f3ccfa = { field = 0x20 }
+[[location]]
+name = "ui.partTextBoxes"        # (in a button's part: its first text box (the label's four layers))
+builds.e0f3ccfa = { field = 0xfb0 }
+[[location]]
+name = "ui.textBoxSize"          # (a text box's size: the part's boxes' step)
+builds.e0f3ccfa = { field = 0x260 }
+[[location]]
+name = "ui.textBoxText"          # (in a text box: its text, a pointer to UTF-8 the box keeps (game_core::prompts reads it so))
+builds.e0f3ccfa = { field = 0xf0 }
+[[location]]
+name = "ui.textBoxBytes"         # (in a text box: its text's bytes, u32)
+builds.e0f3ccfa = { field = 0x124 }
+[[location]]
 name = "saves.confirmSetup"       # (the save confirm set up: (screen, &mode, is title); SeqOneShotSetSaveLoadScreen's)
 builds.e0f3ccfa = { fn = "f_83425410" }
 [[location]]

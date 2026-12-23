@@ -79,7 +79,12 @@ pub enum NamedKind {
     Function,
     /// A datum of the game's: a global's slot, a vtable, a string (a `data` entry).
     Data,
+    /// A field's offset in one of the game's structs (a `field` entry, 1 to [`FIELD_MAX`]): no address of the game's.
+    Field(u32),
 }
+
+/// The largest offset a `field` entry may give, as the builder checks it (`builder/crates/sites/src/named.rs`).
+pub const FIELD_MAX: u64 = 0xf_ffff;
 
 /// What the site tables say the named location `name` is in the build `build_id` (its `[[location]]` entry for the
 /// build, which the lift checks the game has); `None` where they give it none, or name no such build.

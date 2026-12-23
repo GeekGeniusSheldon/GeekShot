@@ -80,9 +80,9 @@ fn placed_tables(tables: &site_table::Tables, host: &site_table::HostList) -> Ve
 }
 
 /// Each supported build and the named locations the core's `[[location]]` tables give it (an entry for the build), by
-/// name, each with what it is (`Function` for a `fn` entry, else `Data`): those the lift checks the game has before it
-/// runs.
-fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, &'static str)>)> {
+/// name, each with what it is (`Function` for a `fn` entry, `Field(<offset>)` for a `field` one, else `Data`): those
+/// the lift checks the game has before it runs, and the fields' offsets, read here once by the TOML parser.
+fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, String)>)> {
     let path = tables.definitions();
     let doc: toml::Table = tables
         .read(&path)
@@ -100,11 +100,22 @@ fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, &'stat
     builds
         .into_iter()
         .map(|b| {
-            let mut named: Vec<(String, &str)> = rows
+            let mut named: Vec<(String, String)> = rows
                 .iter()
                 .filter_map(|r| {
-                    let kind = if site_table::build_entry(r, &b)?.contains_key("fn") { "Function" } else { "Data" };
-                    Some((r.get("name")?.as_str()?.to_owned(), kind))
+                    let entry = site_table::build_entry(r, &b)?;
+                    let name = r.get("name")?.as_str()?.to_owned();
+                    let kind = if entry.contains_key("fn") {
+                        "Function".to_owned()
+                    } else if let Some(f) = entry.get("field") {
+                        // (the builder refuses an offset out of 1 to FIELD_MAX: one here is a table it never accepts)
+                        let o = f.as_integer().filter(|&o| (1..=0xf_ffff).contains(&o));
+                        let o = o.unwrap_or_else(|| panic!("the site tables: {name}'s field for {b}: 1 to 0xfffff"));
+                        format!("Field({o:#x})")
+                    } else {
+                        "Data".to_owned()
+                    };
+                    Some((name, kind))
                 })
                 .collect();
             named.sort();

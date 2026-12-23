@@ -606,6 +606,8 @@ impl World {
         };
         // (every hook site of the game's build placed, so a feature is here when the fake game has what it reads)
         host_sys::fake::set_build("fake", game_core::layout::queries::BUILD);
+        // (and the fields the core's table gives that build: what a feature reads of the game's structs by its rows)
+        locations::set_fields(game_core::layout::queries::BUILD);
         game_core::action_prompt::lack_for_tests(false);
         game_core::hud::lock_on::lack_for_tests(false);
         game_core::hud::lock_on::hide(false);

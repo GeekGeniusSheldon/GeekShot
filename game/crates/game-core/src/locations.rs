@@ -439,6 +439,21 @@ locations! {
     saves_screenClosed = "saves.screenClosed",
     /// Whether a screen is open.
     saves_screenOpened = "saves.screenOpened",
+    /// A layout part's text box class (the title entry's four boxes of a button's part).
+    ui_textBoxVtable = "ui.textBoxVtable",
+    // (a layout list's button and its part's text boxes: fields, each a `{ field = <offset> }` row)
+    /// A list's button: its pane's name.
+    ui_buttonName = "ui.buttonName",
+    /// A list's button: its own layout part.
+    ui_buttonPart = "ui.buttonPart",
+    /// In a button's part: its first text box.
+    ui_partTextBoxes = "ui.partTextBoxes",
+    /// A text box's size (the part's boxes' step).
+    ui_textBoxSize = "ui.textBoxSize",
+    /// In a text box: its text (a pointer to UTF-8).
+    ui_textBoxText = "ui.textBoxText",
+    /// In a text box: its text's bytes.
+    ui_textBoxBytes = "ui.textBoxBytes",
     /// The save confirm set up.
     saves_confirmSetup = "saves.confirmSetup",
     /// A screen button wait entered.
@@ -519,11 +534,34 @@ impl Location {
         (a != 0 && f.exists()).then_some(f)
     }
 
+    /// The location as a field of one of the game's structs (its row's `{ field = <offset> }` entry): `None` when
+    /// this build names none, and what reads it is off there. A function's or a datum's address, asked by mistake, is
+    /// none either: an offset is at most [`game_sites::FIELD_MAX`], as the builder checks it.
+    #[must_use]
+    pub fn field<T>(self) -> Option<crate::mem::Field<T>> {
+        offset(self.addr()).map(crate::mem::Field::new)
+    }
+
     /// The location by its name, `None` for a name `locations.def` has not.
     #[must_use]
     pub fn by_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|l| l.name() == name)
     }
+}
+
+/// The offsets `rows` give in this build (each a `{ field = <offset> }` entry), in their order; `Err` the names of
+/// those it gives none (or an address, no offset: [`Location::field`]), for the feature's one message.
+pub fn fields<const N: usize>(rows: [Location; N]) -> Result<[u64; N], Vec<&'static str>> {
+    let got = rows.map(|l| offset(l.addr()));
+    if got.iter().all(Option::is_some) {
+        return Ok(got.map(|o| o.unwrap_or_default()));
+    }
+    Err(rows.iter().zip(got).filter(|(_, o)| o.is_none()).map(|(l, _)| l.name()).collect())
+}
+
+/// A field row's entry as an offset: none for 0 (no entry) or above [`game_sites::FIELD_MAX`] (an address).
+fn offset(o: u64) -> Option<u64> {
+    (1..=game_sites::FIELD_MAX).contains(&o).then_some(o)
 }
 
 /// The host's table, read once: one address each, by [`Location`]'s order.
@@ -573,14 +611,31 @@ pub mod fake {
 
     /// Each location the site tables give the build `build_id` ([`game_sites::named_in`]) set for this thread at an
     /// address of its own, with a function of the game's there (never called) for one they name a function: the
-    /// locations a game of that build has, as the lift checks them.
+    /// locations a game of that build has, as the lift checks them; its fields at the table's own offsets
+    /// ([`set_fields`]).
     pub fn set_for_build(build_id: &str) {
         for (addr, &at) in (STAND_IN..).step_by(8).zip(Location::ALL) {
-            let Some(kind) = game_sites::named_in(build_id, at.name()) else { continue };
-            if kind == game_sites::NamedKind::Function {
-                host_sys::fake::add_function(addr, |_| host_sys::call::CallResult::default());
+            match game_sites::named_in(build_id, at.name()) {
+                None => continue,
+                // (a field's location is its offset, not an address: a stand-in there would be a wrong offset)
+                Some(game_sites::NamedKind::Field(o)) => set(at, o.into()),
+                Some(kind) => {
+                    if kind == game_sites::NamedKind::Function {
+                        host_sys::fake::add_function(addr, |_| host_sys::call::CallResult::default());
+                    }
+                    set(at, addr);
+                }
             }
-            set(at, addr);
+        }
+    }
+
+    /// Every field the site tables give the build `build_id` (its whole id: a `builds` key is 8 to 40 of its first
+    /// digits) set for this test thread at the table's own offset, as the lift gives them to the game; nothing else.
+    pub fn set_fields(build_id: &str) {
+        for &at in Location::ALL {
+            if let Some(game_sites::NamedKind::Field(o)) = game_sites::named_in(build_id, at.name()) {
+                set(at, o.into());
+            }
         }
     }
 }
@@ -614,5 +669,51 @@ mod tests {
         assert_eq!(Location::pause_request.func(), None, "named, but the build has no function there");
         host_sys::fake::add_function(0x8100_0000, |_| host_sys::call::CallResult::default());
         assert_eq!(Location::pause_request.func(), Some(GameFn(0x8100_0000)));
+    }
+
+    /// A field's offset by its row's name: none without an entry (the feature off, its names said), the table's own
+    /// with one.
+    #[test]
+    fn a_field_is_its_rows_offset_or_none() {
+        fake::reset();
+        assert!(Location::ui_textBoxText.field::<u64>().is_none());
+        assert_eq!(
+            fields([Location::ui_textBoxText, Location::ui_textBoxBytes]),
+            Err(vec!["ui.textBoxText", "ui.textBoxBytes"])
+        );
+        fake::set(Location::ui_textBoxText, 0xf0);
+        assert_eq!(Location::ui_textBoxText.field::<u64>().map(crate::mem::Field::offset), Some(0xf0));
+        assert_eq!(fields([Location::ui_textBoxText, Location::ui_textBoxBytes]), Err(vec!["ui.textBoxBytes"]));
+        fake::reset();
+        fake::set_fields(crate::layout::queries::BUILD);
+        let [text, bytes] = fields([Location::ui_textBoxText, Location::ui_textBoxBytes]).expect("the table's rows");
+        assert!(text > 0 && bytes > text, "the table's entries for the build");
+        assert_eq!(Location::ui_textBoxVtable.addr(), 0, "only fields: an address is set by its test");
+    }
+
+    /// A datum's or a function's address read as a field by mistake is no offset: none, and named as lacking.
+    #[test]
+    fn an_address_is_no_fields_offset() {
+        fake::reset();
+        fake::set(Location::ui_textBoxVtable, 0x8489_ab90);
+        assert!(Location::ui_textBoxVtable.field::<u64>().is_none());
+        fake::set(Location::ui_textBoxText, game_sites::FIELD_MAX + 1);
+        fake::set(Location::ui_textBoxBytes, game_sites::FIELD_MAX);
+        assert_eq!(
+            fields([Location::ui_textBoxVtable, Location::ui_textBoxText, Location::ui_textBoxBytes]),
+            Err(vec!["ui.textBoxVtable", "ui.textBoxText"])
+        );
+        assert_eq!(fields([Location::ui_textBoxBytes]), Ok([game_sites::FIELD_MAX]));
+    }
+
+    /// The builder's stand-in for a build: its data and functions at stand-in addresses, its fields at the table's own
+    /// offsets (a field is no address: a stand-in there would be a wrong offset).
+    #[test]
+    fn a_build_stands_in_with_its_fields_at_the_tables_offsets() {
+        fake::reset();
+        host_sys::fake::reset();
+        fake::set_for_build("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348");
+        assert_eq!(Location::ui_textBoxText.field::<u64>().map(crate::mem::Field::offset), Some(0xf0));
+        assert!(Location::ui_textBoxVtable.addr() >= 0x4000_0000, "a datum at a stand-in address");
     }
 }

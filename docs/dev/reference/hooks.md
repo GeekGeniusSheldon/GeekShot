@@ -790,20 +790,29 @@ builds.e0f3ccfa = { fn = "f_8xxxxxxx" }
 [[location]]
 name = "flags.manager"       # (a datum: the lift checks it lies in main's data, outside its code)
 builds.e0f3ccfa = { data = 0x8xxxxxxx }
+
+[[location]]
+name = "ui.textBoxText"      # (a field: its offset in one of the game's structs, never checked against the image)
+builds.e0f3ccfa = { field = 0xf0 }
 ```
 
 | Key | What |
 |---|---|
 | `name` | dot-separated words, as a site's; its line in `game/crates/game-core/src/locations.rs`'s `locations!` list is `<ident> = "<name>"` (the ident is the name with dots made underscores) |
-| `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text` |
+| `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text`, or `{ field = <offset> }`, a field's offset in one of the game's structs (1 to `0xfffff`) |
 
-The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func()`). The lift checks every location the build
+The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func()`, and `.field::<T>()` for a field,
+a `mem::Field` at its offset or `None`; `locations::fields([...])` reads several and names the ones a build lacks). The lift checks every location the build
 has (`builder/crates/sites` `named`): one the game's list does not have, a function the lift did not find or a datum in
 main's code stops it, naming each, as a signature not found does; the addresses go into `gen/locations.c`
 (`hos_locations_resolved`, the game module's `a64_locations_resolved` through its table, written for every build: none, NULL). A build a location has no entry for has 0 for it, so
 what needs it is off there. The builder, which runs no game, knows which locations each supported build has from the
 same tables (`game_sites::named_in`): `version-info` judges a release's features as a game of the supported build would
-([mod packs](mod-packs.md)). Struct offsets are not locations: they stay in `game_core::layout`, beside what reads them.
+([mod packs](mod-packs.md)). A field is no address, so the lift checks only its range, and the fake game gives a build's fields the table's own
+offsets (`locations::fake::set_fields`, from `game_sites::NamedKind::Field`). Since 0 means "no entry", a struct's
+first member (offset 0) can have no `field` row; and `.field()` reads anything above `0xfffff` (a function's or a
+datum's address, asked by mistake) as none. The struct layouts the game side declares as a whole stay in
+`game_core::layout`, beside what reads them. A field row is for an offset read on its own, which a build may move.
 
 The host's C reads a few by their names too, through `hos_locations_resolved` (each still has its line in the Rust
 list): `thread.wrapperEntry`, `thread.coreTlsKey` and `thread.coreTlsOwner` (`host/hos_thread.c`'s CPU pinning: the

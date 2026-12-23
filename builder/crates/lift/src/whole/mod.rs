@@ -1346,7 +1346,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
     };
     if !named.is_empty() {
         r.log(format!(
-            "lift: {} named location(s), each a function the lift found or a datum in main's data",
+            "lift: {} named location(s), each a function the lift found, a datum in main's data or a field's offset",
             named.len()
         ));
     }
