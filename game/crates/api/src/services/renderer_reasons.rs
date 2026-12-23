@@ -8,7 +8,7 @@ const TEXTS: &[(&str, &str)] = &[
     // (locks)
     (
         "gpu_clock_driver",
-        "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.",
+        "GPU performance is available on Steam Deck only. Your system manages clocks on this device.",
     ),
     ("dlss_preset_env", "Set for this run by RX_VK_DLSS_PRESET."),
     ("not_dlss", "Used by NVIDIA DLSS and DLAA: choose one in the Upscaler row."),

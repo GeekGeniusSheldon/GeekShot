@@ -259,6 +259,21 @@ TEST_CASE("the GPU clock's rules and its thread") {
     expect(deck_variant(DECK_ID_LCD, "AMD Custom GPU 0932 (RADV VANGOGH)") == kDeckLcd &&
            deck_variant(DECK_ID_OLED, "AMD Custom GPU 0405 (RADV VANGOGH)") == kDeckOled,
            "the two answers disagree: the machine's own model name wins over the driver's");
+    // (the clock rules are measured on the Steam Deck only: its own APU as the integrated GPU, by the name its driver
+    // reports for it, on a machine whose firmware does not name another computer. Every other machine keeps the
+    // driver's clocks, whatever its firmware or name says)
+    expect(measured_deck(true, false, "AMD Custom GPU 0405 (RADV VANGOGH)") &&
+           measured_deck(true, false, "AMD Custom GPU 0932 (RADV VANGOGH)") &&
+           measured_deck(true, false, "Mesa preview AMD Custom GPU 0932 (RADV VANGOGH)"),
+           "measured_deck: the Steam Deck LCD and OLED by the GPU's name, integrated, with no firmware naming another machine");
+    expect(!measured_deck(true, false, "AMD Ryzen Z1 Extreme (RADV PHOENIX)") &&
+           !measured_deck(true, false, "AMD Radeon RX 6600 (RADV NAVI23)") &&
+           !measured_deck(true, false, "Intel Arc A750") && !measured_deck(true, false, nullptr),
+           "measured_deck: another GPU is not the Steam Deck, whatever its firmware says or does not say");
+    expect(!measured_deck(true, true, "AMD Custom GPU 0405 (RADV VANGOGH)") && !measured_deck(true, true, "AMD Custom GPU 0932 (RADV VANGOGH)"),
+           "measured_deck: the Deck APU's name inside a machine whose firmware names another computer is not the Steam Deck");
+    expect(!measured_deck(false, false, "AMD Custom GPU 0405 (RADV VANGOGH)") && !measured_deck(false, false, "AMD Custom GPU 0932 (RADV VANGOGH)"),
+           "measured_deck: the Deck APU's name on a discrete GPU is not the Deck's integrated GPU");
     Facts unset;
     unset.amd = true, unset.deck = true, unset.auto_adapt = true, unset.level = "auto";
     expect(choose(unset).pstate == PEAK && !choose(unset).adapt && looked_at(unset),

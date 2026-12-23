@@ -1241,7 +1241,7 @@
   "Maximum performance": "Desempenho máximo",
   "System managed": "Gerenciado pelo sistema",
   "Balanced requests AMD peak (1300 MHz on Deck). Maximum requests 1600 MHz on SteamOS, otherwise peak, including in the game sandbox. System managed leaves clocks to the OS. Manual clocks take priority. Higher clocks use more power. Restart to apply.": "Equilibrada solicita o perfil de pico da AMD (1300 MHz no Deck). Desempenho máximo solicita 1600 MHz no SteamOS ou o perfil de pico nos demais casos, inclusive no ambiente isolado do jogo. No modo do sistema, o SO controla a frequência. O ajuste manual tem prioridade. Frequências maiores consomem mais energia. Reinicie para aplicar.",
-  "GPU performance requires the AMD amdgpu driver on Linux. Your system manages clocks on this device.": "O desempenho da GPU requer o driver amdgpu da AMD no Linux. Neste dispositivo, o sistema gerencia as frequências.",
+  "GPU performance is available on Steam Deck only. Your system manages clocks on this device.": "O desempenho da GPU está disponível apenas no Steam Deck. Neste dispositivo, o sistema gerencia as frequências.",
   "Collectibles": "Colecionáveis",
   "Each part of the story and each side quest: done or not done at once, or a step, a switch, a chest at a time.": "Cada parte da história e cada missão secundária: concluída ou não de uma vez, ou um passo, um interruptor, um baú por vez.",
   "The Gold Skulltulas, pieces of heart and chests of each area, each found or not.": "As Skulltulas douradas, pedaços de coração e baús de cada área, cada um encontrado ou não.",

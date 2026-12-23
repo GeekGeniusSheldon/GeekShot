@@ -126,7 +126,8 @@ either arm), so a player who wants the frames more than the sharpness can set th
 where they put it. The Output resolution starts at your own screen's size, 1280x800 on a Deck at its screen; the
 frame-rate cap is its own row, 60 by default.
 
-**Graphics → Global → GPU performance** applies after a restart. On SteamOS, leave your own manual clock in place
+**Graphics → Global → GPU performance** is for the Steam Deck (LCD and OLED) only; other systems lock the row and
+their clocks stay with the driver. It applies after a restart. On SteamOS, leave your own manual clock in place
 to keep using it. With automatic clocks in SteamOS, choose one of the following.
 
 - **Balanced** (default) requests AMD’s peak profile (1,300 MHz on LCD and OLED). Older Auto selections use Balanced.
@@ -138,9 +139,9 @@ to keep using it. With automatic clocks in SteamOS, choose one of the following.
 
 - **System managed** leaves GPU clocks entirely to SteamOS.
 
-These controls use Linux amdgpu. On other supported AMD GPUs both Balanced and Maximum request the peak profile. Choose System managed to leave clocks to the driver.
+These controls use Linux amdgpu and are available on the Steam Deck only.
 With the game sandbox enabled (`HOS_SANDBOX=1` or `strict`), the game cannot launch the SteamOS helper, so Maximum falls back to Balanced.
-Other drivers and Windows keep their own clocks.
+Other systems, drivers and Windows keep their own clocks.
 
 On the Deck, small GPU results are read
 a frame late where the game's own console behaviour means it can't be relying on them being finished yet (about +20%

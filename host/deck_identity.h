@@ -80,3 +80,28 @@ static inline DeckIdentity deck_identity_read(void) {
     fclose(f);
     return n ? deck_identity_name(name) : DECK_ID_UNKNOWN;
 }
+
+/* Whether the machine's firmware names a computer that is not a Steam Deck: a vendor that answered and is not Valve, or
+   a product that answered and is not the LCD's or the OLED's model (a board named "Jupiter X300", say). 0 where the
+   firmware folder is unreadable (Windows, most containers and VMs) or where it names a Deck. Unlike deck_identity_read
+   this separates "no answer" from "another machine", so a caller that must not let a GPU's own name overrule another
+   machine's firmware (the clock rules, gpu_clock.h measured_deck) can ask it. Read once at start-up, as the above is. */
+static inline int deck_firmware_names_other(void) {
+    const char *const vendors[] = {"/sys/devices/virtual/dmi/id/sys_vendor", "/sys/devices/virtual/dmi/id/board_vendor"};
+    for (unsigned i = 0; i < sizeof vendors / sizeof vendors[0]; i++) {
+        FILE *f = fopen(vendors[i], "r");
+        if (!f) continue;
+        char vendor[64] = {0};
+        const size_t n = fread(vendor, 1, sizeof vendor - 1, f);
+        fclose(f);
+        // (either readable vendor that names someone else is a contradiction: a mixed pair, such as LENOVO with a
+        // Valve board, is not the Deck whatever the other names)
+        if (n && !deck_word_is(vendor, "Valve")) return 1;
+    }
+    FILE *f = fopen("/sys/devices/virtual/dmi/id/product_name", "r");
+    if (!f) return 0;
+    char name[64] = {0};
+    const size_t n = fread(name, 1, sizeof name - 1, f);
+    fclose(f);
+    return n && deck_identity_name(name) == DECK_ID_UNKNOWN;
+}

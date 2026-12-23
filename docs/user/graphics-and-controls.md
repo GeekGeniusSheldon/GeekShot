@@ -103,7 +103,7 @@ preset.
 | | HDR tone mapper | Vanilla (the game's curve), PsychoV35 (RenoDX's; with HDR set to Native). Compatible DLSS/DLAA, FSR 4/native AA, shared-chain FSR 3.1 and Snapdragon GSR 2 upscaling run automatically. Off, MAKO Scaler and the spatial/FXAA TAAU replacement support PsychoV35 directly. FSR 3.1 FG remains separately opt-in and 2x only; legacy own-input FSR upscaling remains unsupported | Vanilla |
 | Graphics | Quality preset | Custom, Minimum (4GB), Low (6GB), Balanced (8GB), High (12GB), Ultra (16GB+), Auto (this PC) | Auto (this PC) on a first start; Custom in an options file from before it |
 | | Profile | Docked, Handheld: the console's handheld size (1536x864), at the Aspect ratio's Game's 16:9 or your monitor's shape; the Output resolution is docked only (after a restart) | Docked; a quality preset sets it (Minimum: Handheld) |
-| | GPU performance | Balanced, Maximum performance, System managed. [Linux AMD clock modes](steam-deck-playbook.md#the-game-already-knows-its-on-a-deck) apply after a restart. | Balanced |
+| | GPU performance | Balanced, Maximum performance, System managed. Steam Deck (LCD and OLED) only: other systems lock the row and keep their own clocks. [Linux AMD clock modes](steam-deck-playbook.md#the-game-already-knows-its-on-a-deck) apply after a restart. | Balanced |
 | | Game frame rate cap | Uncapped, 30, 40, 45, 48, 50, 60 (the console's), 72, 80, 90, 100, 120, 144, 165, 180, 240, Custom (changes at once) | 60 |
 | | Custom frame rate cap | 30 to 240 FPS, in steps of 1 (shown while Game frame rate cap is Custom; changes at once) | 45 FPS |
 | | FPS counter | Off, FPS, Frame time, Graph, Breakdown, Dev | Off |
