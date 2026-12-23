@@ -136,6 +136,24 @@ static int bin_has_n64_a(const uint8_t *t, long tn) {
     }
     return 0;
 }
+/* whether a textures.bin (t, tn bytes) holds pre-#4358 TEX_N64_NOTE entries (flags & 2), which texture_runs skips */
+static int bin_has_legacy_n64(const uint8_t *t, long tn) {
+    if (!t || tn < 8) return 0;
+    const uint32_t count = rd32le(t + 4);
+    size_t at = 8;
+    for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
+        const int flags = t[at + 2] | t[at + 3] << 8;
+        if (flags & 2) return 1;
+        const uint32_t nr = rd32le(t + at + 4);
+        at += 8;
+        for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
+            const uint32_t len = rd32le(t + at + 4);
+            if (len > (size_t)tn - at - 8) return 0;
+            at += 8 + len;
+        }
+    }
+    return 0;
+}
 static int n64_a_built;   /* (hos_prompts_n64_a, set by choose_face) */
 int hos_prompts_n64_a(void) { return n64_a_built; }
 
@@ -376,20 +394,30 @@ static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32
    entry over an earlier). Written again only when the face, the controls or the blocks changed (cache/prompts/Common.key) */
 /* the runs of a face's textures.bin (t, tn bytes) that the controls (bind: each Switch button's pad input or key) choose, in the
    file's order; *nruns of them. An entry's flags (build-assets textures.rs TEX_*): 1 an ocarina note, chosen by the input
-   that plays it (notes: note_binds). The rest up to the first drawn always (the controller's picture) are the letters beside
-   Talk, by letters (letter_binds); those after it the controls page's lines to the picture's buttons, by bind */
-static Run *texture_runs(const uint8_t *t, long tn, const int *bind, const int *notes, const int *letters, size_t *nruns) {
+   that plays it (notes: note_binds); 2 a pre-#4358 N64 note (TEX_N64_NOTE): its four ALWAYS arrows (emitted in fixed order
+   R/Down, A/Right, Y/Left, X/Up) are kept only when the matching note is bound to that right-stick direction and never trip
+   the controls-page marker, while other legacy entries are ignored. The rest up to the first drawn always (the controller's
+   picture) are the letters beside Talk, by letters (letter_binds); those after it the controls page's lines to the picture's
+   buttons, by bind */
+static Run *texture_runs(int keys, const uint8_t *t, long tn, const int *bind, const int *notes, const int *letters, size_t *nruns) {
+    static const int legacy_arrow_sw[4] = {HOS_SW_R, HOS_SW_A, HOS_SW_Y, HOS_SW_X};
+    static const int legacy_arrow_in[4] = {HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
     const uint32_t count = rd32le(t + 4);
     size_t at = 8, cap_runs = 256;
     Run *runs = (Run *)malloc(cap_runs * sizeof *runs);
     *nruns = 0;
-    int page = 0;
+    int page = 0, n64_arrow = 0;
     for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
         const int sw = t[at], input = t[at + 1], flags = t[at + 2] | t[at + 3] << 8;
         const uint32_t nr = rd32le(t + at + 4);
-        page |= sw == 0xff;
+        const int legacy = (flags & 2) != 0;
+        page |= !legacy && sw == 0xff;
         const int *by = flags & 1 ? notes : page ? bind : letters;
-        const int on = sw == 0xff || (sw < HOS_SW_N && by[sw] == input);
+        int on = !legacy && (sw == 0xff || (sw < HOS_SW_N && by[sw] == input));
+        if (legacy && sw == 0xff && n64_arrow < 4) {
+            on = !keys && notes[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow];
+            n64_arrow++;
+        }
         at += 8;
         for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
             const uint32_t off = rd32le(t + at), len = rd32le(t + at + 4);
@@ -440,15 +468,22 @@ static int default_pad(int face, const int *bind, int b) {
    its textures.bin (t, tn bytes: texture_runs; NULL none) draws, or the game's own, a button on its default input with the
    Switch's (build-assets textures.rs writes none for it) */
 static void drawn_on(int face, const uint8_t *t, long tn, int kind, const int *by, int drawn[HOS_SW_N]) {
+    static const int legacy_arrow_sw[4] = {HOS_SW_R, HOS_SW_A, HOS_SW_Y, HOS_SW_X};
+    static const int legacy_arrow_in[4] = {HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
     for (int b = 0; b < HOS_SW_N; b++) drawn[b] = face == HOS_PROMPT_SWITCH && by[b] == hos_prompt_switch_pad[b];
     const uint32_t count = t ? rd32le(t + 4) : 0;
     size_t at = 8;
-    int page = 0;
+    int page = 0, n64_arrow = 0;
     for (uint32_t e = 0; e < count && at + 8 <= (size_t)tn; e++) {
         const int sw = t[at], input = t[at + 1], flags = t[at + 2] | t[at + 3] << 8;
         const uint32_t nr = rd32le(t + at + 4);
-        page |= sw == 0xff;
-        if ((flags & 1) == kind && (kind || !page) && sw < HOS_SW_N && by[sw] == input) drawn[sw] = 1;
+        const int legacy = (flags & 2) != 0;
+        page |= !legacy && sw == 0xff;
+        if (legacy && sw == 0xff && n64_arrow < 4) {
+            if (kind == 1 && face != HOS_PROMPT_KEYBOARD && by[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow])
+                drawn[legacy_arrow_sw[n64_arrow]] = 1;
+            n64_arrow++;
+        } else if (!legacy && (flags & 1) == kind && (kind || !page) && sw < HOS_SW_N && by[sw] == input) drawn[sw] = 1;
         at += 8;
         for (uint32_t r = 0; r < nr && at + 8 <= (size_t)tn; r++) {
             const uint32_t len = rd32le(t + at + 4);
@@ -603,7 +638,12 @@ static int build_textures_for(char *out, size_t cap, GuideStart *guide) {
     letter_binds(face, tb, t, tn, letters);
     /* (another key than a file's kept from before a note or a letter without a picture showed its default button) */
     h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);
-    Run *runs = texture_runs(t, tn, tb, notes, letters, &nruns);
+    /* (another key than a file's kept from #4358..#4415 when a pre-#4358 textures.bin baked its legacy N64 arrows in) */
+    if (bin_has_legacy_n64(t, tn)) {
+        const uint8_t skip_legacy_n64 = 1;
+        h = fnv(h, &skip_legacy_n64, sizeof skip_legacy_n64);
+    }
+    Run *runs = texture_runs(face == HOS_PROMPT_KEYBOARD, t, tn, tb, notes, letters, &nruns);
     const void *page = guide ? guide->page : NULL;
     exclude_guide(page, 0, runs, &nruns);
     if (guide) {
@@ -707,7 +747,8 @@ static int live_textures(const char *dir, int face, const int *bind) {
     const int *tb = texture_bind(face, bind, own);
     const uint8_t *t = tex.bins[texture_face(face)];
     const long tn = tex.nbins[texture_face(face)];
-    Run *runs = texture_runs(t, tn, tb, note_binds(face, tb, bind, t, tn, notes), letter_binds(face, tb, t, tn, letters), &nruns);
+    Run *runs = texture_runs(face == HOS_PROMPT_KEYBOARD, t, tn, tb, note_binds(face, tb, bind, t, tn, notes),
+                             letter_binds(face, tb, t, tn, letters), &nruns);
     exclude_guide(__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE), 0, runs, &nruns);
     const int here = game_prompts_textures_write(runs, nruns, &written, &put_back, &outside);   /* (0: finalized since) */
     free(runs);

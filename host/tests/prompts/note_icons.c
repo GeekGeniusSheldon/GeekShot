@@ -15,7 +15,7 @@ static int keyboard_textures = 1;   /* (a build that drew the keyboard face's te
 typedef struct { uint32_t off, len, idx; const uint8_t *data; } Run;
 static void hos_log(const char *f, ...) { (void)f; }
 static inline uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-enum { HOS_PAD_N64_A = 30 };   /* (host/prompts_parts.h's) */
+enum { HOS_PAD_RS_UP = 26, HOS_PAD_RS_DOWN = 27, HOS_PAD_RS_LEFT = 28, HOS_PAD_RS_RIGHT = 29, HOS_PAD_N64_A = 30 };   /* (host/prompts_parts.h's) */
 /* (each Switch button's pad input by default: A east, B south, X north, Y west, L and R the shoulder buttons) */
 static const unsigned char hos_prompt_switch_pad[HOS_SW_N] = {
     [HOS_SW_A] = 1, [HOS_SW_B] = 0, [HOS_SW_X] = 3, [HOS_SW_Y] = 2, [HOS_SW_L] = 9, [HOS_SW_R] = 10};
@@ -65,7 +65,7 @@ int note_icon_chosen(const uint8_t (*entries)[4], const uint32_t *offs, int n, c
     size_t nruns;
     int notes[HOS_SW_N], letters[HOS_SW_N];
     const int *tb = face == HOS_PROMPT_KEYBOARD ? bind + HOS_SW_N : bind;   /* (texture_bind's, the keyboard's own textures) */
-    Run *runs = texture_runs(bin, (long)at, tb, note_binds(face, tb, bind, bin, (long)at, notes),
+    Run *runs = texture_runs(face == HOS_PROMPT_KEYBOARD, bin, (long)at, tb, note_binds(face, tb, bind, bin, (long)at, notes),
                              letter_binds(face, tb, bin, (long)at, letters), &nruns);
     int found = 0;
     for (size_t i = 0; i < nruns; i++) found |= runs[i].off == off;

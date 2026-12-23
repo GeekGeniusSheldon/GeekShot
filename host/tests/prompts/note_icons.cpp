@@ -20,8 +20,8 @@ extern "C" int note_row_pad(void);
 extern "C" int note_row_key(void);
 
 enum : uint8_t { SW_A = 0, SW_B = 1, SW_X = 2, SW_Y = 3, SW_L = 6, SW_R = 7, SOUTH = 0, EAST = 1, WEST = 2, NORTH = 3, GUIDE = 5, LSHOULDER = 9, RSHOULDER = 10, PADDLE = 17, RS_UP = 26, RS_DOWN = 27,
-                 N64_A = 30, ALWAYS = 0xFF };
-enum { ROW_L = 0, ROW_R = 1, ROW_A = 2, SWITCH = 0, XBOX = 1, STEAMDECK = 4, KEYBOARD = 5 };
+                 RS_LEFT = 28, RS_RIGHT = 29, N64_A = 30, ALWAYS = 0xFF };
+enum { ROW_L = 0, ROW_R = 1, ROW_A = 2, ROW_Y = 3, ROW_X = 4, SWITCH = 0, XBOX = 1, STEAMDECK = 4, KEYBOARD = 5 };
 // (button, pad input, flags as a u16): what textures.rs writes for a pad face, in its order; each with its run's offset
 static const uint8_t kPad[][4] = {{SW_L, LSHOULDER, 1, 0}, {SW_L, RSHOULDER, 1, 0}, {SW_R, RSHOULDER, 1, 0},   // (the notes)
                                   {SW_L, RS_UP, 1, 0}, {SW_R, RS_DOWN, 1, 0},                                 // (discs)
@@ -204,4 +204,62 @@ TEST_CASE("a build has the N64's A when an entry of its textures is for it, and 
     CHECK(!n64_a_built_in(kA, kPadOffs, 3, 18));   // (and inside the run before it)
     CHECK(n64_a_after_runs(N64_A));
     CHECK(!n64_a_after_runs(LSHOULDER));   // (a run's bytes are no entry)
+}
+
+
+// (pre-#4358 textures.bin: legacy TEX_N64_NOTE (flags == 2) entries — low-D A on SW_A and the four C-button arrows on
+// ALWAYS in fixed order R/Down, A/Right, Y/Left, X/Up — appear after the Switch-2 notes and before LETTERS; they must
+// never flip page early, and each arrow is kept only when its corresponding note is bound to that right-stick direction)
+TEST_CASE("legacy pre-#4358 TEX_N64_NOTE entries preserve right-stick arrows without overwriting button notes or letters") {
+    static const uint8_t kLegacy[][4] = {
+        {SW_L, LSHOULDER, 1, 0}, {SW_R, RSHOULDER, 1, 0}, {SW_A, SOUTH, 1, 0}, {SW_Y, NORTH, 1, 0}, {SW_X, WEST, 1, 0},
+        {SW_A, SOUTH, 2, 0},     {SW_A, PADDLE, 2, 0},
+        {ALWAYS, 0, 2, 0},       {ALWAYS, 0, 2, 0},       {ALWAYS, 0, 2, 0},   {ALWAYS, 0, 2, 0},   // (R/Down, A/Right, Y/Left, X/Up)
+        {SW_A, SOUTH, 0, 0},     {SW_A, EAST, 0, 0},      {SW_X, WEST, 0, 0},  {SW_X, NORTH, 0, 0}, // (Talk letters)
+        {ALWAYS, 0, 0, 0},                                                                           // (controller picture)
+        {SW_A, SOUTH, 0, 0},     {SW_X, WEST, 0, 0},                                                 // (controls page lines)
+    };
+    static const uint32_t offs[] = {100, 101, 102, 103, 104, 200, 201, 202, 203, 204, 205, 300, 301, 302, 303, 400, 500, 501};
+    enum { N = sizeof kLegacy / sizeof *kLegacy };
+    std::vector<int> bind(binds_count(), 0);
+    for (int r = 0; r < 5; r++) bind[note_row_pad() + r] = -1;
+    // (Steam Deck default Xbox / PC layout: A south, B east, X west, Y north, L L1, R R1)
+    bind[SW_A] = SOUTH, bind[SW_B] = EAST, bind[SW_X] = WEST, bind[SW_Y] = NORTH, bind[SW_L] = LSHOULDER, bind[SW_R] = RSHOULDER;
+    const auto chosen = [&](uint32_t off) { return note_icon_chosen(kLegacy, offs, N, bind.data(), STEAMDECK, off) != 0; };
+    CHECK((chosen(100) && chosen(101) && chosen(102) && chosen(103) && chosen(104)));
+    CHECK((!chosen(200) && !chosen(201) && !chosen(202) && !chosen(203) && !chosen(204) && !chosen(205)));
+    CHECK((chosen(300) && !chosen(301) && chosen(302) && !chosen(303)));     // (letters chosen as bound)
+    CHECK((chosen(400) && chosen(500) && chosen(501)));                       // (picture and controls page lines)
+    // (migrated N64-style right-stick note bindings: retain the matching legacy arrows without falling back to button notes
+    //  or flipping page before the Talk letters)
+    bind[note_row_pad() + ROW_R] = RS_DOWN, bind[note_row_pad() + ROW_A] = RS_RIGHT;
+    bind[note_row_pad() + ROW_Y] = RS_LEFT, bind[note_row_pad() + ROW_X] = RS_UP;
+    CHECK((chosen(100) && !chosen(101) && !chosen(102) && !chosen(103) && !chosen(104)));
+    CHECK((!chosen(200) && !chosen(201) && chosen(202) && chosen(203) && chosen(204) && chosen(205)));
+    CHECK((chosen(300) && !chosen(301) && chosen(302) && !chosen(303) && chosen(400) && chosen(500) && chosen(501)));
+    // (partial right-stick binding: only the matching arrow is emitted; other notes keep their button pictures)
+    bind[note_row_pad() + ROW_R] = -1, bind[note_row_pad() + ROW_A] = RS_RIGHT;
+    bind[note_row_pad() + ROW_Y] = -1, bind[note_row_pad() + ROW_X] = RS_DOWN;   // (wrong direction for X -> falls back)
+    CHECK((chosen(100) && chosen(101) && !chosen(102) && chosen(103) && chosen(104)));
+    CHECK((!chosen(202) && chosen(203) && !chosen(204) && !chosen(205)));
+    for (int r = 0; r < 5; r++) bind[note_row_pad() + r] = -1;
+    // (A on a paddle: legacy SW_A/PADDLE flags==2 must not satisfy drawn_on for letters, so A falls back to SOUTH;
+    //  X on WEST still uses its real letter run 302 rather than being cut off by legacy ALWAYS setting page=1)
+    bind[SW_A] = PADDLE;
+    CHECK((!chosen(201) && chosen(300) && !chosen(301) && chosen(302) && !chosen(500) && chosen(501)));
+    // (X on a paddle, A on EAST (Nintendo): X falls back to NORTH letter 303, not left undrawn or using bind)
+    bind[SW_A] = EAST, bind[SW_B] = SOUTH, bind[SW_X] = PADDLE, bind[SW_Y] = WEST;
+    CHECK((!chosen(200) && !chosen(202) && chosen(301) && chosen(303) && !chosen(501)));
+    // (A rebound to EAST while X/Y are Xbox/PC: drawn_on must still see letter 301 before controller picture, not fall back to SOUTH 300)
+    bind[SW_A] = EAST, bind[SW_B] = PADDLE, bind[SW_X] = WEST, bind[SW_Y] = NORTH;
+    CHECK((!chosen(300) && chosen(301) && chosen(302) && !chosen(303)));
+    // (keyboard face on a legacy base: VK_ESCAPE == 27 == HOS_PAD_RS_DOWN must select the keyboard glyph, never the legacy arrow)
+    static const uint8_t kLegacyKeys[][4] = {
+        {SW_R, 27 /*VK_ESCAPE*/, 1, 0},
+        {ALWAYS, 0, 2, 0}, {ALWAYS, 0, 2, 0}, {ALWAYS, 0, 2, 0}, {ALWAYS, 0, 2, 0},
+    };
+    static const uint32_t kLegacyKeyOffs[] = {600, 601, 602, 603, 604};
+    bind[sw_count() + SW_R] = 27;
+    CHECK(note_icon_chosen(kLegacyKeys, kLegacyKeyOffs, 5, bind.data(), KEYBOARD, 600));
+    CHECK(!note_icon_chosen(kLegacyKeys, kLegacyKeyOffs, 5, bind.data(), KEYBOARD, 601));
 }

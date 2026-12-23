@@ -32,6 +32,14 @@ static const uint8_t bin[] = {'H', 'P', 'T', 'X', 4, 0, 0, 0,
                               HOS_SW_X, HOS_PAD_NORTH, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 'Y',
                               0xff, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 'c',
                               HOS_SW_X, HOS_PAD_NORTH, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, '-'};
+/* (pre-#4358 textures.bin: carries a legacy TEX_N64_NOTE (flags == 2, sw == 0xff) arrow run over offset 0) */
+static const uint8_t legacy_bin[] = {'H', 'P', 'T', 'X', 5, 0, 0, 0,
+                                     HOS_SW_L, HOS_PAD_LSHOULDER, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 'L',
+                                     0xff, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, '^',
+                                     HOS_SW_X, HOS_PAD_NORTH, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 'Y',
+                                     0xff, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 'c',
+                                     HOS_SW_X, HOS_PAD_NORTH, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, '-'};
+static int use_legacy;
 
 void hos_log(const char *f, ...) { (void)f; }
 void hos_prompts_current_binds(int face, int *bind) { (void)face, memcpy(bind, binds, sizeof binds); }
@@ -46,9 +54,11 @@ static int game_base(const char *dir, const char *name, const char *rel, const v
     return 1;
 }
 static uint8_t *read_all(const char *path, const char *magic, long *n) {
-    if (!strstr(path, "xbox/textures.bin") || memcmp(bin, magic, 4)) return NULL;
-    uint8_t *b = malloc(sizeof bin);
-    if (b) memcpy(b, bin, sizeof bin), *n = sizeof bin;
+    const uint8_t *src = use_legacy ? legacy_bin : bin;
+    const size_t sz = use_legacy ? sizeof legacy_bin : sizeof bin;
+    if (!strstr(path, "xbox/textures.bin") || memcmp(src, magic, 4)) return NULL;
+    uint8_t *b = malloc(sz);
+    if (b) memcpy(b, src, sz), *n = (long)sz;
     return b;
 }
 static void live_textures_start(const void *base, const Run *runs, size_t nruns) { (void)base, (void)runs, (void)nruns; }
@@ -118,5 +128,33 @@ int main(int argc, char **argv) {
     CHECK(build_textures_for(out, sizeof out, &guide) && !strcmp(out, file) && patched == 3 && holds(file, "LYc."));
     free(guide.texture_runs);
     free(guide.texture_data);
+    /* (current post-#4358 textures.bin previously cached by #4415 keeps its exact key and is reused without re-patching) */
+    snprintf(file, sizeof file, "%s/Common.bntx.zs", folder);
+    snprintf(key, sizeof key, "%s/Common.key", folder);
+    int mnotes[HOS_SW_N], mletters[HOS_SW_N];
+    for (int b = 0; b < HOS_SW_N; b++) mnotes[b] = mletters[b] = hos_prompt_switch_pad[b];
+    mletters[HOS_SW_X] = 3;   /* (X on paddle -> Xbox/PC default Y=3? wait: default_pad with Switch defaults -> north=3) */
+    uint64_t mh = fnv(fnv(h, mnotes, sizeof mnotes), mletters, sizeof mletters);
+    char modern_key[32];
+    snprintf(modern_key, sizeof modern_key, "%016llx", (unsigned long long)mh);
+    put(file, "KEEP"), put(key, modern_key);
+    CHECK(build_textures_for(out, sizeof out, NULL) && patched == 3 && holds(file, "KEEP") && holds(key, modern_key));
+    /* (pre-#4358 textures.bin previously cached by #4415 with the arrow run baked in: its key is invalidated and rewritten cleanly) */
+    use_legacy = 1;
+    snprintf(file, sizeof file, "%s/Common.bntx.zs", folder);
+    snprintf(key, sizeof key, "%s/Common.key", folder);
+    for (int b = 0; b < HOS_SW_N; b++) binds[b] = hos_prompt_switch_pad[b];
+    for (int r = 0; r < 5; r++) binds[NOTE_ROW_PAD + r] = -1;
+    uint64_t lh = fnv(0xcbf29ce484222325ull, &face, sizeof face);
+    lh = fnv(lh, binds, BUTTON_BINDS * sizeof *binds);
+    lh = fnv(lh, binds + NOTE_ROW_PAD, (BINDS - NOTE_ROW_PAD) * sizeof *binds);
+    lh = fnv(lh, legacy_bin, sizeof legacy_bin);
+    lh = fnv(fnv(lh, binds, HOS_SW_N * sizeof *binds), binds, HOS_SW_N * sizeof *binds);
+    char poisoned[32];
+    snprintf(poisoned, sizeof poisoned, "%016llx", (unsigned long long)lh);
+    put(file, "^Yc-"), put(key, poisoned);
+    CHECK(build_textures_for(out, sizeof out, NULL) && patched == 4 && holds(file, "LYc-") && !holds(key, poisoned));
+    CHECK(build_textures_for(out, sizeof out, NULL) && patched == 4 && holds(file, "LYc-"));   /* (kept) */
+    use_legacy = 0;
     return LS_DONE();
 }

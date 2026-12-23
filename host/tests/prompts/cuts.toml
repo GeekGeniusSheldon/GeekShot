@@ -97,10 +97,38 @@ replace = [["drawn[b] = face == HOS_PROMPT_SWITCH && by[b] == hos_prompt_switch_
 name = "every note on its default button"
 replace = [["if (!drawn[b]) notes[b] =", "notes[b] ="]]
 
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 note entries still emitted by texture_runs"
+replace = [["int on = !legacy && (sw == 0xff", "int on = (sw == 0xff"]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 ALWAYS entry still trips page marker in texture_runs"
+replace = [["page |= !legacy && sw == 0xff;\n        const int *by =", "page |= sw == 0xff;\n        const int *by ="]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 ALWAYS entry still trips page marker in drawn_on"
+replace = [["page |= !legacy && sw == 0xff;\n        if (legacy && sw == 0xff", "page |= sw == 0xff;\n        if (legacy && sw == 0xff"]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 note entry still counted by drawn_on"
+replace = [["else if (!legacy && (flags & 1) == kind", "else if ((flags & 1) == kind"]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 right-stick arrow dropped by texture_runs"
+replace = [["on = !keys && notes[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow];", "on = 0;"]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 right-stick arrow emitted on keyboard Escape key"
+replace = [["on = !keys && notes[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow];", "on = notes[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow];"]]
+
+[[prompts_texture_runs.mutant]]
+name = "legacy pre-#4358 N64 right-stick arrow dropped by drawn_on"
+replace = [["if (kind == 1 && face != HOS_PROMPT_KEYBOARD && by[legacy_arrow_sw[n64_arrow]] == legacy_arrow_in[n64_arrow])\n                drawn[legacy_arrow_sw[n64_arrow]] = 1;", "(void)0;"]]
+
 # (the textures' file of the start: what its key takes in, over a file an earlier build left)
 [prompts_textures_file]
 source = "host/prompts.c"
-parts = [{block = "static uint64_t fnv("}, {block = "static void add_run("}, {block = "static Run *texture_runs("},
+parts = [{block = "static uint64_t fnv("}, {block = "static int bin_has_legacy_n64("}, {block = "static void add_run("}, {block = "static Run *texture_runs("},
          {between = ["static int texture_face(", "static const int *texture_bind("]},
          {block = "static const int *texture_bind("}, {block = "static int note_row_input("}, {block = "static int default_pad("}, {block = "static void drawn_on("},
          {block = "static const int *note_binds("}, {block = "static const int *letter_binds("},
@@ -114,6 +142,14 @@ replace = [["h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);", "h
 [[prompts_textures_file.mutant]]
 name = "a file kept with the pictures of before the default buttons"
 replace = [["h = fnv(fnv(h, notes, sizeof notes), letters, sizeof letters);", ""]]
+
+[[prompts_textures_file.mutant]]
+name = "a cached file with legacy pre-#4358 N64 arrows baked in kept on update"
+replace = [["if (bin_has_legacy_n64(t, tn)) {", "if (0 && bin_has_legacy_n64(t, tn)) {"]]
+
+[[prompts_textures_file.mutant]]
+name = "modern post-#4358 cache key unconditionally invalidated by legacy marker"
+replace = [["if (bin_has_legacy_n64(t, tn)) {", "if (1 || bin_has_legacy_n64(t, tn)) {"]]
 
 # (the ocarina hint's icons spaced for what they show: the controls and the Ocarina note rows)
 [prompts_hint_shift]
