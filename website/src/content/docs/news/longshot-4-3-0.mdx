@@ -1,0 +1,134 @@
+---
+title: Longshot 4.3
+description: Longshot 4.3 runs up to 16% faster on Steam Deck with a new maximum performance mode, needs less video memory for DLSS, and brings snow to Hyrule for Christmas.
+date: 2026-12-22
+---
+
+[Install Longshot 4.3](/install/) · Release notes: [Longshot 4.3](https://git.magicbean.dev/MagicBeanDev/Longshot/releases/tag/v4.3.0), [Launcher 2.3](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases/tag/v2.3.0)
+
+Longshot 4.3 is faster in every area we measured: up to 16% on a Steam Deck with the new maximum performance mode, and about 9% on average across our test PCs. Without frame generation, DLSS takes half the video memory it did in 4.2, and you can put any ocarina note on the right stick.
+
+For two days, it also snows in Hyrule.
+
+![The Longshot v4.3 card: performance, bug fixes, controls, options and mods, and frame rates against 4.2 on a Steam Deck, an RX 580 and an RTX 3090.](../../../assets/news/longshot-v4.3.0.png)
+
+## Performance
+
+4.2 against 4.3, with no frame rate cap. Each number is the median of three runs or more, and the table has up to three of the four areas we measured for each setup. Everything is at native resolution with no upscaler, except the 4K set, which uses DLSS from 1080p:
+
+| Setup | Area | Average fps | 1% low |
+|---|---|---|---|
+| Steam Deck, 1280×800 (SteamOS), Maximum performance | Market | 32.7 → 38.0 (+16%) | 26.6 → 31.6 (+19%) |
+|  | Hyrule Field | 38.3 → 44.4 (+16%) | 34.1 → 38.6 (+13%) |
+|  | Goron City | 43.1 → 49.2 (+14%) | 35.6 → 39.8 (+12%) |
+| RX 580, 1080p (Linux) | Goron City | 69 → 79 (+15%) | 63 → 73 (+15%) |
+|  | Market | 54 → 56 (+3%) | 48 → 50 (+4%) |
+|  | Hyrule Field | 60 → 62 (+3%) | 56 → 58 (+2%) |
+| RTX 3090, 4K with DLSS (Linux) | Goron City | 138 → 154 (+11%) | 122 → 122 (0%) |
+|  | Hyrule Field | 128 → 139 (+8%) | 112 → 117 (+4%) |
+|  | Zora's River | 118 → 125 (+6%) | 107 → 105 (−2%) |
+| RTX 3090, 1440p (Linux) | Goron City | 149 → 166 (+11%) | 117 → 123 (+6%) |
+|  | Zora's River | 126 → 139 (+10%) | 100 → 107 (+6%) |
+
+The areas left out were faster too: Zora's River by 12% on the Steam Deck and 2% on the RX 580, and the Market by 4% on the RTX 3090 at 4K. At 1440p, the Market and Hyrule Field are missing because we didn't get enough undisturbed runs of 4.2 there.
+
+On the Steam Deck, each version ran at its highest GPU setting: 1300 MHz in 4.2 and 1600 MHz in 4.3. On the default setting, 4.3 is 2 to 8% faster than 4.2. The 9% average covers all four areas on the Steam Deck, the RX 580 and the RTX 3090 at 4K. The RX 580 is paired with a Core i7-9700K and the RTX 3090 with a Ryzen 9 7900X.
+
+### Five weeks since 3.0
+
+It adds up. On the RTX 3090 at 1440p, the Market went from 74 fps in 3.0 to about 130 now: **roughly 75% faster**. On a Steam Deck, Hyrule Field went from 32 fps in 3.2, a month ago, to 44 with Maximum performance: **close to 40% faster**. We measured these weeks apart and not in exactly the same way, so take them as rough numbers.
+
+### Maximum performance mode for handhelds
+
+Set **Graphics → GPU performance** to **Maximum performance** and restart the game. On a Steam Deck, the graphics chip then runs at 1600 MHz instead of 1300. It uses more battery and the Deck gets warmer, so **Balanced** is still the default. If you've set a GPU clock yourself in SteamOS, the game leaves it alone.
+
+Other AMD handhelds on Linux already get their graphics chip's peak speed with **Balanced**. On Windows, your handheld's own power settings decide.
+
+### Also better
+
+- **Less waiting on the graphics card:** on an RTX 4070 SUPER, this alone gave 12 fps more at 1080p and 5 more at 4K in the game's own benchmark.
+- **DLSS:** 4.2 kept a second copy of DLSS in video memory that it didn't need. That's gone, which frees about 300 MB at 4K. With frame generation or ReShade on, 4.2 had no second copy, so nothing changes there.
+- **Smoother texture loading** as you walk through busy places like the Market, and shorter hitches when you load a save after a long session.
+- **Cards with 16 GB or more:** fewer hitches when you enter a new area.
+- **Dynamic resolution** starts at 100% and only drops when it has to.
+- **PsychoV35 (an HDR tone mapper) or Longshot grass:** if you use either, the first load of Hyrule Field freezes the picture for much less time.
+- **Less disk space:** each update used to leave about 2 GB of old files in the cache. Longshot now clears them out by itself. Files from before 4.3 can take two weeks to go.
+
+## Snow in Hyrule
+
+On **24 and 25 December**, Hyrule dresses up for Christmas. Snow lies on the ground and the roofs, snowstorms come and go while you play, and there are coloured lights, trees, wreaths and presents to find. Even the Tektites wear Santa hats.
+
+It turns on by itself on those two days. If you'd rather keep Hyrule as it was, switch it off in **Gameplay → Seasonal events**.
+
+The event was made by omgitsgela, with help from dyst.
+
+## Controls and options
+
+- **Ocarina:** put any note on a direction of the right stick, in **Controls → Bindings**. Each **Ocarina note** there also shows its N64 button. Turn on **Controls → General → N64 ocarina button prompts** to see the N64 buttons on the staff.
+- **Depth of field**, the blur in cutscenes and in the distance, can be turned off in **Graphics → Detail**.
+- **DLAA**, and the same mode for FSR 4 and XeSS, is no longer a separate upscaler. Pick DLSS, FSR 4 or XeSS, turn **Dynamic resolution** off and set **Render resolution** to 100%.
+- **Save, Save and Quit** and **Save and Restart** now work while the game's pause menu is open.
+- **Steam Frame** controllers work as a gamepad in VR, with every button where you'd expect it.
+- **Button prompts** show the right button after you change your bindings, and the right icons on HORI's GameCube-style pad.
+
+:::caution[Did you play with N64 / GameCube ocarina controls?]
+That setting is gone, and the right stick plays no notes until you set them. To get the same layout back, set these in **Controls → Bindings**:
+
+- **Ocarina note (L):** your A button
+- **Ocarina note (R):** right stick down
+- **Ocarina note (A):** right stick right
+- **Ocarina note (Y):** right stick left
+- **Ocarina note (X):** right stick up
+:::
+
+Under **Debug → Cheats**, turn on **Enable cheats** to get two new pages: **Progress** sets parts of the story and side quests to done or not done, and **Collectibles** does the same for chests, Gold Skulltulas and Pieces of Heart. You can also freeze the time of day. Turning cheats on turns autosave off.
+
+## Launcher 2.3
+
+Longshot Launcher 2.3 is out too, and updates itself.
+
+- **Mod permissions:** when a mod needs your permission for something, the launcher asks once before you play, so the game doesn't have to stop and ask. Network access is still asked for in the game.
+- **Updating a mod works again.** Until now, it always failed with an error.
+- **Mod settings in tabs:** a mod with a lot of settings can sort them into tabs, with short help and presets.
+- **NVIDIA on Windows:** Home tells you when the driver's shader cache is too small, which can make every start slow. **Raise to 16 GB** fixes it.
+- The "driver is out of date" message now looks at the graphics card you play on, not the graphics built into your processor.
+- On Linux, a Steam Controller's trackpad moves the mouse again a few seconds after you leave the launcher.
+
+If you're coming from Launcher 2.2.0, you also get what 2.2.1 fixed: installing mods no longer fails with "Unrecognised mod store", and optional built-in mods have their switch back.
+
+## Bug fixes
+
+- Sunlit walls no longer flicker between light and shadow with DLSS, FSR or XeSS.
+- The thin red line on the Market's street is gone.
+- Purple flowers no longer sink into the ground at high frame rates.
+- With **Decorative grass** turned up, moss and tufts no longer blink when you swing your sword in the forests.
+- Lord Jabu-Jabu's fins no longer snap down in one frame at high frame rates.
+- The game no longer runs too fast for a moment after a stutter, above 60 fps or with no cap.
+- Output resolutions above 4K no longer hang in the cutscene after the Deku Tree.
+- **Progress:** Link shows on the Select menu's map, and several hints are corrected.
+- Clicking a popped-out Progress window no longer takes the controller away from the game.
+- With **Auto** settings on integrated graphics with a 4-thread processor, the game really renders at 33% now, not 50%.
+- A built-in mod you switch off stays off the next time you start.
+- A new game no longer starts with mod data left over from the title screen.
+- If your graphics driver fails, the crash window now tells you to restart your PC first. That's what helps on many AMD handhelds.
+- If your drive can't read part of the game file, Longshot tells you instead of waiting on a black screen.
+
+## For mod authors
+
+Mods can now:
+
+- bring their own 3D objects into the game, or put a new model on one of its actors;
+- hide the game's particle effects or replace them with others;
+- flip or scale the sticks and motion controls;
+- give one actor another's sounds;
+- put masks and the Lens of Truth on the D-pad;
+- change rewards and prices together with other mods, without getting in each other's way;
+- show the game's own button and map icons.
+
+The [modding docs](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/README.md) have the details. Mods are still experimental: the APIs can change between versions, and a mod may need an update after one.
+
+## Thank you
+
+167 pull requests went into this release, 159 in Longshot and 8 in the launcher, from more than 20 people. Thank you, all of you, and everyone who played the nightlies and told us what broke.
+
+To get started, read the [Install guide](/install/) and the [Mods guide](/mods/). If something goes wrong, see [Common problems](/help/).

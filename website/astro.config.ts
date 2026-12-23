@@ -74,6 +74,7 @@ export default defineConfig({
       ] },
       { label: 'News', items: [
         { label: 'All news', slug: 'news' },
+        { label: 'Longshot 4.3', slug: 'news/longshot-4-3-0' },
         { label: 'Longshot 4.2', slug: 'news/longshot-4-2-0' },
         { label: 'Longshot 4.1', slug: 'news/longshot-4-1-0' },
         { label: 'Longshot 4.0', slug: 'news/longshot-4-0-0' },
