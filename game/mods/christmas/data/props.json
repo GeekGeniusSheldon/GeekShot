@@ -1,15 +1,5 @@
 [
   {
-    "id": "s-mkt-wreath",
-    "map": "Market_Child",
-    "prop": "wreath",
-    "x": -7.6,
-    "z": -7.8,
-    "y": 109.112,
-    "yaw": 0,
-    "scale": 1.0
-  },
-  {
     "id": "s-kok-hat",
     "map": "KokiriForest_Child",
     "prop": "santahat",

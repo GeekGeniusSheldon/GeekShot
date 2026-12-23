@@ -1,5 +1,6 @@
 // The props and the event's two editors, on the fake game (cargo test -p modtool runs these too).
 import type { FakeGame, Tests } from "longshot/testing";
+import shipped from "../data/props.json" with { type: "json" };
 
 const day = (game: FakeGame, text: string) => game.systemMod("seasonal-events").setSetting("mock_now", text);
 const flying = (game: FakeGame) => game.camera.view?.overridden === true;
@@ -26,6 +27,13 @@ async function press(game: FakeGame, key: string) {
 }
 
 export default {
+  // (Market_Child's street is about 100 m; the wayward wreath s-mkt-wreath hung at 109.112, 9 m above it)
+  "the Market_Child wreaths stay at shopfront height: the wayward high one is gone": async (_game, assert) => {
+    const high = (shipped as { id?: string; map: string; prop: string; y?: number }[])
+      .filter((p) => p.map === "Market_Child" && p.prop === "wreath" && (p.y ?? 0) > 103);
+    assert.deepEqual(high.map((p) => p.id), [], "no Market_Child wreath hangs high above the street");
+  },
+
   "Build mode does not start while the event is off, and has no button": async (game, assert) => {
     await play(game, "2026-07-25");
     assert.equal(buttons(game), 0);
