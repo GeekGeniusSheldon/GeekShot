@@ -105,6 +105,31 @@ void hos_keyboard_note_dropped(void) {
 }
 /* The menu shares gameplay's keyboard policy, even while the connected controller is idle. */
 int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
+/* (longshot) The system keyboard's layout (game/crates/binds' KEYBOARDS), the Keyboard layout setting's Auto, from
+   the keys Windows gives the US Q, W, E, R and Y places (scan codes 0x10 to 0x15): AZERTY's A and Z, QWERTZ's Z,
+   Dvorak's comma, Colemak's F and P. Elsewhere 0: the keys are read by their place (host/posix/display_sdl.c).
+   The layout is that of the thread owning the game's window, once that window is in front: the layout that names the
+   keys GetAsyncKeyState reads while the game has them. Windows may keep a layout per app, so neither the caller (the
+   settings' thread at the start, no window of its own, the default input language) nor the app the game was started
+   from says it. -1 until a window of the game's is in front: the settings lay Auto out then (game/crates/longshot-game
+   settings_now.rs keyboard_layout). host/tests/input/keyboard_layout_detect.c */
+int hos_keyboard_layout(void) {
+#ifdef _WIN32
+    const HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    const DWORD thread = front ? GetWindowThreadProcessId(front, &pid) : 0;
+    if (!front || pid != GetCurrentProcessId()) return -1;
+    const HKL hkl = GetKeyboardLayout(thread);
+    const UINT q = MapVirtualKeyExW(0x10, MAPVK_VSC_TO_VK, hkl), w = MapVirtualKeyExW(0x11, MAPVK_VSC_TO_VK, hkl),
+               e = MapVirtualKeyExW(0x12, MAPVK_VSC_TO_VK, hkl), r = MapVirtualKeyExW(0x13, MAPVK_VSC_TO_VK, hkl),
+               y = MapVirtualKeyExW(0x15, MAPVK_VSC_TO_VK, hkl);
+    if (q == 'A' && w == 'Z') return 1;
+    if (y == 'Z') return 2;
+    if (w == VK_OEM_COMMA) return 3;
+    if (e == 'F' && r == 'P') return 4;
+#endif
+    return 0;
+}
 /* (the Insert menu takes the keyboard while it is open) */
 static int key(int vk) {
     int hos_popout_focused(void);   /* (a pop-out window's keys are its own) */

@@ -48,7 +48,7 @@ use crate::value::{Json, Value};
 /// The options file's lines that are Longshot's own (its bookkeeping: the devices' ids and names, Auto (this PC)'s
 /// hardware and tuning and the memory budget, the graphics mod's hidden settings; the file's version, the controls'
 /// lines): a player's mod's setting can't be kept under one.
-pub const OWN_LINES: [&str; 16] = [
+pub const OWN_LINES: [&str; 18] = [
     "options_version",
     "memory_budget",
     "auto_for",
@@ -62,6 +62,8 @@ pub const OWN_LINES: [&str; 16] = [
     "fullscreen_monitor_id",
     "fullscreen_monitor_name",
     "sprint_auto_bind",
+    "key_layout",
+    "key_vacated",
     "mesh_shaders",
     "vram_budget",
     "toggle_set",
@@ -3276,6 +3278,9 @@ mod tests {
             assert!(why.is_some_and(|w| w.contains("Longshot's own")), "{key}");
             assert_eq!(s.refused("system/x", &with(key, options), true), None, "a system mod's own: {key}");
         }
+        // (the bindings' bookkeeping beside Sprint's: the keyboard the default keys are laid out for)
+        let why = s.refused("other/x", &with("key_layout", options), false);
+        assert!(why.is_some_and(|w| w.contains("Longshot's own")), "key_layout");
         assert_eq!(s.refused("other/x", &with("memory_budget", ""), false), None, "not kept in the options file");
         assert_eq!(s.refused("other/x", &with("budget_of_mine", options), false), None);
     }

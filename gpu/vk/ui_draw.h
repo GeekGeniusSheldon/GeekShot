@@ -4,14 +4,15 @@
    game/game.h's game_ui_present gives a frame; the renderer's is gpu/vk/vk_ui.cpp. Plain C: game.h includes it.
 
    Coordinates are the target's pixels, from its top-left. Colours are linear light (Rec. 709 primaries), premultiplied by
-   alpha, 1.0 the paper white: the renderer encodes them for its target. MKW_UI_VERSION changes with any struct here. */
+   alpha, 1.0 the paper white: the renderer encodes them for its target. MKW_UI_VERSION changes with any struct here, and MKWVK_API_VERSION (vk_api.h)
+   with a change to MkwUiInput or MkwUiOutput: ui_present takes and fills them before a frame's version is read. */
 #ifndef LONGSHOT_UI_DRAW_H
 #define LONGSHOT_UI_DRAW_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 19u
+#define MKW_UI_VERSION 20u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -279,6 +280,8 @@ typedef struct MkwUiOutput {
                                  4 floats (left, top, right, bottom, pixels): the windows open there and an open dropdown's
                                  options (MkwVkHost.ui_hits) */
     uint64_t seen;            /* (version 16) the serial of the newest input this output answers (MkwUiInput.serial) */
+    uint8_t moves[4];         /* (version 20) the keys at a US keyboard's W, A, S and D places on the Keyboard layout's
+                                 keyboard (0: that letter): the hosted page's moves, the held ones the renderer repeats */
 } MkwUiOutput;
 
 /* the Rust twins' layout (game/crates/ui/src/draw.rs and input.rs test the same numbers) */
@@ -309,9 +312,9 @@ MKW_UI_ASSERT(sizeof(MkwUiInput) == 160 && offsetof(MkwUiInput, repeat_keys) == 
                sizeof(MkwUiPopoutAsk) == 56 && offsetof(MkwUiPopoutAsk, title) == 32 && offsetof(MkwUiPopoutAsk, flags) == 44 &&
                offsetof(MkwUiPopoutAsk, size_gen) == 48,
                "MkwUiInput: input.rs's InputC");
-MKW_UI_ASSERT(sizeof(MkwUiOutput) == 104 && offsetof(MkwUiOutput, seen) == 96 && offsetof(MkwUiOutput, popouts) == 72 && offsetof(MkwUiOutput, hits) == 88 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
+MKW_UI_ASSERT(sizeof(MkwUiOutput) == 112 && offsetof(MkwUiOutput, seen) == 96 && offsetof(MkwUiOutput, popouts) == 72 && offsetof(MkwUiOutput, hits) == 88 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
                offsetof(MkwUiOutput, nlabel) == 48 && offsetof(MkwUiOutput, focus) == 56 &&
-               offsetof(MkwUiOutput, cursor) == 68, "MkwUiOutput: input.rs's OutputC");
+               offsetof(MkwUiOutput, cursor) == 68 && offsetof(MkwUiOutput, moves) == 104, "MkwUiOutput: input.rs's OutputC");
 #undef MKW_UI_ASSERT
 #endif
 

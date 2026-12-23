@@ -62,6 +62,11 @@ parts = [{block = "static bool menu_pointer_moved(bool reset, int x, int y)"}, {
 name = "the game's reserved keys taken by the page"
 replace = [["static bool reserved(int vk) {", "static bool reserved(int vk) {\n    return (void)vk, false;"]]
 
+# (ui_keys: the held keys that repeat, and the four at W A S D's places the Keyboard layout names: repeat_moves)
+[ui_repeat_keys]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{between = ["int repeat_vks[] =", "bool told_version"]}, {block = "static void repeat_keys("}, {block = "static void repeat_moves("}]
+
 [[ui_take_keys.mutant]]
 name = "a still mouse taken for one that moved"
 replace = [["moves != 0 && moves == last", "moves != 0 && moves != last"]]

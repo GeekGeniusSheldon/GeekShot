@@ -476,6 +476,10 @@ uint32_t hos_pad_raw_player(int *kind);
 int hos_keyboard_counts(int vk);
 /* The face of the prompts in use (HOS_PROMPT_*). */
 int hos_prompts_face(void);
+/* The system keyboard's layout (game/crates/binds' KEYBOARDS: 0 QWERTY, also where keys are read by their place,
+   1 AZERTY, 2 QWERTZ, 3 Dvorak, 4 Colemak): the Keyboard layout setting's Auto. -1 on Windows until a window of the
+   game's is in front: its thread's layout is the one its keys are read with. */
+int hos_keyboard_layout(void);
 /* Presses for the game, as the input movie's text writes them (`"0:A/200"`). */
 void hos_hid_tap(const char *presses);
 /* 1 while the player's input is not the game's (the Insert menu is open, or another window is in front). */

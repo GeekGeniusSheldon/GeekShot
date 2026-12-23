@@ -87,14 +87,16 @@ fn begin(flags: u32) -> Shell {
     let settings = link::now();
     let mut pad = bound(settings);
     let front = flags & BEGIN_FRONT != 0;
+    let places = crate::ui::places();
     // (polled, not taken from the window's queue: a mod's window or page reads these presses)
     let list_keys = (0u32..)
-        .zip(menu::LIST_KEYS)
+        .zip(menu::list_keys(places))
         .filter(|&(_, k)| front && host::key_held(i32::from(k)) && host::keyboard_counts(i32::from(k)))
         .fold(0, |all, (bit, _)| all | 1 << bit);
     let at = Begin {
         front,
         list_keys,
+        places,
         offscreen: flags & BEGIN_OFFSCREEN != 0,
         now_ns: clock_ns(),
         // (the shortcuts' keybinds: each its key's code and its chord, the controller's own inputs; none without a
@@ -172,6 +174,7 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
         bound: pad.insert,
         popout_focused: inp.focus_in != 0,
         nintendo: pad.face == PROMPT_SWITCH,
+        places: crate::ui::places(),
     };
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
     if p.pad_held {

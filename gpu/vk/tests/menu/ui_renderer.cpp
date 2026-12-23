@@ -7,7 +7,7 @@
 #include "vk_host.h"
 #include <algorithm>
 #include <regex>
-static_assert(MKW_UI_VERSION == 19u, "draw.rs VERSION");
+static_assert(MKW_UI_VERSION == 20u, "draw.rs VERSION");
 extern "C" int ui_on_top_run(void);
 extern "C" int ui_pop_size_run(void);
 

@@ -21,7 +21,7 @@ const DEVELOPER_MODS: [&str; 3] = ["developer", "fps-counter", "mod-inspector"];
 const DEVELOPER_TABS: [&str; 2] = ["debug", "recordings"];
 
 /// Names: the same in every language.
-const NAMES: [&str; 44] = [
+const NAMES: [&str; 49] = [
     "A",
     "B",
     "X",
@@ -54,6 +54,11 @@ const NAMES: [&str; 44] = [
     "PlayStation 4",
     "PlayStation 5",
     "Steam Deck",
+    "QWERTY",
+    "AZERTY",
+    "QWERTZ",
+    "Dvorak",
+    "Colemak",
     "Nintendo",
     "Switch",
     "Switch 2 Pro",

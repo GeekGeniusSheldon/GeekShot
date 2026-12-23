@@ -84,9 +84,10 @@ bool text_on = false;    // (take_text is given HOS_TEXT_ON: the window's text i
 int theme_told = -1;
 bool fonts_told = false;
 ui_keys::HeldRepeats pad_repeats[4];   // (the D-pad held, or the left stick in the Insert menu: pad_ways)
-// (the keys that move through a list, held: the window hands over a key's first press alone, so their repeats are made here)
-constexpr int kRepeatKeys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
-ui_keys::HeldRepeats key_repeats[std::size(kRepeatKeys)];
+// (the keys that move through a list, held: the window hands over a key's first press alone, so their repeats are made here;
+//  the four at W A S D's places are the Keyboard layout's, as the UI reads them: repeat_moves)
+int repeat_vks[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
+ui_keys::HeldRepeats key_repeats[std::size(repeat_vks)];
 bool told_version = false, told_room = false;
 uint32_t shot_size[2] = {1280, 720};   // (headless: the size the shots are drawn at: the replay's RX_VK_SHOT_W/H, told once they are read)
 float ime_told[4] = {-1, -1, -1, -1};   // (the caret's box last given to the host: text_area once it moves)
@@ -697,13 +698,25 @@ static uint32_t nav_of(int vk) {
 /// (a repeat is no key chosen).
 static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front, int64_t now) {
     const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
-    for (size_t i = 0; i < std::size(kRepeatKeys); i++) {
-        const int vk = kRepeatKeys[i];
+    for (size_t i = 0; i < std::size(repeat_vks); i++) {
+        const int vk = repeat_vks[i];
         const bool pressed = std::find(keys.begin(), keys.end(), (uint16_t)vk) != keys.end();
         const bool down = !listens && front && (GetAsyncKeyState(vk) & 0x8000) != 0;
         if (!key_repeats[i].tick(pressed, down, now)) continue;
         keys.push_back((uint16_t)vk);
         in.nav |= nav_of(vk);
+    }
+}
+
+/// The held keys that move the hosted page, as UI's last output names them (MkwUiOutput.moves: the keys at W A S D's
+/// places on the Keyboard layout's keyboard; 0 the US letter): AZERTY's Z and Q repeat, its A (a tab key there) does not
+static void repeat_moves(const uint8_t (&moves)[4]) {
+    for (int i = 0; i < 4; i++) {
+        const int vk = moves[i] ? moves[i] : "WASD"[i];
+        if (repeat_vks[4 + i] == vk) continue;
+        // (another key now: what the old one held is not the new one's press, so a key already down never repeats from it)
+        repeat_vks[4 + i] = vk;
+        key_repeats[4 + i] = {};
     }
 }
 
@@ -754,7 +767,7 @@ static void popout_keys(MkwUiInput& in, std::vector<uint16_t>& keys, std::vector
         const uint16_t marked = pop.repeats[i];
         if (!(marked & MKW_VK_POPOUT_REPEAT)) continue;
         const int vk = marked & ~MKW_VK_POPOUT_REPEAT;
-        if (std::find(std::begin(kRepeatKeys), std::end(kRepeatKeys), vk) == std::end(kRepeatKeys) || !ui_hears(vk, false))
+        if (std::find(std::begin(repeat_vks), std::end(repeat_vks), vk) == std::end(repeat_vks) || !ui_hears(vk, false))
             continue;
         repeats.push_back((uint16_t)vk);
         pad_last = false;
@@ -1052,6 +1065,7 @@ void ui_tick() {
     in.serial = ++in_serial;
     if (in.pressed) press_serial = in_serial;
     frame = host->ui_present(&in, tw, th, &out);
+    repeat_moves(out.moves);
     if (ime_usable()) {
         // (the input method's windows by the field's caret, when it moved; the selection copied, on the clipboard)
         if ((out.flags & MKW_UI_OUT_TEXT) && memcmp(out.ime_rect, ime_told, sizeof ime_told) != 0) {

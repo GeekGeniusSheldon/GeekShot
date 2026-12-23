@@ -201,6 +201,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("ocarina_controls", "&opts.ocarina_controls"), // (the Ocarina controls row, kingo's #1303: RETIRED, read once as ocarina_n64_prompts)
     ("ocarina_n64_prompts", "&opts.ocarina_n64_prompts"), // (new: N64 ocarina button prompts, the notes' icons only)
     ("layout_preset", "&opts.pad_layout"),
+    ("keyboard_layout", "&opts.keyboard_layout"), // (new with the Keyboard layout row, an area mod's: the default keys at their places)
     ("menu_language", "&opts.menu_lang"),
     ("menu_esc", "&opts.menu_esc"), // (new with the Open menu keybind, 2026-12: the Menu shortcut's Esc, a row of its own)
     ("menu_shortcut", "&opts.menu_shortcut"),

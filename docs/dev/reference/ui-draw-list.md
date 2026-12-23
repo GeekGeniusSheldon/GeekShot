@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 19. Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+`MKW_UI_VERSION` is 20. Version 20 adds the output's `moves`, after `seen` (with a note in `gpu/vk/vk_api.h`, which makes a new `MKWVK_API_VERSION`, as `ui_draw.h` is no header it includes: the load-time ABI checks reject mismatched versions at `mkwvk_init` (`gpu/vk/vk_main.cpp`, `host/rx_backend.c`), and `gpu/vk/tests/settings/ui_output_abi.cpp` covers both directions). Version 19 carries Insert Confirm, Back and Compact positions in the input glyphs field. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
 The visit follows the visible body through its exit animation, even when input has already moved to another page.
 A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
 
@@ -328,7 +328,7 @@ output's `seen` names the newest one it answers).
   come), `ui_hits`' `waiting` keeps a left click that misses the rectangles the UI's, not the camera's, for a quarter
   of a second at most. The side buttons stay the game's controls outside the Insert menu, on both hosts.
 
-`MkwUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor, popouts, npopouts, nhits, hits, seen }` (104 bytes): `MKW_UI_OUT_FOCUS` (the game
+`MkwUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor, popouts, npopouts, nhits, hits, seen, moves }` (112 bytes): `MKW_UI_OUT_FOCUS` (the game
 gets no input: `ui_captures_input` says so), `TEXT` (a field is typed into; `ime_rect` its caret), `PASS_INPUT`
 (the focused window leaves the game its keys and controller), `POINTER_OVER`, `ANIMATING` (tick again even with no
 input), `COPY` (the player copied or cut a field's selection: put `copy`, `ncopy` bytes of UTF-8, on the system's
@@ -344,6 +344,9 @@ Delete (clear): the controller's moves are none meanwhile, and the menu's Select
 resize and move shapes while a slider, a divider or a window is dragged; a node's `cursor` prop over its kind's; the
 arrow in the keys' and the controller's mode and with the pointer away). The renderer hands it to `MkwVkHost.cursor` when
 it changes; the host's window thread sets it while the cursor shows over the window (`SDL_SetCursor`, `WM_SETCURSOR`).
+`moves` are the keys at a US keyboard's W, A, S and D places on the Keyboard layout's keyboard (0: that letter), the
+hosted page's moves: the window hands over a key's first press alone, and the renderer repeats these four held, with the
+arrows and Page Up and Down (AZERTY's Z and Q move held; its A, the previous tab there, changes the tab once).
 `popouts` (`npopouts`, version 12) are the windows popped out that are mounted, every present while they are
 (`MkwUiPopoutAsk`, 56 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`, `size_gen`); the renderer hands them to
 `MkwVkHost.popouts`, which opens a system window for a new key, closes one no longer asked and sizes and titles each as

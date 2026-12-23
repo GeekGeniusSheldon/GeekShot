@@ -584,6 +584,11 @@ parts = [{block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bo
 source = "host/nn_hid.c"
 block = "void hos_stick_range("
 
+# (keyboard_layout_detect: the Keyboard layout setting's Auto, against stand-ins for user32)
+[keyboard_layout]
+source = "host/nn_hid.c"
+block = "int hos_keyboard_layout(void) {"
+
 # (Fast-forward toggle, #3643: the latch, its presses and the present's step; the hold modes beside it)
 [ff_latch]
 source = "host/nn_hid.c"

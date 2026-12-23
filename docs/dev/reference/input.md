@@ -9,11 +9,21 @@ Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
 The bindings are the game's. [`game/crates/binds`](../../../game/crates/binds) is the table (which gamepad inputs and keys
 press each control) and its rules: the defaults, what a rebind takes from other controls, Sprint's layout and the Layout
 presets. `longshot-game` keeps it beside the settings (`settings_now.rs`), reads it from the file's `pad_<name>`,
-`key_<name>` and `sprint_auto_bind` lines, and writes them back with every change, so nothing has to report that the
-bindings moved. Turning the Sprint row on or off, choosing a Layout preset and Reset to defaults are changes of it like a
-rebind. Auto uses the first controller's detected type. The Switch layout puts A on the right, and the PC layout puts A
-on the bottom. When the controller changes, the automatic layout updates the live bindings. A saved manual layout or
-face-button binding keeps its choices.
+`key_<name>`, `sprint_auto_bind` and `key_layout` lines, and writes them back with every change, so nothing has to report
+that the bindings moved. Turning the Sprint row on or off, choosing a Layout preset or a Keyboard layout and Reset to
+defaults are changes of it like a rebind. Auto uses the first controller's detected type. The Switch layout puts A on the
+right, and the PC layout puts A on the bottom. When the controller changes, the automatic layout updates the live
+bindings. A saved manual layout or face-button binding keeps its choices. A start changes none of them, but for the
+Keyboard layout's: Windows names a letter key by the letter the system's keyboard puts on it,
+so the default keys (W A S D and those about them, written by a US keyboard's places) move to the same places on the
+keyboard the row names, a key the player chose staying, once the launcher's file is read. Auto is the keyboard of the
+game's window (`hos_keyboard_layout`: the layout of the thread owning it, which Windows may keep apart from the app the
+game was started from): until a window of the game's is in front the file's keys stay, then the game's frame lays them
+out (`keyboard_when_owed`). The start writes `key_layout` and only the lines the next start would read otherwise (a key line the file held at a US
+default, a default left empty; each start lays the defaults out from `key_layout`), so a default changed later still reaches the player. A default a layout left empty (a key of the player's at its new place) is remembered in `key_vacated` (a bit per slot, cleared by any edit of the slot), and a later layout without the clash gives it back. The Insert
+menu's W A S D, Q and R are at the same places, and the renderer repeats the four moves held (`MkwUiOutput.moves`). On
+Linux the keys are read by their place (`host/posix/display_sdl.c`) and the row is hidden: the default keys stay at
+QWERTY's places whatever it names (`keys_by_place`), a choice made on Windows kept for that profile's next start there.
 
 The host only reads: `host/nn_hid.c` copies the table when `game_binds_generation` moves (`game_binds_read`), and a read
 of the controllers keeps the copy it began with. Sprint's row and Toggle are in the copy, published with the bindings

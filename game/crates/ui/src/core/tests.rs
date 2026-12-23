@@ -2508,6 +2508,53 @@ fn wasd_are_the_arrows_on_a_hosted_page_but_not_in_a_text_field() {
     assert_eq!(u.core.focused().1, Some((1, 4)), "typing: W is a letter");
 }
 
+/// A hosted page's moves and tab keys are at W A S D Q R's places on the Keyboard layout's keyboard (the input's
+/// `places`): on AZERTY Z Q S D move and A R change the tab, and W is a letter; with none given, the US letters.
+#[test]
+fn a_hosted_pages_keys_are_at_the_keyboard_layouts_places() {
+    let u = Ui::new();
+    let hosted = Some((1, 1));
+    let nav = |k: u16, places: [u16; 6]| {
+        u.core.menu_keys(&Input { keys: vec![k], places, ..Input::default() }, hosted).map_or(0, |i| i.nav)
+    };
+    let azerty = [0x5A, 0x51, 0x53, 0x44, 0x41, 0x52];
+    assert_eq!(nav(0x5A, azerty), navb::UP, "Z: up");
+    assert_eq!(nav(0x51, azerty), navb::LEFT, "Q: left");
+    assert_eq!(nav(0x53, azerty), navb::DOWN, "S: down");
+    assert_eq!(nav(0x44, azerty), navb::RIGHT, "D: right");
+    assert_eq!(nav(0x41, azerty), navb::TAB_PREV, "A: the previous tab");
+    assert_eq!(nav(0x52, azerty), navb::TAB_NEXT, "R: the next tab");
+    assert_eq!(nav(0x57, azerty), 0, "W: nothing on AZERTY");
+    assert_eq!(nav(0x20, azerty), navb::CONFIRM, "Space");
+    let dvorak = [0xBC, 0x41, 0x4F, 0x45, 0xDE, 0x50];
+    assert_eq!(nav(0xBC, dvorak), navb::UP, "Dvorak's comma: up");
+    assert_eq!(nav(0x45, dvorak), navb::RIGHT, "Dvorak's E: right");
+    assert_eq!(nav(0x50, dvorak), navb::TAB_NEXT, "Dvorak's P, at R's place: the next tab");
+    assert_eq!(nav(0x52, dvorak), 0, "Dvorak's R: no tab key");
+    assert_eq!(nav(0x57, [0; 6]), navb::UP, "none given: W");
+    assert_eq!(nav(0x41, [0; 6]), navb::LEFT, "none given: A");
+    // (a popped-out window's held keys go through the same places: its repeats' moves)
+    assert_eq!(u.core.menu_key_nav(0x5A, true, azerty), navb::UP, "a held Z repeats up on AZERTY");
+    assert_eq!(u.core.menu_key_nav(0x57, true, azerty), 0, "a held W repeats nothing on AZERTY");
+    assert_eq!(u.core.menu_key_nav(0x57, true, [0; 6]), navb::UP, "a held W repeats up with none given");
+}
+
+/// The tab keys' caps (the keys' Tabs prompt, a hosted page's banner) name the keys that change tabs on the Keyboard
+/// layout's keyboard: AZERTY's A, not the Q that moves left there.
+#[test]
+fn the_tab_keys_caps_name_the_keyboard_layouts_keys() {
+    let mut u = Ui::new();
+    assert_eq!(u.core.tab_keys, "Q R", "none given: a US keyboard's");
+    let azerty = [0x5A, 0x51, 0x53, 0x44, 0x41, 0x52];
+    let _ = u.core.tick(&Input { places: azerty, ..Input::default() }, 1280, 720);
+    assert_eq!(u.core.tab_keys, "A R");
+    assert_eq!(crate::paint::prompt_text(crate::ops::Action::Tabs, None, &u.core.tab_keys, 0), "A R");
+    assert_eq!(crate::paint::prompt_text(crate::ops::Action::Tabs, None, &u.core.tab_keys, 1), "LB RB", "a pad's");
+    assert_eq!(tab_keys([0xBC, 0x41, 0x4F, 0x45, 0xDE, 0x50]), "' P", "Dvorak");
+    let _ = u.core.tick(&Input::default(), 1280, 720);
+    assert_eq!(u.core.tab_keys, "Q R", "back to US's places: named again");
+}
+
 /// A text field disabled while it is typed into (a SettingRow's row locking) stops taking the keys: the edit ends,
 /// and the field shows its value again, not what was typed.
 #[test]
@@ -5203,9 +5250,10 @@ fn playstation_face_caps_render_the_bound_buttons_at_both_screen_scales() {
 
 #[test]
 fn playstation_tabs_name_the_shoulders() {
-    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 2), "L1 R1");
-    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 1), "LB RB");
-    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 0), "Q R");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, "Q R", 2), "L1 R1");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, "Q R", 1), "LB RB");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, "Q R", 0), "Q R");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, "A R", 2), "L1 R1", "a pad's, on AZERTY too");
 }
 
 #[test]
@@ -5219,7 +5267,7 @@ fn a_game_icon_prompt_names_the_games_icon_of_the_control_in_use() {
     };
     let pad = |input: u32| char::from_u32(0xF700 + input);
     let key = |vk: u8| char::from_u32(0xF800 + u32::from(vk));
-    let icon = |a, name, glyphs| paint::game_icons(a, name, glyphs, &icons);
+    let icon = |a, name, glyphs| paint::game_icons(a, name, "Q R", glyphs, &icons);
     // (a controller: the face button the glyphs put the action on, else the family's own; a pair's two inputs)
     assert_eq!(icon(Confirm, Some("MouseLeft"), 2), Some((pad(0).unwrap(), None)), "the cross, south");
     assert_eq!(icon(Back, None, 2), Some((pad(1).unwrap(), None)), "the circle, east");
@@ -5236,6 +5284,8 @@ fn a_game_icon_prompt_names_the_games_icon_of_the_control_in_use() {
     assert_eq!(icon(Back, None, 0), Some((key(0x1B).unwrap(), None)));
     assert_eq!(icon(Compact, None, 0), Some((key(0xA1).unwrap(), None)), "Right Shift");
     assert_eq!(icon(Tabs, None, 0), Some((key(b'Q').unwrap(), key(b'R'))));
+    let azerty = paint::game_icons(Tabs, None, "A R", 0, &icons);
+    assert_eq!(azerty, Some((key(b'A').unwrap(), key(b'R'))), "the Keyboard layout's tab keys");
     assert_eq!(icon(LeftRight, None, 0), Some((key(0x25).unwrap(), key(0x27))));
     assert_eq!(icon(Key, Some("F"), 2), Some((key(b'F').unwrap(), None)), "a key is a key with a controller too");
     // (none where the game has no icon: a name that is no key's, an icon missing)
@@ -5244,10 +5294,10 @@ fn a_game_icon_prompt_names_the_games_icon_of_the_control_in_use() {
         keys: (0..=255).map(|vk| key(vk).filter(|_| vk != b'Q')).collect(),
         ..icons.clone()
     };
-    assert_eq!(paint::game_icons(Tabs, None, 0, &no_q), None, "one of the pair has none");
+    assert_eq!(paint::game_icons(Tabs, None, "Q R", 0, &no_q), None, "one of the pair has none");
     // (the cap names the key too, for the keys alone)
-    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 0), "MouseLeft");
-    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 1), "A");
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), "Q R", 0), "MouseLeft");
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), "Q R", 1), "A");
     // (the game's icon font is a CFF font: its ink is read from the outline)
     let cff = parley::FontData::new(
         parley::fontique::Blob::from(

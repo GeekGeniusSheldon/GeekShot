@@ -1347,6 +1347,9 @@
         call("setVersion", partial ?? {});
         return self();
       },
+      /** The OS the test runs on, from the build of the host that runs it: "windows" or "other" (what the `os.windows`
+       *  fact is 1 for). An input of a test's own, apart from the fact it checks. */
+      get hostOs() { return call("hostOs"); },
       /** longshot/ipc's fake programs (docs/modding/ipc.md): listen, unset, platform, attempts, connections */
       get ipc() { return ipc; },
       /** A fake Discord app on the PC at `endpoint` (Discord's first on Linux by default), as the Discord app speaks its

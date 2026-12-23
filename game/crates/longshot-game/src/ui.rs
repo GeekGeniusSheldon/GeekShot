@@ -164,6 +164,14 @@ unsafe fn slice<'a, T>(p: *const T, n: u32) -> &'a [T] {
     unsafe { std::slice::from_raw_parts(p, n as usize) }
 }
 
+/// The keys at a US keyboard's W, A, S, D, Q and R places on the Keyboard layout's keyboard: the hosted menu's moves
+/// and tabs, as the game's (the input's `places`; the first four the output's `moves`, the held ones the renderer
+/// repeats).
+pub(crate) fn places() -> [u8; 6] {
+    let keyboard = crate::binds::keyboard();
+    b"WASDQR".map(|c| binds::key_on(keyboard, c))
+}
+
 /// `MkwUiPopoutIn` before `MKW_UI_VERSION` 18 (16 bytes: no `size`).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -202,6 +210,7 @@ unsafe fn input_of(c: &InputC) -> Input {
         // (the game's icons are the game's to say: menu_input)
         prompt_icons: None,
         keys: keys.to_vec(),
+        places: places().map(u16::from),
         repeat_keys: if c.version >= 14 {
             // SAFETY: the caller's: `nrepeat_keys` readable key codes.
             unsafe { slice(c.repeat_keys, c.nrepeat_keys) }.to_vec()
@@ -420,6 +429,8 @@ pub unsafe extern "C" fn game_ui_present(
     p.popouts = AskViews(p.asked.popouts.iter().map(game_ui::input::PopoutAsk::c).collect());
     c.popouts = if p.popouts.0.is_empty() { std::ptr::null() } else { p.popouts.0.as_ptr() };
     c.npopouts = u32::try_from(p.popouts.0.len()).unwrap_or(0);
+    let [w, a, s, d, ..] = places();
+    c.moves = [w, a, s, d];
     if !out.is_null() {
         // SAFETY: the caller's: writable. Its texts point into `asked`, kept until the next call.
         unsafe { out.write(c) };
@@ -478,6 +489,22 @@ mod handover_tests {
         })
         .join()
         .unwrap()
+    }
+
+    #[test]
+    fn the_output_names_the_keys_that_move_on_the_keyboard_layout_s_keyboard() {
+        // (the renderer repeats these held: AZERTY's Z and Q, not its A, a tab key there)
+        let _one = crate::settings_now::FAKE_LINK.lock().unwrap_or_else(PoisonError::into_inner);
+        let moves = |keyboard| {
+            crate::binds::set_keyboard(keyboard);
+            let mut out = OutputC::default();
+            // SAFETY: no input; `out` writable.
+            unsafe { game_ui_present(std::ptr::null(), 1280, 720, &raw mut out) };
+            out.moves
+        };
+        assert_eq!(moves(1), *b"ZQSD", "AZERTY");
+        assert_eq!(moves(3), [0xBC, b'A', b'O', b'E'], "Dvorak: , A O E");
+        assert_eq!(moves(0), *b"WASD");
     }
 
     #[test]

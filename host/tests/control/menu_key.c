@@ -12,7 +12,7 @@ int main(void) {
     check("confirm and enter are VK_RETURN", hos_menu_key_vk("confirm") == 0x0D && hos_menu_key_vk("enter") == 0x0D);
     check("back and esc are VK_ESCAPE", hos_menu_key_vk("back") == 0x1B && hos_menu_key_vk("ESC") == 0x1B);
     check("insert is VK_INSERT", hos_menu_key_vk("insert") == 0x2D && hos_menu_key_vk("INS") == 0x2D);
-    check("the tabs are Q and R, as the menu reads them", hos_menu_key_vk("tab_prev") == 'Q' && hos_menu_key_vk("TABR") == 'R');
+    check("the tabs are Home and End, on every keyboard", hos_menu_key_vk("tab_prev") == 0x24 && hos_menu_key_vk("TABR") == 0x23);
     check("an unknown name is 0", hos_menu_key_vk("jump") == 0 && hos_menu_key_vk("") == 0 && hos_menu_key_vk(NULL) == 0);
     check("names are exact", hos_menu_key_vk("Down") == 0 && hos_menu_key_vk("down ") == 0);
     if (!fails) printf("ok\n");

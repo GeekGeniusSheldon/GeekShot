@@ -138,6 +138,39 @@ mod vk {
     pub const DOWN: u8 = 0x28;
 }
 
+/// The keyboards the default keys are laid out for: 0 QWERTY, 1 AZERTY, 2 QWERTZ, 3 Dvorak, 4 Colemak (the Keyboard
+/// layout setting's value less one; its Auto, 0, the system's keyboard).
+pub const KEYBOARDS: usize = 5;
+
+/// Each keyboard's keys at a US keyboard's letter keys: by the US letter (`A` first), the Windows key code the same
+/// place gives on that keyboard. Windows names a letter key by the letter the layout puts on it, so the default keys,
+/// written by their US places, are these codes on another keyboard. M keeps its letter on every keyboard: it opens the
+/// map (minus), a key found by its name (AZERTY has a comma at the US M's place, and its M at the US semicolon's).
+const PLACES: [[u8; 26]; KEYBOARDS] = [
+    *b"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    *b"QBCDEFGHIJKLMNOPARSTUVZXYW",
+    *b"ABCDEFGHIJKLMNOPQRSTUVWXZY",
+    // (Dvorak: the US Q, W, E and Z places hold ' , . and ;)
+    [
+        b'A', b'X', b'J', b'E', 0xBE, b'U', b'I', b'D', b'C', b'H', b'T', b'N', b'M', b'B', b'R', b'L', 0xDE, b'P',
+        b'O', b'Y', b'G', b'K', 0xBC, b'Q', b'F', 0xBA,
+    ],
+    // (Colemak: the US P place holds ;)
+    [
+        b'A', b'B', b'C', b'S', b'F', b'T', b'D', b'H', b'U', b'N', b'E', b'I', b'M', b'K', b'Y', 0xBA, b'Q', b'P',
+        b'R', b'G', b'L', b'V', b'W', b'X', b'J', b'Z',
+    ],
+];
+
+/// A default key (a US keyboard's) as `keyboard` has it: a letter by its place, every other key as it is.
+#[must_use]
+pub fn key_on(keyboard: usize, code: u8) -> u8 {
+    match PLACES.get(keyboard) {
+        Some(places) if code.is_ascii_uppercase() => places[usize::from(code - b'A')],
+        _ => code,
+    }
+}
+
 /// The Switch's buttons on a Switch pad's own: their default inputs.
 const PAD_DEFAULT: [i32; SWITCH_N] = [1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12];
 const PC_FACE: [i32; 4] = [pad::SOUTH, pad::EAST, pad::WEST, pad::NORTH];
@@ -188,7 +221,7 @@ const AUTO_KEY: u32 = 1;
 const AUTO_B: u32 = 2;
 const AUTO_PAD: u32 = 4;
 const AUTO_LS_SHIFT: u32 = 3;
-/// V, where B's Shift goes.
+/// V, where B's Shift goes (by its place, as the default keys: [`Table::key_v`]).
 const KEY_V: u8 = b'V';
 
 /// `HOS_REBIND_ONE_KEY`: a key binds that slot alone, else slot 0 with the second key cleared.
@@ -274,6 +307,11 @@ pub struct Table {
     slots: Slots,
     /// What Sprint's layout moved (`sprint_auto_bind`).
     sprint_auto: u32,
+    /// The keyboard the default keys are laid out for ([`KEYBOARDS`], `key_layout`).
+    keyboard: usize,
+    /// The default keys a layout left empty because a key the player chose was at their new place: a bit for each slot
+    /// (`button * 2 + slot`), kept (`key_vacated`) so that the layout that ends the collision gives them back.
+    vacated: u128,
 }
 
 impl Default for Table {
@@ -282,7 +320,7 @@ impl Default for Table {
         for (i, (slot, code)) in slots.pad.iter_mut().zip(PAD_DEFAULT).enumerate() {
             slot[0] = pad_slot(i, code).unwrap_or(-1);
         }
-        Self { slots, sprint_auto: 0 }
+        Self { slots, sprint_auto: 0, keyboard: 0, vacated: 0 }
     }
 }
 
@@ -299,6 +337,13 @@ impl Table {
     #[must_use]
     pub fn from_lines(line: impl Fn(&str) -> Option<String>) -> (Self, bool) {
         let mut t = Self::default();
+        if let Some(v) = line("key_layout")
+            && let Ok(keyboard) = usize::try_from(atoi(&v))
+            && keyboard < KEYBOARDS
+        {
+            t.keyboard = keyboard;
+            t.slots.key = t.key_defaults();
+        }
         let mut walk_named = false;
         let code = |i: usize, text: &str| {
             let n = atoi(text);
@@ -326,6 +371,11 @@ impl Table {
         {
             t.sprint_auto = flags;
         }
+        if let Some(v) = line("key_vacated")
+            && let Ok(mask) = v.trim().parse::<u128>()
+        {
+            t.vacated = mask;
+        }
         let walk = KEY_DEFAULT[WALK][0];
         let taken = !walk_named && t.slots.key.iter().enumerate().any(|(i, k)| i != WALK && k.contains(&walk));
         if taken {
@@ -341,6 +391,9 @@ impl Table {
         let mut out = Vec::new();
         let auto = self.sprint_auto_valid(self.sprint_auto);
         out.push(("sprint_auto_bind".to_owned(), if auto == 0 { String::new() } else { auto.to_string() }));
+        out.push(("key_layout".to_owned(), if self.keyboard == 0 { String::new() } else { self.keyboard.to_string() }));
+        let vacated = self.vacated_valid();
+        out.push(("key_vacated".to_owned(), if vacated == 0 { String::new() } else { vacated.to_string() }));
         for (i, name) in NAMES.iter().enumerate() {
             if has_pad(i) {
                 let [a, b] = self.slots.pad[i];
@@ -396,7 +449,7 @@ impl Table {
         }
         // (B's move stands on its own: B goes back to Shift while B is still on V and no control the player chose has
         // Shift, Sprint's own automatic Shift aside)
-        if keys[B][0] != KEY_V {
+        if keys[B][0] != self.key_v() {
             flags &= !AUTO_B;
         }
         if flags & AUTO_B != 0 {
@@ -470,6 +523,8 @@ impl Table {
                     }
                 }
                 self.slots.key[button][slot] = new;
+                // (an edit owns the slot: no layout gives it back)
+                self.vacated &= !(1 << (button * 2 + slot));
             }
         }
         let mut flags = self.sprint_auto_valid(self.sprint_auto);
@@ -581,7 +636,7 @@ impl Table {
         if pc_layout && let Some(input) = PC_FACE.get(button) {
             primary = *input;
         }
-        let [mut first, second] = KEY_DEFAULT[button].map(i32::from);
+        let [mut first, second] = self.key_defaults()[button].map(i32::from);
         let shift = i32::from(vk::SHIFT);
         if sprint && button == SPRINT {
             primary = pad::LSTICK;
@@ -590,7 +645,7 @@ impl Table {
         if sprint && button == B {
             let moved = self.sprint_auto_valid(self.sprint_auto) & AUTO_B != 0;
             if moved || self.key(SPRINT, 0) == shift || self.key(SPRINT, 1) == shift {
-                first = i32::from(KEY_V);
+                first = i32::from(self.key_v());
             }
         }
         if sprint && button == LS && (self.pad(SPRINT, 0) == pad::LSTICK || self.pad(SPRINT, 1) == pad::LSTICK) {
@@ -628,7 +683,10 @@ impl Table {
 
     /// Every control back to its defaults (the Controls page's Reset to defaults): with Sprint on, its layout again.
     pub fn reset_all(&mut self, sprint: bool) {
+        let keyboard = self.keyboard;
         *self = Self::default();
+        self.keyboard = keyboard;
+        self.slots.key = self.key_defaults();
         if sprint {
             self.sprint_layout(true);
         }
@@ -640,11 +698,12 @@ impl Table {
     pub fn sprint_layout(&mut self, on: bool) {
         let mut moved = self.sprint_auto_valid(self.sprint_auto);
         let shift = i32::from(vk::SHIFT);
-        let v = i32::from(KEY_V);
+        let key_v = self.key_v();
+        let v = i32::from(key_v);
         let used = |t: &Self, code: u8| t.slots.key.iter().any(|k| k.contains(&code));
         if on {
             if self.key(SPRINT, 0) == 0 && self.key(SPRINT, 1) == 0 {
-                if self.key(B, 0) == shift && !used(self, KEY_V) {
+                if self.key(B, 0) == shift && !used(self, key_v) {
                     self.set(Set::Key, B, 0, v);
                     moved |= AUTO_B;
                 }
@@ -730,6 +789,82 @@ impl Table {
     #[must_use]
     pub fn sprint_auto(&self) -> u32 {
         self.sprint_auto_valid(self.sprint_auto)
+    }
+
+    /// The keyboard the default keys are laid out for ([`KEYBOARDS`]).
+    #[must_use]
+    pub fn keyboard(&self) -> usize {
+        self.keyboard
+    }
+
+    /// The default keys on this table's keyboard.
+    fn key_defaults(&self) -> [[u8; 2]; N] {
+        KEY_DEFAULT.map(|keys| keys.map(|code| key_on(self.keyboard, code)))
+    }
+
+    /// The slots a layout left empty that are still empty (a bit each, `button * 2 + slot`).
+    fn vacated_valid(&self) -> u128 {
+        (0..N * 2)
+            .filter(|&i| self.vacated >> i & 1 != 0 && self.slots.key[i / 2][i % 2] == 0)
+            .fold(0, |mask, i| mask | 1 << i)
+    }
+
+    /// V on this table's keyboard: where B's Shift goes.
+    fn key_v(&self) -> u8 {
+        key_on(self.keyboard, KEY_V)
+    }
+
+    /// The default keys laid out for `keyboard` ([`KEYBOARDS`]), with Sprint's row at `sprint`: each key still at
+    /// its default moves to the key at the same place on that keyboard (WASD becomes ZQSD on AZERTY). A key the player
+    /// chose stays, and a default whose new key one of those already has is left empty, and given back by the layout
+    /// whose key for it none of those has. B's V, when the player chose it (Sprint's layout did not put it there), is
+    /// theirs and stays. Another value changes nothing.
+    pub fn set_keyboard(&mut self, keyboard: i64, sprint: bool) {
+        let Some(to) = usize::try_from(keyboard).ok().filter(|&k| k < KEYBOARDS && k != self.keyboard) else { return };
+        let from = self.keyboard;
+        let moved = |code: i32| {
+            let place = u8::try_from(code).ok().and_then(|c| PLACES[from].iter().position(|&p| p == c));
+            place.map_or(code, |i| i32::from(PLACES[to][i]))
+        };
+        // (the defaults on the keyboard it goes to: what a slot a layout left empty gets back)
+        let mut onto = self.clone();
+        onto.keyboard = to;
+        let vacated = self.vacated_valid();
+        let auto_b = self.sprint_auto_valid(self.sprint_auto) & AUTO_B != 0;
+        let mut moving = Vec::new();
+        for button in 0..N {
+            // (the keys only: the pad's layout does not move them)
+            let (_, first, second) = self.defaults_of(button, sprint, false);
+            let (_, first_to, second_to) = onto.defaults_of(button, sprint, false);
+            for (slot, default, default_to) in [(0, first, first_to), (1, second, second_to)] {
+                let code = self.key(button, slot);
+                if vacated >> (button * 2 + slot) & 1 != 0 {
+                    if default_to != 0 {
+                        moving.push((button, slot, default_to));
+                    }
+                } else if code != 0 && code == default && moved(code) != code {
+                    // (B's V is Sprint's layout's only while it moved B there: otherwise the player's own)
+                    if sprint && button == B && slot == 0 && !auto_b && code == i32::from(self.key_v()) {
+                        continue;
+                    }
+                    moving.push((button, slot, moved(code)));
+                }
+            }
+        }
+        let staying: Vec<(usize, i32)> = (0..N)
+            .flat_map(|b| [(b, 0), (b, 1)])
+            .filter(|&(b, s)| !moving.iter().any(|m| (m.0, m.1) == (b, s)))
+            .map(|(b, s)| (b, self.key(b, s)))
+            .filter(|&(_, code)| code != 0)
+            .collect();
+        for (button, slot, code) in moving {
+            // (taken only as `rebind` would take it: the notes and the HUD share their keys with the rest)
+            let taken = staying.iter().any(|&(b, c)| c == code && (b == button || (key_swaps(b) && key_swaps(button))));
+            self.slots.key[button][slot] = if taken { 0 } else { u8::try_from(code).unwrap_or(0) };
+            let bit = 1 << (button * 2 + slot);
+            self.vacated = if taken { self.vacated | bit } else { self.vacated & !bit };
+        }
+        self.keyboard = to;
     }
 }
 

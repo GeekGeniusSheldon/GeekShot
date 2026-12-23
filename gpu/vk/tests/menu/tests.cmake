@@ -23,7 +23,7 @@ ls_test(pad_ways SOURCES pad_ways.cpp WARN)
 # (batch 15-16: the painter's image tints at SDR and HDR)
 ls_test(paint_image_colour SOURCES paint_image_colour.cpp CUTS paint_srgb paint_types paint_list_head paint_list paint_colours paint_stage
         FLAGS -O1 WARN)
-ls_test(ui_keys SOURCES ui_keys.cpp CUTS ui_take_keys FLAGS -Wno-unused-function)
+ls_test(ui_keys SOURCES ui_keys.cpp CUTS ui_take_keys ui_repeat_keys FLAGS -Wno-unused-function)
 ls_test(ui_record SOURCES ui_record.cpp CUTS uir_offscreen uir_record uiv_paint uiv_capture uiv_pause NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-parameter -Wno-missing-field-initializers WARN)
 ls_test(ui_texture_upload SOURCES ui_texture_upload.cpp CUTS uit_ring uit_texture uit_state uit_uploader uit_pause uit_fixture uit_choose uit_vertices

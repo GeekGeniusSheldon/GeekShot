@@ -352,6 +352,10 @@ pub struct OutputC {
     pub hits: *const [f32; 4],
     /// (version 16) the newest input this answers ([`InputC::serial`]).
     pub seen: u64,
+    /// (version 20) the keys at a US keyboard's W, A, S and D places on the Keyboard layout's keyboard (0: that letter):
+    /// the hosted page's moves ([`Input::places`]), the held ones the renderer repeats. Set by the caller that knows the
+    /// keyboard ([`Output::c`] leaves them 0).
+    pub moves: [u8; 4],
 }
 
 impl Default for OutputC {
@@ -373,6 +377,7 @@ impl Default for OutputC {
             nhits: 0,
             hits: std::ptr::null(),
             seen: 0,
+            moves: [0; 4],
         }
     }
 }
@@ -502,6 +507,7 @@ impl Output {
             nhits: u32::try_from(self.hits.len()).unwrap_or(0),
             hits: if self.hits.is_empty() { std::ptr::null() } else { self.hits.as_ptr() },
             seen: self.seen,
+            moves: [0; 4],
         }
     }
 }
@@ -607,6 +613,9 @@ pub struct Input {
     pub prompt_icons: Option<Arc<PromptIcons>>,
     /// Keys pressed, virtual-key codes.
     pub keys: Vec<u16>,
+    /// The keys at a US keyboard's W, A, S, D, Q and R places, the Insert menu's moves and tabs (`Core::menu_keys`):
+    /// the Keyboard layout's codes, where a letter key is its letter (Windows); 0 that letter.
+    pub places: [u16; 6],
     /// Pop-out navigation repeats, kept apart from keys that a Keybind or text editor can take.
     pub repeat_keys: Vec<u16>,
     /// Text typed.

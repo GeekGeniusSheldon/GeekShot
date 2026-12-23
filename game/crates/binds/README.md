@@ -1,7 +1,7 @@
 # binds
 
 The controls' bindings: which gamepad inputs and keys press each control, and the rules they change by (the defaults,
-what a rebind takes from the other controls, Sprint's layout, the Layout presets, Reset). It reads no file, keeps no state
+what a rebind takes from the other controls, Sprint's layout, the Layout presets, the Keyboard layouts, Reset). It reads no file, keeps no state
 of its own and depends on nothing.
 
 ## Main parts

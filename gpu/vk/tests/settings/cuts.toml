@@ -28,3 +28,17 @@ replace = [["const LsSettings* at_start = host->game_settings_at_start();", "con
 [[init_body_head.mutant]]
 name = "a pre-pause host is accepted with incompatible UI frames"
 replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != MKWVK_API_VERSION + 1"]]
+
+# (ui_output_abi: the same start for its version check alone, so init_body_head's settings mutants stay settings_before_start's)
+[init_body_version]
+source = "gpu/vk/vk_main.cpp"
+between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    if (!create_instance()) {"]
+
+[[init_body_version.mutant]]
+name = "a host of another version accepted"
+replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != MKWVK_API_VERSION + 1"]]
+
+# (ui_output_abi: the host's load of the renderer library, which refuses a renderer of an older MkwUiOutput)
+[load_vulkan]
+source = "host/rx_backend.c"
+between = ["static const MkwVkRenderer *load_vulkan(const char *dll) {", "\nint rx_start(void *hwnd) {"]

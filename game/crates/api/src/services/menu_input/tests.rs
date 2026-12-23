@@ -432,6 +432,7 @@ fn the_ui_hears_the_controller_s_buttons_only_with_the_game_in_front() {
         bound: (pad::EAST, pad::SOUTH),
         popout_focused: false,
         nintendo: false,
+        places: [0; 6],
     };
     let (down, counts) = (|_| false, |_| true);
     let mut r = Rig::new();
@@ -648,6 +649,15 @@ fn a_shortcut_on_the_menus_own_input_leaves_it_to_the_open_menu() {
     r.keys.clear();
     r.press(vk::F1);
     assert!(!r.tick(), "F1 closes it");
+    // (AZERTY's previous tab is A, at Q's place; its Q is the menu's Left, no tab)
+    let mut r = Rig::new();
+    (r.at.places, r.at.menu_key) = (*b"ZQSDAR", i32::from(b'A'));
+    r.press(b'A'.into());
+    assert!(r.tick(), "A opens it");
+    r.press(b'A'.into());
+    assert!(r.tick(), "open: A changes the tab");
+    r.at.places = [0; 6];
+    assert!(!r.tick(), "on QWERTY it closes it");
     // (the palette's key: in play only)
     let mut r = Rig::new();
     r.at.palette_key = i32::from(ENTER);
@@ -693,9 +703,14 @@ fn compact_and_confirm_buttons() {
     assert_eq!(compact_button(true, pad::EAST, pad::SOUTH), pad::WEST);
     assert_eq!(compact_button(true, pad::WEST, pad::SOUTH), pad::NORTH);
     for key in [0x1B, 0x25, 0x2D, 0x70, i32::from(b'W')] {
-        assert!(menu_uses(key), "{key:#x}");
+        assert!(menu_uses(key, [0; 6]), "{key:#x}");
     }
-    assert!(!menu_uses(0xA1));
+    assert!(!menu_uses(0xA1, [0; 6]));
+    // (AZERTY: Z Q S D move and A R change the tab, so a Compact menu key on Z keeps its move, and one on W, a letter
+    //  the menu leaves there, makes the menu compact)
+    let azerty = *b"ZQSDAR";
+    assert!(menu_uses(i32::from(b'Z'), azerty) && menu_uses(i32::from(b'A'), azerty), "AZERTY's moves and tabs");
+    assert!(!menu_uses(i32::from(b'W'), azerty), "W is a letter on AZERTY's menu");
     assert!(same_key(0xA0, 0x10) && same_key(0xA1, 0x10) && !same_key(0xA0, 0xA1));
 }
 

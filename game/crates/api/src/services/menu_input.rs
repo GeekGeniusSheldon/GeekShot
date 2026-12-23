@@ -93,6 +93,17 @@ pub mod vk {
 /// Page Down, Home, End and F10.
 pub const LIST_KEYS: [u16; 15] =
     [0x26, 0x28, 0x25, 0x27, 0x0D, 0x2E, 0x08, 0x51, 0x52, 0x09, 0x21, 0x22, 0x24, 0x23, 0x79];
+
+/// [`LIST_KEYS`] on the Keyboard layout's keyboard: the tab keys at Q's and R's places (`places` as [`menu_uses`]'s).
+#[must_use]
+pub fn list_keys(places: [u8; 6]) -> [u16; 15] {
+    let at = |c: u16, p: u8| if p == 0 { c } else { u16::from(p) };
+    LIST_KEYS.map(|k| match k {
+        0x51 => at(k, places[4]),
+        0x52 => at(k, places[5]),
+        _ => k,
+    })
+}
 /// The controller's inputs the open menu moves by: the face buttons, the shoulders and triggers, and the D-pad
 /// (`HOS_PAD_LSHOULDER` to `HOS_PAD_RTRIGGER`). An Open menu chord of one of them alone does not close the menu, so the
 /// menu still has it (Confirm bound to Open menu would close the menu before its row could be chosen).
@@ -156,11 +167,12 @@ pub fn compact_button(nintendo: bool, confirm: i32, back: i32) -> i32 {
 }
 
 /// Whether the menu has a job of its own for the virtual key `key`: the Compact menu key bound to one keeps that job and
-/// makes nothing compact, so the menu is never left without a way to move, choose or close.
+/// makes nothing compact, so the menu is never left without a way to move, choose or close. `places`: the keys at a US
+/// keyboard's W, A, S, D, Q and R places on the Keyboard layout's keyboard (0: that letter), the menu's moves and tabs.
 #[must_use]
-pub fn menu_uses(key: i32) -> bool {
+pub fn menu_uses(key: i32, places: [u8; 6]) -> bool {
     matches!(key, 0x01 | 0x08 | 0x09 | 0x0D | 0x1B | 0x20..=0x28 | 0x2D | 0x2E | 0x70)
-        || b"QEWASD".iter().any(|&c| i32::from(c) == key)
+        || b"WASDQR".iter().zip(places).any(|(&c, p)| i32::from(if p == 0 { c } else { p }) == key)
 }
 
 /// Whether `key` is the compact key `bound` or one of its sides (Shift bound: either Shift).
@@ -314,9 +326,11 @@ impl Script {
 pub struct Begin {
     /// A window of the game's is in front.
     pub front: bool,
-    /// The menu's other keys held now and counting ([`LIST_KEYS`], a bit each): a press of one makes the prompts name
+    /// The menu's other keys held now and counting ([`list_keys`], a bit each): a press of one makes the prompts name
     /// keys, in play too.
     pub list_keys: u32,
+    /// The menu's moves and tabs on the Keyboard layout's keyboard, as [`menu_uses`]'s `places`.
+    pub places: [u8; 6],
     /// No window: a headless run.
     pub offscreen: bool,
     /// A clock, ns.
@@ -416,6 +430,9 @@ pub struct Input<'a> {
     pub bound: (i32, i32),
     /// A Nintendo pad's prompts.
     pub nintendo: bool,
+    /// The keys at a US keyboard's W, A, S, D, Q and R places on the Keyboard layout's keyboard (0: that letter):
+    /// the menu's moves and tabs, which the Compact menu key never takes ([`menu_uses`]).
+    pub places: [u8; 6],
 }
 
 /// The menu's state.
@@ -611,7 +628,7 @@ impl Menu {
         let menu_esc = i.menu_esc || i.menu_key == i32::from(vk::ESCAPE);
         // (open, a shortcut on one of the menu's own keys or buttons is the menu's: Enter bound to Open menu still
         // chooses a row, Confirm too; the palette's only opens it. Neither is taken, nor kept from the UI)
-        let menu_key = menu_key.filter(|k| !self.open || !LIST_KEYS.contains(k));
+        let menu_key = menu_key.filter(|k| !self.open || !list_keys(i.places).contains(k));
         let palette_key = palette_key.filter(|_| !self.open);
         let menu_pad =
             if self.open && i.menu_pad.count_ones() == 1 && i.menu_pad & MENU_BUTTONS != 0 { 0 } else { i.menu_pad };
@@ -842,7 +859,7 @@ impl Menu {
         }
         // (the compact key, when it is let go and nothing else was pressed meanwhile; not while a text field is typed
         // into or a Keybind listens)
-        let bound = Some(i.compact_key).filter(|&k| k > 0 && k < 0xFF && !menu_uses(k)).unwrap_or(0);
+        let bound = Some(i.compact_key).filter(|&k| k > 0 && k < 0xFF && !menu_uses(k, i.places)).unwrap_or(0);
         let typing = self.flags & (out::TEXT | out::LISTENS) != 0;
         let swallowed = u16::try_from(bound).ok().filter(|&k| k != 0 && !typing);
         p.swallow = swallowed;

@@ -187,6 +187,8 @@ pub struct PaintCx<'a> {
     pub caret_on: bool,
     /// The controller's glyphs (`MkwUiInput.glyphs`).
     pub glyphs: u32,
+    /// The tab keys' names the keys' prompts and a hosted page's banner show ("Q R" on a US keyboard).
+    pub tab_keys: &'a str,
     /// The game's icons of the controls, for the `gameIcon` ButtonPrompts ([`game_icons`]; none yet: their caps).
     pub prompt_icons: Option<&'a PromptIcons>,
     /// The window's title (its mod's name with the window's), when the root is a window.
@@ -1061,7 +1063,8 @@ impl P<'_, '_> {
             }
             Kind::ButtonPrompt => {
                 let game = props.game_icon.then_some(self.cx.prompt_icons).flatten().and_then(|icons| {
-                    let shown = game_icons(props.action, props.key_name.as_deref(), self.cx.glyphs, icons)?;
+                    let shown =
+                        game_icons(props.action, props.key_name.as_deref(), self.cx.tab_keys, self.cx.glyphs, icons)?;
                     Some((&icons.font, game_icon_row(&icons.font, shown)?))
                 });
                 // (its style's cap when it gives a fill (drawn above with its box), its text in its ink at its size; else a
@@ -1105,7 +1108,7 @@ impl P<'_, '_> {
                         &mut self.out.list,
                     );
                 } else {
-                    let text = prompt_text(props.action, props.key_name.as_deref(), self.cx.glyphs);
+                    let text = prompt_text(props.action, props.key_name.as_deref(), self.cx.tab_keys, self.cx.glyphs);
                     self.label(text, r, size, 700.0, ink, TextAlign::Center, clip);
                 }
             }
@@ -1175,7 +1178,7 @@ impl P<'_, '_> {
                 if let Some(b) = bar {
                     std::mem::swap(&mut self.out.list, &mut self.out.bar);
                     // (the tab keys' caps either side, as the menu's own banner shows them)
-                    let (caps, _) = tab_keys(self.cx.glyphs);
+                    let (caps, _) = tab_keys(self.cx.glyphs, self.cx.tab_keys);
                     // (a one-letter cap square, a longer one wider)
                     let ch = 32.0 * s;
                     let (cw, room) = (if caps[0].chars().count() == 1 { ch } else { 44.0 * s }, 16.0 * s);
@@ -1223,7 +1226,7 @@ impl P<'_, '_> {
                 if bar.is_none() && props.prompts && !cells.is_empty() {
                     let x0 = cells.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).max(span[0]);
                     let x1 = cells.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).min(span[1]);
-                    let (caps, _) = tab_keys(self.cx.glyphs);
+                    let (caps, _) = tab_keys(self.cx.glyphs, self.cx.tab_keys);
                     let h = TAB_CAP_H * s;
                     let w = tab_cap_width(self.cx.glyphs) * s;
                     let my = inside[1] + strip * 0.5;
@@ -1516,18 +1519,20 @@ pub(crate) fn playstation_button(a: Action, glyphs: u32) -> Option<crate::icons:
     })
 }
 
-/// Both the tab header's pair of caps and the combined Tabs hint.
-fn tab_keys(glyphs: u32) -> ([&'static str; 2], &'static str) {
+/// Both the tab header's pair of caps and the combined Tabs hint. `tabs`: the tab keys' names on the Keyboard
+/// layout's keyboard ("Q R" on a US one).
+fn tab_keys(glyphs: u32, tabs: &str) -> ([&str; 2], &str) {
     match glyphs & 0xff {
-        0 => (["Q", "R"], "Q R"),
+        0 => (tabs.split_once(' ').map_or(["Q", "R"], |(p, n)| [p, n]), tabs),
         2 => (["L1", "R1"], "L1 R1"),
         _ => (["LB", "RB"], "LB RB"),
     }
 }
 
 /// The label for a ButtonPrompt's action and controller family. PlayStation face symbols are painted as icons.
+/// `tabs`: the tab keys' names on the Keyboard layout's keyboard ("Q R" on a US one).
 #[must_use]
-pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
+pub fn prompt_text<'a>(a: Action, key: Option<&'a str>, tabs: &'a str, glyphs: u32) -> &'a str {
     use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
     if let Some(button) = playstation_button(a, glyphs) {
         return match button {
@@ -1548,7 +1553,7 @@ pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
         Action::Back => key.unwrap_or("Esc"),
         Action::UpDown => "\u{2195}",
         Action::LeftRight => "\u{2194}",
-        Action::Tabs => tab_keys(glyphs).1,
+        Action::Tabs => tab_keys(glyphs, tabs).1,
         Action::Compact => key.unwrap_or("Right Shift"),
         Action::Key => key.unwrap_or("?"),
     }
@@ -1567,10 +1572,11 @@ const GAME_ICON_RASTER: f32 = (crate::atlas::GLYPH_MAX - 4) as f32;
 
 /// The game's own icons a `gameIcon` ButtonPrompt shows for the controls the glyphs say are in use, as [`prompt_text`]
 /// names them: one, or two for a pair (the tab keys or the shoulders, the arrow keys of two ways). None where the game
-/// has no icon for one of them.
+/// has no icon for one of them. `tabs`: as [`prompt_text`]'s.
 pub(crate) fn game_icons(
     a: Action,
     key: Option<&str>,
+    tabs: &str,
     glyphs: u32,
     icons: &PromptIcons,
 ) -> Option<(char, Option<char>)> {
@@ -1595,7 +1601,7 @@ pub(crate) fn game_icons(
         Action::Confirm => one(code(vk::RETURN)),
         Action::Back => one(code(vk::ESCAPE)),
         Action::Compact => one(named("RShift")),
-        Action::Tabs => pair(tab_keys(glyphs).0.map(named)),
+        Action::Tabs => pair(tab_keys(glyphs, tabs).0.map(named)),
         Action::UpDown => pair([vk::UP, vk::DOWN].map(code)),
         Action::LeftRight => pair([vk::LEFT, vk::RIGHT].map(code)),
         Action::Key => None,
@@ -1711,15 +1717,15 @@ fn paint_edge_caption(glyphs: &DrawList, left: f32, right: f32, out: &mut DrawLi
 fn button_prompts_take_the_navigating_face_positions() {
     let nintendo_positions = (2 << 8) | (1 << 12);
     let pc_positions = (1 << 8) | (2 << 12);
-    assert_eq!(prompt_text(Action::Confirm, None, 2 | nintendo_positions), "\u{25CB}");
-    assert_eq!(prompt_text(Action::Back, None, 2 | nintendo_positions), "\u{2715}");
-    assert_eq!(prompt_text(Action::Confirm, None, 2 | pc_positions), "\u{2715}");
-    assert_eq!(prompt_text(Action::Back, None, 2 | pc_positions), "\u{25CB}");
-    assert_eq!(prompt_text(Action::Confirm, None, 3 | pc_positions), "B");
-    assert_eq!(prompt_text(Action::Back, None, 3 | pc_positions), "A");
-    assert_eq!(prompt_text(Action::Confirm, None, 0), "Enter");
-    assert_eq!(prompt_text(Action::Back, None, 0), "Esc");
-    assert_eq!(prompt_text(Action::Compact, None, 2 | (3 << 16)), "\u{25A1}");
+    assert_eq!(prompt_text(Action::Confirm, None, "Q R", 2 | nintendo_positions), "\u{25CB}");
+    assert_eq!(prompt_text(Action::Back, None, "Q R", 2 | nintendo_positions), "\u{2715}");
+    assert_eq!(prompt_text(Action::Confirm, None, "Q R", 2 | pc_positions), "\u{2715}");
+    assert_eq!(prompt_text(Action::Back, None, "Q R", 2 | pc_positions), "\u{25CB}");
+    assert_eq!(prompt_text(Action::Confirm, None, "Q R", 3 | pc_positions), "B");
+    assert_eq!(prompt_text(Action::Back, None, "Q R", 3 | pc_positions), "A");
+    assert_eq!(prompt_text(Action::Confirm, None, "Q R", 0), "Enter");
+    assert_eq!(prompt_text(Action::Back, None, "Q R", 0), "Esc");
+    assert_eq!(prompt_text(Action::Compact, None, "Q R", 2 | (3 << 16)), "\u{25A1}");
 }
 
 /// A tab title's text size and the room either side of it (virtual px), at most and at least.
@@ -1924,7 +1930,7 @@ const TAB_CAP_GAP: f32 = 10.0;
 
 /// How wide one of the caps is: a key's letter in a square, two letters (LB, ZR) in a wider one.
 fn tab_cap_width(glyphs: u32) -> f32 {
-    if tab_keys(glyphs).0[0].chars().count() == 1 { TAB_CAP_H } else { TAB_CAP_W }
+    if glyphs & 0xff == 0 { TAB_CAP_H } else { TAB_CAP_W }
 }
 
 /// Where a Tabs' titles go along its strip `span` (target px): all of it, less the caps' room either side with `prompts`.

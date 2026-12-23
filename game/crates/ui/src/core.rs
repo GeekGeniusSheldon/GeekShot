@@ -489,6 +489,10 @@ pub struct Core {
     clicked_at: f64,
     /// The controller's glyphs this tick's prompts show and are laid out for (`Input::glyphs`).
     glyphs: u32,
+    /// The previous and next tab keys' names the keys' prompts show ("Q R" on a US keyboard: [`tab_keys`]).
+    tab_keys: String,
+    /// The places `tab_keys` was named from (`Input::places`' last two), so it is named again only when they change.
+    tab_places: [u16; 2],
     /// The corresponding glyphs for roots outside Insert.
     gameplay_glyphs: u32,
     /// The game's icons of the controls the `gameIcon` ButtonPrompts show and are laid out for (`Input::prompt_icons`).
@@ -717,6 +721,20 @@ pub fn picture() -> Option<[u32; 2]> {
     (w > 0 && h > 0).then_some([w, h])
 }
 
+/// The keys at a US keyboard's W, A, S, D, Q and R places on the Keyboard layout's keyboard (`places`, 0: that letter).
+fn placed(places: [u16; 6]) -> [u16; 6] {
+    const US: [u16; 6] = [0x57, 0x41, 0x53, 0x44, 0x51, 0x52];
+    std::array::from_fn(|i| if places[i] == 0 { US[i] } else { places[i] })
+}
+
+/// The previous and next tab keys' names, as the keys' prompts and a hosted page's banner show them: the keys at a US
+/// keyboard's Q and R places on the Keyboard layout's keyboard ([`placed`]), "A R" on AZERTY.
+fn tab_keys(places: [u16; 6]) -> String {
+    let [.., prev, next] = placed(places);
+    let name = |vk: u16, us: &str| crate::widgets::key_name(vk).unwrap_or_else(|| us.to_owned());
+    format!("{} {}", name(prev, "Q"), name(next, "R"))
+}
+
 /// A focused control's name for a host's status: its `label`, else a Tabs' shown title, else its `focusKey`.
 fn focus_name(p: &crate::ops::NodeProps) -> Option<Arc<str>> {
     p.label
@@ -862,6 +880,8 @@ impl Core {
             opened_now: false,
             clicked_at: f64::NEG_INFINITY,
             glyphs: 0,
+            tab_keys: tab_keys([0; 6]),
+            tab_places: [0; 2],
             gameplay_glyphs: 0,
             prompt_icons: None,
             last: Input::default(),
@@ -2013,11 +2033,21 @@ impl Core {
             (None, None) => true,
             _ => false,
         };
-        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs || !same_icons {
-            // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose, or as the game's icons it shows)
+        let tab_places = [input.places[4], input.places[5]];
+        if input.glyphs != self.glyphs
+            || gameplay_glyphs != self.gameplay_glyphs
+            || !same_icons
+            || tab_places != self.tab_places
+        {
+            // (each ButtonPrompt is as wide as its cap's text, which the glyphs and the tab keys' names choose, or as the
+            //  game's icons it shows; the names are made only when their places change, not each tick)
             self.glyphs = input.glyphs;
             self.gameplay_glyphs = gameplay_glyphs;
             self.prompt_icons.clone_from(&input.prompt_icons);
+            if tab_places != self.tab_places {
+                self.tab_places = tab_places;
+                self.tab_keys = tab_keys(input.places);
+            }
             for d in self.mods.values_mut() {
                 d.all_dirty = true;
             }
@@ -2243,7 +2273,7 @@ impl Core {
 
     /// The keys of a page: Home and End the tab keys; on a hosted page (the Insert menu) W, A, S and D the arrows, Q and
     /// R the tab keys (the game's own keys for L and R) and Space Enter, by the key's place as the game's keys are
-    /// (AZERTY's Z, Q, S, D and A, R). The
+    /// (AZERTY's Z, Q, S, D and A, R: the input's `places`). The
     /// input with their moves, or None when there are none or the keys are another's now (a text field typed into, a
     /// Keybind listening; an open dropdown, Home's and End's). A window with the focus has a hosted page's keys too, Q and R
     /// when its Tabs shows their caps (`prompts`).
@@ -2266,27 +2296,25 @@ impl Core {
         let tab_caps = self.widgets.popup.is_none()
             && window.is_some_and(|w| self.hits_of(w).iter().any(|h| h.kind == Kind::Tabs && h.props.prompts));
         for k in &input.keys {
-            nav |= match *k {
-                0x51 | 0x52 if window.is_some() && !tab_caps => 0,
-                k => self.menu_key_nav(k, hosted.is_some() || window.is_some()),
+            nav |= if window.is_some() && !tab_caps && placed(input.places)[4..].contains(k) {
+                0
+            } else {
+                self.menu_key_nav(*k, hosted.is_some() || window.is_some(), input.places)
             };
         }
         (nav != input.nav).then(|| Input { nav, ..input.clone() })
     }
 
-    fn menu_key_nav(&self, key: u16, page: bool) -> u32 {
+    /// A key's move on a page (menu_keys), a pop-out's held key too: W A S D Q R by their places on the Keyboard layout's
+    /// keyboard ([`placed`]), then Space
+    fn menu_key_nav(&self, key: u16, page: bool, places: [u16; 6]) -> u32 {
+        const MOVES: [u32; 6] = [navb::UP, navb::LEFT, navb::DOWN, navb::RIGHT, navb::TAB_PREV, navb::TAB_NEXT];
         match key {
             vk::HOME if self.widgets.popup.is_none() => navb::TAB_PREV,
             vk::END if self.widgets.popup.is_none() => navb::TAB_NEXT,
             _ if !page => 0,
-            0x57 => navb::UP,
-            0x41 => navb::LEFT,
-            0x53 => navb::DOWN,
-            0x44 => navb::RIGHT,
-            0x51 => navb::TAB_PREV,
-            0x52 => navb::TAB_NEXT,
             0x20 => navb::CONFIRM,
-            _ => 0,
+            k => placed(places).iter().position(|&p| p == k).map_or(0, |i| MOVES[i]),
         }
     }
 
@@ -4201,6 +4229,7 @@ impl Core {
             bar_tabs,
             sizing: &sizing,
             glyphs,
+            tab_keys: &self.tab_keys,
             prompt_icons: self.prompt_icons.as_deref(),
             pending: &pending,
             resized,
@@ -4371,6 +4400,7 @@ impl Core {
             editor,
             caret_on,
             glyphs,
+            tab_keys: &self.tab_keys,
             prompt_icons: self.prompt_icons.as_deref(),
             title,
             popout,
@@ -5617,7 +5647,7 @@ impl Core {
                     vk::DOWN => navb::DOWN,
                     vk::LEFT => navb::LEFT,
                     vk::RIGHT => navb::RIGHT,
-                    _ => self.menu_key_nav(vk, true),
+                    _ => self.menu_key_nav(vk, true, inp.places),
                 };
                 let opposite = match dir {
                     navb::UP => navb::DOWN,

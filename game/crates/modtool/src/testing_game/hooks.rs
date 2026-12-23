@@ -330,6 +330,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(J::Null)
         }
+        "hostOs" => Ok(J::from(if cfg!(windows) { "windows" } else { "other" })),
         "ipcPid" => {
             let pid = a.as_u64().and_then(|p| u32::try_from(p).ok()).and_then(std::num::NonZeroU32::new);
             let pid = pid.ok_or("game.ipc.pid: a whole number, 1 to 4294967295")?;

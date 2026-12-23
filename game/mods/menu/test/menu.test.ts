@@ -80,6 +80,11 @@ function drawnKeys(game: Game): string[] {
       && !k.startsWith("@search"));
 }
 
+/** Whether the Keyboard layout row is expected: the OS the test runs on (`game.hostOs`, the host build's own, not the
+ *  `os.windows` fact the row hides by) is Windows. Set by `started` below; the Bindings page check asserts the row is
+ *  drawn exactly then. */
+let keyboardRow = false;
+
 /** The page's texts, in order. */
 const texts = (game: Game): string[] => page(game).filter((n) => n.kind === "Text").map((n) => n.text as string);
 
@@ -128,10 +133,11 @@ function wantKeys(page: string): string[] {
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand"
-      || declOf(e)?.hideWhen === "motion_style != 1")) {
+      || declOf(e)?.hideWhen === "motion_style != 1" || (e === "keyboard_layout" && !keyboardRow))) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
       //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake;
-      //  the Custom gyro rows are hidden with Motion style at its default Original: their own tests)
+      //  the Custom gyro rows are hidden with Motion style at its default Original: their own tests; the Keyboard
+      //  layout is hidden off Windows, and drawn, so expected, on it)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
@@ -157,7 +163,7 @@ function wantSections(page: string): string[] {
     }
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
     const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "dlss_pre_bloom" || e === "drs_min_scale"
-      || e === "headset_aim_hand" : "link" in e && !!e.shownWith && !e.whateverValue;
+      || e === "headset_aim_hand" || (e === "keyboard_layout" && !keyboardRow) : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
       pending = null;
@@ -175,6 +181,7 @@ function links(): { from: string; link: string; opens: string; label: string }[]
 
 /** The renderer's declarations given (a text a literal, or `{ key, vars }`: made from a format), the menu open on them. */
 async function started(game: Game, decls: readonly Record<string, unknown>[]) {
+  keyboardRow = game.hostOs === "windows";
   game.menu.declare(decls).open(true);
   game.ui.host(MENU);
   // (the declarations are read in a frame of their own, the page's rows the frame after: drawn by the third at most)
@@ -588,7 +595,7 @@ const PLACED: Record<string, readonly string[]> = {
     "text", "image", "imageText", "appId", "modsMaySet",
   ],
   controls_page: [
-    "layout_preset", "button_prompts", "# bindings", "bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r",
+    "layout_preset", "keyboard_layout", "button_prompts", "# bindings", "bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r",
     "bind_zl", "bind_zr", "bind_plus", "bind_minus", "bind_ls", "bind_rs", "bind_up", "bind_down", "bind_left",
     "bind_right", "bind_move_up", "bind_move_down", "bind_move_left", "bind_move_right", "bind_cam_up",
     "bind_cam_down", "bind_cam_left", "bind_cam_right", "bind_walk", "bind_sprint", "bind_note_l", "bind_note_r",
@@ -706,9 +713,10 @@ export default {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through"
           || d.key === "dlss_pre_bloom" || d.key === "custom_output_size" || d.key === "headset_aim_hand"
+          || (d.key === "keyboard_layout" && !keyboardRow)
           || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
-                      //  hand only with the VR Headset on)
+                      //  hand only with the VR Headset on; Keyboard layout only on Windows, where it is checked like the others)
         const n = input(game, d.key);
         // (a slider with named values (presets) is a Choice of them and Custom)
         assert.equal(n.kind, d.presets ? "Choice" : INPUT[d.kind], `${d.key}'s input`);
@@ -1802,6 +1810,8 @@ export default {
     await showTabOf(game, "controls");
     await press(game, "controls_page");
     await reread(game);
+    assert.equal(drawnKeys(game).includes("keyboard_layout"), game.hostOs === "windows",
+      `Keyboard layout is drawn on the Bindings page on Windows and only there (the test runs on ${game.hostOs}): ${drawnKeys(game)}`);
     const onPage = (k: string) => game.ui.layout(input(game, k));
     const [a, b, c, d] = ["@mod:local/keys:short", "@mod:local/keys:short:pad", "@mod:local/keys:long",
       "@mod:local/keys:long:pad"].map(onPage);

@@ -107,6 +107,8 @@ pub struct LayoutCx<'a> {
     pub sizing: &'a dyn Fn(u32) -> Option<[Option<f32>; 2]>,
     /// The controller's glyphs the ButtonPrompts show (`paint::prompt_text`).
     pub glyphs: u32,
+    /// The tab keys' names the keys' prompts show ("Q R" on a US keyboard).
+    pub tab_keys: &'a str,
     /// The game's icons of the controls, for the `gameIcon` ButtonPrompts (`paint::game_icons`; none yet: their caps).
     pub prompt_icons: Option<&'a crate::input::PromptIcons>,
     /// A Slider's value while it is dragged and not yet the mod's (`commitOnRelease`, or a frame ahead of the mod).
@@ -363,7 +365,13 @@ impl Build<'_, '_, '_, '_> {
                 //  style's padding and min size; the game's own icons as wide as they are with their ink as high as
                 //  the prompt. 1.5 em high)
                 let game = p.game_icon.then_some(self.cx.prompt_icons).flatten().and_then(|icons| {
-                    let shown = crate::paint::game_icons(p.action, p.key_name.as_deref(), self.cx.glyphs, icons)?;
+                    let shown = crate::paint::game_icons(
+                        p.action,
+                        p.key_name.as_deref(),
+                        self.cx.tab_keys,
+                        self.cx.glyphs,
+                        icons,
+                    )?;
                     crate::paint::game_icon_row(&icons.font, shown)
                 });
                 let w = if let Some((_, width)) = game {
@@ -371,7 +379,8 @@ impl Build<'_, '_, '_, '_> {
                 } else if crate::paint::playstation_button(p.action, self.cx.glyphs).is_some() {
                     mine.font_size
                 } else {
-                    let t = crate::paint::prompt_text(p.action, p.key_name.as_deref(), self.cx.glyphs);
+                    let t =
+                        crate::paint::prompt_text(p.action, p.key_name.as_deref(), self.cx.tab_keys, self.cx.glyphs);
                     let ts = TextStyle { size: mine.font_size, weight: 700.0, wrap: false, ..TextStyle::default() };
                     let tw = text::layout(self.cx.fonts, t, &ts, 1.0).size().0;
                     (tw + 0.5 * mine.font_size).max(mine.font_size)
