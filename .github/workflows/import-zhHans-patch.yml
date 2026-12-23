@@ -1,0 +1,53 @@
+name: Import Longshot 4.3.1 Chinese patch
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-zhHans-patch.yml
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download and inspect patch
+        run: |
+          curl -fL --retry 3 -o /tmp/Longshot_4.3.1_汉化补丁.zip "https://raw.githubusercontent.com/GeekGeniusSheldon/GeekShot/main/Longshot_4.3.1_%E6%B1%89%E5%8C%96%E8%A1%A5%E4%B8%81.zip"
+          mkdir -p /tmp/zhpatch
+          unzip -q /tmp/Longshot_4.3.1_汉化补丁.zip -d /tmp/zhpatch
+          find /tmp/zhpatch -maxdepth 2 -type f -printf '%P\n'
+          cat /tmp/zhpatch/制作过程.txt
+          cat /tmp/zhpatch/安装说明.txt
+      - name: Apply patch on a clean feature branch
+        run: |
+          set -euo pipefail
+          git switch -c i18n/zh-Hans-v4.3.1
+          PATCH="$(find /tmp/zhpatch -name 'longshot-4.3.1-zh-CN.patch' -print -quit)"
+          test -n "$PATCH"
+          git apply --3way --index "$PATCH"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = [
+              "game/crates/progress/strings/zh-Hans.json",
+              "game/mods/area-names/strings/zh-Hans.json",
+              "game/mods/cheats/strings/zh-Hans.json",
+              "game/mods/menu/strings/zh-Hans.json",
+          ]
+          for name in files:
+              path = Path(name)
+              if path.exists():
+                  json.loads(path.read_text(encoding="utf-8"))
+                  print(f"JSON OK: {name}")
+          PY
+          git diff --cached --check
+          git status --short
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "i18n: import Longshot 4.3.1 Simplified Chinese patch"
+          git push origin i18n/zh-Hans-v4.3.1
