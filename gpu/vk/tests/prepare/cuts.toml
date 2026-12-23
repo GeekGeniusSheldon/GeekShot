@@ -124,6 +124,16 @@ replace = [["return ms(kernel) + ms(user);", "return (ms(kernel) + ms(user)) * k
            ["return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;", "return ((int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000) * kClockScale;"],
            ["Sleep(1000);", "Sleep(1000 / kClockScale);"]]
 
+[[stall_watchdog.mutant]]
+name = "stopped at the short limit while it says the long one (a busy compile stopped at 2 s, saying 6 s)"
+replace = [["!saving ? still >= part_stall_s :", "!saving ? still >= stall_s :"]]
+output = "CHECK\\( stopped >= c\\.stop \\)"
+
+[[stall_watchdog.mutant]]
+name = "stopped well past the limit it says"
+replace = [["!saving ? still >= part_stall_s :", "!saving ? still >= part_stall_s + 5 :"]]
+output = "CHECK\\( stopped <= c\\.stop \\+ 4 \\)"
+
 # (test_quit_not_crash: the steps' markers as vk_draw.cpp writes them, and the close's files and stop, vk_main.cpp)
 [qnc_precompile]
 source = "gpu/vk/vk_draw.cpp"

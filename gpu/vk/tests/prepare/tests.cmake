@@ -7,7 +7,7 @@ ls_test(prepare_cache_save SOURCES prepare_cache_save.cpp NO_DOCTEST CUTS predic
         FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" DEFINES _CRT_SECURE_NO_WARNINGS TIMEOUT 180)
 ls_test(prepare_journal SOURCES prepare_journal.cpp NO_DOCTEST INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS WARN TIMEOUT 60)
 ls_test(prepare_stall_predict SOURCES prepare_stall_predict.cpp NO_DOCTEST CUTS stall_predict_run DEFINES _CRT_SECURE_NO_WARNINGS
-        FLAGS -O1 -Wno-unused-function WARN TIMEOUT 180)
+        FLAGS -O1 -Wno-unused-function WARN LABELS alone TIMEOUT 180)   # (alone: its 1 s stall and 20 s bound are wall-clock times)
 ls_test(prepare_stall_watchdog OPTIMIZE SOURCES prepare_stall_watchdog.cpp NO_DOCTEST CUTS stall_level stall_log stall_watchdog DEFINES _CRT_SECURE_NO_WARNINGS
         FLAGS -O1 -Wno-unused-function WARN LABELS alone TIMEOUT 400)   # (alone: its "CPU busy" reading fails on a loaded CI runner)
 # (left-1: a quit is not a crash: the steps' markers and the close)
