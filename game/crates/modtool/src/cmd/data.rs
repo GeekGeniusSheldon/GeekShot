@@ -37,7 +37,7 @@ const SHAPE: u32 = 1;
 const LISTS: [&str; 10] =
     ["actors", "maps", "items", "flags", "songs", "sounds", "messages", "models", "textures", "tables"];
 /// A BYML document's JSON at most (a whole table or flag list): the game's own limit for the mod tools' reads.
-const DOC_JSON: usize = 512 << 20;
+pub(crate) const DOC_JSON: usize = 512 << 20;
 /// The files an actor's name is looked up in (`content.read.actorName`'s).
 const NAME_FILES: [&str; 3] = ["ActorMsg/PouchContent.msbt", "ActorMsg/Enemy.msbt", "ActorMsg/Npc.msbt"];
 /// The place names' file (`content.read.mapName`'s).

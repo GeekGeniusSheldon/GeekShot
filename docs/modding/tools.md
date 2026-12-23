@@ -378,10 +378,13 @@ Result: `{"model", "materials": [{"name", "shapes"}], "shapes": [{"name", "mater
 
 ```text
 Longshot.exe mod asset extract <path>...   [--mod DIR] [--force]
+Longshot.exe mod asset extract <path> --patch FILE.json [--patch FILE.json]... [--mod DIR] [--force]
 Longshot.exe mod asset diff [path...]      [--mod DIR]
 Longshot.exe mod asset edit <path>...      [--mod DIR] [--force]
 Longshot.exe mod asset status              [--mod DIR]
 Longshot.exe mod asset to-patch <path>...  [--mod DIR]
+Longshot.exe mod asset files [prefix]
+Longshot.exe mod asset json <path>
 ```
 
 A mod's changed game files as [asset patches](files.md#asset-patches) (`romfs/<path>.lspatch`, [the
@@ -409,11 +412,30 @@ is taken too. The game's files are read as [`data`](#data) reads them. `--mod` i
   edits no patch holds yet.
 - `to-patch`: a whole game file the mod ships in `romfs/` (or `romfslite/`) made a patch, and the whole file removed (a file the same as
   the game's is only removed).
+- `files`: the game's paths in the RomFS (those starting with `prefix`), to find the file to extract or patch. No mod
+  folder is read. A pack is listed as the one file it is, without its members.
+- `json`: a BYML file of the game's as JSON, as the mod API's [`content.read`](content.md#reading-the-games-data) reads
+  it (the whole document, up to `mod data`'s limit, past the scripts' own): what a
+  [typed patch](files.md#typed-patches-changing-keys-not-whole-files)'s paths name. No mod folder is read. Not a file
+  inside a pack.
+- `extract <path> --patch FILE.json`: a preview, to see what typed patches make of a file before the mod ships them: the
+  file as `extract` has it, with their ops applied too, in the order given (their `target` is not read), written to
+  `extracted-assets/.preview/<path>`. Your copy to edit is left alone, each preview writes over the last, and `diff`
+  and `status` leave them out: the game applies a typed patch itself, so its changes never go in an asset patch too. One
+  path at a time, of a BYML file directly in the RomFS, not one inside a pack; the patches that change BYML (`ops`,
+  `rows`, `placements`, `flags`, `rails`), not a text archive's (`texts`), an event flow's (`flow`) or the sound links'
+  (`links`). If an op is not applied, or a `"where"` matches nothing, each is named and nothing is written.
+
+**Files inside a pack are not read** by any `asset` command: only files directly in the RomFS. An actor's parameters
+(`Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml`, the first example of a [typed
+patch](files.md#typed-patches-changing-keys-not-whole-files)) are in its pack, `Pack/Actor/Enemy_Octorok.pack.zs`, so
+they are not listed, shown or previewed, though a typed patch changes them in the game.
 
 **`extracted-assets/` is your game's data**: `pack`, `check` and the store never ship it and the content hash leaves it
 out. No pristine copy is kept beside it: the original is always read from your game.
 
-Result: `{"files": [{"path", "action" | "state", "note"}]}`.
+Result: `{"files": [{"path", "action" | "state", "note"}]}`; `files`'s is `{"files": [path...]}`, `json`'s
+`{"path", "document"}`.
 
 ### sites port
 

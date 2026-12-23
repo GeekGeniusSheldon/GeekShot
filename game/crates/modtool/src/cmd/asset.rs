@@ -1,6 +1,7 @@
-//! `mod asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]`: a mod's changed game files as
-//! asset patches (`romfs/<game path>.lspatch`, `content::binpatch`; docs/modding/files.md#asset-patches), made from
-//! copies of the player's own game files edited in the mod's `extracted-assets/`.
+//! `mod asset <extract|diff|edit|status|to-patch|files|json> [path...] [--mod DIR] [--force] [--patch FILE]`: a
+//! mod's changed game files as asset patches (`romfs/<game path>.lspatch`, `content::binpatch`;
+//! docs/modding/files.md#asset-patches), made from copies of the player's own game files edited in the mod's
+//! `extracted-assets/`.
 //!
 //! - `extract <path>...`: the game's file, decompressed when it is a `.zs`, written to `extracted-assets/<path>` (its
 //!   `.zs` left off) to edit: with the mod's patch of it (or its whole copy) applied, when it has one.
@@ -10,6 +11,19 @@
 //! - `status`: every patch and whole game file in the mod's `romfs/`, whether each patch's original is the player's
 //!   game's file, and the extracted files whose edits no patch holds yet.
 //! - `to-patch <path>...`: a whole game file the mod ships in `romfs/` made a patch, and the whole file removed.
+//! - `files [prefix]`: the game's paths in the RomFS (those under `prefix`), to find a file to extract; no mod needed.
+//! - `json <path>`: a BYML file of the game's as JSON (the mod API's reader, at `mod data`'s whole-document limit);
+//!   no mod needed.
+//!
+//! `extract <path> --patch FILE.json` (any number of them, one path) is a preview: the file as `extract` has it, with
+//! those typed patches' ops applied too, in order, for working out a patch against the file it changes (its `target` is
+//! not read). It is written to `extracted-assets/.preview/<path>`, never over the copy being edited, and each preview
+//! writes over the last: `diff` and `status` leave the folder out, so a typed patch's changes are never saved in an
+//! asset patch as well (the game would apply them twice). The BYML kinds only (`ops`, `rows`, `placements`, `flags`,
+//! `rails`): a text archive's, an event flow's or the sound links' patch is refused. An op that is not applied, or a
+//! `"where"` that matches nothing, is an error naming each, and nothing is written.
+//!
+//! Only files directly in the RomFS are read, not a pack's members (`Pack/Actor/*.pack.zs`'s).
 //!
 //! A path is the file's path in the RomFS, with or without its `.zs` (`UI/Title.bntx` or `UI/Title.bntx.zs`); a path
 //! under `extracted-assets/` or `romfs/` is taken too. The game's files are read where `mod data` reads them.
@@ -27,10 +41,11 @@ use std::path::{Path, PathBuf};
 use build_assets::romfs::Romfs;
 use build_assets::zs::Decoder;
 use content::binpatch;
+use content::patch::{Patch, PatchKind, PatchUse};
 use serde_json::{Value, json};
 
 use crate::args::Args;
-use crate::cx::BuilderCx;
+use crate::cx::{BuilderCx, OutputMode};
 use crate::error::{Error, Result};
 use crate::out::Out;
 
@@ -39,13 +54,32 @@ pub(crate) const EXTRACTED: &str = "extracted-assets";
 /// The `.gitignore` in it that keeps every file of it out of git, itself too.
 const IGNORE_ALL: &str =
     "# mod asset's copies of your game's files: never committed or shipped (docs/modding/tools.md#asset)\n*\n";
+/// The folder of `extract --patch`'s previews, in `extracted-assets/` (a dot name: no file of the game's, so `diff` and
+/// `status` leave it out).
+const PREVIEW: &str = ".preview";
 
 /// Runs `mod asset`.
 pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
-    let a = Args::parse("asset", args, &["--force"], &["--mod"])?;
+    let a = Args::parse("asset", args, &["--force"], &["--mod", "--patch"])?;
     let Some((sub, paths)) = a.plain.split_first() else {
-        return Err(Error::Usage("mod asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR]".into()));
+        return Err(Error::Usage(
+            "mod asset <extract|diff|edit|status|to-patch|files|json> [path...] [--mod DIR]".into(),
+        ));
     };
+    // (the options checked against the subcommand before anything is read)
+    if a.values("--patch").next().is_some() && sub != "extract" {
+        return Err(Error::Usage(format!("mod asset {sub}: --patch is extract's")));
+    }
+    // (the game's files alone: no mod folder read)
+    match sub.as_str() {
+        "files" => return files(&Game::open(cx)?, paths, out),
+        "json" => return game_json(&Game::open(cx)?, paths, out),
+        _ => {}
+    }
+    let patches = typed_patches(&a)?;
+    if !patches.is_empty() && paths.len() > 1 {
+        return Err(Error::Usage("mod asset extract --patch: one path, the file the patches change".into()));
+    }
     let dir = PathBuf::from(a.value("--mod").unwrap_or("."));
     if !api::manifest::file::has(&dir) && !["romfs", "romfslite", "romfs_ext"].iter().any(|d| dir.join(d).is_dir()) {
         return Err(Error::Failed(format!(
@@ -66,7 +100,11 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         "extract" => {
             need("extract")?;
             m.ignore_extracted()?;
-            each(paths, |p| m.extract(&game, p, a.has("--force"), "extracted"))?
+            if patches.is_empty() {
+                each(paths, |p| m.extract(&game, p, a.has("--force"), "extracted"))?
+            } else {
+                each(paths, |p| m.preview(&game, p, a.has("--force"), &patches))?
+            }
         }
         "edit" => {
             need("edit")?;
@@ -87,7 +125,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         }
         other => {
             return Err(Error::Usage(format!(
-                "mod asset {other}: the subcommands are extract, diff, edit, status and to-patch"
+                "mod asset {other}: the subcommands are extract, diff, edit, status, to-patch, files and json"
             )));
         }
     };
@@ -107,6 +145,99 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
 /// Each path done in turn: every row, or the first error.
 fn each(paths: &[String], mut f: impl FnMut(&str) -> Result<Value>) -> Result<Vec<Value>> {
     paths.iter().map(|p| f(p)).collect()
+}
+
+/// `files [prefix]`: the game's paths in the RomFS, sorted, those under `prefix` (a folder or a name's start).
+fn files(game: &Game, paths: &[String], out: &mut Out) -> Result<()> {
+    if paths.len() > 1 {
+        return Err(Error::Usage(format!("mod asset files: unexpected argument {}", paths[1])));
+    }
+    let prefix = paths.first().map(|p| p.replace('\\', "/")).unwrap_or_default();
+    let mut all = game.romfs.files().map_err(|e| Error::Failed(format!("the game's files: {e}")))?;
+    all.retain(|f| f.starts_with(&prefix));
+    all.sort();
+    // (in JSON mode the result has them)
+    if out.mode() == OutputMode::Text {
+        for f in &all {
+            out.line(f.clone());
+        }
+    }
+    if all.is_empty() {
+        out.line(format!("no game file's path starts with {prefix}"));
+    }
+    out.result(json!({"files": all}));
+    Ok(())
+}
+
+/// `json <path>`: the game's BYML file as JSON, by the mod API's reader (`content.read`'s), at `mod data`'s limit for a
+/// whole document (a big table or map is over the scripts' own).
+fn game_json(game: &Game, paths: &[String], out: &mut Out) -> Result<()> {
+    let [given] = paths else {
+        return Err(Error::Usage("mod asset json <path>: one BYML file's path in the RomFS".into()));
+    };
+    let rel = game.path_of(given)?;
+    let text = content::read::doc_json_max(&game.plain(&rel)?, super::data::DOC_JSON)
+        .map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
+    if out.mode() == OutputMode::Text {
+        out.line(serde_json::to_string_pretty(&value).unwrap_or(text));
+    }
+    out.result(json!({"path": rel, "document": value}));
+    Ok(())
+}
+
+/// `--patch`'s files read as typed patches, in the order given (each with its name, for the errors).
+fn typed_patches(a: &Args) -> Result<Vec<(String, Patch)>> {
+    a.values("--patch")
+        .map(|f| {
+            let text = std::fs::read(f).map_err(|e| Error::io(Path::new(f), e))?;
+            let p = Patch::parse(&text).map_err(|e| Error::Failed(format!("{f}: {e}")))?;
+            let what = match p.kind {
+                PatchKind::Texts => "a text archive",
+                PatchKind::Flow => "an event flow",
+                PatchKind::Links => "the sound links",
+                PatchKind::Keys | PatchKind::Rows | PatchKind::Placements | PatchKind::Flags | PatchKind::Rails => {
+                    return Ok((f.to_owned(), p));
+                }
+            };
+            Err(Error::Failed(format!(
+                "{f}: a \"{}\" patch changes {what}, not a BYML file: the preview takes the BYML kinds (ops, rows, \
+                 placements, flags, rails)",
+                p.kind.key()
+            )))
+        })
+        .collect()
+}
+
+/// `data` (a BYML file, `rel` its path) with `patches`' ops applied in order. An error naming each op not applied, and
+/// each `"where"` that matched nothing, when there is any, so nothing is written that only some of the ops made.
+fn typed(data: &[u8], rel: &str, patches: &[(String, Patch)]) -> Result<Vec<u8>> {
+    let mut doc = content::byml::Document::read(data).map_err(|e| {
+        Error::Failed(format!("{rel}: not a BYML file, the only kind a patch is previewed on here ({e:?})"))
+    })?;
+    let uses: Vec<PatchUse<'_>> = patches.iter().map(|(_, p)| PatchUse { patch: p, layer: 0 }).collect();
+    let done = content::patch::apply(&mut doc, &uses);
+    // (a "where" that matched nothing is no failure to the game, which logs it; a preview of it is a mistyped selector)
+    let mut each: Vec<(usize, usize, String)> = done
+        .failures
+        .iter()
+        .map(|f| (f.patch, f.op, format!("{}: op {} not applied: {}", patches[f.patch].0, f.op + 1, f.why)))
+        .chain(
+            done.unmatched
+                .iter()
+                .map(|&(u, op)| (u, op, format!("{}: op {} matched nothing (its \"where\")", patches[u].0, op + 1))),
+        )
+        .collect();
+    if !each.is_empty() {
+        each.sort_by_key(|e| (e.0, e.1));
+        let each: Vec<String> = each.into_iter().map(|e| e.2).collect();
+        return Err(Error::Failed(format!(
+            "{rel}: {} op(s) not applied, so nothing is written: {}",
+            each.len(),
+            each.join("; ")
+        )));
+    }
+    doc.write().map_err(|e| Error::Failed(format!("{rel}: {e:?}")))
 }
 
 /// The player's game files, and a decoder of their `.zs`.
@@ -143,7 +274,9 @@ impl Game {
         if self.romfs.has(&zs) {
             return Ok(zs);
         }
-        Err(Error::Failed(format!("{given}: the game has no such file (nor {zs})")))
+        Err(Error::Failed(format!(
+            "{given}: the game has no such file (nor {zs}) directly in the RomFS; a file inside a pack is not read"
+        )))
     }
 
     /// The game's file, decompressed.
@@ -369,23 +502,48 @@ impl Mod {
         Ok(Ok(None))
     }
 
+    /// The file the mod makes of the game's ([`Mod::modded`]; `None`: the game's own), and whether the mod's patch is
+    /// left out of it, as made from another version of the game's file (only with `force`: an error without).
+    fn start(&self, game: &Game, rel: &str, original: &[u8], force: bool) -> Result<(Option<Vec<u8>>, bool)> {
+        // (a patch of another version of the game's file, after an update: with --force the new file is extracted, the
+        // old patch kept until `diff` writes the new one)
+        // (only a patch of another version falls back; a damaged patch or copy, or one that cannot be read, is an error)
+        match self.modded_or_stale(game, rel, original)? {
+            Ok(m) => Ok((m, false)),
+            Err(_) if force => Ok((None, true)),
+            Err(why) => Err(Error::Failed(format!(
+                "{why}; --force extracts this game's file to edit again, the old patch kept until `mod asset diff`"
+            ))),
+        }
+    }
+
+    /// `extract --patch`: the file with `patches` applied on what the mod makes of it, written to the previews' folder
+    /// over any preview there: never the copy being edited, nor taken for one by `diff` and `status`.
+    fn preview(&self, game: &Game, given: &str, force: bool, patches: &[(String, Patch)]) -> Result<Value> {
+        let rel = game.path_of(given)?;
+        let original = game.plain(&rel)?;
+        let (modded, stale) = self.start(game, &rel, &original, force)?;
+        let made = typed(modded.as_deref().unwrap_or(&original), &rel, patches)?;
+        let target = self.dir.join(EXTRACTED).join(PREVIEW).join(plain_rel(&rel));
+        no_link_in(&self.dir, &target)?;
+        write(&target, &made)?;
+        let note = if stale {
+            "this game's file with the typed patches applied; the mod's asset patch was made from another version and is \
+             left out"
+        } else if modded.is_some() {
+            "the game's file with the mod's changes, then the typed patches applied"
+        } else {
+            "the game's file with the typed patches applied"
+        };
+        Ok(json!({"path": shown(&self.dir, &target), "action": "previewed", "note": note, "game_path": rel}))
+    }
+
     /// `extract` and `edit`: the copy to edit written (`action` the row's word).
     fn extract(&self, game: &Game, given: &str, force: bool, action: &str) -> Result<Value> {
         let rel = game.path_of(given)?;
         let original = game.plain(&rel)?;
         let target = self.extracted_path(&rel);
-        // (a patch of another version of the game's file, after an update: with --force the new file is extracted, the
-        // old patch kept until `diff` writes the new one)
-        // (only a patch of another version falls back; a damaged patch or copy, or one that cannot be read, is an error)
-        let (modded, stale) = match self.modded_or_stale(game, &rel, &original)? {
-            Ok(m) => (m, false),
-            Err(_) if force => (None, true),
-            Err(why) => {
-                return Err(Error::Failed(format!(
-                    "{why}; --force extracts this game's file to edit again, the old patch kept until `mod asset diff`"
-                )));
-            }
-        };
+        let (modded, stale) = self.start(game, &rel, &original, force)?;
         if target.is_file() && !force {
             let now = std::fs::read(&target).map_err(|e| Error::io(&target, e))?;
             if now != *modded.as_deref().unwrap_or(&original) {
@@ -784,6 +942,200 @@ mod tests {
         std::fs::write(&copy, table()).unwrap();
         assert!(run(&["diff", "Data/Table.bin.zs"]).contains("removed"));
         assert!(!patch.exists());
+    }
+
+    /// A made-up BYML file of the game's: `{"Name": "Old", "Speed": 3}`.
+    fn list() -> Vec<u8> {
+        use content::byml::{Dict, Document, Node};
+        let mut d = Dict::new();
+        d.insert("Name", Node::String(b"Old".to_vec()));
+        d.insert("Speed", Node::Int(3));
+        Document { big_endian: false, version: 7, root: Some(Node::Dict(d)) }.write().unwrap()
+    }
+
+    /// `files` lists the game's paths under a prefix and `json` shows a BYML file, with no mod folder: they read
+    /// the game's files only. In JSON mode what they show is in the result alone, not in the notes again.
+    #[test]
+    fn the_game_s_paths_and_a_byml_file_as_json_need_no_mod() {
+        let (v, mut b, _m) = setup("asset-files");
+        v.write("game/romfs/Data/List.byml.zs", build_assets::zs::compress(&list()));
+        let (r, text) = b.run(&["asset", "files", "Data/"]);
+        assert!(r.is_ok(), "{text}");
+        assert!(text.contains("Data/List.byml.zs") && text.contains("Data/Table.bin.zs"), "{text}");
+        assert!(!text.contains("UI/Plain.txt"), "only those under the prefix: {text}");
+        let (r, text) = b.run(&["asset", "json", "Data/List.byml"]);
+        assert!(r.is_ok(), "{text}");
+        assert!(text.contains("\"Name\"") && text.contains("Old") && text.contains("\"Speed\""), "{text}");
+        let (r, text) = b.run(&["asset", "json", "Data/Table.bin"]);
+        assert!(r.is_err(), "not a BYML file: {text}");
+        b.output = crate::cx::OutputMode::Json;
+        let (_, text) = b.run(&["asset", "files", "Data/"]);
+        assert_eq!(text.matches("Data/List.byml.zs").count(), 1, "{text}");
+        let (_, text) = b.run(&["asset", "json", "Data/List.byml"]);
+        assert_eq!(text.matches("Old").count(), 1, "{text}");
+    }
+
+    /// A document's JSON past the scripts' limit (256 KiB) is shown whole, at `mod data`'s.
+    #[test]
+    fn json_shows_a_document_past_the_scripts_limit() {
+        use content::byml::{Document, Node};
+        let (v, b, _m) = setup("asset-json-big");
+        let big = Node::Array(vec![Node::Int(1_000_000); 60_000]);
+        let doc = Document { big_endian: false, version: 7, root: Some(big) }.write().unwrap();
+        v.write("game/romfs/Data/Big.byml", doc);
+        let (r, text) = b.run(&["asset", "json", "Data/Big.byml"]);
+        assert!(r.is_ok(), "{:?}", r.err().map(|e| e.to_string()));
+        assert_eq!(text.matches("1000000").count(), 60_000, "every value");
+    }
+
+    /// A mod beside a game with [`list`] as `Data/List.byml.zs`, for the previews: `run` gives a command's outcome, its
+    /// error's words (empty when done) and what it printed; `patch` writes a typed patch's file.
+    struct Previews {
+        v: Scratch,
+        b: FakeBuilder,
+        m: std::path::PathBuf,
+    }
+
+    impl Previews {
+        fn new(name: &str) -> Previews {
+            let (v, b, m) = setup(name);
+            v.write("game/romfs/Data/List.byml.zs", build_assets::zs::compress(&list()));
+            Previews { v, b, m }
+        }
+        fn run(&self, args: &[&str]) -> (bool, String, String) {
+            let md = self.m.to_string_lossy().into_owned();
+            let mut all = vec!["asset"];
+            all.extend_from_slice(args);
+            all.extend_from_slice(&["--mod", &md]);
+            let (r, text) = self.b.run(&all);
+            (r.is_ok(), r.err().map(|e| e.to_string()).unwrap_or_default(), text)
+        }
+        fn ok(&self, args: &[&str]) -> String {
+            let (ok, why, text) = self.run(args);
+            assert!(ok, "{args:?}: {why}\n{text}");
+            text
+        }
+        fn refused(&self, args: &[&str]) -> String {
+            let (ok, why, text) = self.run(args);
+            assert!(!ok, "{args:?} is refused: {text}");
+            why
+        }
+        fn patch(&self, name: &str, ops: &str) -> String {
+            let p = self.v.path().join(name);
+            std::fs::write(&p, format!(r#"{{"target": "Data/List.byml.zs", {ops}}}"#)).unwrap();
+            p.to_string_lossy().into_owned()
+        }
+        fn preview(&self) -> std::path::PathBuf {
+            self.m.join("extracted-assets/.preview/Data/List.byml")
+        }
+        fn json(path: &std::path::Path) -> serde_json::Value {
+            serde_json::from_str(&content::read::doc_json(&std::fs::read(path).unwrap()).unwrap()).unwrap()
+        }
+    }
+
+    /// `extract --patch` writes the file with the typed patches' ops applied. An op that is not applied, or a
+    /// `"where"` that matches nothing (no failure to the game, which logs it, but a mistyped selector here), is an
+    /// error naming it, and nothing is written.
+    #[test]
+    fn a_preview_is_written_only_when_every_op_applies() {
+        let p = Previews::new("asset-typed");
+        let good = p.patch("good.json", r#""ops": [{"op": "set", "path": "Name", "value": "New"}]"#);
+        let bad = p.patch(
+            "bad.json",
+            r#""ops": [{"op": "set", "path": "Speed", "value": 5}, {"op": "remove", "path": "Missing"}]"#,
+        );
+        let nowhere = p.patch(
+            "nowhere.json",
+            r#""placements": [{"op": "set", "where": {"actor": "Obj_Nope*"}, "path": "Gyaml", "value": "X"}]"#,
+        );
+        let why = p.refused(&["extract", "Data/List.byml", "--patch", &good, "--patch", &bad]);
+        assert!(why.contains("bad.json: op 2 not applied"), "{why}");
+        let why = p.refused(&["extract", "Data/List.byml", "--patch", &nowhere]);
+        assert!(why.contains("nowhere.json: op 1 matched nothing"), "{why}");
+        assert!(!p.preview().exists(), "nothing that only some of the ops made");
+
+        p.ok(&["extract", "Data/List.byml", "--patch", &good]);
+        assert_eq!(Previews::json(&p.preview()), serde_json::json!({"Name": "New", "Speed": 3}));
+    }
+
+    /// What a preview does not take is refused: `--patch` on another subcommand (before a patch file is read), more
+    /// than one path (a later one's failure would leave the earlier ones written), a patch that is not applied to BYML,
+    /// and a file that is not BYML.
+    #[test]
+    fn a_preview_is_of_one_byml_file_and_extract_s_alone() {
+        let p = Previews::new("asset-typed-refused");
+        for sub in [&["files"][..], &["json", "Data/List.byml"], &["diff"], &["edit", "Data/List.byml"]] {
+            let mut all = sub.to_vec();
+            all.extend_from_slice(&["--patch", "no-such.json"]);
+            let why = p.refused(&all);
+            assert!(why.contains("--patch is extract's"), "{sub:?}: {why}");
+        }
+        let good = p.patch("good.json", r#""ops": [{"op": "set", "path": "Name", "value": "New"}]"#);
+        let why = p.refused(&["extract", "Data/List.byml", "UI/Plain.txt", "--patch", &good]);
+        assert!(why.contains("one path"), "{why}");
+        let flow = p.patch("flow.json", r#""flow": [{"op": "params", "event": "Event1", "set": {"Count": 2}}]"#);
+        let why = p.refused(&["extract", "Data/List.byml", "--patch", &flow]);
+        assert!(why.contains("flow.json") && why.contains("an event flow, not a BYML file"), "{why}");
+        let why = p.refused(&["extract", "UI/Plain.txt", "--patch", &good]);
+        assert!(why.contains("UI/Plain.txt: not a BYML file"), "{why}");
+        assert!(!p.m.join("extracted-assets/.preview").exists(), "nothing written");
+    }
+
+    /// #4505 review 8672: a preview is apart from the copy being edited. Previewed again it is written over, made from
+    /// the same file each time (a relative op is not applied on the last preview); the modder's copy and its unsaved
+    /// edits are left as they are; and `diff` and `status` never take it for one, so its changes, which the game makes
+    /// itself from the typed patch, are in no asset patch.
+    #[test]
+    fn a_preview_is_made_again_and_never_saved_as_an_asset_patch() {
+        let p = Previews::new("asset-preview");
+        let add = p.patch("add.json", r#""ops": [{"op": "set", "path": "Speed", "value": {"$add": 1}}]"#);
+        for _ in 0..2 {
+            p.ok(&["extract", "Data/List.byml", "--patch", &add]);
+            assert_eq!(Previews::json(&p.preview())["Speed"], 4, "added once");
+        }
+        let text = p.ok(&["diff"]) + &p.ok(&["status"]);
+        assert!(text.contains("nothing to do") && !text.contains("List"), "{text}");
+        assert!(!p.m.join("romfs").exists(), "no asset patch");
+
+        // (beside a copy with unsaved edits)
+        p.ok(&["extract", "Data/List.byml"]);
+        let copy = p.m.join("extracted-assets/Data/List.byml");
+        let mut doc = content::byml::Document::read(&std::fs::read(&copy).unwrap()).unwrap();
+        doc.root.as_mut().unwrap().as_dict_mut().unwrap().set("Name", content::byml::Node::String(b"Mine".to_vec()));
+        let edited = doc.write().unwrap();
+        assert_ne!(edited, list(), "an edit to keep");
+        std::fs::write(&copy, &edited).unwrap();
+        p.ok(&["extract", "Data/List.byml", "--patch", &add]);
+        assert_eq!(std::fs::read(&copy).unwrap(), edited, "the copy as it was");
+        p.ok(&["diff"]);
+        // (the edits saved: the next preview starts from them, and the patch holds them alone)
+        p.ok(&["extract", "Data/List.byml", "--patch", &add]);
+        assert_eq!(Previews::json(&p.preview()), serde_json::json!({"Name": "Mine", "Speed": 4}));
+        p.ok(&["edit", "Data/List.byml", "--force"]);
+        assert_eq!(std::fs::read(&copy).unwrap(), edited, "the asset patch holds the edits, not the preview's");
+    }
+
+    /// With `--force`, a preview over an asset patch made from another version of the game's file says it left that
+    /// patch out; without, it is refused.
+    #[test]
+    fn a_preview_says_when_the_mod_s_asset_patch_is_left_out() {
+        let p = Previews::new("asset-preview-stale");
+        p.ok(&["extract", "Data/List.byml"]);
+        let doc = |name: &str, speed: i32| {
+            use content::byml::{Dict, Document, Node};
+            let mut d = Dict::new();
+            d.insert("Name", Node::String(name.as_bytes().to_vec()));
+            d.insert("Speed", Node::Int(speed));
+            Document { big_endian: false, version: 7, root: Some(Node::Dict(d)) }.write().unwrap()
+        };
+        std::fs::write(p.m.join("extracted-assets/Data/List.byml"), doc("Mine", 3)).unwrap();
+        p.ok(&["diff"]);
+        p.v.write("game/romfs/Data/List.byml.zs", build_assets::zs::compress(&doc("Updated", 7)));
+        let add = p.patch("add.json", r#""ops": [{"op": "set", "path": "Speed", "value": {"$add": 1}}]"#);
+        assert!(p.refused(&["extract", "Data/List.byml", "--patch", &add]).contains("another version"));
+        let text = p.ok(&["extract", "Data/List.byml", "--patch", &add, "--force"]);
+        assert!(text.contains("another version") && text.contains("left out"), "{text}");
+        assert_eq!(Previews::json(&p.preview()), serde_json::json!({"Name": "Updated", "Speed": 8}));
     }
 
     #[test]

@@ -99,6 +99,10 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]
                                         changed game files as asset patches (romfs/<path>.lspatch), edited in
                                         extracted-assets/ (your game's files: never shipped)
+    asset extract <path> --patch FILE.json [--mod DIR]
+                                        a preview of the file with typed patches applied, in
+                                        extracted-assets/.preview/
+    asset files [prefix] | json <path>  the game's paths in the RomFS; a BYML file of the game's as JSON
     skeleton --model <ModelProjectName>.<FmdbName> [--out FILE.skeleton.gltf]
                                         a model's skeleton from your own game, to animate against (never ship it)
     shapes --model <ModelProjectName>.<FmdbName>
