@@ -3331,6 +3331,55 @@ export default {
     assert.equal(shown()[0], "Plain Test: Key 32", "back");
   },
 
+  "the Bindings page with every row and keybind Longshot ships, all tabs drawn: 1,000 nodes under the UI's cap (#4514)": {
+    fake: true, timeout: 20000, run: async (game: Game, assert: Assert) => {
+    // (as the game has it: every system mod's rows, its keybinds that are no row, and a player's mod with more than the
+    //  Mods section draws at once)
+    const shipped = (game.menu.unplacedSettings() as { mod: string; key: string; kind: string }[])
+      .filter((u) => u.kind === "keybind").map((u) => ({ modId: u.mod, action: u.key }));
+    const keys = [...shipped, ...Array.from({ length: 70 }, (_, i) => ({ modId: "local/plain-test", action: `k${i}` }))];
+    game.modsTab.put({ ...FOUND, keybinds: keys.map((k) => ({ ...k, label: k.action, key: "F6", pad: null, setting: true,
+      clashes: [] })) });
+    const decls = menuDecls(game);
+    for (const d of decls.filter((x) => x.kind === "binding"))
+      game.menu.setBinding(d.key, { pad: [0, 1], keys: [0x20, 0] });
+    /** The menu's nodes now, the ones out of sight too (what the UI counts); the most of any frame so far in `most`. */
+    let most = 0;
+    const nodes = (): number => {
+      const count = (n: Node): number => (n.children ?? []).reduce((a: number, c: Node) => a + count(c), 1);
+      const now = game.ui.tree().reduce((a: number, r: Node) => a + (r.surface === "settings" ? count(r.node) : 0), 0);
+      most = Math.max(most, now);
+      return now;
+    };
+    const settled = async (frames = 60) => {
+      for (let f = 0; f < frames; f++) {
+        await game.frames(1);
+        nodes();
+      }
+    };
+    await started(game, decls);
+    await settled(150);
+    const tabs = nodes();
+    await showTabOf(game, "controls");
+    const out = [`tabs ${tabs}`];
+    const act = async (key: string, what: string) => {
+      game.ui.activate(input(game, key));
+      await settled();
+      out.push(`${what} ${nodes()}`);
+    };
+    await act("controls_page", "Bindings");
+    assert.equal(drawnKeys(game).filter((k) => k.startsWith("@mod:") && k.endsWith(":more")).length, 32, "a whole part of keybinds");
+    await act("@mod_bindings:next", "its next part");
+    await act("bind_a:more", "a binding's page");
+    await act("@back", "back on Bindings");
+    await act("@back", "back on Controls");
+    log.info(`nodes: ${out.join(", ")}; the most in a frame ${most}`);
+    // (past the UI's cap, 4,000 (game/crates/ui/src/caps.rs NODES), the commit is refused, and three refusals stop the
+    //  menu. 1,000 are kept for rows this fake PC has not, a mod's rows on the tabs, a search's results: a menu grown
+    //  past this keeps fewer tabs drawn out of sight, or has a higher cap, before a player's stops)
+    assert.ok(most <= 3000, `the menu's nodes, at most 3000 of the UI's 4000: ${most} (${out.join(", ")})`);
+  } },
+
   "the Bindings page's Mods section says the game's own keybind of a mod in the menu's language": async (game: Game,
     assert: Assert) => {
     // (#4048: Open debug page, the game's row of a mod with a debug page; a mod's own label stays as it wrote it)

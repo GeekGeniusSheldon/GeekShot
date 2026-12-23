@@ -1,8 +1,9 @@
 //! The caps a mod's UI is held to, checked on the main thread before anything is kept (game/DESIGN.md, "The mods' UI
 //! in Rust": the old channel's where they mean the same).
 
-/// Nodes a mod has at once.
-pub const NODES: usize = 2000;
+/// Nodes a mod has at once, those out of sight too: a guard against a runaway mod, with nothing set aside for them. The
+/// Insert menu is the largest: its tabs stay drawn, and its Bindings page as shipped makes some 2,240 with them (#4514).
+pub const NODES: usize = 4000;
 /// Styles a mod defines.
 pub const STYLES: usize = 4096;
 /// One style definition's JSON, at most bytes (its properties, as the batch's text has them).
