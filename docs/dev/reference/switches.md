@@ -215,9 +215,9 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_TEST_ALLOC_REFUSE=<label text>` | Refuse host allocations whose label contains the text, to see what a player sees at the commit limit (`renderer`, `Rust`: one huge C++ or Rust allocation at the 600th present) |
 | `RX_VK_UI_GAME_FONT=0` | The menu, counter and start-up screen in the included Libertinus, even where the game's files have its own fonts |
 | `RX_VK_UI_PROMPTS=pad\|keys` | The menu's button prompts for a controller or the keyboard, whatever was used last (screenshots) |
-| `RX_VK_VRS=0\|1x1\|2x2_3d\|2x2_lightmask\|2x2_all\|foveated\|adaptive` | Opt-in `VK_KHR_fragment_shading_rate` experiment (`1`–`6` also accepted): dynamic pipeline shading rate, static foveated, or adaptive compute `R8_UINT` attachment VRS on pre-bloom scene passes; `HOS_AB` may flip it |
-| `RX_VK_VRS_DEBUG=1` | Tints the upscaled 3D scene by the live VRS attachment rate mask (`1×1` green, `1×2` yellow, `2×1` cyan, `2×2` red) before ReShade and HUD |
-| `RX_VK_VRS_PRESET=quality\|balanced\|performance` | Selects the adaptive VRS preset curve (`0`–`2` also accepted, default `balanced`); `HOS_AB` may flip it (`0`–`2`) |
+| `RX_VK_VRS=0\|1x1\|2x2_3d\|2x2_lightmask\|2x2_all\|foveated\|adaptive` | Overrides `variable_rate_shading` in `settings.toml` for this run (unset defers to the setting; `0`–`6` also accepted): dynamic pipeline shading rate, static foveated, or adaptive compute `R8_UINT` attachment VRS on pre-bloom scene passes; `HOS_AB` may flip it |
+| `RX_VK_VRS_DEBUG=0\|1` | Overrides `vrs_debug_overlay` in `settings.toml` for this run (unset defers to the setting): `=1` tints the upscaled 3D scene by the live VRS attachment rate mask (`1×1` green, `1×2` yellow, `2×1` cyan, `2×2` red) before ReShade and HUD |
+| `RX_VK_VRS_PRESET=quality\|balanced\|performance` | Overrides the adaptive VRS preset curve for this run (unset defers to `variable_rate_shading` in `settings.toml`, or `balanced` when `RX_VK_VRS` is forced; `0`–`2` also accepted); `HOS_AB` may flip it (`0`–`2`) |
 | `RX_VK_INDEX8_RAW=0` or `1` | On MoltenVK, a restart-off 8-bit indexed draw draws vertex 255 where an index is 0xFF, as NVN does: its indices are widened zero-extended by LS at the draw and bound as `VK_INDEX_TYPE_UINT16` (`widen8.h`). On by default |
 | `RX_VK_INDEX8_SIZE=0` or `1` | On MoltenVK, a direct draw's 8-bit indices are bound with their own size (`VK_KHR_maintenance5`), so MoltenVK widens only those. On for MoltenVK's driver |
 

@@ -1302,5 +1302,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Apre la pagina Eventi stagionali: l'interruttore e le impostazioni di ogni evento, sotto il suo nome.",
   "Christmas": "Natale",
   "Christmas editors": "Editor di Natale",
-  "Enabled": "Attivo"
+  "Enabled": "Attivo",
+  "Variable Rate Shading": "Ombreggiatura a frequenza variabile",
+  "Quality": "Qualità",
+  "VRS rate overlay": "Sovrapposizione frequenza VRS",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Colora la scena 3D in base alla frequenza di ombreggiatura VRS attiva (verde 1x1, giallo 1x2, ciano 2x1, rosso 2x2) mentre l'ombreggiatura a frequenza variabile è attiva. Si applica subito.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Attiva Ombreggiatura a frequenza variabile in Grafica per usare questa sovrapposizione.",
+  "Fixed focal": "Fuoco fisso",
+  "Full shading detail across the whole picture.": "Dettaglio di ombreggiatura completo su tutta l'immagine.",
+  "Light adaptive coarsening that keeps the most detail.": "Riduzione adattiva leggera che mantiene il massimo dettaglio.",
+  "Balances picture detail and frame rate.": "Bilancia dettaglio dell'immagine e frequenza dei fotogrammi.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Riduzione più decisa su aree piatte e in movimento per più fotogrammi.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Mantiene nitido il centro e riduce i bordi esterni senza costi di analisi per fotogramma.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Ombreggia parti dell'immagine in modo più grossolano per aumentare il frame rate quando limita la scheda video. Qualità mantiene più dettagli, Prestazioni meno, e Fuoco fisso riduce solo i bordi esterni. L'attivazione richiede un riavvio; poi le modifiche si applicano subito.",
+  "Restart the game to use this overlay.": "Riavvia il gioco per usare questo overlay."
 }

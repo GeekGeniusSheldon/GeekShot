@@ -84,6 +84,7 @@ int fill_capabilities(LsCapabilities* out) {
     if (dlss5_offered() && dlss5_model_offered()) bits |= LS_CAP_DLSS5_MODEL;   // (the DLSS 5 model's choice)
     if (sim_turf_pools_available()) bits |= LS_CAP_SIM_TURF;   // (#2772: the simulated turf around Link, settings/sim_turf.cpp)
     if (rt_rows_offered(rt::scene_supported(), dev.props.vendorID, dev.props.deviceName)) bits |= LS_CAP_RAY_TRACING;   // (the Ray tracing rows)
+    if (dev.vrs_capable) bits |= LS_CAP_VRS;   // (Variable Rate Shading (VRS) rows: VK_KHR_fragment_shading_rate + R8_UINT storage)
     out->has = bits;
     out->vendor = dev.props.vendorID;
     out->refresh_mhz = (uint32_t)std::max(0, display_refresh_mhz());
@@ -171,7 +172,9 @@ int fill_renderer_status(LsRendererStatus* out) {
                         (mfg && mfg_from == 2 ? LS_ROW_MFG_UNLOCKER_FROM_2X : 0u) |
                         (mfg && mfg_from == 3 ? LS_ROW_MFG_UNLOCKER_FROM_3X : 0u) |
                         (upscale_path == game_upscale_policy::Path::Fallback ? LS_ROW_GAME_UPSCALE_FALLBACK : 0u) |
-                        (upscale_path == game_upscale_policy::Path::Software ? LS_ROW_GAME_UPSCALE_SOFTWARE : 0u);
+                        (upscale_path == game_upscale_policy::Path::Software ? LS_ROW_GAME_UPSCALE_SOFTWARE : 0u) |
+                        (vrs_attach_overlay_ready() ? LS_ROW_VRS_ATTACH_ACTIVE : 0u) |
+                        (dev.vrs_attach && dev.vrs_attach_storage ? LS_ROW_VRS_BOOTED : 0u);
         if (const char* e = dlss_preset_env())
             out->dlss_env_preset = (uint8_t)ur::preset_letter(ur::dlss_preset(opts.dlss_model, e));
         // (NVIDIA Streamline and the Frame generation rows' restarts: settings/framegen.cpp framegen_status_bits)

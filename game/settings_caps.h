@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 27u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 28u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -42,6 +42,8 @@ enum {
     /* (the Ray tracing rows are offered: the device traces (acceleration structures and ray queries enabled), and it is not an
        NVIDIA GTX card, whose driver traces in software: gpu/vk/rt_offered.h) */
     LS_CAP_RAY_TRACING = 1u << 22,
+    /* (Variable Rate Shading (VRS): VK_KHR_fragment_shading_rate attachment shading + R8_UINT storage image supported) */
+    LS_CAP_VRS = 1u << 23,
 };
 
 #define LS_CAPS_SIZES 64     /* output sizes, at most */
@@ -226,7 +228,9 @@ enum {
                                                 experimental (mfg_unlocker_rules.h experimental_from) */
     LS_ROW_MFG_UNLOCKER_FROM_3X = 1u << 9,   /* the same on an RTX 40, whose own DLSS FG makes 2x: 3x and up are tagged */
     LS_ROW_GAME_UPSCALE_FALLBACK = 1u << 10, /* Game's own upscaler runs fallback upscaling on this GPU (vk_shader.cpp, vk_draw.cpp) */
-    LS_ROW_GAME_UPSCALE_SOFTWARE = 1u << 11  /* Game's own upscaler runs software matrix multiplies on this GPU (vk_coopmat.cpp, vk_shader.cpp) */
+    LS_ROW_GAME_UPSCALE_SOFTWARE = 1u << 11, /* Game's own upscaler runs software matrix multiplies on this GPU (vk_coopmat.cpp, vk_shader.cpp) */
+    LS_ROW_VRS_ATTACH_ACTIVE = 1u << 12,     /* adaptive or foveated attachment VRS is active now */
+    LS_ROW_VRS_BOOTED = 1u << 13             /* device booted with attachment VRS enabled (live switching ready) */
 };
 
 /* (LsRendererAction.kind) what the game asks the renderer to do: typed, never a key with a prefix */

@@ -98,6 +98,7 @@ typedef struct LsSettings {
     int32_t drift_correction;                /* drift_correction (developer: renderer, host) */
     int32_t intel_shader_compiles;           /* intel_shader_compiles (developer: renderer, at the next start) */
     int32_t intel_quick_compute_builds;      /* intel_quick_compute_builds (developer: renderer) */
+    int32_t vrs_debug_overlay;               /* vrs_debug_overlay (developer: renderer) */
     int32_t descriptor_reuse;                /* descriptor_reuse (developer: renderer) */
     int32_t sampler_cache;                   /* sampler_cache (developer: renderer) */
     int32_t threaded_rendering;              /* threaded_rendering (developer: renderer, at the next start) */
@@ -132,6 +133,7 @@ typedef struct LsSettings {
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
     int32_t anisotropic_filtering;           /* anisotropic_filtering (graphics: renderer) */
+    int32_t variable_rate_shading;           /* variable_rate_shading (graphics: renderer) */
     int32_t fullscreen;                      /* fullscreen (graphics: renderer, host) */
     int32_t fullscreen_monitor;              /* fullscreen_monitor (graphics: renderer, host) */
     char fullscreen_monitor_id[LS_SETTINGS_ID_BYTES]; /* fullscreen_monitor (graphics: renderer, host) */
@@ -439,6 +441,7 @@ typedef struct LsSettings {
     "drift_correction int32_t 0\n" \
     "intel_shader_compiles int32_t 0\n" \
     "intel_quick_compute_builds int32_t 0\n" \
+    "vrs_debug_overlay int32_t 0\n" \
     "descriptor_reuse int32_t 0\n" \
     "sampler_cache int32_t 0\n" \
     "threaded_rendering int32_t 0\n" \
@@ -473,6 +476,7 @@ typedef struct LsSettings {
     "pause_in_background int32_t 0\n" \
     "nfc_tag int32_t 0\n" \
     "anisotropic_filtering int32_t 0\n" \
+    "variable_rate_shading int32_t 0\n" \
     "fullscreen int32_t 0\n" \
     "fullscreen_monitor int32_t 0\n" \
     "fullscreen_monitor_id char 512\n" \
@@ -779,6 +783,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(drift_correction, "drift_correction") \
     X(intel_shader_compiles, "intel_shader_compiles") \
     X(intel_quick_compute_builds, "intel_quick_compute_builds") \
+    X(vrs_debug_overlay, "vrs_debug_overlay") \
     X(descriptor_reuse, "descriptor_reuse") \
     X(sampler_cache, "sampler_cache") \
     X(threaded_rendering, "threaded_rendering") \
@@ -811,6 +816,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \
     X(anisotropic_filtering, "anisotropic_filtering") \
+    X(variable_rate_shading, "variable_rate_shading") \
     X(fullscreen, "fullscreen") \
     X(fullscreen_mode, "fullscreen_mode") \
     X(vsync, "vsync") \

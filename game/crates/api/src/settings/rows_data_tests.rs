@@ -981,3 +981,100 @@ fn drs_min_clamped_hint_translated_in_all_13_locales() {
         }
     }
 }
+
+#[test]
+fn vrs_debug_overlay_locked_when_vrs_off() {
+    let d = declared();
+    let row = d.get("vrs_debug_overlay").expect("vrs_debug_overlay row");
+    let mut a = At::new();
+    // Locked when attachment VRS is not active right now:
+    // - Off (0): asks to turn on VRS.
+    // - On (>0) before a restart (ROW_VRS_BOOTED clear): asks to restart.
+    let locked_key = |a: &At| {
+        a.ctx(0, |c| Rule::first(&row.locked_when, c))
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned))
+    };
+    a.s.row_bits = 0;
+    a.settings.insert("variable_rate_shading", 0);
+    assert_eq!(
+        locked_key(&a).as_deref(),
+        Some("Turn on Variable Rate Shading under Graphics to use this overlay."),
+        "debug overlay should ask to turn on VRS when Off"
+    );
+    for mode in [1, 2, 3, 4] {
+        a.settings.insert("variable_rate_shading", mode);
+        assert_eq!(
+            locked_key(&a).as_deref(),
+            Some("Restart the game to use this overlay."),
+            "debug overlay should ask for a restart when VRS was turned on without a restart (mode={mode})"
+        );
+    }
+    // Once started with VRS enabled (ROW_VRS_BOOTED set) and switched back to Off live, asks to turn on VRS.
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_BOOTED;
+    a.settings.insert("variable_rate_shading", 0);
+    assert_eq!(locked_key(&a).as_deref(), Some("Turn on Variable Rate Shading under Graphics to use this overlay."),);
+    // Unlocked dynamically while attachment VRS is active.
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_ATTACH_ACTIVE;
+    for mode in [0, 1, 2, 3, 4] {
+        a.settings.insert("variable_rate_shading", mode);
+        assert_eq!(
+            a.ctx(0, |c| Rule::first(&row.locked_when, c)),
+            None,
+            "debug overlay should unlock when ROW_VRS_ATTACH_ACTIVE is set (mode={mode})"
+        );
+    }
+}
+
+#[test]
+fn variable_rate_shading_live_switch_restart_when() {
+    let d = declared();
+    let row = d.get("variable_rate_shading").expect("variable_rate_shading row");
+    let vrs_bit = 1u32 << host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == "vrs").expect("vrs capability");
+    let restarts = |a: &At, value: i64| a.ctx(value, |c| row.restart_when.as_ref().is_some_and(|e| e.eval(c).truth()));
+
+    // Without capabilities yet, never show a false restart banner.
+    let mut a = At::new();
+    for mode in [0, 1, 2, 3, 4] {
+        assert!(!restarts(&a, mode), "no caps should not restart (mode={mode})");
+    }
+
+    // Non-VRS GPU (caps present, LS_CAP_VRS clear): never show an unfixable restart banner.
+    let mut caps = LsCapabilities::default();
+    a.caps = Some(caps.clone());
+    for mode in [0, 1, 2, 3, 4] {
+        assert!(!restarts(&a, mode), "non-VRS GPU should never restart (mode={mode})");
+    }
+
+    // Cold Off boot on a VRS-capable GPU: Off stays live; turning on asks for one restart.
+    caps.has = vrs_bit;
+    a.caps = Some(caps);
+    assert!(!restarts(&a, 0), "cold Off boot at Off should not restart");
+    for mode in [1, 2, 3, 4] {
+        assert!(restarts(&a, mode), "cold Off boot enabling mode={mode} must restart");
+    }
+
+    // Explicit RX_VK_VRS override suppresses the restart prompt on a cold Off boot (no unsafe env mutation).
+    struct EnvOverride<'a> {
+        inner: &'a Ctx<'a>,
+    }
+    impl Names for EnvOverride<'_> {
+        fn get(&self, name: &str) -> Option<Val> {
+            if name == "env.RX_VK_VRS" { Some(Val::Int(1)) } else { self.inner.get(name) }
+        }
+    }
+    let expr = row.restart_when.as_ref().expect("restart_when");
+    for mode in [0, 1, 2, 3, 4] {
+        let suppressed = a.ctx(mode, |c| expr.eval(&EnvOverride { inner: c }).truth());
+        assert!(!suppressed, "RX_VK_VRS env override should suppress restart (mode={mode})");
+    }
+
+    // Booted with attachment VRS enabled: Off/Quality/Balanced/Performance/Fixed focal all switch live.
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_BOOTED;
+    for mode in [0, 1, 2, 3, 4] {
+        assert!(!restarts(&a, mode), "booted with VRS should switch live (mode={mode})");
+    }
+    a.s.row_bits = host_sys::settings_link::ROW_VRS_BOOTED | host_sys::settings_link::ROW_VRS_ATTACH_ACTIVE;
+    for mode in [0, 1, 2, 3, 4] {
+        assert!(!restarts(&a, mode), "booted and active VRS should switch live (mode={mode})");
+    }
+}

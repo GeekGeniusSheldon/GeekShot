@@ -76,6 +76,15 @@ test('CRT-line visibility has a badge and still requires its documented conditio
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for CRT lines/);
 });
 
+test('Variable Rate Shading visibility has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Variable Rate Shading');
+  assert(setting.badges.includes('GPUs with VRS'));
+  const undocumented = page.replace('; shown only on a GPU with attachment VRS and storage support', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Variable Rate Shading/);
+});
+
 test('Custom HUD rows require their visibility condition', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   for (const name of ['Hearts and magic X', 'Reset HUD placement']) {

@@ -124,6 +124,25 @@ abi = ["renderer"]
 place = { tab = "debug", after = "save_pipeline_list", order = 90 }
 
 [[settings]]
+id = "vrs_debug_overlay"
+hintWhen = [
+  { when = "env.RX_VK_VRS_DEBUG", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_VRS_DEBUG'"] },
+]
+type = "toggle"
+default = false
+label = "VRS rate overlay"
+help = "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once."
+lockedWhen = [
+  { when = "!bit(status.rowBits, 4096) && variable_rate_shading > 0 && !env.RX_VK_VRS && !bit(status.rowBits, 8192)", text = "Restart the game to use this overlay." },
+  { when = "!bit(status.rowBits, 4096)", text = "Turn on Variable Rate Shading under Graphics to use this overlay." },
+]
+store = "options"
+presetExempt = true
+needs = "vrs"
+abi = ["renderer"]
+place = { tab = "debug", after = "save_pipeline_list", order = 95 }
+
+[[settings]]
 id = "save_pipeline_list"
 textWhen = [
   { when = "status.pipelineList == 2", text = "Saved" },

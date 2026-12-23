@@ -1314,5 +1314,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Открывает страницу «Сезонные события»: переключатель и настройки каждого события под его названием.",
   "Christmas": "Рождество",
   "Christmas editors": "Рождественские редакторы",
-  "Enabled": "Включено"
+  "Enabled": "Включено",
+  "Variable Rate Shading": "Переменная частота шейдинга",
+  "Quality": "Качество",
+  "VRS rate overlay": "Оверлей частоты VRS",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Подсвечивает 3D-сцену по текущей частоте шейдинга VRS (зелёный 1x1, жёлтый 1x2, голубой 2x1, красный 2x2), пока включён VRS. Применяется сразу.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Включите Переменную частоту шейдинга в разделе Графика, чтобы использовать этот оверлей.",
+  "Fixed focal": "Фикс. фокус",
+  "Full shading detail across the whole picture.": "Полная детализация шейдинга по всему кадру.",
+  "Light adaptive coarsening that keeps the most detail.": "Мягкое адаптивное упрощение с сохранением максимума деталей.",
+  "Balances picture detail and frame rate.": "Баланс между детализацией и частотой кадров.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Более сильное упрощение на ровных участках и в движении для повышения частоты кадров.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Сохраняет чёткий центр и упрощает внешние края без затрат на покадровый анализ.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Упрощает шейдинг части кадра, чтобы повысить частоту кадров при упоре в видеокарту. Качество сохраняет больше всего деталей, Производительность — меньше всего, а Фиксированный фокус упрощает только внешние края. Включение требует перезапуска; затем изменения применяются сразу.",
+  "Restart the game to use this overlay.": "Перезапустите игру, чтобы использовать этот оверлей."
 }

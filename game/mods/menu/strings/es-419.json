@@ -1307,5 +1307,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Abre la página Eventos de temporada: el interruptor y las opciones de cada evento, bajo su nombre.",
   "Christmas": "Navidad",
   "Christmas editors": "Editores de Navidad",
-  "Enabled": "Activado"
+  "Enabled": "Activado",
+  "Variable Rate Shading": "Sombreado de tasa variable",
+  "Quality": "Calidad",
+  "VRS rate overlay": "Superposición de tasa VRS",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Tiñe la escena 3D según su tasa de sombreado VRS en tiempo real (verde 1x1, amarillo 1x2, cian 2x1, rojo 2x2) mientras el sombreado de tasa variable está activo. Se aplica al instante.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Activa Sombreado de tasa variable en Gráficos para usar esta superposición.",
+  "Fixed focal": "Foco fijo",
+  "Full shading detail across the whole picture.": "Detalle de sombreado completo en toda la imagen.",
+  "Light adaptive coarsening that keeps the most detail.": "Reducción adaptativa ligera que conserva el mayor detalle.",
+  "Balances picture detail and frame rate.": "Equilibra el detalle de imagen y la tasa de cuadros.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Reducción más intensa en zonas lisas y en movimiento para más cuadros por segundo.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Mantiene nítido el centro y reduce los bordes exteriores sin costo de análisis por cuadro.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Sombrea partes de la imagen con menor detalle para aumentar la tasa de cuadros cuando limita la tarjeta gráfica. Calidad conserva más detalle, Rendimiento menos, y Foco fijo solo reduce los bordes exteriores. Activarlo requiere reiniciar; después, los cambios se aplican al instante.",
+  "Restart the game to use this overlay.": "Reinicia el juego para usar esta superposición."
 }

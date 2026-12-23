@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 27;
+pub const CAPS_LAYOUT: u32 = 28;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
 pub const CAPS_SIZES: usize = 64;
 /// `LS_CAPS_NAMES`: the monitors and the GPUs, at most.
@@ -50,7 +50,7 @@ pub const STATUS_TEXT_BYTES: usize = 256;
 pub const FX_WHY_BYTES: usize = 128;
 
 /// The capabilities' bits, `LS_CAP_*`, by name: the names `api::settings::decl::CAPABILITIES` lists, in its order.
-pub const CAP_NAMES: [&str; 23] = [
+pub const CAP_NAMES: [&str; 24] = [
     "dlss",
     "fsr3",
     "fsr4",
@@ -74,6 +74,7 @@ pub const CAP_NAMES: [&str; 23] = [
     "simTurf",
     "sgsr2",
     "rayTracing",
+    "vrs",
 ];
 
 /// `LsSize`: an output size.
@@ -123,6 +124,10 @@ pub const ROW_MFG_UNLOCKER_FROM_3X: u32 = 1 << 9;
 pub const ROW_GAME_UPSCALE_FALLBACK: u32 = 1 << 10;
 /// `Game's own` upscaler runs software matrix multiplies on this GPU (`vk_coopmat.cpp`, `vk_shader.cpp`).
 pub const ROW_GAME_UPSCALE_SOFTWARE: u32 = 1 << 11;
+/// Adaptive or foveated attachment VRS is active now (`vk_main.cpp`, `settings/caps.cpp`).
+pub const ROW_VRS_ATTACH_ACTIVE: u32 = 1 << 12;
+/// Device booted with attachment VRS enabled, so VRS modes switch live (`vk_main.cpp`, `settings/caps.cpp`).
+pub const ROW_VRS_BOOTED: u32 = 1 << 13;
 
 /// `LsCapabilities` (`game/settings_caps.h`): what this PC can run.
 #[repr(C)]
@@ -1455,6 +1460,8 @@ mod tests {
             ("LS_ROW_MFG_UNLOCKER_FROM_3X", ROW_MFG_UNLOCKER_FROM_3X),
             ("LS_ROW_GAME_UPSCALE_FALLBACK", ROW_GAME_UPSCALE_FALLBACK),
             ("LS_ROW_GAME_UPSCALE_SOFTWARE", ROW_GAME_UPSCALE_SOFTWARE),
+            ("LS_ROW_VRS_ATTACH_ACTIVE", ROW_VRS_ATTACH_ACTIVE),
+            ("LS_ROW_VRS_BOOTED", ROW_VRS_BOOTED),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
         }

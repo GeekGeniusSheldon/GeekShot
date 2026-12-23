@@ -30,6 +30,7 @@
 #include "vk_texture.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
+#include "vrs_adaptive.h"
 #include "vk_lang.h"   // (i18n::played_language: the host's game language)
 #include "setting_text.h"   // (mesh_shaders, native_float_add and task_mesh_fallback as their old switches' text)
 #include "vk_new.h"
@@ -259,9 +260,27 @@ static int vrs_ab_target() {
     return (int)v;
 }
 
+static bool vrs_env_forced() {
+    static const bool forced = [] {
+        const char* s = getenv("RX_VK_VRS");
+        return s != nullptr;
+    }();
+    return forced;
+}
+
 int vrs_base_mode() {
-    static const int base = vrs_parse_mode(getenv("RX_VK_VRS"));
-    return base;
+    static const int env_base = vrs_parse_mode(getenv("RX_VK_VRS"));
+    if (vrs_env_forced()) return env_base;
+    const bool caps_ok = dev.vrs_capable && dev.vrs_attach && dev.vrs_attach_storage;
+    const int32_t s = (dev.vrs_attach && dev.vrs_attach_storage)
+                          ? settings_now().variable_rate_shading
+                          : settings_start().variable_rate_shading;
+    return mkwvk::vrs_adaptive::mode_from_setting(s, dev.device != VK_NULL_HANDLE, caps_ok);
+}
+
+bool vrs_attach_overlay_ready() {
+    const int mode = vrs_effective_mode();
+    return dev.vrs_attach && dev.vrs_attach_storage && (mode == 5 || mode == 6);
 }
 
 const char* vrs_mode_name(int mode) {
@@ -290,9 +309,66 @@ static int vrs_parse_preset(const char* s) {
     return 1;
 }
 
+static bool vrs_preset_env_forced() {
+    static const bool forced = [] {
+        const char* s = getenv("RX_VK_VRS_PRESET");
+        return s != nullptr;
+    }();
+    return forced;
+}
+
+static bool vrs_probe_r8ui_storage_image(VkPhysicalDevice phys) {
+    VkImageFormatProperties ip{};
+    return vkGetPhysicalDeviceImageFormatProperties(
+               phys, VK_FORMAT_R8_UINT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+               VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR | VK_IMAGE_USAGE_STORAGE_BIT,
+               0, &ip) == VK_SUCCESS;
+}
+
+static void vrs_check_physical_caps(VkPhysicalDevice phys,
+                                    const VkPhysicalDeviceFragmentShadingRatePropertiesKHR& props,
+                                    bool& out_tile_ok, bool& out_r8ui_ok, bool& out_r8ui_storage_ok) {
+    const VkExtent2D min_t = props.minFragmentShadingRateAttachmentTexelSize;
+    const VkExtent2D max_t = props.maxFragmentShadingRateAttachmentTexelSize;
+    out_tile_ok = min_t.width > 0 && min_t.height > 0 &&
+                  (min_t.width & (min_t.width - 1)) == 0 &&
+                  (min_t.height & (min_t.height - 1)) == 0 &&
+                  min_t.width <= max_t.width && min_t.height <= max_t.height;
+    VkFormatProperties2 fmt_p{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
+    vkGetPhysicalDeviceFormatProperties2(phys, VK_FORMAT_R8_UINT, &fmt_p);
+    out_r8ui_ok = (fmt_p.formatProperties.optimalTilingFeatures &
+                   VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) != 0;
+    out_r8ui_storage_ok = out_r8ui_ok &&
+                          (fmt_p.formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0 &&
+                          vrs_probe_r8ui_storage_image(phys);
+}
+
+static bool vrs_probe_physical_capable(VkPhysicalDevice phys, bool push_descriptor) {
+    if (!push_descriptor) return false;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR pf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    VkPhysicalDeviceFeatures2 pf2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    pf2.pNext = &pf;
+    vkGetPhysicalDeviceFeatures2(phys, &pf2);
+    VkPhysicalDeviceFragmentShadingRatePropertiesKHR pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
+    VkPhysicalDeviceProperties2 pp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    pp2.pNext = &pp;
+    vkGetPhysicalDeviceProperties2(phys, &pp2);
+    bool p_tile = false, p_r8ui_ok = false, p_r8ui_storage = false;
+    vrs_check_physical_caps(phys, pp, p_tile, p_r8ui_ok, p_r8ui_storage);
+    return pf.pipelineFragmentShadingRate && pf.attachmentFragmentShadingRate &&
+           p_r8ui_storage && p_tile &&
+           pp.maxFragmentSize.width >= 2 && pp.maxFragmentSize.height >= 2 &&
+           pf2.features.shaderStorageImageExtendedFormats;
+}
+
 int vrs_base_preset() {
-    static const int base = vrs_parse_preset(getenv("RX_VK_VRS_PRESET"));
-    return base;
+    static const int env_base = vrs_parse_preset(getenv("RX_VK_VRS_PRESET"));
+    if (vrs_preset_env_forced()) return env_base;
+    if (vrs_env_forced()) return 1;
+    const int32_t s = (dev.vrs_attach && dev.vrs_attach_storage)
+                          ? settings_now().variable_rate_shading
+                          : settings_start().variable_rate_shading;
+    return mkwvk::vrs_adaptive::preset_from_setting(s);
 }
 
 const char* vrs_preset_name(int preset) {
@@ -809,7 +885,10 @@ bool create_device() {
     bool vrs_ext = false;
     const int vrs_base = vrs_base_mode();
     const int vrs_ab = vrs_ab_target();
-    const bool vrs_wanted = vrs_base > 0 || vrs_ab > 0;
+    const bool vrs_ext_avail = has_extension(exts, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    const bool vrs_settings_ok = !vrs_env_forced() && vrs_base > 0 && vrs_ext_avail &&
+                                 vrs_probe_physical_capable(dev.physical, dev.push_descriptor);
+    const bool vrs_wanted = vrs_ab > 0 || (vrs_env_forced() && vrs_base > 0) || vrs_settings_ok;
     if (vrs_wanted) optional(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, vrs_ext);
 #ifdef _WIN32
     if (fse_instance) optional(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME, fse_device);
@@ -1121,20 +1200,16 @@ bool create_device() {
         vrs_min_tile = fp.minFragmentShadingRateAttachmentTexelSize;
         vrs_max_tile = fp.maxFragmentShadingRateAttachmentTexelSize;
         vrs_nontriv_comb = fp.fragmentShadingRateNonTrivialCombinerOps == VK_TRUE;
-        vrs_tile_ok = vrs_min_tile.width > 0 && vrs_min_tile.height > 0 &&
-                      (vrs_min_tile.width & (vrs_min_tile.width - 1)) == 0 &&
-                      (vrs_min_tile.height & (vrs_min_tile.height - 1)) == 0 &&
-                      vrs_min_tile.width <= vrs_max_tile.width &&
-                      vrs_min_tile.height <= vrs_max_tile.height;
-        VkFormatProperties2 fmt_p{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
-        vkGetPhysicalDeviceFormatProperties2(dev.physical, VK_FORMAT_R8_UINT, &fmt_p);
-        vrs_r8ui_ok = (fmt_p.formatProperties.optimalTilingFeatures &
-                       VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) != 0;
-        vrs_r8ui_storage_ok = vrs_r8ui_ok && (fmt_p.formatProperties.optimalTilingFeatures &
-                                              VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+        vrs_check_physical_caps(dev.physical, fp, vrs_tile_ok, vrs_r8ui_ok, vrs_r8ui_storage_ok);
         fsr_feat.pipelineFragmentShadingRate = vrs_pipe_ok ? VK_TRUE : VK_FALSE;
         fsr_feat.primitiveFragmentShadingRate = VK_FALSE;
         fsr_feat.attachmentFragmentShadingRate = (vrs_attach_avail && vrs_r8ui_ok && vrs_tile_ok) ? VK_TRUE : VK_FALSE;
+        dev.vrs_capable = dev.push_descriptor && vrs_pipe_ok && vrs_attach_avail && vrs_r8ui_storage_ok && vrs_tile_ok &&
+                          vrs_max_size.width >= 2 && vrs_max_size.height >= 2 &&
+                          f.features.shaderStorageImageExtendedFormats;
+    } else if (has_extension(exts, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
+        // Probe physical-device VRS capability for LS_CAP_VRS without enabling the extension when off.
+        dev.vrs_capable = vrs_probe_physical_capable(dev.physical, dev.push_descriptor);
     }
     dev.mesh_shader = dev.mesh_shader && mesh.meshShader && mesh.taskShader;
     // (task and mesh shader counts in pipeline statistics, a feature of their own: RADV has it off on RDNA2, and a query
@@ -1496,6 +1571,8 @@ bool create_device() {
 
 
     load_device(dev.device);
+    dev.vrs_capable = dev.vrs_capable && (vkCmdPushDescriptorSetKHR != nullptr) &&
+                      (!vrs_ext || vkx::vkCmdSetFragmentShadingRateKHR != nullptr);
     dev.vrs = vrs_pipe_ok && vkx::vkCmdSetFragmentShadingRateKHR != nullptr &&
               vrs_max_size.width >= 2 && vrs_max_size.height >= 2;
     dev.vrs_tile = vrs_tile_ok ? vrs_min_tile : VkExtent2D{0, 0};

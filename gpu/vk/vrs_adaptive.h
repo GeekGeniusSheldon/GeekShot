@@ -54,4 +54,16 @@ inline bool pass_cache_hit(uint64_t cache_frame, uint64_t cache_epoch, bool writ
     return writes_scene || post_bloom_learned || (color_count == 0 && sampled_empty);
 }
 
+// Maps menu variable_rate_shading (0=Off, 1=Quality, 2=Balanced, 3=Performance, 4=Fixed focal)
+// to renderer VRS mode (0=Off, 5=foveated, 6=adaptive). Clamps to 0 after device creation if caps fail.
+inline int mode_from_setting(int32_t setting, bool device_created, bool caps_ok) {
+    if (device_created && !caps_ok) return 0;
+    if (setting == 4) return 5;
+    return (setting >= 1 && setting <= 3) ? 6 : 0;
+}
+
+inline int preset_from_setting(int32_t setting) {
+    return (setting >= 1 && setting <= 3) ? (setting - 1) : 1;
+}
+
 } // namespace mkwvk::vrs_adaptive

@@ -2006,7 +2006,8 @@
                 "dlss5Model",
                 "simTurf",
                 "sgsr2",
-                "rayTracing"
+                "rayTracing",
+                "vrs"
               ]
             },
             "type": "array"
@@ -2358,7 +2359,8 @@
               "dlss5Model",
               "simTurf",
               "sgsr2",
-              "rayTracing"
+              "rayTracing",
+              "vrs"
             ]
           },
           "notPickable": {

@@ -10272,6 +10272,7 @@ std::atomic<uint64_t> g_vrs_mode_frames[7]{};
 std::atomic<uint32_t> g_vrs_flip_logs{0}, g_vrs_trigger_logs{0};
 std::atomic<uint64_t> g_vrs_last_stat_frame{0};
 std::atomic<int> g_vrs_last_mode{0};
+std::atomic<bool> g_vrs_mode_recorded{false};
 std::atomic<int> g_vrs_last_preset{1};
 std::atomic<uint64_t> g_vrs_last_frame{0};
 std::atomic<uint64_t> g_vrs_state_epoch{1};
@@ -10282,6 +10283,7 @@ struct VrsAttachImage {
     VkImageView view = VK_NULL_HANDLE;
     uint32_t tw = 0, th = 0;
     bool has_storage = false;
+    uint64_t attached_frame = 0;
     uint64_t lru_seq = 0;
 };
 struct VrsAdaptiveImage {
@@ -10500,7 +10502,6 @@ void vrs_cache_insert_locked(VrsCache& c, uint64_t key, VrsAttachImage entry, ui
 }
 
 VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64_t frame) {
-    (void)frame;
     const uint32_t tile_w = dev.vrs_tile.width, tile_h = dev.vrs_tile.height;
     if (!dev.vrs_attach || !tile_w || !tile_h || !w || !h) return VK_NULL_HANDLE;
     const uint64_t key = ((uint64_t)w << 32) | h;
@@ -10511,6 +10512,7 @@ VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64
         std::lock_guard lk(c.mu);
         if (auto it = c.entries.find(key); it != c.entries.end()) {
             it->second.lru_seq = ++c.seq;
+            if (it->second.view) it->second.attached_frame = frame;
             hit = it->second.view;
             found = true;
         }
@@ -10562,6 +10564,7 @@ VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64
     entry.tw = tw;
     entry.th = th;
     entry.has_storage = has_storage;
+    entry.attached_frame = frame;
     if (!create_image(ci, entry.image, entry.alloc)) {
         logf("vk: vrs: create_image failed for shading-rate attachment %ux%u (for %ux%u)", tw, th, w, h);
         return VK_NULL_HANDLE;
@@ -11265,31 +11268,32 @@ bool vrs_ensure_debug_pipe(bool rgba, VkPipeline& out_pipe, VkPipelineLayout& ou
 }
 
 bool vrs_debug_overlay_on() {
-    static const bool env_dbg = env_on("RX_VK_VRS_DEBUG");
-    return dev.vrs_attach && dev.vrs_attach_storage && env_dbg;
+    static const char* const env_raw = getenv("RX_VK_VRS_DEBUG");
+    static const bool env_set = (env_raw != nullptr);
+    static const bool env_dbg = env_set && env_on("RX_VK_VRS_DEBUG");
+    const bool wanted = env_set ? env_dbg : (settings_now().vrs_debug_overlay != 0);
+    const int mode = g_vrs_last_mode.load(std::memory_order_relaxed);
+    return dev.vrs_attach && dev.vrs_attach_storage && wanted && (mode == 5 || mode == 6);
 }
 
 bool vrs_debug_pick_mask_locked(const VrsCache& c, uint64_t key, int mode, uint64_t frame,
                                 VkImage& mask_img, VkImageView& mask_view, uint32_t& mask_w, uint32_t& mask_h) {
-    bool allow_static_fallback = (mode == 5);
     if (mode == 6) {
-        if (auto it = c.adaptive.find(key); it != c.adaptive.end()) {
-            if (it->second.unsupported) {
-                allow_static_fallback = true;
-            } else if (it->second.attached_slot >= 0 && it->second.attached_slot < 2 &&
-                       it->second.attached_frame == frame) {
-                const int slot = it->second.attached_slot;
-                if (it->second.layout[slot] == VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR) {
-                    mask_img = it->second.image[slot];
-                    mask_view = it->second.view[slot];
-                    mask_w = it->second.tw;
-                    mask_h = it->second.th;
-                }
+        if (auto it = c.adaptive.find(key); it != c.adaptive.end() && !it->second.unsupported &&
+            it->second.attached_slot >= 0 && it->second.attached_slot < 2 &&
+            it->second.attached_frame == frame) {
+            const int slot = it->second.attached_slot;
+            if (it->second.layout[slot] == VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR) {
+                mask_img = it->second.image[slot];
+                mask_view = it->second.view[slot];
+                mask_w = it->second.tw;
+                mask_h = it->second.th;
             }
         }
     }
-    if (!mask_img && allow_static_fallback) {
-        if (auto it = c.entries.find(key); it != c.entries.end() && it->second.has_storage && it->second.view) {
+    if (!mask_img) {
+        if (auto it = c.entries.find(key); it != c.entries.end() && it->second.has_storage &&
+            it->second.view && it->second.attached_frame == frame) {
             mask_img = it->second.image;
             mask_view = it->second.view;
             mask_w = it->second.tw;
@@ -11459,6 +11463,7 @@ void vrs_begin_recording() {
         if (m == 0) v.frame_tracked = false;
         v.preset = preset;
         g_vrs_last_mode.store(m, std::memory_order_relaxed);
+        g_vrs_mode_recorded.store(true, std::memory_order_release);
         g_vrs_last_preset.store(preset, std::memory_order_relaxed);
         if (m != v.prev_mode || preset != v.prev_preset) {
             flipped = true;
@@ -24651,6 +24656,11 @@ uint64_t index_extent(const DrawArgs& d) { return mkwvk::index_extent(d); }
 } // namespace mkwvk::draw_glue
 
 namespace mkwvk {   // (vk_draw_resolver.h: the binding paths' helpers vk_draw_resolver.cpp asks, draw_glue::)
+int vrs_effective_mode() {
+    return g_vrs_mode_recorded.load(std::memory_order_acquire)
+               ? g_vrs_last_mode.load(std::memory_order_relaxed)
+               : vrs_base_mode();
+}
 void vrs_close() {
     const int last_mode = g_vrs_last_mode.load(std::memory_order_relaxed);
     if (!dev.vrs && vrs_base_mode() == 0 && last_mode == 0) return;

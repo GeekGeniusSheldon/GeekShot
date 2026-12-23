@@ -1301,5 +1301,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Öffnet die Seite „Saisonale Events“: Schalter und Einstellungen jedes Events unter seinem Namen.",
   "Christmas": "Weihnachten",
   "Christmas editors": "Weihnachts-Editoren",
-  "Enabled": "Aktiviert"
+  "Enabled": "Aktiviert",
+  "Variable Rate Shading": "Variable Schattierungsrate",
+  "Quality": "Qualität",
+  "VRS rate overlay": "VRS-Raten-Overlay",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Färbt die 3D-Szene nach der aktiven VRS-Schattierungsrate ein (grün 1x1, gelb 1x2, cyan 2x1, rot 2x2), solange Variable Schattierungsrate aktiv ist. Wirkt sofort.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Schalte Variable Schattierungsrate unter Grafik ein, um dieses Overlay zu nutzen.",
+  "Fixed focal": "Fester Fokus",
+  "Full shading detail across the whole picture.": "Volle Schattierungsdetails im gesamten Bild.",
+  "Light adaptive coarsening that keeps the most detail.": "Leichte adaptive Vergröberung mit den meisten Details.",
+  "Balances picture detail and frame rate.": "Gleichgewicht zwischen Bilddetails und Bildrate.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Stärkere Vergröberung auf glatten Flächen und bei Bewegung für mehr Bildrate.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Hält die Mitte scharf und vergröbert die äußeren Ränder ohne Analyseaufwand pro Bild.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Schattiert Teile des Bildes gröber, um die Bildrate zu erhöhen, wenn die Grafikkarte das Limit ist. Qualität behält die meisten Details, Leistung die wenigsten, und Fester Fokus vergröbert nur die äußeren Ränder. Das Einschalten erfordert einen Neustart; danach wirken Änderungen sofort.",
+  "Restart the game to use this overlay.": "Starte das Spiel neu, um dieses Overlay zu nutzen."
 }

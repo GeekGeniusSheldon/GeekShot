@@ -1294,5 +1294,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Opent de pagina Seizoensevenementen: de schakelaar en instellingen van elk evenement, onder zijn naam.",
   "Christmas": "Kerst",
   "Christmas editors": "Kersteditors",
-  "Enabled": "Ingeschakeld"
+  "Enabled": "Ingeschakeld",
+  "Variable Rate Shading": "Variabele shadingrate",
+  "Quality": "Kwaliteit",
+  "VRS rate overlay": "VRS-rate-overlay",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Kleurt de 3D-scène volgens de actieve VRS-shadingrate (groen 1x1, geel 1x2, cyaan 2x1, rood 2x2) terwijl Variabele shadingrate actief is. Geldt direct.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Schakel Variabele shadingrate in onder Beeld om deze overlay te gebruiken.",
+  "Fixed focal": "Vast focuspunt",
+  "Full shading detail across the whole picture.": "Volledige schaduwdetails over het hele beeld.",
+  "Light adaptive coarsening that keeps the most detail.": "Lichte adaptieve vergroving die de meeste details behoudt.",
+  "Balances picture detail and frame rate.": "Balanceert beelddetail en framerate.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Sterkere vergroving op vlakke delen en beweging voor een hogere framerate.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Houdt het midden scherp en vergroft de buitenranden zonder analysekosten per frame.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Schaduwt delen van het beeld grover om de framerate te verhogen wanneer de videokaart de limiet is. Kwaliteit behoudt de meeste details, Prestaties de minste, en Vaste focus vergroft alleen de buitenranden. Inschakelen vereist een herstart; daarna werken wijzigingen direct.",
+  "Restart the game to use this overlay.": "Herstart het spel om deze overlay te gebruiken."
 }

@@ -1310,5 +1310,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "打开“季节活动”页面：各活动的开关和设置列在其名称下。",
   "Christmas": "圣诞节",
   "Christmas editors": "圣诞编辑器",
-  "Enabled": "启用"
+  "Enabled": "启用",
+  "Variable Rate Shading": "可变速率着色",
+  "Quality": "质量",
+  "VRS rate overlay": "VRS 速率叠加层",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "在启用可变速率着色时，按实时 VRS 着色率为 3D 场景着色显示（绿 1x1、黄 1x2、青 2x1、红 2x2）。立即生效。",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "请在画面中开启可变速率着色以使用此叠加层。",
+  "Fixed focal": "固定焦点",
+  "Full shading detail across the whole picture.": "整个画面保持完整着色细节。",
+  "Light adaptive coarsening that keeps the most detail.": "轻度自适应粗化，保留最多细节。",
+  "Balances picture detail and frame rate.": "在画面细节与帧率之间取得平衡。",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "在平坦区域和运动画面上进行更强粗化以提升帧率。",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "保持画面中央清晰并粗化外侧边缘，无逐帧分析开销。",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "当显卡成为瓶颈时，对画面局部进行更粗略的着色以提高帧率。画质保留最多细节，性能保留最少，固定焦点仅粗化外侧边缘。首次开启需重启，之后切换立即生效。",
+  "Restart the game to use this overlay.": "重启游戏即可使用此覆盖层。"
 }

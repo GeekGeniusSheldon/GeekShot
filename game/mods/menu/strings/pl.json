@@ -1301,5 +1301,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Otwiera stronę Wydarzenia sezonowe: przełącznik i ustawienia każdego wydarzenia pod jego nazwą.",
   "Christmas": "Boże Narodzenie",
   "Christmas editors": "Edytory świąteczne",
-  "Enabled": "Włączone"
+  "Enabled": "Włączone",
+  "Variable Rate Shading": "Zmienne cieniowanie",
+  "Quality": "Jakość",
+  "VRS rate overlay": "Nakładka częstotliwości VRS",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Koloruje scenę 3D według bieżącej częstotliwości cieniowania VRS (zielony 1x1, żółty 1x2, cyjan 2x1, czerwony 2x2), gdy zmienne cieniowanie jest włączone. Działa od razu.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Włącz Zmienne cieniowanie w zakładce Grafika, aby użyć tej nakładki.",
+  "Fixed focal": "Stały fokus",
+  "Full shading detail across the whole picture.": "Pełna szczegółowość cieniowania na całym obrazie.",
+  "Light adaptive coarsening that keeps the most detail.": "Lekkie adaptacyjne upraszczanie zachowujące najwięcej detali.",
+  "Balances picture detail and frame rate.": "Równoważy szczegółowość obrazu i płynność.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Silniejsze upraszczanie na gładkich powierzchniach i w ruchu dla wyższej liczby klatek.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Utrzymuje ostry środek i upraszcza zewnętrzne krawędzie bez kosztu analizy każdej klatki.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Cieniuje części obrazu mniej szczegółowo, aby zwiększyć liczbę klatek, gdy ograniczeniem jest karta graficzna. Jakość zachowuje najwięcej detali, Wydajność najmniej, a Stałe skupienie upraszcza tylko zewnętrzne krawędzie. Włączenie wymaga restartu; potem zmiany działają od razu.",
+  "Restart the game to use this overlay.": "Uruchom ponownie grę, aby użyć tej nakładki."
 }

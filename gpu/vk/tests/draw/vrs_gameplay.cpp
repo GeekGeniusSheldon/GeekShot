@@ -47,6 +47,7 @@ struct VrsAttachImage {
     VkImageView view = VK_NULL_HANDLE;
     uint32_t tw = 0, th = 0;
     bool has_storage = false;
+    uint64_t attached_frame = 0;
     uint64_t lru_seq = 0;
 };
 #include "cut/vrs_adaptive_image_struct.inc"
@@ -436,15 +437,56 @@ TEST_CASE("vrs_debug_pick_mask_locked displays only the mask attached for the cu
     img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
     CHECK(!vrs_debug_pick_mask_locked(c, key, 6, 3, img, view, mw, mh));
 
-    // Mode 5 (static foveated) continues to display the static mask.
+    // Mode 5 (static foveated): cached mask from an earlier frame must NOT tint an unattached frame.
+    CHECK(!vrs_debug_pick_mask_locked(c, key, 5, 3, img, view, mw, mh));
+
+    // Mode 5 (static foveated): displays the static mask once attached for frame 3.
+    c.entries[key].attached_frame = 3;
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
     CHECK(vrs_debug_pick_mask_locked(c, key, 5, 3, img, view, mw, mh));
     CHECK(img == stat.image);
     CHECK(view == stat.view);
 
-    // Mode 6 with unsupported adaptive entry falls back to the static mask.
-    c.adaptive[key].unsupported = true;
+    // Mode 6 pipeline-creation fallback (unsupported=false, static mask attached for frame 4) displays static mask.
+    c.entries[key].attached_frame = 4;
     img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
-    CHECK(vrs_debug_pick_mask_locked(c, key, 6, 3, img, view, mw, mh));
+    CHECK(vrs_debug_pick_mask_locked(c, key, 6, 4, img, view, mw, mh));
     CHECK(img == stat.image);
     CHECK(view == stat.view);
+
+    // Mode 6 with unsupported adaptive entry shows static mask only when attached for that frame.
+    c.adaptive[key].unsupported = true;
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
+    CHECK(!vrs_debug_pick_mask_locked(c, key, 6, 5, img, view, mw, mh));
+    c.entries[key].attached_frame = 5;
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
+    CHECK(vrs_debug_pick_mask_locked(c, key, 6, 5, img, view, mw, mh));
+    CHECK(img == stat.image);
+    CHECK(view == stat.view);
+}
+
+TEST_CASE("mode_from_setting and preset_from_setting map all 5 UI options and clamp when unsupported") {
+    using mkwvk::vrs_adaptive::mode_from_setting;
+    using mkwvk::vrs_adaptive::preset_from_setting;
+
+    CHECK(mode_from_setting(0, false, false) == 0);
+    CHECK(mode_from_setting(1, false, false) == 6);
+    CHECK(mode_from_setting(2, false, false) == 6);
+    CHECK(mode_from_setting(3, false, false) == 6);
+    CHECK(mode_from_setting(4, false, false) == 5);   // Fixed focal -> static radial foveated (not adaptive)
+    CHECK(mode_from_setting(5, false, false) == 0);
+    CHECK(mode_from_setting(-1, false, false) == 0);
+
+    CHECK(mode_from_setting(1, true, true) == 6);
+    CHECK(mode_from_setting(4, true, true) == 5);
+    CHECK(mode_from_setting(1, true, false) == 0);
+    CHECK(mode_from_setting(2, true, false) == 0);
+    CHECK(mode_from_setting(3, true, false) == 0);
+    CHECK(mode_from_setting(4, true, false) == 0);
+
+    CHECK(preset_from_setting(0) == 1);
+    CHECK(preset_from_setting(1) == 0);   // Quality
+    CHECK(preset_from_setting(2) == 1);   // Balanced
+    CHECK(preset_from_setting(3) == 2);   // Performance
+    CHECK(preset_from_setting(4) == 1);   // Fixed focal (unused, balanced default)
 }

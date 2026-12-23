@@ -452,7 +452,7 @@ const PLACED: Record<string, readonly string[]> = {
     "# global", "quality_preset", "handheld_profile", "gpu_clock", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
-    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
+    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "variable_rate_shading", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",
@@ -502,7 +502,7 @@ const PLACED: Record<string, readonly string[]> = {
   developer: [
     "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering", "descriptor_reuse",
     "sampler_cache", "robust_buffers", "present_queue", "skip_upscaler_wait", "astc_as_rgba8", "intel_shader_compiles",
-    "intel_quick_compute_builds", "overlay", "pause_menu_button", "mock_now",
+    "intel_quick_compute_builds", "vrs_debug_overlay", "overlay", "pause_menu_button", "mock_now",
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [

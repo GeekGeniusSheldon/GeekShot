@@ -24,6 +24,30 @@ abi = ["renderer"]
 place = { tab = "graphics", section = "detail", order = 20 }
 
 [[settings]]
+id = "variable_rate_shading"
+hintWhen = [
+  { when = "env.RX_VK_VRS", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_VRS'"] },
+  { when = "env.RX_VK_VRS_PRESET", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_VRS_PRESET'"] },
+]
+type = "choice"
+options = [
+  { label = "Off", hint = "Full shading detail across the whole picture." },
+  { label = "Quality", hint = "Light adaptive coarsening that keeps the most detail." },
+  { label = "Balanced", hint = "Balances picture detail and frame rate." },
+  { label = "Performance", hint = "Stronger coarsening on flat areas and motion for extra frame rate." },
+  { label = "Fixed focal", hint = "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost." },
+]
+default = 0
+label = "Variable Rate Shading"
+help = "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once."
+store = "options"
+restartWhen = "caps.vrs && !env.RX_VK_VRS && value > 0 && !bit(status.rowBits, 8192)"
+presetExempt = true
+needs = "vrs"
+abi = ["renderer"]
+place = { tab = "graphics", section = "detail", after = "anisotropic_filtering", order = -10 }
+
+[[settings]]
 id = "fullscreen"
 switch = "HOS_FULLSCREEN"
 type = "toggle"

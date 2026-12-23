@@ -148,6 +148,7 @@ struct Device {
     bool float_atomic_add = false;   // (longshot) VK_EXT_shader_atomic_float's shaderBufferFloat32AtomicAdd: the translator's float adds
     bool eds3_polygon = false, eds3_clamp = false, eds3_blend = false, eds3_a2c = false;
     bool vrs = false;   // (VK_KHR_fragment_shading_rate pipelineFragmentShadingRate, kept out of vk_state.h)
+    bool vrs_capable = false;   // (physical device supports attachment VRS + R8_UINT storage, even when off)
     bool vrs_attach = false;   // (attachmentFragmentShadingRate + R8_UINT attachment support)
     bool vrs_attach_storage = false;   // (R8_UINT optimal tiling supports STORAGE_IMAGE + FRAGMENT_SHADING_RATE_ATTACHMENT)
     VkExtent2D vrs_tile{0, 0};   // (minFragmentShadingRateAttachmentTexelSize when vrs_attach is true)
@@ -230,6 +231,8 @@ struct Device {
     VkPresentModeKHR swap_mode = VK_PRESENT_MODE_FIFO_KHR;   // (the swapchain's present mode, as made)
 };
 extern Device dev;
+bool vrs_attach_overlay_ready();
+int vrs_effective_mode();
 int vrs_base_mode();
 const char* vrs_mode_name(int mode);
 int vrs_base_preset();

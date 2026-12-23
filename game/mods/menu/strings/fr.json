@@ -1303,5 +1303,18 @@
   "Opens the Seasonal events page: each event's switch and settings, under its name.": "Ouvre la page Événements saisonniers : l'interrupteur et les réglages de chaque événement, sous son nom.",
   "Christmas": "Noël",
   "Christmas editors": "Éditeurs de Noël",
-  "Enabled": "Activé"
+  "Enabled": "Activé",
+  "Variable Rate Shading": "Ombrage à taux variable",
+  "Quality": "Qualité",
+  "VRS rate overlay": "Superposition du taux VRS",
+  "Tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) while Variable Rate Shading is active. Changes at once.": "Teinte la scène 3D selon son taux d'ombrage VRS en direct (vert 1x1, jaune 1x2, cyan 2x1, rouge 2x2) lorsque l'ombrage à taux variable est actif. S'applique immédiatement.",
+  "Turn on Variable Rate Shading under Graphics to use this overlay.": "Activez Ombrage à taux variable dans Graphismes pour utiliser cette superposition.",
+  "Fixed focal": "Foyer fixe",
+  "Full shading detail across the whole picture.": "Détail d'ombrage complet sur toute l'image.",
+  "Light adaptive coarsening that keeps the most detail.": "Réduction adaptative légère conservant le plus de détails.",
+  "Balances picture detail and frame rate.": "Équilibre entre détails de l'image et fréquence d'images.",
+  "Stronger coarsening on flat areas and motion for extra frame rate.": "Réduction plus marquée sur les zones planes et en mouvement pour gagner en fluidité.",
+  "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Garde le centre net et réduit les bords extérieurs, sans coût d'analyse par image.",
+  "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Ombre certaines parties de l'image plus grossièrement pour augmenter la fréquence d'images lorsque la carte graphique limite. Qualité garde le plus de détails, Performance le moins, et Focale fixe ne réduit que les bords extérieurs. L'activation demande un redémarrage ; ensuite, les changements s'appliquent immédiatement.",
+  "Restart the game to use this overlay.": "Redémarrez le jeu pour utiliser cette superposition."
 }

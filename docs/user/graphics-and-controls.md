@@ -123,6 +123,7 @@ preset.
 | | Ray tracing | Off, Low, Medium, High (experimental): sets the rows of the Ray tracing settings page (at once; Custom when they were set by hand). Shown only on a GPU with ray tracing (from NVIDIA, an RTX card) | Off |
 | | Ray tracing settings | A page of its own (shown only on a GPU with ray tracing, like the Ray tracing row): Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
+| | Variable Rate Shading | Off, Quality, Balanced, Performance, Fixed focal (one restart from Off; live afterward; shown only on a GPU with attachment VRS and storage support): adapts shading rate per tile across the whole screen, coarsening flat areas while keeping sharp edges and silhouettes at full detail; Fixed focal uses a static 1x1 center ellipse with coarser outer edges and no adaptive compute pass | Off |
 | | Bloom resolution | 50%, 75%, Original | Original |
 | | Depth of field | Off, On: blurs distant scenery and out-of-focus areas in gameplay and cutscenes (changes at once) | On |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
@@ -261,6 +262,7 @@ preset.
 | | Developer: ASTC as RGBA8 | Off, On (after a restart) | Off |
 | | Developer: Intel shader compiles | Auto, Side by side, One at a time (after a restart; Intel graphics on Windows only) | Auto |
 | | Developer: Intel quick compute builds | Off, On (changes at once; Intel graphics on Windows only) | On |
+| | Developer: VRS rate overlay | Off, On (changes at once; shown on a GPU with VRS, unlocked while Variable Rate Shading is active): tints the 3D scene by its live VRS shading rate (green 1x1, yellow 1x2, cyan 2x1, red 2x2) | Off |
 | | Developer: Mod inspector corner line | Off, On: a line in the screen's corner, always shown: the mods' script time and their faults (the mod inspector, <kbd>F8</kbd>, is the Mods tab's) | Off |
 | | Seasonal events: pretend the date is | A date, as 2026-12-25, or a date and time, as 2026-12-25 18:00 (your PC's time zone): the seasonal events go by it instead of your PC's clock, to try an event's start and end; empty, your PC's clock | Empty |
 | | Input recording: Record input | Records your input from the game's next update until you press it again: the controller, motion, the mouse camera, and the cheats' teleports and switches. The file goes in your folder, `recordings/`. For tests and bug reports | |
@@ -506,7 +508,12 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   independent of distance presets and fog density profiles.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
   console's own. Above Game's, a few effects can look grainy; Game's draws them as the console does.
-  **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
+- **Variable Rate Shading** shades parts of the picture more coarsely to raise the frame rate when the graphics card is
+  the limit (Off, Quality, Balanced, Performance, Fixed focal; shown only on a GPU with attachment VRS and storage image
+  support). Quality keeps the most detail, Performance the least, and Fixed focal keeps the middle sharp while coarsening
+  the outer borders without per-frame analysis. Turning it on takes one restart, and that first start prepares the
+  shaders again, so it takes longer. After that you can switch between the modes, Off included, without restarting.
+- **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
   to 6 GB, High at 8 GB, Highest from 12 GB). Highest is 3072 pixels a side at 16:9, the game's own
   highest. On a picture wider than 16:9 the view covers more ground at the sides, so Highest grows with it (4512 at 21:9,
   5120 at 32:9) to keep the shadows as sharp as at 16:9. On Highest the nearest shadows shimmer less while the camera turns or
