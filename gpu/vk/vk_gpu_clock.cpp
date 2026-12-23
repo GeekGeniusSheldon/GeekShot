@@ -6,9 +6,9 @@
 // until the process ends: then the driver frees the context and puts back the level it found (auto), whether the game closed
 // or crashed. Nothing is submitted on the context. The level is read from sysfs first (/sys/dev/char/<major>:<minor>/device/
 // power_dpm_force_performance_level, readable by every user), so that a level someone chose is left alone. On the Steam Deck
-// by default (the device policy's gpu_clock_adapt), elsewhere only when RX_VK_GPU_CLOCK asks for it (gpu_clock.h looked_at,
-// choose): there, unset, nothing is opened or read. RX_VK_GPU_CLOCK=adaptive: the same context changes the state as gpu_clock.h's Adapt says, on a thread of
-// its own (adapt_start).
+// only (gpu_clock.h measured_deck, checked in the probe), by default (the device policy's gpu_clock_adapt; RX_VK_GPU_CLOCK=0
+// leaves the clocks to the driver): elsewhere nothing is opened or read. RX_VK_GPU_CLOCK=adaptive: the same context changes
+// the state as gpu_clock.h's Adapt says, on a thread of its own (adapt_start).
 #include "vk_gpu_clock.h"
 
 #include <algorithm>
@@ -406,6 +406,11 @@ struct DrmStart {
 
 bool gpu_clock_probe(bool drm) {
     if (!drm || dev.props.vendorID != 0x1002) return false;
+    // (measured on the Steam Deck only: its own APU as the integrated GPU, by the name its driver reports for it, with
+    // no firmware naming another computer. Every other machine keeps the driver's clocks, whatever the saved setting or
+    // RX_VK_GPU_CLOCK asks)
+    if (dev.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return false;
+    if (!gpu_clock::measured_deck(true, deck_firmware_names_other() != 0, dev.props.deviceName)) return false;
     DrmStart io{drm};
     if (!io.node()) return false;
     const int fd = io.open();

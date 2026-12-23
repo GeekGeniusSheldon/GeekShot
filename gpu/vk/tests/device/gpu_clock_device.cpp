@@ -129,6 +129,9 @@ static_assert(DRM_IOCTL_VERSION == mkwvk::kIoctlVersion && sizeof(struct drm_ver
 #endif
 const char* const kLevelPath = "/sys/dev/char/226:128/device/power_dpm_force_performance_level";
 const char* const kNodePath = "/dev/dri/renderD128";
+const char* const kSysVendor = "/sys/devices/virtual/dmi/id/sys_vendor";
+const char* const kBoardVendor = "/sys/devices/virtual/dmi/id/board_vendor";
+const char* const kProductName = "/sys/devices/virtual/dmi/id/product_name";
 struct System {
     int lock_error = ENOENT;
     int fd = kFd;                   // (the render node's descriptor: 0 is one too)
@@ -269,6 +272,7 @@ std::thread own_thread(F f) {
 extern "C" {
 char* __real_fgets(char* s, int n, FILE* f);
 int __real_fclose(FILE* f);
+size_t __real_fread(void* ptr, size_t size, size_t count, FILE* f);
 
 int __wrap_open(const char* path, int flags, ...) {
     record(fmt("open %s %#x", path, flags));
@@ -454,6 +458,19 @@ char* __wrap_fgets(char* s, int n, FILE* f) {
     }
     return __real_fgets(s, n, f);
 }
+// (a stream read with fread: the Deck identity (host/deck_identity.h) reads its DMI files so; recorded like fgets)
+size_t __wrap_fread(void* ptr, size_t size, size_t count, FILE* f) {
+    {
+        std::lock_guard lk(mu);
+        if (!streams.count(f)) {
+            calls.push_back(gone.count(f) ? fmt("fread #%d after its fclose", gone[f]) : "fread (not opened)");
+            return 0;
+        }
+        calls.push_back(fmt("fread #%d %zu %zu", streams[f], size, count));
+        if (read_fails.count(f)) return errno = read_fails[f], 0;
+    }
+    return __real_fread(ptr, size, count, f);
+}
 int __wrap_fclose(FILE* f) {
     {
         std::lock_guard lk(mu);
@@ -585,7 +602,6 @@ NOT_OURS(long, syscall, (long, ...), -1)
 NOT_OURS(FILE*, fopen64, (const char*, const char*), nullptr)
 NOT_OURS(FILE*, fdopen, (int, const char*), nullptr)
 NOT_OURS(FILE*, freopen, (const char*, const char*, FILE*), nullptr)
-NOT_OURS(size_t, fread, (void*, size_t, size_t, FILE*), 0)
 NOT_OURS(int, fgetc, (FILE*), EOF)
 NOT_OURS(int, getc, (FILE*), EOF)
 NOT_OURS(ssize_t, getline, (char**, size_t*, FILE*), -1)
@@ -750,6 +766,12 @@ std::string line_read(const std::string& path, int n, int size) {   // (a file's
     return fmt("fopen %s r #%d|fgets #%d %d|fclose #%d", path.c_str(), n, n, size, n);
 }
 std::string no_file(const std::string& path) { return fmt("fopen %s r (none)", path.c_str()); }
+// (a file the Deck identity reads with fread: opened, read (63 bytes at most), closed)
+std::string file_read(const std::string& path, int n) {
+    return fmt("fopen %s r #%d", path.c_str(), n) + "|" + fmt("fread #%d 1 63", n) + "|" + fmt("fclose #%d", n);
+}
+// (the Deck identity's read where the DMI folder is not there (Windows, most containers and VMs): no model name)
+std::string no_dmi() { return no_file(kSysVendor) + "|" + no_file(kBoardVendor) + "|" + no_file(kProductName); }
 std::string supply(const char* name, const char* file) { return fmt("%s/%s/%s", kSupplies, name, file); }
 std::string power_dir(const char* name) {   // (a supply's power folder: opened, closed)
     return fmt("opendir %s|closedir %s", supply(name, "power").c_str(), supply(name, "power").c_str());
@@ -1394,10 +1416,83 @@ void whole_cases() {
     other.driver = "virtio_gpu";
     reset(other);
     check(!mkwvk::gpu_clock_probe(true), "the clock row locks on another driver");
-    calls_are("wrong driver: no power context", seq({vk_props(), kOpen, kFstat, kVersion, kClose}));
+    calls_are("wrong driver: no power context", seq({no_dmi(), vk_props(), kOpen, kFstat, kVersion, kClose}));
     reset();
     check(mkwvk::gpu_clock_probe(true), "the clock row is available on amdgpu");
-    calls_are("clock probe alone: no power context", seq({vk_props(), kOpen, kFstat, kVersion, kClose}));
+    calls_are("clock probe alone: no power context", seq({no_dmi(), vk_props(), kOpen, kFstat, kVersion, kClose}));
+    // (the clock row is for the Steam Deck's own APU only: every other machine keeps the driver's clocks)
+    device(0x1002, "AMD Ryzen Z1 Extreme (RADV PHOENIX)", true, false, kPeak);
+    reset();
+    check(!mkwvk::gpu_clock_probe(true), "the clock row locks on a Ryzen Z1 Extreme, not the Steam Deck");
+    calls_are("a Ryzen Z1 Extreme: the identity checked, no power context", seq({no_dmi()}));
+    System lenovo;
+    lenovo.files[kSysVendor] = "LENOVO";
+    reset(lenovo);
+    int l = stream();
+    check(!mkwvk::gpu_clock_probe(true), "the clock row locks on a Legion Go (LENOVO firmware)");
+    calls_are("LENOVO firmware: the vendor read, no power context", seq({file_read(kSysVendor, l)}));
+    System jupiter;
+    jupiter.files[kSysVendor] = "Valve";
+    jupiter.files[kProductName] = "Jupiter";
+    reset(jupiter);
+    device(0x1002, "AMD Radeon Graphics (RADV PHOENIX)", true, false, kPeak);
+    int j = stream();
+    check(!mkwvk::gpu_clock_probe(true), "the clock row locks on a non-Deck GPU in a Jupiter-named machine");
+    calls_are("DMI Jupiter, not the Deck's APU: the identity read, no power context",
+              seq({file_read(kSysVendor, j), no_file(kBoardVendor), file_read(kProductName, j + 1)}));
+    System galileo;
+    galileo.files[kSysVendor] = "Valve";
+    galileo.files[kProductName] = "Galileo";
+    reset(galileo);
+    device(0x1002, "AMD Radeon Graphics (RADV PHOENIX)", true, false, kPeak);
+    int o = stream();
+    check(!mkwvk::gpu_clock_probe(true), "the clock row locks on a non-Deck GPU in a Galileo-named machine");
+    calls_are("DMI Galileo, not the Deck's APU: the identity read, no power context",
+              seq({file_read(kSysVendor, o), no_file(kBoardVendor), file_read(kProductName, o + 1)}));
+    System deck_oled;
+    deck_oled.files[kSysVendor] = "Valve";
+    deck_oled.files[kProductName] = "Galileo";
+    reset(deck_oled);
+    device(0x1002, "AMD Custom GPU 0932 (RADV VANGOGH)", true, false, kPeak);
+    int oo = stream();
+    check(mkwvk::gpu_clock_probe(true), "the clock row is available on the Steam Deck OLED with its DMI");
+    calls_are("DMI Galileo and the Deck APU's name: the identity read, no power context",
+              seq({file_read(kSysVendor, oo), no_file(kBoardVendor), file_read(kProductName, oo + 1), vk_props(), kOpen, kFstat, kVersion, kClose}));
+    System discrete;
+    discrete.files[kSysVendor] = "Valve";
+    discrete.files[kProductName] = "Galileo";
+    reset(discrete);
+    device(0x1002, "AMD Radeon RX 7900 XTX (RADV NAVI31)", false, false, kMaximum);
+    check(!mkwvk::gpu_clock_probe(true), "a discrete GPU is not the Steam Deck's integrated GPU");
+    calls_are("a discrete GPU: nothing read", {});
+    System near;
+    near.files[kSysVendor] = "Valve";
+    near.files[kProductName] = "Jupiter X300";
+    reset(near);
+    device(0x1002, "AMD Custom GPU 0405 (RADV VANGOGH)", true, false, kPeak);
+    int nm = stream();
+    check(!mkwvk::gpu_clock_probe(true), "a board named 'Jupiter X300' is not the Steam Deck");
+    calls_are("a board named Jupiter X300: the identity read, no power context",
+              seq({file_read(kSysVendor, nm), no_file(kBoardVendor), file_read(kProductName, nm + 1)}));
+    System mixed_sys;
+    mixed_sys.files[kSysVendor] = "LENOVO";
+    mixed_sys.files[kBoardVendor] = "Valve";
+    mixed_sys.files[kProductName] = "Jupiter";
+    reset(mixed_sys);
+    device(0x1002, kDeck, true, false, kPeak);
+    int mx = stream();
+    check(!mkwvk::gpu_clock_probe(true), "mixed vendors (LENOVO system, Valve board) on a Deck-named GPU: locked");
+    calls_are("mixed vendors, the system vendor named: the vendor read, no power context", seq({file_read(kSysVendor, mx)}));
+    System mixed_board;
+    mixed_board.files[kSysVendor] = "Valve";
+    mixed_board.files[kBoardVendor] = "LENOVO";
+    mixed_board.files[kProductName] = "Jupiter";
+    reset(mixed_board);
+    device(0x1002, kDeck, true, false, kPeak);
+    int mb = stream();
+    check(!mkwvk::gpu_clock_probe(true), "mixed vendors (Valve system, LENOVO board) on a Deck-named GPU: locked");
+    calls_are("mixed vendors, the board vendor named: both vendors read, no power context",
+              seq({file_read(kSysVendor, mb), file_read(kBoardVendor, mb + 1)}));
 
     for (int setting : {kPeak, kMaximum}) {
         device(0x1002, kDeck, true, true, setting);

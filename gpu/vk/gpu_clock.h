@@ -1,5 +1,6 @@
 // (longshot) The GPU's clock on the Steam Deck: whether the renderer asks amdgpu for a stable power state (vk_gpu_clock.cpp
-// asks), and which. On by default on the Steam Deck (choose: the peak profile); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
+// asks), and which. Measured on the Steam Deck only (measured_deck; vk_gpu_clock.cpp's probe): every other machine never
+// makes the request. On by default on the Steam Deck (choose: the peak profile); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
 // driver. The rules
 // alone: no Vulkan, no system calls (gpu/vk/tests/device/gpu_clock.cpp).
 //
@@ -70,6 +71,15 @@ inline DeckVariant deck_variant(DeckIdentity identity, const char* device_name) 
 }
 /// The Steam Deck's own APU by its name: LCD (Custom GPU 0405) or OLED (Custom GPU 0932)
 inline bool deck_apu(const char* device_name) { return deck_variant(device_name) != kNotDeck; }
+/// Whether this GPU is one the clock rules were measured on: the Steam Deck's own APU as the integrated GPU, by the
+/// name its driver reports for the selected device (deck_apu: Custom GPU 0405 LCD, 0932 OLED), on a machine whose
+/// firmware does not name another computer (deck_firmware_names_other, host/deck_identity.h: a Deck's APU passed through
+/// another machine, or a spoofed product name, keeps the driver's clocks). The machine's own identity never admits a GPU
+/// by itself, so a renamed Deck APU fails closed, its clocks the driver's. The peak power state was measured on the
+/// Steam Deck only; every other machine keeps the driver's clocks (vk_gpu_clock.cpp's probe)
+inline bool measured_deck(bool integrated, bool firmware_names_other, const char* device_name) {
+    return integrated && !firmware_names_other && deck_apu(device_name);
+}
 /// The Steam Deck's APU, or Steam's flag (SteamDeck=1) on an integrated GPU: as vk_main.cpp auto_profile's hw.handheld (Steam
 /// sets the flag in Gaming Mode on desktops with a discrete card too)
 inline bool steam_deck(const char* device_name, const char* steamdeck_env, bool integrated) {

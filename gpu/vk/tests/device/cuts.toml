@@ -159,6 +159,18 @@ replace = [
 ]
 output = "GPU_CLOCK_MUTANT_CAUGHT: the clock row locks on another driver"
 
+# (the Deck gate itself: the DMI is still read and the driver still checked; only the refusal is dropped, so the
+# fixture's Ryzen Z1 Extreme (amd, integrated, amdgpu node) must be refused by the gate's own check)
+[[gpu_clock_device.mutant]]
+name = "the clock probe on any AMD integrated GPU"
+replace = [
+  ['if (!gpu_clock::measured_deck(true, deck_firmware_names_other() != 0, dev.props.deviceName)) return false;',
+   '(void)gpu_clock::measured_deck(true, deck_firmware_names_other() != 0, dev.props.deviceName);'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the clock row locks on a Ryzen Z1 Extreme, not the Steam Deck\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the clock row locks on a Ryzen Z1 Extreme, not the Steam Deck"
+
 [[gpu_clock_device.mutant]]
 name = "the rule's thread ticks without its sleep"
 replace = [
