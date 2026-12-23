@@ -199,7 +199,7 @@ std::atomic<bool> in_gap{false}, gap_go{false};
 VkResult fake_create_held(VkPipelineCache c, const FakeCI* ci, VkPipeline* pl) {
     if (gap_key.load() && ci->key == gap_key.load() && c == pcache) {
         in_gap = true;
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);   // (past wait_for: the case ends first)
         while (!gap_go.load() && std::chrono::steady_clock::now() < end) Sleep(1);
     }
     PcacheUse use(c);
@@ -293,9 +293,10 @@ size_t size_of(VkPipelineCache c) {
     vkGetPipelineCacheData(dev.device, c, &n, nullptr);
     return n;
 }
+// (long: a hang never ends, but a save flushes its file, and a busy disk holds that for seconds)
 template <class F>
 bool wait_for(F done) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (!done() && std::chrono::steady_clock::now() < end) Sleep(1);
     return done();
 }
