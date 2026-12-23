@@ -6,10 +6,7 @@ use host_sys::settings_link::{LsCapabilities, c_text};
 /// Each code and its text.
 const TEXTS: &[(&str, &str)] = &[
     // (locks)
-    (
-        "gpu_clock_driver",
-        "GPU performance is available on Steam Deck only. Your system manages clocks on this device.",
-    ),
+    ("gpu_clock_driver", "GPU performance is available on Steam Deck only. Your system manages clocks on this device."),
     ("dlss_preset_env", "Set for this run by RX_VK_DLSS_PRESET."),
     ("not_dlss", "Used by NVIDIA DLSS and DLAA: choose one in the Upscaler row."),
     ("not_fsr4", "Used by AMD FSR 4: choose it in the Upscaler row."),
