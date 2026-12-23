@@ -14,7 +14,9 @@
 //                    totals row, and beside it the mod chosen: its actions (Restart, Turn off or on, Reload a folder mod),
 //                    its numbers, its last 120 frames as a graph with the 2, 5 and 8 ms budget lines, the frame under the
 //                    mouse read out and a frame to mark (a slider: the controller's and keyboard's way to point), its
-//                    native code's time, where the time of its last slow frame went (inspect()'s lastSlow), its log.
+//                    native code's time, its save flags (inspectSaveFlags: each set from there, a switch flipped and a
+//                    counter stepped, as the mod's own set would: setSaveFlag), where the time of its last slow frame
+//                    went (inspect()'s lastSlow), its log.
 //                    Log: every mod's last lines together, by mod and level. Frame: every running mod's last frames
 //                    stacked, with the frame to read and each mod's share of it.
 //                    In dev mode, Pause lists the game's tabs and their footer actions and can jump to a visible tab.
@@ -31,9 +33,11 @@
 import { Box, Canvas, Icon, List, Scroll, Text, Window, mount, share, styles, useEffect, useMemo, useRef, useState } from "longshot/ui";
 import type { Draw, DrawColor, Mounted, PointerEvent, Size, StyleRef, UiNode } from "longshot/ui";
 import { Badge, Button, Choice, Column, Divider, Grid, Progress, Row, Slider, Tabs } from "longshot/ui/kit";
-import { inspect, inspectPause, logs, reload, restart, selectPausePage, self, setEnabled } from "longshot/mods";
-import type { InspectedMod, InspectedPausePage, ModLogLine, ModsSnapshot, SlowFrame } from "longshot/mods";
+import { inspect, inspectPause, inspectSaveFlags, logs, reload, restart, selectPausePage, self, setEnabled, setSaveFlag }
+  from "longshot/mods";
+import type { InspectedMod, InspectedPausePage, InspectedSaveFlag, ModLogLine, ModsSnapshot, SlowFrame } from "longshot/mods";
 import { enabled } from "longshot/dev";
+import log from "longshot/log";
 import { action } from "longshot/input";
 import { every } from "longshot/time";
 import { global as store } from "longshot/storage";
@@ -843,6 +847,63 @@ function actionsOf(mod: InspectedMod): UiNode[] {
   return out;
 }
 
+/** A save flag's buttons: a switch set or cleared, a counter one step down or up within its range (each set as the
+ *  mod's own `save.flags.set` would: setSaveFlag). A step reads the flag's value as it is pressed, not the pane's last
+ *  read (two presses between two reads step twice; a change the mod made since is stepped from), and does nothing past
+ *  the range. None while its value cannot be read (the mod not running). */
+function flagButtons(id: string, f: InspectedSaveFlag): UiNode[] {
+  const v = f.value;
+  if (v === null)
+    return [];
+  // (a set refused, as while too many changes wait to be told, changes nothing: said in the log, the pane's next read
+  // shows the value as it is)
+  const set = (to: number) => {
+    try {
+      setSaveFlag(id, f.name, to);
+    } catch (e) {
+      log.warn(`${id}'s ${f.name} not set to ${to}: ${e}`);
+    }
+  };
+  if (f.kind === "switch")
+    return [<PaneButton key="flip" label={v ? "Clear" : "Set"} help={`${f.name} to ${v ? 0 : 1}`} onPress={() => set(v ? 0 : 1)} />];
+  const step = (by: number) => () => {
+    const now = inspectSaveFlags(id).find((x) => x.name === f.name)?.value;
+    if (now === null || now === undefined || now + by < f.min || now + by > f.max)
+      return;
+    set(now + by);
+  };
+  const out: UiNode[] = [];
+  if (v > f.min)
+    out.push(<PaneButton key="down" label="-1" help={`${f.name} one less`} onPress={step(-1)} />);
+  if (v < f.max)
+    out.push(<PaneButton key="up" label="+1" help={`${f.name} one more`} onPress={step(1)} />);
+  return out;
+}
+
+/** The save flags a mod declares at most unless its `saveFlagsMax` raises it (api::manifest::SAVE_FLAGS_MAX) */
+const SAVE_FLAGS_MAX = 256;
+
+/** The mod's save flags (`saveFlags`) and their values in the current slot's data, read again at each of the page's
+ *  reads; nothing when it declares none. More than 256 (its `saveFlagsMax` raised) is said in the heading */
+function SaveFlags({ mod, tick }: { mod: InspectedMod; tick: number }): UiNode {
+  const flags = useMemo(() => inspectSaveFlags(mod.id), [tick, mod.id]);
+  if (!flags.length)
+    return null;
+  return (
+    <Column gap={6}>
+      <Heading text={flags.length > SAVE_FLAGS_MAX ? `Its save flags: ${flags.length} (raised past ${SAVE_FLAGS_MAX})` : "Its save flags"} />
+      {flags.map((f) => (
+        <Row key={f.name} gap={12} align="center">
+          <Line style={s.grow}>{f.name + (f.shared ? " (shared)" : "")}</Line>
+          <Line style={[s.small, s.muted]}>{f.kind === "switch" ? "switch" : `${f.min} to ${f.max}`}</Line>
+          <Line style={s.bold}>{f.value === null ? "-" : String(f.value)}</Line>
+          {flagButtons(mod.id, f)}
+        </Row>
+      ))}
+    </Column>
+  );
+}
+
 /** A heading in the mod pane: the accent, not a Section's large title */
 const Heading = ({ text }: { text: string }): UiNode => <Line style={[s.bold, s.accent]}>{text}</Line>;
 
@@ -972,6 +1033,7 @@ function Detail({ mod, budget, view, set, tick, logsOf }:
           ))}
         </Column>
       ) : null}
+      <SaveFlags mod={mod} tick={tick} />
       {slow ? (
         <Column gap={6}>
           <Heading text={`Its last slow frame (frame ${slow.frame}, ${slow.faulted ? "a fault for time" : "over the warning"})`} />

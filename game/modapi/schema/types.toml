@@ -488,6 +488,76 @@ fields = [
 ]
 
 [[record]]
+name = "SaveFlagChange"
+since = "0.1"
+doc = "What `storage.save.flagChanged` carries: one save flag set to another value."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it is told at (`Frame.frame`)." },
+  { name = "mod", type = "string", doc = "The mod whose flag it is: the one whose mod.toml declares it." },
+  { name = "name", type = "string", doc = "The flag's id, as `saveFlags` declares it." },
+  { name = "value", type = "int", doc = "Its value now (a switch: 0 or 1)." },
+  { name = "previous", type = "int", doc = "Its value before the set." },
+]
+
+[[record]]
+name = "SaveFlagFilter"
+since = "0.1"
+options = true
+doc = "Which changes `storage.save.flagChanged` tells a listener of: the fields given (none: every change it may see)."
+fields = [
+  { name = "mod", type = "string", doc = "Only the flags of this mod (its id)." },
+  { name = "name", type = "string", doc = "Only the flag of this id." },
+]
+
+[[handle]]
+name = "SaveFlagsOf"
+since = "0.1"
+doc = """Another mod's shared save flags (`storage.save.flags.of`): its flags declared `shared = true`, by name, in its save data. Each call answers for that mod as it is now: while it is not loaded in this run (a mod with code that does not run, a mod with no code that is off), they throw NotAvailableError."""
+
+[[handle.function]]
+name = "get"
+since = "0.1"
+permission = "storage"
+contexts = ["mod"]
+doc = "A shared flag's value in the current slot's data: what was last set (by any mod that reaches it), else its default."
+params = [{ name = "name", type = "string", doc = "The flag's id, as that mod's `saveFlags` declares it." }]
+returns = { type = "int", doc = "Its value now." }
+throws = ["UnknownNameError", "NotAvailableError", "NewerDataError"]
+unknown_name = { list = "saveFlags", param = "name" }
+
+[[handle.function]]
+name = "has"
+since = "0.1"
+permission = "storage"
+contexts = ["mod"]
+doc = "Whether that mod declares a shared flag of that id (one it keeps to itself is not)."
+params = [{ name = "name", type = "string", doc = "The flag's id." }]
+returns = { type = "bool", doc = "True when `get` would find it." }
+throws = ["NotAvailableError"]
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "storage"
+contexts = ["mod"]
+doc = """Changes a shared flag in that mod's data, at once, as its own `set` would: the same range, refused the same way (`ArgumentError`, or `LimitError` while 1024 changes wait to be told; nothing changed), committed with that mod's data and counted in its quota."""
+params = [
+  { name = "name", type = "string", doc = "The flag's id." },
+  { name = "value", type = "int", doc = "The new value: 0 or 1 for a switch; for a counter, within its range." },
+]
+throws = ["UnknownNameError", "NotAvailableError", "QuotaError", "NewerDataError", "LimitError"]
+unknown_name = { list = "saveFlags", param = "name" }
+
+[[handle.function]]
+name = "names"
+since = "0.1"
+permission = "storage"
+contexts = ["mod"]
+doc = "The ids of that mod's shared flags, in its mod.toml's order."
+returns = { type = "list<string>", doc = "The shared ids, a fresh list." }
+throws = ["NotAvailableError"]
+
+[[record]]
 name = "SaveProfile"
 since = "0.1"
 doc = "The saves the game plays with, the player's own or a mod's own save folder (`storage.saves.current`). Frozen."

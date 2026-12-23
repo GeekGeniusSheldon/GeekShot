@@ -1216,6 +1216,23 @@ An [event](#event). The working data was replaced after a load or reload, a new 
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
+### save.flagChanged
+
+```
+save.flagChanged.on(listener: (e: SaveFlagChange) => void, filter?: SaveFlagFilter) -> Subscription
+```
+
+A [filtered event](#filteredevent), fired for each mod on its own: the listener gets only the payloads equal to each field of its [SaveFlagFilter](#saveflagfilter-record). A save flag was set to another value: told to the mod whose flag it is, and for a shared flag to the mods joined to it (those `of` lets reach it), one event a change in the order they were set. A flag set before this event in a frame (in `update`, by an event or a timer before it) is told that frame; one set after, the next. A set to the value it has tells nothing. Not told when the data becomes another slot's or none (a load, a new game, the title screen): `storage.save.loaded` says that, and the changes not told yet are dropped with the data.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #48 in its order |
+| Permission | `storage` |
+| Feature | `storage.save.flagChanged` |
+| Payload | [SaveFlagChange](#saveflagchange-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
 ### flags
 
 A namespace: `flags` and its members. The mod's own switches and counters, declared in mod.toml's `saveFlags` and stored as part of `storage.save`. They use the same snapshots, slot copies, quota and version checks (`NewerDataError`) as the rest of that store. Each flag reads its declared default until set in the current playthrough. The mod reads and writes these flags by name. The game's state uses a separate flag API (`game.flags`). See the [storage guide](storage.md#save-flags). Since 0.1. Feature `storage.save.flags`.
@@ -1262,7 +1279,7 @@ Whether mod.toml's `saveFlags` declares a flag of that id.
 flags.set(name: string, value: int) -> void
 ```
 
-Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged.
+Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged. A change is told by `save.flagChanged` at the next frame; 1024 changes, every mod's together, wait to be told at most: a set to another value past them is refused (`LimitError`) and nothing changes, so a set that passed is always told.
 
 | | |
 |---|---|
@@ -1272,7 +1289,7 @@ Changes a declared flag in the current playthrough's working data. `get` reads t
 | Feature | `storage.save.flags.set` |
 | `name` | `string`: The flag's id. |
 | `value` | `int`: The new value: 0 or 1 for a switch; for a counter, within its range. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `NewerDataError`, `QuotaError` |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `NewerDataError`, `QuotaError`, `LimitError` |
 
 ### flags.names()
 
@@ -1289,6 +1306,24 @@ The ids mod.toml's `saveFlags` declares, in its order.
 | Since | 0.1 |
 | Feature | `storage.save.flags.names` |
 | Returns | list<`string`>: The declared ids, a fresh list. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### flags.of()
+
+```
+flags.of(id: string) -> SaveFlagsOf
+```
+
+Another mod's shared flags: the ones its mod.toml declares with `shared = true`, read and written by name as the mod's own are, in that mod's save data (committed with it, counted in its quota). A mod reaches them when it is joined to that mod by a dependency, either way: that mod names it in `dependencies`, or it names that mod (any kind but `!`). The same handle for the same mod each time. `of` the mod's own id is its own flags, all of them. NotAvailableError while that mod is not loaded in this run: one with code that does not run (off, failed, stopped), one with no code (no `entry`, its content and data alone) that is off.
+
+| | |
+|---|---|
+| Permission | `storage` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `storage.save.flags.of` |
+| `id` | `string`: The mod whose flags: its id (`owner/name`). |
+| Returns | [SaveFlagsOf](#saveflagsof-handle): Its shared flags. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### saves
@@ -6944,6 +6979,73 @@ A filter's function gets a *draft*: the record it filters as a plain object whos
 skips that filter for the frame and counts as a fault), with `cancel()`. Filters chain in the mods' load order,
 each getting what the one before left; an exclusive one (its claim) runs last. `options` is a [FilterOptions](#filteroptions-record).
 
+### SaveFlagsOf (handle)
+
+A handle: an object a script holds, with no data of its own (it cannot be stored, compared by value or sent as a `value`), whose methods are its module's functions with the handle first. Another mod's shared save flags (`storage.save.flags.of`): its flags declared `shared = true`, by name, in its save data. Each call answers for that mod as it is now: while it is not loaded in this run (a mod with code that does not run, a mod with no code that is off), they throw NotAvailableError. Since 0.1.
+
+#### SaveFlagsOf.get()
+
+```
+get(name: string) -> int
+```
+
+A shared flag's value in the current slot's data: what was last set (by any mod that reaches it), else its default.
+
+| | |
+|---|---|
+| Permission | `storage` |
+| Since | 0.1 |
+| `name` | `string`: The flag's id, as that mod's `saveFlags` declares it. |
+| Returns | `int`: Its value now. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `UnknownNameError`, `NewerDataError` |
+
+#### SaveFlagsOf.has()
+
+```
+has(name: string) -> bool
+```
+
+Whether that mod declares a shared flag of that id (one it keeps to itself is not).
+
+| | |
+|---|---|
+| Permission | `storage` |
+| Since | 0.1 |
+| `name` | `string`: The flag's id. |
+| Returns | `bool`: True when `get` would find it. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError` |
+
+#### SaveFlagsOf.set()
+
+```
+set(name: string, value: int) -> void
+```
+
+Changes a shared flag in that mod's data, at once, as its own `set` would: the same range, refused the same way (`ArgumentError`, or `LimitError` while 1024 changes wait to be told; nothing changed), committed with that mod's data and counted in its quota.
+
+| | |
+|---|---|
+| Permission | `storage` |
+| Since | 0.1 |
+| `name` | `string`: The flag's id. |
+| `value` | `int`: The new value: 0 or 1 for a switch; for a counter, within its range. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `UnknownNameError`, `NewerDataError`, `QuotaError`, `LimitError` |
+
+#### SaveFlagsOf.names()
+
+```
+names() -> list<string>
+```
+
+The ids of that mod's shared flags, in its mod.toml's order.
+
+| | |
+|---|---|
+| Permission | `storage` |
+| Since | 0.1 |
+| Returns | list<`string`>: The shared ids, a fresh list. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError` |
+
 ### Actor (handle)
 
 A handle: an object a script holds, with no data of its own (it cannot be stored, compared by value or sent as a `value`), whose methods are its module's functions with the handle first. One of the game's live actors: Link, an enemy, a character, an object with behaviour. It stays the same actor for as long as the game keeps it; once the actor is gone (`actors.removed`), its methods say so (`info()` is null, `alive()` false), and a handle never reaches another actor that takes its place. Since 0.1.
@@ -9263,6 +9365,27 @@ A record. What `storage.save.loaded` carries: which slot's data is current now. 
 | `slot` | `int`? | The slot's number, from 0, or null: a new game not saved yet, or the title screen. |  |
 | `playthroughId` | `string` | The current playthrough's identity for this session. A load or revert creates a new identity even in the same slot. |  |
 
+### SaveFlagChange (record)
+
+A record. What `storage.save.flagChanged` carries: one save flag set to another value. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame it is told at (`Frame.frame`). |  |
+| `mod` | `string` | The mod whose flag it is: the one whose mod.toml declares it. |  |
+| `name` | `string` | The flag's id, as `saveFlags` declares it. |  |
+| `value` | `int` | Its value now (a switch: 0 or 1). |  |
+| `previous` | `int` | Its value before the set. |  |
+
+### SaveFlagFilter (record)
+
+An options record: every field may be left out. Which changes `storage.save.flagChanged` tells a listener of: the fields given (none: every change it may see). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `mod` | `string` | Only the flags of this mod (its id). |  |
+| `name` | `string` | Only the flag of this id. |  |
+
 ### SaveProfile (record)
 
 A record. The saves the game plays with, the player's own or a mod's own save folder (`storage.saves.current`). Frozen. Since 0.1.
@@ -10783,7 +10906,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `storage.save.flagChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11222,10 +11345,12 @@ A field's feature is the path of the function returning its record (or a list of
 | `storage.profile.usedBytes` | function |
 | `storage.save` | namespace |
 | `storage.save.dataVersion` | function |
+| `storage.save.flagChanged` | event |
 | `storage.save.flags` | namespace |
 | `storage.save.flags.get` | function |
 | `storage.save.flags.has` | function |
 | `storage.save.flags.names` | function |
+| `storage.save.flags.of` | function |
 | `storage.save.flags.set` | function |
 | `storage.save.get` | function |
 | `storage.save.has` | function |

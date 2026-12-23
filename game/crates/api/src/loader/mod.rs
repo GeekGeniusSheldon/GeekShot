@@ -2083,8 +2083,21 @@ impl Loader {
             (0..self.rows.len()).filter(|&i| self.start_failed(i)).map(|i| self.rows[i].id.clone()).collect();
         self.start_waiting =
             self.rows.iter().filter(|r| !r.system && r.state == State::Pending).map(|r| r.id.clone()).collect();
+        self.note_loaded_without_code(main, services);
         self.publish(services);
         self.watch_begin();
+    }
+
+    /// The services told which mods are loaded with no code ([`State::Content`]: [`Services::loaded_in_run`]), after
+    /// their manifests: the storage of each one that declares save flags is opened there, at its manifest's version.
+    fn note_loaded_without_code(&self, main: &MainThread, services: &mut Services) {
+        let ids = self
+            .rows
+            .iter()
+            .filter(|r| r.is_manifest() && r.state == State::Content)
+            .map(|r| ModId::new(r.id.as_str()))
+            .collect();
+        services.set_loaded_without_code(main, ids);
     }
 
     /// The player's mods: the profile's manual mods (its `mods/`), its source mods (the mod store's, as its list names
@@ -3436,6 +3449,7 @@ impl Loader {
         // (a removed mod that has stopped: dropped, and a copy of it elsewhere in the folder found)
         if !self.switch_dirty && self.retire(services) {
             self.sync_mods(services);
+            self.note_loaded_without_code(main, services);
         }
         // (a switch, a start or a stop: whether the mods that give presets are others now)
         let granted = self.note_shader_grants(services);
@@ -3451,6 +3465,7 @@ impl Loader {
         }
         if self.tab_dirty {
             self.files_frame(services);
+            self.note_loaded_without_code(main, services);
         }
         // (a rebuild of the layers that ended off this thread: taken in)
         self.rebuild_poll(services);

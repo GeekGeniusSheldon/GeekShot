@@ -18,7 +18,7 @@
 //! services, each checked against the permissions its manifest declares exactly as the script bindings check them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -166,10 +166,14 @@ pub struct Services {
     pub settings: RefCell<Settings>,
     manifests: RefCell<BTreeMap<ModId, Arc<ModManifest>>>,
     running: RefCell<BTreeMap<ModId, bool>>,
+    /// The mods loaded in this run with no code (no entry: the loader's `Content` rows, their content and data alone).
+    loaded_no_code: RefCell<BTreeSet<ModId>>,
     log: RefCell<longshot::LogState>,
     /// The running mods in the order they started (the load order): timers and events go in it. Shared, so that a
     /// step that walks it while it calls the mods (who may start or stop one) takes it for one count, not a copy.
     load_order: RefCell<Rc<Vec<ModId>>>,
+    /// The handles of `storage.save.flags.of`: each the id of the mod whose flags it reaches.
+    save_flags_of: RefCell<slots::Slots<String>>,
     frame_no: Cell<u64>,
     game_events: RefCell<game::GameEvents>,
     writes: RefCell<writes::Writes>,
@@ -275,8 +279,10 @@ impl Services {
             settings: RefCell::new(Settings::new(cfg.options, cfg.setting_switch)),
             manifests: RefCell::new(BTreeMap::new()),
             running: RefCell::new(BTreeMap::new()),
+            loaded_no_code: RefCell::default(),
             log: RefCell::default(),
             load_order: RefCell::default(),
+            save_flags_of: RefCell::new(slots::Slots::new(crate::bindings::HandleType::SaveFlagsOf, store::FLAGS_OF)),
             frame_no: Cell::new(0),
             game_events: RefCell::default(),
             writes: RefCell::default(),
@@ -391,6 +397,56 @@ impl Services {
         self.running.borrow().contains_key(id)
     }
 
+    /// Whether a mod is loaded in this run: running (its code started, not stopped), or loaded with no code (a mod with
+    /// no entry: its content and data, [`Self::set_loaded_without_code`]). The one rule for what reaches a mod that need not
+    /// run (its save flags: `storage.save.flags.of`, `save.flagChanged`, the inspector's): a mod with an entry is
+    /// loaded only while it runs, so a stopped one is not.
+    #[must_use]
+    pub fn loaded_in_run(&self, id: &ModId) -> bool {
+        self.runs(id) || self.loaded_no_code.borrow().contains(id)
+    }
+
+    /// The loader's mods with no code loaded in this run, given whole (the loader's `Content` rows: a switch, a removal
+    /// or a new start gives the set again), after their manifests ([`Self::set_manifest`]). Each one's storage is opened
+    /// before its flags are reached ([`Self::flags_store_without_code`]).
+    pub fn set_loaded_without_code(&mut self, main: &MainThread, ids: BTreeSet<ModId>) {
+        for id in &ids {
+            self.flags_store_without_code(main, id);
+        }
+        *self.loaded_no_code.get_mut() = ids;
+    }
+
+    /// A mod with no code loaded in this run (`true`) or not any more (the testing game's start and stop of one), its
+    /// storage opened first as [`Self::set_loaded_without_code`] opens it.
+    pub fn loaded_without_code_one(&mut self, main: &MainThread, id: &ModId, on: bool) {
+        if on {
+            self.flags_store_without_code(main, id);
+        }
+        let set = self.loaded_no_code.get_mut();
+        if on {
+            set.insert(id.clone());
+        } else {
+            set.remove(id);
+        }
+    }
+
+    /// A mod with no code never starts, so no start opens its storage ([`Self::mod_starting`]), yet its save flags are
+    /// reached once it is counted loaded (by the mods joined to it, by the inspector). So the store of one that declares
+    /// save flags is opened here first, as a start opens a running mod's: at its manifest's version, the save's moments
+    /// followed. A slot's data that a newer version of the mod wrote is then refused and kept as it is
+    /// (`NewerDataError`), and what is written is stamped with this version, where a store first made by a flag's read
+    /// would take any version's data and write it again as version 0.0.0. Given again (the loader's set, a mod updated
+    /// in the session): what it wrote stays, the version is the manifest's now. One that declares no flag has nothing
+    /// reached: no store.
+    fn flags_store_without_code(&mut self, main: &MainThread, id: &ModId) {
+        let Some(ver) = self.manifests.get_mut().get(id).filter(|m| !m.save_flags.is_empty()).map(|m| m.version) else {
+            return;
+        };
+        let storage = self.storage.get_mut();
+        storage.watch(main);
+        storage.attach(main, id.as_str(), ver);
+    }
+
     /// [`Self::runs`] by the id's text, with no id made.
     #[must_use]
     pub fn runs_id(&self, id: &str) -> bool {
@@ -493,6 +549,7 @@ impl Services {
         self.together_gone(id);
         self.net_gone(id);
         self.progress_host_gone(id);
+        self.save_flags_of.get_mut().remove_owner(id);
     }
 
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the

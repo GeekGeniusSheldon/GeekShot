@@ -312,6 +312,23 @@ declare module "longshot/mods" {
   export function setEnabled(id: string, on: boolean): boolean;
   /** (mods.control) A reload of a folder mod, dev mode or not: false when there is none to make. */
   export function reload(id: string): boolean;
+  /** One of a mod's save flags as `inspectSaveFlags()` gives it (its mod.toml's `saveFlags` entry, and its value). */
+  export interface InspectedSaveFlag {
+    name: string;
+    kind: "switch" | "counter";
+    min: number;
+    max: number;
+    default: number;
+    /** Reached by the mods joined to it (`save.flags.of`). */
+    shared: boolean;
+    /** In the current slot's data; null when it cannot be read (the mod not running, its data refused). */
+    value: number | null;
+  }
+  /** (mods.inspect) A mod's save flags (`saveFlags`) and their values now, in its mod.toml's order. Frozen. */
+  export function inspectSaveFlags(id: string): readonly InspectedSaveFlag[];
+  /** (mods.control) A running mod's save flag set, as its own `save.flags.set` would (the same refusals: a value out of
+   *  its range is an ArgumentError, an id it does not declare an UnknownNameError). */
+  export function setSaveFlag(id: string, name: string, value: number): void;
 
   /** Another mod's exports, as `load()` gives them: whatever each function returned, as a Promise. */
   export type ModExports = { readonly [name: string]: (...args: any[]) => Promise<Value> };

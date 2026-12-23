@@ -1,5 +1,6 @@
-//! `longshot/mods`' members for system mods (`host/modapi/inspect.c`; docs/modding/system-mods.md): `inspect()`
-//! and `logs(id)` (`mods.inspect`), `restart(id)`, `setEnabled(id, on)` and `reload(id)` (`mods.control`). Both
+//! `longshot/mods`' members for system mods (`host/modapi/inspect.c`; docs/modding/system-mods.md): `inspect()`,
+//! `logs(id)` and `inspectSaveFlags(id)` (`mods.inspect`), `restart(id)`, `setEnabled(id, on)`, `reload(id)` and
+//! `setSaveFlag(id, name, value)` (`mods.control`). Both
 //! permissions are a system mod's alone (and a test runner's, which reads its mod's log).
 //!
 //! - **The last lines** ([`LogRings`]: any thread, a worker's lines are its mod's): 64 mods, [`LOG_LINES`] lines each
@@ -518,6 +519,52 @@ impl Services {
             .map(|l| json!({"frame": l.frame, "level": level_name(l.level), "text": l.text}))
             .collect();
         Json::from_value(&J::Array(lines)).map(Value::Json)
+    }
+
+    /// `inspectSaveFlags(id)`: the mod's declared save flags with their values in the current slot's data, in its
+    /// mod.toml's order (a value null where its data cannot be read: the mod not running, its data refused).
+    pub fn inspect_save_flags(&self, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+        self.inspect_allowed(cx, "mods.inspect", "inspectSaveFlags()")?;
+        let main = cx.main()?;
+        let row = self.inspect_row(args, "inspectSaveFlags()")?;
+        let Some(m) = self.manifest(row.id.as_str()) else {
+            return Json::from_value(&J::Array(vec![])).map(Value::Json);
+        };
+        let runs = self.loaded_in_run(&ModId::new(row.id.as_str()));
+        let st = self.storage.borrow();
+        let flags: Vec<J> = m
+            .save_flags
+            .iter()
+            .map(|f| {
+                let value = if runs { st.flag_get(main, &m.id, &m, &f.id).ok() } else { None };
+                let kind = if f.kind == crate::manifest::SaveFlagKind::Switch { "switch" } else { "counter" };
+                json!({"name": f.id, "kind": kind, "min": f.min, "max": f.max, "default": f.default,
+                       "shared": f.shared, "value": value})
+            })
+            .collect();
+        Json::from_value(&J::Array(flags)).map(Value::Json)
+    }
+
+    /// `setSaveFlag(id, name, value)`: the save flag of a mod loaded in this run ([`Services::loaded_in_run`]) set, as
+    /// its own `save.flags.set` would (the same refusals), for the inspector's Save flags page.
+    pub fn inspect_set_save_flag(&self, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+        self.inspect_allowed(cx, "mods.control", "setSaveFlag()")?;
+        let main = cx.main()?;
+        let row = self.inspect_row(args, "setSaveFlag()")?;
+        let name = match args.get(1) {
+            Some(Value::String(n) | Value::Text(n)) => n.as_str(),
+            _ => return Err(ApiError::argument("longshot/mods setSaveFlag(): argument 2 must be the flag's id")),
+        };
+        let value = match args.get(2) {
+            Some(Value::Int(v)) => *v,
+            Some(Value::Number(n)) if n.fract() == 0.0 => *n as i64,
+            _ => return Err(ApiError::argument("longshot/mods setSaveFlag(): argument 3 must be a whole number")),
+        };
+        let id = ModId::new(row.id.as_str());
+        let m = self.flags_owner(id.as_str())?;
+        self.storage.borrow_mut().flag_set(main, &m.id, &m, name, value)?;
+        host_sys::log::info(&format!("mods: {} set {}'s save flag {name} to {value}", cx.mod_id, row.id));
+        Ok(Value::Null)
     }
 
     fn ask(&self, a: ControlAsk) -> bool {

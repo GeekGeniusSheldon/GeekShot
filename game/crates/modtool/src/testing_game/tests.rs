@@ -5504,6 +5504,660 @@ log.info("lib up");"#,
     passes(&s, "t");
 }
 
+/// A mod's save flags declared `shared = true` are reached through `save.flags.of(<its id>)` by the mods joined to it
+/// by a dependency, either way (it depends on them, or they on it), each set told by `save.flagChanged` to the flags'
+/// mod and the mods joined to it; one it keeps to itself is told to it alone, and is no shared flag. A mod with no
+/// dependency between them is refused, as is one that does not run.
+#[test]
+fn a_mods_shared_save_flags_are_reached_by_the_mods_joined_to_it_either_way() {
+    let s = Scratch::new("shared-save-flags");
+    let manifest = |dir: &str, id: &str, deps: &str, flags: &str| {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "dependencies": [{deps}], "saveFlags": [{flags}] }}"#
+            )),
+        );
+    };
+    manifest("t", "local/t", r#""local/keeper""#, "");
+    manifest(
+        "keeper",
+        "local/keeper",
+        "",
+        r#"{ "id": "met", "kind": "switch", "shared": true }, { "id": "kills", "kind": "counter", "max": 999,
+  "shared": true }, { "id": "private", "kind": "switch" }"#,
+    );
+    manifest("up", "local/up", r#""local/t""#, r#"{ "id": "seen", "kind": "switch", "shared": true }"#);
+    manifest("far", "local/far", "", r#"{ "id": "x", "kind": "switch", "shared": true }"#);
+    s.write(
+        "t/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+save.flagChanged.on((c) => log.info(`heard ${c.mod} ${c.name} ${c.value} (${c.previous})`));
+save.flagChanged.on((c) => log.info(`only seen: ${c.value}`), { name: "seen" });
+const err = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n !== 2)
+    return;
+  const k = save.flags.of("local/keeper");
+  log.info(`names ${k.names().join(",")}; has ${k.has("met")} ${k.has("private")}`);
+  log.info(`get ${k.get("met")} ${err(() => k.get("private"))}`);
+  k.set("kills", 5);
+  log.info(`kills ${k.get("kills")} ${err(() => k.set("kills", 1000))}`);
+  save.flags.of("local/up").set("seen", 1);
+  log.info(`far ${err(() => save.flags.of("local/far"))}; none ${err(() => save.flags.of("local/none"))}`);
+});"#,
+    );
+    s.write(
+        "keeper/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+save.flagChanged.on((c) => log.info(`keeper heard ${c.mod} ${c.name} ${c.value} (${c.previous})`));
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n === 3)
+    save.flags.set("private", 1);
+});"#,
+    );
+    for dir in ["up", "far"] {
+        s.write(&format!("{dir}/src/main.js"), "// (its flags alone)\n");
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "joined either way": async (game, assert) => {
+    const keeper = game.addMod("../keeper");
+    game.addMod("../up");
+    game.addMod("../far");
+    await game.frames(5);
+    assert.deepEqual(game.logs.map((l) => l.text), [
+      "names met,kills; has true false",
+      "get 0 UnknownNameError",
+      "kills 5 ArgumentError",
+      "far PermissionError; none NotAvailableError",
+      "heard local/keeper kills 5 (0)",
+      "heard local/up seen 1 (0)",
+      "only seen: 1",
+    ]);
+    assert.deepEqual(keeper.logs.map((l) => l.text), ["keeper heard local/keeper kills 5 (0)",
+      "keeper heard local/keeper private 1 (0)"]);
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), { kills: 5, private: 1 });
+    assert.deepEqual(game.storedFlags(undefined, "local/up"), { seen: 1 });
+    assert.deepEqual(game.storedFlags(), {}, "the tested mod's own: none");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// A campaign with no code (no entry: its content and data, loaded in the run, never running, as the game's loader loads
+/// it) has its shared save flags reached by a system joined to it: read, set, and each set told to the joined mods by
+/// `save.flagChanged`. Sets of both owners' flags in one frame, interleaved, are told in the order they were set (not
+/// grouped by owner) to a mod joined to both, and each only to the mods joined to its owner. A mod with code that stopped is not loaded any more:
+/// `NotAvailableError`. The campaign's test acts with its grants (its only code).
+#[test]
+fn a_campaign_with_no_code_has_its_shared_flags_read_and_set_by_a_joined_system() {
+    let s = Scratch::new("no-code-save-flags");
+    s.write(
+        "root/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/root", "name": "Root", "version": "0.1.0", "api": "0.1", "permissions": ["storage"],
+  "saveFlags": [{ "id": "doorOpen", "kind": "switch", "shared": true }] }"#,
+        ),
+    );
+    let coded = |dir: &str, id: &str, deps: &str, flags: &str| {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "dependencies": [{deps}], "saveFlags": [{flags}] }}"#
+            )),
+        );
+    };
+    coded("sys", "local/sys", r#""local/root", "local/lamp""#, "");
+    coded("lamp", "local/lamp", "", r#"{ "id": "lit", "kind": "switch", "shared": true }"#);
+    coded("hears", "local/hears", r#""local/root""#, "");
+    s.write(
+        "sys/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+const err = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n === 2) {
+    const root = save.flags.of("local/root");
+    log.info(`names ${root.names().join(",")}; door ${root.get("doorOpen")}`);
+    root.set("doorOpen", 1);
+    save.flags.of("local/lamp").set("lit", 1);
+    root.set("doorOpen", 0);
+    root.set("doorOpen", 1);
+    log.info(`door ${root.get("doorOpen")}; lamp ${save.flags.of("local/lamp").get("lit")}`);
+  }
+  if (n === 6)
+    log.info(`lamp stopped: ${err(() => save.flags.of("local/lamp"))}`);
+});
+save.flagChanged.on((c) => log.info(`heard ${c.mod} ${c.name} ${c.value} (${c.previous})`));"#,
+    );
+    s.write(
+        "lamp/src/main.js",
+        r#"import log from "longshot/log";
+import { save } from "longshot/storage";
+save.flagChanged.on((c) => log.info(`heard ${c.mod} ${c.name} ${c.value} (${c.previous})`));"#,
+    );
+    s.write(
+        "hears/src/main.js",
+        r#"import log from "longshot/log";
+import { save } from "longshot/storage";
+save.flagChanged.on((c) => log.info(`heard ${c.mod} ${c.name} ${c.value} (${c.previous})`));"#,
+    );
+    s.write(
+        "root/test/root.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "a joined system reads and sets its shared flags, flagChanged told": async (game, assert) => {
+    const sys = game.addMod("../sys");
+    const lamp = game.addMod("../lamp");
+    const hears = game.addMod("../hears");
+    await game.frames(4);
+    lamp.stop();
+    await game.frames(4);
+    assert.deepEqual(sys.logs.map((l) => l.text), ["names doorOpen; door 0", "door 1; lamp 1",
+      "heard local/root doorOpen 1 (0)", "heard local/lamp lit 1 (0)", "heard local/root doorOpen 0 (1)",
+      "heard local/root doorOpen 1 (0)", "lamp stopped: NotAvailableError"],
+      "joined to both owners: every set, in the order they were set, the owners' interleaved");
+    assert.deepEqual(lamp.logs.map((l) => l.text), ["heard local/lamp lit 1 (0)"], "the owner: its own flag's");
+    assert.deepEqual(hears.logs.map((l) => l.text), ["heard local/root doorOpen 1 (0)",
+      "heard local/root doorOpen 0 (1)", "heard local/root doorOpen 1 (0)"], "joined to root alone");
+    assert.deepEqual(game.storedFlags(undefined, "local/root"), { doorOpen: 1 });
+    game.grant("items.read");
+    await game.frames(1);
+    assert.ok(items.held("Weapon_Sword_Kokiri") !== undefined, "its test acts with its grants");
+  },
+};"#,
+    );
+    passes(&s, "root");
+}
+
+/// A campaign with no code has its storage opened at its manifest's version as it is loaded (the game's loader opens
+/// it the same): a slot that a newer version of it wrote is refused to the system joined to it (`NewerDataError`,
+/// read or set) and kept as it is by a save; a slot of its own version is read and set.
+#[test]
+fn a_campaign_with_no_code_refuses_a_slot_that_a_newer_version_of_it_wrote() {
+    let s = Scratch::new("no-code-newer-slot");
+    s.write(
+        "root/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/root", "name": "Root", "version": "0.1.0", "api": "0.1", "permissions": ["storage"],
+  "saveFlags": [{ "id": "doorOpen", "kind": "switch", "shared": true }] }"#,
+        ),
+    );
+    s.write(
+        "sys/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/sys", "name": "Sys", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "dependencies": ["local/root"] }"#,
+        ),
+    );
+    s.write(
+        "sys/src/main.js",
+        r#"import log from "longshot/log";
+import { save } from "longshot/storage";
+const err = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+save.loaded.on((e) => {
+  if (e.slot === null)
+    return;
+  const root = save.flags.of("local/root");
+  log.info(`slot ${e.slot}: get ${err(() => root.get("doorOpen"))}, set ${err(() => root.set("doorOpen", 0))}`);
+});"#,
+    );
+    s.write(
+        "root/test/root.test.js",
+        r#"export default {
+  "a newer version's slot is refused and kept, its own version's read": async (game, assert) => {
+    const sys = game.addMod("../sys");
+    game.seedStorage("save", { "": { doorOpen: 1 } }, { modVersion: "0.2.0", slot: 3 });
+    game.seedStorage("save", { "": { doorOpen: 1 } }, { slot: 4 });
+    await game.frames(2);
+    game.loadSlot(3);
+    await game.frames(2);
+    game.saveGame(3);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(3), { doorOpen: 1 }, "the newer version's file is kept as it is");
+    game.loadSlot(4);
+    await game.frames(2);
+    game.saveGame(4);
+    await game.frames(2);
+    assert.deepEqual(sys.logs.map((l) => l.text), ["slot 3: get NewerDataError, set NewerDataError",
+      "slot 4: get 1, set null"]);
+    assert.deepEqual(game.storedFlags(4), { doorOpen: 0 });
+  },
+};"#,
+    );
+    passes(&s, "root");
+}
+
+/// A mod with no code tested alone (no other mod beside it) has what a mod's start gives its storage: the save's
+/// moments are followed, so a slot's flags are read when the game loads it and kept when it saves into another, and
+/// its store is opened at its manifest's version, so a slot a newer version of it wrote is refused. Its test's own
+/// data (the runner's store) is kept by a save and read again as well, with flags declared or none.
+#[test]
+fn a_mod_with_no_code_tested_alone_saves_and_reloads_its_flags() {
+    let s = Scratch::new("no-code-alone");
+    s.write(
+        "root/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/root", "name": "Root", "version": "0.1.0", "api": "0.1", "permissions": ["storage"],
+  "saveFlags": [{ "id": "doorOpen", "kind": "switch", "shared": true }, { "id": "visits", "kind": "counter", "max": 9 }] }"#,
+        ),
+    );
+    s.write(
+        "root/test/root.test.js",
+        r#"export default {
+  "a slot's flags are read at its load, kept by a save, and a newer version's refused": async (game, assert) => {
+    game.seedStorage("save", { "": { doorOpen: 1, visits: 3 } }, { slot: 3 });
+    game.seedStorage("save", { "": { visits: 9 } }, { modVersion: "0.2.0", slot: 5 });
+    await game.frames(1);
+    assert.deepEqual(game.storedFlags(), {}, "the title screen: none");
+    game.loadSlot(3);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(), { doorOpen: 1, visits: 3 }, "the slot's, read at its load");
+    game.saveGame(4);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(4), { doorOpen: 1, visits: 3 }, "the save kept them");
+    game.loadSlot(5);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(), {}, "a newer version's slot is refused, not read");
+    game.saveGame(5);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(5), { visits: 9 }, "and kept as it is");
+    game.loadSlot(4);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(), { doorOpen: 1, visits: 3 }, "read again from the slot saved");
+  },
+};"#,
+    );
+    passes(&s, "root");
+    s.write(
+        "plain/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/plain", "name": "Plain", "version": "0.1.0", "api": "0.1",
+  "permissions": ["state.read", "storage"] }"#,
+        ),
+    );
+    // (its test's own storage.save data, written in a frame as a mod's code writes: kept by a save, the change after it
+    // dropped by the slot's load)
+    s.write(
+        "plain/test/plain.test.js",
+        r#"import { update } from "longshot/game";
+import { save } from "longshot/storage";
+const todo = [];
+async function inFrame(game, f) {
+  let out;
+  todo.push(() => { out = f(); });
+  await game.frames(1);
+  return out;
+}
+export default {
+  "no flags: its test's data is kept by a save and read again": async (game, assert) => {
+    await game.frames(1);
+    update.on(() => { while (todo.length) todo.shift()(); });
+    await inFrame(game, () => save.set("note", "kept"));
+    game.saveGame(2);
+    await game.frames(2);
+    await inFrame(game, () => save.set("note", "not saved"));
+    game.loadSlot(2);
+    await game.frames(2);
+    assert.equal(await inFrame(game, () => save.get("note")), "kept");
+  },
+};"#,
+    );
+    passes(&s, "plain");
+}
+
+/// A burst of shared flag changes across joined mods in one acquire phase: 600 sets in one update, of two mods' flags
+/// in turn, are each told at the next frame's `save.flagChanged` to every mod joined to the flag's mod and to that
+/// mod, in the order they were set, all in that one frame, and to no mod that is not joined; no listener faults or is
+/// stopped, and the script's time for the frame stays under a callback's budget.
+#[test]
+fn a_burst_of_shared_flag_changes_is_told_in_order_to_every_joined_mod_in_one_frame() {
+    let s = Scratch::new("shared-save-flags-burst");
+    let manifest = |dir: &str, deps: &str, flags: &str| {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/{dir}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "dependencies": [{deps}], "saveFlags": [{flags}] }}"#
+            )),
+        );
+    };
+    let counters = |n: usize| {
+        (0..n)
+            .map(|i| format!(r#"{{ "id": "c{i}", "kind": "counter", "max": 999, "shared": true }}"#))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    manifest("t", r#""local/keeper""#, "");
+    manifest("keeper", "", &counters(16));
+    manifest("up", r#""local/t""#, &counters(8));
+    manifest("hears", r#""local/keeper""#, "");
+    manifest("far", "", "");
+    // (each listener keeps what it hears, and says at its update, once more came, what came so far: how many, of which
+    // mods, whether in the order set (the i-th set of a mod's flags was of flag c<i % its count> to i + 1), and in how
+    // many frames)
+    let listener = r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+const heard = [];
+save.flagChanged.on((c) => heard.push(c));
+const counts = { "local/keeper": 16, "local/up": 8 };
+let n = 0;
+let said = 0;
+update.on(() => {
+  n += 1;
+  if (n === 2)
+    burst();
+  if (heard.length === said)
+    return;
+  said = heard.length;
+  const by = {};
+  let inOrder = true;
+  for (const c of heard) {
+    const i = by[c.mod] ?? 0;
+    by[c.mod] = i + 1;
+    inOrder &&= c.name === `c${i % counts[c.mod]}` && c.value === i + 1;
+  }
+  const frames = new Set(heard.map((c) => c.frame)).size;
+  log.info(`heard ${heard.length} ${JSON.stringify(by)} in order ${inOrder} in ${frames} frame(s)`);
+});
+"#;
+    s.write(
+        "t/src/main.js",
+        format!(
+            r#"{listener}function burst() {{
+  const keeper = save.flags.of("local/keeper");
+  const up = save.flags.of("local/up");
+  for (let i = 0; i < 300; i += 1) {{
+    keeper.set(`c${{i % 16}}`, i + 1);
+    up.set(`c${{i % 8}}`, i + 1);
+  }}
+}}"#
+        ),
+    );
+    for dir in ["keeper", "up", "hears", "far"] {
+        s.write(&format!("{dir}/src/main.js"), format!("{listener}function burst() {{}}\n"));
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "600 changes of two mods' flags in one update": async (game, assert) => {
+    const mods = ["keeper", "up", "hears", "far"].map((dir) => game.addMod(`../${dir}`));
+    await game.frames(8);
+    const said = (m) => m.logs.map((l) => l.text);
+    assert.deepEqual(said(game), ['heard 600 {"local/keeper":300,"local/up":300} in order true in 1 frame(s)']);
+    const [keeper, up, hears, far] = mods;
+    assert.deepEqual(said(keeper), ['heard 300 {"local/keeper":300} in order true in 1 frame(s)']);
+    assert.deepEqual(said(up), ['heard 300 {"local/up":300} in order true in 1 frame(s)']);
+    assert.deepEqual(said(hears), ['heard 300 {"local/keeper":300} in order true in 1 frame(s)']);
+    assert.deepEqual(said(far), [], "not joined: told nothing");
+    for (const m of [game, ...mods]) {
+      assert.deepEqual(m.faults, [], `${m.id ?? "the tested mod"}: no fault`);
+      assert.ok(m.started && !m.stopped, "still running");
+    }
+    // (the tested mod's 600 sets and the 600 calls of its listener, each in one frame: far under a callback's 50 ms)
+    assert.ok(game.scriptTime.maxMs < 50, `${game.scriptTime.maxMs} ms`);
+    const last = (count) => Object.fromEntries(Array.from({ length: count }, (_, k) => {
+      let i = 299;
+      while (i % count !== k)
+        i -= 1;
+      return [`c${k}`, i + 1];
+    }));
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), last(16));
+    assert.deepEqual(game.storedFlags(undefined, "local/up"), last(8));
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// A campaign with no code that declares the ceiling's 1024 save flags (`saveFlagsMax`), all of them set together by a
+/// system joined to it in one update: each change is told to the joined listeners, in order, in one frame (1024 wait
+/// at most: one more that frame is `LimitError` and changes nothing); a save keeps them all, and a load reads them
+/// again from the slot, telling no change.
+#[test]
+fn a_campaigns_1024_shared_flags_set_together_are_all_told_saved_and_read_again() {
+    let s = Scratch::new("no-code-flags-ceiling");
+    let flags: Vec<String> =
+        (0..1024).map(|i| format!(r#"{{ "id": "f{i:04}", "kind": "counter", "max": 999, "shared": true }}"#)).collect();
+    s.write(
+        "root/mod.toml",
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "local/root", "name": "Root", "version": "0.1.0", "api": "0.1", "permissions": ["storage"],
+  "saveFlagsMax": 1024, "saveFlags": [{}, {{ "id": "extra", "kind": "switch", "shared": true }}] }}"#,
+            flags[..1023].join(", ")
+        )),
+    );
+    let coded = |dir: &str| {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/{dir}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "dependencies": ["local/root"] }}"#
+            )),
+        );
+    };
+    coded("sys");
+    coded("hears");
+    s.write(
+        "sys/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+const err = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n !== 2)
+    return;
+  const root = save.flags.of("local/root");
+  const names = root.names();
+  names.forEach((name, i) => root.set(name, name === "extra" ? 1 : (i % 9) + 1));
+  log.info(`set ${names.length}; one more: ${err(() => root.set("f0000", 500))}; f0000 ${root.get("f0000")}`);
+});
+// (one change later, after the test's save)
+update.on(() => {
+  if (n === 12)
+    save.flags.of("local/root").set("f0000", 500);
+});"#,
+    );
+    s.write(
+        "hears/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { save } from "longshot/storage";
+const heard = [];
+save.flagChanged.on((c) => heard.push(c), { mod: "local/root" });
+function told() {
+  const names = save.flags.of("local/root").names();
+  const inOrder = heard.every((c, i) => c.name === names[i] && c.previous === 0
+    && c.value === (c.name === "extra" ? 1 : (i % 9) + 1));
+  return `heard ${heard.length} in order ${inOrder} in ${new Set(heard.map((c) => c.frame)).size} frame(s)`;
+}
+let said = 0;
+update.on(() => {
+  if (heard.length !== said)
+    log.info(told());
+  said = heard.length;
+});"#,
+    );
+    s.write(
+        "root/test/root.test.js",
+        r#"export default {
+  "1024 flags set in one update, told, saved and read again": async (game, assert) => {
+    const sys = game.addMod("../sys");
+    const hears = game.addMod("../hears");
+    await game.frames(6);
+    assert.deepEqual(sys.logs.map((l) => l.text), ["set 1024; one more: LimitError; f0000 1"]);
+    assert.deepEqual(hears.logs.map((l) => l.text), ["heard 1024 in order true in 1 frame(s)"]);
+    assert.deepEqual([sys.faults, hears.faults], [[], []]);
+    const names = game.manifest.saveFlags.map((f) => f.id);
+    const set = Object.fromEntries(names.map((name, i) => [name, name === "extra" ? 1 : (i % 9) + 1]));
+    assert.equal(names.length, 1024);
+    game.saveGame(3);
+    await game.frames(2);
+    assert.deepEqual(game.storedFlags(3), set, "the save kept each as it was set");
+    // (one changed after the save, then the slot loaded again: the save's values, and the load tells no change)
+    for (let i = 0; i < 20 && game.storedFlags().f0000 !== 500; i += 1)
+      await game.frames(1);
+    assert.equal(game.storedFlags().f0000, 500);
+    game.loadSlot(3);
+    await game.frames(4);
+    assert.deepEqual(game.storedFlags(), set, "read again from the slot");
+    assert.deepEqual(hears.logs.map((l) => l.text), ["heard 1024 in order true in 1 frame(s)",
+      "heard 1025 in order false in 2 frame(s)"], "the one change after the save told, the load told as no change");
+    assert.ok(sys.started && !sys.stopped && hears.started && !hears.stopped, "still running");
+  },
+};"#,
+    );
+    passes(&s, "root");
+}
+
+/// A mod declaring the ceiling's 1024 save flags (`saveFlagsMax`), each set to its longest value: kept with a save,
+/// read again from that slot, and listed whole in one answer of the inspector's.
+#[test]
+fn a_mods_1024_save_flags_are_kept_with_a_save_and_inspected_in_one_answer() {
+    let s = Scratch::new("save-flags-ceiling");
+    s.write(
+        "insp/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "system/insp", "name": "Insp", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "mods.inspect"],
+  "system": { "enabled": "with-mods", "required": false } }"#,
+        ),
+    );
+    s.write(
+        "insp/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { inspectSaveFlags } from "longshot/mods";
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n !== 4)
+    return;
+  const all = inspectSaveFlags("local/keeper");
+  log.info(`${all.length} ${all.filter((f) => f.value === -2147483648).length}`);
+});"#,
+    );
+    let flags: Vec<String> =
+        (0..1024).map(|i| format!(r#"{{ "id": "{i:0>64}", "kind": "counter", "min": -2147483648 }}"#)).collect();
+    s.write(
+        "keeper/mod.toml",
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "local/keeper", "name": "Keeper", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "storage"], "saveFlagsMax": 1024, "saveFlags": [{}] }}"#,
+            flags.join(", ")
+        )),
+    );
+    s.write(
+        "keeper/src/main.js",
+        r#"import { update } from "longshot/game";
+import { save } from "longshot/storage";
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n !== 2)
+    return;
+  for (const id of save.flags.names())
+    save.flags.set(id, -2147483648);
+});"#,
+    );
+    s.write(
+        "insp/test/t.test.js",
+        r#"export default {
+  "1024 flags": async (game, assert) => {
+    game.addMod("../keeper");
+    await game.frames(5);
+    assert.deepEqual(game.logs.map((l) => l.text), ["1024 1024"]);
+    game.saveGame(3);
+    await game.frames(2);
+    game.loadSlot(3);
+    await game.frames(2);
+    const stored = game.storedFlags(3, "local/keeper");
+    assert.equal(Object.keys(stored).length, 1024);
+    assert.ok(Object.values(stored).every((v) => v === -2147483648));
+  },
+};"#,
+    );
+    passes(&s, "insp");
+}
+
+/// Longshot's inspector reads a mod's save flags with their values (`inspectSaveFlags`, mods.inspect) and sets one
+/// as the mod's own `set` would (`setSaveFlag`, mods.control), refused the same way.
+#[test]
+fn the_inspector_reads_and_sets_a_mods_save_flags() {
+    let s = Scratch::new("inspect-save-flags");
+    s.write(
+        "insp/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "system/insp", "name": "Insp", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "mods.inspect", "mods.control"],
+  "system": { "enabled": "with-mods", "required": false } }"#,
+        ),
+    );
+    s.write(
+        "insp/src/main.js",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import { inspectSaveFlags, setSaveFlag } from "longshot/mods";
+const err = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+const values = () => inspectSaveFlags("local/keeper").map((f) => `${f.name}=${f.value}`).join(" ");
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n !== 2)
+    return;
+  const [met, kills] = inspectSaveFlags("local/keeper");
+  log.info(JSON.stringify(met));
+  log.info(`${kills.kind} ${kills.min}..${kills.max} shared ${kills.shared}`);
+  setSaveFlag("local/keeper", "kills", 7);
+  log.info(`${values()}; ${err(() => setSaveFlag("local/keeper", "kills", 1000))} ${err(() => setSaveFlag("local/keeper", "nope", 1))}`);
+});"#,
+    );
+    s.write(
+        "keeper/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/keeper", "name": "Keeper", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["storage"],
+  "saveFlags": [{ "id": "met", "kind": "switch" }, { "id": "kills", "kind": "counter", "max": 999, "shared": true }] }"#,
+        ),
+    );
+    s.write("keeper/src/main.js", "// (its flags alone)\n");
+    s.write(
+        "insp/test/t.test.js",
+        r#"export default {
+  "its save flags": async (game, assert) => {
+    game.addMod("../keeper");
+    await game.frames(3);
+    assert.deepEqual(game.logs.map((l) => l.text), [
+      '{"name":"met","kind":"switch","min":0,"max":1,"default":0,"shared":false,"value":0}',
+      "counter 0..999 shared true",
+      "met=0 kills=7; ArgumentError UnknownNameError",
+    ]);
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), { kills: 7 });
+  },
+};"#,
+    );
+    passes(&s, "insp");
+}
+
 #[test]
 fn a_system_mod_inspects_the_mods_beside_it_and_its_controls_are_listed() {
     let s = Scratch::new("inspect");

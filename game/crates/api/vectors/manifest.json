@@ -10405,6 +10405,68 @@
    }
   },
   {
+   "name": "save flags: one shared with the mods joined to it",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/flags",
+    "name": "Flags",
+    "version": "1.0.0",
+    "api": "0.3",
+    "runtime": "js",
+    "entry": "main.js",
+    "permissions": [
+     "storage"
+    ],
+    "saveFlags": [
+     {
+      "id": "metSaria",
+      "kind": "switch"
+     },
+     {
+      "id": "kills",
+      "kind": "counter",
+      "shared": true
+     },
+     {
+      "id": "lives",
+      "kind": "counter",
+      "shared": false
+     }
+    ]
+   }
+  },
+  { "name": "save flags: saveFlagsMax raised to 512", "valid": true, "manifest": {
+    "id": "mooki/flags", "name": "Flags", "version": "1.0.0", "permissions": ["storage"], "saveFlags": [{ "id": "met", "kind": "switch" }], "saveFlagsMax": 512 } },
+  { "name": "save flags: saveFlagsMax past 1024", "valid": false, "field": "saveFlagsMax", "manifest": {
+    "id": "mooki/flags", "name": "Flags", "version": "1.0.0", "permissions": ["storage"], "saveFlags": [{ "id": "met", "kind": "switch" }], "saveFlagsMax": 1025 } },
+  { "name": "save flags: saveFlagsMax under 256", "valid": false, "field": "saveFlagsMax", "manifest": {
+    "id": "mooki/flags", "name": "Flags", "version": "1.0.0", "permissions": ["storage"], "saveFlags": [{ "id": "met", "kind": "switch" }], "saveFlagsMax": 100 } },
+  { "name": "save flags: saveFlagsMax not a whole number", "valid": false, "field": "saveFlagsMax", "manifest": {
+    "id": "mooki/flags", "name": "Flags", "version": "1.0.0", "permissions": ["storage"], "saveFlags": [{ "id": "met", "kind": "switch" }], "saveFlagsMax": 300.5 } },
+  {
+   "name": "save flags: shared that is not true or false",
+   "valid": false,
+   "field": "saveFlags",
+   "manifest": {
+    "id": "mooki/flags",
+    "name": "Flags",
+    "version": "1.0.0",
+    "api": "0.3",
+    "runtime": "js",
+    "entry": "main.js",
+    "permissions": [
+     "storage"
+    ],
+    "saveFlags": [
+     {
+      "id": "kills",
+      "kind": "counter",
+      "shared": "yes"
+     }
+    ]
+   }
+  },
+  {
    "name": "save flags: a kind that is neither",
    "valid": false,
    "field": "saveFlags",

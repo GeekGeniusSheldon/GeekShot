@@ -5,14 +5,17 @@
 use std::sync::Arc;
 
 use crate::bindings::{
-    Permission, PermissionsApi, SaveProfile, SaveSlot, SaveStart, SettingsApi, StorageSaveApi, StorageSaveFlagsApi,
-    StorageSavesApi, StoreApi, StoreBinding, TitleSkip,
+    EventId, Permission, PermissionsApi, SaveFlagChange, SaveFlagsOfApi, SaveProfile, SaveSlot, SaveStart, SettingsApi,
+    StorageSaveApi, StorageSaveFlagsApi, StorageSavesApi, StoreApi, StoreBinding, TitleSkip,
 };
-use crate::call::{CallCx, Context, Promise};
-use crate::error::{ApiError, ApiResult};
+use crate::call::{CallCx, Context, ModId, Promise};
+use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::manifest::ModManifest;
-use crate::storage::{Scope, Storage};
+use crate::script::ScriptHost;
+use crate::storage::{Scope, Storage, flags_joined};
 use crate::value::Json;
+use crate::value::{Handle, ToValue};
+use game_sites::MainThread;
 use serde_json::Value as J;
 
 use super::Services;
@@ -116,9 +119,129 @@ impl StorageSaveFlagsApi for Services {
         let m = self.manifest_of(cx)?;
         Ok(Storage::flag_names(&m))
     }
+
+    fn of(&self, cx: &mut CallCx<'_>, id: &str) -> ApiResult<Handle> {
+        let me = self.manifest_of(cx)?;
+        let owner = self.flags_owner(id)?;
+        if owner.id != me.id && !flags_joined(&owner, &me) {
+            return Err(ApiError::new(
+                ErrorClass::Permission,
+                format!(
+                    "{id}'s save flags are reached by the mods joined to it by a dependency (either way): {} is not",
+                    me.id
+                ),
+            ));
+        }
+        let mut t = self.save_flags_of.borrow_mut();
+        if let Some((h, _, _)) = t.iter().find(|(_, by, of)| **by == *cx.mod_id && of.as_str() == id) {
+            return Ok(h);
+        }
+        t.insert(cx.mod_id, id.to_owned())
+            .ok_or_else(|| ApiError::limit(format!("{FLAGS_OF} handles of save.flags.of are held, every mod's")))
+    }
+}
+
+/// The handles of `storage.save.flags.of` held at once, all mods together (one a mod and owner: a mod asking again
+/// gets the same).
+pub(crate) const FLAGS_OF: usize = 4096;
+
+impl SaveFlagsOfApi for Services {
+    fn get(&self, cx: &mut CallCx<'_>, this: Handle, name: &str) -> ApiResult<i64> {
+        let main = cx.main()?;
+        let owner = self.flags_of_handle(cx, this, Some(name))?;
+        self.storage.borrow().flag_get(main, &owner.id, &owner, name)
+    }
+
+    fn has(&self, cx: &mut CallCx<'_>, this: Handle, name: &str) -> ApiResult<bool> {
+        let owner = self.flags_of_handle(cx, this, None)?;
+        Ok(owner.save_flag(name).is_some_and(|f| f.shared || owner.id == *cx.mod_id.as_str()))
+    }
+
+    fn set(&self, cx: &mut CallCx<'_>, this: Handle, name: &str, value: i64) -> ApiResult<()> {
+        let main = cx.main()?;
+        let owner = self.flags_of_handle(cx, this, Some(name))?;
+        self.storage_mut().flag_set(main, &owner.id, &owner, name, value)
+    }
+
+    fn names(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<Vec<String>> {
+        let owner = self.flags_of_handle(cx, this, None)?;
+        let own = owner.id == *cx.mod_id.as_str();
+        Ok(owner.save_flags.iter().filter(|f| own || f.shared).map(|f| f.id.clone()).collect())
+    }
 }
 
 impl Services {
+    /// The mod whose save flags `of` reaches: loaded in this run ([`Services::loaded_in_run`]: running, or a mod with
+    /// no code), else `NotAvailableError`.
+    pub(crate) fn flags_owner(&self, id: &str) -> ApiResult<Arc<ModManifest>> {
+        match self.manifest(id) {
+            Some(m) if self.loaded_in_run(&ModId::new(id)) => Ok(m),
+            _ => Err(ApiError::new(
+                ErrorClass::NotAvailable,
+                format!("{id} is not loaded in this run (off, or its code stopped): its save flags are not reached"),
+            )),
+        }
+    }
+
+    /// A `SaveFlagsOf` handle's mod (running), and with `name` that flag one the caller reaches: shared, or the
+    /// caller's own (`UnknownNameError` otherwise, as a flag not declared).
+    fn flags_of_handle(&self, cx: &CallCx<'_>, this: Handle, name: Option<&str>) -> ApiResult<Arc<ModManifest>> {
+        let id =
+            self.save_flags_of.borrow().get(cx.mod_id, this).cloned().ok_or_else(|| ApiError::stale("SaveFlagsOf"))?;
+        let owner = self.flags_owner(&id)?;
+        if let Some(n) = name
+            && owner.id != *cx.mod_id.as_str()
+            && !owner.save_flag(n).is_some_and(|f| f.shared)
+        {
+            let n: String = n.chars().take(80).collect();
+            return Err(ApiError::new(
+                ErrorClass::UnknownName,
+                format!("no shared flag named \"{n}\" in {id}'s mod.toml \"saveFlags\""),
+            ));
+        }
+        Ok(owner)
+    }
+
+    /// `storage.save.flagChanged` (order 48): each save flag set to another value since the last frame's, told to its
+    /// mod and, a shared flag, to the running mods joined to it, in load order. A flag of a mod loaded with no code is
+    /// told to the mods joined to it alone (its own mod has none to tell).
+    pub(crate) fn save_flags_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        let changes = self.storage.get_mut().take_flag_changes(main);
+        let ev = EventId::StorageSaveFlagChanged as u16;
+        if changes.is_empty() || !scripts.listened(ev) {
+            return;
+        }
+        let frame = self.frame_no();
+        let order: Vec<(ModId, Arc<ModManifest>)> = {
+            let manifests = self.manifests.borrow();
+            let running = self.running.borrow();
+            self.load_order
+                .borrow()
+                .iter()
+                .filter(|id| running.contains_key(*id))
+                .filter_map(|id| manifests.get(id).map(|m| (id.clone(), Arc::clone(m))))
+                .collect()
+        };
+        for c in changes {
+            let Some(owner) = self.manifest(&c.owner).filter(|_| self.loaded_in_run(&ModId::new(c.owner.as_str())))
+            else {
+                continue;
+            };
+            let owner = &owner;
+            let shared = owner.save_flag(&c.name).is_some_and(|f| f.shared);
+            let to: Vec<ModId> = order
+                .iter()
+                .filter(|(id, m)| id.as_str() == c.owner || (shared && flags_joined(owner, m)))
+                .map(|(id, _)| id.clone())
+                .collect();
+            let p =
+                SaveFlagChange { frame, r#mod: c.owner, name: c.name, value: c.value, previous: c.previous }.to_value();
+            for id in &to {
+                scripts.fire(main, self, ev, &p, Some(id));
+            }
+        }
+    }
+
     /// Whether the run plays in a profile of `id`'s own that is not vanilla-compatible, as `api::profiles` chose it at
     /// `game_init` (spec 9.6): half of whether a mod's content stage may declare flags of the game's own save
     /// (`content.flag`'s `saved: true`, a patch's bool64 flags), its grant of `save.flags` the other. The content stage
@@ -302,7 +425,7 @@ impl PermissionsApi for Services {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
     use game_sites::MainThread;
@@ -312,6 +435,7 @@ mod tests {
     use crate::disk::{Disk, MemDisk};
     use crate::error::ErrorClass;
     use crate::manifest::{Reader, parse};
+    use crate::perms::Grants;
     use crate::profiles::{self, ProfileMod, Run};
     use crate::value::{CallbackId, Value};
 
@@ -463,5 +587,118 @@ mod tests {
         // (a game whose profile was not chosen, as a test's: the player's own saves, never a flag of a mod's)
         s.set_saves(Run::default());
         assert!(!s.plays_in_flags_profile("f/flags"));
+    }
+
+    /// A manifest with one shared switch, `entry` its code (`None`: a mod with no code), `needs` its dependency.
+    fn flags_man(id: &str, entry: Option<&str>, needs: Option<&str>) -> Arc<ModManifest> {
+        let entry = entry.map(|e| format!(",\"runtime\":\"js\",\"entry\":\"{e}\"")).unwrap_or_default();
+        let deps = needs.map(|d| format!(",\"dependencies\":[\"{d}\"]")).unwrap_or_default();
+        let t = format!(
+            "{{\"id\":\"{id}\",\"name\":\"M\",\"version\":\"1.0.0\",\"api\":\"0.3\"{entry}{deps},\
+             \"permissions\":[\"storage\"],\"saveFlags\":[{{\"id\":\"doorOpen\",\"kind\":\"switch\",\"shared\":true}}]}}"
+        );
+        Arc::new(parse(t.as_bytes(), Reader::Player).unwrap())
+    }
+
+    /// A mod with no code loaded in this run (a campaign's data-only root) has its shared flags reached by the mods
+    /// joined to it, as a running one's: `Services::loaded_in_run`, the one rule. A mod with code that stopped, or a
+    /// mod with no code that is not loaded, is `NotAvailableError`.
+    #[test]
+    fn a_mod_with_no_code_loaded_in_this_run_has_its_flags_reached() {
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        let (root, sys, coded) = (ModId::new("c/root"), ModId::new("c/sys"), ModId::new("c/coded"));
+        s.set_manifest(&root, Some(flags_man("c/root", None, None)));
+        let sm = flags_man("c/sys", Some("m.js"), Some("c/root"));
+        s.mod_starting(&main, &sys, &sm, &Grants::from_names(["storage"]), false);
+        let of = |s: &Services| call(s, "c/sys", |s, cx| StorageSaveFlagsApi::of(s, cx, "c/root"));
+        // (on, its manifest known, but not loaded yet: as a mod that is off)
+        assert_eq!(of(&s).unwrap_err().class, ErrorClass::NotAvailable);
+        assert!(!s.runs(&root) && !s.loaded_in_run(&root));
+        s.set_loaded_without_code(&main, [root.clone()].into());
+        assert!(!s.runs(&root), "a mod with no code never runs");
+        assert!(s.loaded_in_run(&root));
+        let h = of(&s).unwrap();
+        assert_eq!(call(&s, "c/sys", |s, cx| SaveFlagsOfApi::get(s, cx, h, "doorOpen")), Ok(0));
+        call(&s, "c/sys", |s, cx| SaveFlagsOfApi::set(s, cx, h, "doorOpen", 1)).unwrap();
+        assert_eq!(call(&s, "c/sys", |s, cx| SaveFlagsOfApi::get(s, cx, h, "doorOpen")), Ok(1));
+        // (the change kept to be told: its own mod has no code, the mods joined to it are told)
+        let changes = s.storage.get_mut().take_flag_changes(&main);
+        assert_eq!(
+            changes.iter().map(|c| (c.owner.as_str(), c.name.as_str(), c.value)).collect::<Vec<_>>(),
+            [("c/root", "doorOpen", 1)]
+        );
+        // (switched off: not loaded any more)
+        s.set_loaded_without_code(&main, BTreeSet::new());
+        assert_eq!(of(&s).unwrap_err().class, ErrorClass::NotAvailable);
+        // (a mod with code: reached while it runs, NotAvailable once it stopped)
+        let cm = flags_man("c/coded", Some("m.js"), Some("c/sys"));
+        s.mod_starting(&main, &coded, &cm, &Grants::from_names(["storage"]), false);
+        assert!(call(&s, "c/sys", |s, cx| StorageSaveFlagsApi::of(s, cx, "c/coded")).is_ok());
+        s.mod_stopped(&main, &coded);
+        assert!(!s.loaded_in_run(&coded), "a mod with code that stopped is not loaded");
+        let e = call(&s, "c/sys", |s, cx| StorageSaveFlagsApi::of(s, cx, "c/coded")).unwrap_err();
+        assert_eq!(e.class, ErrorClass::NotAvailable, "{e:?}");
+    }
+    /// A mod with no code never starts, so no start opens its storage: it is opened when the mod is counted loaded, at
+    /// its manifest's version, before its flags are reached. A slot that a newer version of it wrote is then refused
+    /// and kept as it is (`NewerDataError`, read or set, to the mods joined to it), as a running mod's is; a slot of its
+    /// own version is read, and what it writes is stamped with its version (a store first made by a flag's read would
+    /// take the newer data and write it again as version 0.0.0).
+    #[test]
+    fn a_mod_with_no_code_has_its_storage_opened_at_its_version_and_a_newer_versions_slot_refused() {
+        use crate::storage::Note;
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let slot = |n: i32| format!("/u/modstore/save/default/slot_{n:02}/c~root.json");
+        let file = |ver: &str, n: i32| {
+            format!(
+                "{{\"format\":1,\"mod\":\"c/root\",\"modVersion\":\"{ver}\",\"scope\":\"save\",\"slot\":{n},\
+                 \"dataVersion\":0,\"data\":{{\n\"\":{{\"doorOpen\":1}}\n}}}}\n"
+            )
+        };
+        disk.put(slot(3), file("2.0.0", 3));
+        disk.put(slot(4), file("1.0.0", 4));
+        let mut s = Services::for_tests(Arc::clone(&disk) as Arc<dyn crate::disk::Disk>);
+        let mut j = crate::journal::Journal::new();
+        let (root, sys) = (ModId::new("c/root"), ModId::new("c/sys"));
+        s.set_manifest(&root, Some(flags_man("c/root", None, None)));
+        let sm = flags_man("c/sys", Some("m.js"), Some("c/root"));
+        s.mod_starting(&main, &sys, &sm, &Grants::from_names(["storage"]), false);
+        assert_eq!(s.storage.borrow().attached_at("c/root"), None, "not loaded: no store");
+        s.set_loaded_without_code(&main, [root.clone()].into());
+        assert_eq!(s.storage.borrow().attached_at("c/root"), Some(crate::manifest::version::Version::new(1, 0, 0)));
+        let h = call(&s, "c/sys", |s, cx| StorageSaveFlagsApi::of(s, cx, "c/root")).unwrap();
+        let load = |s: &mut Services, j: &mut crate::journal::Journal, n: i32| {
+            s.storage.get_mut().notes().note(Note::Read(n));
+            s.storage.get_mut().frame(&main, 0, Some(false), j);
+        };
+        // (the game loads the slot the newer version wrote)
+        load(&mut s, &mut j, 3);
+        let e = call(&s, "c/sys", |s, cx| SaveFlagsOfApi::get(s, cx, h, "doorOpen")).unwrap_err();
+        assert_eq!(e.class, ErrorClass::NewerData, "{e:?}");
+        assert_eq!(e.fields, [Some("save".into()), Some("2.0.0".into())]);
+        let e = call(&s, "c/sys", |s, cx| SaveFlagsOfApi::set(s, cx, h, "doorOpen", 0)).unwrap_err();
+        assert_eq!(e.class, ErrorClass::NewerData, "{e:?}");
+        assert_eq!(s.storage.get_mut().take_flag_changes(&main), vec![], "nothing changed, nothing to tell");
+        // (a save into it keeps the newer version's file as it is)
+        s.storage.get_mut().notes().note(Note::Request);
+        s.storage.get_mut().frame(&main, 0, Some(false), &mut j);
+        s.storage.get_mut().notes().note(Note::Written(3));
+        s.storage.get_mut().frame(&main, 0, Some(false), &mut j);
+        assert!(s.storage.borrow().wait_written(5_000_000_000));
+        assert_eq!(disk.text(slot(3)), Some(file("2.0.0", 3)), "never written over");
+        // (its own version's slot: read, set, and saved as its version's)
+        load(&mut s, &mut j, 4);
+        assert_eq!(call(&s, "c/sys", |s, cx| SaveFlagsOfApi::get(s, cx, h, "doorOpen")), Ok(1));
+        call(&s, "c/sys", |s, cx| SaveFlagsOfApi::set(s, cx, h, "doorOpen", 0)).unwrap();
+        s.storage.get_mut().notes().note(Note::Request);
+        s.storage.get_mut().frame(&main, 0, Some(false), &mut j);
+        s.storage.get_mut().notes().note(Note::Written(4));
+        s.storage.get_mut().frame(&main, 0, Some(false), &mut j);
+        assert!(s.storage.borrow().wait_written(5_000_000_000));
+        let saved = disk.text(slot(4)).unwrap();
+        assert!(saved.contains("\"modVersion\":\"1.0.0\"") && saved.contains("\"doorOpen\":0"), "{saved}");
     }
 }

@@ -43,8 +43,12 @@ pub const NET_MAX: usize = 64;
 pub const READS_MAX: usize = 32;
 /// Patterns in `"ipc"`, at most.
 pub const IPC_MAX: usize = 32;
-/// Flags in `"saveFlags"`, at most.
+/// Flags in `"saveFlags"`, at most, unless `"saveFlagsMax"` raises it.
 pub const SAVE_FLAGS_MAX: usize = 256;
+/// The most `"saveFlagsMax"` may raise it to. All of a mod's flags are one stored value (its `storage.save` data's
+/// empty key), which may be 256 KB at most ([`crate::storage::VALUE_BYTES`]): 1024 flags of the longest id and value
+/// are 81 KB, and the inspector's answer listing them (`inspectSaveFlags`), one value too, about 180 KB.
+pub const SAVE_FLAGS_CEILING: usize = 1024;
 /// The most bytes of a save flag's id.
 pub const SAVE_FLAG_ID: usize = 64;
 /// Theme files one mod declares (`"themes"`), at most.
@@ -143,6 +147,9 @@ pub struct SaveFlag {
     pub min: i64,
     /// Its highest (a switch's 1; a counter's 2147483647 when not given).
     pub max: i64,
+    /// `shared = true`: the mods joined to this one by a dependency (either way) read and write it too, through
+    /// `save.flags.of(<this mod's id>)` ([`crate::storage::flags_joined`]); `false`, the mod's alone.
+    pub shared: bool,
 }
 
 /// How a system mod starts (its manifest's `"system"`; the build's table has the same).
@@ -222,6 +229,9 @@ pub struct ModManifest {
     pub saves: Saves,
     /// Its declared settings, in `mod.toml`'s order.
     pub settings: Vec<SettingSpec>,
+    /// `"saveFlagsMax"`: how many save flags it may declare, raised past [`SAVE_FLAGS_MAX`] (up to
+    /// [`SAVE_FLAGS_CEILING`]); `None` when not given.
+    pub save_flags_max: Option<usize>,
     /// Its declared save flags, in `mod.toml`'s order.
     pub save_flags: Vec<SaveFlag>,
     /// The language its texts are in when it has no other (`"USen"`).
@@ -861,8 +871,17 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             }
         }
     }
+    let save_flags_max = match root.get("saveFlagsMax") {
+        None => None,
+        Some(v) => match v.as_u64().and_then(|n| usize::try_from(n).ok()) {
+            Some(n) if (SAVE_FLAGS_MAX..=SAVE_FLAGS_CEILING).contains(&n) => Some(n),
+            _ => {
+                return bad("saveFlagsMax", format!("a whole number from {SAVE_FLAGS_MAX} to {SAVE_FLAGS_CEILING}"));
+            }
+        },
+    };
     let save_flags = match root.get("saveFlags") {
-        Some(v) => read_save_flags(v, asks(Permission::Storage))?,
+        Some(v) => read_save_flags(v, asks(Permission::Storage), save_flags_max)?,
         None => Vec::new(),
     };
     let snapshot = match root.get("snapshot") {
@@ -954,6 +973,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         multiplayer,
         saves,
         settings,
+        save_flags_max,
         save_flags,
         default_language,
         game_languages,
@@ -1083,11 +1103,24 @@ fn whole32(v: &J) -> Option<i64> {
 }
 
 /// `"saveFlags"`: the mod's own flags kept with the save slot (spec 9.6; `docs/modding/storage.md#save-flags`).
-fn read_save_flags(v: &J, storage: bool) -> Result<Vec<SaveFlag>, ManifestError> {
+/// `max`: its `"saveFlagsMax"`, when given.
+fn read_save_flags(v: &J, storage: bool, max: Option<usize>) -> Result<Vec<SaveFlag>, ManifestError> {
     let f = "saveFlags";
     let Some(a) = v.as_array() else { return bad(f, "not an array") };
-    if a.len() > SAVE_FLAGS_MAX {
-        return bad(f, format!("more than {SAVE_FLAGS_MAX} flags"));
+    match max {
+        None if a.len() > SAVE_FLAGS_MAX => {
+            return bad(
+                f,
+                format!(
+                    "{} flags, more than {SAVE_FLAGS_MAX} (raise \"saveFlagsMax\", up to {SAVE_FLAGS_CEILING})",
+                    a.len()
+                ),
+            );
+        }
+        Some(n) if a.len() > n => {
+            return bad(f, format!("{} flags, more than its \"saveFlagsMax\" ({n})", a.len()));
+        }
+        _ => {}
     }
     let mut out = Vec::with_capacity(a.len());
     for x in a {
@@ -1134,7 +1167,12 @@ fn read_save_flags(v: &J, storage: bool) -> Result<Vec<SaveFlag>, ManifestError>
                 None => return bad(f, format!("\"{id}\": its default is a whole number from {min} to {max}")),
             },
         };
-        out.push(SaveFlag { id: id.to_owned(), kind, default, min, max });
+        let shared = match x.get("shared") {
+            None => false,
+            Some(J::Bool(b)) => *b,
+            Some(_) => return bad(f, format!("\"{id}\": \"shared\" is true or false")),
+        };
+        out.push(SaveFlag { id: id.to_owned(), kind, default, min, max, shared });
     }
     if let Some(t) = twice(out.iter().map(|x| x.id.as_str())) {
         return bad(f, format!("the id \"{}\" twice", short(t, 80)));
@@ -1461,6 +1499,29 @@ mod tests {
         let ok = m(",\"permissions\":[\"storage\"],\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"},{\"id\":\"n\",\"kind\":\"counter\",\"min\":5,\"max\":9}]").unwrap();
         assert_eq!(ok.save_flags[1].default, 5, "the nearer end when 0 is outside");
         assert_eq!(m(",\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"}]").unwrap_err().field, "saveFlags");
+    }
+
+    /// 256 save flags at most, unless `saveFlagsMax` raises it, up to 1024.
+    #[test]
+    fn save_flags_past_256_with_save_flags_max() {
+        let flags = |n: usize, max: &str| {
+            let list: Vec<String> = (0..n).map(|i| format!("{{\"id\":\"f{i}\",\"kind\":\"switch\"}}")).collect();
+            m(&format!(",\"permissions\":[\"storage\"]{max},\"saveFlags\":[{}]", list.join(",")))
+        };
+        assert_eq!(flags(256, "").unwrap().save_flags.len(), 256);
+        let e = flags(257, "").unwrap_err();
+        assert_eq!(e.field, "saveFlags");
+        assert!(e.to_string().contains("257 flags, more than 256 (raise \"saveFlagsMax\", up to 1024)"), "{e}");
+        let ok = flags(300, ",\"saveFlagsMax\":512").unwrap();
+        assert_eq!((ok.save_flags.len(), ok.save_flags_max), (300, Some(512)));
+        assert_eq!(flags(1024, ",\"saveFlagsMax\":1024").unwrap().save_flags.len(), 1024);
+        let e = flags(513, ",\"saveFlagsMax\":512").unwrap_err();
+        assert!(e.field == "saveFlags" && e.to_string().contains("more than its \"saveFlagsMax\" (512)"), "{e}");
+        for bad in ["1025", "255", "100", "300.5", "-1", "\"512\""] {
+            let e = flags(1, &format!(",\"saveFlagsMax\":{bad}")).unwrap_err();
+            assert!(e.field == "saveFlagsMax" && e.to_string().contains("from 256 to 1024"), "{bad}: {e}");
+        }
+        assert_eq!(flags(3, "").unwrap().save_flags_max, None);
     }
 }
 

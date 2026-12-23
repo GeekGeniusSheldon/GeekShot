@@ -32,12 +32,12 @@ name = "set"
 since = "0.1"
 permission = "storage"
 contexts = ["mod"]
-doc = """Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged."""
+doc = """Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged. A change is told by `save.flagChanged` at the next frame; 1024 changes, every mod's together, wait to be told at most: a set to another value past them is refused (`LimitError`) and nothing changes, so a set that passed is always told."""
 params = [
   { name = "name", type = "string", doc = "The flag's id." },
   { name = "value", type = "int", doc = "The new value: 0 or 1 for a switch; for a counter, within its range." },
 ]
-throws = ["UnknownNameError", "QuotaError", "NewerDataError"]
+throws = ["UnknownNameError", "QuotaError", "NewerDataError", "LimitError"]
 unknown_name = { list = "saveFlags", param = "name" }
 
 [[function]]
@@ -47,3 +47,18 @@ permission = "storage"
 contexts = ["mod"]
 doc = "The ids mod.toml's `saveFlags` declares, in its order."
 returns = { type = "list<string>", doc = "The declared ids, a fresh list." }
+
+[[function]]
+name = "of"
+since = "0.1"
+permission = "storage"
+contexts = ["mod"]
+doc = """Another mod's shared flags: the ones its mod.toml declares with `shared = true`, read and written by name as \
+the mod's own are, in that mod's save data (committed with it, counted in its quota). A mod reaches them when it is \
+joined to that mod by a dependency, either way: that mod names it in `dependencies`, or it names that mod (any kind \
+but `!`). The same handle for the same mod each time. `of` the mod's own id is its own flags, all of them. \
+NotAvailableError while that mod is not loaded in this run: one with code that does not run (off, failed, stopped), \
+one with no code (no `entry`, its content and data alone) that is off."""
+params = [{ name = "id", type = "string", doc = "The mod whose flags: its id (`owner/name`)." }]
+returns = { type = "SaveFlagsOf", doc = "Its shared flags." }
+throws = ["NotAvailableError"]

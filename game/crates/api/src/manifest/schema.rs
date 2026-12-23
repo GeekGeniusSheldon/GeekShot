@@ -551,7 +551,10 @@ fn save_flag() -> J {
                      "description": "switch: 0 or 1; counter: a whole number in its range"},
             "min": int32("(counter) Its lowest, a whole number of 32 bits (0 when not given)"),
             "max": int32("(counter) Its highest, a whole number of 32 bits (2147483647 when not given)"),
-            "default": int32("Its value until set: within its range (0 when that is in it, else the nearer end)")
+            "default": int32("Its value until set: within its range (0 when that is in it, else the nearer end)"),
+            "shared": {"type": "boolean", "description":
+                "true: the mods joined to this one by a dependency (either way) read and write it too, through \
+                 save.flags.of(this mod's id); false or left out, the mod's alone"}
         },
         "if": {"properties": {"kind": {"const": "switch"}}},
         "then": {"properties": {"min": false, "max": false}}
@@ -642,6 +645,9 @@ fn rules() -> J {
         {"if": lists_hold(json!({"const": "ipc"})), "then": {"required": ["ipc"]}},
         {"if": not_empty("reads"), "then": {"allOf": [{"required": ["runtime"]}, lists_hold(json!({"const": "settings.read"}))]}},
         {"if": lists_hold(json!({"const": "settings.read"})), "then": not_empty("reads")},
+        // (past SAVE_FLAGS_MAX only with saveFlagsMax; how many it allows then is the reader's to say)
+        {"if": {"not": {"required": ["saveFlagsMax"]}},
+         "then": {"properties": {"saveFlags": {"maxItems": SAVE_FLAGS_MAX}}}},
         {"if": not_empty("saveFlags"), "then": lists_hold(json!({"const": "storage"}))},
         // (no multiplayer is local)
         {"if": {"properties": {"multiplayer": {"const": "local"}}},
@@ -872,8 +878,15 @@ fn properties() -> J {
         ),
         (
             "saveFlags",
-            json!({"type": "array", "maxItems": SAVE_FLAGS_MAX, "items": save_flag(), "description":
-                "The mod's own save flags, at most 256. Needs storage. Kept with the save slot in storage.save"}),
+            json!({"type": "array", "maxItems": super::SAVE_FLAGS_CEILING, "items": save_flag(), "description":
+                format!("The mod's own save flags, at most {SAVE_FLAGS_MAX} (saveFlagsMax raises it, up to \
+                         {c}). Needs storage. Kept with the save slot in storage.save", c = super::SAVE_FLAGS_CEILING)}),
+        ),
+        (
+            "saveFlagsMax",
+            json!({"type": "integer", "minimum": SAVE_FLAGS_MAX, "maximum": super::SAVE_FLAGS_CEILING, "description":
+                format!("How many save flags the mod may declare, raised past {SAVE_FLAGS_MAX} (up to \
+                         {c}: all of them are one stored value, 256 KB at most)", c = super::SAVE_FLAGS_CEILING)}),
         ),
         (
             "defaultLanguage",

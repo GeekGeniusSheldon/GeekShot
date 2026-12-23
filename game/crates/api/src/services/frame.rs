@@ -17,7 +17,7 @@ impl Services {
     /// and every event, in the events' order (`frame` 0, `storage.save.loaded` 1, `update` 2, the items' and actors'
     /// 3 to 11, `settings.changed` 12, `settings.readChanged` 13, `permissions.changed` 14, the actions' and the pointer's 15 to 17,
     /// the game's
-    /// moments 20 to 24, the system modules' 25 to 27), the filters at their points, the together step (calls between mods, their events and
+    /// moments 20 to 24, the system modules' 25 to 27, the save flags' changes 48), the filters at their points, the together step (calls between mods, their events and
     /// registries, the network's and the workers' deliveries), the writes asked this frame, and the frame's end (the
     /// rules' tables, the world's answers,
     /// the placed sounds, the passes and the world layer published). `dt`: the frame's seconds. The loader's own
@@ -93,6 +93,8 @@ impl Services {
         game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
         // (the Progress pages' values, while the menu is open with the Debug tools on; order 44)
         game_sites::cost_step!("services.progress_host", self.progress_host_step(main, scripts));
+        // (storage.save.flagChanged at 48)
+        game_sites::cost_step!("services.save_flags", self.save_flags_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

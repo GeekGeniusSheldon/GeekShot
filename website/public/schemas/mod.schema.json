@@ -179,6 +179,22 @@
     },
     {
       "if": {
+        "not": {
+          "required": [
+            "saveFlagsMax"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "saveFlags": {
+            "maxItems": 256
+          }
+        }
+      }
+    },
+    {
+      "if": {
         "properties": {
           "saveFlags": {
             "minItems": 1
@@ -1282,7 +1298,7 @@
       ]
     },
     "saveFlags": {
-      "description": "The mod's own save flags, at most 256. Needs storage. Kept with the save slot in storage.save",
+      "description": "The mod's own save flags, at most 256 (saveFlagsMax raises it, up to 1024). Needs storage. Kept with the save slot in storage.save",
       "items": {
         "if": {
           "properties": {
@@ -1321,6 +1337,10 @@
             "maximum": 2147483647,
             "minimum": -2147483648,
             "type": "integer"
+          },
+          "shared": {
+            "description": "true: the mods joined to this one by a dependency (either way) read and write it too, through save.flags.of(this mod's id); false or left out, the mod's alone",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1335,8 +1355,14 @@
         },
         "type": "object"
       },
-      "maxItems": 256,
+      "maxItems": 1024,
       "type": "array"
+    },
+    "saveFlagsMax": {
+      "description": "How many save flags the mod may declare, raised past 256 (up to 1024: all of them are one stored value, 256 KB at most)",
+      "maximum": 1024,
+      "minimum": 256,
+      "type": "integer"
     },
     "saves": {
       "default": "shared",

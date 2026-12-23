@@ -421,6 +421,11 @@
       return native.setEnabled(modId("setEnabled()", id), on);
     },
     reload(id) { inMod("reload()"); return native.reload(modId("reload()", id)); },
+    inspectSaveFlags(id) { inMod("inspectSaveFlags()"); return deepFreeze(native.inspectSaveFlags(modId("inspectSaveFlags()", id))); },
+    setSaveFlag(id, name, value) {
+      inMod("setSaveFlag()");
+      return native.setSaveFlag(modId("setSaveFlag()", id), text("longshot/mods setSaveFlag()", name, "the flag's id"), value);
+    },
     running(id) { inMod("running()"); return native.running(text("longshot/mods running()", id, "the mod's id")); },
     caller() { inMod("caller()"); return native.caller(); },
     load,

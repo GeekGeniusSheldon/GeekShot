@@ -2978,6 +2978,37 @@ fn a_content_mod_s_item_is_declared_its_outputs_served_and_its_name_resolves() {
     l.start(&main, &mut services);
     assert_eq!(services.content_resolve(&ModId::new("other/mod"), "mooki/boots:boots"), Some(name));
     assert_eq!(l.rows()[l.row("mooki/boots").unwrap()].state, State::Content);
+    // (loaded with no code: it never runs, and the services count it loaded in this run, its save flags reached)
+    assert!(!services.runs(&id), "no code runs");
+    assert!(services.loaded_in_run(&id), "the loader told the services it is loaded");
+}
+
+/// A mod with no code that declares save flags (a campaign's data-only root) never starts: at the game's start the
+/// loader counts it loaded with its storage opened at its manifest's version, before any mod reaches its flags, so a
+/// slot a newer version of it wrote is refused as a running mod's is. One with no flags has no store.
+#[test]
+fn a_mod_with_no_code_that_declares_save_flags_has_its_storage_opened_at_its_version() {
+    let disk = Arc::new(MemDisk::new());
+    let toml = |id: &str, more: &str| {
+        format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1.2.0\"\napi = \"0.3\"\nmultiplayer = \"all\"\n{more}")
+    };
+    let flags = "permissions = [\"storage\"]\n\n[[saveFlags]]\nid = \"doorOpen\"\nkind = \"switch\"\nshared = true\n";
+    disk.put("/p/mods/c/root/mod.toml", toml("c/root", flags));
+    disk.put("/p/mods/c/plain/mod.toml", toml("c/plain", ""));
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"c/root\",\"granted\":[\"storage\"]},{\"id\":\"c/plain\",\"granted\":[]}]}",
+    );
+    let mut l = Loader::new(config(&disk, &[]));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    for id in ["c/root", "c/plain"] {
+        assert_eq!(l.rows()[l.row(id).unwrap()].state, State::Content, "{id}");
+        assert!(services.loaded_in_run(&ModId::new(id)), "{id}");
+    }
+    assert_eq!(services.storage.borrow().attached_at("c/root"), Some(Version::new(1, 2, 0)));
+    assert_eq!(services.storage.borrow().attached_at("c/plain"), None, "no flags: no store");
 }
 
 #[test]

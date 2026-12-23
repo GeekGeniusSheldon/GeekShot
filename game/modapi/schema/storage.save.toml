@@ -23,3 +23,18 @@ phase = "acquire"
 order = 1
 payload = "SaveLoaded"
 doc = """The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. Saving preserves the working data, so the event only reports loads and playthrough changes."""
+
+[[event]]
+name = "flagChanged"
+since = "0.1"
+permission = "storage"
+phase = "acquire"
+order = 48
+scope = "mod"
+payload = "SaveFlagChange"
+filter = "SaveFlagFilter"
+doc = """A save flag was set to another value: told to the mod whose flag it is, and for a shared flag to the mods \
+joined to it (those `of` lets reach it), one event a change in the order they were set. A flag set before this event \
+in a frame (in `update`, by an event or a timer before it) is told that frame; one set after, the next. A set to the \
+value it has tells nothing. Not told when the data becomes another slot's or none (a load, a new game, the title \
+screen): `storage.save.loaded` says that, and the changes not told yet are dropped with the data."""

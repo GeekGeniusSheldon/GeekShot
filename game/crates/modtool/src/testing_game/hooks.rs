@@ -81,17 +81,22 @@ fn f32_of(v: Option<&J>, or: f32) -> f32 {
 
 /// A save slot's store file of the mod's, on the fake game's disk (`<user>/modstore/save/default/slot_NN/`).
 fn slot_path(g: &Game, slot: i64) -> std::path::PathBuf {
+    slot_path_of(&g.id, slot)
+}
+
+/// Mod `id`'s file of save slot `slot`.
+fn slot_path_of(id: &str, slot: i64) -> std::path::PathBuf {
     super::disk::TestDisk::user()
         .join("modstore")
         .join("save")
         .join("default")
         .join(format!("slot_{slot:02}"))
-        .join(api::storage::file_name(&g.id))
+        .join(api::storage::file_name(id))
 }
 
-fn slot_file(g: &Game, slot: i64) -> Option<J> {
+fn slot_file_of(g: &Game, id: &str, slot: i64) -> Option<J> {
     use api::disk::Disk;
-    let b = g.disk.read(&slot_path(g, slot), 64 << 20).ok()?;
+    let b = g.disk.read(&slot_path_of(id, slot), 64 << 20).ok()?;
     serde_json::from_slice(&b).ok()
 }
 
@@ -1651,7 +1656,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 if let Some(s) = services {
                     s.storage.borrow().wait_written(5_000_000_000);
                 }
-                return Ok(slot_file(g, slot).and_then(|f| f.get("data").cloned()).unwrap_or(J::Null));
+                return Ok(slot_file_of(g, &g.id, slot).and_then(|f| f.get("data").cloned()).unwrap_or(J::Null));
             }
             let (Some(s), Some(main)) = (services, main) else { return Ok(J::Null) };
             let st = s.storage.borrow();
@@ -1663,6 +1668,21 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 }
             }
             Ok(J::Object(out))
+        }
+        "storedFlags" => {
+            // (the save flags as stored, the data's entry of the empty key: the playthrough's, or with a slot that slot's
+            // file's; the tested mod's, or another's by its id)
+            let id = a["mod"].as_str().map_or_else(|| g.id.clone(), str::to_owned);
+            if let Some(slot) = a["slot"].as_i64() {
+                if let Some(s) = services {
+                    s.storage.borrow().wait_written(5_000_000_000);
+                }
+                let flags = slot_file_of(g, &id, slot).and_then(|f| f.get("data").and_then(|d| d.get("").cloned()));
+                return Ok(flags.filter(J::is_object).unwrap_or_else(|| json!({})));
+            }
+            let (Some(s), Some(main)) = (services, main) else { return Ok(json!({})) };
+            let flags = s.storage.borrow().flags_stored(main, &id).unwrap_or_default();
+            Ok(J::Object(flags.into_iter().map(|(n, v)| (n, json!(v))).collect()))
         }
         "claims" => {
             let Some(s) = services else { return Ok(json!({})) };

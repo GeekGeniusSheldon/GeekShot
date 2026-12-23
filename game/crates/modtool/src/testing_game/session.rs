@@ -711,7 +711,16 @@ impl Session {
             }
             self.game.borrow_mut().sites = sites;
         }
-        self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
+        // (a mod with no entry is loaded with no code, as the loader's: its content and data, nothing started, not
+        // running: `Services::loaded_in_run` says it is loaded)
+        if loads_without_code(&id, &manifest) {
+            self.services.loaded_without_code_one(&self.main, &id, true);
+            // (its test is the only code that acts as it: the test's calls hold its grants, as a mod's own would)
+            self.services.perms.get_mut().started(id.as_str(), grants.clone());
+            self.started_without_code(&id, &manifest, &grants);
+        } else {
+            self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
+        }
         // (the stores see the game's phase as it is: the session's new game set it before any mod started, and a
         // later start in the session (turnOn) is a restart in the same playthrough, so a restart in play does not end
         // the playthrough)
@@ -853,6 +862,13 @@ impl Session {
         let system = id.as_str().starts_with("system/");
         self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), system);
         self.services.set_mod_root(id, Some(root.clone()));
+        // (its manifest before its content stage, as the loader has it)
+        self.services.set_manifest(id, Some(Arc::clone(m)));
+        // (one with no code: loaded, as the loader's, not running)
+        if loads_without_code(id, m) {
+            self.services.loaded_without_code_one(&self.main, id, true);
+            return Side::Running;
+        }
         self.services.mod_starting(&self.main, id, m, &Grants::from_names(names.iter().copied()), system);
         for (key, json) in settings {
             self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
@@ -889,6 +905,15 @@ impl Session {
         }
         if !stops.is_empty() {
             self.reap();
+        }
+        // (one with no code has no script to stop: it is not loaded any more)
+        for id in &stops {
+            if let Some(a) = self.game.borrow_mut().added.iter_mut().find(|a| a.id == id.as_str())
+                && loads_without_code(id, &a.manifest)
+            {
+                self.services.loaded_without_code_one(&self.main, id, false);
+                a.side = Side::Stopped("the test stopped it".into());
+            }
         }
         super::beside::stand_in_asks(&self.main, &mut self.services, &self.game);
         let answers = std::mem::take(&mut self.game.borrow_mut().answers);
@@ -947,10 +972,27 @@ impl Session {
         g.reloads += 1;
     }
 
+    /// The tested mod with no code, whose test acts as it: what a mod's start gives its storage
+    /// (`Services::mod_starting`), which it never has. The save's moments are followed (a save keeps what its test
+    /// wrote, a load reads it again), and granted `storage` its store is opened at its manifest's version (a newer
+    /// version's data refused), whether or not it declares save flags.
+    fn started_without_code(&mut self, id: &ModId, manifest: &ModManifest, grants: &Grants) {
+        let storage = self.services.storage.get_mut();
+        storage.watch(&self.main);
+        if grants.holds(api::bindings::Permission::Storage) {
+            storage.attach(&self.main, id.as_str(), manifest.version);
+        }
+    }
+
     fn stop_mod(&mut self, why: &str) {
         let id = ModId::new(self.game.borrow().id.as_str());
         self.scripts.stop(&self.main, &id, why);
         self.reap();
+        // (one with no code: not loaded any more, its test's grants gone)
+        if self.services.loaded_in_run(&id) && !self.services.runs(&id) {
+            self.services.loaded_without_code_one(&self.main, &id, false);
+            self.services.perms.get_mut().gone(id.as_str());
+        }
     }
 
     /// The player's switch off (`turnOff()`), as the loader makes it: `stopping` to each running mod beside it that
@@ -1141,4 +1183,10 @@ fn level_name(l: LogLevel) -> &'static str {
         LogLevel::Warn => "warn",
         LogLevel::Error => "error",
     }
+}
+
+/// Whether the loader loads this mod with no code (its `Content` row): no entry, and not one of the built-in Rust mods
+/// (those run with no entry). Such a mod never runs; `Services::loaded_in_run` counts it loaded.
+fn loads_without_code(id: &ModId, m: &ModManifest) -> bool {
+    m.entry.is_none() && !crate::native::registry().iter().any(|n| n.manifest().id == id.as_str())
 }

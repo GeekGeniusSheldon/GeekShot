@@ -1175,6 +1175,9 @@
       storedData(scope, slot) {
         return call("storedData", { scope, slot: slot ?? null });
       },
+      storedFlags(slot, mod) {
+        return call("storedFlags", { slot: slot ?? null, mod: mod ?? null });
+      },
       get claims() { return call("claims"); },
       claimHeldBy(claim, mod) {
         call("claimHeldBy", { claim, mod: mod ?? null });

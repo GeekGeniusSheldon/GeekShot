@@ -476,6 +476,33 @@ export default {
     assert.equal(game.ui.query({ kind: "Pressable", label: "Reload" }), null, "no Reload for a stand-in, which is no folder mod");
   },
 
+  "its save flags in the mod's pane, their values, and each set from there as the mod's own set would": async (game, assert) => {
+    game.addMod("test/keeper");
+    await open(game);
+    await choose(game, 0);
+    assert.ok(!windowText(game).includes("Its save flags"), "none for a mod that declares none");
+    await choose(game, 1);
+    const text = windowText(game);
+    for (const part of ["Its save flags", "met", "switch", "kills (shared)", "0 to 9"])
+      assert.ok(text.includes(part), `${part}: ${text}`);
+    assert.equal(game.ui.query({ kind: "Pressable", label: "-1" }), null, "a counter at its lowest: no -1");
+    await pressButton(game, "+1");
+    await pressButton(game, "Set");
+    await nextRead(game);
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), { kills: 1, met: 1 });
+    assert.ok(button(game, "Clear") && button(game, "-1"), "the switch set, the counter above its lowest");
+    // (two presses between two of the pane's reads: each steps from the value as it is pressed, not the read's)
+    await pressButton(game, "+1");
+    await pressButton(game, "+1");
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), { kills: 3, met: 1 });
+    await nextRead(game);
+    await pressButton(game, "-1");
+    await pressButton(game, "Clear");
+    await nextRead(game);
+    assert.deepEqual(game.storedFlags(undefined, "local/keeper"), { kills: 2, met: 0 });
+    assert.ok(button(game, "Set"), "the switch cleared");
+  },
+
   "Restart for a mod stopped by its faults, and the card counts it": async (game, assert) => {
     const mod = game.fakeMod("mooki/heart-hud", {});
     await game.frames(1);

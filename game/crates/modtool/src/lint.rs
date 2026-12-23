@@ -329,6 +329,19 @@ pub(crate) fn lint(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
             "the owner \"local\" is for mods never published: a release goes out under your own name",
         );
     }
+    if manifest.save_flags.len() > api::manifest::SAVE_FLAGS_MAX {
+        report.add(
+            Severity::Hint,
+            "manifest.saveFlags",
+            Some(m.file_name()),
+            format!(
+                "{} save flags (raised past {} by \"saveFlagsMax\"): all of them are one stored value, written whole \
+                 at each set; keep to the ones the mod needs",
+                manifest.save_flags.len(),
+                api::manifest::SAVE_FLAGS_MAX
+            ),
+        );
+    }
     sources_lint(m, manifest, shipped, report);
     package(m, shipped, report);
 }
@@ -1049,6 +1062,26 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         assert!(has(&of(json!({"minNightly": 1748, "dependencies": ["longshot < 9.0.0"]})), &says));
         assert!(!has(&of(json!({"minNightly": 1748, "dependencies": ["longshot >= 4.3.0"]})), &["minNightly"]));
         assert!(!has(&of(json!({"dependencies": ["longshot >= 4.3.0"]})), &["minNightly"]));
+    }
+
+    #[test]
+    fn save_flags_raised_past_256_are_a_hint() {
+        let flags = |n: usize| -> Vec<serde_json::Value> {
+            (0..n).map(|i| json!({"id": format!("f{i}"), "kind": "switch"})).collect()
+        };
+        let s = test_mod(
+            "lint-flags",
+            json!({"permissions": ["storage"], "saveFlagsMax": 512, "saveFlags": flags(300)}),
+            &[("main.js", "import { save } from \"longshot/storage\";\nsave.flags.get(\"f0\");\n")],
+        );
+        let l = lint_of(s.path());
+        assert!(has(&l, &["hint", "300 save flags (raised past 256 by \"saveFlagsMax\")"]), "{l:#?}");
+        let s = test_mod(
+            "lint-flags-few",
+            json!({"permissions": ["storage"], "saveFlags": flags(3)}),
+            &[("main.js", "import { save } from \"longshot/storage\";\nsave.flags.get(\"f0\");\n")],
+        );
+        assert!(!lint_of(s.path()).iter().any(|x| x.contains("save flags (raised")));
     }
 
     #[test]

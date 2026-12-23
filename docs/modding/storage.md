@@ -149,22 +149,99 @@ if (!save.flags.get("metSaria")) save.flags.set("metSaria", 1);
 save.flags.set("kills", Math.min(999, save.flags.get("kills") + 1));
 ```
 
-- **Declared**: at most 256, each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`) and a `kind`: `switch` (0 or 1)
+- **Declared**: at most 256 (`saveFlagsMax` raises it, [below](#more-than-256-save-flags)), each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`) and a `kind`: `switch` (0 or 1)
   or `counter` (a whole number from `min` to `max`, 0 to 2147483647 when not given, within 32 bits). `default` is
   what a flag never set reads (0, or the end of its range nearer to 0). A mod with `saveFlags` needs `storage`. A rule
-  broken refuses the manifest, naming `saveFlags`.
+  broken refuses the manifest, naming `saveFlags`. `shared = true` lets the mods joined to it reach it
+  ([below](#shared-save-flags)).
 - **`get(id)`** reads the value, **`set(id, value)`** changes it at once (a value outside its kind or range is
   `ArgumentError` and nothing changes; an id mod.toml does not declare is `UnknownNameError`), **`has(id)`** says
   whether it is declared, **`names()`** lists the ids in mod.toml's order.
 - **They are part of `save`.** They follow the same save snapshots, reloads, slot copies, quota and version checks (`NewerDataError`). On the title screen they read their defaults. `save.keys()` omits them. On disk they are stored under the reserved empty key, with each set flag listed by ID (`"":{"kills":12,"metSaria":1}`).
 - A value stored outside a flag's range now (a later version narrowed it) reads its default; a stored flag mod.toml no
   longer declares is kept as it is.
-- **Only the mod reads them.** The game's own code never sees them. A flag the game itself reads for the session is a
+- **Only the mod reads them** (and, a [shared](#shared-save-flags) one, the mods joined to it). The game's own code never sees them. A flag the game itself reads for the session is a
   content module's [`flag`](content.md#flags); one it must also keep in its save (a new chest that remembers it was
   opened) changes the save's layout and is not built
   ([docs/dev/reference/content.md](../dev/reference/content.md#new-flags-in-the-games-list)).
 
-In the fake game, `game.storedFlags(slot?)` shows them as stored (the playthrough's, or a slot's committed ones).
+### More than 256 save flags
+
+A mod that keeps more (a campaign's root, whose story is told in flags) says how many it may declare, up to 1024:
+
+```toml
+saveFlagsMax = 600
+```
+
+Without it, more than 256 refuses the manifest (`saveFlags: 300 flags, more than 256 (raise "saveFlagsMax", up to
+1024)`); with it, more than its number does, and a number outside 256 to 1024 is refused naming `saveFlagsMax`. It
+needs no other permission: the flags are counted in the mod's own `save` quota. `mod check` hints at it, and
+Longshot's inspector says it in the mod's pane ("Its save flags: 600 (raised past 256)").
+
+**Why 1024**: all of a mod's flags are one stored value, the object of its `save` data's empty key, and one value
+holds 256 KB at most: past it, the slot's file would be refused as it is read again. 1024 flags of the longest id
+(64 bytes) and value are 81 KB, and the inspector's answer listing them, one value too, about 180 KB. A raise of the
+ceiling (`api::manifest::SAVE_FLAGS_CEILING`) keeps both under 256 KB (`api::storage::VALUE_BYTES`), or stores and
+lists the flags in parts. Whatever the count, a `set` never stores past 256 KB: the members of an earlier version's
+flags (kept for it) are dropped first, and past it still the set is `QuotaError` and nothing changes. Each `get`
+reads the flags once for each stored text, not at every call.
+
+### Shared save flags
+
+A flag declared `shared = true` is reached by the mods joined to its mod by a dependency, either way: the mods it names
+in `dependencies`, and the mods that name it (any kind but `!`). A family of mods keeps one set of flags so: a story
+mod declares them, and the systems it depends on (or the add-ons that depend on it) read and set them by its id. The
+flags stay that mod's, in its save data and its quota; a flag it keeps to itself (no `shared`) is reached by it alone.
+
+```toml
+# the story mod (owner/story), which depends on owner/quests
+dependencies = ["owner/quests >= 1.0"]
+
+[[saveFlags]]
+id = "SmithDone"
+kind = "switch"
+shared = true
+```
+
+```js
+// owner/quests: the story depends on it, so it starts first, while the story does not run yet (`of` at the top
+// level would be NotAvailableError): it listens at once, and takes the handle when it acts, from a callback
+import log from "longshot/log";
+import { save } from "longshot/storage";
+import { frame } from "longshot/game";
+save.flagChanged.on(({ name, value }) => log.info(`${name}: ${value}`), { mod: "owner/story" });
+const done = frame.on(() => {
+  let story;
+  try { story = save.flags.of("owner/story"); } catch { return; }   // (NotAvailableError: not running yet, next frame)
+  if (!story.get("SmithDone")) story.set("SmithDone", 1);
+  done.off();
+});
+```
+
+A dependency starts before the mods that depend on it, so a system reaches its story's flags from a callback (a game
+event, a call), never at its top level; the other way (the story reaching a dependency's) works at once.
+
+- **`of(id)`** gives that mod's `SaveFlagsOf`: `get`, `set`, `has` and `names` as `save.flags` has them, over its
+  shared flags (`of` the mod's own id: all of its own). The same handle for the same mod each time. A mod not joined
+  to it is refused (`PermissionError`); while that mod is not loaded in this run its flags are not reached
+  (`NotAvailableError`, at `of` and at each call); a flag it does not share is as one it does not declare
+  (`UnknownNameError`). **Loaded in this run** is one rule: a mod with code (an `entry`) while it runs, so not once
+  it is off, has failed or stopped; a mod with no code (no `entry`: its content and data alone, a campaign's data-only
+  root) while it is on, since it never runs. Its flags are told to the mods joined to it (it has no code to tell),
+  and its data is judged against its version as a running mod's is: a slot that a newer version of it wrote is
+  `NewerDataError` to them, and is kept as it is.
+- **`save.flagChanged`** tells a set to another value: to the flag's mod, and for a shared flag to the mods joined to
+  it, `{ frame, mod, name, value, previous }`, one event a change in the order they were set. A filter keeps a
+  listener to one mod's flags (`mod`), one flag (`name`), or both. A flag set before the event in a frame (in
+  `update`) is told that frame, one set after it the next. Not told when the data becomes another slot's or none:
+  `save.loaded` says that, and changes not told yet are dropped with the data. 1024 changes, every mod's together,
+  wait to be told at most: a set to another value past them is refused (`LimitError`, nothing changed), so every set
+  that passed is told; a mod that sets more in one frame goes on at the next.
+- Longshot's inspector shows each mod's save flags and their values, and sets one (`inspectSaveFlags`,
+  `setSaveFlag`: [system mods](system-mods.md)).
+
+In the fake game, `game.storedFlags(slot?, mod?)` shows them as stored (the playthrough's, or a slot's committed ones;
+the tested mod's, or another mod's by its id).
 
 ## A mod's own save folder
 

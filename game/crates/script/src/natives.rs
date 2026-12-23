@@ -180,6 +180,8 @@ pub static NATIVES: &[NativeSpec] = &[
     tg("restart", 1, false, restart),
     tg("setEnabled", 2, false, set_enabled),
     tg("reload", 1, false, reload),
+    tg("inspectSaveFlags", 1, false, inspect_save_flags),
+    tg("setSaveFlag", 3, false, set_save_flag),
 ];
 
 /// Components a flush renders at most under the fake host (`mod test`), 0 in the game: there a flush renders for 2 ms of
@@ -302,6 +304,16 @@ fn restart(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value
 /// `setEnabled(id, on)`: a mod's switch, as the Mods tab's.
 fn set_enabled(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
     s.inspect_set_enabled(cx, args)
+}
+
+/// `inspectSaveFlags(id)`: a mod's save flags and their values, for the inspector.
+fn inspect_save_flags(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.inspect_save_flags(cx, args)
+}
+
+/// `setSaveFlag(id, name, value)`: a running mod's save flag set from the inspector.
+fn set_save_flag(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.inspect_set_save_flag(cx, args)
 }
 
 /// `reload(id)`: a folder script mod reloaded from its files.

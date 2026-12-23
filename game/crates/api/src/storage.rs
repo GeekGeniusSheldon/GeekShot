@@ -91,6 +91,35 @@ pub const VALUE_DEPTH: usize = 64;
 
 const FLAGS_KEY: &str = "";
 
+/// The save flags' changes kept for `storage.save.flagChanged` until the services tell them (at the next acquire phase),
+/// at most: a set that would change a value past them is refused (`LimitError`, nothing changed), as the other queues'
+/// adds are, so an accepted set is always told.
+pub const FLAG_CHANGES: usize = 1024;
+
+/// A save flag set to another value (`storage.save.flagChanged`'s, the services tell it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagChange {
+    /// The mod whose flag it is (its declaration's).
+    pub owner: String,
+    /// The flag's id.
+    pub name: String,
+    /// Its value now.
+    pub value: i64,
+    /// Its value before.
+    pub previous: i64,
+}
+
+/// Whether `other` may reach `owner`'s shared save flags (`save.flags.of(owner)`): joined to it by a dependency, either
+/// way (`owner` names `other` in `"dependencies"`, or `other` names `owner`), of any kind but `!` (incompatible). The
+/// one place this is decided.
+#[must_use]
+pub fn flags_joined(owner: &ModManifest, other: &ModManifest) -> bool {
+    let names = |m: &ModManifest, id: &str| {
+        m.dependencies.iter().any(|d| d.kind != crate::manifest::DepKind::Incompatible && d.id == id)
+    };
+    names(owner, &other.id) || names(other, &owner.id)
+}
+
 /// A mod's settings of a scope not read or written: the scope's file is refused (a newer version's), kept as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused;
@@ -432,9 +461,15 @@ impl Data {
     }
 }
 
+/// The save flags' object read (by id), with the stored text it was read from (`None`: the data has none).
+type FlagsRead = (Option<Arc<str>>, Arc<BTreeMap<String, f64>>);
+
 #[derive(Debug, Clone, Default)]
 struct ScopeData {
     d: Data,
+    /// (save) The save flags' object as last read, with the stored text it was read from: read again only when the
+    /// data's own text is another (a set, a load, another slot's), so a `get` does not read every flag again.
+    flags_read: Option<FlagsRead>,
     /// `NewerDataError`: its file is a newer version's (or format's), kept as it is and never written: (why, version).
     refused: Option<(String, String)>,
     dirty: bool,
@@ -896,6 +931,8 @@ struct Inner {
     title_seen: bool,
     loaded_pending: bool,
     loaded_slot: Option<i32>,
+    /// The save flags set to another value since the services last told them (`take_flag_changes`).
+    flag_changes: VecDeque<FlagChange>,
     save_serial: u32,
     playthrough_start: u64,
     slot_changes: VecDeque<SlotChange>,
@@ -1361,6 +1398,8 @@ impl Inner {
         self.playthrough_start = self.playthrough_start.max(observed_at);
         self.loaded_pending = true;
         self.loaded_slot = slot;
+        // (the data is another slot's, or none: a change not told yet was the data left's, and `loaded` says the rest)
+        self.flag_changes.clear();
     }
 
     /// Requestless saves normally take their snapshot at close. If a load or title intervenes,
@@ -1571,6 +1610,7 @@ impl Storage {
             title_seen: false,
             loaded_pending: false,
             loaded_slot: None,
+            flag_changes: VecDeque::new(),
             save_serial: 0,
             playthrough_start: 0,
             slot_changes: VecDeque::new(),
@@ -1610,6 +1650,14 @@ impl Storage {
             }
         }
         self.notes.shared.watching.store(true, Ordering::Relaxed);
+    }
+
+    /// The version a mod's store was opened at ([`Self::attach`]): `None` when none was, or when it was only made by a
+    /// read (not judged against a version).
+    #[cfg(test)]
+    pub(crate) fn attached_at(&self, id: &str) -> Option<Version> {
+        let inner = self.lock();
+        inner.find(id).filter(|&k| inner.stores[k].attached).map(|k| inner.stores[k].ver)
     }
 
     /// The game's save notes wanted from now on, with no store open: the undo journal follows the saves' moments for
@@ -1677,6 +1725,8 @@ impl Storage {
                 }
                 inner.loaded_pending = true;
                 inner.loaded_slot = None;
+                // (a flag change of the playthrough left is not told in the new game's: its data starts over)
+                inner.flag_changes.clear();
             }
             let entering = title && !inner.title_was;
             inner.title_was = title;
@@ -1827,14 +1877,28 @@ impl Storage {
 
     // ---- storage.save.flags (ported from untested C) ----
 
-    fn flags_of(c: &ScopeData) -> BTreeMap<String, f64> {
-        let Some(raw) = c.d.map.get(FLAGS_KEY) else { return BTreeMap::new() };
-        match strict_json::parse(raw, strict_json::Rules::VALUE) {
-            Ok(Node { kind: Kind::Object(m), .. }) => {
+    /// The save flags' object of the data, by id (none when it has none or it is not an object), read once for each
+    /// stored text.
+    fn flags_of(c: &mut ScopeData) -> Arc<BTreeMap<String, f64>> {
+        let raw = c.d.map.get(FLAGS_KEY).cloned();
+        if let Some((was, all)) = &c.flags_read {
+            let same = match (was, &raw) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return Arc::clone(all);
+            }
+        }
+        let all = Arc::new(match raw.as_deref().map(|r| strict_json::parse(r, strict_json::Rules::VALUE)) {
+            Some(Ok(Node { kind: Kind::Object(m), .. })) => {
                 m.into_iter().filter_map(|(k, v)| v.as_f64().map(|n| (k, n))).collect()
             }
-            _ => BTreeMap::new(), // (not an object: as none)
-        }
+            _ => BTreeMap::new(), // (none, or not an object: as none)
+        });
+        c.flags_read = Some((raw, Arc::clone(&all)));
+        all
     }
 
     fn flag_value(all: &BTreeMap<String, f64>, f: &SaveFlag) -> i64 {
@@ -1849,7 +1913,7 @@ impl Storage {
         let mut inner = self.lock();
         let k = inner.enter(&self.writer, id, Scope::Save)?;
         let f = m.save_flag(name).ok_or_else(|| flag_unknown(name))?;
-        Ok(Self::flag_value(&Self::flags_of(&inner.stores[k].sc[2]), f))
+        Ok(Self::flag_value(&Self::flags_of(&mut inner.stores[k].sc[2]), f))
     }
 
     /// Whether the manifest declares the flag.
@@ -1872,15 +1936,66 @@ impl Storage {
                 f.id, f.min, f.max
             )));
         }
-        let mut all = Self::flags_of(&inner.stores[k].sc[2]);
+        let mut all = (*Self::flags_of(&mut inner.stores[k].sc[2])).clone();
+        let previous = Self::flag_value(&all, f);
+        if previous != value && inner.flag_changes.len() >= FLAG_CHANGES {
+            return Err(ApiError::limit(format!(
+                "{FLAG_CHANGES} save flag changes are waiting to be told (save.flagChanged, every mod's) this frame: \
+                 \"{}\" is refused and nothing was changed",
+                f.id
+            )));
+        }
         all.insert(f.id.clone(), value as f64);
-        let body: Vec<String> = all
-            .iter()
-            .filter(|(k, _)| k.len() <= crate::manifest::SAVE_FLAG_ID)
-            .map(|(k, v)| format!("{}:{}", json::string(k), *v as i64))
-            .collect();
-        let text = format!("{{{}}}", body.join(","));
-        inner.put(k, Scope::Save, FLAGS_KEY, &text, now)
+        let write = |all: &BTreeMap<String, f64>| {
+            let body: Vec<String> = all
+                .iter()
+                .filter(|(k, _)| k.len() <= crate::manifest::SAVE_FLAG_ID)
+                .map(|(k, v)| format!("{}:{}", json::string(k), *v as i64))
+                .collect();
+            format!("{{{}}}", body.join(","))
+        };
+        let mut text = write(&all);
+        // (one stored value is VALUE_BYTES at most, or the slot's file is refused as it is read again: past it, the
+        // members no flag of the manifest's are dropped, then the set refused. 1024 declared flags, the ceiling, are
+        // 81 KB at most, so only a stored object grown by earlier versions' flags gets here.)
+        if text.len() > VALUE_BYTES {
+            all.retain(|id, _| m.save_flag(id).is_some());
+            text = write(&all);
+        }
+        if text.len() > VALUE_BYTES {
+            return Err(ApiError::new(
+                ErrorClass::Quota,
+                format!(
+                    "{}'s save flags would be {} bytes, past the {VALUE_BYTES} a stored value holds; nothing was changed",
+                    id,
+                    text.len()
+                ),
+            ));
+        }
+        inner.put(k, Scope::Save, FLAGS_KEY, &text, now)?;
+        // (the object as written kept as read, so the next get reads none of it again)
+        all.retain(|k, _| k.len() <= crate::manifest::SAVE_FLAG_ID);
+        all.values_mut().for_each(|v| *v = *v as i64 as f64);
+        let c = &mut inner.stores[k].sc[2];
+        c.flags_read = Some((c.d.map.get(FLAGS_KEY).cloned(), Arc::new(all)));
+        if previous != value {
+            inner.flag_changes.push_back(FlagChange { owner: id.to_owned(), name: f.id.clone(), value, previous });
+        }
+        Ok(())
+    }
+
+    /// The save flags set to another value since the last call, in the order they were set (none from before the
+    /// data last became a slot's: `storage.save.loaded` tells that).
+    pub fn take_flag_changes(&mut self, _main: &MainThread) -> Vec<FlagChange> {
+        self.lock().flag_changes.drain(..).collect()
+    }
+
+    /// The save flags as stored in `id`'s current data: the object of the empty key, by id (the fake game's
+    /// `storedFlags`).
+    pub fn flags_stored(&self, _main: &MainThread, id: &str) -> ApiResult<BTreeMap<String, i64>> {
+        let mut inner = self.lock();
+        let k = inner.enter(&self.writer, id, Scope::Save)?;
+        Ok(Self::flags_of(&mut inner.stores[k].sc[2]).iter().map(|(n, v)| (n.clone(), *v as i64)).collect())
     }
 
     /// The manifest's flags' ids, in its order.
@@ -3395,6 +3510,181 @@ mod tests {
         assert_eq!(s.flag_get(&main, "a/b", &m, "kills").unwrap(), 5);
         assert_eq!(s.flag_set(&main, "a/b", &m, "met", 2).unwrap_err().class, ErrorClass::Argument);
         assert_eq!(s.flag_get(&main, "a/b", &m, "nope").unwrap_err().class, ErrorClass::UnknownName);
+    }
+
+    /// A manifest of `a/b` with `n` counters of 64-byte ids (`saveFlagsMax` as needed).
+    fn many_flags(n: usize) -> ModManifest {
+        let list: Vec<String> =
+            (0..n).map(|i| format!("{{\"id\":\"{i:0>64}\",\"kind\":\"counter\",\"min\":-2147483648}}")).collect();
+        let max = if n > crate::manifest::SAVE_FLAGS_MAX { format!(",\"saveFlagsMax\":{n}") } else { String::new() };
+        let text = format!(
+            "{{\"id\":\"a/b\",\"name\":\"B\",\"version\":\"1.0.0\",\"permissions\":[\"storage\"]{max},\"saveFlags\":[{}]}}",
+            list.join(",")
+        );
+        parse(text.as_bytes(), Reader::Player).unwrap()
+    }
+
+    /// The ceiling's 1024 flags, each set to its longest value: kept, read back, and read again from the slot's
+    /// file, the stored value under the 256 KB one may be.
+    #[test]
+    fn save_flags_up_to_the_ceiling() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let m = many_flags(crate::manifest::SAVE_FLAGS_CEILING);
+        for f in &m.save_flags {
+            s.flag_set(&main, "a/b", &m, &f.id, -2_147_483_648).unwrap();
+        }
+        assert!(m.save_flags.iter().all(|f| s.flag_get(&main, "a/b", &m, &f.id).unwrap() == -2_147_483_648));
+        let stored = s.flags_stored(&main, "a/b").unwrap();
+        assert_eq!(stored.len(), 1024);
+        let bytes = s.lock().stores.iter().find(|st| st.sc[2].d.map.contains_key(FLAGS_KEY)).unwrap().sc[2].d.map
+            [FLAGS_KEY]
+            .len();
+        assert!(bytes < VALUE_BYTES / 3, "{bytes} bytes");
+    }
+
+    /// A set never stores a value past VALUE_BYTES (the slot's file would be refused as it is read again): the
+    /// members no flag of the manifest's are dropped first; still past it, the set is refused and nothing changes.
+    #[test]
+    fn a_save_flag_set_never_stores_past_a_value_s_size() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let m = many_flags(2);
+        // (an object grown by earlier versions' flags, as a slot's file may hold it: past VALUE_BYTES with the set)
+        let old: Vec<String> = (0..3400).map(|i| format!("\"old{i:0>60}\":-2147483648")).collect();
+        let put = |s: &mut Storage, text: String| {
+            let mut inner = s.lock();
+            let k = inner.enter(&s.writer, "a/b", Scope::Save).unwrap();
+            inner.stores[k].sc[2].d.put(FLAGS_KEY, Arc::from(text));
+        };
+        put(&mut s, format!("{{{}}}", old.join(",")));
+        s.flag_set(&main, "a/b", &m, &m.save_flags[0].id, 7).unwrap();
+        let stored = s.flags_stored(&main, "a/b").unwrap();
+        assert_eq!(stored.len(), 1, "the undeclared members dropped: {}", stored.len());
+        assert_eq!(s.flag_get(&main, "a/b", &m, &m.save_flags[0].id).unwrap(), 7);
+        // (declared flags alone past it: a manifest past the ceiling, made here by hand, as no reader takes it)
+        let mut big = many_flags(2);
+        let one = big.save_flags[0].clone();
+        big.save_flags = (0..3400).map(|i| SaveFlag { id: format!("{i:0>64}"), ..one.clone() }).collect();
+        let all: Vec<String> = big.save_flags.iter().map(|f| format!("\"{}\":-214748364", f.id)).collect();
+        put(&mut s, format!("{{{}}}", all.join(",")));
+        let before = s.flags_stored(&main, "a/b").unwrap();
+        let e = s.flag_set(&main, "a/b", &big, &big.save_flags[0].id, -2_147_483_648).unwrap_err();
+        assert_eq!(e.class, ErrorClass::Quota, "{e:?}");
+        assert_eq!(s.flags_stored(&main, "a/b").unwrap(), before, "nothing was changed");
+    }
+
+    /// Each set to another value is kept for `storage.save.flagChanged`, in order, with the value before; a set to the
+    /// value it has (a flag never set has its default), or one refused, is not; the data becoming none (the title screen) drops what was not told.
+    #[test]
+    fn save_flag_changes_are_kept_until_told_and_dropped_with_the_data() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let m = parse(
+            b"{\"id\":\"a/b\",\"name\":\"B\",\"version\":\"1.0.0\",\"permissions\":[\"storage\"],\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"},{\"id\":\"kills\",\"kind\":\"counter\",\"min\":2,\"max\":9}]}",
+            Reader::Player,
+        )
+        .unwrap();
+        // (a flag never set reads its default: a set to it is to the value it has, nothing to tell)
+        s.flag_set(&main, "a/b", &m, "met", 0).unwrap();
+        s.flag_set(&main, "a/b", &m, "kills", 2).unwrap();
+        assert_eq!(s.take_flag_changes(&main), vec![], "a set to the default of a flag never set");
+        s.flag_set(&main, "a/b", &m, "kills", 5).unwrap();
+        s.flag_set(&main, "a/b", &m, "kills", 5).unwrap(); // (the value it has: nothing to tell)
+        s.flag_set(&main, "a/b", &m, "met", 1).unwrap();
+        assert!(s.flag_set(&main, "a/b", &m, "kills", 10).is_err()); // (refused: nothing changed)
+        let change =
+            |name: &str, value, previous| FlagChange { owner: "a/b".into(), name: name.into(), value, previous };
+        assert_eq!(s.take_flag_changes(&main), vec![change("kills", 5, 2), change("met", 1, 0)]);
+        assert_eq!(s.take_flag_changes(&main), vec![], "told once");
+        s.flag_set(&main, "a/b", &m, "kills", 7).unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        assert_eq!(s.take_loaded(&main), Some(None));
+        assert_eq!(s.take_flag_changes(&main), vec![], "dropped with the data: `loaded` says it");
+        assert_eq!(s.flag_get(&main, "a/b", &m, "kills").unwrap(), 2, "the title screen's: its default");
+    }
+
+    /// A flag set on the title screen and not told yet belongs to no game: the new game started from the title starts
+    /// its data empty, so the change is dropped with it and not told there (`loaded` says the data is new), as a load
+    /// drops one (with #4465's new game from the title).
+    #[test]
+    fn a_save_flag_change_on_the_title_screen_is_not_told_in_the_new_game() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let m = parse(
+            b"{\"id\":\"a/b\",\"name\":\"B\",\"version\":\"1.0.0\",\"permissions\":[\"storage\"],\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"}]}",
+            Reader::Player,
+        )
+        .unwrap();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        assert_eq!(s.take_loaded(&main), Some(None));
+        s.flag_set(&main, "a/b", &m, "met", 1).unwrap();
+        s.frame(&main, 0, Some(false), &mut j); // (a new game, no slot loaded)
+        assert_eq!(s.take_loaded(&main), Some(None), "the new game's data is new to the mods");
+        assert_eq!(s.take_flag_changes(&main), vec![], "the title's change is not told in the new game");
+        assert_eq!(s.flag_get(&main, "a/b", &m, "met").unwrap(), 0, "the new game's: its default");
+        s.flag_set(&main, "a/b", &m, "met", 1).unwrap();
+        let told = s.take_flag_changes(&main);
+        assert_eq!(told.len(), 1, "a change in the new game is told: {told:?}");
+    }
+
+    /// The changes waiting to be told are FLAG_CHANGES at most: a set that would change a value past them is refused
+    /// (`LimitError`) and changes nothing, so every accepted set is told; a set to the value it has still passes (it
+    /// tells nothing), and once they are told sets pass again.
+    #[test]
+    fn a_save_flag_set_past_the_changes_waiting_is_refused_and_every_accepted_one_told() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let m = parse(
+            b"{\"id\":\"a/b\",\"name\":\"B\",\"version\":\"1.0.0\",\"permissions\":[\"storage\"],\"saveFlags\":[{\"id\":\"kills\",\"kind\":\"counter\",\"max\":2000}]}",
+            Reader::Player,
+        )
+        .unwrap();
+        for v in 1..=FLAG_CHANGES as i64 {
+            s.flag_set(&main, "a/b", &m, "kills", v).unwrap();
+        }
+        let e = s.flag_set(&main, "a/b", &m, "kills", 1999).unwrap_err();
+        assert_eq!(e.class, ErrorClass::Limit, "{e:?}");
+        assert_eq!(s.flag_get(&main, "a/b", &m, "kills").unwrap(), FLAG_CHANGES as i64, "nothing changed");
+        s.flag_set(&main, "a/b", &m, "kills", FLAG_CHANGES as i64).unwrap(); // (its value: nothing to tell)
+        let told = s.take_flag_changes(&main);
+        assert_eq!(told.len(), FLAG_CHANGES);
+        assert_eq!((told[0].value, told[0].previous), (1, 0), "none dropped: the first is told");
+        assert_eq!(told.last().map(|c| c.value), Some(FLAG_CHANGES as i64));
+        s.flag_set(&main, "a/b", &m, "kills", 1999).unwrap();
+        assert_eq!(s.take_flag_changes(&main).len(), 1);
+    }
+
+    /// A mod reaches another's shared save flags when one names the other in its dependencies, either way, of any
+    /// kind but incompatible.
+    #[test]
+    fn mods_are_joined_by_a_dependency_either_way_never_an_incompatible_one() {
+        let m = |id: &str, deps: &str| {
+            let text = format!("{{\"id\":\"{id}\",\"name\":\"X\",\"version\":\"1.0.0\",\"dependencies\":[{deps}]}}");
+            parse(text.as_bytes(), Reader::Player).unwrap()
+        };
+        let owner = m("a/owner", "\"a/sys >= 1.0\"");
+        assert!(flags_joined(&owner, &m("a/sys", "")), "a mod the owner depends on");
+        assert!(flags_joined(&owner, &m("a/user", "\"? a/owner\"")), "a mod that depends on the owner (optional too)");
+        assert!(flags_joined(&owner, &m("a/late", "\"~ a/owner\"")), "unordered");
+        assert!(!flags_joined(&owner, &m("a/far", "")), "no dependency");
+        assert!(!flags_joined(&owner, &m("a/foe", "\"! a/owner\"")), "incompatible");
+        assert!(!flags_joined(&m("a/owner", "\"! a/foe\""), &m("a/foe", "")), "incompatible, the other way");
     }
 
     #[test]

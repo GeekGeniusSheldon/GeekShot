@@ -1,0 +1,18 @@
+# The inspector's tests' mod with save flags (test/inspector.test.ts, "its save flags"): a switch and a shared counter.
+id = "local/keeper"
+name = "Keeper"
+version = "0.1.0"
+api = "0.1"
+runtime = "js"
+entry = "src/main.js"
+permissions = ["storage"]
+
+[[saveFlags]]
+id = "met"
+kind = "switch"
+
+[[saveFlags]]
+id = "kills"
+kind = "counter"
+max = 9
+shared = true
