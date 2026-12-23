@@ -623,13 +623,14 @@ pub fn test_placements(text: &str) -> Placements {
 
 /// The languages the catalogue's texts are written in (`strings/<language>.json`), English first: the one every key
 /// has, which the others fall back to.
-pub const LANGUAGES: [&str; 3] = ["en", "fr", "es"];
+pub const LANGUAGES: [&str; 4] = ["en", "fr", "es", "zh-Hans"];
 
 /// The texts of each of [`LANGUAGES`], by key, read at their first use.
-static STRINGS: [LazyLock<HashMap<String, String>>; 3] = [
+static STRINGS: [LazyLock<HashMap<String, String>>; 4] = [
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/en.json")).unwrap_or_default()),
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/fr.json")).unwrap_or_default()),
     LazyLock::new(|| serde_json::from_str(include_str!("../strings/es.json")).unwrap_or_default()),
+    LazyLock::new(|| serde_json::from_str(include_str!("../strings/zh-Hans.json")).unwrap_or_default()),
 ];
 
 /// A text of the catalogue by its key (a line's id for its name, `<id>.reward`, `<id>.needs`, `<id>.detail`,

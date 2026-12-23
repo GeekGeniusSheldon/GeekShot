@@ -322,11 +322,12 @@ fn prompt_buf() -> u64 {
     if !select_ok {
         return 0;
     }
-    let utf16: Vec<u8> = NEW_SAVE.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
+    let label = crate::newsave::prompt_text();
+    let utf16: Vec<u8> = label.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
     let ok = mem::write_bytes(b, 0, &path)
         && mem::write_bytes(b, 64, &utf16)
         && mem::write::<u64>(b, 128, b + 64)
-        && mem::write::<u64>(b, 136, 2 * NEW_SAVE.encode_utf16().count() as u64)
+        && mem::write::<u64>(b, 136, 2 * label.encode_utf16().count() as u64)
         && mem::write::<u64>(b, 144, u64::MAX);
     if !ok {
         return 0;
