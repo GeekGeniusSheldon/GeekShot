@@ -19,19 +19,59 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Download and inspect patch
         run: |
+          set -euo pipefail
           curl -fL --retry 3 -o /tmp/Longshot_4.3.1_汉化补丁.zip "https://raw.githubusercontent.com/GeekGeniusSheldon/GeekShot/main/Longshot_4.3.1_%E6%B1%89%E5%8C%96%E8%A1%A5%E4%B8%81.zip"
           mkdir -p /tmp/zhpatch
           unzip -q /tmp/Longshot_4.3.1_汉化补丁.zip -d /tmp/zhpatch
           find /tmp/zhpatch -maxdepth 2 -type f -printf '%P\n'
           cat /tmp/zhpatch/制作过程.txt
           cat /tmp/zhpatch/安装说明.txt
-      - name: Apply patch on a clean feature branch
+      - name: Apply code and merge menu translations without overwriting upstream
         run: |
           set -euo pipefail
           git switch -c i18n/zh-Hans-v4.3.1
           PATCH="$(find /tmp/zhpatch -name 'longshot-4.3.1-zh-CN.patch' -print -quit)"
           test -n "$PATCH"
-          git apply --3way --index "$PATCH"
+          git apply --3way --index --exclude='game/mods/menu/strings/zh-Hans.json' "$PATCH"
+          python3 - "$PATCH" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+
+          patch = Path(sys.argv[1]).read_text(encoding="utf-8")
+          target = "game/mods/menu/strings/zh-Hans.json"
+          collecting = False
+          additions = []
+          for line in patch.splitlines():
+              if line.startswith("diff --git "):
+                  collecting = target in line
+                  continue
+              if not collecting or not line.startswith("+") or line.startswith("+++"):
+                  continue
+              raw = line[1:]
+              if re.match(r'\s*"([^"\\]|\\.)+"\s*:\s*', raw):
+                  additions.append(raw.rstrip().rstrip(","))
+          path = Path(target)
+          original = path.read_text(encoding="utf-8")
+          data = json.loads(original)
+          missing = []
+          for raw in additions:
+              for key, value in json.loads("{" + raw + "}").items():
+                  if key not in data:
+                      data[key] = value
+                      missing.append((key, value))
+          if not missing:
+              raise SystemExit("No missing menu translation keys found; refusing an empty merge")
+          close = original.rfind("}")
+          if close < 0:
+              raise SystemExit("Could not locate the end of the menu JSON object")
+          prefix = original[:close].rstrip()
+          separator = "" if prefix.endswith(("{", ",")) else ","
+          lines = [json.dumps(k, ensure_ascii=False) + ": " + json.dumps(v, ensure_ascii=False) for k, v in missing]
+          merged = prefix + separator + "\n" + ",\n".join("  " + x for x in lines) + "\n}\n"
+          json.loads(merged)
+          path.write_text(merged, encoding="utf-8")
+          print(f"Added {len(missing)} missing menu keys; preserved existing upstream entries.")
+          PY
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -47,6 +87,7 @@ jobs:
                   json.loads(path.read_text(encoding="utf-8"))
                   print(f"JSON OK: {name}")
           PY
+          git add game/mods/menu/strings/zh-Hans.json
           git diff --cached --check
           git status --short
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "i18n: import Longshot 4.3.1 Simplified Chinese patch"
