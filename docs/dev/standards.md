@@ -127,22 +127,35 @@ anything, though the commit-msg hook that `mise run setup` installs still asks g
 
 The title is a [Conventional Commit](https://www.conventionalcommits.org/): a type, an optional scope in parentheses
 (`vk`, `linux`, `builder`, `menu`, `video`, `runtime` ...), a colon and a short description. It becomes the commit on
-`main`, a line of the release notes, and decides the next version (`forge.py pr create` and the checks refuse anything
-else).
+`main`, a [cliff.toml](../../cliff.toml) release-note line, and decides the next version (`forge.py pr create` and the
+checks refuse anything else).
 
-| Type | For | Next version at least |
-|---|---|---|
-| `feat` | something new for players or modders | minor |
-| `fix` | a bug fix | patch |
-| `perf` | faster, or less memory | patch |
-| `refactor` | no effect on behaviour | patch |
-| `docs`, `test` | documentation, tests only | patch |
-| `ci`, `build` | the workflows; the build scripts, the release's `longshot-builder` and its pack | patch |
-| `chore` | anything else | patch |
-| `revert` | undoing an earlier change, the reverted PR in the body | patch |
+| Type | For |
+|---|---|
+| `feat` *(minor)* | something new for players or modders |
+| `fix` | a bug fix |
+| `perf` | faster, or less memory |
+| `refactor` | no effect on behaviour |
+| `docs`, `test` | documentation, tests only |
+| `ci`, `build` | the workflows; the build scripts, the release's `longshot-builder` and its pack |
+| `chore` | anything else |
+| `revert` | undoing an earlier change, the reverted PR in the body |
 
-A `!` after the type or scope (`feat(builder)!: ...`), or a `BREAKING CHANGE:` footer, calls for the next major. `ci`
-and `chore` are left out of the release notes ([releases](reference/releases.md#versions)).
+`feat` requires at least a minor bump, all other types at least a patch bump, and `!` (or a `BREAKING CHANGE:` footer)
+requires a major bump. Add `!` only when breaking [what the version protects](reference/releases.md#what-the-version-protects)
+(builder CLI, switches, saves, config/log formats); internal refactors are not breaking. `ci` and `chore` stay out of
+the release notes ([releases](reference/releases.md#versions)).
+
+Write descriptions in plain English (`<= 72` chars, lowercase start, no trailing `.`):
+
+- **Lead with the outcome, then the mechanism:** state what players, modders, or developers notice (`in Menu > Path` for
+  new settings; player-visible freezes and crashes are `fix`, not `perf`).
+- **Keep numbers truthful:** quote a rounded gain only when measured, never targets, and never present an opt-in or
+  non-default preset peak as a default gain.
+- **Scope by code target, not test setup:** name a GPU, OS, upscaler, or mode only when the code targets it. Leave
+  benchmark setup details (test GPU, resolution, upscaler preset) in `## Measurements`.
+- **Keep internals in the body:** put `#N` references, `RX_VK_*`/`HOS_*` switches, and raw code names in the PR body.
+  File internal tooling, CI, test, and build infrastructure changes under `build`, `ci`, `test`, or `chore`.
 
 ### Tested in the game before it opens
 
