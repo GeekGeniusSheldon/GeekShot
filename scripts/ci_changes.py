@@ -188,6 +188,8 @@ class Deadline:
 def get_json(url: str, token: str, deadline: Deadline):
     req = urllib.request.Request(url)
     req.add_header("Accept", "application/json")
+    # (named: Cloudflare, in front of the forge, answers Python's own name, Python-urllib, with a 403)
+    req.add_header("User-Agent", "longshot-ci-changes/1")
     if token:
         req.add_header("Authorization", f"token {token}")
     with urllib.request.urlopen(req, timeout=deadline.timeout()) as r:

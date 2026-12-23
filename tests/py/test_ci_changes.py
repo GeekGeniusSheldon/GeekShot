@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 changes = load(ROOT / "scripts" / "ci_changes.py", "ci_changes_under_test")
@@ -46,6 +47,8 @@ class FakeApi:
     def __call__(self, req, timeout=None):
         url = req.full_url
         self.urls.append(url)
+        if (req.get_header("User-agent") or "Python-urllib").startswith("Python-urllib"):   # (as Cloudflare refuses it)
+            raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
         if self.fail:
             raise OSError("no answer")
         if url == f"{SERVER}/api/v1/repos/{REPO}/pulls/7":
@@ -119,6 +122,12 @@ class TierTests(unittest.TestCase, Run):
         self.assertEqual(self.plan(*pr())["save"], "false")
 
 class FilesTests(unittest.TestCase, Run):
+    def test_the_forge_answers_the_plan(self):
+        # (the stand-in refuses Python's own client name, as the forge does: refused, the plan knows neither the pull
+        # request nor its files, so it calls the run superseded and runs every job)
+        out = self.plan(*pr(), api=FakeApi(files=["README.md"]))
+        self.assertEqual((out["superseded"], out["code"]), ("false", "false"))
+
     def test_docs_only_skips_the_compiling_jobs(self):
         out = self.plan(*pr(), api=FakeApi(files=["docs/dev/x.md", "website/src/a.astro", "README.md"]))
         self.assertEqual((out["code"], out["renderer"], out["fsr4"]), ("false", "false", "false"))
