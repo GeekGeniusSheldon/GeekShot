@@ -16,7 +16,7 @@ struct State {
   struct { unsigned width = 1920, height = 1080; } frame;
 };
 struct Camera { float current[16]{}; };
-struct Decision { bool reset, motion; };
+struct Decision { bool reset, motion, vrs_reset = false; };
 // (the game's projection: 45 degrees high, 16:9, near 0.1, far 1000)
 float game_projection[16] = {2.41421f / (16.0f / 9.0f), 0, 0, 0, 0, 2.41421f, 0, 0, 0, 0, -1000.1f / 999.9f, -200.0f / 999.9f, 0, 0, -1, 0};
 bool cut_switch = true;   // (RX_VK_DLSS_CUT)
@@ -49,7 +49,7 @@ Decision fsr_format(State& s, const Camera& cam, uint64_t now = 100, int format 
   (void)projection;
   struct { bool reset; } f{};
 #include "cut/th_fsr_sink.inc"
-  return {f.reset, motion};
+  return {f.reset, motion, vrs_reset};
 }
 Decision fsr(State& s, const Camera& cam, uint64_t now = 100) { return fsr_format(s, cam, now); }
 void identity(float* p) { for (int i = 0; i < 16; ++i) p[i] = i % 5 == 0 ? 1.0f : 0.0f; }
@@ -156,4 +156,38 @@ TEST_CASE("history: age, invalid matrices, size, format, DLAA's place and camera
     }
     cut_switch = true;
   }
+}
+
+TEST_CASE("fsr3 vrs_reset preserves adaptive history across resize alone and resets on camera cut or gap") {
+  State s;
+  Camera camera;
+  game_camera(0.3f, 1.0f, 2.0f, s.last_vp);
+  game_camera(0.3f, 1.0f, 2.0f, camera.current);
+  s.last_frame = 99;
+  s.frame.width = 1720, s.frame.height = 968;
+  const Decision resize_ok = fsr(s, camera, 100);
+  CHECK(resize_ok.reset);
+  CHECK_FALSE(resize_ok.motion);
+  CHECK_FALSE(resize_ok.vrs_reset);
+
+  // Resize + camera cut must still reset adaptive VRS history.
+  game_camera(0.3f + 3.1416f, 1.0f, 2.0f, camera.current);
+  const Decision resize_cut = fsr(s, camera, 100);
+  CHECK(resize_cut.reset);
+  CHECK_FALSE(resize_cut.motion);
+  CHECK(resize_cut.vrs_reset);
+
+  // Non-resize camera cut resets adaptive VRS history.
+  s.frame.width = 1920, s.frame.height = 1080;
+  const Decision cut_only = fsr(s, camera, 100);
+  CHECK(cut_only.vrs_reset);
+
+  // Gap > 2 frames resets adaptive VRS history.
+  game_camera(0.3f, 1.0f, 2.0f, camera.current);
+  s.last_frame = 97;
+  CHECK(fsr(s, camera, 100).vrs_reset);
+
+  // Format change resets adaptive VRS history.
+  s.last_frame = 99;
+  CHECK(fsr_format(s, camera, 100, 97, true).vrs_reset);
 }

@@ -164,6 +164,10 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "mesh_conv.h"   // (RX_VK_MESH_CONV: the indirect mesh draws' ring slots and the batch at the game's barriers)
 #include "vk_perf.h"   // (PerfInstr: RX_VK_PERF_LINES, RX_VK_GPU_TIMELINE)
 #include "pre_bloom.h" // (RX_VK_VRS: scene-vs-bloom boundary)
+#include "vrs_adaptive.h" // (RX_VK_VRS=adaptive: compute mask constants & layout)
+#include "shaders/vrs_mask_comp_spv.h"
+#include "shaders/vrs_debug_comp_spv.h"
+#include "shaders/vrs_debug_rgba_comp_spv.h"
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
 #include "pipe_fast.h"       // (RX_VK_PIPE_FAST: EDS3-aware 256x2 L1 pipeline cache & direct key computation)
 #include "ubo_ssbo_fast.h"   // (RX_VK_UBO_SSBO_FAST: g_ub_active bypass and 64x2-way L1 ReadSpanTable)
@@ -9048,6 +9052,13 @@ struct Pass {
     uint16_t written = 0;                  // (its targets written so far: colour i bit i, depth bit 8)
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;             // (Phase 0 Mini-Test 3: pass begun with R8_UINT shading-rate attachment)
+    uint64_t vrs_cache_frame = ~0ull;      // (pass-local VRS cache, invalidated by g_vrs_state_epoch)
+    uint64_t vrs_cache_epoch = 0;
+    bool vrs_cache_post_bloom = false;
+    bool vrs_cache_post_bloom_learned = false;
+    bool vrs_cache_gameplay_ok = false;
+    int vrs_cache_mode = 0;
+    bool vrs_cache_writes_scene = false;
     PendingClears pending;                 // (RX_VK_CLEAR_LOAD_OP: deferred full-rect clears; mutually exclusive with open)
 };
 TLS_OBJECT(pass, Pass)
@@ -9509,6 +9520,13 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     // asked of the segment are none (neither knows it): mesh_batch_emit begins them in cmd)
     const VkCommandBuffer rec = mesh_batch_open(cmd, at, ri) ? mesh_bp().segs.back() : cmd;
     ps.vrs_attached = false;
+    ps.vrs_cache_frame = ~0ull;
+    ps.vrs_cache_epoch = 0;
+    ps.vrs_cache_post_bloom = false;
+    ps.vrs_cache_post_bloom_learned = false;
+    ps.vrs_cache_gameplay_ok = false;
+    ps.vrs_cache_mode = 0;
+    ps.vrs_cache_writes_scene = false;
     VkRenderingFragmentShadingRateAttachmentInfoKHR fsr_att{};
     if (rec == cmd && dev.vrs_attach && vrs_begin_pass(cmd, at, fsr_att)) {
         ri.pNext = &fsr_att;
@@ -10219,18 +10237,22 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
 }
 #undef DYN_CHANGED
 
-// (RX_VK_VRS) Pipeline VRS probe & static foveated R8_UINT attachment VRS (0/1x1/2x2_3d/2x2_lightmask/2x2_all/foveated).
+// (RX_VK_VRS) Pipeline VRS probe, static foveated, and adaptive compute R8_UINT attachment VRS (0/1x1/2x2_3d/2x2_lightmask/2x2_all/foveated/adaptive).
 // Single immortal state shared across replay threads (avoiding per-thread bloom-boundary splits) and immortal LRU image cache
 // (no vkDestroyImageView/destroy_image on close or ExitProcess DLL detach; evicted entries retire via destroy_image_later).
 struct VrsState {
     std::mutex mu;
     int mode = 0;
     int prev_mode = -1;
+    int preset = 1;
+    int prev_preset = -1;
     uint64_t frame = ~0ull;
     const Texture* scene = nullptr;
     uint32_t scene_w = 0, scene_h = 0;
     bool post_bloom = false;
+    bool frame_tracked = false;
     uint64_t last_gameplay_frame = 0;
+    uint64_t adaptive_dispatched_frame = ~0ull;
     pre_bloom::Frame pre{};
     pre_bloom::Trigger trigger{};
 };
@@ -10243,18 +10265,43 @@ VrsState& vrs_state() {
     return *s;
 }
 std::atomic<uint64_t> g_vrs_draws_1x1{0}, g_vrs_draws_2x2_3d{0}, g_vrs_draws_2x2_lm{0}, g_vrs_draws_2x2_fs{0},
-    g_vrs_draws_fov{0}, g_vrs_draws_postbloom_excl{0}, g_vrs_draws_memwrite_excl{0}, g_vrs_set_calls{0},
-    g_vrs_attach_passes{0};
-std::atomic<uint64_t> g_vrs_mode_frames[6]{};
+    g_vrs_draws_fov{0}, g_vrs_draws_adaptive{0}, g_vrs_draws_postbloom_excl{0}, g_vrs_draws_1x1_excl{0},
+    g_vrs_draws_demote{0}, g_vrs_set_calls{0}, g_vrs_attach_passes{0}, g_vrs_adaptive_dispatches{0},
+    g_vrs_adaptive_motion{0}, g_vrs_adaptive_fallback{0};
+std::atomic<uint64_t> g_vrs_mode_frames[7]{};
 std::atomic<uint32_t> g_vrs_flip_logs{0}, g_vrs_trigger_logs{0};
 std::atomic<uint64_t> g_vrs_last_stat_frame{0};
 std::atomic<int> g_vrs_last_mode{0};
+std::atomic<int> g_vrs_last_preset{1};
 std::atomic<uint64_t> g_vrs_last_frame{0};
+std::atomic<uint64_t> g_vrs_state_epoch{1};
 
 struct VrsAttachImage {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
     VkImageView view = VK_NULL_HANDLE;
+    uint32_t tw = 0, th = 0;
+    bool has_storage = false;
+    uint64_t lru_seq = 0;
+};
+struct VrsAdaptiveImage {
+    VkImage image[2]{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VmaAllocation alloc[2]{nullptr, nullptr};
+    VkImageView view[2]{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkImageLayout layout[2]{VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED};
+    VkImage hist_image[2]{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VmaAllocation hist_alloc[2]{nullptr, nullptr};
+    VkImageView hist_view[2]{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkImageLayout hist_layout[2]{VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED};
+    bool hist_linear_ok = true;
+    uint32_t tw = 0, th = 0;
+    int ping = 0;
+    int ready_slot = -1;
+    int attached_slot = -1;
+    bool unsupported = false;
+    uint64_t ready_frame = 0;
+    uint64_t attached_frame = 0;
+    uint64_t last_frame = 0;
     uint64_t lru_seq = 0;
 };
 struct VrsRetiredImage {
@@ -10268,6 +10315,14 @@ struct VrsCache {
     static constexpr size_t kMaxEntries = 16;
     std::mutex mu;
     std::unordered_map<uint64_t, VrsAttachImage> entries;
+    std::unordered_map<uint64_t, VrsAdaptiveImage> adaptive;
+    std::unordered_map<VkImage, VkImageView> color_views;
+    uint64_t views_gen = 0;
+    VkImageView last_hist_view = VK_NULL_HANDLE;
+    uint64_t last_hist_key = 0;
+    uint64_t last_hist_frame = 0;
+    int last_hist_preset = -1;
+    bool last_hist_linear = true;
     std::vector<VrsRetiredImage> retired;
     std::atomic<uint32_t> retired_count{0};
     uint64_t seq = 0;
@@ -10308,16 +10363,27 @@ void vrs_collect_retired() {
     if (!to_free.empty()) vrs_drain_retired(to_free);
 }
 
-bool vrs_frag_writes_memory(const Program& p) {
+// Fragment shaders kept at 1x1 under coarse VRS: storage/depth/mask writes, plus explicit derivatives and
+// quad shuffles (which read neighbouring pixels across 2x2 quads and cause bright 2x2 artefacts on terrain).
+bool vrs_frag_keeps_1x1(const Program& p) {
     for (const Stage& st : p.stages) {
         if (st.vk_stage != VK_SHADER_STAGE_FRAGMENT_BIT) continue;
         const auto& info = st.info;
         const auto written = [](const auto& ds) {
             return std::any_of(ds.begin(), ds.end(), [](const auto& d) { return d.is_written; });
         };
-        if (info.stores_global_memory || written(info.storage_buffers_descriptors) ||
+        if (info.stores_global_memory || info.stores_frag_depth || info.stores_sample_mask ||
+            info.uses_derivatives || info.uses_quad_shuffles ||
+            written(info.storage_buffers_descriptors) ||
             written(info.image_buffer_descriptors) || written(info.image_descriptors))
             return true;
+    }
+    return false;
+}
+
+bool vrs_frag_uses_demote(const Program& p) {
+    for (const Stage& st : p.stages) {
+        if (st.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT && st.info.uses_demote_to_helper_invocation) return true;
     }
     return false;
 }
@@ -10328,23 +10394,30 @@ void vrs_log_stats(const char* why, int mode, uint64_t frame) {
     {
         VrsCache& c = vrs_cache();
         std::lock_guard lk(c.mu);
-        cached = c.entries.size();
+        cached = c.entries.size() + c.adaptive.size();
         pending_retire = c.retired.size();
         evicted = c.evicted;
     }
-    logf("vk: vrs_stats (%s): mode=%s(%d) frame=%llu draws_1x1=%llu draws_2x2_3d=%llu draws_2x2_lm=%llu draws_2x2_fs=%llu "
-         "draws_fov=%llu draws_postbloom_excl=%llu draws_memwrite_excl=%llu set_calls=%llu vrs_attach_passes=%llu vrs_recorder_fallbacks=%llu "
-         "cache=%zu evicted=%llu pending_retire=%zu mode_frames=[%llu,%llu,%llu,%llu,%llu,%llu]",
-         why, vrs_mode_name(mode), mode, (unsigned long long)frame,
+    const int preset = g_vrs_last_preset.load(std::memory_order_relaxed);
+    logf("vk: vrs_stats (%s): mode=%s(%d) preset=%s(%d) frame=%llu draws_1x1=%llu draws_2x2_3d=%llu draws_2x2_lm=%llu draws_2x2_fs=%llu "
+         "draws_fov=%llu draws_adaptive=%llu draws_postbloom_excl=%llu draws_1x1_excl=%llu draws_demote=%llu set_calls=%llu vrs_attach_passes=%llu "
+         "adaptive_dispatches=%llu adaptive_motion=%llu adaptive_fallback=%llu vrs_recorder_fallbacks=%llu "
+         "cache=%zu evicted=%llu pending_retire=%zu mode_frames=[%llu,%llu,%llu,%llu,%llu,%llu,%llu]",
+         why, vrs_mode_name(mode), mode, vrs_preset_name(preset), preset, (unsigned long long)frame,
          (unsigned long long)g_vrs_draws_1x1.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_2x2_3d.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_2x2_lm.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_2x2_fs.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_fov.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_draws_adaptive.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_draws_postbloom_excl.load(std::memory_order_relaxed),
-         (unsigned long long)g_vrs_draws_memwrite_excl.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_draws_1x1_excl.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_draws_demote.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_set_calls.load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_attach_passes.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_adaptive_dispatches.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_adaptive_motion.load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_adaptive_fallback.load(std::memory_order_relaxed),
          (unsigned long long)rec::begin_rendering_fallbacks(),
          cached, (unsigned long long)evicted, pending_retire,
          (unsigned long long)g_vrs_mode_frames[0].load(std::memory_order_relaxed),
@@ -10352,7 +10425,8 @@ void vrs_log_stats(const char* why, int mode, uint64_t frame) {
          (unsigned long long)g_vrs_mode_frames[2].load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_mode_frames[3].load(std::memory_order_relaxed),
          (unsigned long long)g_vrs_mode_frames[4].load(std::memory_order_relaxed),
-         (unsigned long long)g_vrs_mode_frames[5].load(std::memory_order_relaxed));
+         (unsigned long long)g_vrs_mode_frames[5].load(std::memory_order_relaxed),
+         (unsigned long long)g_vrs_mode_frames[6].load(std::memory_order_relaxed));
 }
 
 void vrs_classify_target(const Targets& at, VkFormat& f0, bool& scene_sz, bool& scene_fmt, bool& rgba8_fmt) {
@@ -10369,7 +10443,7 @@ void vrs_classify_target(const Targets& at, VkFormat& f0, bool& scene_sz, bool& 
 
 void vrs_sync_frame_locked(VrsState& v, uint64_t frame) {
     if (frame == v.frame) [[likely]] return;
-    if (v.frame != ~0ull) {
+    if (v.frame != ~0ull && v.frame_tracked) {
         const pre_bloom::Trigger next = pre_bloom::learn(v.pre);
         if (v.mode != 0 && !(next == v.trigger) && g_vrs_trigger_logs.fetch_add(1, std::memory_order_relaxed) < 8) {
             logf("vk: vrs: bloom boundary key=%016llx place=%u valid=%d (samplers=%u before_last=%u late=%d)",
@@ -10380,11 +10454,13 @@ void vrs_sync_frame_locked(VrsState& v, uint64_t frame) {
     }
     v.pre = {};
     v.frame = frame;
+    v.frame_tracked = (v.mode != 0);
     g_vrs_last_frame.store(frame, std::memory_order_relaxed);
     v.scene = nullptr;
     v.scene_w = v.scene_h = 0;
     v.post_bloom = false;
-    g_vrs_mode_frames[std::clamp(v.mode, 0, 5)].fetch_add(1, std::memory_order_relaxed);
+    g_vrs_state_epoch.fetch_add(1, std::memory_order_release);
+    g_vrs_mode_frames[std::clamp(v.mode, 0, 6)].fetch_add(1, std::memory_order_relaxed);
     if (v.mode != 0) {
         uint64_t last = g_vrs_last_stat_frame.load(std::memory_order_relaxed);
         const uint64_t step = frame < 1200 ? 120 : 300;
@@ -10455,12 +10531,23 @@ VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64
     ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const VkImageUsageFlags base_usage = VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    bool has_storage = false;
+    ci.usage = base_usage;
     ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     VkImageFormatProperties props{};
-    if (vkGetPhysicalDeviceImageFormatProperties(dev.physical, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags, &props) != VK_SUCCESS ||
-        tw > props.maxExtent.width || th > props.maxExtent.height) {
+    if (dev.vrs_attach_storage) {
+        const VkImageUsageFlags st_usage = base_usage | VK_IMAGE_USAGE_STORAGE_BIT;
+        if (vkGetPhysicalDeviceImageFormatProperties(dev.physical, ci.format, ci.imageType, ci.tiling, st_usage, ci.flags, &props) == VK_SUCCESS &&
+            tw <= props.maxExtent.width && th <= props.maxExtent.height) {
+            ci.usage = st_usage;
+            has_storage = true;
+        }
+    }
+    if (!has_storage &&
+        (vkGetPhysicalDeviceImageFormatProperties(dev.physical, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags, &props) != VK_SUCCESS ||
+         tw > props.maxExtent.width || th > props.maxExtent.height)) {
         logf("vk: vrs: R8_UINT shading-rate image %ux%u (for %ux%u) unsupported by driver", tw, th, w, h);
         VrsCache& c = vrs_cache();
         std::lock_guard lk(c.mu);
@@ -10472,6 +10559,9 @@ VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64
     if (off == UINT64_MAX) return VK_NULL_HANDLE;
 
     VrsAttachImage entry{};
+    entry.tw = tw;
+    entry.th = th;
+    entry.has_storage = has_storage;
     if (!create_image(ci, entry.image, entry.alloc)) {
         logf("vk: vrs: create_image failed for shading-rate attachment %ux%u (for %ux%u)", tw, th, w, h);
         return VK_NULL_HANDLE;
@@ -10558,12 +10648,764 @@ VkImageView vrs_ensure_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint64
     return entry.view;
 }
 
-bool vrs_begin_pass(VkCommandBuffer cmd, const Targets& at, VkRenderingFragmentShadingRateAttachmentInfoKHR& fsr_att) {
+void vrs_adaptive_insert_locked(VrsCache& c, uint64_t key, VrsAdaptiveImage entry, uint64_t frame) {
+    entry.last_frame = frame;
+    entry.lru_seq = ++c.seq;
+    if (c.adaptive.find(key) == c.adaptive.end() && c.adaptive.size() >= VrsCache::kMaxEntries) {
+        auto victim = c.adaptive.end();
+        for (auto it = c.adaptive.begin(); it != c.adaptive.end(); ++it) {
+            if (victim == c.adaptive.end() || it->second.lru_seq < victim->second.lru_seq)
+                victim = it;
+        }
+        if (victim != c.adaptive.end()) {
+            const uint64_t victim_key = victim->first;
+            const VrsAdaptiveImage& old = victim->second;
+            const uint64_t rval = vk_retirement_value();
+            const uint64_t rmark = rec::ring_mark();
+            for (int i = 0; i < 2; i++) {
+                if (old.image[i] || old.view[i]) {
+                    c.retired.push_back({old.image[i], old.alloc[i], old.view[i], rval, rmark});
+                    c.evicted++;
+                }
+                if (old.hist_image[i] || old.hist_view[i]) {
+                    c.retired.push_back({old.hist_image[i], old.hist_alloc[i], old.hist_view[i], rval, rmark});
+                    c.evicted++;
+                }
+            }
+            if (c.last_hist_view && (c.last_hist_key == victim_key ||
+                                     c.last_hist_view == old.hist_view[0] || c.last_hist_view == old.hist_view[1])) {
+                c.last_hist_view = VK_NULL_HANDLE;
+                c.last_hist_key = 0;
+                c.last_hist_frame = 0;
+                c.last_hist_preset = -1;
+            }
+            c.retired_count.store((uint32_t)c.retired.size(), std::memory_order_relaxed);
+            c.adaptive.erase(victim);
+        }
+    }
+    c.adaptive[key] = entry;
+}
+
+void vrs_flush_cached_views_locked(VrsCache& c, uint64_t gen) {
+    if (gen == c.views_gen) return;
+    const uint64_t rval = vk_retirement_value();
+    const uint64_t rmark = rec::ring_mark();
+    for (const auto& [im, v] : c.color_views)
+        c.retired.push_back({VK_NULL_HANDLE, nullptr, v, rval, rmark});
+    c.color_views.clear();
+    c.views_gen = gen;
+    c.retired_count.store((uint32_t)c.retired.size(), std::memory_order_relaxed);
+}
+
+VkImageView vrs_cached_view(const Texture* t) {
+    if (!t || !t->image) return VK_NULL_HANDLE;
+    const uint64_t gen = texture_destroy_generation();
+    VkImageView hit = VK_NULL_HANDLE;
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        vrs_flush_cached_views_locked(c, gen);
+        if (auto it = c.color_views.find(t->image); it != c.color_views.end()) hit = it->second;
+    }
+    if (hit) return hit;
+
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = t->image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = t->format;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageView created = VK_NULL_HANDLE;
+    if (vkCreateImageView(dev.device, &vi, nullptr, &created) != VK_SUCCESS) return VK_NULL_HANDLE;
+
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        if (gen != c.views_gen) {
+            c.retired.push_back({VK_NULL_HANDLE, nullptr, created, vk_retirement_value(), rec::ring_mark()});
+            c.retired_count.store((uint32_t)c.retired.size(), std::memory_order_relaxed);
+        } else {
+            auto [it, inserted] = c.color_views.emplace(t->image, created);
+            if (!inserted) {
+                c.retired.push_back({VK_NULL_HANDLE, nullptr, created, vk_retirement_value(), rec::ring_mark()});
+                c.retired_count.store((uint32_t)c.retired.size(), std::memory_order_relaxed);
+                created = it->second;
+            }
+        }
+    }
+    return created;
+}
+
+struct VrsAdaptivePipe {
+    std::mutex mu;
+    std::atomic<int> ready{0};   // 0: untried, 1: ready, -1: failed
+    bool tried = false;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkSampler linear = VK_NULL_HANDLE;
+    VkSampler point = VK_NULL_HANDLE;
+};
+VrsAdaptivePipe& vrs_adaptive_pipe() {
+    static VrsAdaptivePipe* const p = new VrsAdaptivePipe();
+    return *p;
+}
+
+bool vrs_ensure_adaptive_pipe(VkPipeline& out_pipe, VkPipelineLayout& out_layout, VkSampler& out_linear, VkSampler& out_point) {
+    VrsAdaptivePipe& p = vrs_adaptive_pipe();
+    const int st = p.ready.load(std::memory_order_acquire);
+    if (st != 0) {
+        if (st < 0) return false;
+        out_pipe = p.pipe;
+        out_layout = p.layout;
+        out_linear = p.linear;
+        out_point = p.point;
+        return true;
+    }
+    std::lock_guard lk(p.mu);
+    if (!p.tried) {
+        p.tried = true;
+        if (dev.push_descriptor && vkCmdPushDescriptorSetKHR) {
+            const VkDescriptorSetLayoutBinding b[5] = {
+                {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+            };
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+            li.bindingCount = 5;
+            li.pBindings = b;
+            VkDescriptorSetLayout set = VK_NULL_HANDLE;
+            VkResult made = vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set);
+            const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vrs_adaptive::PushConstants)};
+            VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pi.setLayoutCount = 1;
+            pi.pSetLayouts = &set;
+            pi.pushConstantRangeCount = 1;
+            pi.pPushConstantRanges = &pr;
+            if (made == VK_SUCCESS) made = vkCreatePipelineLayout(dev.device, &pi, nullptr, &p.layout);
+            if (set) vkDestroyDescriptorSetLayout(dev.device, set, nullptr);
+            VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+            si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            si.maxLod = 0.25f;
+            if (made == VK_SUCCESS) made = vkCreateSampler(dev.device, &si, nullptr, &p.linear);
+            si.magFilter = si.minFilter = VK_FILTER_NEAREST;
+            if (made == VK_SUCCESS) made = vkCreateSampler(dev.device, &si, nullptr, &p.point);
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            const auto spv = BUILTIN_SPV(VRS_MASK_COMP_SPV);
+            mi.codeSize = spv.size;
+            mi.pCode = spv.code;
+            VkShaderModule m = VK_NULL_HANDLE;
+            if (made == VK_SUCCESS) {
+                IntelDriverGate gate;
+                if (guarded_shader_module(&mi, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+            }
+            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+            ci.layout = p.layout;
+            if (!m || texture_compute_pipeline(ci, p.pipe) != VK_SUCCESS) p.pipe = VK_NULL_HANDLE;
+            if (m) vkDestroyShaderModule(dev.device, m, nullptr);
+            if (!p.pipe || !p.layout || !p.linear || !p.point) {
+                if (p.pipe) vkDestroyPipeline(dev.device, p.pipe, nullptr), p.pipe = VK_NULL_HANDLE;
+                if (p.point) vkDestroySampler(dev.device, p.point, nullptr), p.point = VK_NULL_HANDLE;
+                if (p.linear) vkDestroySampler(dev.device, p.linear, nullptr), p.linear = VK_NULL_HANDLE;
+                if (p.layout) vkDestroyPipelineLayout(dev.device, p.layout, nullptr), p.layout = VK_NULL_HANDLE;
+            }
+            logf("vk: vrs: adaptive compute mask pipeline %s", p.pipe ? "ready" : "failed (falling back to foveated)");
+        } else {
+            logf("vk: vrs: adaptive compute mask unavailable (no push descriptors; falling back to foveated)");
+        }
+        p.ready.store((p.pipe && p.layout && p.linear && p.point) ? 1 : -1, std::memory_order_release);
+    }
+    if (!p.pipe || !p.layout || !p.linear || !p.point) return false;
+    out_pipe = p.pipe;
+    out_layout = p.layout;
+    out_linear = p.linear;
+    out_point = p.point;
+    return true;
+}
+
+bool vrs_ensure_adaptive_entry(uint32_t w, uint32_t h, uint64_t frame, VrsAdaptiveImage& out) {
+    const uint32_t tile_w = dev.vrs_tile.width, tile_h = dev.vrs_tile.height;
+    if (!dev.vrs_attach || !dev.vrs_attach_storage || !tile_w || !tile_h || !w || !h) return false;
+    const uint64_t key = ((uint64_t)w << 32) | h;
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        if (auto it = c.adaptive.find(key); it != c.adaptive.end()) {
+            it->second.last_frame = frame;
+            it->second.lru_seq = ++c.seq;
+            if (it->second.unsupported) return false;
+            out = it->second;
+            return true;
+        }
+    }
+    vrs_collect_retired();
+    const auto grid = vrs_adaptive::tile_grid_extent(w, h, tile_w, tile_h);
+    if (!grid.w || !grid.h) return false;
+
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = VK_FORMAT_R8_UINT;
+    ci.extent = {grid.w, grid.h, 1};
+    ci.mipLevels = 1;
+    ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    VkImageCreateInfo hci = ci;
+    hci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    hci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    VkImageFormatProperties props{}, hprops{};
+    if (vkGetPhysicalDeviceImageFormatProperties(dev.physical, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags, &props) != VK_SUCCESS ||
+        grid.w > props.maxExtent.width || grid.h > props.maxExtent.height ||
+        vkGetPhysicalDeviceImageFormatProperties(dev.physical, hci.format, hci.imageType, hci.tiling, hci.usage, hci.flags, &hprops) != VK_SUCCESS ||
+        grid.w > hprops.maxExtent.width || grid.h > hprops.maxExtent.height) {
+        logf("vk: vrs: adaptive R8_UINT / RGBA8_UNORM images %ux%u (for %ux%u) unsupported by driver", grid.w, grid.h, w, h);
+        VrsAdaptiveImage bad{};
+        bad.unsupported = true;
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        vrs_adaptive_insert_locked(c, key, bad, frame);
+        return false;
+    }
+
+    VkFormatProperties hfp{};
+    vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_R8G8B8A8_UNORM, &hfp);
+
+    VrsAdaptiveImage entry{};
+    entry.tw = grid.w;
+    entry.th = grid.h;
+    entry.hist_linear_ok = (hfp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+    const auto cleanup_entry = [&]() {
+        for (int j = 0; j < 2; j++) {
+            if (entry.view[j]) vkDestroyImageView(dev.device, entry.view[j], nullptr);
+            if (entry.image[j]) destroy_image(entry.image[j], entry.alloc[j]);
+            if (entry.hist_view[j]) vkDestroyImageView(dev.device, entry.hist_view[j], nullptr);
+            if (entry.hist_image[j]) destroy_image(entry.hist_image[j], entry.hist_alloc[j]);
+        }
+    };
+    for (int i = 0; i < 2; i++) {
+        if (!create_image(ci, entry.image[i], entry.alloc[i])) {
+            cleanup_entry();
+            return false;
+        }
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = entry.image[i];
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_R8_UINT;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(dev.device, &vi, nullptr, &entry.view[i]) != VK_SUCCESS) {
+            cleanup_entry();
+            return false;
+        }
+        if (!create_image(hci, entry.hist_image[i], entry.hist_alloc[i])) {
+            cleanup_entry();
+            return false;
+        }
+        vi.image = entry.hist_image[i];
+        vi.format = VK_FORMAT_R8G8B8A8_UNORM;
+        if (vkCreateImageView(dev.device, &vi, nullptr, &entry.hist_view[i]) != VK_SUCCESS) {
+            cleanup_entry();
+            return false;
+        }
+    }
+
+    logf("vk: vrs: created adaptive ping-pong mask %ux%u (tiles %ux%u, tile_sz %ux%u, 2x%llu B mask + 2x%llu B hist)",
+         w, h, grid.w, grid.h, tile_w, tile_h,
+         (unsigned long long)grid.w * grid.h, (unsigned long long)grid.w * grid.h * 4ull);
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        if (auto it = c.adaptive.find(key); it != c.adaptive.end()) {
+            // Another thread created it first; retire our duplicate safely.
+            const uint64_t rval = vk_retirement_value();
+            const uint64_t rmark = rec::ring_mark();
+            for (int i = 0; i < 2; i++) {
+                c.retired.push_back({entry.image[i], entry.alloc[i], entry.view[i], rval, rmark});
+                c.retired.push_back({entry.hist_image[i], entry.hist_alloc[i], entry.hist_view[i], rval, rmark});
+            }
+            c.retired_count.store((uint32_t)c.retired.size(), std::memory_order_relaxed);
+            if (it->second.unsupported) return false;
+            out = it->second;
+            return true;
+        }
+        vrs_adaptive_insert_locked(c, key, entry, frame);
+    }
+    out = entry;
+    return true;
+}
+
+VkImageView vrs_adaptive_view(uint32_t w, uint32_t h, uint64_t frame, bool* out_unsupported = nullptr,
+                              bool* out_half_res = nullptr) {
+    const uint64_t key = ((uint64_t)w << 32) | h;
+    VrsCache& c = vrs_cache();
+    std::lock_guard lk(c.mu);
+    auto it = c.adaptive.find(key);
+    if (it == c.adaptive.end()) {
+        if (out_half_res && c.last_hist_key != 0) {
+            const uint32_t last_w = (uint32_t)(c.last_hist_key >> 32);
+            const uint32_t last_h = (uint32_t)c.last_hist_key;
+            if (w * 2u <= last_w + 1u && h * 2u <= last_h + 1u) *out_half_res = true;
+        }
+        return VK_NULL_HANDLE;
+    }
+    if (it->second.unsupported) {
+        if (out_unsupported) *out_unsupported = true;
+        return VK_NULL_HANDLE;
+    }
+    const VrsAdaptiveImage& e = it->second;
+    if (e.ready_slot < 0 || e.ready_slot >= 2 || frame < e.ready_frame || frame - e.ready_frame > 2) return VK_NULL_HANDLE;
+    if (e.layout[e.ready_slot] != VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR) return VK_NULL_HANDLE;
+    if (!e.view[e.ready_slot]) return VK_NULL_HANDLE;
+    it->second.attached_slot = e.ready_slot;
+    it->second.attached_frame = frame;
+    it->second.last_frame = frame;
+    it->second.lru_seq = ++c.seq;
+    return e.view[e.ready_slot];
+}
+
+void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView in_view = VK_NULL_HANDLE,
+                           VkFormat in_format = VK_FORMAT_UNDEFINED) {
+    if (!dev.vrs_attach || !dev.vrs_attach_storage || !in || !in->width || !in->height) return;
+    if (g_vrs_last_mode.load(std::memory_order_relaxed) != 6) return;
     const uint64_t frame = texture_frame_no();
+    int preset = 1;
     {
         VrsState& v = vrs_state();
         std::lock_guard lk(v.mu);
-        if (v.mode != 5) return false;
+        if (v.mode != 6 || v.adaptive_dispatched_frame == frame || !vrs_gameplay_active_locked(v, frame)) return;
+        preset = v.preset;
+    }
+
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkSampler linear = VK_NULL_HANDLE, point = VK_NULL_HANDLE;
+    if (!vrs_ensure_adaptive_pipe(pipe, layout, linear, point)) return;
+
+    const uint32_t rw = in->width, rh = in->height;
+    VrsAdaptiveImage entry{};
+    if (!vrs_ensure_adaptive_entry(rw, rh, frame, entry)) return;
+
+    // Resolve current-frame colour, optional motion vectors, and camera-cut reset across temporal / FSR 3.1 / dlss=0.
+    VkImageView color_v = VK_NULL_HANDLE;
+    VkImageView motion_v = VK_NULL_HANDLE;
+    uint32_t in_w = rw, in_h = rh;
+    bool color_sqrt_encoded = false;
+    bool history_reset = false;
+    bool color_linear_ok = true;
+
+    TemporalVrsInputs tin{};
+    if (temporal_vrs_inputs(frame, rw, rh, tin)) {
+        color_v = tin.color;
+        motion_v = tin.motion;
+        in_w = tin.in_w ? tin.in_w : rw;
+        in_h = tin.in_h ? tin.in_h : rh;
+        color_sqrt_encoded = tin.color_sqrt_encoded;
+        history_reset = tin.history_reset;
+    } else if (fsr3_inputs::vrs_inputs(frame, rw, rh, color_v, motion_v, color_sqrt_encoded, history_reset)) {
+        in_w = rw;
+        in_h = rh;
+    } else {
+        // dlss=0 (Game's own upscaler): sample finished scene colour via the upscale's resolved view/format (e.g. RGB9E5
+        // inside a B10G11R11 image on Vanilla tone map).
+        if (!(in->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || in->samples != VK_SAMPLE_COUNT_1_BIT) return;
+        color_v = in_view ? in_view : vrs_cached_view(in);
+        const VkFormat color_fmt = (in_view && in_format != VK_FORMAT_UNDEFINED) ? in_format : in->format;
+        color_sqrt_encoded = true;
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, color_fmt, &fp);
+        color_linear_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+    }
+    if (!color_v) return;
+
+    {
+        VrsState& v = vrs_state();
+        std::lock_guard lk(v.mu);
+        if (v.mode != 6 || v.adaptive_dispatched_frame == frame || !vrs_gameplay_active_locked(v, frame)) return;
+        v.adaptive_dispatched_frame = frame;
+    }
+
+    VkImageView prev_hist_view = VK_NULL_HANDLE;
+    uint64_t prev_hist_frame = 0;
+    int prev_hist_preset = -1;
+    bool prev_hist_linear = true;
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        prev_hist_view = c.last_hist_view;
+        prev_hist_frame = c.last_hist_frame;
+        prev_hist_preset = c.last_hist_preset;
+        prev_hist_linear = c.last_hist_linear;
+    }
+
+    end_pass(cmd);
+    const int curr = entry.ping & 1;
+    const bool has_prev = !history_reset &&
+                          prev_hist_view != VK_NULL_HANDLE &&
+                          prev_hist_view != entry.hist_view[curr] &&
+                          frame >= prev_hist_frame && frame - prev_hist_frame <= 2 &&
+                          prev_hist_preset == preset;
+    const bool has_motion = motion_v != VK_NULL_HANDLE;
+
+    VkImageMemoryBarrier2 pre_b[2]{};
+    {
+        VkImageMemoryBarrier2& b = pre_b[0];
+        b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = entry.layout[curr] == VK_IMAGE_LAYOUT_UNDEFINED
+                             ? VK_PIPELINE_STAGE_2_NONE
+                             : VK_PIPELINE_STAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.srcAccessMask = entry.layout[curr] == VK_IMAGE_LAYOUT_UNDEFINED
+                              ? VK_ACCESS_2_NONE
+                              : VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.oldLayout = entry.layout[curr];
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = entry.image[curr];
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    }
+    {
+        VkImageMemoryBarrier2& b = pre_b[1];
+        b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = entry.hist_layout[curr] == VK_IMAGE_LAYOUT_UNDEFINED
+                             ? VK_PIPELINE_STAGE_2_NONE
+                             : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.srcAccessMask = entry.hist_layout[curr] == VK_IMAGE_LAYOUT_UNDEFINED
+                              ? VK_ACCESS_2_NONE
+                              : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.oldLayout = entry.hist_layout[curr];
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = entry.hist_image[curr];
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    }
+    VkMemoryBarrier2 src_mem{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    src_mem.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    src_mem.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    src_mem.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    src_mem.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &src_mem;
+    dep.imageMemoryBarrierCount = 2;
+    dep.pImageMemoryBarriers = pre_b;
+    vkCmdPipelineBarrier2(cmd, &dep);
+
+    vrs_adaptive::PushConstants pc{};
+    pc.render_w = (int32_t)rw;
+    pc.render_h = (int32_t)rh;
+    pc.input_w = (int32_t)in_w;
+    pc.input_h = (int32_t)in_h;
+    pc.tile_w = (int32_t)dev.vrs_tile.width;
+    pc.tile_h = (int32_t)dev.vrs_tile.height;
+    pc.grid_w = (int32_t)entry.tw;
+    pc.grid_h = (int32_t)entry.th;
+    pc.preset = (uint32_t)std::clamp(preset, 0, 2);
+    if (has_motion) pc.flags |= vrs_adaptive::kFlagHasMotion;
+    if (has_prev) pc.flags |= vrs_adaptive::kFlagHasPrev;
+    if (color_sqrt_encoded) pc.flags |= vrs_adaptive::kFlagColorSqrtEncoded;
+
+    const VkDescriptorImageInfo info[5] = {
+        {color_linear_ok ? linear : point, color_v, VK_IMAGE_LAYOUT_GENERAL},
+        {point, has_motion ? motion_v : color_v, VK_IMAGE_LAYOUT_GENERAL},
+        {has_prev ? (prev_hist_linear ? linear : point) : point, has_prev ? prev_hist_view : color_v,
+         has_prev ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL},
+        {VK_NULL_HANDLE, entry.view[curr], VK_IMAGE_LAYOUT_GENERAL},
+        {VK_NULL_HANDLE, entry.hist_view[curr], VK_IMAGE_LAYOUT_GENERAL},
+    };
+    VkWriteDescriptorSet w[5]{};
+    for (uint32_t i = 0; i < 5; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        w[i].pImageInfo = &info[i];
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 5, w);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    {
+        GprofSpan gp(cmd, "adaptive VRS mask");
+        vkCmdDispatch(cmd, (entry.tw + 1u) / 2u, (entry.th + 1u) / 2u, 1u);
+    }
+
+    VkImageMemoryBarrier2 post_b[2]{};
+    {
+        VkImageMemoryBarrier2& b = post_b[0];
+        b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+        b.dstAccessMask = VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = entry.image[curr];
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    }
+    {
+        VkImageMemoryBarrier2& b = post_b[1];
+        b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = entry.hist_image[curr];
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    }
+    VkDependencyInfo post_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    post_dep.imageMemoryBarrierCount = 2;
+    post_dep.pImageMemoryBarriers = post_b;
+    vkCmdPipelineBarrier2(cmd, &post_dep);
+
+    {
+        const uint64_t key = ((uint64_t)rw << 32) | rh;
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        if (auto it = c.adaptive.find(key); it != c.adaptive.end()) {
+            it->second.layout[curr] = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+            it->second.hist_layout[curr] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            it->second.ready_slot = curr;
+            it->second.ready_frame = frame;
+            it->second.ping = curr ^ 1;
+            c.last_hist_view = it->second.hist_view[curr];
+            c.last_hist_key = key;
+            c.last_hist_frame = frame;
+            c.last_hist_preset = preset;
+            c.last_hist_linear = it->second.hist_linear_ok;
+        }
+    }
+    g_vrs_adaptive_dispatches.fetch_add(1, std::memory_order_relaxed);
+    if (has_motion) g_vrs_adaptive_motion.fetch_add(1, std::memory_order_relaxed);
+    descriptors_disturbed();
+    bound().reset();
+}
+
+struct VrsDebugPipe {
+    std::mutex mu;
+    bool tried = false;
+    bool pipe_tried[2]{};
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipe[2]{};   // [0] B10G11R11, [1] RGBA16F
+};
+VrsDebugPipe& vrs_debug_pipe() {
+    static VrsDebugPipe* const p = new VrsDebugPipe();
+    return *p;
+}
+
+bool vrs_ensure_debug_pipe(bool rgba, VkPipeline& out_pipe, VkPipelineLayout& out_layout) {
+    VrsDebugPipe& p = vrs_debug_pipe();
+    std::lock_guard lk(p.mu);
+    if (!p.tried) {
+        p.tried = true;
+        if (dev.push_descriptor && vkCmdPushDescriptorSetKHR) {
+            const VkDescriptorSetLayoutBinding b[2] = {
+                {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+            };
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+            li.bindingCount = 2;
+            li.pBindings = b;
+            VkDescriptorSetLayout set = VK_NULL_HANDLE;
+            if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set) == VK_SUCCESS) {
+                const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32};
+                VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                pi.setLayoutCount = 1;
+                pi.pSetLayouts = &set;
+                pi.pushConstantRangeCount = 1;
+                pi.pPushConstantRanges = &pr;
+                if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &p.layout) != VK_SUCCESS)
+                    p.layout = VK_NULL_HANDLE;
+                vkDestroyDescriptorSetLayout(dev.device, set, nullptr);
+            }
+        }
+    }
+    if (!p.layout) return false;
+    const int idx = rgba ? 1 : 0;
+    if (!p.pipe_tried[idx]) {
+        p.pipe_tried[idx] = true;
+        if (!rgba) {
+            if (!dev.features.shaderStorageImageExtendedFormats) return false;
+            VkFormatProperties fp{};
+            vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_B10G11R11_UFLOAT_PACK32, &fp);
+            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) return false;
+        }
+        const auto spv = rgba ? BUILTIN_SPV(VRS_DEBUG_RGBA_COMP_SPV) : BUILTIN_SPV(VRS_DEBUG_COMP_SPV);
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize = spv.size;
+        mi.pCode = spv.code;
+        VkShaderModule m = VK_NULL_HANDLE;
+        {
+            IntelDriverGate gate;
+            if (guarded_shader_module(&mi, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+        }
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+        ci.layout = p.layout;
+        if (!m || texture_compute_pipeline(ci, p.pipe[idx]) != VK_SUCCESS) p.pipe[idx] = VK_NULL_HANDLE;
+        if (m) vkDestroyShaderModule(dev.device, m, nullptr);
+        logf("vk: vrs: debug overlay pipeline (%s) %s", rgba ? "RGBA16F" : "B10G11R11", p.pipe[idx] ? "ready" : "failed");
+    }
+    if (!p.pipe[idx]) return false;
+    out_pipe = p.pipe[idx];
+    out_layout = p.layout;
+    return true;
+}
+
+bool vrs_debug_overlay_on() {
+    static const bool env_dbg = env_on("RX_VK_VRS_DEBUG");
+    return dev.vrs_attach && dev.vrs_attach_storage && env_dbg;
+}
+
+bool vrs_debug_pick_mask_locked(const VrsCache& c, uint64_t key, int mode, uint64_t frame,
+                                VkImage& mask_img, VkImageView& mask_view, uint32_t& mask_w, uint32_t& mask_h) {
+    bool allow_static_fallback = (mode == 5);
+    if (mode == 6) {
+        if (auto it = c.adaptive.find(key); it != c.adaptive.end()) {
+            if (it->second.unsupported) {
+                allow_static_fallback = true;
+            } else if (it->second.attached_slot >= 0 && it->second.attached_slot < 2 &&
+                       it->second.attached_frame == frame) {
+                const int slot = it->second.attached_slot;
+                if (it->second.layout[slot] == VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR) {
+                    mask_img = it->second.image[slot];
+                    mask_view = it->second.view[slot];
+                    mask_w = it->second.tw;
+                    mask_h = it->second.th;
+                }
+            }
+        }
+    }
+    if (!mask_img && allow_static_fallback) {
+        if (auto it = c.entries.find(key); it != c.entries.end() && it->second.has_storage && it->second.view) {
+            mask_img = it->second.image;
+            mask_view = it->second.view;
+            mask_w = it->second.tw;
+            mask_h = it->second.th;
+        }
+    }
+    return mask_img && mask_view && mask_w && mask_h;
+}
+
+void vrs_debug_overlay(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
+    if (!vrs_debug_overlay_on() || !picture || !in) return;
+    if (!(picture->usage & VK_IMAGE_USAGE_STORAGE_BIT) || picture->samples != VK_SAMPLE_COUNT_1_BIT) return;
+    const bool rgba = picture->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!rgba && picture->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return;
+    const int mode = g_vrs_last_mode.load(std::memory_order_relaxed);
+    if (mode != 5 && mode != 6) return;
+    const uint64_t frame = texture_frame_no();
+
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    if (!vrs_ensure_debug_pipe(rgba, pipe, layout)) return;
+
+    VkImage mask_img = VK_NULL_HANDLE;
+    VkImageView mask_view = VK_NULL_HANDLE;
+    uint32_t mask_w = 0, mask_h = 0;
+    const uint64_t key = ((uint64_t)in->width << 32) | in->height;
+    {
+        VrsCache& c = vrs_cache();
+        std::lock_guard lk(c.mu);
+        if (!vrs_debug_pick_mask_locked(c, key, mode, frame, mask_img, mask_view, mask_w, mask_h)) return;
+    }
+    VkImageView pic_view = vrs_cached_view(picture);
+    if (!pic_view) return;
+
+    end_pass(cmd);
+    VkImageMemoryBarrier2 pre_m{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    pre_m.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+    pre_m.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
+    pre_m.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    pre_m.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    pre_m.oldLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+    pre_m.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    pre_m.srcQueueFamilyIndex = pre_m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    pre_m.image = mask_img;
+    pre_m.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkMemoryBarrier2 pre_p{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    pre_p.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    pre_p.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    pre_p.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    pre_p.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    VkDependencyInfo pre_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    pre_dep.memoryBarrierCount = 1;
+    pre_dep.pMemoryBarriers = &pre_p;
+    pre_dep.imageMemoryBarrierCount = 1;
+    pre_dep.pImageMemoryBarriers = &pre_m;
+    vkCmdPipelineBarrier2(cmd, &pre_dep);
+
+    const int32_t pc[8] = {
+        (int32_t)picture->width, (int32_t)picture->height,
+        (int32_t)mask_w, (int32_t)mask_h,
+        (int32_t)in->width, (int32_t)in->height,
+        (int32_t)dev.vrs_tile.width, (int32_t)dev.vrs_tile.height,
+    };
+    const VkDescriptorImageInfo info[2] = {
+        {VK_NULL_HANDLE, mask_view, VK_IMAGE_LAYOUT_GENERAL},
+        {VK_NULL_HANDLE, pic_view, VK_IMAGE_LAYOUT_GENERAL},
+    };
+    VkWriteDescriptorSet w[2]{};
+    for (uint32_t i = 0; i < 2; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        w[i].pImageInfo = &info[i];
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, w);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vkCmdDispatch(cmd, (picture->width + 7u) / 8u, (picture->height + 7u) / 8u, 1u);
+
+    VkImageMemoryBarrier2 post_m{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    post_m.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    post_m.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    post_m.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+    post_m.dstAccessMask = VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
+    post_m.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    post_m.newLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+    post_m.srcQueueFamilyIndex = post_m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    post_m.image = mask_img;
+    post_m.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkMemoryBarrier2 post_p{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    post_p.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    post_p.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    post_p.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    post_p.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                           VK_ACCESS_2_TRANSFER_READ_BIT;
+    VkDependencyInfo post_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    post_dep.memoryBarrierCount = 1;
+    post_dep.pMemoryBarriers = &post_p;
+    post_dep.imageMemoryBarrierCount = 1;
+    post_dep.pImageMemoryBarriers = &post_m;
+    vkCmdPipelineBarrier2(cmd, &post_dep);
+    descriptors_disturbed();
+    bound().reset();
+}
+
+bool vrs_begin_pass(VkCommandBuffer cmd, const Targets& at, VkRenderingFragmentShadingRateAttachmentInfoKHR& fsr_att) {
+    const uint64_t frame = texture_frame_no();
+    int mode = 0;
+    {
+        VrsState& v = vrs_state();
+        std::lock_guard lk(v.mu);
+        mode = v.mode;
+        if (mode != 5 && mode != 6) return false;
         vrs_sync_frame_locked(v, frame);
         if (v.post_bloom || !vrs_gameplay_active_locked(v, frame)) return false;
     }
@@ -10571,7 +11413,28 @@ bool vrs_begin_pass(VkCommandBuffer cmd, const Targets& at, VkRenderingFragmentS
     bool scene_sz = false, scene_fmt = false, rgba8_fmt = false;
     vrs_classify_target(at, f0, scene_sz, scene_fmt, rgba8_fmt);
     if (!scene_sz || !(scene_fmt || rgba8_fmt)) return false;
-    const VkImageView view = vrs_ensure_image(cmd, at.width, at.height, frame);
+    VkImageView view = VK_NULL_HANDLE;
+    if (mode == 6) {
+        bool entry_unsupported = false;
+        bool half_res_miss = false;
+        view = vrs_adaptive_view(at.width, at.height, frame, &entry_unsupported, &half_res_miss);
+        if (!view) {
+            VkPipeline pipe = VK_NULL_HANDLE;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            VkSampler linear = VK_NULL_HANDLE, point = VK_NULL_HANDLE;
+            if (entry_unsupported || !dev.vrs_attach_storage || !vrs_ensure_adaptive_pipe(pipe, layout, linear, point)) {
+                g_vrs_adaptive_fallback.fetch_add(1, std::memory_order_relaxed);
+                view = vrs_ensure_image(cmd, at.width, at.height, frame);
+            } else {
+                // Cold (W, H) DRS miss while adaptive pipeline is healthy: stay 1x1 instead of flashing static foveated.
+                // Sub-scene half-res auxiliary targets never receive an adaptive dispatch, so omit them from fallback stats.
+                if (!half_res_miss) g_vrs_adaptive_fallback.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+    } else {
+        view = vrs_ensure_image(cmd, at.width, at.height, frame);
+    }
     if (!view) return false;
     fsr_att = {VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR};
     fsr_att.imageView = view;
@@ -10585,16 +11448,23 @@ void vrs_begin_recording() {
     if (!dev.vrs) return;
     vrs_collect_retired();
     const int base = vrs_base_mode();
-    const int m = std::clamp(host && host->ab_value ? host->ab_value("RX_VK_VRS", base) : base, 0, 5);
+    const int m = std::clamp(host && host->ab_value ? host->ab_value("RX_VK_VRS", base) : base, 0, 6);
+    const int preset_base = vrs_base_preset();
+    const int preset = std::clamp(host && host->ab_value ? host->ab_value("RX_VK_VRS_PRESET", preset_base) : preset_base, 0, 2);
     bool flipped = false;
     {
         VrsState& v = vrs_state();
         std::lock_guard lk(v.mu);
         v.mode = m;
+        if (m == 0) v.frame_tracked = false;
+        v.preset = preset;
         g_vrs_last_mode.store(m, std::memory_order_relaxed);
-        if (m != v.prev_mode) {
+        g_vrs_last_preset.store(preset, std::memory_order_relaxed);
+        if (m != v.prev_mode || preset != v.prev_preset) {
             flipped = true;
             v.prev_mode = m;
+            v.prev_preset = preset;
+            g_vrs_state_epoch.fetch_add(1, std::memory_order_release);
         }
     }
     if (flipped && g_vrs_flip_logs.fetch_add(1, std::memory_order_relaxed) < 24)
@@ -10602,16 +11472,29 @@ void vrs_begin_recording() {
 }
 
 void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const Targets& at) {
+    // Fast-path VRS Off after the first draw of a command buffer sets rate=0 and syncs frame stats.
+    if (g_vrs_last_mode.load(std::memory_order_relaxed) == 0 && cb.vrs_valid && cb.vrs_cmd == cmd && cb.vrs_rate == 0)
+        return;
     const uint64_t frame = texture_frame_no();
     VkFormat f0 = VK_FORMAT_UNDEFINED;
     bool scene_sz = false, scene_fmt = false, rgba8_fmt = false;
     vrs_classify_target(at, f0, scene_sz, scene_fmt, rgba8_fmt);
     const auto& sampled = gfx_sampled();
+    Pass& ps = pass();
 
     int mode = 0;
     bool post_bloom = false;
     bool gameplay_ok = false;
-    {
+    const uint64_t epoch = g_vrs_state_epoch.load(std::memory_order_acquire);
+    const bool cache_hit = vrs_adaptive::pass_cache_hit(
+        ps.vrs_cache_frame, ps.vrs_cache_epoch, ps.vrs_cache_writes_scene,
+        ps.vrs_cache_post_bloom_learned, frame, epoch, at.n, sampled.empty());
+    if (cache_hit) {
+        mode = ps.vrs_cache_mode;
+        post_bloom = ps.vrs_cache_post_bloom;
+        gameplay_ok = ps.vrs_cache_gameplay_ok || temporal_scene_now();
+    }
+    if (!cache_hit) {
         VrsState& v = vrs_state();
         std::lock_guard lk(v.mu);
         vrs_sync_frame_locked(v, frame);
@@ -10621,22 +11504,32 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
                 v.scene = at.color[0];
                 v.scene_w = at.width;
                 v.scene_h = at.height;
+                g_vrs_state_epoch.fetch_add(1, std::memory_order_release);
             }
         }
+        bool writes_scene = false;
         if (v.scene) {
-            bool writes_scene = false;
             for (int i = 0; i < at.n && !writes_scene; i++) writes_scene = at.color[i] == v.scene;
             if (writes_scene) {
                 v.pre.scene_draw();
-            } else if (std::find(sampled.begin(), sampled.end(), v.scene) != sampled.end()) {
+            } else if (!(v.post_bloom && v.pre.ran) && !sampled.empty() &&
+                       std::find(sampled.begin(), sampled.end(), v.scene) != sampled.end()) {
                 if (v.pre.sampler(p.key, v.trigger)) v.post_bloom = true;
                 if (!v.post_bloom && v.scene_w >= 640 && at.n >= 1 &&
                     at.width * 6u <= v.scene_w && at.height * 6u <= v.scene_h)
                     v.post_bloom = true;
+                g_vrs_state_epoch.fetch_add(1, std::memory_order_release);
             }
         }
         post_bloom = v.post_bloom;
         gameplay_ok = vrs_gameplay_active_locked(v, frame);
+        ps.vrs_cache_frame = frame;
+        ps.vrs_cache_epoch = g_vrs_state_epoch.load(std::memory_order_relaxed);
+        ps.vrs_cache_post_bloom = post_bloom;
+        ps.vrs_cache_post_bloom_learned = post_bloom && v.pre.ran;
+        ps.vrs_cache_gameplay_ok = gameplay_ok;
+        ps.vrs_cache_mode = mode;
+        ps.vrs_cache_writes_scene = writes_scene;
     }
 
     int cls = 0;   // 0 other, 1 3d, 2 lightmask (RGBA8), 3 pre-bloom fullscreen, 4 post-bloom excluded
@@ -10654,7 +11547,7 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
 
     uint32_t rate = 0;   // 0: 1x1 {KEEP,KEEP}, 1: 2x2 {KEEP,KEEP}, 2: 1x1 {KEEP,REPLACE}
     if (gameplay_ok && !post_bloom) {
-        if (mode == 5) {
+        if (mode == 5 || mode == 6) {
             if ((cls == 1 || cls == 2 || cls == 3) && pass().vrs_attached) rate = 2;
         } else {
             const bool want_2x2 = (mode == 2 && cls == 1) ||
@@ -10663,9 +11556,12 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
             if (want_2x2) rate = 1;
         }
     }
-    if ((rate == 1 || rate == 2) && vrs_frag_writes_memory(p)) {
+    if ((rate == 1 || rate == 2) && vrs_frag_keeps_1x1(p)) {
         rate = 0;
-        g_vrs_draws_memwrite_excl.fetch_add(1, std::memory_order_relaxed);
+        g_vrs_draws_1x1_excl.fetch_add(1, std::memory_order_relaxed);
+    }
+    if ((rate == 1 || rate == 2) && vrs_frag_uses_demote(p)) {
+        g_vrs_draws_demote.fetch_add(1, std::memory_order_relaxed);
     }
     if (cls == 4 && mode != 0) g_vrs_draws_postbloom_excl.fetch_add(1, std::memory_order_relaxed);
     if (rate == 1) {
@@ -10673,7 +11569,8 @@ void vrs_apply_draw(VkCommandBuffer cmd, CmdBound& cb, const Program& p, const T
         else if (cls == 2) g_vrs_draws_2x2_lm.fetch_add(1, std::memory_order_relaxed);
         else if (cls == 3) g_vrs_draws_2x2_fs.fetch_add(1, std::memory_order_relaxed);
     } else if (rate == 2) {
-        g_vrs_draws_fov.fetch_add(1, std::memory_order_relaxed);
+        if (mode == 6) g_vrs_draws_adaptive.fetch_add(1, std::memory_order_relaxed);
+        else g_vrs_draws_fov.fetch_add(1, std::memory_order_relaxed);
     } else if (mode != 0) {
         g_vrs_draws_1x1.fetch_add(1, std::memory_order_relaxed);
     }
@@ -18647,8 +19544,12 @@ static void route_publish(upscale_route::Route route, bool known, const Texture*
 }
 thread_local Texture* stub_picture = nullptr;   // (upscale_stub's output, when it is the scene's format: framegen_hud_before)
 thread_local Texture* stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
+thread_local VkImageView stub_input_view = VK_NULL_HANDLE;   // (resolved sample view/format, e.g. RGB9E5 inside B10G11R11)
+thread_local VkFormat stub_input_format = VK_FORMAT_UNDEFINED;
 bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     stub_picture = stub_input = nullptr;
+    stub_input_view = VK_NULL_HANDLE;
+    stub_input_format = VK_FORMAT_UNDEFINED;
     nvn_tex out{}, in{};
     uint64_t out_area = 0, in_area = 0, in_h = 0, out_h = 0;
     uint64_t img_gpu[32]{}, tex_gpu[128]{};
@@ -18778,6 +19679,8 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
             if (input_view && output_view && input_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
                 output_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
                 typed_upscale(cmd, input_view, output_view, dst, 0, key, "RGBA16F scene TAAU fallback", true)) {
+                stub_input_view = input_view;
+                stub_input_format = input_format;
                 full_barrier(cmd);
                 texture_written(dst);
                 route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0, upscaler_rows::GAME, true);
@@ -18812,6 +19715,8 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
                 output_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
                 ((fixed_share_network(key) && fixed_share_upscale(cmd, input_view, output_view, src, dst)) ||
                  typed_upscale(cmd, input_view, output_view, dst, 0, key, "generic RGB9E5 fallback", false))) {
+                stub_input_view = input_view;
+                stub_input_format = input_format;
                 full_barrier(cmd);
                 texture_written(dst);
                 route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0);
@@ -19170,7 +20075,8 @@ static void scene_upscale_at(const NvnState& s, const Program& p) {
         texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     temporal_note_scene_upscale(gameplay_network(p.key), in, out, level);
 }
-static void vrs_note_upscale_pair(bool known, const Texture* in, const Texture* out, uint32_t level) {
+static void vrs_note_upscale_pair(bool known, const Texture* in, const Texture* out, uint32_t level, bool* stamped = nullptr) {
+    if (stamped) *stamped = false;
     if (!in || !out || !temporal_sharpen_pair(in->format, out->format)) return;
     const uint32_t ow = std::max(1u, out->width >> level);
     const uint32_t oh = std::max(1u, out->height >> level);
@@ -19182,20 +20088,36 @@ static void vrs_note_upscale_pair(bool known, const Texture* in, const Texture* 
     if (!known && !(ow > in->width && v.scene && in->width == v.scene_w && in->height == v.scene_h)) return;
     v.post_bloom = true;
     v.last_gameplay_frame = frame;
+    g_vrs_state_epoch.fetch_add(1, std::memory_order_release);
+    if (stamped) *stamped = true;
 }
-static void vrs_note_upscale_dispatch(const NvnState& s, const Program& p) {
+static void vrs_note_upscale_dispatch(const NvnState& s, const Program& p, Texture** out_in = nullptr,
+                                      VkImageView* out_in_view = nullptr, VkFormat* out_in_format = nullptr) {
+    if (out_in) *out_in = nullptr;
+    if (out_in_view) *out_in_view = VK_NULL_HANDLE;
+    if (out_in_format) *out_in_format = VK_FORMAT_UNDEFINED;
     if (!upscale_program(p) || p.stages.empty()) return;
     const Stage& st = p.stages[0];
     if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return;
     Texture* in = nullptr;
-    if (const uint32_t h = handle_of(s, st, st.info.texture_descriptors[0], 0))
-        texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &in);
+    VkImageView in_view = VK_NULL_HANDLE;
+    VkFormat in_format = VK_FORMAT_UNDEFINED;
+    if (const uint32_t h = handle_of(s, st, st.info.texture_descriptors[0], 0)) {
+        in_view = texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &in);
+        in_format = last_view_format;
+    }
     const auto& od = st.info.image_descriptors[0];
     Texture* out = nullptr;
     uint32_t level = 0;
     if (const uint32_t h = handle_of(s, st, od, 0))
         texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
-    vrs_note_upscale_pair(gameplay_network(p.key) || fixed_share_network(p.key), in, out, level);
+    bool stamped = false;
+    vrs_note_upscale_pair(gameplay_network(p.key) || fixed_share_network(p.key), in, out, level, &stamped);
+    if (stamped) {
+        if (out_in) *out_in = in;
+        if (out_in_view) *out_in_view = in_view;
+        if (out_in_format) *out_in_format = in_format;
+    }
 }
 /// (longshot) A temporal upscaler (NVIDIA DLSS, AMD FSR 4: vk_temporal.cpp) in place of the gameplay upscale network, when
 /// one is on and its inputs are as expected: the network's input as it samples it, its output's storage view
@@ -19261,6 +20183,7 @@ bool framegen_hud_wanted();
 static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene, VkFormat* scene_format,
                                 bool* sharpen_only, bool* scene_swizzled = nullptr) {
     if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !sharpen_on() &&
+                             !vrs_debug_overlay_on() &&
                              !reshade::enabled.load(std::memory_order_relaxed)))
         return nullptr;
     const Stage& st = p.stages[0];
@@ -19278,7 +20201,7 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
     if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, level);
     if (!in || !out) return nullptr;
     *sharpen_only = !temporal_colour_pair(in->format, out->format);
-    if (*sharpen_only && ((!sharpen_on() && !world_layer_any()) || !temporal_sharpen_pair(in->format, out->format)))
+    if (*sharpen_only && ((!sharpen_on() && !world_layer_any() && !vrs_debug_overlay_on()) || !temporal_sharpen_pair(in->format, out->format)))
         return nullptr;
     // At 100% render resolution the known gameplay pass writes the picture at the scene's own size.
     const uint32_t width = out->width >> *level;
@@ -19331,6 +20254,7 @@ static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32
     if (picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
     if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
+    if (picture && takes && !level && dev.vrs_attach) vrs_debug_overlay(cmd, picture, in);
     if (!others) return;
     if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
         reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
@@ -19368,6 +20292,8 @@ static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture
                                temporal_upscale(cmd, key, known, src, in_view, dst, out_view, 0));
     bound().reset();
     if (!done) return false;
+    stub_input_view = in_view;
+    stub_input_format = in_format;
     full_barrier(cmd);
     texture_written(dst);
     static std::mutex mu;
@@ -22425,8 +23351,12 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (stub && upscale_stub(cmd, s, stub_key)) {
         if (stub_picture && stub_input && framegen_on())
             temporal_note_scene_upscale(gameplay_network(stub_key), stub_input, stub_picture, 0);
-        if (dev.vrs && stub_picture && stub_input)
-            vrs_note_upscale_pair(gameplay_network(stub_key) || fixed_share_network(stub_key), stub_input, stub_picture, 0);
+        bool stub_stamped = false;
+        if (dev.vrs && stub_picture && stub_input) {
+            vrs_note_upscale_pair(gameplay_network(stub_key) || fixed_share_network(stub_key), stub_input, stub_picture, 0,
+                                  &stub_stamped);
+            if (stub_stamped) vrs_dispatch_adaptive(cmd, stub_input, stub_input_view, stub_input_format);
+        }
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
         if (stub_picture) {
             const bool pair = temporal_colour_pair(stub_input->format, stub_picture->format);
@@ -22789,11 +23719,18 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (picture && scene_takers_no_engine()) temporal_note_picture(picture, picture_level);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
     scene_upscale_at(s, p);      // (longshot: stamp 3D gameplay scene across all upscale/native routes for frame generation)
-    if (dev.vrs) vrs_note_upscale_dispatch(s, p);
+    Texture* vrs_in = nullptr;
+    VkImageView vrs_in_view = VK_NULL_HANDLE;
+    VkFormat vrs_in_format = VK_FORMAT_UNDEFINED;
+    if (dev.vrs) vrs_note_upscale_dispatch(s, p, &vrs_in, &vrs_in_view, &vrs_in_format);
     if (picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
-    if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    if (fsr3_stand_in(cmd, s, p)) {
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+        return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    }
     if (temporal_stand_in(cmd, s, p)) {
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
         const bool all = !sharpen_only;
         st_dispatches++;
         if (!dlss_async_tail_any()) return finish_upscale_picture(cmd, picture, picture_level, scene_in, all, all);
@@ -22803,7 +23740,11 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             bound().reset();
         });
     }
-    if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    if (taau_stand_in(cmd, s, p)) {
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+        return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    }
+    if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
     const VkPipeline pipe = cpipe(p);   // (a segmented variant's compute pipeline was made above)
     if (!pipe) SKIP_DISPATCH(p.key, "no compute pipeline (a network whose stand-in did not take it)");
     dump_ssbos(cmd, p, "before");

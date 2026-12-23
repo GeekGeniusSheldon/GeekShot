@@ -30,6 +30,7 @@ namespace reshade { static std::atomic<bool> enabled{false}; }
 static bool fx_any() { return fx_on; }
 static bool world_layer_any() { return world_on; }
 static bool sharpen_on() { return sharpen_now; }
+static bool vrs_debug_overlay_on() { return false; }
 struct nvn_tex { int format; };
 struct nvn_view {};
 constexpr int NVN_SCENE = 7;

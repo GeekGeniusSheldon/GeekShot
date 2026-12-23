@@ -3,6 +3,7 @@
 // stamps post_bloom = true and last_gameplay_frame for both known gameplay networks and matching dlss=0 scene upscales.
 #include "check.h"
 #include "std_all.h"
+#include "vrs_adaptive.h"
 #include <vulkan/vulkan_core.h>
 
 namespace pre_bloom {
@@ -16,6 +17,10 @@ struct Texture {
 struct Desc { uint32_t handle = 0; VkFormat format = VK_FORMAT_UNDEFINED; bool is_written = false; };
 struct StageInfo {
     bool stores_global_memory = false;
+    bool stores_frag_depth = false;
+    bool stores_sample_mask = false;
+    bool uses_derivatives = false;
+    bool uses_quad_shuffles = false;
     std::vector<Desc> texture_descriptors;
     std::vector<Desc> storage_buffers_descriptors;
     std::vector<Desc> image_buffer_descriptors;
@@ -36,8 +41,22 @@ struct VrsRetiredImage {
     uint64_t retire_val = 0;
     uint64_t ring = UINT64_MAX;
 };
+struct VrsAttachImage {
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation alloc = nullptr;
+    VkImageView view = VK_NULL_HANDLE;
+    uint32_t tw = 0, th = 0;
+    bool has_storage = false;
+    uint64_t lru_seq = 0;
+};
+#include "cut/vrs_adaptive_image_struct.inc"
+;
 struct VrsCache {
     std::mutex mu;
+    std::unordered_map<uint64_t, VrsAttachImage> entries;
+    std::unordered_map<uint64_t, VrsAdaptiveImage> adaptive;
+    uint64_t last_hist_key = 0;
+    uint64_t seq = 0;
     std::vector<VrsRetiredImage> retired;
     std::atomic<uint32_t> retired_count{0};
 };
@@ -58,6 +77,9 @@ static Texture* g_in = nullptr;
 static Texture* g_out = nullptr;
 static uint32_t g_level = 0;
 static bool g_pair_ok = true;
+static VkImageView g_in_view = (VkImageView)(uintptr_t)0x1234;
+static VkFormat g_in_view_format = VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
+static VkFormat last_view_format = VK_FORMAT_UNDEFINED;
 
 static bool temporal_scene_now() { return g_temporal_scene; }
 static uint64_t texture_frame_no() { return g_frame; }
@@ -67,13 +89,19 @@ static bool fixed_share_network(uint64_t key) { return key == 0x1002; }
 static uint32_t handle_of(const NvnState&, const Stage&, const Desc& d, uint32_t) { return d.handle; }
 static VkFormat image_format(VkFormat f) { return f; }
 static bool temporal_sharpen_pair(VkFormat, VkFormat) { return g_pair_ok; }
-static void texture_view_of(uint32_t h, VkImageViewType, ViewUse, VkFormat, Texture** out, uint32_t* level = nullptr) {
-    if (h == 1) *out = g_in;
-    else if (h == 2) {
+static VkImageView texture_view_of(uint32_t h, VkImageViewType, ViewUse, VkFormat, Texture** out, uint32_t* level = nullptr) {
+    last_view_format = VK_FORMAT_UNDEFINED;
+    if (h == 1) {
+        *out = g_in;
+        last_view_format = g_in_view_format;
+        return g_in_view;
+    } else if (h == 2) {
         *out = g_out;
         if (level) *level = g_level;
+        return (VkImageView)(uintptr_t)0x5678;
     } else {
         *out = nullptr;
+        return VK_NULL_HANDLE;
     }
 }
 
@@ -88,7 +116,9 @@ static void vrs_sync_frame_locked(VrsState& v, uint64_t frame) {
     v.scene_w = v.scene_h = 0;
     v.post_bloom = false;
 }
+static std::atomic<uint64_t> g_vrs_state_epoch{1};
 #include "cut/vrs_note_upscale.inc"
+#include "cut/vrs_overlay_mask.inc"
 
 static Program make_prog(uint64_t key, bool upscale = true) {
     Program p;
@@ -141,9 +171,11 @@ TEST_CASE("vrs_note_upscale_dispatch stamps post_bloom and last_gameplay_frame")
     // Non-upscale program ignored.
     reset_vrs(v, 5);
     g_frame = 5;
+    const uint64_t epoch0 = g_vrs_state_epoch.load(std::memory_order_relaxed);
     vrs_note_upscale_dispatch(s, make_prog(0x1001, false));
     CHECK(!v.post_bloom);
     CHECK(v.last_gameplay_frame == 0);
+    CHECK(g_vrs_state_epoch.load(std::memory_order_relaxed) == epoch0);
 
     // Unknown dlss=0 upscale with no matching scene ignored.
     reset_vrs(v, 6);
@@ -161,6 +193,7 @@ TEST_CASE("vrs_note_upscale_dispatch stamps post_bloom and last_gameplay_frame")
     vrs_note_upscale_dispatch(s, make_prog(0x2002, true));
     CHECK(v.post_bloom);
     CHECK(v.last_gameplay_frame == 7);
+    CHECK(g_vrs_state_epoch.load(std::memory_order_relaxed) > epoch0);
     CHECK(vrs_gameplay_active_locked(v, 7));
     CHECK(vrs_gameplay_active_locked(v, 9));
     CHECK(!vrs_gameplay_active_locked(v, 10));
@@ -182,12 +215,19 @@ TEST_CASE("vrs_note_upscale_dispatch stamps post_bloom and last_gameplay_frame")
     CHECK(v.post_bloom);
     CHECK(v.last_gameplay_frame == 8);
 
-    // Known fixed-share network stamps via dispatch path.
+    // Known fixed-share network stamps via dispatch path and forwards the resolved RGB9E5 view & format (not raw in->format).
     reset_vrs(v, 9);
     g_frame = 9;
-    vrs_note_upscale_dispatch(s, make_prog(0x1002, true));
+    Texture* noted_in = nullptr;
+    VkImageView noted_view = VK_NULL_HANDLE;
+    VkFormat noted_fmt = VK_FORMAT_UNDEFINED;
+    vrs_note_upscale_dispatch(s, make_prog(0x1002, true), &noted_in, &noted_view, &noted_fmt);
     CHECK(v.post_bloom);
     CHECK(v.last_gameplay_frame == 9);
+    CHECK(noted_in == &in);
+    CHECK(noted_view == g_in_view);
+    CHECK(noted_fmt == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32);
+    CHECK(noted_fmt != in.format);
 }
 
 TEST_CASE("vrs_note_upscale_pair handles upscale fallback stub path") {
@@ -273,7 +313,7 @@ TEST_CASE("vrs_collect_retired retains sentinel zero forever and drains complete
     CHECK(c.retired_count.load(std::memory_order_relaxed) == 1);
 }
 
-TEST_CASE("vrs_frag_writes_memory detects fragment storage and global writes only") {
+TEST_CASE("vrs_frag_keeps_1x1 detects fragment storage, global writes, derivatives, and quad shuffles") {
     Program ro;
     Stage vert{VK_SHADER_STAGE_VERTEX_BIT, {}};
     vert.info.stores_global_memory = true;
@@ -281,21 +321,130 @@ TEST_CASE("vrs_frag_writes_memory detects fragment storage and global writes onl
     frag_ro.info.storage_buffers_descriptors.push_back({1, VK_FORMAT_UNDEFINED, false});
     frag_ro.info.image_descriptors.push_back({2, VK_FORMAT_UNDEFINED, false});
     ro.stages = {vert, frag_ro};
-    CHECK(!vrs_frag_writes_memory(ro));
+    CHECK(!vrs_frag_keeps_1x1(ro));
 
     Program gmem = ro;
     gmem.stages[1].info.stores_global_memory = true;
-    CHECK(vrs_frag_writes_memory(gmem));
+    CHECK(vrs_frag_keeps_1x1(gmem));
 
     Program ssbo = ro;
     ssbo.stages[1].info.storage_buffers_descriptors[0].is_written = true;
-    CHECK(vrs_frag_writes_memory(ssbo));
+    CHECK(vrs_frag_keeps_1x1(ssbo));
 
     Program img = ro;
     img.stages[1].info.image_descriptors[0].is_written = true;
-    CHECK(vrs_frag_writes_memory(img));
+    CHECK(vrs_frag_keeps_1x1(img));
+
+    Program vert_depth = ro;
+    vert_depth.stages[0].info.stores_frag_depth = true;
+    vert_depth.stages[0].info.stores_sample_mask = true;
+    CHECK(!vrs_frag_keeps_1x1(vert_depth));
+
+    Program frag_depth = ro;
+    frag_depth.stages[1].info.stores_frag_depth = true;
+    CHECK(vrs_frag_keeps_1x1(frag_depth));
+
+    Program sample_mask = ro;
+    sample_mask.stages[1].info.stores_sample_mask = true;
+    CHECK(vrs_frag_keeps_1x1(sample_mask));
 
     Program imgbuf = ro;
     imgbuf.stages[1].info.image_buffer_descriptors.push_back({3, VK_FORMAT_UNDEFINED, true});
-    CHECK(vrs_frag_writes_memory(imgbuf));
+    CHECK(vrs_frag_keeps_1x1(imgbuf));
+
+    Program vert_deriv = ro;
+    vert_deriv.stages[0].info.uses_derivatives = true;
+    vert_deriv.stages[0].info.uses_quad_shuffles = true;
+    CHECK(!vrs_frag_keeps_1x1(vert_deriv));
+
+    Program frag_deriv = ro;
+    frag_deriv.stages[1].info.uses_derivatives = true;
+    CHECK(vrs_frag_keeps_1x1(frag_deriv));
+
+    Program frag_quad = ro;
+    frag_quad.stages[1].info.uses_quad_shuffles = true;
+    CHECK(vrs_frag_keeps_1x1(frag_quad));
+}
+
+TEST_CASE("vrs pass_cache_hit validates epoch, post_bloom learned state, and empty depth draws") {
+    using mkwvk::vrs_adaptive::pass_cache_hit;
+    // (a) Same frame & epoch hits for repeated scene-pass draw, learned post-bloom, or empty depth-only draw.
+    CHECK(pass_cache_hit(10, 5, true, false, 10, 5, 1, false));
+    CHECK(pass_cache_hit(10, 5, false, true, 10, 5, 1, false));
+    CHECK(pass_cache_hit(10, 5, false, false, 10, 5, 0, true));
+
+    // (b) Epoch or frame bump forces a miss so cross-thread pre_bloom late detection always runs.
+    CHECK(!pass_cache_hit(10, 5, true, false, 10, 6, 1, false));
+    CHECK(!pass_cache_hit(10, 5, false, true, 11, 5, 1, false));
+
+    // (c) Premature post_bloom without pre.ran (post_bloom_learned=false) must miss so pre_bloom::learn() runs.
+    CHECK(!pass_cache_hit(10, 5, false, false, 10, 5, 1, false));
+    CHECK(!pass_cache_hit(10, 5, false, false, 10, 5, 0, false));
+}
+
+TEST_CASE("vrs_debug_pick_mask_locked displays only the mask attached for the current frame") {
+    VrsCache& c = vrs_cache();
+    c.entries.clear();
+    c.adaptive.clear();
+    c.last_hist_key = 0;
+    c.seq = 0;
+
+    const uint32_t w = 1600, h = 900;
+    const uint64_t key = ((uint64_t)w << 32) | h;
+    VrsAttachImage stat{};
+    stat.image = (VkImage)(uintptr_t)0x900;
+    stat.view = (VkImageView)(uintptr_t)0x901;
+    stat.tw = 200;
+    stat.th = 113;
+    stat.has_storage = true;
+    c.entries[key] = stat;
+
+    VrsAdaptiveImage e{};
+    e.image[0] = (VkImage)(uintptr_t)0x100;
+    e.view[0] = (VkImageView)(uintptr_t)0x101;
+    e.image[1] = (VkImage)(uintptr_t)0x200;
+    e.view[1] = (VkImageView)(uintptr_t)0x201;
+    e.tw = 200;
+    e.th = 113;
+    c.adaptive[key] = e;
+
+    VkImage img = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    uint32_t mw = 0, mh = 0;
+
+    // Frame 1 (cold miss): scene renders at 1x1, then adaptive dispatch publishes slot 0.
+    CHECK(vrs_adaptive_view(w, h, 1) == VK_NULL_HANDLE);
+    c.adaptive[key].layout[0] = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+    c.adaptive[key].ready_slot = 0;
+    c.adaptive[key].ready_frame = 1;
+    CHECK(!vrs_debug_pick_mask_locked(c, key, 6, 1, img, view, mw, mh));
+
+    // Frame 2: scene attaches slot 0, then adaptive dispatch publishes slot 1.
+    // Overlay for frame 2 must display slot 0 (actually attached), not slot 1 (next frame's).
+    CHECK(vrs_adaptive_view(w, h, 2) == e.view[0]);
+    c.adaptive[key].layout[1] = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+    c.adaptive[key].ready_slot = 1;
+    c.adaptive[key].ready_frame = 2;
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
+    CHECK(vrs_debug_pick_mask_locked(c, key, 6, 2, img, view, mw, mh));
+    CHECK(img == e.image[0]);
+    CHECK(view == e.view[0]);
+    CHECK(mw == 200);
+    CHECK(mh == 113);
+
+    // Frame 3 (cold DRS resize / unattached frame): stale attached_frame=2 must not show on frame 3.
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
+    CHECK(!vrs_debug_pick_mask_locked(c, key, 6, 3, img, view, mw, mh));
+
+    // Mode 5 (static foveated) continues to display the static mask.
+    CHECK(vrs_debug_pick_mask_locked(c, key, 5, 3, img, view, mw, mh));
+    CHECK(img == stat.image);
+    CHECK(view == stat.view);
+
+    // Mode 6 with unsupported adaptive entry falls back to the static mask.
+    c.adaptive[key].unsupported = true;
+    img = VK_NULL_HANDLE; view = VK_NULL_HANDLE; mw = mh = 0;
+    CHECK(vrs_debug_pick_mask_locked(c, key, 6, 3, img, view, mw, mh));
+    CHECK(img == stat.image);
+    CHECK(view == stat.view);
 }

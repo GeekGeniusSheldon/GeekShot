@@ -46,7 +46,7 @@ ls_test(temporal_history SOURCES temporal_history.cpp CUTS th_chain_decision th_
 ls_test(temporal_jitter SOURCES temporal_jitter.cpp CUTS tj_publish tj_reader tj_fsr tj_callback tj_host NO_DOCTEST
         FLAGS -O2 -Wno-missing-field-initializers WARN)
 # (batch 25-26: the generic fallback, the window scaler, the mip LOD bias, the rows and the upscaler's checkpoints)
-ls_test(upscale_fallback SOURCES upscale_fallback.cpp NO_DOCTEST CUTS upfb_stub upfb_stub_key upfb_stub_if upfb_stub_finish
+ls_test(upscale_fallback SOURCES upscale_fallback.cpp NO_DOCTEST CUTS upfb_rejected upfb_stub upfb_stub_key upfb_stub_if upfb_stub_finish
         FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function -Wno-unused-variable)
 ls_test(upscale_independent SOURCES upscale_independent.cpp NO_DOCTEST CUTS upind_drop_pipe upind_scale_state upind_wide_sides
         upind_scale INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS

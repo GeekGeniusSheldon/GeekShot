@@ -10,6 +10,7 @@
 using VkCommandBuffer = uintptr_t;
 using VkImage = uintptr_t;
 using VkImageView = uintptr_t;
+constexpr VkImageView VK_NULL_HANDLE = 0;
 using VkPhysicalDevice = uintptr_t;
 using VkFormat = uint32_t;
 using VkFormatFeatureFlags = uint32_t;
@@ -81,6 +82,7 @@ struct {
     VkPhysicalDevice physical{};
     bool hdr = false;
     bool vrs = false;
+    bool vrs_attach = false;
 } dev;
 struct {
     int hdr = 0;
@@ -106,11 +108,34 @@ void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice, VkFormat format, VkFo
         p->optimalTilingFeatures &= ~VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
 }
 void end_pass(VkCommandBuffer) {}
-bool temporal_draws = false;
+static unsigned vrs_dispatches = 0;
+static VkImageView vrs_dispatched_view = VK_NULL_HANDLE;
+static VkFormat vrs_dispatched_format = VK_FORMAT_UNDEFINED;
+static void vrs_dispatch_adaptive(VkCommandBuffer, const Texture *, VkImageView v = VK_NULL_HANDLE,
+                                  VkFormat fmt = VK_FORMAT_UNDEFINED) {
+    vrs_dispatches++;
+    vrs_dispatched_view = v;
+    vrs_dispatched_format = fmt;
+}
+static void vrs_debug_overlay(VkCommandBuffer, Texture *, const Texture *) {}
+bool temporal_draws = false, spatial_draws = false;
+unsigned temporal_upscale_calls = 0;
 bool temporal_wanted() { return temporal_draws; }
-bool temporal_spatial() { return false; }
+bool temporal_spatial() { return spatial_draws; }
+bool temporal_fg_inputs() { return false; }
+int temporal_mode() { return 0; }
 bool scene_rgba16f() { return psycho; }
-namespace fsr3_inputs { bool wanted() { return false; } }   // (FSR 3.1, off here too)
+namespace fsr3_inputs {
+bool wanted() { return false; }   // (FSR 3.1, off here too)
+bool colour_pair(VkFormat, VkFormat) { return false; }
+}
+static bool fsr3_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t) {
+    return false;
+}
+static bool temporal_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t) {
+    temporal_upscale_calls++;
+    return temporal_draws || spatial_draws;
+}
 bool world_depth = false;
 unsigned world_depth_calls = 0;
 bool world_depth_known = false;   // (known as it was given: vk_temporal.cpp temporal_world_depth takes an output of the input's
@@ -121,9 +146,6 @@ void temporal_world_depth(VkCommandBuffer, bool known, const Texture *in, const 
     world_depth_known = known;
     world_depth_calls++;
 }
-static bool temporal_rejected_network(VkCommandBuffer, uint64_t, Texture *, const nvn_tex *, Texture *, const nvn_tex *) {
-    return temporal_draws;
-}
 bool row_on = true;
 unsigned notes = 0;
 uint64_t noted_serial = 0, noted_code = 0;
@@ -131,6 +153,8 @@ bool skip_tail_on() { return row_on; }
 void skip_tail_note_upscale(uint64_t serial, uint64_t code) { notes++, noted_serial = serial, noted_code = code; }
 thread_local Texture *stub_picture = nullptr;   // (vk_draw.cpp: the output upscale_stub notes for frame generation's HUD mark)
 thread_local Texture *stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
+thread_local VkImageView stub_input_view = VK_NULL_HANDLE;
+thread_local VkFormat stub_input_format = VK_FORMAT_UNDEFINED;
 static bool sharpen_depth_wanted() { return false; }   // (vk_sharpen.h)
 static bool scene_takers_no_engine() { return false; }   // (vk_draw.cpp: the picture noted for them, gpu/vk/tests/world/)
 bool rgba_colour_pair = false;
@@ -191,8 +215,9 @@ unsigned vrs_notes = 0;
 bool vrs_noted_known = false;
 const Texture *vrs_noted_in = nullptr, *vrs_noted_out = nullptr;
 uint32_t vrs_noted_level = 99;
-static void vrs_note_upscale_pair(bool known, const Texture *in, const Texture *out, uint32_t level) {
+static void vrs_note_upscale_pair(bool known, const Texture *in, const Texture *out, uint32_t level, bool *stamped = nullptr) {
     vrs_notes++, vrs_noted_known = known, vrs_noted_in = in, vrs_noted_out = out, vrs_noted_level = level;
+    if (stamped) *stamped = known;
 }
 enum class ViewUse { Sample, Storage };
 VkImageView texture_view(Texture *t, const nvn_tex *, const nvn_view *v, VkImageViewType type,
@@ -233,8 +258,10 @@ void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkI
     blits++;
 }
 namespace upscale_route { enum class Route { Network, StandIn, Blit, Engine, Stretch }; }
-namespace upscaler_rows { enum { GAME = 0 }; }
+namespace upscaler_rows { enum { GAME = 0, FSR3 = 1 }; }
 static void route_publish(upscale_route::Route, bool, const Texture *, const Texture *, uint32_t, int = 0, bool = false) {}
+bool gameplay_network(uint64_t key);
+#include "cut/upfb_rejected.inc"
 #include "cut/upfb_stub.inc"
 static void dispatch_stub_branch(VkCommandBuffer cmd, const NvnState &s, const StubProg *cp, bool slow_network) {
     const bool stub = !cp || cp->failed || slow_network;   // (vk_draw.cpp: the admission between left out)
@@ -378,22 +405,39 @@ static int run_case(const std::string &mode) {
             src.format = dst.format = VK_FORMAT_R8G8B8A8_UNORM;
             movie = true;
             dispatch_key = 0x0123456789abcdefull;
+        } else if (mode == "finish-spatial-rejected-rgb9e5") {
+            spatial_draws = true;
+            dispatch_key = 0x6676619641320ba7ull;
         } else {
             dispatch_key = 0x0775215f8da720e6ull;
         }
         dev.vrs = true;
         dispatch_stub_branch((VkCommandBuffer)5, state, &prog, false);
         assert(st_dispatches == 1);
+        if (mode == "finish-spatial-rejected-rgb9e5") {
+            assert(temporal_upscale_calls == 1 && typed_calls == 0 && blits == 0);
+        }
         const bool want_vrs_known = mode != "finish-movie";
         if (vrs_notes != 1 || vrs_noted_known != want_vrs_known || vrs_noted_in != &src || vrs_noted_out != &dst ||
-            vrs_noted_level != 0) {
-            printf("RED: %s: vrs_note_upscale_pair (calls=%u known=%d in=%p out=%p level=%u), want known=%d\n",
+            vrs_noted_level != 0 || vrs_dispatches != (want_vrs_known ? 1u : 0u)) {
+            printf("RED: %s: vrs_note_upscale_pair (calls=%u known=%d in=%p out=%p level=%u disp=%u), want known=%d\n",
                    mode.c_str(), vrs_notes, (int)vrs_noted_known, (const void *)vrs_noted_in, (const void *)vrs_noted_out,
-                   vrs_noted_level, (int)want_vrs_known);
+                   vrs_noted_level, vrs_dispatches, (int)want_vrs_known);
             return 13;
         }
+        if (want_vrs_known) {
+            const VkFormat want_vrs_fmt = (mode == "finish-b10g11r11" || mode == "finish-spatial-rejected-rgb9e5")
+                                              ? VK_FORMAT_E5B9G9R9_UFLOAT_PACK32
+                                              : VK_FORMAT_R16G16B16A16_SFLOAT;
+            if (!vrs_dispatched_view || vrs_dispatched_format != want_vrs_fmt) {
+                printf("RED: %s: vrs_dispatch_adaptive view=%p fmt=%u, want non-null fmt=%u\n",
+                       mode.c_str(), (const void *)vrs_dispatched_view, (unsigned)vrs_dispatched_format, (unsigned)want_vrs_fmt);
+                return 14;
+            }
+        }
         const unsigned want_takes = mode == "finish-movie" ? 0u : 1u;
-        const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine") ? 1u : 0u;
+        const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine" ||
+                                    mode == "finish-spatial-rejected-rgb9e5") ? 1u : 0u;
         if (world_layer_calls != want_takes || sharpen_calls != want_takes ||
             fx_calls != want_full || reshade_calls != want_full || hud_calls != want_full) {
             printf("RED: %s: finish_upscale_picture takers (wl=%u sh=%u fx=%u rs=%u hud=%u), want takes=%u full=%u\n",
@@ -501,7 +545,7 @@ TEST_CASE("each upscale case") {
                           "no-e5-sample", "no-e5-linear", "null-input-view", "null-output-view", "psycho", "psycho-mixed",
                           "psycho-view", "psycho-mip", "psycho-swizzle", "psycho-no-storage", "psycho-pipeline-failure",
                           "psycho-null-input", "psycho-null-output", "stand-in", "stand-in-row-off", "stand-in-no-prog",
-                          "finish-b10g11r11", "finish-rgba16f-game", "finish-rgba16f-engine", "finish-movie", "finish-mixed-format"}) {
+                          "finish-b10g11r11", "finish-spatial-rejected-rgb9e5", "finish-rgba16f-game", "finish-rgba16f-engine", "finish-movie", "finish-mixed-format"}) {
         CAPTURE(c);
         const SelfRun r = run_self(c);
         CAPTURE(r.out);

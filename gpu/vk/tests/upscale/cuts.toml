@@ -319,6 +319,10 @@ block = "int hos_dlss_jitter_clip("
 
 # (upscale_fallback: upscale_stub with the gameplay networks' and the fixed shares' keys, finish_upscale_picture, and
 # dispatch's stub branch)
+[upfb_rejected]
+source = "gpu/vk/vk_draw.cpp"
+block = "static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture* src, const nvn_tex* in, Texture* dst,\n                                      const nvn_tex* out) {"
+
 [upfb_stub]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool gameplay_network(uint64_t key)"}, {block = "bool fixed_share_network(uint64_t key)"}, {block = "bool upscale_stub("}, {block = "static void finish_upscale_picture("}]

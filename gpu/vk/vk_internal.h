@@ -149,6 +149,7 @@ struct Device {
     bool eds3_polygon = false, eds3_clamp = false, eds3_blend = false, eds3_a2c = false;
     bool vrs = false;   // (VK_KHR_fragment_shading_rate pipelineFragmentShadingRate, kept out of vk_state.h)
     bool vrs_attach = false;   // (attachmentFragmentShadingRate + R8_UINT attachment support)
+    bool vrs_attach_storage = false;   // (R8_UINT optimal tiling supports STORAGE_IMAGE + FRAGMENT_SHADING_RATE_ATTACHMENT)
     VkExtent2D vrs_tile{0, 0};   // (minFragmentShadingRateAttachmentTexelSize when vrs_attach is true)
     bool swapchain_colorspace = false;   // (longshot) VK_EXT_swapchain_colorspace: HDR10 surfaces are listed
     bool hdr = false;                    // (longshot) the swapchain is HDR10 (ST 2084, Rec. 2020): framegen_hdr writes it
@@ -231,6 +232,8 @@ struct Device {
 extern Device dev;
 int vrs_base_mode();
 const char* vrs_mode_name(int mode);
+int vrs_base_preset();
+const char* vrs_preset_name(int preset);
 void vrs_close();
 
 /// (longshot) Windows Intel's compiler (igvk64, UHD and Arc) faults when two threads hand it shaders at once (four compute

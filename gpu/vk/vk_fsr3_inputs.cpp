@@ -81,6 +81,7 @@ struct State {
     std::chrono::steady_clock::time_point last_time{};
     Frame frame;              // (the last one prepared: take())
     bool have_frame = false;
+    bool vrs_reset = false;   // (true when non-resize history invalidation occurred: gap, format/rgba change, bad/cut camera)
     TemporalJitter jitter;
     // (value: vk_retirement_value when let go. The frames counted are the replay's: with no window (HOS_HEADLESS, as test runs
     // use) nothing waits for the present ring, and only the 48-slot recording ring bounds how far behind the GPU is, many frames
@@ -334,10 +335,14 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
     float previous[16];
     std::memcpy(previous, s.last_vp, sizeof previous);
     dlss_math::unjitter(previous, s.last_jitter);
+    const bool non_size_reset = !s.last_frame || now - s.last_frame > 2 ||
+                                s.last_format != in->format || s.last_rgba != rgba_scene;
     // (nor across a camera cut: the chain's test, so frame interpolation starts again with every other user of the motion)
-    const bool motion = !reset && dlss_math::reprojection(cam.current, previous, pc.reproject) &&
-                        !temporal_camera_cut(pc.reproject, projection);
+    const bool valid_step = !non_size_reset && dlss_math::reprojection(cam.current, previous, pc.reproject) &&
+                            !temporal_camera_cut(pc.reproject, projection);
+    const bool motion = !reset && valid_step;
     if (!motion) reset = true;   // (without a valid reprojection, prior history has no mapping to this camera)
+    const bool vrs_reset = !valid_step;
     pc.jitter[0] = cam.jitter[0], pc.jitter[1] = cam.jitter[1];
     pc.size[0] = (int32_t)rw, pc.size[1] = (int32_t)rh;
     pc.flags = (motion ? 1 : 0) | (camera.flip_depth ? 2 : 0);
@@ -375,6 +380,7 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
                      : 16.667f;
     f.frame = now;
     s.frame = f, s.have_frame = true;
+    s.vrs_reset = vrs_reset;
     s.last_time = t;
     s.last_frame = now;
     s.last_format = in->format, s.last_rgba = rgba_scene;
@@ -437,6 +443,18 @@ bool take_motion(VkCommandBuffer cmd, VkImage motion, uint32_t width, uint32_t h
 }
 
 uint64_t motions_taken() { return st().taken.load(std::memory_order_relaxed); }
+
+bool vrs_inputs(uint64_t frame, uint32_t rw, uint32_t rh, VkImageView& color, VkImageView& motion,
+                bool& color_sqrt_encoded, bool& history_reset) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!s.last_frame || s.last_frame != frame || s.frame.width != rw || s.frame.height != rh || !s.color.view) return false;
+    color = s.color.view;
+    motion = s.frame.reset ? VK_NULL_HANDLE : s.motion.view;
+    color_sqrt_encoded = true;   // (fsr3_prep.comp writes clamped sqrt-encoded perceptual scene colour)
+    history_reset = s.vrs_reset;
+    return true;
+}
 
 void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh) {
     State& s = st();

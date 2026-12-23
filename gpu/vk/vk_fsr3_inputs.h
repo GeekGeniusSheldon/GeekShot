@@ -80,6 +80,10 @@ bool take_motion(VkCommandBuffer cmd, VkImage motion, uint32_t width, uint32_t h
 /// How many frames took the chain's motion so far (take_motion), for the log
 uint64_t motions_taken();
 
+/// (RX_VK_VRS=adaptive) Latest frame's fsr3_prep.comp inputs (GENERAL layout) for `frame` at `rw x rh`.
+bool vrs_inputs(uint64_t frame, uint32_t rw, uint32_t rh, VkImageView& color, VkImageView& motion,
+                bool& color_sqrt_encoded, bool& history_reset);
+
 /// FSR 3.1's upscaler drew this frame, rw x rh into dw x dh: the host's jitter follows FSR (jitter_size)
 void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh);
 

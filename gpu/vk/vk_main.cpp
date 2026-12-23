@@ -237,9 +237,10 @@ static int vrs_parse_mode(const char* s) {
     if (!strcmp(s, "3") || !strcmp(s, "2x2_lightmask") || !strcmp(s, "2X2_LIGHTMASK")) return 3;
     if (!strcmp(s, "4") || !strcmp(s, "2x2_all") || !strcmp(s, "2X2_ALL")) return 4;
     if (!strcmp(s, "5") || !strcmp(s, "foveated") || !strcmp(s, "FOVEATED")) return 5;
+    if (!strcmp(s, "6") || !strcmp(s, "adaptive") || !strcmp(s, "ADAPTIVE")) return 6;
     char* end = nullptr;
     const long v = strtol(s, &end, 10);
-    if (end && end != s && *end == 0) return (int)std::clamp<long>(v, 0, 5);
+    if (end && end != s && *end == 0) return (int)std::clamp<long>(v, 0, 6);
     return 0;
 }
 
@@ -254,7 +255,7 @@ static int vrs_ab_target() {
     memcpy(buf, p, len);
     char* end = nullptr;
     const long v = strtol(buf, &end, 10);
-    if (!end || end == buf || *end != 0 || v < 0 || v > 5) return -1;
+    if (!end || end == buf || *end != 0 || v < 0 || v > 6) return -1;
     return (int)v;
 }
 
@@ -271,6 +272,34 @@ const char* vrs_mode_name(int mode) {
     case 3: return "2x2_lightmask";
     case 4: return "2x2_all";
     case 5: return "foveated";
+    case 6: return "adaptive";
+    default: return "unknown";
+    }
+}
+
+static int vrs_parse_preset(const char* s) {
+    if (!s || !*s) return 1;
+    if (!strcmp(s, "0") || !strcmp(s, "quality") || !strcmp(s, "QUALITY")) return 0;
+    if (!strcmp(s, "1") || !strcmp(s, "balanced") || !strcmp(s, "BALANCED")) return 1;
+    if (!strcmp(s, "2") || !strcmp(s, "performance") || !strcmp(s, "PERFORMANCE") ||
+        !strcmp(s, "perf") || !strcmp(s, "PERF"))
+        return 2;
+    char* end = nullptr;
+    const long v = strtol(s, &end, 10);
+    if (end && end != s && *end == 0) return (int)std::clamp<long>(v, 0, 2);
+    return 1;
+}
+
+int vrs_base_preset() {
+    static const int base = vrs_parse_preset(getenv("RX_VK_VRS_PRESET"));
+    return base;
+}
+
+const char* vrs_preset_name(int preset) {
+    switch (preset) {
+    case 0: return "quality";
+    case 1: return "balanced";
+    case 2: return "performance";
     default: return "unknown";
     }
 }
@@ -1079,7 +1108,7 @@ bool create_device() {
     mesh.multiviewMeshShader = mesh.primitiveFragmentShadingRateMeshShader = VK_FALSE;   // (not used)
     bool vrs_pipe_ok = false, vrs_tile_ok = false;
     VkExtent2D vrs_max_size{1, 1}, vrs_min_tile{0, 0}, vrs_max_tile{0, 0};
-    bool vrs_prim_avail = false, vrs_attach_avail = false, vrs_nontriv_comb = false, vrs_r8ui_ok = false;
+    bool vrs_prim_avail = false, vrs_attach_avail = false, vrs_nontriv_comb = false, vrs_r8ui_ok = false, vrs_r8ui_storage_ok = false;
     if (vrs_ext) {
         vrs_pipe_ok = fsr_feat.pipelineFragmentShadingRate == VK_TRUE;
         vrs_prim_avail = fsr_feat.primitiveFragmentShadingRate == VK_TRUE;
@@ -1101,6 +1130,8 @@ bool create_device() {
         vkGetPhysicalDeviceFormatProperties2(dev.physical, VK_FORMAT_R8_UINT, &fmt_p);
         vrs_r8ui_ok = (fmt_p.formatProperties.optimalTilingFeatures &
                        VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) != 0;
+        vrs_r8ui_storage_ok = vrs_r8ui_ok && (fmt_p.formatProperties.optimalTilingFeatures &
+                                              VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
         fsr_feat.pipelineFragmentShadingRate = vrs_pipe_ok ? VK_TRUE : VK_FALSE;
         fsr_feat.primitiveFragmentShadingRate = VK_FALSE;
         fsr_feat.attachmentFragmentShadingRate = (vrs_attach_avail && vrs_r8ui_ok && vrs_tile_ok) ? VK_TRUE : VK_FALSE;
@@ -1469,13 +1500,15 @@ bool create_device() {
               vrs_max_size.width >= 2 && vrs_max_size.height >= 2;
     dev.vrs_tile = vrs_tile_ok ? vrs_min_tile : VkExtent2D{0, 0};
     dev.vrs_attach = dev.vrs && vrs_attach_avail && vrs_r8ui_ok && vrs_tile_ok;
+    dev.vrs_attach_storage = dev.vrs_attach && vrs_r8ui_storage_ok && dev.features.shaderStorageImageExtendedFormats;
     if (vrs_wanted) {
+        const int vrs_preset = vrs_base_preset();
         logf("vk: vrs: ext=%d pipeline=%d prim=%d attach=%d max_size=%ux%u min_tile=%ux%u max_tile=%ux%u "
-             "non_trivial_comb=%d r8ui=%d tile_ok=%d base=%s(%d) ab=%d active=%d attach_active=%d",
+             "non_trivial_comb=%d r8ui=%d r8ui_storage=%d tile_ok=%d base=%s(%d) preset=%s(%d) ab=%d active=%d attach_active=%d",
              (int)vrs_ext, (int)vrs_pipe_ok, (int)vrs_prim_avail, (int)vrs_attach_avail,
              vrs_max_size.width, vrs_max_size.height, vrs_min_tile.width, vrs_min_tile.height,
-             vrs_max_tile.width, vrs_max_tile.height, (int)vrs_nontriv_comb, (int)vrs_r8ui_ok, (int)vrs_tile_ok,
-             vrs_mode_name(vrs_base), vrs_base, vrs_ab,
+             vrs_max_tile.width, vrs_max_tile.height, (int)vrs_nontriv_comb, (int)vrs_r8ui_ok, (int)dev.vrs_attach_storage, (int)vrs_tile_ok,
+             vrs_mode_name(vrs_base), vrs_base, vrs_preset_name(vrs_preset), vrs_preset, vrs_ab,
              (int)dev.vrs, (int)dev.vrs_attach);
     }
     perf_device_made();   // (PerfInstr: the switches, and T1's functions and first calibration with RX_VK_GPU_TIMELINE)

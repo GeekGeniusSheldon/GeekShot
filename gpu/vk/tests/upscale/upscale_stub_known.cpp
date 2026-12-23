@@ -55,6 +55,8 @@ static bool temporal_upscale(VkCommandBuffer, uint64_t, bool known, Texture* in,
     if (!temporal || (!known && (out->width >> level) <= in->width)) return false;
     return drew = 2, true;
 }
+static VkImageView stub_input_view = 0;
+static VkFormat stub_input_format = VK_FORMAT_UNDEFINED;
 #include "cut/upsk_gameplay.inc"
 #include "cut/upsk_rejected.inc"
 

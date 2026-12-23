@@ -865,4 +865,16 @@ parts = [{block = "static void vrs_note_upscale_pair("}, {block = "static void v
 
 [vrs_retired_and_memwrite]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "void vrs_collect_retired("}, {block = "bool vrs_frag_writes_memory("}]
+parts = [{block = "void vrs_collect_retired("}, {block = "bool vrs_frag_keeps_1x1("}]
+
+[vrs_mask_math]
+source = "gpu/vk/shaders/vrs_mask.comp"
+between = ["const uint kRate1x1", "vec2 px_to_uv("]
+
+[vrs_adaptive_image_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct VrsAdaptiveImage {"
+
+[vrs_overlay_mask]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "VkImageView vrs_adaptive_view("}, {block = "bool vrs_debug_pick_mask_locked("}]

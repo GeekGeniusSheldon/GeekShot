@@ -214,6 +214,13 @@ struct Pass {
   uint16_t sampled_targets = 0, written = 0;
   uint64_t rt_serial = ~0ull;
   bool vrs_attached = false;
+  uint64_t vrs_cache_frame = ~0ull;
+  uint64_t vrs_cache_epoch = 0;
+  bool vrs_cache_post_bloom = false;
+  bool vrs_cache_post_bloom_learned = false;
+  bool vrs_cache_gameplay_ok = false;
+  int vrs_cache_mode = 0;
+  bool vrs_cache_writes_scene = false;
   PendingClears pending;
 };
 bool cmd_fast_on() { return true; }

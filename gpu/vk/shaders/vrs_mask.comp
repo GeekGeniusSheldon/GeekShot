@@ -1,0 +1,255 @@
+#version 450
+// (RX_VK_VRS=adaptive) Lean 4-step content-adaptive VRS shading-rate mask generator (gpu/vk/vrs_adaptive.h).
+// 2x2 VRS tiles per 8x8 workgroup (4 tiles/WG, 16 coalesced quad-center bilinear RGB taps/tile + 2 unaveraged
+// L-probes for 1-px stripes/checkerboards, 1 single barrier).
+// Dynamic pc.tile_size (8x8 AMD/Intel, 16x16 NVIDIA — never hardcoded):
+//   1. Display-perceptual tone-mapped RGB pow(c / (c + 1.0), 0.42) with Rec.709 delta weights
+//   2. Color-only contrast + smooth minor-axis anisotropic relaxation (promotes 1D edges to 1x2/2x1)
+//   3. Optional 1-tap RG16F motion reprojection + edge-protected directional contrast relaxation (2..10 px/frame)
+//   4. Unified RGBA8_UNORM history (fast-attack/slow-decay EMA with 1-LSB floor) + independent X/Y Schmitt triggers
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D scene_color;
+layout(binding = 1) uniform sampler2D scene_motion;
+layout(binding = 2) uniform sampler2D prev_hist;
+layout(binding = 3, r8ui) uniform writeonly uimage2D out_rate;
+layout(binding = 4, rgba8) uniform writeonly image2D out_hist;
+
+layout(push_constant) uniform P {
+    ivec2 render_size;
+    ivec2 input_size;
+    ivec2 tile_size;
+    ivec2 grid_size;
+    uint flags;
+    uint preset;
+} pc;
+
+const uint kRate1x1 = 0u;
+const uint kRate1x2 = 1u;
+const uint kRate2x1 = 4u;
+const uint kRate2x2 = 5u;
+
+const uint kPresetQuality     = 0u;
+const uint kPresetBalanced    = 1u;
+const uint kPresetPerformance = 2u;
+
+const uint kFlagHasMotion        = 1u << 0;
+const uint kFlagHasPrev          = 1u << 1;
+const uint kFlagColorSqrtEncoded = 1u << 2;
+
+const vec3 kColorDeltaWeights = vec3(0.55, 0.78, 0.30);
+const float kPerceptualGamma  = 0.42;
+const float kGradMaxBlend     = 0.45;
+const float kAnisoRelax       = 0.35;
+const float kMotionLoPx       = 2.0;
+const float kMotionHiPx       = 10.0;
+const float kEmaAlphaUp       = 0.75;
+const float kEmaAlphaDown     = 0.14;
+const float kHistScale        = 8.0;
+const float kHistLsb          = 1.0 / (255.0 * kHistScale);
+const float kResScaleMin      = 0.25;
+const float kResScaleMax      = 1.35;
+
+struct PresetParams {
+    float lo;
+    float hi;
+    float relax_along;
+    float relax_perp;
+    float edge_protect;
+};
+
+PresetParams preset_params(uint idx) {
+    if (idx == kPresetQuality) {
+        return PresetParams(0.0115, 0.017, 0.20, 0.08, 0.07);
+    }
+    if (idx == kPresetPerformance) {
+        return PresetParams(0.026, 0.038, 0.60, 0.30, 0.18);
+    }
+    return PresetParams(0.017, 0.025, 0.40, 0.18, 0.11);
+}
+
+vec3 perceptual_rgb(vec3 rgb, bool sqrt_encoded) {
+    rgb = min(max(mix(rgb, vec3(0.0), isnan(rgb)), vec3(0.0)), vec3(65504.0));
+    if (sqrt_encoded) {
+        rgb = rgb * rgb;
+    }
+    const vec3 x = rgb / (rgb + vec3(1.0));
+    return mix(vec3(0.0), pow(max(x, vec3(1e-7)), vec3(kPerceptualGamma)), greaterThan(x, vec3(0.0)));
+}
+
+float perceptual_delta(vec3 a, vec3 b) {
+    return length((a - b) * kColorDeltaWeights);
+}
+
+vec2 tile_contrast_4x4(vec3 c[16], float fine_hx, float fine_vy) {
+    float sum_hx = 0.0;
+    float max_hx = fine_hx;
+    for (int r = 0; r < 4; r++) {
+        for (int col = 0; col < 3; col++) {
+            const float d = perceptual_delta(c[r * 4 + col + 1], c[r * 4 + col]);
+            sum_hx += d;
+            max_hx = max(max_hx, d);
+        }
+    }
+    float sum_vy = 0.0;
+    float max_vy = fine_vy;
+    for (int r = 0; r < 3; r++) {
+        for (int col = 0; col < 4; col++) {
+            const float d = perceptual_delta(c[(r + 1) * 4 + col], c[r * 4 + col]);
+            sum_vy += d;
+            max_vy = max(max_vy, d);
+        }
+    }
+    return vec2(mix(sum_hx * (1.0 / 12.0), max_hx, kGradMaxBlend),
+                mix(sum_vy * (1.0 / 12.0), max_vy, kGradMaxBlend));
+}
+
+vec2 reproject_prev_uv(vec2 tile_pos, vec2 mv, vec2 grid_f, vec2 tile_f) {
+    const vec2 uv = (tile_pos + 0.5) / grid_f;
+    return clamp(uv + mv / (grid_f * tile_f), vec2(0.0), vec2(1.0));
+}
+
+float ema_step(float prev_ema, float eff) {
+    if (eff >= prev_ema) {
+        return mix(prev_ema, eff, kEmaAlphaUp);
+    }
+    const float decayed = mix(prev_ema, eff, kEmaAlphaDown);
+    // Always step at least 1 RGBA8_UNORM LSB toward eff so slow decay never stalls on quantization.
+    return max(eff, min(decayed, prev_ema - kHistLsb));
+}
+
+float resolution_scale(int render_h) {
+    return sqrt(clamp(float(render_h) / 1080.0, kResScaleMin, kResScaleMax));
+}
+
+struct TileStepOut {
+    uint out_code;
+    vec4 out_hist;
+};
+
+TileStepOut evaluate_tile_step(float cx, float cy, vec2 raw_mv, bool has_motion, bool has_prev,
+                               vec4 prev_h, int render_h, uint preset) {
+    const PresetParams p = preset_params(preset);
+
+    vec2 mv = vec2(0.0);
+    float speed = 0.0;
+    if (has_motion && !any(isnan(raw_mv)) && !any(isinf(raw_mv)) && all(lessThan(abs(raw_mv), vec2(16384.0)))) {
+        mv = raw_mv;
+        speed = length(mv);
+    }
+
+    const bool motion_allowed = has_motion && (max(cx, cy) < p.edge_protect);
+    const float m_t = motion_allowed ? clamp((speed - kMotionLoPx) / (kMotionHiPx - kMotionLoPx), 0.0, 1.0) : 0.0;
+    const vec2 dir = speed > 1e-4 ? (abs(mv) / speed) : vec2(0.0);
+    const float relax_x = mix(p.relax_perp, p.relax_along, dir.x * dir.x);
+    const float relax_y = mix(p.relax_perp, p.relax_along, dir.y * dir.y);
+    const float aniso_x = clamp((cy - cx) / max(cy, 1e-4), 0.0, 1.0);
+    const float aniso_y = clamp((cx - cy) / max(cx, 1e-4), 0.0, 1.0);
+    const float eff_cx = cx * (1.0 - m_t * relax_x) * (1.0 - kAnisoRelax * aniso_x);
+    const float eff_cy = cy * (1.0 - m_t * relax_y) * (1.0 - kAnisoRelax * aniso_y);
+
+    float ema_cx = eff_cx;
+    float ema_cy = eff_cy;
+    bool prev_w2 = false;
+    bool prev_h2 = false;
+    if (has_prev) {
+        const float prev_ema_cx = prev_h.r * (1.0 / kHistScale);
+        const float prev_ema_cy = prev_h.g * (1.0 / kHistScale);
+        prev_w2 = prev_h.b >= 0.5;
+        prev_h2 = prev_h.a >= 0.5;
+        ema_cx = ema_step(prev_ema_cx, eff_cx);
+        ema_cy = ema_step(prev_ema_cy, eff_cy);
+    }
+
+    const float res_scale = resolution_scale(render_h);
+    const float lo = p.lo * res_scale;
+    const float hi = p.hi * res_scale;
+
+    const bool w2 = prev_w2 ? (ema_cx < hi) : (ema_cx < lo);
+    const bool h2 = prev_h2 ? (ema_cy < hi) : (ema_cy < lo);
+    const uint out_code = (w2 ? 4u : 0u) | (h2 ? 1u : 0u);
+    const vec4 out_hist = vec4(clamp(ema_cx * kHistScale, 0.0, 1.0),
+                               clamp(ema_cy * kHistScale, 0.0, 1.0),
+                               w2 ? 1.0 : 0.0,
+                               h2 ? 1.0 : 0.0);
+    return TileStepOut(out_code, out_hist);
+}
+
+vec2 px_to_uv(vec2 px, vec2 max_px, vec2 inv_in) {
+    return clamp(px, vec2(0.5), max_px) * inv_in;
+}
+
+// 4 tiles per 8x8 workgroup, 16 coalesced quad-center bilinear tone-mapped RGB taps per tile (768 B/WG).
+shared vec3 s_c[4][16];
+
+void main() {
+    const ivec2 tile_local = ivec2(gl_LocalInvocationID.xy >> 2u);
+    const ivec2 q = ivec2(gl_LocalInvocationID.xy & 3u);
+    const ivec2 tile = ivec2(gl_WorkGroupID.xy) * 2 + tile_local;
+    const bool in_bounds = all(lessThan(tile, pc.grid_size));
+    const int tile_idx = tile_local.y * 2 + tile_local.x;
+    const int q_idx = q.y * 4 + q.x;
+
+    const vec2 render_f = max(vec2(pc.render_size), vec2(1.0));
+    const vec2 tile_f = vec2(pc.tile_size);
+    const vec2 inv_in = 1.0 / max(vec2(pc.input_size), vec2(1.0));
+    const vec2 max_px = max(min(render_f, vec2(pc.input_size)) - vec2(0.5), vec2(0.5));
+    const bool sqrt_enc = (pc.flags & kFlagColorSqrtEncoded) != 0u;
+
+    // Step 1: 1 coalesced bilinear RGB tap per thread, dead-center on each 2x2 quad (8x8) or 4x4 sub-quad (16x16).
+    vec3 tap_c = vec3(0.0);
+    if (in_bounds) {
+        const vec2 px = (vec2(tile) + (vec2(q) + 0.5) * 0.25) * tile_f;
+        tap_c = perceptual_rgb(textureLod(scene_color, px_to_uv(px, max_px, inv_in), 0.0).rgb, sqrt_enc);
+    }
+    s_c[tile_idx][q_idx] = tap_c;
+    memoryBarrierShared();
+    barrier();
+
+    if (!in_bounds || q != ivec2(0)) return;
+
+    vec3 c[16];
+    for (int i = 0; i < 16; i++) {
+        c[i] = s_c[tile_idx][i];
+    }
+
+    // Two unaveraged L-probes inside the tile catch 1-pixel stripes/checkerboards that 2x2 bilinear taps average out.
+    const ivec2 max_px_i = max(min(pc.render_size, pc.input_size) - ivec2(1), ivec2(0));
+    const ivec2 tile_orig = tile * pc.tile_size;
+    const ivec2 p0 = tile_orig + (pc.tile_size >> 2);
+    const ivec2 p1 = tile_orig + ((pc.tile_size * 5) >> 3);
+    const vec3 a00 = perceptual_rgb(texelFetch(scene_color, clamp(p0, ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const vec3 a10 = perceptual_rgb(texelFetch(scene_color, clamp(p0 + ivec2(1, 0), ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const vec3 a01 = perceptual_rgb(texelFetch(scene_color, clamp(p0 + ivec2(0, 1), ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const vec3 b00 = perceptual_rgb(texelFetch(scene_color, clamp(p1, ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const vec3 b10 = perceptual_rgb(texelFetch(scene_color, clamp(p1 + ivec2(1, 0), ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const vec3 b01 = perceptual_rgb(texelFetch(scene_color, clamp(p1 + ivec2(0, 1), ivec2(0), max_px_i), 0).rgb, sqrt_enc);
+    const float fine_hx = max(perceptual_delta(a10, a00), perceptual_delta(b10, b00));
+    const float fine_vy = max(perceptual_delta(a01, a00), perceptual_delta(b01, b00));
+
+    const vec2 contrast = tile_contrast_4x4(c, fine_hx, fine_vy);
+
+    const bool has_motion = (pc.flags & kFlagHasMotion) != 0u;
+    const ivec2 mid_px = tile_orig + (pc.tile_size >> 1);
+    vec2 raw_mv = vec2(0.0);
+    if (has_motion) {
+        raw_mv = texelFetch(scene_motion, clamp(mid_px, ivec2(0), max_px_i), 0).xy;
+    }
+    vec2 mv_for_uv = vec2(0.0);
+    if (has_motion && !any(isnan(raw_mv)) && !any(isinf(raw_mv)) && all(lessThan(abs(raw_mv), vec2(16384.0)))) {
+        mv_for_uv = raw_mv;
+    }
+    const vec2 grid_f = max(vec2(pc.grid_size), vec2(1.0));
+    const vec2 prev_uv = reproject_prev_uv(vec2(tile), mv_for_uv, grid_f, tile_f);
+
+    const bool has_prev = (pc.flags & kFlagHasPrev) != 0u;
+    vec4 prev_h = vec4(0.0);
+    if (has_prev) {
+        prev_h = textureLod(prev_hist, prev_uv, 0.0);
+    }
+
+    const TileStepOut res = evaluate_tile_step(contrast.x, contrast.y, raw_mv, has_motion, has_prev,
+                                               prev_h, pc.render_size.y, pc.preset);
+    imageStore(out_rate, tile, uvec4(res.out_code, 0u, 0u, 0u));
+    imageStore(out_hist, tile, res.out_hist);
+}

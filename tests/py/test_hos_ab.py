@@ -55,6 +55,7 @@ WIRED = {
     "RX_VK_SPAN_HEAT_PLAIN": "gpu/vk/vk_draw.cpp",
     # (vk_main.cpp enables VK_KHR_fragment_shading_rate when HOS_AB names RX_VK_VRS; vrs_begin_recording() reads ab_value once per recording)
     "RX_VK_VRS": "gpu/vk/vk_draw.cpp",
+    "RX_VK_VRS_PRESET": "gpu/vk/vk_draw.cpp",
     "RX_VK_COAT": "gpu/vk/vk_coat.cpp",
 }
 
