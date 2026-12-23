@@ -108,9 +108,11 @@ IR::F64 UnpackCbuf(TranslatorVisitor& v, u64 insn) {
         throw NotImplementedException("Unaligned F64 constant buffer offset {}", cbuf.offset * 4);
     }
     const IR::U32 binding{v.ir.Imm32(static_cast<u32>(cbuf.binding))};
-    const IR::U32 byte_offset{v.ir.Imm32(static_cast<u32>(cbuf.offset) * 4 + 4)};
-    const IR::U32 cbuf_data{v.ir.GetCbuf(binding, byte_offset)};
-    const IR::Value vector{v.ir.CompositeConstruct(v.ir.Imm32(0U), cbuf_data)};
+    const IR::U32 byte_offset{v.ir.Imm32(static_cast<u32>(cbuf.offset) * 4)};
+    const IR::U32 lower_value{v.ir.GetCbuf(binding, byte_offset)};
+    const IR::U32 upper_offset{v.ir.Imm32(static_cast<u32>(cbuf.offset) * 4 + 4)};
+    const IR::U32 upper_value{v.ir.GetCbuf(binding, upper_offset)};
+    const IR::Value vector{v.ir.CompositeConstruct(lower_value, upper_value)};
     return v.ir.PackDouble2x32(vector);
 }
 
