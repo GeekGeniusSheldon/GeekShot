@@ -69,7 +69,7 @@ replace = [["        return prepared;\n    };", "        return false;\n    };"]
 
 [[notes_lost_by_driver.mutant]]
 name = "a preparation's marker trusted when too few of the sample were asked"
-replace = [["const bool lost = few ? prepared : cold_n * 2 > asked;", "const bool lost = !few && cold_n * 2 > asked;"]]
+replace = [["const bool lost = few ? prepared : cold_n * 2 > n_asked;", "const bool lost = !few && cold_n * 2 > n_asked;"]]
 
 [cold_check_cache]
 source = "gpu/vk/vk_draw.cpp"
