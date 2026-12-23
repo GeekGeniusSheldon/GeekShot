@@ -27,15 +27,15 @@ constexpr VkFormat kAstcVkSrgb[14] = {
 
 namespace {
 /// Whether this GPU samples ASTC at all (the desktop NVIDIA drivers do not: those blocks are decoded on upload)
-bool astc_native() {
-    static signed char known = -1;
-    if (known < 0) {
+bool astc_native() {   // (asked from the game's threads too, at nvnTextureInitialize: a static set once, thread-safe)
+    static const bool known = [] {
         VkFormatProperties p{};
         vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &p);
-        known = (p.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ? 1 : 0;
-        logf("vk: ASTC %s", known ? "sampled natively" : "not sampled by this GPU: blocks are decoded on upload");
-    }
-    return known == 1;
+        const bool native = (p.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+        logf("vk: ASTC %s", native ? "sampled natively" : "not sampled by this GPU: blocks are decoded on upload");
+        return native;
+    }();
+    return known;
 }
 /// R5G5B5A1 has no mandatory support: A1BGR5 textures are left out where the GPU does not sample it
 bool r5g5b5a1_sampled() {

@@ -69,6 +69,7 @@ ls_test(texture_tile_upload SOURCES texture_tile_upload.cpp "${REPO}/gpu/vk/texd
         INCLUDES "${REPO}/gpu/vk" FLAGS -O2 WARN)
 ls_test(texture_budget SOURCES texture_budget.cpp WARN)
 ls_test(texture_ahead SOURCES texture_ahead.cpp WARN)
+ls_test(kinds_ahead SOURCES kinds_ahead.cpp WARN)
 ls_test(texture_stream_queue SOURCES texture_stream_queue.cpp WARN)
 ls_test(texture_pack SOURCES texture_pack.cpp FLAGS -O1 WARN)
 ls_test(texture_pack_lifetime SOURCES texture_pack_lifetime.cpp CUTS tp_lifetime tp_swap INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wno-unused-function WARN)

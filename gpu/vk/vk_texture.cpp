@@ -56,6 +56,7 @@
 #include "texture_budget.h"
 #include "mem_account.h"
 #include "texture_ahead.h"
+#include "kinds_ahead.h"
 #include "texture_stream_queue.h"
 #include "astc_kinds_file.h"
 #include "texture_tiles.h"
@@ -3671,6 +3672,10 @@ std::atomic<int64_t> hash_memo_hits{0}, hash_memo_hit_bytes{0}, hash_memo_misses
 /// with the memory generation it was taken at: create() hashes a BC1/BC5 candidate's storage to find its kinds by content, and
 /// its first upload, right after, took the same hash again (98-107 ms a run, 3-7 ms in a load's worst frames) (hash_memo_mu)
 std::unordered_map<uint64_t, HashMemo> raw_hash_memo;
+/// (raw_hash_memo's bound: each is taken at the texture's first upload. With the textures read ahead (RX_VK_KINDS_AHEAD), up to
+/// the 9000 an area's load announces; at 4096 it was cleared in the middle of a load, before their first uploads. Not read ahead: 4096)
+bool kinds_ahead_on();
+size_t raw_hash_memo_most() { return kinds_ahead_on() ? 32768 : 4096; }
 uint64_t raw_hash_key(uint64_t gpu, uint64_t n) { return gpu * 0x9E3779B97F4A7C15ull ^ n * 0xC2B2AE3D27D4EB4Full; }
 uint64_t blocks_hash_memoized(const Texture& tex, uint64_t total) {   // (the storage the CPU route reads, as submitted)
     static const bool memo_on = [] { const char* e = getenv("RX_VK_HASH_MEMO"); return !(e && env_value_off(e)); }();
@@ -3734,18 +3739,16 @@ void kinds_file_load() {   // (kinds_memo_mu held)
     for (const auto& [k, v] : m) kinds_by_content.emplace(k, KindsMemo{(uint8_t)v, (uint8_t)(v >> 8), 0});
     logf("vk: ASTC blocks' kinds: %zu contents known from the last run%s", m.size(), ok ? "" : " (no file yet: this run starts it)");
 }
-/// Every 300 frames: kinds_by_content written to its file, if it has new entries (the replay thread; a few ms at most, as the
-/// textures drawn's list)
-void kinds_file_frame() {
-    static uint64_t frames = 0;
-    if (++frames % 300) return;
-    astc_kinds_file::Map m;
+/// kinds_by_content written to its file, if it has new entries (its entries copied under the lock, 200000 at most; the file
+/// written outside it)
+void kinds_file_write() {
+    std::vector<std::pair<uint64_t, uint16_t>> m;
     {
         std::lock_guard lk(kinds_memo_mu);
         if (!kinds_file_dirty) return;
         kinds_file_dirty = false;
         m.reserve(kinds_by_content.size());
-        for (const auto& [k, v] : kinds_by_content) m.emplace(k, (uint16_t)(v.kinds | v.asked << 8));
+        for (const auto& [k, v] : kinds_by_content) m.emplace_back(k, (uint16_t)(v.kinds | v.asked << 8));
     }
     if (!astc_kinds_file::save(cache_path("longshot_astc_kinds.bin").c_str(), m)) {
         {
@@ -3755,6 +3758,14 @@ void kinds_file_frame() {
         static bool told = false;
         if (!told) told = true, logf("vk: ASTC blocks' kinds: the file could not be written (cache/)");
     }
+}
+bool kinds_ahead_write_file();   // (below)
+/// Every 300 frames (the replay thread): the file written by the helper that reads the kinds ahead, where there is one: it adds
+/// every texture announced, not only those create() asks about. Without it, here, a few ms at most, as the textures drawn's list
+void kinds_file_frame() {
+    static uint64_t frames = 0;
+    if (++frames % 300) return;
+    if (!kinds_ahead_write_file()) kinds_file_write();
 }
 /// The hash of the storage's n bytes at gpu (xxh64, ~10 GB/s: a fifth of what reading its blocks' kinds takes), from live memory
 /// or from the capture's copy, as range_kinds reads them. The blocks' hash as blocks_hash_memoized takes it (64 MB at a time),
@@ -3773,7 +3784,7 @@ uint64_t storage_hash(uint64_t gpu, uint64_t n) {
     }
     if (guest) {
         std::lock_guard lk(hash_memo_mu);
-        if (raw_hash_memo.size() > 4096) raw_hash_memo.clear();   // (a bound: each is taken at the first upload, right after)
+        if (raw_hash_memo.size() > raw_hash_memo_most()) raw_hash_memo.clear();
         raw_hash_memo[raw_hash_key(gpu, n)] = {h.h, gen0};
     }
     return h.h;
@@ -5951,13 +5962,272 @@ void ahead_learn(const Texture& tex) {
     else
         ahead_n.late++;   // (known, and its first draw came before it was prepared)
 }
+// ---- (longshot, smoothness) the ASTC blocks' kinds read ahead of create() on a helper thread: kinds_ahead.h says why. The
+// helper copies the storage's bytes (host->nvn_gpu_snapshot) and looks the file's map up (kinds_memo_mu); the memory
+// generations are read and the memos written on the replay thread alone (kinds_ahead_frame). On or off by the device policy
+// (device_policy.h kinds_ahead: off on an integrated GPU), RX_VK_KINDS_AHEAD over it ----
+bool kinds_ahead_on() { return dev.policy.kinds_ahead; }
+struct KindsRead {
+    kinds_ahead::Due due;
+    uint64_t hash = 0;     // (the storage's raw hash, as storage_hash takes it)
+    uint32_t kinds = 0;
+    bool known = false;    // (found in kinds_by_content by its hash: nothing new for the file)
+    bool read = false;     // (false: the storage was not readable in place, nothing to keep)
+};
+/// (an announcement or a release, noted by the game's thread for the replay thread's watch)
+struct KindsEvent {
+    kinds_ahead::Item item;
+    uint64_t token = 0;   // (0: released)
+    int64_t ms = 0;
+};
+// (kinds_ahead_mu is taken by the game's threads at every texture made and released, holding their virtual core: under it
+// they only note the announcement or the release, O(1). The watch's walk, the shadow lookups (shadow_mu) and the memos are
+// the replay thread's, outside it, so no game thread waits for a walk of thousands of storages, a scan of the queue at each
+// release, or a lock the capture holds for milliseconds)
+std::mutex kinds_ahead_mu;
+std::condition_variable kinds_ahead_cv;
+kinds_ahead::Live kinds_live;                         // (kinds_ahead_mu)
+std::vector<KindsEvent> kinds_events;                 // (kinds_ahead_mu)
+kinds_ahead::Watch kinds_watch;                       // (the replay thread's)
+std::deque<kinds_ahead::Due> kinds_to_read;           // (kinds_ahead_mu)
+std::vector<KindsRead> kinds_read;                    // (kinds_ahead_mu: read, for the replay thread to keep)
+struct KindsAheadCounts { int64_t read, bytes, ns, kept, stale, shadowed, released, declined; } kinds_ahead_n{};   // (kinds_ahead_mu)
+std::atomic<bool> kinds_ahead_any{false};      // (an announcement watched: the helper is started)
+std::atomic<bool> kinds_ahead_useful{true};    // (false: no BC image, or no helper thread: announcements not watched)
+bool kinds_ahead_started = false;              // (the replay thread's: the helper thread runs)
+bool kinds_file_asked = false;                 // (kinds_ahead_mu: the helper is to write the kinds' file)
+/// The helper asked to write the kinds' file; false where there is no helper
+bool kinds_ahead_write_file() {
+    if (!kinds_ahead_started) return false;
+    std::lock_guard lk(kinds_ahead_mu);
+    kinds_file_asked = true;
+    kinds_ahead_cv.notify_one();
+    return true;
+}
+constexpr uint32_t kKindsAheadWant = astc_opaque::kAstcOpaque | astc_opaque::kAstcGray;   // (every subset create() asks hits)
+void kinds_ahead_thread() {
+    SetThreadDescription(GetCurrentThread(), L"mkw_vk_kinds");
+    helper_thread_start();
+    for (;;) {
+        KindsRead r;
+        bool write_file = false;
+        {
+            std::unique_lock lk(kinds_ahead_mu);
+            do {   // (one released or made again since it was queued: skipped, not read)
+                kinds_ahead_cv.wait(lk, [] { return !kinds_to_read.empty() || kinds_file_asked; });
+                write_file = std::exchange(kinds_file_asked, false);
+                if (write_file) break;
+                r.due = kinds_to_read.front();
+                kinds_to_read.pop_front();
+            } while (!kinds_live.current(r.due.item.gpu, r.due.token) && ++kinds_ahead_n.released);
+        }
+        if (write_file) {
+            kinds_file_write();
+            continue;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        const kinds_ahead::Item& it = r.due.item;
+        // (each 64 MB copied first, then hashed as storage_hash does and its blocks read as range_kinds does: the game may be
+        // writing the storage while it is read, and the hash and the kinds must be of the same bytes, as the file keeps the
+        // one by the other. A write the replay has not stamped yet makes the memo stale later, not the file's entry wrong.
+        // Copied by nvn_gpu_snapshot, which neither faults nor commits a page: one the game gave back fails the read)
+        static thread_local std::vector<uint8_t> copy;
+        {
+            astc_reuse::Hasher h;
+            uint32_t kinds = kKindsAheadWant;
+            bool any = false;
+            const uint64_t blocks_end = it.size & ~15ull;
+            const auto scan = [&](uint64_t at, uint64_t k) {
+                for (uint64_t c = at; c < std::min(at + k, blocks_end) && kinds; c += 65536)
+                    kinds &= astc_opaque::blocks_kinds(copy.data() + (c - at), std::min<uint64_t>({65536, at + k - c, blocks_end - c}),
+                                                       it.bw, it.bh, kinds, any);
+            };
+            // (one piece, nearly all: its blocks read only where the file does not know its content yet, as create() does)
+            const bool one = it.size <= 64ull << 20;
+            r.read = true;
+            for (uint64_t at = 0; at < it.size && r.read; at += 64ull << 20) {
+                const uint64_t k = std::min<uint64_t>(64ull << 20, it.size - at);
+                try {   // (at the commit limit: this storage is not read ahead, no wait for memory nor stop of the game)
+                    const NewNothrow nothrow;
+                    copy.resize(k);
+                } catch (const std::bad_alloc&) {
+                    r.read = false;
+                    break;
+                }
+                r.read = host->nvn_gpu_snapshot(it.gpu + at, copy.data(), k);
+                h.add(copy.data(), k);
+                if (!one) scan(at, k);
+            }
+            if (r.read) {
+                r.hash = h.h;
+                const uint64_t content = r.hash ^ it.size * 0xC2B2AE3D27D4EB4Full ^ ((uint64_t)it.bw << 56) ^ ((uint64_t)it.bh << 48);
+                uint32_t file_kinds = 0;
+                {
+                    std::lock_guard lk(kinds_memo_mu);
+                    kinds_file_load();
+                    const auto known = kinds_by_content.find(content);
+                    r.known = known != kinds_by_content.end() && (known->second.asked & kKindsAheadWant) == kKindsAheadWant;
+                    if (r.known) file_kinds = known->second.kinds & kKindsAheadWant;
+                }
+                if (one && !r.known) scan(0, it.size);
+                r.kinds = kinds_ahead::answer(one, r.known, file_kinds, any, kinds);
+            }
+        }
+        if (copy.capacity() > (8u << 20)) std::vector<uint8_t>().swap(copy);   // (not 64 MB kept for the session)
+        const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        std::lock_guard lk(kinds_ahead_mu);
+        if (r.read) kinds_ahead_n.read++, kinds_ahead_n.bytes += (int64_t)it.size, kinds_ahead_n.ns += ns, kinds_read.push_back(r);
+        else kinds_live.done(it.gpu, r.due.token);
+    }
+}
+/// (the host's thread, at nvnTextureInitialize) A storage storage_kinds may be asked about: an ASTC 2D image create() could make
+/// BC1 or BC5, big enough for either (astc_bc_min_mb), in the game's own memory
+void kinds_ahead_made(const nvn_tex* t) {
+    if (!kinds_ahead_on() || !t || !t->gpu || t->gpu >= (1ull << 39) || !t->L.size || (!astc_bc1_on() && !astc_bc5_on())) return;
+    if (t->d.target == NVN_TEXTURE_TARGET_3D || t->d.samples > 1 || t->d.width > kBcDim || t->d.height > kBcDim) return;
+    int bw = 1, bh = 1;
+    // (a format of one-texel blocks left out first: vk_format may ask the device about one, the replay thread's alone)
+    if (nvn_block_size(t->d.format, &bw, &bh) <= 0 || (bw == 1 && bh == 1) || !vk_format(t->d.format).astc) return;
+    // (create()'s `low`, read here each time: the first announcements may come before the settings do, and 0 only reads more)
+    const int min_mb = settings_start().astc_bc_min_mb;
+    const uint64_t low = (uint64_t)(min_mb > 0 ? min_mb - 1 : 0) << 20;
+    uint64_t px = 0;
+    for (uint32_t l = 0; l < std::clamp(t->d.levels, 1u, 32u); l++)   // (the game's count bounded, as nvn_layout.c does)
+        px += (uint64_t)std::max(1u, t->d.width >> l) * std::max(1u, t->d.height >> l);
+    if (!kinds_ahead_useful.load(std::memory_order_relaxed) || px * std::max(1u, t->d.depth) * 4 < low) return;
+    const int64_t now = ahead_now_ms();
+    std::lock_guard lk(kinds_ahead_mu);   // (noted only: the replay thread's watch takes it at its next frame)
+    if (kinds_events.size() >= 4 * kinds_ahead::kMost) {   // (no frame for long: not read ahead, nor an older announcement here)
+        kinds_live.gone(t->gpu);
+        return;
+    }
+    const uint64_t token = kinds_live.made(t->gpu);
+    if (!token) {   // (the announcements' table full: not read ahead, counted for the log)
+        kinds_ahead_n.declined++;
+        return;
+    }
+    kinds_events.push_back({{t->gpu, t->L.size, (uint32_t)bw, (uint32_t)bh}, token, now});
+    kinds_ahead_any.store(true, std::memory_order_relaxed);
+}
+/// (the replay thread, once a frame) The storages quiet long enough sent to the helper, and what it read kept where nothing
+/// wrote the storage since it was sent: in kinds_memo (create() reads nothing), raw_hash_memo (nor does the first upload's
+/// hash) and kinds_by_content (the file)
+void kinds_ahead_frame() {
+    if (!kinds_ahead_on()) return;
+    // (no BC image at all: the ASTC as RGBA8 setting, or no BC on this GPU; create() asks nothing, so nothing is watched)
+    if (!bc_ready()) {
+        kinds_ahead_useful.store(false, std::memory_order_relaxed);
+        if (kinds_watch.watched()) kinds_watch = kinds_ahead::Watch{};
+        std::lock_guard lk(kinds_ahead_mu);   // (what was noted before the first frame let go: nothing is noted from now on)
+        if (kinds_live.size()) kinds_live = kinds_ahead::Live{};
+        if (kinds_events.capacity()) std::vector<KindsEvent>().swap(kinds_events);
+        return;
+    }
+    static bool failed = false;
+    if (!kinds_ahead_started && !failed && kinds_ahead_any.load(std::memory_order_relaxed)) {
+        kinds_ahead_started = ::mkwvk::cxx_escape::spawn("texture kinds", kinds_ahead_thread);
+        if (!kinds_ahead_started) {   // (said in the log: the kinds are read when a texture is made)
+            failed = true;
+            kinds_ahead_useful.store(false, std::memory_order_relaxed);
+        }
+    }
+    if (!kinds_ahead_started) return;
+    std::vector<KindsRead> done;
+    std::vector<KindsEvent> events;
+    {
+        std::lock_guard lk(kinds_ahead_mu);
+        events.swap(kinds_events);
+        // (what the helper read of a storage released or made again since: dropped, its token no longer current)
+        for (KindsRead& r : kinds_read)
+            if (kinds_live.current(r.due.item.gpu, r.due.token)) done.push_back(r);
+            else kinds_ahead_n.released++;
+        kinds_read.clear();
+    }
+    std::vector<kinds_ahead::Due> due, send, over;   // (over: nothing more to do for them, their tokens let go below)
+    for (const KindsEvent& e : events) {   // (in the order the game made and released them)
+        if (!e.token) kinds_watch.gone(e.item.gpu);
+        else if (!kinds_watch.made(e.item, e.ms, e.token)) over.push_back({e.item, 0, e.ms, e.token});
+    }
+    kinds_watch.look(ahead_now_ms(), memory_generation(),
+                     [](uint64_t gpu, uint64_t size, uint64_t gen) { return memory_written_since(gpu, size, gen); }, &due, &over);
+    // (where the capture keeps a copy the replay reads instead of live memory, storage_kinds reads that copy: not sent,
+    // watched again until the copy is let go)
+    int64_t shadowed = 0;
+    for (const kinds_ahead::Due& d : due) {
+        if (!memory_has_shadow(d.item.gpu, d.item.size)) send.push_back(d);
+        else if (shadowed++; !kinds_watch.again(d)) over.push_back(d);
+    }
+    if (!send.empty() || shadowed) {
+        std::lock_guard lk(kinds_ahead_mu);
+        kinds_ahead_n.shadowed += shadowed;
+        for (const kinds_ahead::Due& d : send)   // (one released since the look: not queued)
+            if (kinds_live.current(d.item.gpu, d.token)) kinds_to_read.push_back(d);
+            else kinds_ahead_n.released++;
+        while (kinds_to_read.size() > kinds_ahead::kMost) {   // (the oldest, if the helper falls behind)
+            kinds_live.done(kinds_to_read.front().item.gpu, kinds_to_read.front().token);
+            kinds_to_read.pop_front();
+        }
+        if (!kinds_to_read.empty()) kinds_ahead_cv.notify_one();
+    }
+    for (const KindsRead& r : done) {
+        const kinds_ahead::Item& it = r.due.item;
+        over.push_back(r.due);
+        if (memory_written_since(it.gpu, it.size, r.due.gen)) {
+            std::lock_guard lk(kinds_ahead_mu);
+            kinds_ahead_n.stale++;
+            continue;
+        }
+        {
+            std::lock_guard lk(hash_memo_mu);
+            if (raw_hash_memo.size() > raw_hash_memo_most()) raw_hash_memo.clear();
+            raw_hash_memo[raw_hash_key(it.gpu, it.size)] = {r.hash, r.due.gen};
+        }
+        {
+            std::lock_guard lk(kinds_memo_mu);
+            const uint64_t key = it.gpu * 0x9E3779B97F4A7C15ull ^ it.size * 0xC2B2AE3D27D4EB4Full ^ ((uint64_t)it.bw << 56) ^ ((uint64_t)it.bh << 48);
+            if (kinds_memo.size() > 200000) kinds_memo.clear();   // (storage_kinds' bound)
+            kinds_memo[key] = {(uint8_t)r.kinds, (uint8_t)kKindsAheadWant, r.due.gen};
+            if (!r.known) {
+                const uint64_t content = r.hash ^ it.size * 0xC2B2AE3D27D4EB4Full ^ ((uint64_t)it.bw << 56) ^ ((uint64_t)it.bh << 48);
+                if (kinds_by_content.size() >= astc_kinds_file::kMax) kinds_by_content.clear();
+                kinds_by_content[content] = {(uint8_t)r.kinds, (uint8_t)kKindsAheadWant, 0};
+                kinds_file_dirty = true;
+            }
+        }
+        std::lock_guard lk(kinds_ahead_mu);
+        kinds_ahead_n.kept++;
+    }
+    if (!over.empty()) {
+        std::lock_guard lk(kinds_ahead_mu);
+        for (const kinds_ahead::Due& d : over) kinds_live.done(d.item.gpu, d.token);
+    }
+    static uint64_t frames = 0;
+    if (++frames % 600) return;
+    static KindsAheadCounts last{};
+    std::lock_guard lk(kinds_ahead_mu);
+    if (!std::memcmp(&last, &kinds_ahead_n, sizeof last)) return;
+    last = kinds_ahead_n;
+    logf("vk: ASTC blocks' kinds read ahead: %lld storages (%.0f MB, %.0f ms on the helper), %lld kept, %lld written after their "
+         "read, %lld put back while the capture kept a copy, %lld released before kept, %lld not noted (the table full); %zu watched, "
+         "%zu to read (RX_VK_KINDS_AHEAD)",
+         (long long)last.read, last.bytes / 1048576.0, last.ns / 1e6, (long long)last.kept, (long long)last.stale, (long long)last.shadowed,
+         (long long)last.released, (long long)last.declined, kinds_watch.watched(), kinds_to_read.size());
+}
 }  // namespace
 void texture_ahead_made(const nvn_tex* t) {
+    kinds_ahead_made(t);
     if (!ahead_on() || !t || !ahead_wanted(t->d, t->gpu, t->L.size)) return;
     std::lock_guard lk(ahead_mu);
     ahead_queue.made(t->gpu, ahead_now_ms(), *t);
 }
 void texture_ahead_gone(const nvn_tex* t) {
+    if (t && kinds_ahead_on() && kinds_ahead_any.load(std::memory_order_relaxed) && kinds_ahead_useful.load(std::memory_order_relaxed)) {
+        // (not read once released, the game may give its memory back: its token no longer current, so the helper skips it
+        // where it takes it and the replay thread drops what it read. Noted only, O(1): no walk of the queue at each release)
+        std::lock_guard lk(kinds_ahead_mu);
+        kinds_live.gone(t->gpu);
+        if (kinds_events.size() < 4 * kinds_ahead::kMost) kinds_events.push_back({{t->gpu, 0, 0, 0}, 0, 0});
+    }
     if (!t) return;
     std::lock_guard lk(ahead_mu);
     if (ahead_on()) ahead_queue.gone(t->gpu);
@@ -5988,6 +6258,7 @@ bool texture_was_deferred(uint64_t gpu) {
 }
 void texture_ahead_frame(int64_t draws) {
     kinds_file_frame();
+    kinds_ahead_frame();
     stream_last_draws.store(draws, std::memory_order_relaxed);
     if (stream_queue_on()) {
         stream_cur_budget_ns.store(texture_stream::frame_work_budget_ns(draws, stream_budget_override_us()),

@@ -112,6 +112,7 @@ static void fx_left_behind(void) {   /* (free_dead_copies': an earlier walk's se
 }
 static void (*fx_between)(void);   /* (a case's: once, between nvn_program_bound's look at the lists and at the counts) */
 int fx_remap_check, fx_remapped;   /* (a case's: another thread tries a remap during each copy, and between two) */
+int fx_guest_held;   /* (a copy outside the virtual pools' pages found the lock held: a remap would have waited for it) */
 static int fx_mid;   /* (a copy ended at a virtual page's end: the next page's copy is to come) */
 static void fx_release_shared(SRWLOCK *l) {   /* (a remap could run between the two: the snapshot let its lock go) */
     if (fx_remap_check && fx_mid) fx_remapped = 1;
@@ -129,7 +130,14 @@ uint64_t fx_back_at, fx_back_n, fx_back_mid;   /* (a case's: bytes given back th
 uint64_t fx_map_end;   /* (a case's: the given-back bytes mapped again as their copy ends) */
 int hos_pages_given_back(uint64_t a, uint64_t n) { return fx_back_n && a < fx_back_at + fx_back_n && fx_back_at < a + n; }
 int hos_mem_copy_out(uint64_t a, void *dst, uint64_t n) {
-    if (fx_remap_check && TryAcquireSRWLockExclusive(&vmap_lock)) fx_remapped = 1, ReleaseSRWLockExclusive(&vmap_lock);
+    /* (a copy of the virtual pool's pages: a remap must wait for it. A copy elsewhere in the guest window reads no mapping and
+       holds no lock, nvn_gpu_snapshot) */
+    const int in_vmap = (a >= fx_vpage[0] && a < fx_vpage[0] + VPAGE) || (a >= fx_vpage[1] && a < fx_vpage[1] + VPAGE);
+    if (fx_remap_check && in_vmap && TryAcquireSRWLockExclusive(&vmap_lock)) fx_remapped = 1, ReleaseSRWLockExclusive(&vmap_lock);
+    if (fx_remap_check && !in_vmap) {
+        if (TryAcquireSRWLockExclusive(&vmap_lock)) ReleaseSRWLockExclusive(&vmap_lock);
+        else fx_guest_held = 1;
+    }
     fx_mid = fx_remap_check && a + n == fx_vpage[0] + VPAGE;
     if (fx_gone_n && a < fx_gone_at + fx_gone_n && fx_gone_at < a + n) return 0;
     const void *src = hos_guest_range(a, n);

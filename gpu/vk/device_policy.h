@@ -410,6 +410,7 @@ enum class Sw : unsigned {
     mirror_small,
     present_gate,
     vsync_auto_fifo,
+    kinds_ahead,
     count
 };
 
@@ -786,6 +787,11 @@ struct DevicePolicy {
     // p99 47-53 ms each 10 s; On none in 70 s, p99 18-19 ms). On there; elsewhere off, Auto's mailbox as measured before.
     // RX_VK_VSYNC_AUTO_FIFO over it
     bool vsync_auto_fifo = false;
+    // An ASTC texture's blocks read on a helper thread before create() asks for their kinds (kinds_ahead.h). On, but on an
+    // integrated GPU, whose memory is the CPU's too: the Steam Deck is the only one it ran on, and there (the farm runs of
+    // 547a383 and e770de2) the 6 GB one stopped drawing at one start with it on, cause not found. RX_VK_KINDS_AHEAD over it.
+    // Read (vk_texture.cpp kinds_ahead_on)
+    bool kinds_ahead = false;
     // The replay's queue's global priority (VK_KHR_global_priority), asked once at the device's creation and kept for the
     // run (policy_rule::replay_queue_priority). None by default (0, the driver's own), on every PC. The Debug tab's Game
     // queue priority row at Low (DeviceFacts::game_queue_low) asks low with NVIDIA's driver on Windows and a fixed frame
@@ -1003,6 +1009,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
     p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.vsync_auto_fifo = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    p.kinds_ahead = !integrated;
     p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
                         pcache_load::no_room((uint32_t)(f.ram >> 20), pcache_load::kFileMb);
@@ -1134,6 +1141,10 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     if (const char* e = get("RX_VK_VSYNC_AUTO_FIFO"); e && *e) {
         p.vsync_auto_fifo = !env_value_off(e);
         mark(Sw::vsync_auto_fifo, "RX_VK_VSYNC_AUTO_FIFO", e);
+    }
+    if (const char* e = get("RX_VK_KINDS_AHEAD"); e && *e) {
+        p.kinds_ahead = !env_value_off(e);
+        mark(Sw::kinds_ahead, "RX_VK_KINDS_AHEAD", e);
     }
     if (const char* e = get("RX_VK_ASTC_CPU"); e && *e) {
         p.astc_on_cpu = !env_value_off(e);
@@ -1311,6 +1322,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
         l.flag("present_gate", p.present_gate, p.set(Sw::present_gate));
         l.flag("vsync_auto_fifo", p.vsync_auto_fifo, p.set(Sw::vsync_auto_fifo));
+        l.flag("kinds_ahead", p.kinds_ahead, p.set(Sw::kinds_ahead));
         l.add(" replay_queue_priority=%s%s", policy_rule::queue_priority_name(p.replay_queue_priority),
               p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);

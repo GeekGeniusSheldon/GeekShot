@@ -180,7 +180,11 @@ int hos_mem_copy_out(uint64_t a, void *dst, uint64_t n);   /* (game_guest.c) */
 int nvn_gpu_snapshot(uint64_t gpu, void *dst, uint64_t n) {
     uint8_t *d = (uint8_t *)dst;
     int ok = 1;
-    AcquireSRWLockShared(&vmap_lock);
+    /* (the lock only where a virtual pool's pages are read: a copy inside the guest window reads no mapping, so a remap
+       need not wait for it. The kinds read ahead copies up to 64 MB of texture storage at a time there, on its own thread;
+       Linux's rwlock lets readers in while a writer waits) */
+    const int vmapped = n && (gpu >= VBASE || n > VBASE - gpu);
+    if (vmapped) AcquireSRWLockShared(&vmap_lock);
     while (ok && n) {
         uint64_t g = 0, k = n;
         if (gpu < VBASE) g = gpu >= HOS_SYSTEM_BASE ? gpu : 0;   /* (as nvn_gpu_guest; hos_mem_copy_out checks the window's end) */
@@ -194,7 +198,7 @@ int nvn_gpu_snapshot(uint64_t gpu, void *dst, uint64_t n) {
         ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_out(g, d, k) && !hos_pages_given_back(g, k);
         d += k, gpu += k, n -= k;
     }
-    ReleaseSRWLockShared(&vmap_lock);
+    if (vmapped) ReleaseSRWLockShared(&vmap_lock);
     return ok;
 }
 int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n) {

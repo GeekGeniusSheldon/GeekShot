@@ -29,7 +29,7 @@ uint64_t fx_set_shaders(uint64_t code, uint64_t ctl);
 uint64_t fx_set_shaders_obj(uint64_t obj, int n, const uint64_t *sd);
 uint64_t fx_record_prog(uint64_t obj);
 extern uint64_t fx_serial;
-extern int fx_remap_check, fx_remapped;
+extern int fx_remap_check, fx_remapped, fx_guest_held;
 extern uint64_t fx_gone_at, fx_gone_n;
 extern uint64_t fx_back_at, fx_back_n, fx_back_mid, fx_map_end;
 void fx_vmap(uint64_t g0, uint64_t g1);
@@ -458,6 +458,13 @@ int program_keep_case(const char *k) {
         fx_set_shaders(B_CODE, B_CTL);
         fx_remap_check = 0;
         CHECK(!fx_remapped, "FAIL: own code: a remap of the virtual pool could run during the release's copy of the program's code");
+        {   // (a copy in the guest window reads no mapping: a remap need not wait for it, as the kinds read ahead's big copies)
+            uint8_t buf[0x80];
+            fx_guest_held = 0, fx_remap_check = 1;
+            const int ok = nvn_gpu_snapshot(0x60000, buf, sizeof buf);
+            fx_remap_check = 0;
+            CHECK(ok && !fx_guest_held, "FAIL: own snapshot: a copy in the guest window held the virtual pools' lock");
+        }
         fx_stage(0x60000 + 0x10000 - 0x80, A_CTL, JUNK, JUNK_CTL);   // (then the pool remapped over other code)
         fx_vmap_page(0, 0x60000);
         fx_submit(r);

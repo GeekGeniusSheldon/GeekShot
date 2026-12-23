@@ -396,11 +396,15 @@ replace = [["    while (had < serial && !__atomic_compare_exchange_n(seen, &had,
 
 [[nvn_keep_host.mutant]]
 name = "vmap fails on its own code: AcquireSRWLockShared(&vmap_lock);"
-replace = [["    AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {", "    SRWLOCK fx_own = SRWLOCK_INIT;\n#define vmap_lock fx_own\n    AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {"]]
+replace = [["    if (vmapped) AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {", "    SRWLOCK fx_own = SRWLOCK_INIT;\n#define vmap_lock fx_own\n    if (vmapped) AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {"]]
 
 [[nvn_keep_host.mutant]]
 name = "vmap fails on its own code: d += k, gpu += k, n -= k;"
-replace = [["        d += k, gpu += k, n -= k;\n    }\n    ReleaseSRWLockShared(&vmap_lock);", "        d += k, gpu += k, n -= k;\n        ReleaseSRWLockShared(&vmap_lock);\n        if (n) AcquireSRWLockShared(&vmap_lock);\n    }"]]
+replace = [["        d += k, gpu += k, n -= k;\n    }\n    if (vmapped) ReleaseSRWLockShared(&vmap_lock);", "        d += k, gpu += k, n -= k;\n        if (vmapped) ReleaseSRWLockShared(&vmap_lock);\n        if (vmapped && n) AcquireSRWLockShared(&vmap_lock);\n    }"]]
+
+[[nvn_keep_host.mutant]]
+name = "vmap fails on its own snapshot: const int vmapped = n && (gpu >= VBASE || n > VBASE - gpu);"
+replace = [["const int vmapped = n && (gpu >= VBASE || n > VBASE - gpu);", "const int vmapped = n != 0;"]]
 
 [[nvn_keep_host.mutant]]
 name = "vmap fails on its own code: k = (uint64_t)m->run[i] * VPAGE - in;"

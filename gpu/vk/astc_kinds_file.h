@@ -53,8 +53,10 @@ inline bool load(const char* path, Map* map) {
     return true;
 }
 
-/// `map` written to the file, whole, through a file beside it: a run cut off while it writes leaves the old one
-inline bool save(const char* path, const Map& map) {
+/// `map` (a Map, or its entries in a vector) written to the file, whole, through a file beside it: a run cut off while it
+/// writes leaves the old one
+template <class Entries>
+inline bool save(const char* path, const Entries& map) {
     const std::string tmp = std::string(path) + ".tmp";
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) return false;
