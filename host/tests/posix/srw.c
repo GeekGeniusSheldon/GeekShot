@@ -16,17 +16,22 @@ static long futex(volatile uint32_t *addr, int op, uint32_t value, const struct 
 
 enum { THREADS = 8, ROUNDS = 50000 };
 static SRWLOCK lock = SRWLOCK_INIT;
-static volatile unsigned a, b, readers_in;   /* (a == b, written only under the exclusive lock) */
-static int stop, readers_overlapped;
-static volatile int torn;
+/* (shared by the threads, each access atomic and relaxed: a lock that fails to exclude gives a wrong answer here, not
+   undefined behaviour. a == b, written only under the exclusive lock) */
+static unsigned a, b, readers_in;
+static int stop, readers_overlapped, torn;
+#define LOAD(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
+#define STORE(x, v) __atomic_store_n(&(x), v, __ATOMIC_RELAXED)
 static void *writer(void *unused) {
     (void)unused;
     for (int i = 0; i < ROUNDS; i++) {
         AcquireSRWLockExclusive(&lock);
-        if (readers_in) torn = 1;
-        a++;
-        sched_yield();   /* (now and then: a reader that got in would see a != b) */
-        b++;
+        if (LOAD(readers_in)) STORE(torn, 1);
+        STORE(a, LOAD(a) + 1);   /* (a load and a store: two writers in at once lose a count) */
+        /* (now and then, the lock held: a reader that got in would see a != b. Every round, the writers' 200,000 yields
+           each gave the CPU away with the lock held, and on a loaded runner the check ran past its 60 s timeout) */
+        if (!(i & 63)) sched_yield();
+        STORE(b, LOAD(b) + 1);
         ReleaseSRWLockExclusive(&lock);
     }
     return NULL;
@@ -34,11 +39,15 @@ static void *writer(void *unused) {
 static void *reader(void *unused) {
     (void)unused;
     while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
+#if LS_MUTANT != 1   /* (the mutant: a reader the lock does not hold off, which must see a write half done) */
         AcquireSRWLockShared(&lock);
-        if (__atomic_add_fetch(&readers_in, 1, __ATOMIC_RELAXED) > 1) __atomic_store_n(&readers_overlapped, 1, __ATOMIC_RELAXED);
-        if (a != b) torn = 1;
+#endif
+        if (__atomic_add_fetch(&readers_in, 1, __ATOMIC_RELAXED) > 1) STORE(readers_overlapped, 1);
+        if (LOAD(a) != LOAD(b)) STORE(torn, 1);
         __atomic_sub_fetch(&readers_in, 1, __ATOMIC_RELAXED);
+#if LS_MUTANT != 1
         ReleaseSRWLockShared(&lock);
+#endif
     }
     return NULL;
 }
@@ -100,9 +109,9 @@ int main(void) {
     for (int i = 0; i < THREADS / 2; i++) CHECK(!pthread_join(w[i], NULL));
     __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < THREADS / 2; i++) CHECK(!pthread_join(r[i], NULL));
-    CHECK(!torn);
-    CHECK(a == (unsigned)ROUNDS * (THREADS / 2) && a == b);
-    CHECK(__atomic_load_n(&readers_overlapped, __ATOMIC_RELAXED));
+    CHECK(!LOAD(torn));
+    CHECK(LOAD(a) == (unsigned)ROUNDS * (THREADS / 2) && LOAD(a) == LOAD(b));
+    CHECK(LOAD(readers_overlapped));
     CHECK(lock.state == 0);
     /* (no writer starved: a thousand takes while four readers keep it held between them) */
     __atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
