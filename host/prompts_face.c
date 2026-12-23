@@ -56,9 +56,11 @@ int hos_prompts_face_of_type(int sdl, int type) {
 int hos_prompts_face_of_pad(const char *name, int sdl, int type) {
     if (!name[0]) return HOS_PROMPT_SWITCH;
     if (type == HOS_PAD_TYPE_XBOX_BUTTONS) return HOS_PROMPT_XBOX;
-    /* (a Steam Controller names its buttons as the Deck does: L1/R1, View, Menu, Steam. SDL3 calls it "Steam Controller";
-       SDL has no type for either, and Steam Input's stand-in for one says Xbox) */
-    if (contains(name, "steam deck") || contains(name, "steam controller")) return HOS_PROMPT_STEAMDECK;
+    /* (a Steam Controller names its buttons as the Deck does: L1/R1, View, Menu, Steam. SDL3 calls it "Steam Controller",
+       and SteamOS Game Mode can pass the unlocalized token "#SettingsController_SteamController"; SDL has no type for
+       either, and Steam Input's stand-in for one says Xbox) */
+    if (contains(name, "steam deck") || contains(name, "steamdeck") ||
+        contains(name, "steam controller") || contains(name, "steamcontroller")) return HOS_PROMPT_STEAMDECK;
     if (contains(name, "dualsense") || contains(name, "ps5")) return HOS_PROMPT_PS5;
     if (contains(name, "dualshock") || contains(name, "ps4") || contains(name, "playstation")) return HOS_PROMPT_PS4;
     if (contains(name, "nintendo") || contains(name, "switch") || contains(name, "joy-con")) return HOS_PROMPT_SWITCH;

@@ -14,6 +14,9 @@ static const struct { const char *name; int sdl, type, face; } names[] = {
     {"Steam Controller", 3, 2, HOS_PROMPT_STEAMDECK},   /* (Steam Input's stand-in for one: an Xbox 360's type) */
     {"Steam Deck", 3, 0, HOS_PROMPT_STEAMDECK},
     {"Steam Deck Controller", 3, 1, HOS_PROMPT_STEAMDECK},
+    {"#SettingsController_SteamController", 3, 0, HOS_PROMPT_STEAMDECK},   /* (SteamOS Game Mode unlocalized name) */
+    {"#SettingsController_SteamController", 3, 2, HOS_PROMPT_STEAMDECK},
+    {"#SettingsController_SteamDeck", 3, 0, HOS_PROMPT_STEAMDECK},
     {"Steam Virtual Gamepad", 3, 0, HOS_PROMPT_XBOX},
     {"Steam Virtual Gamepad", 3, 6, HOS_PROMPT_PS5},   /* (a DualSense behind Steam Input) */
     {"DualSense Wireless Controller", 3, 0, HOS_PROMPT_PS5},
