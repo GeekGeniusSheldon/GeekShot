@@ -536,3 +536,84 @@ replace = [["pc.origin[1] = first;", "pc.origin[1] = rows;"]]
 [[gpu_upload_rows.mutant]]
 name = "retry forgot remapped pages"
 replace = [[" && !tex.retry_frame;", ";"]]
+
+# (tex_move_renderer: a moved texture's way through the marks, the jobs and the texture cache)
+[tm_memory]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_collect_written() {"}, {block = "uint64_t memory_generation() {"},
+         {block = "void memory_move_copying("}, {block = "void memory_moves_take("},
+         {block = "void memory_moves_stamp("}, {block = "uint64_t memory_move_open("},
+         {block = "tex_move::Watches::Written memory_move_close("}, {block = "int64_t capture_scan("}]
+
+[[tm_memory.mutant]]
+name = "the replay's collection is not told to the moves"
+replace = [["        move_watches.taken(pages, n);\n", ""]]
+[[tm_memory.mutant]]
+name = "a capture's pages are not told to the moves"
+replace = [["    move_watches.taken(*pages, n);\n", ""]]
+[[tm_memory.mutant]]
+name = "a page the captures take, written since, is stamped without its bytes"
+replace = [["in_capture.in(guest) ? host->gpu_ptr(guest, &avail) : nullptr", "nullptr"]]
+[[tm_memory.mutant]]
+name = "the marks the line took are kept from a submission before it"
+replace = [["    memory_moves_stamp();   // (longshot, RX_VK_TEX_MOVES: the marks the game's thread took)\n", ""]]
+[[tm_memory.mutant]]
+name = "the copies' marks outside the captures are left"
+replace = [["    moves_copied.push_back({to, to + size});\n", ""]]
+[[tm_memory.mutant]]
+name = "a write at the old place uncollected at the move's turn is not seen"
+replace = [["move_watches.close(watch, [](uint64_t p) { return !host->page_written || host->page_written(p) != 0; });", "move_watches.close(watch, [](uint64_t) { return false; });"]]
+[[tm_memory.mutant]]
+name = "the old place is watched only from the new address on"
+replace = [["    move_watches.copying(from, size);\n", "    move_watches = {}, move_watches.copying(0x10aa000000ull, 1ull << 37);\n"]]
+
+[tm_written]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool memory_written_since("
+
+[tm_texture]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void texture_drop(Texture* o) {"}, {block = "void moves_log() {"}, {block = "void texture_moved(const nvn_tex* t"}]
+
+[[tm_texture.mutant]]
+name = "a write at the new place is ignored"
+replace = [["f.written_new = since.new_place, ", ""]]
+[[tm_texture.mutant]]
+name = "a write at the old place is ignored"
+replace = [["f.written = since.old_place || memory_written_since(x.guest, x.guest_size, x.upload_gen);", ""]]
+[[tm_texture.mutant]]
+name = "a drawn texture stays listed by its old address"
+replace = [["        vw_forget(*x), x->vw_listed = false;", "        "]]
+[[tm_texture.mutant]]
+name = "a GPU buffer's write into it is ignored"
+replace = [[" || gpu_wrote_into(x) != 0;", ";"]]
+[[tm_texture.mutant]]
+name = "an empty image goes along"
+replace = [["x.uploaded && !x.image_empty && ", "x.uploaded && "]]
+[[tm_texture.mutant]]
+name = "the draws' resolved views are not told"
+replace = [["        gone_note(x->id);", "        "]]
+[[tm_texture.mutant]]
+name = "the image is still listed by its old address"
+replace = [["                by_gpu.erase(e);\n                break;\n", "                break;\n"]]
+[[tm_texture.mutant]]
+name = "the new place does not join the captures"
+replace = [["        note_in_captures(*x);", "        "]]
+[[tm_texture.mutant]]
+name = "a pack sweep looks for the old address"
+replace = [["        if (!pack_sweep.empty()) pack_sweep.push_back(to);", "        "]]
+[[tm_texture.mutant]]
+name = "the game's copy counts as a write"
+replace = [["        x->upload_gen = memory_generation();\n", ""]]
+
+[tm_replay]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["thread_local tex_move::Moving tex_moving;", "uint64_t fence();\n// ---- (longshot, diagnostics) RX_VK_LOG_RB_WRITERS"]},
+         {block = "void storage_moves_of() {"}, {block = "void texture_move_queued(const nvn_tex* t, uint64_t from, const tex_move::Place& p) {"}]
+
+[[tm_replay.mutant]]
+name = "the work area is asked for ever after the first move"
+replace = [["    tex_work_any.store(!tex_in_work.empty(), std::memory_order_release);", "    "]]
+[[tm_replay.mutant]]
+name = "the marks of the game's copies are not taken first"
+replace = [["    memory_capture_submit();\n", ""]]

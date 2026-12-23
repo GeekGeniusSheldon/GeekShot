@@ -550,6 +550,14 @@ unsafe extern "C" {
     /// game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
     /// memory). A slot made again keeps its id while the game's pool does; its texture before is released.
     pub fn hos_ui_texture_make(slot: u32, format: u32, width: u32, height: u32, pixels: *const u8) -> u32;
+    /// The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`. Any thread.
+    pub fn hos_texture_storage_copying(src: u64, dst: u64, size: u64);
+    /// The game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any thread.
+    pub fn hos_texture_storage_moves();
+    /// The game gives a moved texture its new address next: its storage, `size` bytes, was copied from `src` to `dst`, into the
+    /// work area (`to_work` 1) or to its new place (0); it finalizes and initializes the texture on this thread then. size 0: it has.
+    /// The renderer keeps the texture's image over the move (host/rx_backend.c, RX_VK_TEX_MOVES).
+    pub fn hos_texture_storage_moving(src: u64, dst: u64, size: u64, to_work: c_int);
     /// The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it.
     pub fn hos_mouse_item_choice_shown();
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
@@ -909,6 +917,9 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_prompts_font_entry(_: u32) -> u32 { 0 }
     pub unsafe extern "C" fn pg_prepare_startup(_: *const u8, _: usize, _: *const c_int, _: *mut PgStartupPlacement, _: *const *mut u8, _: *const usize, _: *const c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_ui_texture_make(_: u32, _: u32, _: u32, _: u32, _: *const u8) -> u32 { 0 }
+    pub unsafe extern "C" fn hos_texture_storage_copying(_: u64, _: u64, _: u64) {}
+    pub unsafe extern "C" fn hos_texture_storage_moves() {}
+    pub unsafe extern "C" fn hos_texture_storage_moving(_: u64, _: u64, _: u64, _: c_int) {}
     pub unsafe extern "C" fn hos_mouse_item_choice_shown() {}
     pub unsafe extern "C" fn hos_mouse_item_wheel(_: c_int) {}
     pub unsafe extern "C" fn hos_mouse_game_menu() {}

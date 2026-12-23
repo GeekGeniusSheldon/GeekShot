@@ -3,8 +3,8 @@
 //! The game keeps its textures' storage in one heap (2,400 MB; in Castle Town's market it stays at its line of 5 %
 //! free). Its manager's per-frame step (f_80797240) asks the heap's Compaction thread for a round whenever none is
 //! running (the manager's flag bit 1, which its setup always sets), and each texture a round moved is finalized and
-//! made again at its new address (f_80797da0). On the console that is a copy and a new texture object. Here each
-//! texture made again is a new one to the renderer: its storage hashed to find the image it had, an image made and
+//! made again at its new address (f_80797da0). On the console that is a copy and a new texture object. Here, where the
+//! renderer does not keep a moved texture's image (below), each is a new one to it: its storage hashed to find the image it had, an image made and
 //! that one's copied in, and the bytes the game moved synced to the mirrors. Standing in the market that was a batch of
 //! about 23 textures (10 MB) every 9 frames or so, 3 to 5 ms in that frame, and those frames were the long ones.
 //!
@@ -16,6 +16,10 @@
 //! game has it; off: never. (The default, standing in Castle Town's market, 9950X3D and RTX 4070 SUPER, two runs a
 //! setting: frames of 16.7 ms or more 11.0 and 9.8 % at every frame, 1.4 and 1.4 % at 1000, 1.7 and 1.3 % at 3000, 3.0
 //! and 1.2 % never. 1000 keeps the heap compacted, 50 to 88 rounds in those runs, for the same frames as never.)
+//!
+//! The game says each move itself: f_80797da0 goes through a copied round's textures and gives each its new address. The
+//! renderer is told there (texture.compactPublish, texture.compactMove, texture.compactMade), and just before each copy
+//! (texture.compactCopyOut, texture.compactCopyBack), and the texture keeps its image over the move (`RX_VK_TEX_MOVES`, gpu/vk/tex_move.h).
 
 use std::sync::OnceLock;
 
@@ -141,8 +145,77 @@ pub(crate) fn on_texture_compact_ask(cx: &mut SiteCx<'_, '_>) -> i32 {
     compact_ask_site(cx.guest())
 }
 
+/// A copy into the work area: from where, to where, how many bytes.
+fn copy_out(g: &GuestCtx<'_>) -> Option<(u64, u64, u64)> {
+    let [block, offset] = layout::COPY_SRC_REGS.map(|r| g.x(r));
+    let copy = g.x(layout::COPY_REG);
+    Some((block.checked_add(offset)?, layout::COPY_WORK.read_ptr(copy)?, layout::COPY_BYTES.read(copy)?))
+}
+
+/// A copy out of the work area: the same.
+fn copy_back(g: &GuestCtx<'_>) -> Option<(u64, u64, u64)> {
+    let copy = g.x(layout::COPY_REG);
+    Some((layout::COPY_WORK.read_ptr(copy)?, layout::COPY_BACK_TO.read_ptr(copy)?, layout::COPY_BYTES.read(copy)?))
+}
+
+/// texture.compactCopyOut (after `ldr x8, [x8, #0x18]`): a copy into the work area comes next.
+pub(crate) fn on_texture_compact_copy_out(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if let Some((src, dst, bytes)) = copy_out(cx.guest()) {
+        host_sys::textures::storage_copying(src, dst, bytes);
+    }
+    0
+}
+
+/// texture.compactCopyBack (after `ldr x0, [x22, #0x90]`): a copy to a texture's new place comes next.
+pub(crate) fn on_texture_compact_copy_back(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if let Some((src, dst, bytes)) = copy_back(cx.guest()) {
+        host_sys::textures::storage_copying(src, dst, bytes);
+    }
+    0
+}
+
+/// texture.compactPublish (after `ldr x24, [x8, #0x78]`): a round is copied, its textures get their new addresses next.
+pub(crate) fn on_texture_compact_publish(_cx: &mut SiteCx<'_, '_>) -> i32 {
+    host_sys::textures::storage_moves();
+    0
+}
+
+/// The move texture.compactMove is about to make: from where, to where, how many bytes, and whether into the work area.
+/// `None` for one whose copy is not done, or that cannot be read: the renderer makes that texture anew.
+fn the_move(g: &GuestCtx<'_>) -> Option<(u64, u64, u64, bool)> {
+    let m = g.x(layout::MOVE_REG);
+    let copy = layout::MOVE_COPY.read_ptr(m)?;
+    let to_work = match layout::COPY_STATE.read(copy)? {
+        layout::COPIED_OUT | layout::MADE_OUT => true,
+        layout::COPIED_BACK | layout::MADE_BACK => false,
+        _ => return None,
+    };
+    Some((layout::MOVE_FROM.read_ptr(m)?, g.x(layout::TO_REG), layout::COPY_BYTES.read(copy)?, to_work))
+}
+
+/// texture.compactMove (after `ldr x10, [x8, #8]`): the texture gets its new address next.
+pub(crate) fn on_texture_compact_move(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if let Some((from, to, bytes, to_work)) = the_move(cx.guest()) {
+        host_sys::textures::storage_moving(from, to, bytes, to_work);
+    }
+    0
+}
+
+/// texture.compactMade (after `ldr x8, [x21, #0x190]`): the texture is made again there.
+pub(crate) fn on_texture_compact_made(_cx: &mut SiteCx<'_, '_>) -> i32 {
+    host_sys::textures::storage_moved();
+    0
+}
+
 /// This module's engine callbacks, by site (for `engine::install`).
-pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[("texture.compactAsk", on_texture_compact_ask)];
+pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
+    ("texture.compactAsk", on_texture_compact_ask),
+    ("texture.compactCopyOut", on_texture_compact_copy_out),
+    ("texture.compactCopyBack", on_texture_compact_copy_back),
+    ("texture.compactPublish", on_texture_compact_publish),
+    ("texture.compactMove", on_texture_compact_move),
+    ("texture.compactMade", on_texture_compact_made),
+];
 
 #[cfg(test)]
 mod tests {
@@ -173,6 +246,55 @@ mod tests {
         assert_eq!(gap_ns(Some("12ms"), 1000), 1_000_000_000);
         assert_eq!(gap_ns(Some("10000000000"), 1000), 1_000_000_000, "past 1e9: not all read");
         assert_eq!(gap_ns(None, -1), -1);
+    }
+
+    #[test]
+    fn a_move_is_read_from_the_games_own_records() {
+        use host_sys::fake;
+        const MOVE: u64 = 0x10_0000;
+        const COPY: u64 = 0x20_0000;
+        let read = |state: u8| {
+            fake::reset();
+            fake::map(MOVE, 0x40);
+            fake::map(COPY, 0x70);
+            fake::write_u64(MOVE, 0x10_aa35_0200);
+            fake::write_u64(MOVE + 0x28, COPY);
+            fake::write_u64(COPY + 0x28, 0x15600);
+            fake::write(COPY, &[state]);
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[8] = MOVE;
+            raw.x[10] = 0x11_4035_0000;
+            the_move(&GuestCtx::new(&mut raw))
+        };
+        let moved = |work| Some((0x10_aa35_0200, 0x11_4035_0000, 0x15600, work));
+        assert_eq!((read(2), read(3)), (moved(true), moved(true)));
+        assert_eq!((read(7), read(8)), (moved(false), moved(false)));
+        for not_copied in [0, 1, 4, 5, 6, 9] {
+            assert_eq!(read(not_copied), None, "state {not_copied}");
+        }
+        fake::reset();
+        let mut raw = guest::Ctx::zeroed();
+        assert_eq!(the_move(&GuestCtx::new(&mut raw)), None);
+    }
+
+    #[test]
+    fn a_copys_source_is_read_from_the_games_own_records() {
+        use host_sys::fake;
+        const COPY: u64 = 0x20_0000;
+        fake::reset();
+        fake::map(COPY, 0x70);
+        fake::write_u64(COPY + 0x28, 0x15600);
+        fake::write_u64(COPY + 0x38, 0x10_bb00_0200);
+        fake::write_u64(COPY + 0x40, 0x11_4035_0000);
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[27] = COPY;
+        raw.x[8] = 0x10_aa35_0000;
+        raw.x[9] = 0x200;
+        assert_eq!(copy_out(&GuestCtx::new(&mut raw)), Some((0x10_aa35_0200, 0x11_4035_0000, 0x15600)));
+        assert_eq!(copy_back(&GuestCtx::new(&mut raw)), Some((0x11_4035_0000, 0x10_bb00_0200, 0x15600)));
+        fake::reset();
+        assert_eq!(copy_out(&GuestCtx::new(&mut raw)), None);
+        assert_eq!(copy_back(&GuestCtx::new(&mut raw)), None);
     }
 
     #[test]

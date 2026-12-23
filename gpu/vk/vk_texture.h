@@ -332,6 +332,10 @@ void texture_memory_refused();
 /// (RX_VK_TEX_BTREE_GET_FAST=check) Logs the dual-shadow parity summary when the window closes.
 void texture_btree_fast_close();
 void texture_released(const nvn_tex* t);
+/// (longshot, RX_VK_TEX_MOVES: tex_move.h) The game's heap compaction made the texture that was at `from` again as t, the same
+/// bytes copied to a new place: its image goes along, nothing is made, uploaded or copied. watch: memory_move_open's. stopped: a stopped queue's work may still go on. In order with the submits, the replay's lock held
+void texture_moved(const nvn_tex* t, uint64_t from, uint64_t watch, bool stopped);
+uint64_t texture_move_hash(uint64_t gpu, uint64_t size);
 /// (diagnostics: what guest memory holds of a texture's storage now, level by level, logged)
 void texture_log_guest(const Texture* t);
 /// (diagnostics, the replay's lock held) the textures the GPU wrote in [gpu, gpu + size), appended to out

@@ -1471,6 +1471,9 @@ std::mutex collect_mu;
 // number (Capture::begun), not its address: a capture taken goes back to the spares, and the game's thread may make the next
 // one with it before the replay's thread lets the first one's pages go
 std::vector<std::pair<uint64_t, std::vector<uint32_t>>> scanned_unqueued;
+tex_move::Watches move_watches;   // (longshot, RX_VK_TEX_MOVES; collect_mu: told of every page whose mark is taken)
+std::vector<std::pair<uint64_t, uint64_t>> moves_copied;   // (collect_mu: where the game's compaction copied to since the last line)
+std::vector<uint32_t> moves_marked;   // (collect_mu: the pages memory_moves_take took the marks of, not stamped yet)
 /// (longshot) Capture number `made` queued or taken: its pages no longer in scanned_unqueued
 void scanned_queued(uint64_t made) {
     if (!made || dev.index_uint8) return;
@@ -1524,6 +1527,7 @@ void memory_collect_written() {
         std::lock_guard lk(collect_mu);
         ec_gen = early_check_collect_begin();   // (RX_VK_LOG_EARLY_CHECK: the CPU's writes, from here on)
         n = host->collect_written(&pages);
+        move_watches.taken(pages, n);
         if (n > 0) {
             const uint64_t g = ++gen_now;
             // (the captured ranges once a call: a lock, a pool-list refresh and three searches for every dirty page
@@ -1555,9 +1559,66 @@ void memory_collect_written() {
         shadow_written_collected(stamped.data(), (int64_t)stamped.size());
     }
     if (pages) host->free_pages(pages);
+    memory_moves_stamp();   // (longshot, RX_VK_TEX_MOVES: the marks the game's thread took)
 }
 uint64_t memory_generation() {
     return gen_now;
+}
+/// (longshot, RX_VK_TEX_MOVES: tex_move.h Watches) The game's thread, just before the game copies a texture's storage
+void memory_move_copying(uint64_t from, uint64_t to, uint64_t size) {
+    std::lock_guard lk(collect_mu);
+    move_watches.copying(from, size);
+    if (moves_copied.size() >= tex_move::Watches::kMost) moves_copied.erase(moves_copied.begin());
+    moves_copied.push_back({to, to + size});
+}
+/// ... once every copy of the round is done, after the capture made for the line: the marks of the pages it copied to that no
+/// capture takes (the captures leave out memory no texture was uploaded from lately, and one that keeps its image is not). They
+/// are stamped by whichever comes first in the replay, the line or the collection of a submission before it, which would have found
+/// them itself: a texture beside a copy, written before that submission, shares its page
+void memory_moves_take() {
+    std::lock_guard lk(collect_mu);
+    if (moves_copied.empty() || !host->collect_written_in) return;
+    std::sort(moves_copied.begin(), moves_copied.end());
+    uint32_t* pages = nullptr;
+    const int64_t n = host->collect_written_in(reinterpret_cast<const uint64_t(*)[2]>(moves_copied.data()), (int)moves_copied.size(), &pages);
+    moves_copied.clear();
+    std::sort(pages, pages + std::max<int64_t>(n, 0));   // (two copies may share a page)
+    move_watches.taken(pages, n);
+    RangeWalk in_capture{capture_ranges_merged()};
+    for (int64_t i = 0; i < n; i++) {
+        const uint64_t guest = (uint64_t)pages[i] << kPageShift;
+        uint64_t avail = 0;
+        // (written since the line's capture: the next one takes it, as in memory_collect_written)
+        const uint8_t* const q = in_capture.in(guest) ? host->gpu_ptr(guest, &avail) : nullptr;
+        if (q) host->mark_written(q, 4096);
+        else moves_marked.push_back(pages[i]);
+    }
+    if (pages) host->free_pages(pages);
+}
+/// The replay: the line's turn, and after every collection of the marks
+void memory_moves_stamp() {
+    static thread_local std::vector<uint32_t> pages;
+    pages.clear();
+    {
+        std::lock_guard lk(collect_mu);
+        pages.swap(moves_marked);
+    }
+    if (pages.empty()) return;
+    const uint64_t g = ++gen_now;
+    for (const uint32_t p : pages) stamp_page(p, g);
+    pages_collected += pages.size();
+    cap_view_bump();
+    shadow_written_collected(pages.data(), (int64_t)pages.size());
+}
+/// ... as it gives the texture its new address
+uint64_t memory_move_open(uint64_t from, uint64_t to, uint64_t size) {
+    std::lock_guard lk(collect_mu);
+    return move_watches.open(from, to, size);
+}
+/// The move's turn in the replay
+tex_move::Watches::Written memory_move_close(uint64_t watch) {
+    std::lock_guard lk(collect_mu);
+    return move_watches.close(watch, [](uint64_t p) { return !host->page_written || host->page_written(p) != 0; });
 }
 
 // ---- RX_VK_MEM_CHECK=1 (mem_check.h): the memory sync's rules counted, off by default ----
@@ -3424,6 +3485,7 @@ int64_t capture_scan(const std::vector<std::pair<uint64_t, uint64_t>>& ranges, u
     if (ranges.empty() || !host->collect_written_in) return 0;
     std::lock_guard lk(collect_mu);
     const int64_t n = host->collect_written_in(reinterpret_cast<const uint64_t(*)[2]>(ranges.data()), (int)ranges.size(), pages);
+    move_watches.taken(*pages, n);
     // (longshot) the marks taken, the capture not queued yet: its pages where a widening's read looks (scanned_unqueued)
     if (made && n > 0 && !dev.index_uint8) scanned_unqueued.emplace_back(made, std::vector<uint32_t>(*pages, *pages + n));
     return n;

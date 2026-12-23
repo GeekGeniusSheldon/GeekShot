@@ -29,3 +29,14 @@ why = "the game side gets hos_texture_decode"
 file = "gpu/vk/vk_texture.cpp"
 has = ["known = ahead_drawn.use(texture_ahead::place(csig, t.gpu));", "if (ahead_drawn.add(s))"]
 why = "a texture a load prepares counts as used (use, not count): the full list lets it go last"
+# (tex_move, tex_move_renderer: a texture the game's heap compaction moved keeps its image)
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["case JOB_MOVES_LINE: {", "memory_moves_stamp();", "case JOB_TEXTURE_MOVED: do_texture_moved(&j.tex, j.move_from, j.move_watch); break;",
+       "tex_moves_released(t);\n", "if (!tex_moves_in_work(&j.tex)) texture_stream_registered(&j.tex);",
+       "t.nvn_storage_copying = storage_copying_of;", "t.nvn_storage_moves = storage_moves_of;", "t.nvn_storage_moving = storage_moving_of;"]
+why = "the copies' marks and the moves are jobs in order with the submits, and nothing is prepared in the work area"
+[[rule]]
+file = "game/sites/sites.toml"
+has = ['name = "texture.compactCopyOut"', 'name = "texture.compactCopyBack"', 'name = "texture.compactPublish"', 'name = "texture.compactMove"', 'name = "texture.compactMade"']
+why = "the game says each move itself"

@@ -2,6 +2,7 @@
 // render thread) is marking again: the capture let in at each end of the collection's window, with stand-ins for the
 // host's marks, must hold the captured page and clear its mark (Kokiri's ground mist gone for a frame). vk_memory.cpp, cut.
 #include "check.h"
+#include "gpu/vk/tex_move.h"
 #include "std_all.h"
 #include <utility>
 #include <condition_variable>
@@ -94,6 +95,8 @@ uint32_t early_check_collect_begin() { return 0; }   // (RX_VK_LOG_EARLY_CHECK o
 void early_check_cpu_pages(const uint32_t*, int64_t, bool, uint32_t) {}
 struct { bool index_uint8 = false; } dev;
 std::vector<std::pair<uint64_t, std::vector<uint32_t>>> scanned_unqueued;   // (memory_u8_read's: a scan's pages)
+tex_move::Watches move_watches;   // (the game's compaction: no texture is moving here)
+void memory_moves_stamp() {}
 #include "cut/late_rangewalk.inc"
 ;
 #include "cut/collect_window.inc"

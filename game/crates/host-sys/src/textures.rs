@@ -46,6 +46,31 @@ pub fn decode(format: u32, width: u32, height: u32, gobs: u32, data: &[u8]) -> D
     }
 }
 
+/// The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`.
+pub fn storage_copying(src: u64, dst: u64, size: u64) {
+    // SAFETY: numbers only; the renderer checks them.
+    unsafe { crate::host::hos_texture_storage_copying(src, dst, size) }
+}
+
+/// The game's texture heap compaction has copied a round's textures and gives them their new addresses next.
+pub fn storage_moves() {
+    // SAFETY: no arguments; the renderer takes the pages written so far.
+    unsafe { crate::host::hos_texture_storage_moves() }
+}
+
+/// The game gives a moved texture its new address next, on this thread: its storage, `size` bytes, was copied from `src` to
+/// `dst`, into the work area (`to_work`) or to its new place. The renderer keeps the texture's image over the move.
+pub fn storage_moving(src: u64, dst: u64, size: u64, to_work: bool) {
+    // SAFETY: numbers only; the renderer checks them.
+    unsafe { crate::host::hos_texture_storage_moving(src, dst, size, i32::from(to_work)) }
+}
+
+/// ... and has made the texture there.
+pub fn storage_moved() {
+    // SAFETY: as storage_moving.
+    unsafe { crate::host::hos_texture_storage_moving(0, 0, 0, 0) }
+}
+
 /// Slots of [`ui_texture_make`], each one texture at a time.
 pub const UI_TEXTURES: u32 = 256;
 /// A side of a [`ui_texture_make`] texture, at most pixels.

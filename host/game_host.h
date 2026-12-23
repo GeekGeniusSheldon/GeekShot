@@ -640,6 +640,14 @@ int pg_prepare_startup(const uint8_t *geometry, size_t size, const int *bind, Pg
    game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
    memory). A slot made again keeps its id while the game's pool does; its texture before is released. */
 uint32_t hos_ui_texture_make(uint32_t slot, uint32_t format, uint32_t width, uint32_t height, const uint8_t *pixels);
+/* The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`. Any thread. */
+void hos_texture_storage_copying(uint64_t src, uint64_t dst, uint64_t size);
+/* The game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any thread. */
+void hos_texture_storage_moves(void);
+/* The game gives a moved texture its new address next: its storage, `size` bytes, was copied from `src` to `dst`, into the
+   work area (`to_work` 1) or to its new place (0); it finalizes and initializes the texture on this thread then. size 0: it has.
+   The renderer keeps the texture's image over the move (host/rx_backend.c, RX_VK_TEX_MOVES). */
+void hos_texture_storage_moving(uint64_t src, uint64_t dst, uint64_t size, int to_work);
 
 /* The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it. */
 void hos_mouse_item_choice_shown(void);

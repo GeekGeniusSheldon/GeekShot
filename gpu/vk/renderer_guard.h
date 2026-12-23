@@ -34,6 +34,9 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(guest_imported);
     MKWVK_GUARD(nvn_vmap_changing);
     MKWVK_GUARD(nvn_texture_created);
+    MKWVK_GUARD(nvn_storage_copying);
+    MKWVK_GUARD(nvn_storage_moves);
+    MKWVK_GUARD(nvn_storage_moving);
     MKWVK_GUARD(nvn_event_signal);
     MKWVK_GUARD(nvn_submit_q);
     MKWVK_GUARD(nvn_fence_q);

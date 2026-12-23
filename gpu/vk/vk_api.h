@@ -562,6 +562,15 @@ typedef struct MkwVkRenderer {
     void (*nvn_vmap_changing)(uint64_t gpu, uint64_t size);
     /* a texture initialized (its storage: whether the CPU's reads of a range may need a texture's texels) */
     void (*nvn_texture_created)(const nvn_tex *t);
+    /* (longshot) the game's texture heap compaction copies a texture's storage next, n bytes from src to dst (guest addresses). Any thread */
+    void (*nvn_storage_copying)(uint64_t src, uint64_t dst, uint64_t n);
+    /* (longshot) the game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any
+       thread */
+    void (*nvn_storage_moves)(void);
+    /* (longshot) ... gives one its new address next: its storage, n bytes, was copied from src to dst (guest addresses), into
+       the work area (to_work) or to its new place; the texture is finalized and initialized on this thread then. n 0: it is done.
+       1: the renderer follows the move (the texture's own storage given to it as its data is no write then) */
+    int (*nvn_storage_moving)(uint64_t src, uint64_t dst, uint64_t n, int to_work);
     /* the CPU set an event's value: in order with the submits (the GPU's waits on it) */
     void (*nvn_event_signal)(uint64_t gpu, uint32_t value);
     /* a submit with its queue */

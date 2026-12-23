@@ -203,8 +203,12 @@ int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n) {
         const uint64_t k = nvn_gpu_contiguous(gpu, n);
         uint8_t *d = k ? nvn_gpu_host(gpu) : NULL;
         if (!d) return 0;
-        memcpy(d, s, k);
-        HOS_WRITTEN(d, (size_t)k);
+        /* (longshot) not onto itself for a texture the game's heap compaction moves: it is made again with its own storage as the
+           packaged data, and the renderer, which keeps its image, would take the mark for a write (gpu/vk/tex_move.h) */
+        if (d != s || !rx_nvn_storage_moving_to(gpu, k)) {
+            memcpy(d, s, k);
+            HOS_WRITTEN(d, (size_t)k);
+        }
         s += k, gpu += k, n -= k;
     }
     return 1;
@@ -883,7 +887,7 @@ NV(nvnTextureInitialize) {
     memcpy(o->layout, b->layout, 8);
     nvn_tex_layout(&o->d, &o->L);
     o->gpu = b->pool ? POOL(b->pool)->gpu + (uint64_t)b->off : 0;
-    if (b->pkg_data) {   /* packaged data: copied into the storage (a CPU write the dirty tracking sees) */
+    if (b->pkg_data) {   /* packaged data: copied into the storage (a CPU write the dirty tracking sees), if it is not there already */
         if (!o->gpu || !nvn_gpu_write(o->gpu, gw(b->pkg_data, o->L.size), o->L.size)) die("packaged texture data without storage");
     }
     o->serial = new_serial();

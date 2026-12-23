@@ -382,7 +382,7 @@ TEST_CASE("RX_VK_MEM_CHECK's hooks: where the rules could break, each behind the
     CHECK(src_at(sync, "cand.path = path;") < src_at(sync, "pr.cand = cand"));
     const std::string work = src_block(replay, "void submit_memory_work(uint64_t value) {");
     CHECK(src_at(work, "memory_collect_written();") < src_at(work, "memory_check_submit(value);"));
-    CHECK(src_count(replay, "memory_check_expect_capture(j.cap_seq);") == 2);
+    CHECK(src_count(replay, "memory_check_expect_capture(j.cap_seq);") == 3);
     std::vector<std::string> inside;   // (every other call to the checker behind the switch, within three lines)
     for (const char* m : {"void mem_check_gpu_wrote(uint64_t guest, uint64_t size) {", "void mem_check_sync(Pool& p, uint64_t page, bool from_capture, const uint8_t* src, uint64_t page_gen) {",
                           "void mem_check_probes_resolve() {", "void capture_late_at_replay(Capture& c) {", "void mem_check_gpu_only(uint64_t guest, uint64_t size) {",

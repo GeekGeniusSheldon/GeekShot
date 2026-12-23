@@ -1460,6 +1460,74 @@ signature_offset = 0x34
 signature = "394f0268 36080008/fff8001f 910c2268"   # (ldrb w8, [x19, #0x3c0]; tbz w8, #1, *; add x8, x19, #0x308)
 builds.e0f3ccfa = { fn = "f_80797240", offset = 0x38 }
 
+# The texture data heap's compaction gives the textures it copied their new addresses (game_core::fixes::tex_compact;
+# RX_VK_TEX_MOVES): f_80797da0, once the Compaction thread has copied a whole round and handed it over (+0xa6 of its state, under
+# its lock). The renderer is told each move, so the texture keeps its image.
+[[site]]
+name = "texture.compactCopyOut"
+engine = "hos_site_tex_compact_copy_out"
+doc = "The Compaction thread copies a texture's storage into the work area next (x8 + x9 its address, x27 the copy)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x8:u64:block", "x9:u64:offset", "x27:u64:copy"]
+# e0f3ccfa: before the copy, by memcpy or by the heap's copier (ldr x8, [x8, #0x18]: the block's address).
+signature_offset = 0xbc
+signature = "79000378 f9400768 79404769 f9404aa0 f9400d08 b5000000/ff00001f"   # (strh w24, [x27]; ldr x8, [x27, #8]; ldrh w9, [x27, #0x22]; ldr x0, [x21, #0x90]; ldr x8, [x8, #0x18]; cbnz x0, *)
+builds.e0f3ccfa = { fn = "f_807dbd60", offset = 0xcc }
+
+[[site]]
+name = "texture.compactCopyBack"
+engine = "hos_site_tex_compact_copy_back"
+doc = "The Compaction thread copies a texture's storage from the work area to its new place next (x27 the copy)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x27:u64:copy"]
+# e0f3ccfa: before the copy, by memcpy or by the heap's copier (ldr x0, [x22, #0x90]: the copier).
+signature_offset = 0x6b4
+signature = "36000008/fff8001f 79000378 f9404ac0 b4000000/ff00001f f9400008"   # (tbz w8, #0, *; strh w24, [x27]; ldr x0, [x22, #0x90]; cbz x0, *; ldr x8, [x0])
+builds.e0f3ccfa = { fn = "f_807dbf90", offset = 0x6bc }
+
+[[site]]
+name = "texture.compactPublish"
+engine = "hos_site_tex_compact_publish"
+doc = "The texture manager is about to give a compaction round's textures their new addresses; every copy of it is done"
+at = "after"
+shape = "data"
+thread = "worker"
+args = []
+# e0f3ccfa: the round handed over and not empty, before its first texture (ldr x24, [x8, #0x78]).
+signature_offset = 0x6c
+signature = "b9807109 34000009/ff00001f f9403d18 5280003a 8b090f19"   # (ldrsw x9, [x8, #0x70]; cbz w9, *; ldr x24, [x8, #0x78]; mov w26, #1; add x25, x24, x9, lsl #3)
+builds.e0f3ccfa = { fn = "f_80797da0", offset = 0x74 }
+
+[[site]]
+name = "texture.compactMove"
+engine = "hos_site_tex_compact_move"
+doc = "The texture manager is about to give a moved texture its new address (x8 the move, x10 the address), then makes it again there"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x8:u64:move", "x10:u64:to"]
+# e0f3ccfa: before the address is stored in the texture (str x10, [x21, #0x18]) and f_807981f0 finalizes and initializes it.
+signature_offset = 0xe8
+signature = "f9400308 f940c6a9 f940050a f9000eaa b5000009/ff00001f"   # (ldr x8, [x24]; ldr x9, [x21, #0x188]; ldr x10, [x8, #8]; str x10, [x21, #0x18]; cbnz x9, *)
+builds.e0f3ccfa = { fn = "f_80797da0", offset = 0xf0 }
+
+[[site]]
+name = "texture.compactMade"
+engine = "hos_site_tex_compact_made"
+doc = "The texture manager has made a moved texture again at its new address"
+at = "after"
+shape = "data"
+thread = "worker"
+args = []
+# e0f3ccfa: after the call of f_807981f0 (ldr x8, [x21, #0x190]: the next texture of the same storage).
+signature_offset = 0x124
+signature = "91014261 aa1503e0 94000000/fc000000 f940caa8 d1062115"   # (add x1, x19, #0x50; mov x0, x21; bl *; ldr x8, [x21, #0x190]; sub x21, x8, #0x188)
+builds.e0f3ccfa = { fn = "f_80797da0", offset = 0x130 }
+
 # The physics solver's step count above 60 fps (issue 1798; game_core::fixes::high_fps).
 [[site]]
 name = "physics.solverSteps"

@@ -76,6 +76,7 @@
 #include "astc_bc_policy.h"
 #include "astc_opaque.h"
 #include "astc_reuse.h"
+#include "tex_move.h"
 #include "texture_pack.h"   // (longshot: texture packs replaced at upload)
 #include "drawn_writeback.h"
 #include "vram_compact.h"
@@ -5598,6 +5599,36 @@ bool stream_maybe_defer_create(const nvn_tex* t);
 void stream_note_created(uint64_t gpu);
 }  // namespace
 
+namespace {
+/// The cache's key of a texture (fi and bpb: its format's)
+Key texture_key(const nvn_tex* t, const VkFormatInfo& fi, int bpb) {
+    Key k{};
+    k.gpu = t->gpu;
+    k.target = (uint32_t)t->d.target;
+    // (a cube map and a 2D array of 6 layers over the same storage are one image; MS targets stay apart)
+    if (k.target == NVN_TEXTURE_TARGET_CUBEMAP) k.target = NVN_TEXTURE_TARGET_2D_ARRAY;
+    if (k.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) k.target = NVN_TEXTURE_TARGET_2D_ARRAY;
+    if (k.target == NVN_TEXTURE_TARGET_RECTANGLE) k.target = NVN_TEXTURE_TARGET_2D;
+    k.width = t->d.width, k.height = t->d.height;
+    k.depth = t->d.target == NVN_TEXTURE_TARGET_CUBEMAP ? 6 : t->d.depth;
+    if (k.target == NVN_TEXTURE_TARGET_2D) k.depth = 1;
+    k.levels = std::max(1u, t->d.levels);
+    k.samples = std::max(1, t->d.samples);
+    k.layout = nvn_tex_is_linear(&t->d) ? 0x80000000u | (t->d.stride ? t->d.stride : host->tex_linear_stride(&t->d))
+                                        : t->L.tileH | t->L.tileD << 4;
+    k.cls = format_class(fi.format, t->d.format, bpb, fi.astc);
+    return k;
+}
+}  // namespace
+
+/// A texture's storage joins the submit-time capture: what the game writes into it after a submit is not taken for it
+/// (any size: the capture copies only the pages the CPU wrote, and the big CPU-streamed textures were read as the
+/// game had rewritten them a frame or two later. texture_capture_max_mb=<n>: only up to that, 8 before)
+void note_in_captures(const Texture& tex) {
+    static const uint64_t cap_max = settings_start().texture_capture_max_mb > 0 ? (uint64_t)settings_start().texture_capture_max_mb << 20 : (2ull << 30);   // (0 Auto: 2 GB)
+    if (tex.gpu < (1ull << 40) && tex.guest_size < cap_max) memory_note_texture_upload(tex.gpu, tex.guest_size);
+}
+
 Texture* texture_get(const nvn_tex* t, bool for_sampling) {
     PROF_HOT(PROF_TEXGET);
     if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER) return nullptr;
@@ -5648,21 +5679,7 @@ Texture* texture_get(const nvn_tex* t, bool for_sampling) {
     int bw = 1, bh = 1;
     const int bpb = nvn_block_size(t->d.format, &bw, &bh);
     if (bpb <= 0) return nullptr;
-    Key k{};
-    k.gpu = t->gpu;
-    k.target = (uint32_t)t->d.target;
-    // (a cube map and a 2D array of 6 layers over the same storage are one image; MS targets stay apart)
-    if (k.target == NVN_TEXTURE_TARGET_CUBEMAP) k.target = NVN_TEXTURE_TARGET_2D_ARRAY;
-    if (k.target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) k.target = NVN_TEXTURE_TARGET_2D_ARRAY;
-    if (k.target == NVN_TEXTURE_TARGET_RECTANGLE) k.target = NVN_TEXTURE_TARGET_2D;
-    k.width = t->d.width, k.height = t->d.height;
-    k.depth = t->d.target == NVN_TEXTURE_TARGET_CUBEMAP ? 6 : t->d.depth;
-    if (k.target == NVN_TEXTURE_TARGET_2D) k.depth = 1;
-    k.levels = std::max(1u, t->d.levels);
-    k.samples = std::max(1, t->d.samples);
-    k.layout = nvn_tex_is_linear(&t->d) ? 0x80000000u | (t->d.stride ? t->d.stride : host->tex_linear_stride(&t->d))
-                                        : t->L.tileH | t->L.tileD << 4;
-    k.cls = format_class(fi.format, t->d.format, bpb, fi.astc);
+    const Key k = texture_key(t, fi, bpb);
     Texture* tex;
     auto it = textures.find(k);
     if (it == textures.end()) {
@@ -6466,11 +6483,7 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
                      (unsigned long long)(st_gw_whole_bytes.load(std::memory_order_relaxed) >> 20),
                      up_part ? "partial" : "whole");
         }
-        // (its storage joins the submit-time capture: what the game writes into it after a submit is not taken for it)
-        // (any size: the capture copies only the pages the CPU wrote, and the big CPU-streamed textures were read as the
-        // game had rewritten them a frame or two later. texture_capture_max_mb=<n>: only up to that, 8 before)
-        static const uint64_t cap_max = settings_start().texture_capture_max_mb > 0 ? (uint64_t)settings_start().texture_capture_max_mb << 20 : (2ull << 30);   // (0 Auto)
-        if (tex->gpu < (1ull << 40) && tex->guest_size < cap_max) memory_note_texture_upload(tex->gpu, tex->guest_size);
+        note_in_captures(*tex);
         if (verify_dim().first && tex->width == verify_dim().first && tex->height == verify_dim().second)
             tex->verify_hash = guest_hash(*tex, true);
         if (rewrites_level()) {   // (TEST, local: RX_VK_LOG_REWRITES)
@@ -10161,6 +10174,131 @@ void texture_released(const nvn_tex* t) {
     reuse_released(t);
 }
 
+// ---- (longshot, RX_VK_TEX_MOVES: tex_move.h) a texture the game's heap compaction moved keeps its image ----
+namespace {
+int64_t st_moves[(size_t)tex_move::Why::Count], st_moves_bytes;
+
+/// An image nothing of the game's names any more leaves the cache, once the GPU is done with it
+void texture_drop(Texture* o) {
+    o->last_value = std::max(o->last_value, rec_value);   // (an upload in this recording may still write it)
+    {
+        std::lock_guard lk(reuse_mu);
+        std::erase(reuse_gone, o);
+    }
+    {
+        std::lock_guard lk(evicted_mu);
+        remade.erase(o);
+    }
+    std::erase(rendered_targets, o);
+    destroy_later(*o, completed_value);
+    forget_gpu(o);
+}
+void moves_log() {
+    int64_t asked = 0;
+    for (const int64_t n : st_moves) asked += n;
+    if (asked != 1 && asked % 500) return;
+    std::string why;
+    for (size_t i = 1; i < (size_t)tex_move::Why::Count; i++)
+        if (st_moves[i]) why += std::string(why.empty() ? "" : ", ") + tex_move::name((tex_move::Why)i) + " " + std::to_string(st_moves[i]);
+    logf("vk: textures moved by the game's compaction: %lld, %lld of them kept their image (%.0f MB)%s%s; %lld rounds given out, "
+         "their capture %.3f ms on average, %.3f the longest, the other marks %.3f and %.3f (RX_VK_TEX_MOVES)",
+         (long long)asked, (long long)st_moves[0], st_moves_bytes / 1048576.0, why.empty() ? "" : "; not: ", why.c_str(),
+         (long long)tex_move::line_capture.n, tex_move::line_capture.mean_ms(), tex_move::line_capture.longest_ms(),
+         tex_move::line_take.mean_ms(), tex_move::line_take.longest_ms());
+}
+}  // namespace
+
+/// Guest storage's hash as memory is now (RX_VK_TEX_MOVES_CHECK, the game's thread)
+uint64_t texture_move_hash(uint64_t gpu, uint64_t size) {
+    std::vector<uint8_t> scratch;
+    astc_reuse::Hasher h;
+    for (uint64_t at = 0; at < size; at += 64ull << 20) {
+        const uint64_t n = std::min<uint64_t>(64ull << 20, size - at);
+        uint64_t avail = 0;
+        const uint8_t* p = host->gpu_ptr(gpu + at, &avail);
+        h.add(p && avail >= n ? p : guest_bytes(gpu + at, n, scratch), n);
+    }
+    return h.h | 1;
+}
+void texture_moved(const nvn_tex* t, uint64_t from, uint64_t watch, bool stopped) {
+    const tex_move::Watches::Written since = memory_move_close(watch);
+    if (!t || !t->gpu || !from || from == t->gpu) return;
+    const VkFormatInfo fi = vk_format(t->d.format);
+    int bw = 1, bh = 1;
+    const int bpb = nvn_block_size(t->d.format, &bw, &bh);
+    if (fi.format == VK_FORMAT_UNDEFINED || bpb <= 0) return;
+    const Key to = texture_key(t, fi, bpb);
+    Key was = to;
+    was.gpu = from;
+    const auto it = textures.find(was);
+    const auto there = textures.find(to);
+    tex_move::Found f;
+    f.written_new = since.new_place, f.stopped = stopped;
+    if (it != textures.end()) {
+        const Texture& x = *it->second;
+        f.image = true;
+        f.uploaded = x.uploaded && !x.image_empty && x.guest_size == t->L.size;
+        f.gpu_written = x.gpu_written || gpu_wrote_into(x) != 0;
+        f.special = x.sparse || x.samples != VK_SAMPLE_COUNT_1_BIT || !x.block_attachments.empty();
+        f.written = since.old_place || memory_written_since(x.guest, x.guest_size, x.upload_gen);
+    }
+    if (there != textures.end()) f.taken_kept = there->second->gpu_written || there->second->sparse;
+    const tex_move::Why why = tex_move::verdict(f);
+    st_moves[(size_t)why]++;
+    if (why == tex_move::Why::Written || why == tex_move::Why::WrittenNew) {
+        static const bool check = env_on("RX_VK_TEX_MOVES_CHECK");
+        static int64_t n = 0;
+        if (check && (++n <= 400 || n % 50 == 0)) {
+            const Texture& x = *it->second;
+            logf("vk: texture moved %#llx > %#llx, %#llx bytes: %s; old place %s (page %#llx of %#llx to %#llx), new place %s; image as of %llu, now %llu",
+                 (unsigned long long)from, (unsigned long long)t->gpu, (unsigned long long)t->L.size, tex_move::name(why),
+                 since.old_place ? tex_move::Watches::name(since.at) : "not written since its copy", (unsigned long long)since.page,
+                 (unsigned long long)(from >> 12), (unsigned long long)((from + t->L.size - 1) >> 12), since.new_place ? "written" : "clean",
+                 (unsigned long long)x.upload_gen, (unsigned long long)memory_generation());
+        }
+    }
+    if (why == tex_move::Why::Kept) {
+        if (there != textures.end()) {   // (the one before it at this place: the game finalized it, or its place would not be free)
+            texture_drop(there->second.get());
+            textures.erase(there);
+        }
+        Texture* x = it->second.get();
+        reuse_drop(*x);
+        vw_forget(*x), x->vw_listed = false;   // (drawn before its last upload: listed by its old address; the next draw lists it by the new one)
+        {
+            std::lock_guard lk(gpu_wrote_mu);
+            const int mode = tex_btree_fast_cur_mode();
+            sync_gpu_wrote_mode_locked(mode);
+            if (mode != 1) gpu_wrote.forget(x->id, x->gpu, x->gpu + x->guest_size), gpu_wrote.watch(x->id, t->gpu, t->gpu + x->guest_size);
+            if (mode != 0)
+                gpu_wrote_btree.forget(x->id, x->gpu, x->gpu + x->guest_size), gpu_wrote_btree.watch(x->id, t->gpu, t->gpu + x->guest_size);
+        }
+        auto [a, b] = by_gpu.equal_range(x->gpu);
+        for (auto e = a; e != b; ++e)
+            if (e->second == x) {
+                by_gpu.erase(e);
+                break;
+            }
+        auto node = textures.extract(it);   // (the texture itself stays where it is: pointers to it hold)
+        node.key().gpu = t->gpu;
+        textures.insert(std::move(node));
+        x->gpu = t->gpu, x->guest = host->gpu_guest(t->gpu);
+        by_gpu.emplace(x->gpu, x);
+        x->gpu_wrote_seen = 0;
+        x->gpu_wrote_seen = gpu_wrote_into(*x);   // (what the GPU wrote at the new place before the game's copy)
+        gone_note(x->id);   // (what was resolved to it by its old address is stale)
+        stream_note_created(x->gpu);
+        // (the marks of the game's copy were taken before the game gave it this place, and every capture made until then is taken by
+        // now: what is stamped up to here is the copy, and a write to the texture would have been found at its new place)
+        x->upload_gen = memory_generation();
+        x->checked_epoch = 0;
+        note_in_captures(*x);   // (as an upload there would)
+        if (!pack_sweep.empty()) pack_sweep.push_back(to);   // (the packs changed, and its turn was noted by its old address)
+        st_moves_bytes += (int64_t)x->guest_size;
+        watch_tex(x, "moved by the game's compaction, its image kept");
+    }
+    moves_log();
+}
 uint64_t texture_made() {
     return st_made;
 }

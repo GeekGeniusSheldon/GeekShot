@@ -1341,6 +1341,20 @@ void rx_nvn_texture_created(const nvn_tex *t) {
     }
     if (vk && vk->nvn_texture_created) vk->nvn_texture_created(t);
 }
+void hos_texture_storage_copying(uint64_t src, uint64_t dst, uint64_t size) {   /* (game_host.h) */
+    if (started && vk && vk->nvn_storage_copying) vk->nvn_storage_copying(src, dst, size);
+}
+void hos_texture_storage_moves(void) {   /* (game_host.h) */
+    if (started && vk && vk->nvn_storage_moves) vk->nvn_storage_moves();
+}
+static _Thread_local uint64_t moving_to, moving_n;   /* (the new place of the texture the game moves on this thread; n 0: none the renderer follows) */
+void hos_texture_storage_moving(uint64_t src, uint64_t dst, uint64_t size, int to_work) {   /* (game_host.h) */
+    const int follows = started && vk && vk->nvn_storage_moving && vk->nvn_storage_moving(src, dst, size, to_work);
+    moving_to = dst, moving_n = follows ? size : 0;
+}
+int rx_nvn_storage_moving_to(uint64_t gpu, uint64_t n) {   /* [gpu, gpu + n) is in the new place of the texture this thread moves */
+    return moving_n && gpu >= moving_to && gpu - moving_to < moving_n && n <= moving_n - (gpu - moving_to);
+}
 void rx_nvn_program_released(const nvn_prog *p) { vk ? vk->nvn_program_released(p) : wgr_nvn_program_released(p); }
 void rx_nvn_program_created(const nvn_prog *p) {
     if (vk && vk->nvn_program_created) vk->nvn_program_created(p);

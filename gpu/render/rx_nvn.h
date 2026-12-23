@@ -269,6 +269,9 @@ void rx_nvn_set_texture_pool_size(int n);
 /* objects that went away: what the replay made for them can go */
 void rx_nvn_texture_released(const nvn_tex *t);
 void rx_nvn_texture_created(const nvn_tex *t);
+/* (longshot) [gpu, gpu + n) is in the new place of the texture the game's heap compaction moves on this thread, and the renderer
+   follows the move (host/rx_backend.c; gpu/vk/tex_move.h) */
+int rx_nvn_storage_moving_to(uint64_t gpu, uint64_t n);
 void rx_nvn_program_released(const nvn_prog *p);
 /* (longshot) a program was given its shaders (the Vulkan back end loads what it kept for it; WebGPU: nothing) */
 void rx_nvn_program_created(const nvn_prog *p);

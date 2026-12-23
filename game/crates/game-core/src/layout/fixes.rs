@@ -266,10 +266,40 @@ pub mod high_fps {
 
 /// The texture heap's compaction ([`crate::fixes::tex_compact`]).
 pub mod tex_compact {
+    use crate::mem::Field;
+
     /// texture.compactAsk (before `tbz w8, #1` past the ask): the manager's flags (w8).
     pub const FLAGS_REG: usize = 8;
     /// ... its bit: a round may be asked for.
     pub const FLAG_ASK: u64 = 1 << 1;
+    /// texture.compactMove (before `str x10, [x21, #0x18]`): the move (x8) ...
+    pub const MOVE_REG: usize = 8;
+    /// ... the texture's new address (x10).
+    pub const TO_REG: usize = 10;
+    /// A move: the storage's address before it.
+    pub const MOVE_FROM: Field<u64> = Field::new(0);
+    /// ... the copy that carried it.
+    pub const MOVE_COPY: Field<u64> = Field::new(0x28);
+    /// texture.compactCopyOut and texture.compactCopyBack: the copy (x27) ...
+    pub const COPY_REG: usize = 27;
+    /// ... on the way out, the address of its block (x8) and its offset there (x9).
+    pub const COPY_SRC_REGS: [usize; 2] = [8, 9];
+    /// A copy: its place in the work area.
+    pub const COPY_WORK: Field<u64> = Field::new(0x40);
+    /// ... its new place, on the way back.
+    pub const COPY_BACK_TO: Field<u64> = Field::new(0x38);
+    /// ... how far it is.
+    pub const COPY_STATE: Field<u8> = Field::new(0);
+    /// ... its bytes.
+    pub const COPY_BYTES: Field<u64> = Field::new(0x28);
+    /// A copy's state: copied into the work area (f_807dbd60) ...
+    pub const COPIED_OUT: u8 = 2;
+    /// ... and a texture of it made there (f_80797da0) ...
+    pub const MADE_OUT: u8 = 3;
+    /// ... copied back to its new place (f_807dbf90) ...
+    pub const COPIED_BACK: u8 = 7;
+    /// ... and a texture of it made there.
+    pub const MADE_BACK: u8 = 8;
 }
 
 /// A box light of the light pool ([`crate::fixes::box_light`]), as the pool's acquire (f_831eaa90) hands it out.

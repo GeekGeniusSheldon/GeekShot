@@ -2,6 +2,7 @@
 // gone with V-Sync On): take_capture's report, memory_collect_written, memory_rb_refresh and the shadow functions as they
 // are; the capture queue, the mirror's sync and the write-back are the check's model, in words.
 #include "model_guest.h"
+#include "gpu/vk/tex_move.h"
 #include "std_all.h"
 constexpr uint64_t kLo = 0x10000000, kWords = 1024;   // (a pool of one page)
 constexpr uint32_t kPage = (uint32_t)(kLo >> kPageShift);
@@ -78,6 +79,8 @@ struct RangeWalk {
         return false;
     }
 };
+tex_move::Watches move_watches;   // (the game's compaction: no texture is moving here)
+void memory_moves_stamp() {}
 #include "cut/wbp_collect.inc"
 struct Capture { std::vector<uint32_t> pages, words; };
 std::unique_ptr<Capture> make() {   // (the game's thread at a submit; capture_make reports nothing itself)

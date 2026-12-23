@@ -129,6 +129,11 @@ player.speedSet	core
 player.speedSetComponent	core
 horse.jumpStep	core
 texture.compactAsk	core
+texture.compactCopyOut	core
+texture.compactCopyBack	core
+texture.compactPublish	core
+texture.compactMove	core
+texture.compactMade	core
 physics.solverSteps	core
 physics.solverStepsOther	core
 sound.job	core

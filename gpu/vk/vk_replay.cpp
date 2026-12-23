@@ -70,6 +70,7 @@
 #include "vk_shader.h"
 #include "vk_state.h"
 #include "vk_texture.h"
+#include "tex_move.h"
 #include "vk_xfer.h"
 #include "span_xfer.h"   // (SegXfer: the stream's writes, copies and fills of a range across a segment's cut, per piece)
 #include "vk_present_rect.h"
@@ -5661,8 +5662,62 @@ bool tex_pages_any(uint64_t gpu, uint64_t size) {
     }
     return false;
 }
+// ---- (longshot, RX_VK_TEX_MOVES) the game's heap compaction: the textures it moves (tex_move.h) ----
+bool async_on();
+bool tex_moves_on() {   // (with the replay on the submitting thread the line would wait for whole submissions: as before there)
+    static const bool v = env_on_or("RX_VK_TEX_MOVES", 1) && async_on();
+    return v;
+}
+/// (diagnostics: slow) each move's bytes compared, and a texture made again that was not the one said logged
+bool tex_moves_check() {
+    static const bool v = env_on("RX_VK_TEX_MOVES_CHECK");
+    return v;
+}
+thread_local tex_move::Moving tex_moving;   // (this game thread's)
+std::mutex tex_work_mu;
+std::unordered_set<uint64_t> tex_in_work;   // (tex_work_mu: the textures made in the compaction's work area, by address)
+std::atomic<bool> tex_work_any{false};
+bool tex_moves_in_work(const nvn_tex* t) {
+    if (!tex_work_any.load(std::memory_order_acquire)) return false;
+    std::lock_guard lk(tex_work_mu);
+    return tex_in_work.count(t->gpu) != 0;
+}
+/// The game copies a texture's storage next, its Compaction thread
+void storage_copying_of(uint64_t src, uint64_t dst, uint64_t n) {
+    if (tex_moves_on() && tex_move::Place{src, dst, n}.valid()) memory_move_copying(src, dst, n);
+}
+/// The game gives a moved texture its new address next, and makes it again there; size 0: it has. 1: the move is followed
+int storage_moving_of(uint64_t from, uint64_t to, uint64_t size, int to_work) {
+    if (!tex_moves_on()) return 0;
+    if (const uint64_t w = tex_moving.end()) memory_move_close(w);   // (one not made again)
+    tex_move::Place p{from, to, size, to_work != 0};
+    if (!p.valid()) return 0;
+    p.watch = memory_move_open(from, to, size);
+    tex_moving.begin(p);
+    return 1;
+}
+void tex_moves_released(const nvn_tex* t) {
+    tex_moving.released((uint64_t)(uintptr_t)t, t->gpu);
+    if (!tex_work_any.load(std::memory_order_acquire)) return;
+    std::lock_guard lk(tex_work_mu);
+    tex_in_work.erase(t->gpu);
+    tex_work_any.store(!tex_in_work.empty(), std::memory_order_release);
+}
+void texture_move_queued(const nvn_tex* t, uint64_t from, const tex_move::Place& p);   // (below: a job, in order with the submits)
 void texture_created_of(const nvn_tex* t) {
     tex_pages_add(t, +1);
+    if (t) {
+        if (const uint64_t from = tex_moving.made((uint64_t)(uintptr_t)t, t->gpu, t->L.size)) {
+            const tex_move::Place p = tex_moving.place();
+            texture_move_queued(t, from, p);
+            if (p.to_work) {   // (gone from the work area in some frames: not prepared there)
+                std::lock_guard lk(tex_work_mu);
+                tex_in_work.insert(t->gpu);
+                tex_work_any.store(true, std::memory_order_release);
+                return;
+            }
+        }
+    }
     texture_ahead_made(t);   // (longshot, RX_VK_TEX_AHEAD: it may be made and uploaded before its first draw)
 }
 uint64_t fence();
@@ -6547,6 +6602,11 @@ void do_texture_released(const nvn_tex* t) {
         mkwvk::texture_released(t);           // (vk_texture.cpp: its image may take CPU writes again)
         if (t->output_preview == 3) output_preview_retired_serial.store(t->serial, std::memory_order_release);
     }
+}
+/// (longshot, RX_VK_TEX_MOVES) its image follows
+void do_texture_moved(const nvn_tex* t, uint64_t from, uint64_t watch) {
+    std::lock_guard lk(replay_mu);
+    texture_moved(t, from, watch, blocked_n.load() != 0);
 }
 
 // ---- presents ----
@@ -10668,7 +10728,7 @@ void do_program_released(const nvn_prog* p) {
 // waits (RX_VK_PRESENTS_AHEAD): the game is held at that when the replay falls behind. Finalized textures and programs
 // are queued too, in order with the work that may still use them.
 enum JobKind { JOB_SUBMIT, JOB_PRESENT, JOB_TEXTURE_RELEASED, JOB_PROGRAM_RELEASED, JOB_REGISTER_TEXTURE, JOB_REGISTER_SAMPLER,
-               JOB_EVENT_SIGNAL };
+               JOB_EVENT_SIGNAL, JOB_MOVES_LINE, JOB_TEXTURE_MOVED };
 struct Job {
     JobKind kind;
     std::vector<uint64_t> handles;
@@ -10683,6 +10743,8 @@ struct Job {
     uint64_t ev_gpu = 0;        // (a CPU signal: the event and its value)
     uint32_t ev_value = 0;
     uint64_t value = 0;         // (a submit's or present's timeline value: its fence, handed out as it came)
+    uint64_t move_from = 0;     // (a moved texture: where it was, and memory_move_open's)
+    uint64_t move_watch = 0;
     uint64_t queue = 0;         // (a submit's queue)
     int crop[4] = {0, 0, 0, 0};
     bool has_crop = false;
@@ -11754,9 +11816,17 @@ void replay_thread_main() {
         case JOB_REGISTER_TEXTURE:
             register_texture_copy(j.id, j.tex, j.has_view ? &j.view : nullptr);
 #ifdef MKWVK_IN_VK_REPLAY
-            texture_stream_registered(&j.tex);
+            if (!tex_moves_in_work(&j.tex)) texture_stream_registered(&j.tex);
 #endif
             break;
+        case JOB_MOVES_LINE: {   // (the marks of the game's copies, before the textures it moved: tex_move.h)
+            std::lock_guard lk(replay_mu);
+            memory_check_expect_capture(j.cap_seq);   // (RX_VK_MEM_CHECK)
+            memory_take_capture(j.queue, completed());
+            memory_moves_stamp();
+            break;
+        }
+        case JOB_TEXTURE_MOVED: do_texture_moved(&j.tex, j.move_from, j.move_watch); break;
         case JOB_REGISTER_SAMPLER: register_sampler_copy(j.id, j.samp); break;
         case JOB_EVENT_SIGNAL:   // (the CPU set an event: the stopped ones may go on)
             {
@@ -12119,6 +12189,7 @@ void texture_released_of(const nvn_tex* t) {
     if (!t) return;
     tex_pages_add(t, -1);
     texture_ahead_gone(t);
+    tex_moves_released(t);
     if (!async_on()) {
         // (after the stopped work that may use it, when it goes on. The lock is held_mu, only while queues are
         // stopped: sync_order_mu, taken on every release, would make the thread finalizing textures (OptimizeChangeBank) wait
@@ -12137,6 +12208,37 @@ void texture_released_of(const nvn_tex* t) {
     }
     Job j{JOB_TEXTURE_RELEASED};
     j.tex = *t, j.has_tex = true;
+    enqueue(std::move(j));
+}
+/// (longshot, RX_VK_TEX_MOVES; the game's thread) The game's compaction has copied a round's textures and gives them their new
+/// addresses next: the marks its copies left are taken here, by a capture in order with the submits (tex_move.h: the line)
+void storage_moves_of() {
+    if (!tex_moves_on()) return;
+    Job j{JOB_MOVES_LINE};
+    std::lock_guard lk(submit_order_mu);
+    const auto t0 = std::chrono::steady_clock::now();
+    memory_capture_submit();
+    const auto t1 = std::chrono::steady_clock::now();
+    j.cap_seq = memory_check_capture_seq();   // (RX_VK_MEM_CHECK)
+    memory_moves_take();   // (those no capture takes)
+    tex_move::line_capture.add((t1 - t0).count()), tex_move::line_take.add((std::chrono::steady_clock::now() - t1).count());
+    j.queue = q_values.load();   // (the newest value handed out: the take's)
+    enqueue(std::move(j));
+}
+void texture_move_queued(const nvn_tex* t, uint64_t from, const tex_move::Place& p) {
+    if (tex_moves_check() && texture_move_hash(t->gpu, t->L.size) != texture_move_hash(from, t->L.size)) {
+        static std::atomic<int64_t> n{0};
+        if (const int64_t i = ++n; i <= 40 || i % 500 == 0)
+            logf("vk: texture %#llx %ux%u NVN %#x moved from %#llx, and the bytes differ (%lld so): not taken as moved",
+                 (unsigned long long)t->gpu, t->d.width, t->d.height, t->d.format, (unsigned long long)from, (long long)i);
+        memory_move_close(p.watch);
+        return;
+    }
+    Job j{JOB_TEXTURE_MOVED};
+    j.tex = *t, j.has_tex = true;
+    j.move_from = from, j.move_watch = p.watch;
+    // (a submit that took the marks before the move was opened is queued before it: its pages are stamped by the move's turn)
+    std::lock_guard lk(submit_order_mu);
     enqueue(std::move(j));
 }
 void program_released_locked(const nvn_prog* p) {
@@ -12609,6 +12711,9 @@ void fill_replay_table(MkwVkRenderer& t) {
     t.guest_imported = memory_guest_imported;
     t.nvn_vmap_changing = vmap_changing;
     t.nvn_texture_created = texture_created_of;
+    t.nvn_storage_copying = storage_copying_of;
+    t.nvn_storage_moves = storage_moves_of;
+    t.nvn_storage_moving = storage_moving_of;
     t.output_preview_stage = [](const nvn_tex* targets) {
         const char* test = getenv("RX_VK_OUTPUT_PREVIEW_TEST");
         const char mode = !test ? 'k' : !strcmp(test, "no-frame") ? 'n' : !strcmp(test, "allocation") ? 'g' : 'k';

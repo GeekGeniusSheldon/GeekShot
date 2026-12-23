@@ -688,3 +688,32 @@ between = ["    AcquireSRWLockExclusive(&copy_lock);\n    if (!rec_buckets) {", 
 [[nvn_rec_publish.mutant]]
 name = "the log line is written with the core still held"
 replace = [["const int away = hos_vcore_away();", "const int away = 0;"]]
+
+# (gpu_write_in_place: a moved texture initialised over its own storage is not a write)
+[nvn_storage_moving]
+source = "host/rx_backend.c"
+between = ["static _Thread_local uint64_t moving_to, moving_n;", "void rx_nvn_program_released("]
+
+[[nvn_storage_moving.mutant]]
+name = "a move the renderer does not follow counts"
+replace = [["moving_n = follows ? size : 0;", "moving_n = size;"]]
+
+[[nvn_storage_moving.mutant]]
+name = "a write that ends past the new place is left unmarked"
+replace = [[" && n <= moving_n - (gpu - moving_to);", ";"]]
+
+[nvn_gpu_write]
+source = "host/nvn_native.c"
+parts = [{block = "int nvn_gpu_write("}]
+
+[[nvn_gpu_write.mutant]]
+name = "a moved texture's own storage is marked written"
+replace = [["        if (d != s || !rx_nvn_storage_moving_to(gpu, k)) {", "        {"]]
+
+[[nvn_gpu_write.mutant]]
+name = "a texture that does not move is left unmarked too"
+replace = [["d != s || !rx_nvn_storage_moving_to(gpu, k)", "d != s"]]
+
+[[nvn_gpu_write.mutant]]
+name = "a write from other memory is not marked"
+replace = [["            HOS_WRITTEN(d, (size_t)k);\n", ""]]

@@ -9,6 +9,8 @@ ls_test(astc_cpu_call SOURCES astc_cpu_call.cpp ${texdecode_astc} CUTS tex_astc_
 ls_test(astc_error_log SOURCES astc_error_log.cpp CUTS tex_astc_error_log WARN)
 ls_test(astc_kinds_file SOURCES astc_kinds_file.cpp WARN)
 ls_test(astc_reuse SOURCES astc_reuse.cpp FLAGS -O1 WARN)
+ls_test(tex_move SOURCES tex_move.cpp WARN)
+ls_test(tex_move_renderer SOURCES tex_move_renderer.cpp CUTS tm_memory tm_written tm_texture tm_replay INCLUDES "${REPO}/gpu/vk" FLAGS -O1)
 ls_test(astc_decoder_gpu SOURCES astc_decoder_gpu.cpp ${texdecode_astc} "${REPO}/gpu/vk/texdecode/block_linear.cpp" NO_DOCTEST
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O2 -Wno-missing-field-initializers WARN
         ARGS "${CMAKE_CURRENT_LIST_DIR}/texdecode_astc_vectors.vec" --cpu-only TIMEOUT 120)
