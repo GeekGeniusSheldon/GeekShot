@@ -567,8 +567,12 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                 "budget.loop",
                 rel,
                 scan.pos(at),
-                "a loop with no end condition: a callback has 5 ms of CPU time, then it is interrupted and counted as \
-                 a fault (3 in a minute stop the mod)",
+                format!(
+                    "a loop with no end condition: a callback has {} ms of CPU time, then it is interrupted and \
+                     counted as a fault ({} in a minute stop the mod)",
+                    script::limits::CALLBACK_NS / 1_000_000,
+                    script::limits::FAULTS
+                ),
             );
         }
         for (url, at) in scan.urls() {
@@ -597,9 +601,11 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
             "budget.frame",
             None,
             format!(
-                "the mod runs code on every frame ({frame_uses} frame or useFrame use{}): one mod's script has 2 ms a \
-                 frame before it is warned (8 ms, a fault); update, a timer (every) or useGame do less",
-                if frame_uses > 1 { "s" } else { "" }
+                "the mod runs code on every frame ({frame_uses} frame or useFrame use{}): one mod's script has {} ms \
+                 a frame before it is warned ({} ms, a fault); update, a timer (every) or useGame do less",
+                if frame_uses > 1 { "s" } else { "" },
+                script::limits::MOD_FRAME_WARN_NS / 1_000_000,
+                script::limits::MOD_FRAME_FAULT_NS / 1_000_000
             ),
         );
     }
@@ -953,6 +959,16 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         assert!(has(&l, &["hint", "every frame"]), "{l:#?}");
         assert!(has(&l, &["hint main.js:3", "actors.list() with no filter"]), "{l:#?}");
         assert!(has(&l, &["hint main.js:3", "a loop with no end condition"]), "{l:#?}");
+        // the hints name the sandbox's real limits (script::limits), not numbers of their own
+        let ms = |ns: i64| ns / 1_000_000;
+        let callback = format!("a callback has {} ms of CPU time", ms(script::limits::CALLBACK_NS));
+        assert!(has(&l, &["hint main.js:3", &callback]), "{l:#?}");
+        let frame = format!(
+            "{} ms a frame before it is warned ({} ms, a fault)",
+            ms(script::limits::MOD_FRAME_WARN_NS),
+            ms(script::limits::MOD_FRAME_FAULT_NS)
+        );
+        assert!(has(&l, &["hint", "every frame", &frame]), "{l:#?}");
         let big = format!("// x\n{}", "x".repeat(2 * 1024 * 1024 + 10));
         let s = test_mod("lint-big", json!({}), &[("main.js", &big)]);
         assert!(has(&lint_of(s.path()), &["error", "at most 2 MB"]));

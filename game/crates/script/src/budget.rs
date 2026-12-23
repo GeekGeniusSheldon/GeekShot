@@ -19,7 +19,7 @@ pub struct Deadline {
 }
 
 impl Deadline {
-    /// A callback's: 5 ms.
+    /// A callback's: 50 ms ([`crate::limits::CALLBACK_NS`]).
     pub const CALLBACK: Deadline = Deadline { budget_ns: crate::limits::CALLBACK_NS };
     /// The entry module's: 1 s.
     pub const ENTRY: Deadline = Deadline { budget_ns: crate::limits::ENTRY_NS };
