@@ -80,6 +80,7 @@ pub mod watch;
 pub mod engine;
 pub mod equipment;
 pub mod fixes;
+pub mod foveated;
 pub mod gear;
 
 /// A mutex's lock, taken whether or not a holder panicked (the game build aborts on a panic; tests go on).

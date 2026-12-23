@@ -157,6 +157,14 @@ pub fn event() -> Option<bool> {
     layout::EVENTMGR_EVENT.read(events).map(|e| e != 0)
 }
 
+/// Non-faulting copy variant of [`event`] safe to call from non-game threads.
+#[must_use]
+pub fn event_copied() -> Option<bool> {
+    let holder = mem::copy::<u64>(Location::state_eventMgr.addr(), 0).filter(|&p| p != 0 && p & 7 == 0)?;
+    let events = mem::copy::<u64>(holder, 0).filter(|&p| p != 0 && p & 7 == 0)?;
+    layout::EVENTMGR_EVENT.copy(events).map(|e| e != 0)
+}
+
 /// Whether an event (a conversation, a cutscene) is running: the event manager has an active event, the field the
 /// game's `SeqQueryIsEventRunning` reads. No event manager reads as none (Sprint and walk's walk holds still then).
 #[must_use]

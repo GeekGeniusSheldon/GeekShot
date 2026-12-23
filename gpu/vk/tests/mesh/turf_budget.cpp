@@ -27,6 +27,7 @@ void spawn_needed(const char*, void(*)()) {}
 namespace snapshot_test {
 #include "cut/turf_actor_struct.inc"
 ;
+struct FocalSnapshot {};
 enum JobKind { JOB_SUBMIT };
 struct nvn_tex {};
 struct nvn_view {};
@@ -75,11 +76,14 @@ struct {
 } occ_list_st;
 void occ_list_take(std::vector<uint64_t>&) {}
 TurfActorSnapshot synchronous_snapshot;
+FocalSnapshot capture_focal_state() { return {}; }
 void submit_job(std::vector<uint64_t>&, uint64_t, uint64_t, const TurfActorSnapshot& snapshot,
-                const std::vector<uint64_t>* = nullptr) {
+                const FocalSnapshot&, const std::vector<uint64_t>* = nullptr) {
     synchronous_snapshot = snapshot;
 }
-void do_submit(const uint64_t*, int, const TurfActorSnapshot& snapshot) { synchronous_snapshot = snapshot; }
+void do_submit(const uint64_t*, int, const TurfActorSnapshot& snapshot, const FocalSnapshot&) {
+    synchronous_snapshot = snapshot;
+}
 Job pending{JOB_SUBMIT};
 void enqueue(Job job) { pending = std::move(job); }
 #include "cut/turf_submit.inc"
@@ -305,14 +309,23 @@ TEST_CASE("the fade, the footprints, the budget's rings, the presets and the aut
 TEST_CASE("the actor's snapshot is carried from submission to the population; the replay never reads it live") {
     const std::string replay = read_repo_file("gpu/vk/vk_replay.cpp"), draw = read_repo_file("gpu/vk/vk_draw.cpp");
     CHECK_FALSE(src_has(src_block(draw, "bool turf_populate("), "host->turf_actor_position"));
+    CHECK_FALSE(src_has(src_block(draw, "void vrs_dispatch_adaptive("), "host->focal_state"));
+    const std::string cap_focal = src_block(replay, "FocalSnapshot capture_focal_state(");
+    const std::string want_focal = src_block(draw, "bool vrs_focal_capture_wanted(");
+    CHECK((src_has(cap_focal, "vrs_focal_capture_wanted()") && src_has(cap_focal, "g_focal_cut_gen")));
+    CHECK((src_has(want_focal, "dev.vrs_attach_storage") && src_has(want_focal, "dev.push_descriptor")));
     const struct { std::string text; std::vector<const char*> has; } sites[] = {
-        {src_block(replay, "void submit_q("), {"capture_turf_actor()", "submit_job(h, value, queue, turf_actor)",
-                                                "return do_submit(handles, n, turf_actor)", "j.turf_actor = capture_turf_actor()"}},
-        {replay, {"submit_job(j.handles, j.value, j.queue, j.turf_actor, "}},
-        {src_block(replay, "void submit_job("), {"push_back({std::move(handles), value, turf_actor})"}},
-        {src_block(replay, "bool run_submit("), {"q.turf_actor = turf_actor", "replay_handle(cmd,", "turf_actor, may_stop);"}},
-        {src_block(replay, "void resume_queue("), {"q.turf_actor, q.cb", "s.turf_actor, 0"}},
-        {src_block(replay, "void bench_replay("), {"submit.turf_actor"}},
+        {src_block(replay, "void submit_q("), {"capture_turf_actor()", "capture_focal_state()",
+                                                "submit_job(h, value, queue, turf_actor, focal_state)",
+                                                "return do_submit(handles, n, turf_actor, focal_state)",
+                                                "j.turf_actor = capture_turf_actor()",
+                                                "j.focal_state = capture_focal_state()"}},
+        {replay, {"submit_job(j.handles, j.value, j.queue, j.turf_actor, j.focal_state, "}},
+        {src_block(replay, "void submit_job("), {"push_back({std::move(handles), value, turf_actor, focal_state})"}},
+        {src_block(replay, "bool run_submit("), {"q.turf_actor = turf_actor", "q.focal_state = focal_state",
+                                                  "replay_handle(cmd,", "turf_actor, focal_state, may_stop);"}},
+        {src_block(replay, "void resume_queue("), {"q.focal_state, q.cb", "s.focal_state, 0"}},
+        {src_block(replay, "void bench_replay("), {"submit.turf_actor, submit.focal_state"}},
         {draw, {"if (turf_select_blade_writer(list, turf_actor)) return;", "turf_populate(cmd, s, *turf_pool, indirect, blade_writer"}},
     };
     for (const auto& s : sites)

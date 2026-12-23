@@ -582,7 +582,7 @@ replace = [["present_value ? present_value : ++q_values", "++q_values"]]
 
 [tm_ordered_submit]
 source = "gpu/vk/vk_replay.cpp"
-parts = [{between = ["const uint64_t value = ++q_values;", "\n"]}, {between = ["submit_job(h, value, queue, turf_actor);", "\n"]}]
+parts = [{between = ["const uint64_t value = ++q_values;", "\n"]}, {between = ["submit_job(h, value, queue, turf_actor, focal_state);", "\n"]}]
 
 [tm_ordered_present]
 source = "gpu/vk/vk_replay.cpp"

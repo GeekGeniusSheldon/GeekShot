@@ -294,6 +294,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("volume", "&opts.volume"),
     ("vram_line", "&opts.fps_dev_show[0]"),
     ("vrs_debug_overlay", "&env:RX_VK_VRS_DEBUG"),
+    ("vrs_focal_protection", "&vrs_focal_protection"),
     ("vsync", "&opts.vsync"),
     ("walk_mode", "&opts.walk_mode"),
     ("walk_speed", "&opts.walk_speed"),

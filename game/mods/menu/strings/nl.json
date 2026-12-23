@@ -1307,5 +1307,7 @@
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Sterkere vergroving op vlakke delen en beweging voor een hogere framerate.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Houdt het midden scherp en vergroft de buitenranden zonder analysekosten per frame.",
   "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Schaduwt delen van het beeld grover om de framerate te verhogen wanneer de videokaart de limiet is. Kwaliteit behoudt de meeste details, Prestaties de minste, en Vaste focus vergroft alleen de buitenranden. Inschakelen vereist een herstart; daarna werken wijzigingen direct.",
-  "Restart the game to use this overlay.": "Herstart het spel om deze overlay te gebruiken."
+  "Restart the game to use this overlay.": "Herstart het spel om deze overlay te gebruiken.",
+  "VRS focal protection": "VRS-focusbescherming",
+  "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Houdt Link, je Z-doelwit en Navi's doel op volledig 1x1-detail zolang variabele shadingrate actief is."
 }

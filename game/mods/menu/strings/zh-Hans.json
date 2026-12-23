@@ -1323,5 +1323,7 @@
   "Stronger coarsening on flat areas and motion for extra frame rate.": "在平坦区域和运动画面上进行更强粗化以提升帧率。",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "保持画面中央清晰并粗化外侧边缘，无逐帧分析开销。",
   "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "当显卡成为瓶颈时，对画面局部进行更粗略的着色以提高帧率。画质保留最多细节，性能保留最少，固定焦点仅粗化外侧边缘。首次开启需重启，之后切换立即生效。",
-  "Restart the game to use this overlay.": "重启游戏即可使用此覆盖层。"
+  "Restart the game to use this overlay.": "重启游戏即可使用此覆盖层。",
+  "VRS focal protection": "VRS 焦点保护",
+  "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "在启用可变速率着色时，使林克、Z锁定目标和娜薇的关注目标保持完整 1x1 细节。"
 }

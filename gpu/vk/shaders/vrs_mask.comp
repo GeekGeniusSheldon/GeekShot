@@ -22,6 +22,9 @@ layout(push_constant) uniform P {
     ivec2 grid_size;
     uint flags;
     uint preset;
+    uint focal_count;
+    uint focal_pad;
+    vec4 focal[4]; // (u, v, rx, ry) normalized screen UV
 } pc;
 
 const uint kRate1x1 = 0u;
@@ -49,6 +52,9 @@ const float kHistScale        = 8.0;
 const float kHistLsb          = 1.0 / (255.0 * kHistScale);
 const float kResScaleMin      = 0.25;
 const float kResScaleMax      = 1.35;
+const float kFocalCoreD2      = 1.0;
+const float kFocalRingD2      = 1.8;
+const float kFocalRingScale   = 0.5;
 
 struct PresetParams {
     float lo;
@@ -128,7 +134,8 @@ struct TileStepOut {
 };
 
 TileStepOut evaluate_tile_step(float cx, float cy, vec2 raw_mv, bool has_motion, bool has_prev,
-                               vec4 prev_h, int render_h, uint preset) {
+                               vec4 prev_h, int render_h, uint preset,
+                               vec2 focal_uv, uint focal_count, vec4 focal[4]) {
     const PresetParams p = preset_params(preset);
 
     vec2 mv = vec2(0.0);
@@ -162,17 +169,52 @@ TileStepOut evaluate_tile_step(float cx, float cy, vec2 raw_mv, bool has_motion,
     }
 
     const float res_scale = resolution_scale(render_h);
-    const float lo = p.lo * res_scale;
-    const float hi = p.hi * res_scale;
+    float focal_scale = 1.0;
+    bool focal_core = false;
+    const uint f_n = min(focal_count, 4u);
+    if (f_n > 0u) {
+        float min_d2 = 1e9;
+        for (uint i = 0u; i < f_n; i++) {
+            const vec4 f = focal[i];
+            if (any(isnan(f)) || any(isinf(f)) || f.z <= 1e-4 || f.w <= 1e-4) {
+                continue;
+            }
+            const vec2 d = (focal_uv - vec2(f.x, f.y)) / vec2(f.z, f.w);
+            min_d2 = min(min_d2, dot(d, d));
+        }
+        if (min_d2 <= kFocalCoreD2) {
+            focal_core = true;
+        } else if (min_d2 <= kFocalRingD2) {
+            const float t = (min_d2 - kFocalCoreD2) / (kFocalRingD2 - kFocalCoreD2);
+            focal_scale = mix(kFocalRingScale, 1.0, t);
+        }
+    }
 
-    const bool w2 = prev_w2 ? (ema_cx < hi) : (ema_cx < lo);
-    const bool h2 = prev_h2 ? (ema_cy < hi) : (ema_cy < lo);
+    const float base_lo = p.lo * res_scale;
+    const float base_hi = p.hi * res_scale;
+    const bool hist_w2 = prev_w2 ? (ema_cx < base_hi) : (ema_cx < base_lo);
+    const bool hist_h2 = prev_h2 ? (ema_cy < base_hi) : (ema_cy < base_lo);
+
+    const float lo = base_lo * focal_scale;
+    const float hi = base_hi * focal_scale;
+    const bool w2 = !focal_core && (prev_w2 ? (ema_cx < hi) : (ema_cx < lo));
+    const bool h2 = !focal_core && (prev_h2 ? (ema_cy < hi) : (ema_cy < lo));
+    // Core overrides stay out of history so exiting Link's core returns to coarse immediately;
+    // ring states persist so noisy surfaces inside the ring keep full Schmitt hysteresis.
+    const bool store_w2 = focal_core ? hist_w2 : w2;
+    const bool store_h2 = focal_core ? hist_h2 : h2;
     const uint out_code = (w2 ? 4u : 0u) | (h2 ? 1u : 0u);
     const vec4 out_hist = vec4(clamp(ema_cx * kHistScale, 0.0, 1.0),
                                clamp(ema_cy * kHistScale, 0.0, 1.0),
-                               w2 ? 1.0 : 0.0,
-                               h2 ? 1.0 : 0.0);
+                               store_w2 ? 1.0 : 0.0,
+                               store_h2 ? 1.0 : 0.0);
     return TileStepOut(out_code, out_hist);
+}
+
+vec2 focal_tile_uv(vec2 tile, vec2 tile_f, vec2 render_f) {
+    const vec2 tile_lo = tile * tile_f;
+    const vec2 tile_hi = min(tile_lo + tile_f, render_f);
+    return 0.5 * (tile_lo + tile_hi) / render_f;
 }
 
 vec2 px_to_uv(vec2 px, vec2 max_px, vec2 inv_in) {
@@ -248,8 +290,10 @@ void main() {
         prev_h = textureLod(prev_hist, prev_uv, 0.0);
     }
 
+    const vec2 focal_uv = focal_tile_uv(vec2(tile), tile_f, render_f);
     const TileStepOut res = evaluate_tile_step(contrast.x, contrast.y, raw_mv, has_motion, has_prev,
-                                               prev_h, pc.render_size.y, pc.preset);
+                                               prev_h, pc.render_size.y, pc.preset,
+                                               focal_uv, pc.focal_count, pc.focal);
     imageStore(out_rate, tile, uvec4(res.out_code, 0u, 0u, 0u));
     imageStore(out_hist, tile, res.out_hist);
 }

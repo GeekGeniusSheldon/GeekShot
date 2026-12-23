@@ -517,6 +517,18 @@ pub fn event_playing() -> bool {
     event_manager().and_then(|e| layout::EVENT_PLAYING.read(e)).is_some_and(|v| v != 0)
 }
 
+/// Non-faulting copy variant of [`event_playing`] safe to call from non-game threads.
+#[must_use]
+pub fn event_playing_copied() -> bool {
+    let Some(holder) = mem::copy::<u64>(Location::state_eventMgr.addr(), 0).filter(|&p| p != 0 && p & 7 == 0) else {
+        return false;
+    };
+    let Some(e) = mem::copy::<u64>(holder, 0).filter(|&p| p != 0 && p & 7 == 0) else {
+        return false;
+    };
+    layout::EVENT_PLAYING.copy(e).is_some_and(|v| v != 0)
+}
+
 fn child_now(mgr: Option<GameData>) -> Option<bool> {
     mgr?.bool(layout::SEQ_IS_CHILDHOOD)
 }

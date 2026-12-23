@@ -48,6 +48,20 @@ abi = ["renderer"]
 place = { tab = "graphics", section = "detail", after = "anisotropic_filtering", order = -10 }
 
 [[settings]]
+id = "vrs_focal_protection"
+type = "toggle"
+label = "VRS focal protection"
+help = "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active."
+default = true
+store = "options"
+presetExempt = true
+needs = "vrs"
+shownIf = "variable_rate_shading"
+shownIn = [1, 2, 3]
+abi = ["renderer"]
+place = { tab = "graphics", section = "detail", after = "variable_rate_shading", order = -9 }
+
+[[settings]]
 id = "fullscreen"
 switch = "HOS_FULLSCREEN"
 type = "toggle"

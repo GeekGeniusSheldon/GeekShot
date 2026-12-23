@@ -159,9 +159,10 @@ pub fn lens_by(g: &mut GuestCtx<'_>, k: f32, taller: f32) {
 fn gameplay(g: &mut GuestCtx<'_>, camera: u64, k: f32, taller: f32) {
     // (a mod's camera: with no mod watching, one relaxed load)
     let mods = super::active();
+    let focal = super::focal_wanted();
     #[allow(clippy::float_cmp, reason = "1 exactly is the game's angle: no factor set")]
     let plain = k == 1.0;
-    if (plain && !mods) || !is_gameplay_camera(camera) {
+    if (plain && !mods && !focal) || !is_gameplay_camera(camera) {
         return;
     }
     if mods {
@@ -179,6 +180,9 @@ fn gameplay(g: &mut GuestCtx<'_>, camera: u64, k: f32, taller: f32) {
     let replaced = if mods { super::fov_hook(angle) } else { None };
     if let Some(theirs) = replaced {
         angle = theirs;
+    }
+    if focal {
+        super::focal_fov_hook(angle);
     }
     if mods {
         // (what an override's lens tells the gameplay projection's rows by at the jitter sites: as it is drawn)

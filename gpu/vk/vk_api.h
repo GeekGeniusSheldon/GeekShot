@@ -44,7 +44,8 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 /* Semantic contract: LsSettings.resolution and LsCapabilities.auto_resolution carry monotonic twelfths (0, 4..=12);
    LsSettings.dlss, LsCapabilities.auto_upscaler, and LsRendererStatus.running_upscaler use dense Upscaler enum 0..=7
    with 100% Native AA unified on resolution=12; LsRendererStatus.picture_size[2] replaces render_size[10][2], and
-   running_upscaler is active upscaler ID + 1 (0 unknown). */
+   running_upscaler is active upscaler ID + 1 (0 unknown). MkwVkHost.focal_state returns up to 4 normalized screen-space
+   focal ellipses (u, v, rx, ry) and cut_reset for automatic content-adaptive VRS protection (0 ellipses when paused). */
 /* Semantic contract: GAME_HOOK_CONSTANT accepts power 0 to set a minimum on a positive uniform word. */
 #ifndef MKWVK_API_VERSION
 #define MKWVK_API_VERSION 0u
@@ -59,6 +60,17 @@ typedef struct MkwVkWideSides {
     int32_t possible;/* 1 when the sides may show: the scale pass kept ready */
     int32_t world;   /* 1 when the frame drew the game's world (the output effects' worldDrawn and when) */
 } MkwVkWideSides;
+typedef struct MkwVkFocalEllipse {
+    float u;
+    float v;
+    float rx;
+    float ry;
+} MkwVkFocalEllipse;
+typedef struct MkwVkFocalState {
+    MkwVkFocalEllipse ellipses[4];
+    uint32_t ellipse_count;
+    uint32_t cut_reset;
+} MkwVkFocalState;
 typedef struct MkwVkMonitor {
     char id[512];             /* opaque persistent preference; never a runtime handle or list index */
     char name[256];           /* UTF-8 label, may collide: the UI also shows dimensions */
@@ -483,6 +495,8 @@ typedef struct MkwVkHost {
        pool's mapping held through the copy, and no page faulted in or committed (one the game gave back fails it). 1 with every
        byte copied, else 0. Any thread */
     int (*nvn_gpu_snapshot)(uint64_t gpu, void *dst, uint64_t n);
+    /* Automatic normalized screen-space focal ellipses for adaptive VRS: 1 filled, 0 unavailable. Any thread. */
+    int (*focal_state)(MkwVkFocalState *out);
 #if defined(__APPLE__)
     /* (macOS, version 109) the library SDL loaded before its window, retained for the process; and SDL's instance
        extensions captured on the main thread before the renderer starts (1: success, 0: headless) */

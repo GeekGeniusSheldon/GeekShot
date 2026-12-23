@@ -790,6 +790,22 @@ static uintptr_t host_vulkan_loader_proc(void) {
 #endif
 
 const char *hos_game_language_chosen(void);   /* (host/nn_applet.c, host/game_host.h) */
+_Static_assert(sizeof(MkwVkFocalEllipse) == sizeof(GameFocalEllipse), "MkwVkFocalEllipse must match GameFocalEllipse");
+_Static_assert(sizeof(MkwVkFocalState) == sizeof(GameFocalState), "MkwVkFocalState must match GameFocalState");
+static int host_focal_state(MkwVkFocalState *out) {
+    if (!out) return 0;
+    GameFocalState g;
+    if (!game_focal_state(&g)) return 0;
+    for (int i = 0; i < 4; i++) {
+        out->ellipses[i].u = g.ellipses[i].u;
+        out->ellipses[i].v = g.ellipses[i].v;
+        out->ellipses[i].rx = g.ellipses[i].rx;
+        out->ellipses[i].ry = g.ellipses[i].ry;
+    }
+    out->ellipse_count = g.ellipse_count;
+    out->cut_reset = g.cut_reset;
+    return 1;
+}
 static const MkwVkHost vk_host = {
     .version = MKWVK_API_VERSION,
     .log = host_log,
@@ -888,6 +904,7 @@ static const MkwVkHost vk_host = {
     .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
     .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
     .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
+    .focal_state = host_focal_state,
 #if defined(__APPLE__)
     /* (macOS: the Vulkan library and extensions SDL loaded, the import pins, and the Metal cache's check; vk_api.h) */
     .vulkan_library = hos_darwin_vulkan_library,

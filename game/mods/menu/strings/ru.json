@@ -1327,5 +1327,7 @@
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Более сильное упрощение на ровных участках и в движении для повышения частоты кадров.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Сохраняет чёткий центр и упрощает внешние края без затрат на покадровый анализ.",
   "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Упрощает шейдинг части кадра, чтобы повысить частоту кадров при упоре в видеокарту. Качество сохраняет больше всего деталей, Производительность — меньше всего, а Фиксированный фокус упрощает только внешние края. Включение требует перезапуска; затем изменения применяются сразу.",
-  "Restart the game to use this overlay.": "Перезапустите игру, чтобы использовать этот оверлей."
+  "Restart the game to use this overlay.": "Перезапустите игру, чтобы использовать этот оверлей.",
+  "VRS focal protection": "Фокусная защита VRS",
+  "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Сохраняет полную детализацию 1x1 для Линка, цели Z и цели Нави при активной переменной частоте шейдинга."
 }

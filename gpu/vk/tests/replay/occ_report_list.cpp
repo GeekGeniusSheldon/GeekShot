@@ -375,6 +375,7 @@ void empty_check() {
 
 
 struct TurfActorSnapshot {};
+struct FocalSnapshot {};
 #include "cut/occ_queues.inc"
 
 std::mutex replay_mu, ev_cpu_mu, submit_order_mu;
@@ -409,9 +410,10 @@ void memory_capture_submit() {}
 uint64_t memory_check_capture_seq() { return 0; }
 void memory_check_expect_capture(uint64_t) {}
 TurfActorSnapshot capture_turf_actor() { return {}; }
+FocalSnapshot capture_focal_state() { return {}; }
 void submit_memory_work(uint64_t value) { memory_values.push_back(value); }
 
-const uint8_t* replay_handle(VkCommandBuffer, const uint8_t* op, const TurfActorSnapshot&, bool may_stop) {
+const uint8_t* replay_handle(VkCommandBuffer, const uint8_t* op, const TurfActorSnapshot&, const FocalSnapshot&, bool may_stop) {
     for (;; op = op_next(op)) {
         nvn_op_hdr hdr;
         std::memcpy(&hdr, op, sizeof hdr);
@@ -560,12 +562,12 @@ void burst_flush() {
     const uint64_t hs = handle(stopped), hw = handle(whole);
     burst_begin(1);
     burst_flushes = 0, finishes = 0;
-    EXPECT(!run_submit(&hs, 1, 1, 11, false, TurfActorSnapshot{}, 0, nullptr, true));
+    EXPECT(!run_submit(&hs, 1, 1, 11, false, TurfActorSnapshot{}, FocalSnapshot{}, 0, nullptr, true));
     EXPECT(burst_flushes == 1 && qruns.at(11).waiting);
-    EXPECT(run_submit(&hw, 1, 2, 12, false, TurfActorSnapshot{}, 0, nullptr, true));
+    EXPECT(run_submit(&hw, 1, 2, 12, false, TurfActorSnapshot{}, FocalSnapshot{}, 0, nullptr, true));
     EXPECT(burst_flushes == 2 && finishes == 0);   // (the recording goes on across a burst's pieces)
     burst_end();
-    EXPECT(run_submit(&hw, 1, 3, 13, false, TurfActorSnapshot{}, 0, nullptr, true));
+    EXPECT(run_submit(&hw, 1, 3, 13, false, TurfActorSnapshot{}, FocalSnapshot{}, 0, nullptr, true));
     EXPECT(burst_flushes == 2 && finishes == 1);
     std::puts("a burst piece sends its waiting clears out before run_submit returns, stopped or not; out of a burst, none");
 }

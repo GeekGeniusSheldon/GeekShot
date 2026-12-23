@@ -69,6 +69,55 @@ pub extern "C" fn hos_perf_tracking(enabled: c_int) {
     game_core::travel::perf_tracking(enabled != 0);
 }
 
+/// One normalized screen-space focal ellipse (`game.h`'s `GameFocalEllipse`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct GameFocalEllipse {
+    /// Horizontal center in normalized screen UV space.
+    pub u: f32,
+    /// Vertical center in normalized screen UV space.
+    pub v: f32,
+    /// Horizontal semi-axis radius in screen-width fraction.
+    pub rx: f32,
+    /// Vertical semi-axis radius in screen-height fraction.
+    pub ry: f32,
+}
+
+/// Automatic screen-space focal payload for content-adaptive VRS (`game.h`'s `GameFocalState`,
+/// `MkwVkHost.focal_state`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct GameFocalState {
+    /// Active normalized screen-space focal ellipses (up to 4).
+    pub ellipses: [GameFocalEllipse; 4],
+    /// Number of valid entries in `ellipses`.
+    pub ellipse_count: u32,
+    /// Non-zero on a hard camera cut (requests VRS history reset).
+    pub cut_reset: u32,
+}
+
+/// Projects active focal targets into normalized screen space (`game.h`'s `game_focal_state`,
+/// `MkwVkHost.focal_state`). Returns 1 when `out` is filled, 0 when null.
+///
+/// # Safety
+///
+/// `out` writable for one `GameFocalState`, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_focal_state(out: *mut GameFocalState) -> c_int {
+    if out.is_null() {
+        return 0;
+    }
+    let s = game_core::foveated::state();
+    let payload = GameFocalState {
+        ellipses: s.ellipses.map(|e| GameFocalEllipse { u: e.u, v: e.v, rx: e.rx, ry: e.ry }),
+        ellipse_count: s.ellipse_count,
+        cut_reset: u32::from(s.cut_reset),
+    };
+    // SAFETY: the caller's contract.
+    unsafe { out.write(payload) };
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +134,18 @@ mod tests {
         assert_eq!(map[0], 0, "no save loaded: no map line");
         assert_eq!(movie, [0; 5]);
         assert_eq!(has, 0);
+    }
+
+    #[test]
+    fn focal_state_handles_null_and_empty_game_state() {
+        assert_eq!(core::mem::size_of::<GameFocalEllipse>(), 16);
+        assert_eq!(core::mem::size_of::<GameFocalState>(), 72);
+        // SAFETY: null pointer is explicitly handled and returns 0.
+        assert_eq!(unsafe { game_focal_state(core::ptr::null_mut()) }, 0);
+        let mut out = GameFocalState::default();
+        // SAFETY: valid local output pointer.
+        assert_eq!(unsafe { game_focal_state(&raw mut out) }, 1);
+        assert_eq!(out.ellipse_count, 0);
+        assert_eq!(out.cut_reset, 0);
     }
 }

@@ -127,6 +127,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "nfc_tag int32_t 0\n",
     "anisotropic_filtering int32_t 0\n",
     "variable_rate_shading int32_t 0\n",
+    "vrs_focal_protection int32_t 0\n",
     "fullscreen int32_t 0\n",
     "fullscreen_monitor int32_t 0\n",
     "fullscreen_monitor_id char 512\n",
@@ -492,6 +493,7 @@ pub struct LsSettings {
     pub nfc_tag: i32,
     pub anisotropic_filtering: i32,
     pub variable_rate_shading: i32,
+    pub vrs_focal_protection: i32,
     pub fullscreen: i32,
     pub fullscreen_monitor: i32,
     pub fullscreen_monitor_id: [u8; 512],
@@ -712,7 +714,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 329] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 330] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -831,6 +833,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 329] = [
     ("nfc_tag", "int", &["renderer", "host"], false),
     ("anisotropic_filtering", "int", &["renderer"], false),
     ("variable_rate_shading", "int", &["renderer"], false),
+    ("vrs_focal_protection", "int", &["renderer"], false),
     ("fullscreen", "int", &["renderer", "host"], false),
     ("fullscreen_monitor", "monitor", &["renderer", "host"], false),
     ("fullscreen_mode", "int", &["renderer"], false),
@@ -1174,6 +1177,7 @@ impl LsSettings {
             nfc_tag: 0,
             anisotropic_filtering: 0,
             variable_rate_shading: 0,
+            vrs_focal_protection: 0,
             fullscreen: 0,
             fullscreen_monitor: 0,
             fullscreen_monitor_id: [0; 512],
@@ -1516,6 +1520,7 @@ impl LsSettings {
             "nfc_tag" => self.nfc_tag = v,
             "anisotropic_filtering" => self.anisotropic_filtering = v,
             "variable_rate_shading" => self.variable_rate_shading = v,
+            "vrs_focal_protection" => self.vrs_focal_protection = v,
             "fullscreen" => self.fullscreen = v,
             "fullscreen_monitor" => self.fullscreen_monitor = v,
             "fullscreen_mode" => self.fullscreen_mode = v,
@@ -1853,6 +1858,7 @@ impl LsSettings {
             "nfc_tag" => self.nfc_tag,
             "anisotropic_filtering" => self.anisotropic_filtering,
             "variable_rate_shading" => self.variable_rate_shading,
+            "vrs_focal_protection" => self.vrs_focal_protection,
             "fullscreen" => self.fullscreen,
             "fullscreen_monitor" => self.fullscreen_monitor,
             "fullscreen_mode" => self.fullscreen_mode,

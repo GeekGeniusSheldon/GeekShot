@@ -1315,5 +1315,7 @@
   "Stronger coarsening on flat areas and motion for extra frame rate.": "Riduzione più decisa su aree piatte e in movimento per più fotogrammi.",
   "Keeps the middle sharp and coarsens the outer borders, with no per-frame analysis cost.": "Mantiene nitido il centro e riduce i bordi esterni senza costi di analisi per fotogramma.",
   "Shades parts of the picture more coarsely to raise the frame rate when the graphics card is the limit. Quality keeps the most detail, Performance the least, and Fixed focal coarsens only the outer borders. Turning it on takes a restart; after that, changes apply at once.": "Ombreggia parti dell'immagine in modo più grossolano per aumentare il frame rate quando limita la scheda video. Qualità mantiene più dettagli, Prestazioni meno, e Fuoco fisso riduce solo i bordi esterni. L'attivazione richiede un riavvio; poi le modifiche si applicano subito.",
-  "Restart the game to use this overlay.": "Riavvia il gioco per usare questo overlay."
+  "Restart the game to use this overlay.": "Riavvia il gioco per usare questo overlay.",
+  "VRS focal protection": "Protezione focale VRS",
+  "Keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active.": "Mantiene Link, il bersaglio Z e il bersaglio di Navi al pieno dettaglio 1x1 quando l'ombreggiatura a frequenza variabile è attiva."
 }

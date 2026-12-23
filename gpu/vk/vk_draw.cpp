@@ -10267,7 +10267,8 @@ VrsState& vrs_state() {
 std::atomic<uint64_t> g_vrs_draws_1x1{0}, g_vrs_draws_2x2_3d{0}, g_vrs_draws_2x2_lm{0}, g_vrs_draws_2x2_fs{0},
     g_vrs_draws_fov{0}, g_vrs_draws_adaptive{0}, g_vrs_draws_postbloom_excl{0}, g_vrs_draws_1x1_excl{0},
     g_vrs_draws_demote{0}, g_vrs_set_calls{0}, g_vrs_attach_passes{0}, g_vrs_adaptive_dispatches{0},
-    g_vrs_adaptive_motion{0}, g_vrs_adaptive_fallback{0};
+    g_vrs_adaptive_motion{0}, g_vrs_adaptive_fallback{0}, g_vrs_focal_active{0}, g_vrs_focal_ellipses{0},
+    g_vrs_focal_cuts{0};
 std::atomic<uint64_t> g_vrs_mode_frames[7]{};
 std::atomic<uint32_t> g_vrs_flip_logs{0}, g_vrs_trigger_logs{0};
 std::atomic<uint64_t> g_vrs_last_stat_frame{0};
@@ -10325,6 +10326,7 @@ struct VrsCache {
     uint64_t last_hist_frame = 0;
     int last_hist_preset = -1;
     bool last_hist_linear = true;
+    uint64_t last_focal_cut_gen = 0;
     std::vector<VrsRetiredImage> retired;
     std::atomic<uint32_t> retired_count{0};
     uint64_t seq = 0;
@@ -10973,7 +10975,7 @@ VkImageView vrs_adaptive_view(uint32_t w, uint32_t h, uint64_t frame, bool* out_
 }
 
 void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView in_view = VK_NULL_HANDLE,
-                           VkFormat in_format = VK_FORMAT_UNDEFINED) {
+                           VkFormat in_format = VK_FORMAT_UNDEFINED, const FocalSnapshot& focal_snap = {}) {
     if (!dev.vrs_attach || !dev.vrs_attach_storage || !in || !in->width || !in->height) return;
     if (g_vrs_last_mode.load(std::memory_order_relaxed) != 6) return;
     const uint64_t frame = texture_frame_no();
@@ -11037,6 +11039,7 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
     uint64_t prev_hist_frame = 0;
     int prev_hist_preset = -1;
     bool prev_hist_linear = true;
+    uint64_t prev_focal_cut_gen = 0;
     {
         VrsCache& c = vrs_cache();
         std::lock_guard lk(c.mu);
@@ -11044,11 +11047,19 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
         prev_hist_frame = c.last_hist_frame;
         prev_hist_preset = c.last_hist_preset;
         prev_hist_linear = c.last_hist_linear;
+        prev_focal_cut_gen = c.last_focal_cut_gen;
     }
+
+    const bool focal_enabled = settings_now().vrs_focal_protection != 0;
+    const bool have_focal = focal_enabled && focal_snap.valid;
+    const MkwVkFocalState& focal = focal_snap.state;
+    const bool focal_cut = have_focal && focal_snap.cut_gen > prev_focal_cut_gen;
+    const uint32_t focal_n = have_focal ? std::min(focal.ellipse_count, vrs_adaptive::kMaxFocalEllipses) : 0u;
 
     end_pass(cmd);
     const int curr = entry.ping & 1;
     const bool has_prev = !history_reset &&
+                          !focal_cut &&
                           prev_hist_view != VK_NULL_HANDLE &&
                           prev_hist_view != entry.hist_view[curr] &&
                           frame >= prev_hist_frame && frame - prev_hist_frame <= 2 &&
@@ -11115,6 +11126,20 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
     if (has_motion) pc.flags |= vrs_adaptive::kFlagHasMotion;
     if (has_prev) pc.flags |= vrs_adaptive::kFlagHasPrev;
     if (color_sqrt_encoded) pc.flags |= vrs_adaptive::kFlagColorSqrtEncoded;
+    uint32_t valid_focal = 0;
+    for (uint32_t i = 0; i < focal_n; i++) {
+        const auto& e = focal.ellipses[i];
+        if (!std::isfinite(e.u) || !std::isfinite(e.v) || !std::isfinite(e.rx) || !std::isfinite(e.ry) ||
+            e.rx <= 1e-4f || e.ry <= 1e-4f) {
+            continue;
+        }
+        pc.focal[valid_focal][0] = e.u;
+        pc.focal[valid_focal][1] = e.v;
+        pc.focal[valid_focal][2] = e.rx;
+        pc.focal[valid_focal][3] = e.ry;
+        valid_focal++;
+    }
+    pc.focal_count = valid_focal;
 
     const VkDescriptorImageInfo info[5] = {
         {color_linear_ok ? linear : point, color_v, VK_IMAGE_LAYOUT_GENERAL},
@@ -11188,9 +11213,15 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
             c.last_hist_preset = preset;
             c.last_hist_linear = it->second.hist_linear_ok;
         }
+        vrs_adaptive::consume_focal_cut(have_focal, focal_snap.cut_gen, c.last_focal_cut_gen);
     }
     g_vrs_adaptive_dispatches.fetch_add(1, std::memory_order_relaxed);
     if (has_motion) g_vrs_adaptive_motion.fetch_add(1, std::memory_order_relaxed);
+    if (valid_focal > 0) {
+        g_vrs_focal_active.fetch_add(1, std::memory_order_relaxed);
+        g_vrs_focal_ellipses.fetch_add(valid_focal, std::memory_order_relaxed);
+    }
+    if (focal_cut) g_vrs_focal_cuts.fetch_add(1, std::memory_order_relaxed);
     descriptors_disturbed();
     bound().reset();
 }
@@ -23270,7 +23301,7 @@ void compute_retry_alone(Program& q, VkResult first) {
 }
 
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
-              const TurfActorSnapshot& turf_actor) {
+              const TurfActorSnapshot& turf_actor, const FocalSnapshot& focal_state) {
     PROF(PROF_DISPATCH);
     mesh_batch_drop();   // (RX_VK_MESH_CONV=2: it may write the counts of the draws after it)
     DispatchClock dclock;
@@ -23360,7 +23391,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         if (dev.vrs && stub_picture && stub_input) {
             vrs_note_upscale_pair(gameplay_network(stub_key) || fixed_share_network(stub_key), stub_input, stub_picture, 0,
                                   &stub_stamped);
-            if (stub_stamped) vrs_dispatch_adaptive(cmd, stub_input, stub_input_view, stub_input_format);
+            if (stub_stamped) vrs_dispatch_adaptive(cmd, stub_input, stub_input_view, stub_input_format, focal_state);
         }
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
         if (stub_picture) {
@@ -23731,11 +23762,11 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) {
-        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
         return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     }
     if (temporal_stand_in(cmd, s, p)) {
-        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
         const bool all = !sharpen_only;
         st_dispatches++;
         if (!dlss_async_tail_any()) return finish_upscale_picture(cmd, picture, picture_level, scene_in, all, all);
@@ -23746,10 +23777,10 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         });
     }
     if (taau_stand_in(cmd, s, p)) {
-        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+        if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
         return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     }
-    if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format);
+    if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
     const VkPipeline pipe = cpipe(p);   // (a segmented variant's compute pipeline was made above)
     if (!pipe) SKIP_DISPATCH(p.key, "no compute pipeline (a network whose stand-in did not take it)");
     dump_ssbos(cmd, p, "before");
@@ -24661,10 +24692,25 @@ int vrs_effective_mode() {
                ? g_vrs_last_mode.load(std::memory_order_relaxed)
                : vrs_base_mode();
 }
+bool vrs_focal_capture_wanted() {
+    if (!dev.vrs_attach || !dev.vrs_attach_storage || !dev.push_descriptor) return false;
+    if (settings_now().vrs_focal_protection == 0) return false;
+    if (vrs_effective_mode() == 6 || vrs_base_mode() == 6) return true;
+    static const bool ab_adaptive = vrs_ab_target() == 6;
+    return ab_adaptive;
+}
 void vrs_close() {
     const int last_mode = g_vrs_last_mode.load(std::memory_order_relaxed);
     if (!dev.vrs && vrs_base_mode() == 0 && last_mode == 0) return;
     vrs_log_stats("close", last_mode, g_vrs_last_frame.load(std::memory_order_relaxed));
+    const uint64_t dispatches = g_vrs_adaptive_dispatches.load(std::memory_order_relaxed);
+    if (dispatches > 0) {
+        logf("vk: vrs: focal active=%llu/%llu ellipses=%llu cuts=%llu",
+             (unsigned long long)g_vrs_focal_active.load(std::memory_order_relaxed),
+             (unsigned long long)dispatches,
+             (unsigned long long)g_vrs_focal_ellipses.load(std::memory_order_relaxed),
+             (unsigned long long)g_vrs_focal_cuts.load(std::memory_order_relaxed));
+    }
 }
 bool draw_glue::ub_snapshot_wanted() { return mkwvk::ub_snapshot_wanted(); }
 uint32_t draw_glue::uniform_used(const Stage& st, uint32_t index) { return mkwvk::uniform_used(st, index); }

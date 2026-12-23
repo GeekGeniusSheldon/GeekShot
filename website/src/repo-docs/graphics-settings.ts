@@ -55,6 +55,7 @@ export const BADGES = [
   { test: /\bshown only on a GPU with ray tracing\b/i, label: 'GPUs with ray tracing', shown: true },
   { test: /\bshown on 24 and 25 December\b/i, label: 'On 24 and 25 December', shown: true },
   { test: /\bshown only on a GPU with attachment VRS and storage support\b/i, label: 'GPUs with VRS', shown: true },
+  { test: /\bshown while adaptive Variable Rate Shading is active\b/i, label: 'While adaptive VRS is active', shown: true },
   { test: /\bshown while DualSense HD Haptics is On\b/i, label: 'While DualSense HD Haptics is On', shown: true },
   { test: /\bshown while Xbox direct rumble is On\b/i, label: 'While Xbox direct rumble is On', shown: true },
   { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },

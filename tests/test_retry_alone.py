@@ -81,7 +81,7 @@ def check_source(fails):
             fails.append("compute_alone_one lacks: " + needle)
     if 'alone_asked("", compute_tag(q), (int)first,' not in part("void compute_retry_alone(Program& q, VkResult first) {"):
         fails.append("compute_retry_alone does not say its try alone through alone_asked")
-    d = part("void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,\n              const TurfActorSnapshot& turf_actor) {")
+    d = part("void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,\n              const TurfActorSnapshot& turf_actor, const FocalSnapshot& focal_state) {")
     for needle in ("&& beside && r == VK_ERROR_INITIALIZATION_FAILED && alone_left(compile_tag) > 0;",
                    'if (beside && r == VK_ERROR_INITIALIZATION_FAILED) alone_used_up("", compile_tag,'):
         if needle not in d:

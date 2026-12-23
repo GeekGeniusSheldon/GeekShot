@@ -111,8 +111,9 @@ void end_pass(VkCommandBuffer) {}
 static unsigned vrs_dispatches = 0;
 static VkImageView vrs_dispatched_view = VK_NULL_HANDLE;
 static VkFormat vrs_dispatched_format = VK_FORMAT_UNDEFINED;
+struct FocalSnapshot {};
 static void vrs_dispatch_adaptive(VkCommandBuffer, const Texture *, VkImageView v = VK_NULL_HANDLE,
-                                  VkFormat fmt = VK_FORMAT_UNDEFINED) {
+                                  VkFormat fmt = VK_FORMAT_UNDEFINED, const FocalSnapshot & = {}) {
     vrs_dispatches++;
     vrs_dispatched_view = v;
     vrs_dispatched_format = fmt;
@@ -265,6 +266,7 @@ bool gameplay_network(uint64_t key);
 #include "cut/upfb_stub.inc"
 static void dispatch_stub_branch(VkCommandBuffer cmd, const NvnState &s, const StubProg *cp, bool slow_network) {
     const bool stub = !cp || cp->failed || slow_network;   // (vk_draw.cpp: the admission between left out)
+    const FocalSnapshot focal_state{};
 #include "cut/upfb_stub_key.inc"
 #include "cut/upfb_stub_if.inc"
 }

@@ -22,7 +22,7 @@
 //!
 //! With nothing watched or overridden (no mod uses the camera), each hook costs two loads ([`active`]).
 
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
 
 use crate::layout::camera as layout;
 
@@ -431,6 +431,97 @@ const FACING_UNKNOWN: i32 = i32::MIN;
 const FACING_SLACK: f64 = 20.0;
 
 static CAMERA: Service = Service::new();
+
+/// Deadline (host ns) until which lightweight focal-camera recording stays active; 0 while off.
+static FOCAL_WANTED_NS: AtomicI64 = AtomicI64::new(0);
+/// Lightweight view-matrix + vertical-FOV snapshot for focal projection (independent of `camera::watch`).
+/// Words 0..6: 3x4 matrix (12 f32, two per word), 6: matrix_ns, 7: fov f32 bits, 8: fov_ns.
+static FOCAL_CAM: Seq<9> = Seq::new();
+/// Lease duration for [`touch_focal`] (1 s).
+const FOCAL_LEASE_NS: i64 = 1_000_000_000;
+
+/// Keeps lightweight focal-camera recording active for the next second.
+pub fn touch_focal() {
+    FOCAL_WANTED_NS.store(host_sys::time::now_ns().saturating_add(FOCAL_LEASE_NS), Ordering::Relaxed);
+}
+
+/// Whether focal-camera recording is currently requested (one relaxed load when off).
+#[must_use]
+pub fn focal_wanted() -> bool {
+    let until = FOCAL_WANTED_NS.load(Ordering::Relaxed);
+    if until == 0 {
+        return false;
+    }
+    if host_sys::time::now_ns() <= until {
+        return true;
+    }
+    let _ = FOCAL_WANTED_NS.compare_exchange(until, 0, Ordering::Relaxed, Ordering::Relaxed);
+    false
+}
+
+/// Records the gameplay camera's 3x4 row-major view matrix for focal projection.
+pub fn focal_matrix_hook(m: &[f32; 12]) {
+    if !focal_wanted() || !m.iter().all(|v| v.is_finite() && v.abs() <= 1e7) {
+        return;
+    }
+    let Some(s) = FOCAL_CAM.take(false) else { return };
+    let mut w = FOCAL_CAM.words_out();
+    for (slot, [lo, hi]) in w[0..6].iter_mut().zip(m.as_chunks::<2>().0) {
+        *slot = u64::from(lo.to_bits()) | (u64::from(hi.to_bits()) << 32);
+    }
+    w[6] = host_sys::time::now_ns() as u64;
+    FOCAL_CAM.words_in(&w);
+    FOCAL_CAM.give(s);
+}
+
+/// Records the gameplay camera's vertical angle (radians, before narrow-aspect framing) for focal projection.
+pub fn focal_fov_hook(angle: f32) {
+    if !focal_wanted() || !angle.is_finite() || !(0.01..3.1).contains(&angle) {
+        return;
+    }
+    let Some(s) = FOCAL_CAM.take(false) else { return };
+    let mut w = FOCAL_CAM.words_out();
+    w[7] = u64::from(angle.to_bits());
+    w[8] = host_sys::time::now_ns() as u64;
+    FOCAL_CAM.words_in(&w);
+    FOCAL_CAM.give(s);
+}
+
+/// Live gameplay camera matrix (and optional fresh vertical FOV) captured for focal projection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocalCamera {
+    /// World-to-view row-major 3x4 matrix (rows: right, up, back).
+    pub matrix: [f32; 12],
+    /// Monotonic host timestamp (ns) when `matrix` was recorded (advances once per rendered camera update).
+    pub matrix_ns: i64,
+    /// Vertical field of view in radians, before narrow-aspect framing, when fresh within [`LIVE_NS`].
+    pub fov: Option<f32>,
+}
+
+/// Latest live [`FocalCamera`], or `None` when the camera matrix is stale, torn, or missing.
+/// Returns `fov: None` when gameplay FOV is stale (e.g. during cutscenes) so matrix-only cut detection still runs.
+#[must_use]
+pub fn focal_camera() -> Option<FocalCamera> {
+    let w = FOCAL_CAM.copy()?;
+    let matrix_ns = w[6] as i64;
+    if matrix_ns == 0 {
+        return None;
+    }
+    let now = host_sys::time::now_ns();
+    if now - matrix_ns > LIVE_NS {
+        return None;
+    }
+    let matrix = core::array::from_fn(|i| f32::from_bits((w[i / 2] >> (32 * (i % 2))) as u32));
+    let fov_ns = w[8] as i64;
+    let raw_fov = f32::from_bits(w[7] as u32);
+    let fov = (fov_ns != 0
+        && now - fov_ns <= LIVE_NS
+        && (matrix_ns - fov_ns).abs() <= LIVE_NS
+        && raw_fov.is_finite()
+        && (0.01..3.1).contains(&raw_fov))
+    .then_some(raw_fov);
+    Some(FocalCamera { matrix, matrix_ns, fov })
+}
 
 /// A rig's near plane, the least and the most (metres).
 pub const NEAR_RANGE: core::ops::RangeInclusive<f64> = 0.01..=10.0;

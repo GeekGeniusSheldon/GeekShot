@@ -22,6 +22,7 @@ constexpr uint32_t kPresetPerformance = 2u;
 constexpr uint32_t kFlagHasMotion = 1u << 0;
 constexpr uint32_t kFlagHasPrev = 1u << 1;
 constexpr uint32_t kFlagColorSqrtEncoded = 1u << 2;   // scene colour is sqrt-encoded (FSR 3.1 / LDR temporal / dlss=0)
+constexpr uint32_t kMaxFocalEllipses = 4u;
 
 struct PushConstants {
     int32_t render_w = 0;
@@ -34,8 +35,12 @@ struct PushConstants {
     int32_t grid_h = 0;
     uint32_t flags = 0;
     uint32_t preset = kPresetBalanced;
+    uint32_t focal_count = 0;
+    uint32_t focal_pad = 0;
+    float focal[kMaxFocalEllipses][4]{}; // (u, v, rx, ry) normalized screen UV
 };
-static_assert(sizeof(PushConstants) == 40, "vrs_mask.comp push constant layout mismatch");
+static_assert(sizeof(PushConstants) == 112, "vrs_mask.comp push constant layout mismatch");
+static_assert(sizeof(PushConstants) <= 128, "vrs_mask.comp push constants must fit guaranteed 128 B limit");
 
 struct GridExtent {
     uint32_t w = 0;
@@ -64,6 +69,14 @@ inline int mode_from_setting(int32_t setting, bool device_created, bool caps_ok)
 
 inline int preset_from_setting(int32_t setting) {
     return (setting >= 1 && setting <= 3) ? (setting - 1) : 1;
+}
+
+// Consumes a monotonic focal camera-cut generation once per adaptive dispatch so cuts on earlier non-dispatching
+// submissions in the same frame are never lost and stale/repeated generations never re-reset history.
+inline bool consume_focal_cut(bool have_focal, uint64_t cut_gen, uint64_t& last_cut_gen) {
+    if (!have_focal || cut_gen <= last_cut_gen) return false;
+    last_cut_gen = cut_gen;
+    return true;
 }
 
 } // namespace mkwvk::vrs_adaptive

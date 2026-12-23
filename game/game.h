@@ -388,6 +388,29 @@ typedef struct GameSettingRow {
     const char *unit;
 } GameSettingRow;
 
+// One normalized screen-space focal ellipse (`game.h`'s `GameFocalEllipse`).
+typedef struct GameFocalEllipse {
+    // Horizontal center in normalized screen UV space.
+    float u;
+    // Vertical center in normalized screen UV space.
+    float v;
+    // Horizontal semi-axis radius in screen-width fraction.
+    float rx;
+    // Vertical semi-axis radius in screen-height fraction.
+    float ry;
+} GameFocalEllipse;
+
+// Automatic screen-space focal payload for content-adaptive VRS (`game.h`'s `GameFocalState`,
+// `MkwVkHost.focal_state`).
+typedef struct GameFocalState {
+    // Active normalized screen-space focal ellipses (up to 4).
+    struct GameFocalEllipse ellipses[4];
+    // Number of valid entries in `ellipses`.
+    uint32_t ellipse_count;
+    // Non-zero on a hard camera cut (requests VRS history reset).
+    uint32_t cut_reset;
+} GameFocalState;
+
 // `GameOutInput` of `game.h`.
 typedef struct GameOutInput {
     uint32_t from;
@@ -1393,6 +1416,14 @@ int game_turf_actor_position(float *position);
 
 // Whether the opt-in performance sample tracks Link's pose; off clears it.
 void hos_perf_tracking(int enabled);
+
+// Projects active focal targets into normalized screen space (`game.h`'s `game_focal_state`,
+// `MkwVkHost.focal_state`). Returns 1 when `out` is filled, 0 when null.
+//
+// # Safety
+//
+// `out` writable for one `GameFocalState`, or null.
+int game_focal_state(struct GameFocalState *out);
 
 // The passes to draw this frame. Any thread; valid until the generation changes twice.
 const struct GamePassList *game_post_passes(void);

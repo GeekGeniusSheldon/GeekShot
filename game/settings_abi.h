@@ -134,6 +134,7 @@ typedef struct LsSettings {
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
     int32_t anisotropic_filtering;           /* anisotropic_filtering (graphics: renderer) */
     int32_t variable_rate_shading;           /* variable_rate_shading (graphics: renderer) */
+    int32_t vrs_focal_protection;            /* vrs_focal_protection (graphics: renderer) */
     int32_t fullscreen;                      /* fullscreen (graphics: renderer, host) */
     int32_t fullscreen_monitor;              /* fullscreen_monitor (graphics: renderer, host) */
     char fullscreen_monitor_id[LS_SETTINGS_ID_BYTES]; /* fullscreen_monitor (graphics: renderer, host) */
@@ -477,6 +478,7 @@ typedef struct LsSettings {
     "nfc_tag int32_t 0\n" \
     "anisotropic_filtering int32_t 0\n" \
     "variable_rate_shading int32_t 0\n" \
+    "vrs_focal_protection int32_t 0\n" \
     "fullscreen int32_t 0\n" \
     "fullscreen_monitor int32_t 0\n" \
     "fullscreen_monitor_id char 512\n" \
@@ -817,6 +819,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(nfc_tag, "nfc_tag") \
     X(anisotropic_filtering, "anisotropic_filtering") \
     X(variable_rate_shading, "variable_rate_shading") \
+    X(vrs_focal_protection, "vrs_focal_protection") \
     X(fullscreen, "fullscreen") \
     X(fullscreen_mode, "fullscreen_mode") \
     X(vsync, "vsync") \

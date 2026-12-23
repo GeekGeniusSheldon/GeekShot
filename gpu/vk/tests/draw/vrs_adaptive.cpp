@@ -17,6 +17,7 @@ using uint = uint32_t;
 
 struct bvec2 { bool x, y; };
 struct bvec3 { bool x, y, z; };
+struct bvec4 { bool x, y, z, w; };
 
 struct vec2 {
     float x = 0.0f, y = 0.0f;
@@ -33,16 +34,22 @@ struct vec3 {
 };
 
 struct vec4 {
-    float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
-    constexpr vec4() = default;
+    union { float r; float x; };
+    union { float g; float y; };
+    union { float b; float z; };
+    union { float a; float w; };
+    constexpr vec4() : r(0.0f), g(0.0f), b(0.0f), a(0.0f) {}
     constexpr explicit vec4(float s) : r(s), g(s), b(s), a(s) {}
-    constexpr vec4(float x, float y, float z, float w) : r(x), g(y), b(z), a(w) {}
+    constexpr vec4(float x_, float y_, float z_, float w_) : r(x_), g(y_), b(z_), a(w_) {}
+    vec2 xy() const { return {x, y}; }
+    vec2 zw() const { return {z, w}; }
 };
 
 inline vec2 operator+(vec2 a, vec2 b) { return {a.x + b.x, a.y + b.y}; }
 inline vec2 operator+(vec2 a, float s) { return {a.x + s, a.y + s}; }
 inline vec2 operator-(vec2 a, vec2 b) { return {a.x - b.x, a.y - b.y}; }
 inline vec2 operator*(vec2 a, vec2 b) { return {a.x * b.x, a.y * b.y}; }
+inline vec2 operator*(float s, vec2 a) { return {s * a.x, s * a.y}; }
 inline vec2 operator/(vec2 a, vec2 b) { return {a.x / b.x, a.y / b.y}; }
 inline vec2 operator/(vec2 a, float s) { return {a.x / s, a.y / s}; }
 
@@ -52,7 +59,10 @@ inline vec3 operator*(vec3 a, vec3 b) { return {a.r * b.r, a.g * b.g, a.b * b.b}
 inline vec3 operator/(vec3 a, vec3 b) { return {a.r / b.r, a.g / b.g, a.b / b.b}; }
 
 inline float min(float a, float b) { return a < b ? a : b; }
+inline vec2 min(vec2 a, vec2 b) { return {min(a.x, b.x), min(a.y, b.y)}; }
+inline uint min(uint a, uint b) { return a < b ? a : b; }
 inline float max(float a, float b) { return a > b ? a : b; }
+inline float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
 inline vec3 min(vec3 a, vec3 b) { return {min(a.r, b.r), min(a.g, b.g), min(a.b, b.b)}; }
 inline vec3 max(vec3 a, vec3 b) { return {max(a.r, b.r), max(a.g, b.g), max(a.b, b.b)}; }
 inline float clamp(float x, float lo, float hi) { return min(max(x, lo), hi); }
@@ -66,8 +76,11 @@ inline float sqrt(float x) { return std::sqrt(x); }
 inline vec3 pow(vec3 a, vec3 b) { return {std::pow(a.r, b.r), std::pow(a.g, b.g), std::pow(a.b, b.b)}; }
 inline bvec2 isnan(vec2 v) { return {std::isnan(v.x), std::isnan(v.y)}; }
 inline bvec3 isnan(vec3 v) { return {std::isnan(v.r), std::isnan(v.g), std::isnan(v.b)}; }
+inline bvec4 isnan(vec4 v) { return {std::isnan(v.x), std::isnan(v.y), std::isnan(v.z), std::isnan(v.w)}; }
 inline bvec2 isinf(vec2 v) { return {std::isinf(v.x), std::isinf(v.y)}; }
+inline bvec4 isinf(vec4 v) { return {std::isinf(v.x), std::isinf(v.y), std::isinf(v.z), std::isinf(v.w)}; }
 inline bool any(bvec2 v) { return v.x || v.y; }
+inline bool any(bvec4 v) { return v.x || v.y || v.z || v.w; }
 inline bool all(bvec2 v) { return v.x && v.y; }
 inline bvec2 lessThan(vec2 a, vec2 b) { return {a.x < b.x, a.y < b.y}; }
 inline bvec3 greaterThan(vec3 a, vec3 b) { return {a.r > b.r, a.g > b.g, a.b > b.b}; }
@@ -89,6 +102,13 @@ static vec4 quantize_hist(vec4 h) {
 
 static vec4 pack_history(float ema_cx, float ema_cy, bool w2, bool h2) {
     return quantize_hist({ema_cx * kHistScale, ema_cy * kHistScale, w2 ? 1.0f : 0.0f, h2 ? 1.0f : 0.0f});
+}
+
+static TileStepOut evaluate_tile_step(float cx, float cy, vec2 raw_mv, bool has_motion, bool has_prev,
+                                      vec4 prev_h, int render_h, uint preset) {
+    vec4 empty_focal[4]{};
+    return vrs_shader_cut::evaluate_tile_step(cx, cy, raw_mv, has_motion, has_prev, prev_h, render_h, preset,
+                                              vec2(0.5f, 0.5f), 0u, empty_focal);
 }
 
 static int rate_coarseness(uint code) {
@@ -327,4 +347,99 @@ TEST_CASE("smooth continuous resolution scaling and strict monotonic preset orde
     }
     CHECK(sep_qb > 0);
     CHECK(sep_bp > 0);
+}
+
+TEST_CASE("focal protection core, ring hysteresis, core-exit history isolation, and consume_focal_cut") {
+    vec4 focal[4]{};
+    focal[0] = vec4(0.5f, 0.5f, 0.08f, 0.16f);
+
+    // Core (d2 <= 1.0) forces 1x1 even on flat sky, while keeping stored history coarse so exiting core has no trail.
+    const TileStepOut core = vrs_shader_cut::evaluate_tile_step(
+        0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 1080, kPresetPerformance,
+        vec2(0.5f, 0.5f), 1u, focal);
+    CHECK(core.out_code == kRate1x1);
+    CHECK(core.out_hist.b >= 0.5f);
+    CHECK(core.out_hist.a >= 0.5f);
+
+    // Next frame after tile leaves core: stored coarse history lets it return to 2x2 immediately.
+    const TileStepOut after_core = vrs_shader_cut::evaluate_tile_step(
+        0.005f, 0.005f, vec2(0.0f), false, true, quantize_hist(core.out_hist), 1080, kPresetPerformance,
+        vec2(0.9f, 0.9f), 1u, focal);
+    CHECK(after_core.out_code == kRate2x2);
+
+    // Ring hysteresis (Performance at 1080p: lo=0.026, hi=0.038; at d2=1.1025 focal_scale=0.5641 -> ring_lo=0.01467, ring_hi=0.02143):
+    // start with coarse history (0.010, prev_w2=true), spike to 0.028 (ema=0.0235 in (ring_hi, base_hi)) so ring outputs 1x1 while
+    // non-focal history stays coarse, then decay with 0.0 into the ring dead-band (ema~0.0202 in [ring_lo, ring_hi)).
+    const vec2 ring_uv = vec2(0.5f + 0.08f * 1.05f, 0.5f); // d2 = 1.1025 -> inside ring (1.0..1.8)
+    const vec4 coarse_h = pack_history(0.010f, 0.010f, true, true);
+    const TileStepOut ring_spike = vrs_shader_cut::evaluate_tile_step(
+        0.028f, 0.028f, vec2(0.0f), false, true, coarse_h, 1080, kPresetPerformance,
+        ring_uv, 1u, focal);
+    CHECK(ring_spike.out_code == kRate1x1);
+    CHECK(ring_spike.out_hist.r * (1.0f / kHistScale) < 0.038f); // non-focal hist_w2 would still be coarse
+    CHECK(ring_spike.out_hist.b < 0.5f); // ring output state persisted for hysteresis
+    CHECK(ring_spike.out_hist.a < 0.5f);
+
+    const TileStepOut ring_hold = vrs_shader_cut::evaluate_tile_step(
+        0.0f, 0.0f, vec2(0.0f), false, true, quantize_hist(ring_spike.out_hist), 1080, kPresetPerformance,
+        ring_uv, 1u, focal);
+    CHECK(ring_hold.out_code == kRate1x1);
+
+    // Confirm the same quantized EMA with stale coarse history (previous bug) drops back to 2x2.
+    const vec4 stale_coarse = vec4(quantize_hist(ring_spike.out_hist).r, quantize_hist(ring_spike.out_hist).g, 1.0f, 1.0f);
+    const TileStepOut ring_old_bug = vrs_shader_cut::evaluate_tile_step(
+        0.0f, 0.0f, vec2(0.0f), false, true, stale_coarse, 1080, kPresetPerformance,
+        ring_uv, 1u, focal);
+    CHECK(ring_old_bug.out_code == kRate2x2);
+
+    // consume_focal_cut consumes each monotonic generation once.
+    uint64_t last_gen = 0;
+    CHECK(!hdr::consume_focal_cut(false, 1, last_gen));
+    CHECK(hdr::consume_focal_cut(true, 1, last_gen));
+    CHECK(!hdr::consume_focal_cut(true, 1, last_gen));
+    CHECK(hdr::consume_focal_cut(true, 2, last_gen));
+}
+
+TEST_CASE("focal evaluation uses render-space covered tile centers for partial edge grids (8x8 and 16x16)") {
+    vec4 focal[4]{};
+
+    // 1440x810 with 8x8 tiles -> grid_h = 102 (last row 101 covers [808, 810)).
+    const vec2 uv8_int = vrs_shader_cut::focal_tile_uv(vec2(90.0f, 90.0f), vec2(8.0f, 8.0f), vec2(1440.0f, 810.0f));
+    CHECK(std::fabs(uv8_int.x - (724.0f / 1440.0f)) < 1e-6f);
+    CHECK(std::fabs(uv8_int.y - (724.0f / 810.0f)) < 1e-6f);
+    focal[0] = vec4(724.0f / 1440.0f, 724.0f / 810.0f, 0.05f, 0.004f);
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 810, kPresetPerformance,
+                                             uv8_int, 1u, focal).out_code == kRate1x1);
+    focal[0].y = 90.5f / 102.0f;
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 810, kPresetPerformance,
+                                             uv8_int, 1u, focal).out_code == kRate2x2);
+
+    const vec2 uv8_last = vrs_shader_cut::focal_tile_uv(vec2(90.0f, 101.0f), vec2(8.0f, 8.0f), vec2(1440.0f, 810.0f));
+    CHECK(std::fabs(uv8_last.y - (809.0f / 810.0f)) < 1e-6f);
+    focal[0] = vec4(724.0f / 1440.0f, 809.0f / 810.0f, 0.05f, 0.002f);
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 810, kPresetPerformance,
+                                             uv8_last, 1u, focal).out_code == kRate1x1);
+    focal[0].y = 101.5f / 102.0f;
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 810, kPresetPerformance,
+                                             uv8_last, 1u, focal).out_code == kRate2x2);
+
+    // 640x360 with 16x16 tiles -> grid_h = 23 (last row 22 covers [352, 360)).
+    const vec2 uv16_int = vrs_shader_cut::focal_tile_uv(vec2(20.0f, 20.0f), vec2(16.0f, 16.0f), vec2(640.0f, 360.0f));
+    CHECK(std::fabs(uv16_int.x - (328.0f / 640.0f)) < 1e-6f);
+    CHECK(std::fabs(uv16_int.y - (328.0f / 360.0f)) < 1e-6f);
+    focal[0] = vec4(328.0f / 640.0f, 328.0f / 360.0f, 0.05f, 0.012f);
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 360, kPresetPerformance,
+                                             uv16_int, 1u, focal).out_code == kRate1x1);
+    focal[0].y = 20.5f / 23.0f;
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 360, kPresetPerformance,
+                                             uv16_int, 1u, focal).out_code == kRate2x2);
+
+    const vec2 uv16_last = vrs_shader_cut::focal_tile_uv(vec2(20.0f, 22.0f), vec2(16.0f, 16.0f), vec2(640.0f, 360.0f));
+    CHECK(std::fabs(uv16_last.y - (356.0f / 360.0f)) < 1e-6f);
+    focal[0] = vec4(328.0f / 640.0f, 356.0f / 360.0f, 0.05f, 0.008f);
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 360, kPresetPerformance,
+                                             uv16_last, 1u, focal).out_code == kRate1x1);
+    focal[0].y = 22.5f / 23.0f;
+    CHECK(vrs_shader_cut::evaluate_tile_step(0.0f, 0.0f, vec2(0.0f), false, false, vec4(0.0f), 360, kPresetPerformance,
+                                             uv16_last, 1u, focal).out_code == kRate2x2);
 }

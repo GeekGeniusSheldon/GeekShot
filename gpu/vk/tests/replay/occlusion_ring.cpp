@@ -595,8 +595,8 @@ TEST_CASE("the wiring: every draw takes its query before it is recorded; each dr
     CHECK(src_has(src_block(loop, "case NOP_RESET_COUNTER: {"), "occ_counter_reset(s, rec_cur_value);"));
     CHECK(!src_has(replay, "occ_value"));
     const std::string handle = src_block(replay, "const uint8_t* replay_handle(");
-    src_in_order(handle, {"occ_begin_buffer(state, rec_cur_value, occ_open_oldest(&state));", "replay(cmd, state, h, turf_actor);"});
-    src_in_order(handle, {"~OccEnd() { occ_end_buffer(s); }", "replay(cmd, state, h, turf_actor);"});
+    src_in_order(handle, {"occ_begin_buffer(state, rec_cur_value, occ_open_oldest(&state));", "replay(cmd, state, h, turf_actor, focal_state);"});
+    src_in_order(handle, {"~OccEnd() { occ_end_buffer(s); }", "replay(cmd, state, h, turf_actor, focal_state);"});
     CHECK(src_has(src_block(replay, "void bench_replay("), "occ_begin_buffer(*cur_state"));
     CHECK(src_has(src_block(replay, "void use_queue_state(uint64_t queue) {"), "occ_state_copied(it->second);"));
     src_in_order(src_block(replay, "bool run_submit("), {"if (value > q.ahead_upto) {", "occ_visible_ahead(handles, n, cb, stop, occ_list);"});

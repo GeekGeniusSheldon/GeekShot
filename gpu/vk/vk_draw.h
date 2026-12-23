@@ -112,9 +112,14 @@ struct TurfActorSnapshot {
     bool valid = false;
     bool actor_turf = false;
 };
+struct FocalSnapshot {
+    MkwVkFocalState state{};
+    uint64_t cut_gen = 0;
+    bool valid = false;
+};
 /// indirect: the workgroup counts' GPU address (x, y, z unused)
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
-              const TurfActorSnapshot& turf_actor);
+              const TurfActorSnapshot& turf_actor, const FocalSnapshot& focal_state);
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipelines);
 int64_t pipelines_built();   // (draw_stats' pipelines alone: any thread)
 int driver_builds();   // (the driver's pipeline builds under way, on any thread: any thread)

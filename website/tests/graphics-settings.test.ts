@@ -85,6 +85,15 @@ test('Variable Rate Shading visibility has a badge and still requires its docume
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Variable Rate Shading/);
 });
 
+test('VRS focal protection visibility has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'VRS focal protection');
+  assert(setting.badges.includes('While adaptive VRS is active'));
+  const undocumented = page.replace('; shown while adaptive Variable Rate Shading is active', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for VRS focal protection/);
+});
+
 test('Custom HUD rows require their visibility condition', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   for (const name of ['Hearts and magic X', 'Reset HUD placement']) {

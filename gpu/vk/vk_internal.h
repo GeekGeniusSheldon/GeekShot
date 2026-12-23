@@ -234,6 +234,8 @@ extern Device dev;
 bool vrs_attach_overlay_ready();
 int vrs_effective_mode();
 int vrs_base_mode();
+int vrs_ab_target();
+bool vrs_focal_capture_wanted();
 const char* vrs_mode_name(int mode);
 int vrs_base_preset();
 const char* vrs_preset_name(int preset);

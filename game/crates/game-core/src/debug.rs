@@ -1454,7 +1454,9 @@ fn mod_view(view: u64) -> bool {
 /// The view matrix the frame is drawn with, once every writer has had its turn (the game's, the free camera's or a
 /// mod's), for the mods' world roots and projections (`game_record_matrix`). With nothing watched, one load.
 fn record_matrix(view: u64) {
-    if !crate::camera::active() {
+    let want_mod = crate::camera::active();
+    let want_focal = crate::camera::focal_wanted();
+    if !want_mod && !want_focal {
         return;
     }
     let mut m = [0f32; 12];
@@ -1462,7 +1464,12 @@ fn record_matrix(view: u64) {
         let Some(f) = mem::read::<f32>(view, layout::VIEW_MATRIX + 4 * i as u64) else { return };
         *v = f;
     }
-    crate::camera::matrix_hook(&m);
+    if want_mod {
+        crate::camera::matrix_hook(&m);
+    }
+    if want_focal {
+        crate::camera::focal_matrix_hook(&m);
+    }
 }
 
 /// camera.view (`hos_game_free_view`): each view the game builds, after its own camera update. Only camera zero's

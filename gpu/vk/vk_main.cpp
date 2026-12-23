@@ -245,7 +245,7 @@ static int vrs_parse_mode(const char* s) {
     return 0;
 }
 
-static int vrs_ab_target() {
+int vrs_ab_target() {
     const char* ab = getenv("HOS_AB");
     if (!ab || strncmp(ab, "RX_VK_VRS=", 10) != 0) return -1;
     const char* p = ab + 10;

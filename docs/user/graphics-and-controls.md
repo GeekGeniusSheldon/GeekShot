@@ -124,6 +124,7 @@ preset.
 | | Ray tracing settings | A page of its own (shown only on a GPU with ray tracing, like the Ray tracing row): Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
 | | Variable Rate Shading | Off, Quality, Balanced, Performance, Fixed focal (one restart from Off; live afterward; shown only on a GPU with attachment VRS and storage support): adapts shading rate per tile across the whole screen, coarsening flat areas while keeping sharp edges and silhouettes at full detail; Fixed focal uses a static 1x1 center ellipse with coarser outer edges and no adaptive compute pass | Off |
+| | VRS focal protection | Off, On (applies at once; shown while adaptive Variable Rate Shading is active): keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active | On |
 | | Bloom resolution | 50%, 75%, Original | Original |
 | | Depth of field | Off, On: blurs distant scenery and out-of-focus areas in gameplay and cutscenes (changes at once) | On |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
@@ -512,7 +513,7 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   the limit (Off, Quality, Balanced, Performance, Fixed focal; shown only on a GPU with attachment VRS and storage image
   support). Quality keeps the most detail, Performance the least, and Fixed focal keeps the middle sharp while coarsening
   the outer borders without per-frame analysis. Turning it on takes one restart, and that first start prepares the
-  shaders again, so it takes longer. After that you can switch between the modes, Off included, without restarting.
+  shaders again, so it takes longer. After that you can switch between the modes, Off included, without restarting. **VRS focal protection** (on by default while an adaptive mode is active) keeps Link, the active lock-on target, and Navi's attention target at full shading detail; it changes live without restarting.
 - **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
   to 6 GB, High at 8 GB, Highest from 12 GB). Highest is 3072 pixels a side at 16:9, the game's own
   highest. On a picture wider than 16:9 the view covers more ground at the sides, so Highest grows with it (4512 at 21:9,
