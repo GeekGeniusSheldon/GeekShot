@@ -517,9 +517,9 @@ fn a_devirtualised_blr_compares_the_address_it_was_seen_with_and_calls_the_funct
     assert!(!f.to_string().contains("usually"), "{f}");
 }
 
-/// What an import slot holds as the game runs matters only to a stub that code branches into: one that is a function of
-/// its own (a BL's target) is followed as the game is built, so a slot rewritten later is not looked at
-/// (host/mod_slots.h stops a mod that does).
+/// With no mod's code module, what an import slot holds as the game runs matters only to a stub that code branches into:
+/// one that is a function of its own (a BL's target) is followed as the game is built, so a slot rewritten later is not
+/// looked at.
 #[test]
 fn a_called_import_stub_does_not_read_its_slot_and_a_branched_to_one_does() {
     const ADRP_X16: u32 = 0x9000_0010; // adrp x16, the page
@@ -554,6 +554,334 @@ fn a_called_import_stub_does_not_read_its_slot_and_a_branched_to_one_does() {
     assert!(p.plt.is_empty());
     let f = lifted(&img, &p, &NONE, BASE).body;
     assert!(loads(&f) && !f.to_string().contains(&format!("f_{:08x}", BASE + 28)), "{f}");
+    // (and hands X16 and X17 on where a mod may change the slot)
+    let live = Plan { live_slots: true, ..p.clone() };
+    assert_eq!([&p, &live].map(|p| lifted(&img, p, &NONE, BASE).body.hands_on_ip), [false, true]);
+    assert_ne!(Program::new(&img, &p, &NONE).inputs(BASE), Program::new(&img, &live, &NONE).inputs(BASE));
+}
+
+/// The C harness of [`with_a_mods_module_a_call_goes_where_the_import_slot_points`]: guest memory a mapping of its own,
+/// the import slot in it, and the functions the lift made.
+const SLOT_HARNESS: &str = r#"
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
+uint8_t a64_dirty[4096 + 4096 / 256];
+void f_80000000(Ctx *); void f_80000008(Ctx *); void f_8000000c(Ctx *); void f_80000014(Ctx *);
+void f_80000024(Ctx *); void f_80000040(Ctx *); void f_80000048(Ctx *); void f_80000054(Ctx *);
+void *a64_lookup(uint64_t t) {
+    return t == 0x80000014 ? (void *)f_80000014 : t == 0x80000024 ? (void *)f_80000024
+         : t == 0x80000040 ? (void *)f_80000040 : t == 0x80000048 ? (void *)f_80000048 : (void *)0;
+}
+static void go(Ctx *c, uint64_t t) { ((void (*)(Ctx *))a64_lookup(t))(c); }
+void a64_icall_site(Ctx *c, uint64_t t, uint64_t *site) { (void)site; go(c, t); }
+void a64_ijump_site(Ctx *c, uint64_t t, uint64_t *site) { (void)site; go(c, t); }
+static int bad;
+static void check(const char *what, void (*f)(Ctx *), uint64_t want) {
+    Ctx c; memset(&c, 0, sizeof c); c.x[8] = 0x80000014; c.x[16] = c.x[17] = 0xbad;   /* (the blr's register: the stub) */
+    f(&c);
+#ifndef SLIM   /* (which leaves out a store that no one reads) */
+    if (c.x[16] != 0x80000038) { printf("FAIL %s: x16 is not the slot\n", what); bad = 1; }
+#endif
+    if (c.x[0] != want) { printf("FAIL %s: x0 %d, not %d\n", what, (int)c.x[0], (int)want); bad = 1; }
+}
+static void all(uint64_t want) {
+    check("bl", f_80000000, want); check("b", f_80000008, want); check("blr", f_8000000c, want);
+    check("the stub, through a pointer", f_80000014, want);
+}
+int main(void) {
+    char *mem = mmap((void *)0x200080000000, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mem == MAP_FAILED) { puts("FAIL no memory"); return 1; }
+    uint64_t *slot = (uint64_t *)(mem + 0x38);
+    *slot = 0x80000024; all(1);    /* as the game was built: its own function */
+    *slot = 0x80000040; all(10);   /* the mod's */
+    *slot = 0x80000048; all(0x70); /* another of the mod's, which tells its slots apart by x16 (and reads x17) */
+    /* (and reached through a veneer that sets x17 alone: the x16 is its caller's) */
+    Ctx c; memset(&c, 0, sizeof c); c.x[16] = c.x[17] = 0xbad;
+    f_80000054(&c);
+    if (c.x[0] != 41 - 0x80000048ull + 0x80) { printf("FAIL a veneer: x0 %#llx\n", (unsigned long long)c.x[0]); bad = 1; }
+    *slot = 0x80000024; all(1);    /* and put back */
+    return bad;
+}
+"#;
+
+/// A mod's code module points an import slot of the game at a function of its own: every way through the stub goes there
+/// from then on, as on the console (#4410).
+#[test]
+fn with_a_mods_module_a_call_goes_where_the_import_slot_points() {
+    const ADD_X0_10: u32 = 0x9100_2800; // add x0, x0, #10
+    // (a bl, a b and a blr of the stub at +0x14; the game's function at +0x24, the slot at +0x38; the mod's at +0x40)
+    let words = [
+        0x9400_0005, // 0x00: bl #0x14
+        RET,
+        0x1400_0003, // 0x08: b #0xc
+        BLR_X8,      // 0x0c
+        RET,
+        0x9000_0010, // 0x14: adrp x16, the page
+        0xf940_1e11, // ldr x17, [x16, #0x38]
+        0x9100_e210, // add x16, x16, #0x38
+        0xd61f_0220, // br x17
+        ADD_X0_1,    // 0x24
+        RET,
+        0,
+        0,
+        0,
+        (BASE + 0x24) as u32, // 0x38
+        0,
+        ADD_X0_10, // 0x40
+        RET,
+        0xcb11_0200, // 0x48: sub x0, x16, x17
+        0x9102_0000, // add x0, x0, #0x80
+        RET,
+        0xd280_0530, // 0x54: mov x16, #41
+        0x9400_0002, // bl #8
+        RET,
+        0x9000_0011, // 0x60: a veneer: adrp x17, the page
+        0xf940_1e31, // ldr x17, [x17, #0x38]
+        0xd61f_0220, // br x17
+    ];
+    let mem: Vec<u8> = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+    let module = |name: &str, base: u64, size: u64| Module {
+        name: name.into(),
+        base,
+        size,
+        build_id: String::new(),
+        segments: vec![Segment { name: ".text".into(), addr: base, size }],
+    };
+    let modules = vec![module("main", BASE, 0x40), module("mod0.subsdk9", BASE + 0x40, 0x2c)];
+    let img = Image::new(BASE, mem, modules).unwrap();
+    let entries = [0u64, 8, 0xc, 0x14, 0x24, 0x40, 0x48, 0x54, 0x60].map(|e| BASE + e);
+    let mut p = cfg::discover(&img, cfg::Inputs { entries: entries.into(), ..Default::default() });
+    assert!(p.plt.contains_key(&(BASE + 0x14)), "a stub of its own");
+    // (a unit made with the callers going past the stub is not taken for one with them going through it)
+    let built = Plan { live_slots: false, ..p.clone() };
+    for (e, same) in [(0, false), (8, false), (0x14, false), (0x24, true)] {
+        let key = |p: &Plan| Program::new(&img, p, &NONE).inputs(BASE + e);
+        assert_eq!(key(&p) == key(&built), same, "{e:#x}: {}", key(&p));
+    }
+    // (a stub whose slot holds another stub goes to that one, which reads its own)
+    let mut chain = p.clone();
+    chain.plt.insert(BASE + 0x24, cfg::plan::Plt { target: BASE + 0x40, slot: BASE + 0x30 });
+    let f = lifted(&img, &chain, &NONE, BASE + 0x14).body;
+    assert!(f.to_string().contains(&format!("tail f_{:08x}", BASE + 0x24)), "{f}");
+    p.devirt.insert(BASE + 0xc, BASE + 0x14);
+    let opts = llvm::Options {
+        polls: false,
+        mark_bitmap: false,
+        dirty_pages: 4096,
+        memory_base: 0x2000_0000_0000,
+        ..llvm::Options::default()
+    };
+    for e in entries {
+        let text = lifted(&img, &p, &NONE, e).body.to_string();
+        let direct = format!("f_{:08x}", BASE + 0x24);
+        assert!(!text.contains(&direct) || e >= BASE + 0x14, "goes past the slot: {text}");
+    }
+    runs(&img, &p, &entries, opts, "import-slot", SLOT_HARNESS);
+}
+
+/// The functions at `entries` with the C program `c`, which finds nothing: as every register is stored where the state
+/// leaves a function, and as the build does it (LONGSHOT_SLIM's parts, with the functions' summaries).
+fn runs(img: &Image, p: &Plan, entries: &[u64], opts: llvm::Options, name: &str, c: &str) {
+    for slim in [llvm::Slim::default(), llvm::Slim::ON] {
+        let mut m = llvm::Module::new(llvm::Options { slim, ..opts });
+        let made = |&e: &u64| {
+            let mut f = lifted(img, p, &NONE, e).body;
+            passes::simplify(&mut f);
+            f.verify().unwrap();
+            f
+        };
+        let made: Vec<Function> = entries.iter().map(made).collect();
+        if slim.summaries {
+            let shapes = made.iter().map(|f| (f.entry, llvm::Shape::of(f, true))).collect();
+            m.set_summaries(llvm::summarize_all(&shapes, &BTreeMap::new()).into());
+        }
+        made.iter().for_each(|f| m.add(f, llvm::Runs::default()));
+        if cfg!(all(target_arch = "x86_64", target_os = "linux"))
+            && let Some(h) = Harness::new(&format!("{name}-{}", slim.summaries), c, &(m.finish(), Vec::new()))
+        {
+            h.run(&["-O1", "-pthread", if slim.summaries { "-DSLIM" } else { "-DPLAIN" }]);
+        }
+    }
+}
+
+/// The C harness of [`a_setjmp_owner_put_in_an_import_slot_has_its_longjmps_come_back`], before and after the game's own
+/// host/hos_setjmp.c. The guest's setjmp keeps X30 at X1, and its longjmp jumps back there with 1.
+const SETJMP_HARNESS: [&str; 2] = [
+    r#"
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
+typedef int32_t LONG;
+#define InterlockedIncrement(p) __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST)
+typedef pthread_rwlock_t SRWLOCK;
+#define SRWLOCK_INIT PTHREAD_RWLOCK_INITIALIZER
+#define AcquireSRWLockShared pthread_rwlock_rdlock
+#define ReleaseSRWLockShared pthread_rwlock_unlock
+#define AcquireSRWLockExclusive pthread_rwlock_wrlock
+#define ReleaseSRWLockExclusive pthread_rwlock_unlock
+#define hos_log(...) ((void)0)
+void a64_ijump_hook(Ctx *c, uint64_t target);
+"#,
+    r#"
+uint8_t a64_dirty[4096 + 4096 / 256];
+#define FNS(X) X(80000000) X(8000000c) X(80000014) X(80000024) X(80000030) X(80000038) X(80000040) X(80000048)     X(80000060) X(80000064) \
+    X(800000c0) X(800000cc) X(800000d0)
+#define DECLARE(a) void f_##a(Ctx *);
+FNS(DECLARE)
+void *a64_lookup(uint64_t t) {
+#define IS(a) if (t == 0x##a) return (void *)f_##a;
+    FNS(IS)
+    return 0;
+}
+void a64_icall(Ctx *c, uint64_t t) {
+    void (*f)(Ctx *) = (void (*)(Ctx *))a64_lookup(t);
+    if (f) { f(c); return; }
+    printf("FAIL a jump to %#llx\n", (unsigned long long)t); exit(1);
+}
+void a64_icall_site(Ctx *c, uint64_t t, uint64_t *site) { (void)site; a64_icall(c, t); }
+void a64_ijump_site(Ctx *c, uint64_t t, uint64_t *site) { (void)site; a64_ijump_hook(c, t); a64_icall(c, t); }
+static int traps, bad;
+void a64_trap(Ctx *c, uint64_t pc, uint32_t insn) {
+    (void)c;
+    if (pc == 0x80000020 && insn == 0xd61f0220) { traps++; return; }   /* (the stub's br) */
+    printf("FAIL the guest stopped at %#llx\n", (unsigned long long)pc); bad = 1;   /* (after its bl longjmp) */
+}
+static void check(const char *what, void (*f)(Ctx *), uint64_t want) {
+    Ctx c; memset(&c, 0, sizeof c); c.x[1] = 0x80000100; c.x[8] = 0x80000014; c.x[19] = 5;
+    f(&c);
+    if (c.x[0] != want) { printf("FAIL %s: x0 %d, not %d\n", what, (int)c.x[0], (int)want); bad = 1; }
+    if (hos_setjmp_depth(&c)) { printf("FAIL %s: a slot is left\n", what); bad = 1; }
+}
+int main(void) {
+    char *mem = mmap((void *)0x200080000000, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mem == MAP_FAILED) { puts("FAIL no memory"); return 1; }
+    uint64_t *slot = (uint64_t *)(mem + 0xf8);
+    /* (the function's own 5 in x19 + 7 once its longjmp came back, then the caller's + 100 once) */
+    *slot = BUILT; check("a bl, as built", f_80000000, BUILT_GIVES);
+    *slot = LATER; check("a bl", f_80000000, LATER_GIVES);
+    if (traps != TRAPS) { printf("FAIL %d traps\n", traps); bad = 1; }
+    if (!TRAPS) { check("a blr", f_8000000c, LATER_GIVES); check("the stub", f_80000014, LATER_GIVES - 100); }
+    if (!TRAPS) check("a b of a stub that is only branched into", f_800000c0, LATER_GIVES);
+    *slot = BUILT; check("put back", f_80000000, BUILT_GIVES);
+    return bad;
+}
+"#,
+];
+
+/// A function that calls setjmp put in an import slot as the game runs: its longjmps come back to it, in the frame of
+/// its own call, as those of the one the slot held at the build do, and of no other.
+#[test]
+fn a_setjmp_owner_put_in_an_import_slot_has_its_longjmps_come_back() {
+    const ADD_X0_100: u32 = 0x9101_9000; // add x0, x0, #100
+    // (an owner: bl setjmp; cbnz x0, #12; bl longjmp; udf; add x0, x19, #7; ret)
+    let owner = |at: u32| {
+        let bl = |from: u32, to: u32| 0x9400_0000 | (to.wrapping_sub(from) >> 2 & 0x3ff_ffff);
+        [bl(at, 0x30), 0xb500_0060, bl(at + 8, 0x38), 0, 0x9100_1e60, RET]
+    };
+    let mut words = vec![
+        0x9400_0005, // 0x00: bl #0x14
+        ADD_X0_100,
+        RET,
+        BLR_X8, // 0x0c
+        ADD_X0_100,
+    ];
+    words[4] = 0x17ff_fffd; // 0x10: b #-12 (the add at +4)
+    words.extend([
+        0x9000_0010, // 0x14: adrp x16, the page
+        0xf940_7e11, // ldr x17, [x16, #0xf8]
+        0x9103_e210, // add x16, x16, #0xf8
+        0xd61f_0220, // br x17
+        ADD_X0_1,    // 0x24: a plain function
+        RET,
+        0,
+        0xf900_003e, // 0x30: setjmp: str x30, [x1]
+        0x1400_0003, // b #12 (0x40)
+        0xf940_003e, // 0x38: longjmp: ldr x30, [x1]
+        0x1400_0003, // b #12 (0x48)
+        0xd280_0000, // 0x40: mov x0, #0
+        RET,
+        0xd280_0020, // 0x48: mov x0, #1
+        0xd61f_03c0, // br x30
+        0,
+        0,
+        0,
+        0,
+    ]);
+    words.extend(owner(0x60));
+    words.resize(0xc0 / 4, 0);
+    words.extend([
+        0x9400_0003, // 0xc0: bl #12
+        ADD_X0_100,
+        RET,
+        0x1400_0001, // 0xcc: b #4
+        0x9000_0010, // 0xd0: another stub of that slot, no call's target
+        0xf940_7e11,
+        0x9103_e210,
+        0xd61f_0220,
+    ]);
+    words.resize(0xf8 / 4, 0);
+    let module = |name: &str, base: u64, size: u64| Module {
+        name: name.into(),
+        base,
+        size,
+        build_id: String::new(),
+        segments: vec![Segment { name: ".text".into(), addr: base, size }],
+    };
+    let modules = |owner_is_mods: bool| {
+        let main = if owner_is_mods { 0x60 } else { 0x78 };
+        vec![module("main", BASE, main), module("mod0.subsdk9", BASE + main, 0x100 - main)]
+    };
+    let entries = [0u64, 0xc, 0x14, 0x24, 0x30, 0x38, 0x40, 0x48, 0x60, 0xc0, 0xcc].map(|e| BASE + e);
+    let names = std::collections::HashMap::from([(BASE + 0x30, "setjmp".to_string())]);
+    let opts = llvm::Options {
+        polls: false,
+        mark_bitmap: false,
+        dirty_pages: 4096,
+        memory_base: 0x2000_0000_0000,
+        ..llvm::Options::default()
+    };
+    // (the host's own code, without the headers the harness stands in for)
+    let host = include_str!("../../../../host/hos_setjmp.c");
+    let host: String = host.lines().filter(|l| !l.starts_with("#include")).map(|l| format!("{l}\n")).collect();
+    // (the owner a mod's, put in the slot later; the game's own, there as built, with the plain one put there later; and
+    // the game's own put there later, which the stub stops at)
+    for (name, mods, built, later, traps) in
+        [("mods", true, 0x24u32, 0x60u32, 0), ("built", false, 0x60, 0x24, 0), ("games", false, 0x24, 0x60, 1)]
+    {
+        let mut words = words.clone();
+        words.extend([BASE as u32 + built, 0]);
+        let mem: Vec<u8> = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+        let img = Image::new(BASE, mem, modules(mods)).unwrap();
+        let p =
+            cfg::discover(&img, cfg::Inputs { entries: entries.into(), names: names.clone(), ..Default::default() });
+        assert_eq!(p.setjmp_owners, BTreeMap::from([(BASE + 0x60, vec![BASE + 0x64])]));
+        assert_eq!((p.live_slots, p.mod_setjmp), (true, mods));
+        let key = |p: &Plan| Program::new(&img, p, &NONE).inputs(BASE + 0x14);
+        assert_ne!(key(&p), key(&Plan { mod_setjmp: !mods, ..p.clone() }), "the stub's code follows it");
+        assert_ne!(key(&p), key(&Plan { setjmp_owners: BTreeMap::new(), ..p.clone() }), "and the owners");
+        let gives = |at: u32| if at == 0x60 { if traps == 1 { 100 } else { 112 } } else { 101 };
+        let defines = format!(
+            "#define BUILT {:#x}\n#define LATER {:#x}\n#define BUILT_GIVES {}\n#define LATER_GIVES {}\n#define TRAPS \
+             {traps}\n",
+            BASE as u32 + built,
+            BASE as u32 + later,
+            gives(built),
+            gives(later)
+        );
+        let c = format!("{}{host}{defines}{}", SETJMP_HARNESS[0], SETJMP_HARNESS[1]);
+        let all: Vec<u64> = p.functions.keys().copied().collect();
+        runs(&img, &p, &all, opts, &format!("setjmp-slot-{name}"), &c);
+    }
 }
 
 #[test]
@@ -920,10 +1248,12 @@ fn a_split_function_runs_as_the_whole_one() {
     let (mut names, mut multi, mut most) = (Vec::new(), false, 0);
     for size in 1..=12 {
         let mut copy = whole.clone();
+        copy.hands_on_ip = true;
         copy.set_symbol(format!("t_split{size}"));
         let pieces = passes::split(copy, passes::SplitOptions { over: 1, piece: size });
         for f in &pieces {
             f.verify().unwrap_or_else(|e| panic!("{e}\n{f}"));
+            assert!(f.hands_on_ip, "a piece's jumps hand on what the whole function's do: {f}");
             m.add(f, llvm::Runs::default());
         }
         multi |= pieces.iter().any(|f| f.entries.len() > 1);

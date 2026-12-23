@@ -774,9 +774,10 @@ fn cut_functions(
     if !back.is_empty() {
         let within = |e: u64, of: fn(&str) -> bool| modules.iter().any(|m| of(&m.name) && m.text.contains(&e));
         cut.extend(back);
+        // (an import stub jumps through its slot, never to a part of a function cut in two)
+        let jumps = |e: &u64| !s.plan.plt.contains_key(e) && jumps(e);
         cut.extend(shapes.keys().filter(|e| within(**e, cfg::entries::is_mod_module) && jumps(e)));
-        let stub = |e: &&u64| within(**e, |n| n == "main") && !s.plan.plt.contains_key(e) && jumps(e);
-        cut.extend(loose.iter().filter(stub));
+        cut.extend(loose.iter().filter(|e| within(**e, |n| n == "main") && jumps(e)));
     }
     cut.retain(|e| shapes.contains_key(e));
     cut
@@ -911,7 +912,11 @@ impl Session {
         let hash = self.hashes[&entry];
         match &self.profile {
             Some(p) => {
-                llvm::Runs { hash, counts: p.function(entry, hash), cold: p.never_ran(&self.build, entry, hash) }
+                // (the profile is of a game whose callers went past the stubs: no record of one says nothing when they
+                // call it)
+                let called = self.plan.live_slots && self.plan.plt.contains_key(&entry);
+                let cold = !called && p.never_ran(&self.build, entry, hash);
+                llvm::Runs { hash, counts: p.function(entry, hash), cold }
             }
             None => llvm::Runs { hash, ..llvm::Runs::default() },
         }
@@ -1453,7 +1458,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         Some(p) => {
             let npdm =
                 files::Npdm::parse(&std::fs::read(p).at(p)?).map_err(|e| Error::format(p.display().to_string(), e))?;
-            out.push(("image.c".into(), files::image_c(&s.image, &npdm, &s.plan)));
+            out.push(("image.c".into(), files::image_c(&s.image, &npdm)));
         }
         None => {
             fsx::remove_file(&o.gen_dir.join("image.c"))?;

@@ -242,13 +242,21 @@ entry of the lift, which tail-calls it from the `B`. The build log says where
 the game's pointers) is found by that address, however far apart the code makes its two halves
 ([discovery](builder.md#the-whole-lift)).
 
-A module may point one of the game's import slots at a function of its own as it starts. The lift follows a slot as it
-builds the game where the stub that reads it is a function of its own (a `BL`'s target); a stub that is part of the
-function that branches into it reads its slot as the game runs. A change of a slot of the first kind would do nothing,
-and the mod would run half on, so the game is stopped with the mod named: `gen/image.c` lists those slots in a build
-with a mod's module (`bound_slot`), and `host/mod_slots.h` compares what they hold after each module's `DT_INIT` with
-what they held before the game's first instruction (a mod's patch may have the game's own start routines call its
-module), so before `nnMain` and before the game reads any save. A slot changed after the last of them is not caught.
+A module may point one of the game's import slots at a function of its own, as it starts or later. The lift follows a
+slot as it builds the game where the stub that reads it is a function of its own (a `BL`'s target), so its callers go
+straight to the function. In a build with a mod's module they call the stub instead, which reads its slot as the game
+runs: a direct jump while the slot holds what it held at the build, else a jump to the address in it, which finds in X16
+the slot's address, as on the console
+(`Plan::called` in `builder/crates/cfg/src/plan.rs`, `plt_stub` in `builder/crates/lift/src/lib.rs`). A stub that
+code only branches into (`B`) is part of each function that does, and reads its slot, in a build with no such module; in
+one with it, it is a function of its own like the others.
+
+The function in a slot may call `setjmp`. The stub takes the host's setjmp (`host/hos_setjmp.c`) for the function it finds
+there, so a `longjmp` made while that function runs comes back to it. A call through a pointer straight to a function that
+calls `setjmp` (a `BLR`, as a mod's function makes of the one it replaced) has no host setjmp, in any build. One case
+stops the game, at the stub's `BR`: a slot that a mod with no function that calls `setjmp` points at one of the game's
+own that does, and that it did not hold at the build. The stub is the game's, so the log's `FATAL:` line names no mod
+then. Following those too would have every call of an import store X19 to X28 in every build with a mod's module.
 
 Of two mods' modules of one name the later in the list loads; the earlier one's module and its mod's code patches are
 left out, with why. One the build cannot take is left out, with why: it is not a module the loader reads, its layout or

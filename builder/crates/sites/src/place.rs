@@ -33,7 +33,7 @@ pub enum Point {
         pc: u64,
     },
     /// In place of the instruction while the site is on. For a replaced `bl`, `callee` is the function it calls (past
-    /// PLT stubs), which the host's callback is told (`hos_site_callee`).
+    /// PLT stubs, or the stub: [`cfg::plan::Plan::called`]), which the host's callback is told (`hos_site_callee`).
     Replace {
         /// The instruction.
         pc: u64,
@@ -370,7 +370,8 @@ pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) ->
                             ));
                             continue;
                         }
-                        Some(callee)
+                        // (what the lift calls there: with a mod's code module the stub, which reads its slot)
+                        Some(lift.called(t))
                     }
                     _ => None,
                 };

@@ -84,6 +84,11 @@ pub struct Plan {
     pub table_reads: BTreeMap<u64, Vec<Range<u64>>>,
     /// The PLT stubs, by entry.
     pub plt: BTreeMap<u64, Plt>,
+    /// Whether the image has a mod's code module, which may point an import slot at a function of its own: the lifted
+    /// game then reads the stubs' slots as it runs ([`Plan::called`]).
+    pub live_slots: bool,
+    /// Whether one of [`Plan::setjmp_owners`] is a mod's own function, which an import slot may then hold.
+    pub mod_setjmp: bool,
     /// The functions that call `__setjmp`, with their calls' return addresses.
     pub setjmp_owners: BTreeMap<u64, Vec<u64>>,
     /// BLRs called directly when they go to their usual target.
@@ -100,6 +105,12 @@ impl Plan {
             }
         }
         t
+    }
+
+    /// The function the lifted code calls for a call of `t`: [`Plan::callee`], or with [`Plan::live_slots`] `t` itself, a
+    /// stub that reads its slot.
+    pub fn called(&self, t: u64) -> u64 {
+        if self.live_slots { t } else { self.callee(t) }
     }
 
     /// The functions the instruction at `pc` is lifted in (its own, and any whose body runs into it), by entry.

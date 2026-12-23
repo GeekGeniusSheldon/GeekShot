@@ -88,6 +88,11 @@ impl<'a> Lift<'a> {
         self.plan.callee(t)
     }
 
+    /// The function the lifted code calls for a call of `t` ([`Plan::called`]).
+    pub fn called(&self, t: u64) -> u64 {
+        self.plan.called(t)
+    }
+
     /// Whether control may enter at `addr` as a function of its own.
     pub fn is_entry(&self, addr: u64) -> bool {
         self.plan.entries.contains(&addr)

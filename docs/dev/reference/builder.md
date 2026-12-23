@@ -328,8 +328,9 @@ All of it is in gen/:
   hard-linked, for other work folders, by their last use within the cache's budget
   ([below](#the-stores-and-the-work-folder)).
 - Each function has a key of exactly what lifting it reads (`lift::Program::inputs`: its instructions and words, its
-  labels and tables, and of each address its code goes to whether that is an entry, where a PLT stub leads and the
-  setjmp owner there; its edits' key, `FunctionEdits::key`; its profile counts; for a function the mods' switches
+  labels and tables, and of each address its code goes to whether that is an entry, where a PLT stub leads (and
+  that it is called through its slot, with a mod's code module; such a stub's, all the setjmp owners) and the setjmp owner
+  there; its edits' key, `FunctionEdits::key`; its profile counts; for a function the mods' switches
   change, its switches and each version's inputs), and each unit a key of the lifter, the
   IR options and its functions' keys. A unit whose key is the one `units.txt` lists (with its file at its size, when
   the texts are kept) is not lifted again. A unit lifted again to the same text is not written again (its time kept), so the compile, which keys
@@ -424,7 +425,9 @@ smaller. What the game sees is the same; the host's diagnostics may see a regist
   the caller may read it after the call, or if it is SP, the link register or a system register; a return stores one
   only if a caller may read it. Where the other side of a call is not known (an indirect call or jump, an SVC, a host
   call with the context, an SDK function the host has in the game's place) the calling convention says what passes: not
-  X9 to X17, the flags or V16 to V31. A hook's callback reads the registers its site names besides.
+  X9 to X17, the flags or V16 to V31. But in a build with a mod's code module a jump through X16 or X17 (an import
+  stub's, a linker's veneer's) hands both on, so a direct caller stores them for a function that does. A hook's
+  callback reads the registers its site names besides.
   X19 to X28 and V8 to V15, which a callee gives back, stay in their function's variables over a guest call: the context
   holds none of them for the callee, whose save of one to its stack and load of it back are left out. The top of
   `sync.rs` has the rules, and what code that does not keep to the convention gets (setjmp and longjmp, a TLS
@@ -521,7 +524,7 @@ and only when its bytes change.
 | `units.txt` | A line per unit, most costly first: `<file> <compile cost> <bytes> <key> <content sha1> <functions>` (the cost in bytes of IR, a function's size plus its square over 1.4 MB; `-` for the content key of a unit whose text is not made yet, its cost and size estimated) | read by the compile: its order, and the start of each object's key |
 | `table.c` | `a64_fn_count`, `a64_fn_addr[]`, `a64_fn_ptr[]`: every function and hooked address, ascending (what `a64_lookup` searches); each hooked address's `f_<address>`, a tail call of its host function | one object |
 | `imports.c` | A stub for each hooked symbol `host/` does not define (it logs its first call and returns 0), and each NVN function routed to `nvn2_dispatch` | one object |
-| `image.c` | The boot constants `host/hos_main.c` reads (`a64_image`, an `A64Image`: the image's span, each module's segments as `svcQueryMemory` reports them, the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, the thread hooks, and with a mod's code module the import slots the lift followed) | one object |
+| `image.c` | The boot constants `host/hos_main.c` reads (`a64_image`, an `A64Image`: the image's span, each module's segments as `svcQueryMemory` reports them, the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, and the thread hooks) | one object |
 | `locations.c` | `a64_locations_resolved` (the runtime's `hos_locations_resolved` asks it through the module's table): the build's named locations (`game/sites/sites.toml`'s `[[location]]` tables, each one's entry for the build), names in name order with their addresses; none (NULL) for a build whose tables name none ([named locations](hooks.md#named-locations)) | one object |
 | `rt/a64.h`, `rt/a64_config.h` | The guest model: the context, guest memory, the page marks, the runtime's calls. The config is the lift ABI's fixed choices (the window's base, the marks' table, the GPU page bitmap, polls; `builder/rt/a64_config.h`, a lift asked for others refused), which the host is compiled with: `-I gen/rt`, and none of them defined on the command line | included by `host/` and `gpu/` |
 | `rt/a64_rt.c`, `rt/a64_fp.c` | The runtime ([below](#the-runtime)) | an object each, at `-O2` |

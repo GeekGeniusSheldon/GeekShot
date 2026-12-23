@@ -40,11 +40,21 @@ fn program_with(pc: u64, word: u32) -> Image {
 
 /// The program with each (pc, word) of `changes` in place of its word.
 fn program_with_words(changes: &[(u64, u32)]) -> Image {
-    program_with_table(changes, [0, 1, 2])
+    program_with_all(changes, [0, 1, 2], None)
+}
+
+/// As [`program_with_words`], with a second module of this name over the image's last bytes.
+fn program_with_module(changes: &[(u64, u32)], second: Option<&str>) -> Image {
+    program_with_all(changes, [0, 1, 2], second)
 }
 
 /// The program with each (pc, word) of `changes` in place of its word, and these entries in its table.
 fn program_with_table(changes: &[(u64, u32)], table: [u8; 3]) -> Image {
+    program_with_all(changes, table, None)
+}
+
+/// The program with those words changed, these entries in its table, and a second module of this name if any.
+fn program_with_all(changes: &[(u64, u32)], table: [u8; 3], second: Option<&str>) -> Image {
     let mut words: [(u64, u32); 18] = [
         (0x1000, 0x7100_081f),
         (0x1004, 0x5400_0168),
@@ -77,17 +87,25 @@ fn program_with_table(changes: &[(u64, u32)], table: [u8; 3]) -> Image {
     }
     mem[0x100..0x103].copy_from_slice(&table); // the table's entries (words from 1020)
     mem[0x108..0x110].copy_from_slice(&0x1040u64.to_le_bytes()); // the GOT slot
+    let main = if second.is_some() { 0x1f0 } else { 0x200 };
     let module = Module {
         name: "main".into(),
         base: BASE,
-        size: 0x200,
+        size: main,
         build_id: String::new(),
         segments: vec![
             Segment { name: ".text".into(), addr: 0x1000, size: 0x100 },
-            Segment { name: ".rodata".into(), addr: 0x1100, size: 0x100 },
+            Segment { name: ".rodata".into(), addr: 0x1100, size: main - 0x100 },
         ],
     };
-    Image::new(BASE, mem, vec![module]).unwrap()
+    let second = second.map(|name| Module {
+        name: name.into(),
+        base: BASE + main,
+        size: 0x200 - main,
+        build_id: String::new(),
+        segments: vec![Segment { name: ".rodata".into(), addr: BASE + main, size: 0x200 - main }],
+    });
+    Image::new(BASE, mem, std::iter::once(module).chain(second).collect()).unwrap()
 }
 
 fn inputs() -> Inputs {
@@ -119,6 +137,27 @@ fn finds_the_table_the_stub_and_the_setjmp_owner() {
     assert!(p.entries.contains(&0x102c));
     assert_eq!(p.functions[&0x102c].runs, vec![0x102c..0x1030]);
     assert_eq!(d.stats.counts.get("jt_bounded"), Some(&1));
+}
+
+#[test]
+fn a_stub_that_leaves_x16_elsewhere_than_its_slot_is_no_plt_stub() {
+    // `add x16, x16, #0x110` in place of #0x108: called, or with a mod's module only branched into (1030: b 1050),
+    // its own instructions are lifted, not a stub that leaves the slot's address in x16
+    for (word, stub) in [(0x9104_2210, true), (0x9104_4210, false)] {
+        let img = program_with(0x1058, word);
+        let mut d = Discovery::new(&img, inputs());
+        d.run();
+        assert_eq!(d.plan("image.bin".as_ref()).plt.contains_key(&0x1050), stub, "{word:x}, called");
+
+        let img = program_with_module(&[(0x1058, word), (0x1030, 0x1400_0008)], Some("mod0.subsdk9"));
+        let mut inp = inputs();
+        inp.entries.remove(&0x1050);
+        let mut d = Discovery::new(&img, inp);
+        d.run();
+        let p = d.plan("image.bin".as_ref());
+        assert_eq!((p.plt.contains_key(&0x1050), p.entries.contains(&0x1050)), (stub, stub), "{word:x}");
+        assert_eq!(p.functions[&0x1000].contains(0x1050), !stub, "{word:x}: a part of what branches there");
+    }
 }
 
 #[test]

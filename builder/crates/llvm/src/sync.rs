@@ -33,9 +33,11 @@
 //! With them, a return stores a dirty slot only when a caller may read it ([`Summary::returns`]), and an indirect call
 //! only what the calling convention passes ([`passed`]) or the caller may read after it. AAPCS64 leaves X9 to X17, the
 //! flags and V16 to V31 to neither side of a call: they are no argument and no result. That is trusted only where the
-//! other side is not known (an indirect call's callee, an indirect caller). A direct caller that does read one after its
-//! call (a callee with a convention of its own) is seen, and so is a function that reads one its caller left, which may
-//! be there to save it and give it back (a TLS descriptor's resolver): its return stores that one too.
+//! other side is not known (an indirect call's callee, an indirect caller), but for an import stub's jump to what a mod
+//! put in its slot, which is handed X16 and X17 ([`mir::Function::hands_on_ip`]), those of its direct caller too where
+//! it only jumps on. A direct caller that does read one after its call (a callee with a convention of its own) is seen,
+//! and so is a function that reads one its caller left, which may be there to save it and give it back (a TLS
+//! descriptor's resolver): its return stores that one too.
 //!
 //! With them too, X19 to X28 and V8 to V15 ([`own`]) stay in their function's slots over a guest call, which finds in
 //! the context whatever the last store left there, and leaves anything. A function's save of one to its stack, and
@@ -105,6 +107,12 @@ fn scratch() -> u128 {
     every() & !passed() & !own()
 }
 
+/// What `f`'s indirect jumps hand on to the code they go to besides what the calling convention passes
+/// ([`mir::Function::hands_on_ip`]): X16 and X17, or nothing.
+fn handed_on(f: &Function) -> u128 {
+    if f.hands_on_ip { Loc::X(16).bit() | Loc::X(17).bit() } else { 0 }
+}
+
 /// V16 to V31: a function whose own code reads them all may be there to save the registers ([`summarize_all`]).
 fn high_vectors() -> u128 {
     (16..=31).fold(0, |acc, n| acc | Loc::V(n).bit())
@@ -168,8 +176,8 @@ enum Out {
     Block(usize),
     Tail(u64),
     Return,
-    /// An indirect jump, to code that finds [`own`]'s as they are then.
-    Jump,
+    /// An indirect jump, to code that finds [`own`]'s as they are then, and that it hands these on to ([`handed_on`]).
+    Jump(u128),
     Unknown,
 }
 
@@ -255,7 +263,7 @@ impl Shape {
                     Term::Jump(e) => vec![out(e)],
                     Term::Branch { then, otherwise, .. } => vec![out(then), out(otherwise)],
                     Term::Switch { cases, .. } => cases.iter().map(|(_, e)| out(e)).chain([Out::Unknown]).collect(),
-                    Term::IndirectJump(_) => vec![Out::Jump],
+                    Term::IndirectJump(_) => vec![Out::Jump(handed_on(f))],
                     Term::Trap { .. } => vec![Out::Unknown],
                 };
                 (items, outs)
@@ -278,7 +286,7 @@ impl Shape {
 
     /// Whether it jumps to code not known here (a BR with no table).
     pub fn jumps(&self) -> bool {
-        self.blocks.iter().any(|(_, outs)| outs.iter().any(|o| matches!(o, Out::Jump)))
+        self.blocks.iter().any(|(_, outs)| outs.iter().any(|o| matches!(o, Out::Jump(_))))
     }
 
     /// This code or `other`: what a call of a function runs that has a wrapper, or a version for each state of the
@@ -329,7 +337,8 @@ impl Shape {
                             of(t) | returns
                         }
                         Out::Return => returns,
-                        Out::Jump | Out::Unknown => unknown | returns,
+                        Out::Jump(handed) => unknown | handed | returns,
+                        Out::Unknown => unknown | returns,
                     }
                 });
                 for item in items {
@@ -364,8 +373,9 @@ impl Shape {
     /// any way through it. A direct call or tail call reads what its callee's summary says (every location without one);
     /// any other point where the state leaves for code not known here (an indirect call or jump, an SVC, a host call with
     /// the context, a setjmp, a trap, a jump to no instruction) reads what a caller may pass it ([`passed`]): what the
-    /// function itself wrote before, it stores there. A host call reads the registers its callback is declared to read
-    /// too. A return reads nothing: what the caller reads after it, the caller's own sync takes care of.
+    /// function itself wrote before, it stores there. An indirect jump that hands X16 and X17 on reads them too
+    /// ([`handed_on`]), and a host call the registers its callback is declared to read. A return reads nothing: what the
+    /// caller reads after it, the caller's own sync takes care of.
     pub fn reads(&self, sums: &Summaries) -> u128 {
         let (read_in, saved) = self.read_in(sums, (passed(), 0), 0, |_, _| {});
         self.starts.iter().fold(saved, |acc, &b| acc | read_in[b])
@@ -402,7 +412,7 @@ impl Shape {
                         work.push(s);
                     }
                     Out::Tail(t) => changes = of(t).map(|more| changes.unwrap_or(0) | other | more).or(changes),
-                    Out::Return | Out::Jump => changes = Some(changes.unwrap_or(0) | other),
+                    Out::Return | Out::Jump(_) => changes = Some(changes.unwrap_or(0) | other),
                     Out::Block(_) | Out::Unknown => {}
                 }
             }
@@ -765,7 +775,9 @@ fn leaves(f: &Function, b: usize, sums: &Summaries) -> u128 {
         Term::Jump(_) | Term::Branch { .. } => 0,
         // (a switch's value that no case names: a jump to code not known here)
         Term::Switch { .. } => passed() | returns,
-        Term::IndirectJump(_) => passed() | returns | sums.get(&f.entry).map_or(u128::MAX, |s| s.changes),
+        Term::IndirectJump(_) => {
+            passed() | handed_on(f) | returns | sums.get(&f.entry).map_or(u128::MAX, |s| s.changes)
+        }
         Term::Trap { .. } => !own(),
     };
     term.edges().iter().fold(left, |acc, e| {

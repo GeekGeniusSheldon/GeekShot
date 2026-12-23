@@ -529,32 +529,6 @@ fn a_stop_in_a_mod_s_code_names_the_mod() {
     assert_eq!(facts(&[&said]).stopped_in_mod, "");
 }
 
-/// A mod's code module that replaces the game's functions where the build does not follow it (host/hos_main.c,
-/// `mod_slots_stop`): a start that failed, the mod named, and no crash to report.
-#[test]
-fn a_mod_the_start_was_stopped_for_is_named() {
-    let line = |module: &str| {
-        format!(
-            "[hos MainThread] [error] mods: not started: functions of the game are replaced in a way Longshot does not \
-             support (17 import slot(s) the build has already followed, the first at 0x84cdf6b0), {module}"
-        )
-    };
-    // (a clean end leaves no record)
-    let none = Record::default();
-    let f = facts(&[&line("in the code module subsdk9 of the mod \"local/My \"best\" mod\"")]);
-    let (verdict, cause) = v(&none, &f, Some(1));
-    assert_eq!((verdict, &cause), (Verdict::Start, &Cause::ModRefused("local/My \"best\" mod".into())));
-    let text = cause.text();
-    assert!(
-        text.starts_with("The mod \"My \"best\" mod\" replaces functions") && text.contains("Turn the mod off"),
-        "{text}"
-    );
-    // (the slot points into no mod's module, or the build's list is missing: no mod named)
-    let (verdict, cause) = v(&none, &facts(&[&line("after the start routine of main")]), Some(1));
-    assert_eq!((verdict, &cause), (Verdict::Start, &Cause::ModRefused(String::new())));
-    assert!(cause.text().starts_with("One of your mods replaces functions"), "{}", cause.text());
-}
-
 #[test]
 fn a_normal_exit_is_no_crash() {
     let none = Record::default();

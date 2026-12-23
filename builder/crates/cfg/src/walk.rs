@@ -122,8 +122,21 @@ impl<'a> Discovery<'a> {
         }
     }
 
+    /// The mods' code modules in the image.
+    fn mods(&self) -> impl Iterator<Item = &'a image::Module> + use<'a> {
+        self.image.modules().iter().filter(|m| crate::entries::is_mod_module(&m.name))
+    }
+
     /// The discovery: every entry walked, the missed tables tried again, the PLT stubs and the setjmp owners.
     pub fn run(&mut self) {
+        if self.mods().next().is_some() {
+            // (every stub a function of its own, one that is only branched into too, not a part of each function that
+            // branches there: it reads its slot, and takes the host setjmp of what it finds there, in one way)
+            let code = self.image.code().iter().flat_map(|r| r.clone().step_by(4));
+            let stubs: Vec<u64> = code.filter(|&pc| self.plt_target(pc).is_some()).collect();
+            self.entries.extend(&stubs);
+            self.entry_order.extend(stubs);
+        }
         let order: Vec<u64> = self.entry_order.iter().copied().filter(|e| !self.hooks.contains_key(e)).collect();
         for e in order {
             let w = self.walk(e);
@@ -264,8 +277,9 @@ impl<'a> Discovery<'a> {
         (lo, hi)
     }
 
-    /// A PLT stub at `e` (adrp x16 / ldr x17, [x16, #off] / add x16 / br x17): its target, read from the relocated
-    /// GOT, when that target is an entry.
+    /// A PLT stub at `e` (adrp x16 / ldr x17, [x16, #off] / add x16, x16, #off / br x17): its target, read from the
+    /// relocated GOT, when that target is an entry. One whose two offsets differ is none: it leaves X16 at another
+    /// address than its slot's, where the lift of a stub puts the slot's.
     fn plt_target(&self, e: u64) -> Option<crate::plan::Plt> {
         let w = |k: u64| self.image.word(e + 4 * k);
         let (w0, w1, w2, w3) = (w(0)?, w(1)?, w(2)?, w(3)?);
@@ -276,7 +290,11 @@ impl<'a> Discovery<'a> {
         {
             return None;
         }
-        let slot = adrp(w0, e)?.wrapping_add(u64::from((w1 >> 10) & 0xfff) * 8);
+        let (offset, added) = (u64::from((w1 >> 10) & 0xfff) * 8, u64::from((w2 >> 10) & 0xfff));
+        if added != offset {
+            return None;
+        }
+        let slot = adrp(w0, e)?.wrapping_add(offset);
         let target = self.image.u64(slot)?;
         self.entries.contains(&target).then_some(crate::plan::Plt { target, slot })
     }
@@ -375,6 +393,8 @@ impl<'a> Discovery<'a> {
             jump_tables: self.jt.iter().map(|(k, v)| (*k, v.clone())).collect(),
             table_reads: self.table_reads.clone(),
             plt: self.plt.clone(),
+            live_slots: self.mods().next().is_some(),
+            mod_setjmp: self.setjmp_owners.keys().any(|e| self.mods().any(|m| (m.base..m.base + m.size).contains(e))),
             setjmp_owners: self.setjmp_owners.clone(),
             ..crate::plan::Plan::default()
         }

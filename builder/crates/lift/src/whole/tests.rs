@@ -735,6 +735,65 @@ fn a_function_a_switch_changes_keeps_the_counts_of_a_profile_of_the_game_s_own_c
 }
 
 #[test]
+fn a_stub_called_only_with_a_mods_module_is_not_cold_for_want_of_a_record() {
+    // (f0: bl STUB; ret. The stub's slot holds f1; the profile was played where f0 called f1 past the stub)
+    let (stub, slot) = (BASE + 0x40, BASE + 0x80);
+    let unit_of_stub = |second_module: &str| {
+        let dir = scratch(&format!("stub-profile-{second_module}"));
+        let mut o = options(&dir);
+        o.entries.insert(F1);
+        let mut mem = std::fs::read(o.image.join("image.bin")).unwrap();
+        mem.resize(0x2000, 0);
+        for (pc, w) in [
+            (F0, 0x9400_0000 | ((stub - F0) / 4) as u32),
+            (F0 + 4, 0xd65f_03c0),
+            (F1 + 4, 0xd65f_03c0),
+            (stub, 0x9000_0010),      // adrp x16, the page
+            (stub + 4, 0xf940_4211),  // ldr x17, [x16, #0x80]
+            (stub + 8, 0x9102_0210),  // add x16, x16, #0x80
+            (stub + 12, 0xd61f_0220), // br x17
+            (slot, F1 as u32),
+            (BASE + 0x1004, 0x200), // (the second module's MOD0)
+            (BASE + 0x1204, 0x20),
+        ] {
+            put(&mut mem, pc, &w.to_le_bytes());
+        }
+        put(&mut mem, BASE + 0x1200, b"MOD0");
+        std::fs::write(o.image.join("image.bin"), &mem).unwrap();
+        let json = std::fs::read_to_string(o.image.join("image.json")).unwrap();
+        let end = format!("\"end\": {}", BASE + 0x1000);
+        assert!(json.contains(&end) && json.contains("}],\n            \"hooks\""), "{json}");
+        let more = format!(
+            "}}, {{\"name\": \"{second_module}\", \"base\": {0}, \"size\": 4096, \"build_id\": \"\", \"init\": 0, \
+             \"segments\": [{{\"name\": \".text\", \"addr\": {0}, \"size\": 256}}]}}],\n            \"hooks\"",
+            BASE + 0x1000
+        );
+        let json = json.replace(&end, &format!("\"end\": {}", BASE + 0x2000));
+        std::fs::write(o.image.join("image.json"), json.replace("}],\n            \"hooks\"", &more)).unwrap();
+        let image = image::Image::load(&o.image).unwrap();
+        let plan = discover(&o, &image).unwrap();
+        assert!(plan.plt.contains_key(&stub), "a stub of its own");
+        let p = dir.join("guest.profile");
+        let ran = |e: u64| {
+            let hash = profile::code_hash(plan.functions[&e].pcs().map(|pc| image.insn(pc).unwrap_or(0)));
+            format!("f {e:x} {hash:x} 4242\nb {e:x} 4242\n")
+        };
+        std::fs::write(&p, format!("longshot-guest-profile 1 build {BUILD}\n{}{}", ran(F0), ran(F1))).unwrap();
+        o.profiling = Profiling::Use { path: p, share: 1.0, max: 10 };
+        run(&o, &quiet()).unwrap();
+        let unit = std::fs::read_dir(&o.gen_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|n| n.ends_with(&format!("{stub:08x}.ll")))
+            .expect("the stub's unit");
+        let _ = std::fs::remove_dir_all(&dir);
+        unit
+    };
+    assert!(unit_of_stub("subsdk0").starts_with("lifted_cold_"), "no one calls it: it never runs");
+    assert_eq!(unit_of_stub("mod0.subsdk9"), format!("lifted_{stub:08x}.ll"), "f0 calls it");
+}
+
+#[test]
 fn the_switch_table_is_read_as_the_lift_needs_it() {
     let t = "# x\nswitch\t0\ta\nswitch\t1\tb\nwrite\t10\taa\tgame\nwrite\t10\t01\t0\nwrite\t10\t02\t1\n\
              write\t20\t00\tgame\nwrite\t20\t05\talways\n";

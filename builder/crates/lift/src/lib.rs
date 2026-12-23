@@ -6,8 +6,9 @@
 //!   where code resumes after an instruction that does not fall through;
 //! - control reaching an address of the function that is no other function's entry (or is its own) goes to that
 //!   block, polling first when it goes back (to an address at or below the branch's: a back edge);
-//!   reaching another entry is a tail call of it (through any PLT stubs: the function they jump to); reaching
-//!   anything else stops the guest there;
+//!   reaching another entry is a tail call of it (through any PLT stubs: the function they jump to; in an image with a
+//!   mod's code module the stub itself, which reads its slot: [`Plan::called`]); reaching anything else stops the guest
+//!   there;
 //! - BL and BLR write X30 first (BLR reads its target before), and call; RET returns; a BR with a recovered table is a
 //!   switch over it, any other BR an indirect jump; SVC calls the host and goes on;
 //! - an instruction that does not decode, that the semantics call undefined, or that they do not cover yet (the
@@ -155,7 +156,7 @@ impl<'a> Program<'a> {
             return Ok(Lifted { body, wrapper: None, unsupported });
         }
         if let Some(stub) = self.plan.plt.get(&entry) {
-            return Ok(Lifted { body: self.plt_stub(entry, stub), wrapper: None, unsupported: Vec::new() });
+            return Ok(Lifted { body: self.plt_stub(entry, stub)?, wrapper: None, unsupported: Vec::new() });
         }
         let edits = self.edits.get(&entry);
         let (mut body, unsupported) = Builder::new(self, entry, func, edits).build()?;
@@ -170,7 +171,8 @@ impl<'a> Program<'a> {
     /// and words, its labels, its jump tables and devirtualised calls, and of each address its code or its edits' code
     /// may go to (a branch's, a call's, a table's target, the next instruction, an edit's goto or label) whether that
     /// is an entry, the function a call there
-    /// reaches through the PLT, and that function's setjmp return addresses; a PLT stub's record. Two functions with
+    /// reaches through the PLT, whether it goes there past the stub or through it, and that function's setjmp return
+    /// addresses; a PLT stub's record. Two functions with
     /// the same text lift to the same IR, so a function's key is this text's hash, and a change elsewhere in the
     /// program (another function's code, an entry far away) leaves it as it was.
     pub fn inputs(&self, entry: u64) -> String {
@@ -187,6 +189,9 @@ impl<'a> Program<'a> {
                 .filter(|_| self.version.is_none())
                 .map(|p| (p.target, p.slot, self.callee(p.target)))
         });
+        if self.plan.live_slots && self.plan.plt.contains_key(&entry) {
+            let _ = write!(s, " live setjmp={}:{:x?}", self.plan.mod_setjmp, self.plan.setjmp_owners);
+        }
         let mut targets = BTreeSet::new();
         for pc in func.pcs() {
             let w = self.word(pc);
@@ -200,6 +205,8 @@ impl<'a> Program<'a> {
                     if let Some(t) = self.jump_table(pc) {
                         let _ = write!(s, " jt={t:x?}");
                         targets.extend(t.iter().copied());
+                    } else if self.plan.live_slots {
+                        s.push_str(":live");
                     }
                 }
                 Some(Flow::CallReg) => {
@@ -222,21 +229,70 @@ impl<'a> Program<'a> {
                 let owned = self.plan.setjmp_owners.get(&callee);
                 let called = u8::from(self.plan.entries.contains(&callee));
                 let _ = write!(s, " ->{t:x}:{}:{callee:x}:{called}:{owned:x?}", u8::from(entry));
+                if self.plan.called(t) != callee {
+                    s.push_str(":live");
+                }
             }
         }
         s
     }
 
-    /// A PLT stub reached indirectly: X16 its GOT slot, X17 its target, as the stub leaves them, then its target.
-    fn plt_stub(&self, entry: u64, stub: &cfg::plan::Plt) -> Function {
+    /// A PLT stub: X16 its GOT slot, X17 its target, as the stub leaves them, then its target. With
+    /// [`Plan::live_slots`] the target is what the slot holds as the game runs: a direct jump while that is the function
+    /// it held at the build, else one to the address, which finds X16 and X17 as the stub left them.
+    ///
+    /// Such a stub takes the host setjmp of a setjmp owner in the caller's place, since only it knows which function it
+    /// goes to: the host's slot is let go when the owner returns, wherever it was taken, so the stub's frame lasts as
+    /// long as a caller's. A stub that may do so is passed X19 to X28 by all its callers, so without a mod's own owner
+    /// ([`cfg::plan::Plan::mod_setjmp`]) it does for the one its slot held at the build alone, and stops the guest at its
+    /// BR where the slot holds another of the game's.
+    fn plt_stub(&self, entry: u64, stub: &cfg::plan::Plt) -> Result<Function, Skip> {
         let mut f = Function::new(entry);
         let b = f.start;
         let slot = f.push(b, Op::Const { ty: Type::I64, value: u128::from(stub.slot) });
         f.push(b, Op::Set(Loc::X(16), slot));
-        let target = f.push(b, Op::Const { ty: Type::I64, value: u128::from(stub.target) });
+        let built = f.push(b, Op::Const { ty: Type::I64, value: u128::from(stub.target) });
+        let direct = Edge::new(Dest::Tail(self.plan.called(stub.target)), false);
+        if !self.plan.live_slots {
+            f.push(b, Op::Set(Loc::X(17), built));
+            f.terminate(b, Term::Jump(direct));
+            return Ok(f);
+        }
+        f.hands_on_ip = true;
+        let target = f.push(b, Op::Load { ty: Type::I64, addr: slot, order: None });
         f.push(b, Op::Set(Loc::X(17), target));
-        f.terminate(b, Term::Jump(Edge::new(Dest::Tail(self.callee(stub.target)), false)));
-        f
+        // (what it held at the build first: nearly always so)
+        let owners = &self.plan.setjmp_owners;
+        let others = owners.keys().copied().filter(|&e| e != stub.target);
+        let mut at = b;
+        for address in std::iter::once(stub.target).chain(others) {
+            let then = match owners.get(&address) {
+                None => direct,
+                Some(owned) => {
+                    let is = f.add_block_of(entry, BlockOrigin::Edit);
+                    if self.plan.mod_setjmp || address == self.callee(entry) {
+                        let rets =
+                            setjmp_rets(owned).ok_or(Skip::SetjmpReturns { owner: address, count: owned.len() })?;
+                        f.push(is, Op::SetjmpCall { target: address, rets });
+                        f.terminate(is, Term::Return);
+                    } else {
+                        f.terminate(is, Term::Trap { pc: entry + 12, word: self.word(entry + 12) });
+                    }
+                    Edge::new(Dest::Block(is), false)
+                }
+            };
+            let next = f.add_block_of(entry, BlockOrigin::Edit);
+            let target = f.push(at, Op::Get(Loc::X(17)));
+            let address = f.push(at, Op::Const { ty: Type::I64, value: u128::from(address) });
+            let cond = f.push(at, Op::Cmp(Pred::Eq, target, address));
+            // (the test is the lift's, not the guest's: no branch of a profile's)
+            f.set_guest_term(at, false);
+            f.terminate(at, Term::Branch { cond, then, otherwise: Edge::new(Dest::Block(next), false) });
+            at = next;
+        }
+        let target = f.push(at, Op::Get(Loc::X(17)));
+        f.terminate(at, Term::IndirectJump(target));
+        Ok(f)
     }
 }
 
@@ -355,7 +411,7 @@ impl<'p, 'a> Builder<'p, 'a> {
             let b = self.blocks[&t];
             Edge::new(Dest::Block(b), t <= from)
         } else if entries.contains(&t) {
-            Edge::new(Dest::Tail(self.program.callee(t)), false)
+            Edge::new(Dest::Tail(self.program.plan.called(t)), false)
         } else {
             Edge::new(Dest::BadTarget(t), false)
         }
@@ -485,16 +541,18 @@ impl<'p, 'a> Builder<'p, 'a> {
                 }
             }
             Flow::Call { offset } => {
-                let t = self.program.callee(pc.wrapping_add(offset as u64));
-                if entries.contains(&t) {
+                let t = pc.wrapping_add(offset as u64);
+                let (target, callee) = (self.program.plan.called(t), self.program.callee(t));
+                if entries.contains(&callee) {
                     self.set_link(b, pc);
-                    match self.program.plan.setjmp_owners.get(&t) {
+                    // (a stub that reads its slot takes the host setjmp itself, of the owner it finds there)
+                    match self.program.plan.setjmp_owners.get(&target) {
                         Some(owned) => {
                             let rets =
-                                setjmp_rets(owned).ok_or(Skip::SetjmpReturns { owner: t, count: owned.len() })?;
-                            self.f.push(b, Op::SetjmpCall { target: t, rets })
+                                setjmp_rets(owned).ok_or(Skip::SetjmpReturns { owner: target, count: owned.len() })?;
+                            self.f.push(b, Op::SetjmpCall { target, rets })
                         }
-                        None => self.f.push(b, Op::Call { target: t }),
+                        None => self.f.push(b, Op::Call { target }),
                     };
                 } else {
                     self.f.terminate(b, Term::Trap { pc, word });
@@ -505,10 +563,11 @@ impl<'p, 'a> Builder<'p, 'a> {
                 let target = sem::Sem::new(&mut self.f, b, pc).x(rn);
                 self.set_link(b, pc);
                 // (the register is compared with the usual address as the guest holds it, a PLT stub's or a
-                // function's; the call goes to the function it leads to)
+                // function's; the call goes to the function it leads to, or to a stub that reads its slot)
                 let usual = self.program.plan.devirt.get(&pc).copied().and_then(|address| {
                     let callee = self.program.callee(address);
-                    entries.contains(&callee).then_some(mir::Usual { address, callee })
+                    let callee_is_ours = entries.contains(&callee);
+                    callee_is_ours.then(|| mir::Usual { address, callee: self.program.plan.called(address) })
                 });
                 self.f.push(b, Op::CallIndirect { target, usual });
             }
@@ -521,7 +580,11 @@ impl<'p, 'a> Builder<'p, 'a> {
                         let cases = distinct.into_iter().map(|t| (t, self.transfer(pc, t))).collect();
                         Term::Switch { value, cases }
                     }
-                    None => Term::IndirectJump(value),
+                    None => {
+                        // (a stub of another shape than [`cfg::plan::Plt`]'s, part of the function that branches into it)
+                        self.f.hands_on_ip |= self.program.plan.live_slots && matches!(rn.0, 16 | 17);
+                        Term::IndirectJump(value)
+                    }
                 };
                 self.f.terminate(b, term);
             }

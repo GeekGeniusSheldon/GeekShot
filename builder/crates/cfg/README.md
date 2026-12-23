@@ -11,8 +11,10 @@ addresses become entries of their own.
 - [`src/plan.rs`](src/plan.rs): the plan, plain data that the function builder (`lift`), the hook sites (`sites`) and
   the edits build from. `Plan`: the image it was found in, the code ranges, the entries, the host's hooks, the
   `functions` by entry, the `jump_tables` by BR address, the `plt` stubs, the `setjmp_owners` and the devirtualised
-  calls (`devirt`); `Plan::callee` follows PLT stubs to the function they jump to, `holders` and `function_at` say
-  which functions hold an address. `Function`: an entry's instructions as runs of consecutive addresses (`runs`) and
+  calls (`devirt`); `Plan::callee` follows PLT stubs to the function they jump to, `called` says what the
+  lifted code calls for one (the stub itself in an image with a mod's code module: `live_slots`; `mod_setjmp` says
+  that module has a setjmp owner), `holders` and `function_at` say which functions hold an address.
+  `Function`: an entry's instructions as runs of consecutive addresses (`runs`) and
   its labels, the branch targets inside it (`from_pcs` makes the runs; `pcs`, `contains`, `len` read them). `Plt`: a
   stub's target and the GOT slot it reads.
 - [`src/entries.rs`](src/entries.rs): where discovery starts. `inputs(&image)` gathers the entry candidates of every

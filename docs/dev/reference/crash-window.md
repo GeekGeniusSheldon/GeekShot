@@ -61,9 +61,7 @@ no window. Crash records and logs themselves are covered in [developing](../deve
    One cause is newer than that window: a stop at an address in a mod's code module (`exefs/subsdk<n>`, built into the
    game) names the mod. The game finds the module in the build's list, `exefs_modules.txt`, by the base and size it
    gives (`host/mod_module.h`), and ends its `FATAL:` line with `, in the code module <file> of the mod "<name>"`;
-   `facts.rs` reads the name from that line, ahead of the game's own causes. Any other address is said as before. A start
-   the host stopped because of a mod's module (`mods: not started:`, [import slots](mods.md#not-part-of-the-contract))
-   is a start that failed, with the mod named the same way.
+   `facts.rs` reads the name from that line, ahead of the game's own causes. Any other address is said as before.
 5. What it shows depends on `--output`:
    - none, a person looking: the crash window.
    - `text`: what happened, and the record's path.
@@ -146,5 +144,4 @@ with it.
 - `host/tests/crash/record.cpp`: the game's half (host/hos_crash_record.c) in a tiny child that faults, fails or is
   killed, started and read by the builder's own code (`crash`'s `record_child` example), its records checked.
 - `host/tests/crash/mod_module.c`: which mod's code module an address is in, from the build's list.
-- `host/tests/game/mod_slots.c`: which import slots a mod changed as the game starts.
 - `host/tests/crash/wiring.toml`: the game has no crash helper or window any more.

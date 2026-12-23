@@ -713,6 +713,12 @@ fn allow_jump_and_a_replaced_call() {
     assert_eq!(p.sites[0].point, Point::Allow { pc: F + 0xc });
     assert_eq!(p.sites[1].point, Point::Jump { pc: F + 8, to: F + 0x14 });
     assert_eq!(p.sites[2].point, Point::Replace { pc: F + 0x10, callee: Some(H) });
+    let mut live =
+        Fx::new().func(F, &body).body(0x8000_1100, &[F + 8, F + 0x14, F + 0x18]).plt(0x8000_2000, H).entry(H);
+    live.plan.live_slots = true;
+    let point = &placed(&texts, &live, &found).unwrap().sites[2].point;
+    let stub = Point::Replace { pc: F + 0x10, callee: Some(0x8000_2000) };
+    assert_eq!(*point, stub, "with a mod's code module, the stub, which reads its slot");
     assert!(p.labels[&F].contains(&(F + 0x14)), "the jump's target is a label of the function");
     assert!(p.labels[&0x8000_1100].contains(&(F + 0x14)), "and of the other function the code is lifted in");
     let e =

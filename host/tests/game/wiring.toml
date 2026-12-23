@@ -46,36 +46,3 @@ file = "builder/crates/build-driver/src/play.rs"
 has = ["pub const PROFILE_VAR: &str = launcher_profile::SWITCH;", "pub const SAVES: &str = launcher_profile::SAVES;",
        "pub const SETTINGS: &str = launcher_profile::SETTINGS;", "pub const PROFILE_FILE: &str = launcher_profile::FILE;"]
 why = "the profile's names are launcher-profile's"
-
-# (a mod's code module that changes import slots the lift followed: stopped after its start routine, before nnMain)
-[[rule]]
-file = "host/hos_main.c"
-has = ['''
-        call_guest(c, im->module_init[i], sp, what);
-        if (slots) mod_slots_stop(im, i, slots);
-''', "hos_mod_module_at(G64(first), module, sizeof module);", "    if (!n) return;\n", '"mods: not started: ', '''
-    hos_log_flush();
-    void hos_crash_clean_end(void);
-    hos_crash_clean_end();
-    ExitProcess(1);
-}
-
-/* (longshot) The user folder''']
-why = "the slots are checked after every module's start routine, so before a save is read, and the start ends as a failed one"
-
-# (a mod's patch may have a start routine of the game's own change a slot, before the mod's module starts)
-[[rule]]
-file = "host/hos_main.c"
-has = ['''
-        hos_mod_slots_keep(im->bound_slot, im->bound_count, slots);
-    }
-    /* nn::init::Start's order (sdk+0xfa060), with rtld's three callbacks done here: f1 only marks rtld initialized,
-       f2 is every module's DT_INIT, f3 the DT_FINIs (not needed: we never return from nnMain to unload). */
-    call_guest(c, im->entry_init_libc0, sp, "_init_libc0");
-''']
-why = "what the slots hold is kept before the game's first instruction"
-
-[[rule]]
-file = "builder/crates/crash/src/facts.rs"
-has = ['after("] mods: not started: ")']
-why = "the crash window reads host/hos_main.c's line: without it the game would close with no word"

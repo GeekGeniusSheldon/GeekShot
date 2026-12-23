@@ -165,6 +165,7 @@ fn trampoline(f: &Function, base: &str, piece: u32, entry: u32) -> Function {
     }
     t.wrapper = true;
     t.as_written = f.as_written;
+    t.hands_on_ip = f.hands_on_ip;
     t.pieces = Some(Pieces { base: base.to_string(), index: 0 });
     let b = t.start;
     t.terminate(b, Term::Jump(Edge::new(Dest::Piece { piece, entry }, false)));
@@ -182,6 +183,7 @@ fn piece(
 ) -> Function {
     let mut g = Function::new(f.entry);
     g.as_written = f.as_written;
+    g.hands_on_ip = f.hands_on_ip;
     g.set_symbol(Pieces::symbol(base, p));
     g.pieces = Some(Pieces { base: base.to_string(), index: p });
     for (_, h) in f.helpers() {

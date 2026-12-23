@@ -160,8 +160,7 @@ uint32_t a64_far_count(void);   /* how many far host functions have a module-loc
 /* ---- the game module: what the lift made for one game build, with the lift runtime, loaded by the runtime ------ */
 /* The image's boot constants (gen/image.c, the lift's): its span, each module's segments as svcQueryMemory reports
    them, each module's DT_INIT in load order, the entry points, the main thread's stack, priority and core, main's
-   build id and extent, the SDK thread entry's hooks; in a build with a mod's code module, the import slots of the game
-   the lift followed */
+   build id and extent, the SDK thread entry's hooks */
 typedef struct A64Image {
     uint64_t image_base, image_end;
     uint64_t main_stack_size;
@@ -181,19 +180,15 @@ typedef struct A64Image {
     int32_t region_count;
     const uint64_t *region_addr, *region_size;
     const unsigned char *region_perm;
-    /* the import slots of the game's modules whose stubs the lift bound to what they held at the build, ascending
-       (host/mod_slots.h): only in a build with a mod's code module, 0 of them in any other */
-    int32_t bound_count;
-    const uint64_t *bound_slot;
 } A64Image;
 
 /* The module's one export, ls_game_module(A64_MODULE_ABI): this table, or NULL for an ABI it does not speak. The
    runtime reads it once at load (host/game_module.c); nothing in it is hot. A64_MODULE_ABI changes with the table's
    layout and with anything else the runtime and the module must agree on that a64_config.h does not hold (A64Image's
    layout among it: the region table above). */
-#define A64_MODULE_ABI 5   /* (3: the marks' table holds their summary after them, A64_DIRTY_BYTES; 4: a guest call from
+#define A64_MODULE_ABI 6   /* (3: the marks' table holds their summary after them, A64_DIRTY_BYTES; 4: a guest call from
                               the host gives X19 to X28 and V8 to V15 back, hos_own, which the lifted code counts on;
-                              5: A64Image's bound_slot) */
+                              5: A64Image's bound_slot; 6: without it) */
 typedef struct A64Module {
     uint32_t abi, size;                  /* A64_MODULE_ABI, sizeof(A64Module) */
     A64Fn (*lookup)(uint64_t addr);

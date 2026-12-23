@@ -265,24 +265,11 @@ impl Npdm {
     }
 }
 
-/// The import slots of the game's own modules whose stub is a function of its own: its callers go straight to the
-/// function the slot held as the game was built ([`Plan::callee`]), so what a mod's module writes there as it starts is
-/// ignored by them, and the host stops such a mod (host/mod_slots.h). Empty with no mod's module.
-fn bound_slots(image: &Image, plan: &Plan) -> BTreeSet<u64> {
-    let is_mod = |m: &image::Module| cfg::entries::is_mod_module(&m.name);
-    if !image.modules().iter().any(is_mod) {
-        return BTreeSet::new();
-    }
-    let games = |a: u64| image.modules().iter().any(|m| !is_mod(m) && (m.base..m.base + m.size).contains(&a));
-    plan.plt.values().map(|p| p.slot).filter(|&s| games(s)).collect()
-}
-
 /// `image.c`: the boot constants the runtime reads (host/hos_main.c, through the game module's table: rt/a64.h's
 /// `A64Image`): the image's span, each module's segments as `svcQueryMemory` reports them, each module's DT_INIT in
 /// load order (rtld left out: the image is relocated already), the entry points, the main thread's stack, priority
-/// and core, the main module's build id and extent, the thread hooks, and with a mod's module the [`bound_slots`] (none
-/// written without one: the file is then the same as if there were no such list).
-pub fn image_c(image: &Image, npdm: &Npdm, plan: &Plan) -> String {
+/// and core, the main module's build id and extent, and the thread hooks.
+pub fn image_c(image: &Image, npdm: &Npdm) -> String {
     let ex = |name: &str| image.exports().get(name).copied().unwrap_or(0);
     let mods: Vec<(&image::Module, u64)> = image
         .modules()
@@ -306,10 +293,6 @@ pub fn image_c(image: &Image, npdm: &Npdm, plan: &Plan) -> String {
     let _ = writeln!(s, "static const uint64_t region_addr[] = {{{}}};", or_zero(region_addr, "0"));
     let _ = writeln!(s, "static const uint64_t region_size[] = {{{}}};", or_zero(region_size, "0"));
     let _ = writeln!(s, "static const unsigned char region_perm[] = {{{}}};", or_zero(region_perm, "0"));
-    let bound: Vec<String> = bound_slots(image, plan).iter().map(|a| format!("{a:#x}ULL")).collect();
-    if !bound.is_empty() {
-        let _ = writeln!(s, "static const uint64_t bound_slot[] = {{{}}};", bound.join(", "));
-    }
     let (main_base, main_size, code_end) = match main {
         Some(m) => {
             let ro = m.segments.iter().find(|s| s.name == ".rodata").map(|s| s.addr).unwrap_or(m.base + m.size);
@@ -353,10 +336,6 @@ pub fn image_c(image: &Image, npdm: &Npdm, plan: &Plan) -> String {
     field(&mut s, "region_addr", "region_addr".into());
     field(&mut s, "region_size", "region_size".into());
     field(&mut s, "region_perm", "region_perm".into());
-    if !bound.is_empty() {
-        field(&mut s, "bound_count", bound.len().to_string());
-        field(&mut s, "bound_slot", "bound_slot".into());
-    }
     s.push_str("};\n");
     s
 }
@@ -401,7 +380,7 @@ mod tests {
             module("mod0.subsdk7", BASE + 0x2_3000, 0x3000, BASE + 0x2_3000, BASE + 0x2_4000, BASE + 0x2_5000),
         ];
         let img = Image::new(BASE, vec![0; 0x2_6000], modules).unwrap();
-        let c = image_c(&img, &Npdm::default(), &Plan::default());
+        let c = image_c(&img, &Npdm::default());
         assert!(
             c.contains(
                 "static const uint64_t region_addr[] = {0x80000000ULL, 0x80001000ULL, 0x80002000ULL, \
@@ -421,25 +400,5 @@ mod tests {
         assert!(c.contains(".region_addr = region_addr,"), "{c}");
         assert!(c.contains(".region_size = region_size,"), "{c}");
         assert!(c.contains(".region_perm = region_perm,"), "{c}");
-    }
-
-    #[test]
-    fn image_c_has_the_followed_import_slots_only_with_a_mods_module() {
-        const BASE: u64 = 0x8000_0000;
-        let main = module("main", BASE, 0x3000, BASE, BASE + 0x1000, BASE + 0x2000);
-        let own = |name: &str| module(name, BASE + 0x3000, 0x3000, BASE + 0x3000, BASE + 0x4000, BASE + 0x5000);
-        // (two stubs of main's on one slot, one more, and one of the module's own)
-        let mut plan = Plan::default();
-        for (stub, slot) in [(0x100, 0x2010), (0x110, 0x2008), (0x120, 0x2010), (0x3100, 0x5008)] {
-            plan.plt.insert(BASE + stub, cfg::plan::Plt { target: BASE + 0x200, slot: BASE + slot });
-        }
-        let c = |name: &str| {
-            let img = Image::new(BASE, vec![0; 0x6000], vec![main.clone(), own(name)]).unwrap();
-            image_c(&img, &Npdm::default(), &plan)
-        };
-        let with = c("mod0.subsdk9");
-        assert!(with.contains("static const uint64_t bound_slot[] = {0x80002008ULL, 0x80002010ULL};"), "{with}");
-        assert!(with.contains(".bound_count = 2,") && with.contains(".bound_slot = bound_slot,"), "{with}");
-        assert!(!c("subsdk0").contains("bound"), "the game's own modules alone: the file as before");
     }
 }

@@ -1195,6 +1195,9 @@ pub struct Function {
     /// Whether the compiler must leave it as written (`optnone`): it may write FPCR, and the compiler, which does not know
     /// that the host's MXCSR follows, would move its float operations and compares over the write.
     pub as_written: bool,
+    /// Whether its indirect jumps hand X16 and X17 on to the code they go to, which the calling convention leaves to a
+    /// linker's stub: an import stub's do, in an image where a mod may put a function of its own behind it.
+    pub hands_on_ip: bool,
 }
 
 impl Function {
@@ -1212,6 +1215,7 @@ impl Function {
             pieces: None,
             entries: Vec::new(),
             as_written: false,
+            hands_on_ip: false,
         };
         f.start = f.add_block(entry);
         f

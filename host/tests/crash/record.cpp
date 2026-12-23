@@ -55,7 +55,7 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end 
     const std::map<std::string, std::vector<std::string>> expected = {
         {"control.c", {"ExitProcess(0);"}},
         {"display.c", {"ExitProcess(1);", "ExitProcess(1);"}},   // (a window or the renderer that did not start, #2102)
-        {"hos_main.c", {"ExitProcess(1);", "ExitProcess(result);", "ExitProcess(0);"}},   // (first: a mod's module refused)
+        {"hos_main.c", {"ExitProcess(result);", "ExitProcess(0);"}},
         {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess(0);"}},
         {"hos_svc.c", {"ExitProcess(0);"}},
         {"hos_thread.c", {"ExitProcess(3);"}},   // (fatal: a record, not a clean end)

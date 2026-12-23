@@ -377,11 +377,11 @@ The other unsafe code route is the one emulator mods already use, and it needs n
   module's functions by its calls, symbols, relocations, unwind table and the addresses its code makes (`adr`, or `adrp`
   and an `add` of the register it wrote); an address worked out any other way, such as from a table of offsets or with
   the `add` past a switch, may have no code, and the game stops when it is called ("an address with no function").
-  Replacing a function the game imports by writing its import slot works only for a slot the translated code still
-  reads as it runs: most are followed when the game is built, and a module that changes one of those as it starts stops
-  the game there, with the mod named. Two mods that are on with a module of one name (`subsdk9` twice): the later in
-  the list loads, as the console loads one file of a name; the earlier one's module is left out, and its mod's code
-  patches with it, since they branch to that place. A module is **left out**, with why, when the build cannot take it:
+  A module may replace a function the game imports by writing its own function's address into the import slot, as on the
+  console, with two limits for functions that call `setjmp`
+  ([what runs of a module](../dev/reference/mods.md#not-part-of-the-contract)). Two mods that are on with a
+  module of one name (`subsdk9` twice): the later in the list loads, as the console loads one file of a name; the
+  earlier one's module is left out, and its mod's code patches with it, since they branch to that place. A module is **left out**, with why, when the build cannot take it:
   it is not a module the loader reads, its layout or a relocation cannot be placed, it uses a system call the host does
   not have,
   or it imports a symbol nothing placed before it exports. One that makes or maps code memory at its start-up

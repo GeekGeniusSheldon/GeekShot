@@ -2006,6 +2006,31 @@ fn a_host_call_reads_the_registers_its_callback_is_declared_to() {
 }
 
 #[test]
+fn a_direct_caller_of_a_veneer_passes_it_the_x16_and_x17_it_hands_on() {
+    // (main: x16 = 1, x17 = 1, call or tail call veneer, which jumps to the address in x9 and touches neither)
+    const VENEER: u64 = 0x8000_2000;
+    let ip = Loc::X(16).bit() | Loc::X(17).bit();
+    for hands_on in [true, false] {
+        let mut veneer = Function::new(VENEER);
+        let b = veneer.start;
+        let target = veneer.push(b, Op::Get(Loc::X(9)));
+        veneer.terminate(b, Term::IndirectJump(target));
+        veneer.hands_on_ip = hands_on;
+        let set = [Loc::X(16), Loc::X(17)];
+        let calls = straight(0x8000_1000, &[], &set, Some(Op::Call { target: VENEER }), &[], None);
+        let jumps = straight(0x8000_3000, &[], &set, None, &[], Some(VENEER));
+        let sums = summaries_of(&[&calls, &jumps, &veneer]);
+        let want = if hands_on { ip } else { 0 };
+        assert_eq!(sums[&VENEER].reads & ip, want, "hands on: {hands_on}");
+        let stored = |locs: &[Loc]| locs.iter().fold(0, |acc, l| acc | l.bit()) & ip;
+        let s = sync::sync(&calls, true, true, Some(&sums));
+        assert_eq!(s.around.values().fold(0, |acc, (spill, _)| acc | stored(spill)), want);
+        let s = sync::sync(&jumps, true, true, Some(&sums));
+        assert_eq!(stored(&s.exit[0]), want);
+    }
+}
+
+#[test]
 fn a_jump_table_s_way_to_another_piece_gives_it_every_location() {
     // (x9 = 1; a switch, one case in another piece or both here: the piece may read x9, code not known here may not)
     for piece in [true, false] {

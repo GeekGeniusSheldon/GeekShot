@@ -198,7 +198,7 @@ the two sites, at +0x920.)
 | Key | The match |
 |---|---|
 | `words = "<words>"`, `at = <n>` | the words in a row, as a signature's ([above](#signatures)); the point is word `at` of them (0) |
-| `call = "<name>"` | a `bl` whose callee, followed past PLT stubs as the lift calls it, is the function another site is found in (that site's name), the function `f_<address>`, or the exported symbol of that name (an SDK function, the same in every build) |
+| `call = "<name>"` | a `bl` whose callee, followed past PLT stubs, is the function another site is found in (that site's name), the function `f_<address>`, or the exported symbol of that name (an SDK function, the same in every build) |
 | `vcall = <slot>` | a `blr xN` whose register was loaded `ldr xN, [xM, #<slot>]` in the four instructions before it (its nearest write of xN): a virtual call, by its method's slot in the vtable |
 | `string = "<text>"` | the `add` of an `adrp` + `add` pair (the `add` within the four instructions after the `adrp`) that makes the address of that string, NUL-terminated, in the module's image |
 
@@ -305,8 +305,9 @@ is `before` the next instruction when nothing else jumps there, and a call wrapp
 its place) is `replace` on the call.
 
 A replaced call: the callback is the call's wrapper ([several handlers](#several-handlers-on-one-site) wrap it in turn). It finds the callee as the guest would: for a `bl`,
-`a64_lookup(hos_site_callee)`, the function the lift calls there (past any PLT stub), which the hook stores on the thread
-before the callback (`game_sites::SiteCx::callee`), so the callback names no address of this build's; for a `blr`,
+`a64_lookup(hos_site_callee)`, the function the lift calls there (past any PLT stub; with a mod's code module, the
+stub), which the hook stores on the thread before the callback (`game_sites::SiteCx::callee`), so the callback names no
+address of this build's; for a `blr`,
 `a64_icall(c, c->x[<n>])`. It calls it with the context, through `game_run` or `hos_game_icall` (the callee leaves
 anything in the context's X19 to X28 and V8 to V15: these two keep them); x30 is already the return address. It may also not call it (the call
 held), or call it and then change what it returned. A `bl` to a function the lift does not call plainly (no entry, or a
