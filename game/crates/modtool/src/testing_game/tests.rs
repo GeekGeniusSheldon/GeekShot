@@ -6546,13 +6546,14 @@ update.on(() => {
         r#"export default {
   "a grant waits for its slot": async (game, assert) => {
     game.enterMap("test-field");
+    // Prepare the other slot first. Saving there after the grant would continue this playthrough in slot 1.
+    game.saveGame(1);
     game.saveGame(0);
     game.setState({ mode: "movie" });
     await game.frames(1);
     game.setSetting("key", "a");
     await game.frames(1);
     assert.deepEqual(game.grants.map((g) => [g.key, g.slot, g.state]), [["a", 0, "queued"]]);
-    game.saveGame(1);
     game.loadSlot(1);
     await game.frames(3);
     assert.deepEqual(game.grants.map((g) => [g.key, g.slot, g.state]), [["a", 0, "queued"]], "not in slot 1");
@@ -6562,6 +6563,25 @@ update.on(() => {
     // (1 while slot 0 is played, 0 in slot 1, and still 0 in slot 0: it is given in the frame its slot is back)
     assert.deepEqual(game.logs.map((l) => l.text).filter((t) => t.startsWith("pending")),
       ["pending 0", "pending 1", "pending 0"]);
+  },
+  "a grant waiting for delivery follows Save as New": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    game.setSetting("key", "c");
+    await game.frames(1);
+    const rows = () => game.grants.map((g) => [g.key, g.slot, g.state]);
+    assert.deepEqual(rows(), [["c", 0, "queued"]]);
+    game.saveGame(1);
+    await game.frames(1);
+    assert.deepEqual(rows(), [["c", 1, "queued"]]);
+    game.loadSlot(0);
+    await game.frames(3);
+    assert.deepEqual(rows(), [["c", 1, "queued"]], "not delivered in the old slot");
+    game.loadSlot(1);
+    await game.frames(3);
+    assert.deepEqual(rows(), [["c", 1, "given"]], "delivered in the continuing slot");
   },
   "a grant of no slot takes the first save's": async (game, assert) => {
     game.enterMap("test-field");
@@ -6580,7 +6600,7 @@ update.on(() => {
     for t in &r.tests {
         assert!(!t.status.failed(), "{}: {}", t.name, t.message);
     }
-    assert_eq!(r.tests.len(), 2, "{r:#?}");
+    assert_eq!(r.tests.len(), 3, "{r:#?}");
 }
 
 /// A grant a mod's test makes itself is its mod's: given while the mod runs, its Promise settled, and in the mod's
@@ -9017,6 +9037,48 @@ try {
     );
     let r = run_dir(&s, None);
     assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
+}
+
+#[test]
+fn a_keyless_grant_settles_after_its_event_across_a_save() {
+    let s = Scratch::new("keyless-promise");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.read", "items.grant", "state.read"], "multiplayer": "all",
+  "settings": [{ "id": "go", "type": "text", "label": "Go" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant, granted } from "longshot/items";
+import log from "longshot/log";
+import { changed } from "longshot/settings";
+changed.on(() => { void grant("Item_Bomb").then((r) => log.info("promise " + r)); });
+granted.on((e) => { if (e.mod === "local/g") log.info("event"); });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a grant reports before it settles": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(2);
+    await game.frames(3);
+    game.setSetting("go", "yes");
+    for (let i=0; i<8 && !game.grants.some((g) => g.state==="given"); i++) await game.frames(1);
+    assert.deepEqual(game.grants.map((g) => g.state), ["given"], "the item reached the inventory");
+    const said = () => game.logs.map((l) => l.text).filter((t) => t.startsWith("promise ") || t === "event");
+    assert.deepEqual(said(), [], "the next poll has not happened yet");
+    game.saveGame(2);
+    await game.frames(4);
+    assert.deepEqual(said(), ["event", "promise given"], "a save between give and poll reordered the public mod callbacks");
+  }
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests.len(), 1, "{r:#?}");
+    assert_eq!(r.tests[0].status, Status::Passed, "{r:#?}");
 }
 
 /// The shared claims in the fake game: `claimSharedBy` puts another mod beside the mod under test in `items.rewards`

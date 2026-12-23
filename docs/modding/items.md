@@ -110,6 +110,8 @@ check can reject the Lens or a mask outside the pouch. Leave the current assignm
 
 ## Giving items
 
+Queued rewards wait while the game is saving. A delay of five seconds or more is reported in the log.
+
 ```ts
 import { grant } from "longshot/items";
 
@@ -130,7 +132,7 @@ is not an item's name is `UnknownNameError`; a count or key out of range `Argume
 `":Rupee7"` for the mod's own (its game name, `Obj_M37444242_Rupee7`, works too); `held` takes the same.
 
 - The grant **waits in the mod's queue** and is given at the next frame where the game can take an item: in play, not
-  in a cutscene, not loading. One is given a frame.
+  in a cutscene, not loading, with no save awaiting publication. One is given a frame.
 - The queue is **kept on the PC**, beside the saves it is for, so a crash or a quit does not lose a grant: the next
   session gives it. Its file, `longshot_mod_items.txt`, is in one of three places:
   - a launcher profile's run: the profile's `saves/modstore/`;
@@ -145,8 +147,11 @@ is not an item's name is `UnknownNameError`; a count or key out of range `Argume
   before Longshot kept a queue per profile are in the user folder's file, which a profile's run no longer reads: such a
   key is not known there, and a grant with it is given once more. A multiworld client uses the server's item index (or the sender and the location) as
   the key, and can then grant everything the server sends after a reconnect without counting.
-- **Saves and loads.** A grant given since the game last saved is not in the save. When a save is loaded, such grants
-  wait in the queue again and are given again; once the game has saved after a grant, a load does not give it again.
+- **Saves and loads.** Delivery pauses while a save is pending. Longshot waits for confirmation that the
+  matching write was published before marking its rewards saved. A discarded write leaves them pending.
+  Keep the profile's modstore folder with its saves when copying or restoring a backup.
+- Replay considers the earliest eligible grant first. A grant waiting for room can be overtaken.
+  The same key prevents another request in that slot, but a load can replay a reward absent from the file.
 - When it arrives, `granted` fires with `mod` (your id) and `key`, `reason: "script"` (`learned` for a song):
 
 ```ts
@@ -193,7 +198,7 @@ granted.on((e) => {
 A grant waiting from an earlier session (the queue is kept on the PC) has no Promise in this one: `granted` with your
 `key` tells when it arrives. A mod that stops leaves its Promises pending; its grants still wait in the queue.
 
-**Each grant belongs to a save slot**: the one loaded when it was asked. It is given only while that slot is the one
+A grant normally belongs to the slot loaded when it was requested. It is given only while that slot is the one
 played, so a multiworld mod's items follow the save they were sent to: loading another slot leaves them waiting
 (`pending()` counts only what the slot played now would be given), and loading theirs again gives them. A grant asked
 with no slot loaded (the title screen, a new game not saved yet) is given in whatever is played, and takes the slot of
@@ -206,8 +211,13 @@ What happens to a slot's grants follows its playthrough:
 - **Deleted, or a new game made or saved over it**: the old playthrough's keys are forgotten there (a key sent again
   is given to the new one), and its grants still waiting go to no slot, so they reach whatever is played next.
 - **The played game saved into another slot** (a copy): the keys it knows, and the grants given since its last save,
-  go with it to that slot; the slot it came from keeps its own, and is given again what its file does not have. Grants
-  still waiting stay with the slot they were sent to.
+  go with it to that slot; the slot it came from keeps its own, and is given again what its file does not have.
+  A reward requested in this playthrough and still waiting for its first delivery moves to the destination
+  when the save succeeds, even if requested before the save began. This includes requests made in a new game
+  before its first save. A request still waiting when the game closes stays queued. It remains pending until delivered and
+  included in a later save. Retries, requests restored from the journal and requests from a stopped
+  mod stay with the source slot.
+  Returning to the title or loading another playthrough before publication leaves these requests in the source slot.
 - **A queue from before grants had slots**: its saved keys are known in every slot, so nothing granted before is
   granted twice in any of them.
 

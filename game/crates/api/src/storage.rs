@@ -223,6 +223,61 @@ pub struct SaveWriteBatch {
 
 /// What became of a save slot's playthrough, for the items' grant queue (`services::items`), in the notes' order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrantChange {
+    /// The change history and all open grant cuts were invalidated together.
+    Overflow,
+    /// Restore known keys from the matching write after applying its slot changes.
+    PublishedKeys(usize, i32),
+    /// Do not reassign or replay these deliveries until the file is published or discarded.
+    Staged {
+        /// On first open, index of the write and slot being copied. Rebuilding
+        /// the delivery mask for another account must not retake the snapshot.
+        capture: Option<(usize, Option<i32>)>,
+        /// Destination file.
+        slot: i32,
+        /// Start of the playthrough.
+        start: u64,
+        /// Last included observation.
+        through: u64,
+    },
+    /// The staged file was abandoned.
+    Released(i32),
+    /// A load or a return to title ended the previous playthrough.
+    Loaded,
+    /// A successful write, after any change of slot. Only grants delivered
+    /// before the snapshot belong to the file that was committed.
+    Committed {
+        /// Destination slot.
+        slot: i32,
+        /// Order of the request, or of the file open for a manual save.
+        through: u64,
+    },
+    /// A previous playthrough's snapshot published after a load or return to title.
+    Late {
+        /// The slot that was active at the snapshot.
+        from: Option<i32>,
+        /// The slot written.
+        slot: i32,
+        /// The start of the outgoing playthrough.
+        start: u64,
+        /// Last observation included.
+        through: u64,
+    },
+    /// The slot was deleted.
+    Gone(i32),
+    /// A new playthrough is in the slot: a new game made there, or a new game not yet saved saved into it.
+    New(i32),
+    /// The playthrough of slot `from` (the one played) was saved into slot `to`, which held another or none.
+    Copied {
+        /// The slot it was loaded or last saved as.
+        from: i32,
+        /// The slot it was saved into.
+        to: i32,
+    },
+}
+
+/// What became of a save slot's playthrough, for the items' grant queue (`services::items`), in the notes' order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotChange {
     /// The slot was deleted.
     Gone(i32),
@@ -311,6 +366,14 @@ struct NoteQueue {
 }
 
 impl NoteQueue {
+    fn events_since(&self, cursor: &mut SaveWriteCursor) -> SaveWriteBatch {
+        let oldest = self.total - self.events.len() as u64;
+        let missed = oldest.saturating_sub(cursor.seen);
+        let start = cursor.seen.saturating_sub(oldest);
+        cursor.seen = self.total;
+        SaveWriteBatch { missed, events: self.events.iter().skip(start as usize).copied().collect() }
+    }
+
     fn push(&mut self, q: Queued) {
         if self.pending.len() == NOTES {
             if let Some(old) = self.pending.pop_front() {
@@ -405,25 +468,21 @@ impl StorageNotes {
     /// Read write phases directly from the host's history, including during shutdown without another storage frame.
     #[must_use]
     pub fn save_write_events(&self, cursor: &mut SaveWriteCursor) -> SaveWriteBatch {
-        let batch = {
-            let history = self.queue();
-            let oldest = history.total - history.events.len() as u64;
-            let missed = oldest.saturating_sub(cursor.seen);
-            let start = cursor.seen.saturating_sub(oldest);
-            cursor.seen = history.total;
-            SaveWriteBatch { missed, events: history.events.iter().skip(start as usize).copied().collect() }
-        };
+        let batch = self.queue().events_since(cursor);
         if batch.missed > 0 {
             host_sys::log::warn(&format!("save writes: {} observations were lost before this read", batch.missed));
         }
         batch
     }
 
-    fn take(&self) -> (Vec<Queued>, usize) {
+    fn take(&self, cursor: &mut SaveWriteCursor) -> (Vec<Queued>, usize, SaveWriteBatch) {
         let mut queue = self.queue();
+        // Take both histories under one lock. A callback between two reads could
+        // otherwise advance the grant cursor beyond the notes in this frame.
+        let events = queue.events_since(cursor);
         let lost = std::mem::take(&mut queue.lost);
         let first = queue.displaced_mount.take().into_iter().chain(queue.displaced_load.take());
-        (first.chain(queue.pending.drain(..)).collect(), lost)
+        (first.chain(queue.pending.drain(..)).collect(), lost, events)
     }
 }
 
@@ -485,12 +544,16 @@ struct Staged {
 }
 
 struct Snapshot {
+    grant_cut: u64,
     journal: Option<u32>,
     stores: Vec<Staged>,
 }
 
 /// The destination and source of an open write survive a load or a change of account.
 struct Attempt {
+    key_index: usize,
+    grant_start: u64,
+    grant_cut: Option<u64>,
     mount: u64,
     destination: PathBuf,
     from: Option<i32>,
@@ -499,6 +562,9 @@ struct Attempt {
     playthrough: u32,
     snapshot: Option<Snapshot>,
     staged: bool,
+    /// When the progress file closed (host time), and whether its missing publication was reported.
+    staged_at: i64,
+    stall_reported: bool,
 }
 
 #[derive(Debug)]
@@ -920,6 +986,8 @@ struct Inner {
     slot_read: bool,
     unknown_load: bool,
     waiting: Option<(i64, Snapshot)>,
+    request_expiry_reported: bool,
+    unpublished_warning: Option<(i64, u64)>,
     writes: Vec<Attempt>,
     last_started: u64,
     /// The highest write whose commit was handled.
@@ -936,6 +1004,9 @@ struct Inner {
     save_serial: u32,
     playthrough_start: u64,
     slot_changes: VecDeque<SlotChange>,
+    grant_changes: VecDeque<GrantChange>,
+    grant_cursor: SaveWriteCursor,
+    grants: crate::services::items::GrantCheckpoint,
 }
 
 /// The storage service.
@@ -963,6 +1034,7 @@ impl FlushHandle {
         {
             let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.act_on_notes(&self.notes, &self.writer, journal, false);
+            inner.grants.flush(inner.cfg.disk.as_ref(), &inner.grant_changes);
             inner.hand_over(&self.writer, true, 0);
         }
         if !self.writer.wait(timeout_ns) {
@@ -1192,11 +1264,26 @@ impl Inner {
             .iter()
             .map(|s| Staged { refused_from: s.refused_from, touched: s.sc[2].touched, data: s.sc[2].d.clone() })
             .collect();
-        Snapshot { journal, stores }
+        Snapshot { grant_cut: 0, journal, stores }
+    }
+
+    // A failed file open can be retried thousands of times per second.
+    fn warn_unpublished(&mut self, write: u64, slot: i32, reason: &str, at_ns: i64) {
+        if let Some((last, skipped)) = &mut self.unpublished_warning
+            && at_ns.saturating_sub(*last) < 5_000_000_000
+        {
+            *skipped = skipped.saturating_add(1);
+            return;
+        }
+        let skipped = self.unpublished_warning.replace((at_ns, 0)).map_or(0, |(_, n)| n);
+        let summary = if skipped > 0 { format!(" ({skipped} similar warnings suppressed)") } else { String::new() };
+        host_sys::log::warn(&format!(
+            "mod storage: write {write} to slot {slot} {reason} without publication{summary}"
+        ));
     }
 
     /// The native game can ask without ever opening a file. Only an unclaimed request expires.
-    fn begin(&mut self, write: u64, slot: i32, at_ns: i64, mount: u64) {
+    fn begin(&mut self, write: u64, slot: i32, at_ns: i64, mount: u64, order: u64) {
         if self.unknown_load {
             return;
         }
@@ -1207,9 +1294,14 @@ impl Inner {
             self.last_started = write;
         }
         let destination = self.slot_dir(slot);
-        self.writes.retain(|w| w.destination != destination);
+        if let Some(i) = self.writes.iter().position(|w| w.destination == destination) {
+            let old = self.writes.remove(i);
+            self.warn_unpublished(old.write, old.slot, "replaced", at_ns);
+            self.release_grants(slot);
+        }
         if self.writes.len() == STAGED_MAX {
-            self.writes.remove(0);
+            let dropped = self.writes.remove(0);
+            self.release_grants(dropped.slot);
             host_sys::log::warn("mod storage: too many simultaneous writes, dropping the oldest snapshot");
         }
         let snapshot = self
@@ -1217,7 +1309,18 @@ impl Inner {
             // An older open can reach the queue after a newer request on another thread.
             .take_if(|(asked, _)| *asked <= at_ns)
             .and_then(|(asked, snapshot)| (at_ns.saturating_sub(asked) <= REQUEST_WAIT_NS).then_some(snapshot));
+        let start = self.playthrough_start;
+        let through = snapshot.as_ref().map_or(order, |s| s.grant_cut);
+        // At most STAGED_MAX writes coexist. Every open overwrites its
+        // scratch entry, so a discarded write can never supply keys.
+        let key_index = (0..STAGED_MAX)
+            .find(|i| self.writes.iter().all(|w| w.key_index != *i))
+            .expect("oldest write already evicted");
+        self.grant_changed(GrantChange::Staged { slot, start, through, capture: Some((key_index, self.cur_slot)) });
         self.writes.push(Attempt {
+            key_index,
+            grant_start: start,
+            grant_cut: Some(through),
             mount,
             destination,
             from: self.cur_slot,
@@ -1226,10 +1329,12 @@ impl Inner {
             playthrough: self.save_serial,
             snapshot,
             staged: false,
+            staged_at: 0,
+            stall_reported: false,
         });
     }
 
-    fn stage(&mut self, write: u64, slot: i32, journal: Option<&mut Journal>) {
+    fn stage(&mut self, write: u64, slot: i32, at_ns: i64, journal: Option<&mut Journal>) {
         let Some(i) = self.writes.iter().position(|w| w.write == write && w.slot == slot && !w.staged) else {
             return;
         };
@@ -1241,6 +1346,7 @@ impl Inner {
             self.writes[i].snapshot = Some(self.snapshot(journal));
         }
         self.writes[i].staged = true;
+        self.writes[i].staged_at = at_ns;
     }
 
     /// A save was committed without the mods' data of it.
@@ -1257,7 +1363,11 @@ impl Inner {
             self.lost_save(writer);
             return;
         };
+        // Reserve the release, surviving holds and up to three publication changes
+        // together. Overflow must invalidate this cut before we remove it.
+        self.reserve_grant_changes(1 + STAGED_MAX + 3);
         let mut attempt = self.writes.remove(i);
+        self.release_grants(slot);
         if !attempt.staged {
             host_sys::log::warn("mod storage: ignoring publication without the matching close");
             self.lost_save(writer);
@@ -1270,6 +1380,19 @@ impl Inner {
         }
         // Slot changes have no account field. A late copy within the same account
         // still belongs to the original playthrough, even when a different slot is open.
+        if same_account && let Some(through) = attempt.grant_cut {
+            if attempt.playthrough != self.save_serial {
+                self.grant_changed(GrantChange::Late { from: attempt.from, slot, start: attempt.grant_start, through });
+            } else {
+                match attempt.from {
+                    None => self.grant_changed(GrantChange::New(slot)),
+                    Some(from) if from != slot => self.grant_changed(GrantChange::Copied { from, to: slot }),
+                    Some(_) => (),
+                }
+                self.grant_changed(GrantChange::Committed { slot, through });
+            }
+            self.grant_changed(GrantChange::PublishedKeys(attempt.key_index, slot));
+        }
         if same_account {
             match attempt.from {
                 None => self.slot_changed(SlotChange::New(slot)),
@@ -1295,7 +1418,10 @@ impl Inner {
                 self.unknown_load = true;
             }
             Note::Request => {
-                self.waiting = Some((at_ns, self.snapshot(journal)));
+                let mut snapshot = self.snapshot(journal);
+                snapshot.grant_cut = observed_at;
+                self.request_expiry_reported = false;
+                self.waiting = Some((at_ns, snapshot));
             }
             Note::Withdrawn => self.waiting = None,
             // Only act_on_notes switches accounts. A stray mount cannot change the loaded slot.
@@ -1316,10 +1442,25 @@ impl Inner {
             }
             Note::Write(event) => {
                 let SaveWriteEvent { write, slot, kind, .. } = event;
+                if kind != SaveWriteKind::Started
+                    && !self.writes.iter().any(|w| (w.mount, w.write, w.slot) == (event.mount, write, slot))
+                {
+                    // An active mount can publish even when we missed its open.
+                    // Advance the receipt without committing any other write's grants.
+                    if kind == SaveWriteKind::Published && event.mount == self.mount {
+                        self.published = self.published.max(write);
+                        self.lost_save(writer);
+                    }
+                    return;
+                }
                 match kind {
-                    SaveWriteKind::Started => self.begin(write, slot, at_ns, event.mount),
-                    SaveWriteKind::Staged => self.stage(write, slot, journal),
-                    SaveWriteKind::Discarded => self.writes.retain(|w| (w.write, w.slot) != (write, slot)),
+                    SaveWriteKind::Started => self.begin(write, slot, at_ns, event.mount, observed_at),
+                    SaveWriteKind::Staged => self.stage(write, slot, at_ns, journal),
+                    SaveWriteKind::Discarded => {
+                        self.warn_unpublished(write, slot, "discarded", at_ns);
+                        self.writes.retain(|w| (w.write, w.slot) != (write, slot));
+                        self.release_grants(slot);
+                    }
                     SaveWriteKind::Published => self.publish(writer, write, slot, journal),
                 }
             }
@@ -1329,14 +1470,19 @@ impl Inner {
                     return;
                 }
                 if !self.writes.iter().any(|w| w.slot == slot) {
-                    self.begin(0, slot, at_ns, self.mount);
-                    self.stage(0, slot, journal.as_deref_mut());
+                    self.begin(0, slot, at_ns, self.mount, observed_at);
+                    self.stage(0, slot, at_ns, journal.as_deref_mut());
                 }
                 if matches!(note, Note::Written(_)) {
                     self.publish(writer, 0, slot, journal);
                 }
             }
-            Note::Unstaged(slot) => self.writes.retain(|w| w.slot != slot || w.write != 0),
+            Note::Unstaged(slot) => {
+                if self.writes.iter().any(|w| w.slot == slot && w.write == 0) {
+                    self.writes.retain(|w| w.slot != slot || w.write != 0);
+                    self.release_grants(slot);
+                }
+            }
             Note::Created(slot) => {
                 // (a slot made anew while another one's playthrough is loaded: a new game there, whose data starts
                 // empty. The game remaking the slot it plays, a new game's first save, or a save asked for that makes
@@ -1354,6 +1500,7 @@ impl Inner {
                 if let Some(j) = journal {
                     j.playthrough_gone();
                 }
+                self.grant_changed(GrantChange::New(slot));
                 self.slot_changed(SlotChange::New(slot));
                 for k in 0..self.stores.len() {
                     self.work_empty(k);
@@ -1364,13 +1511,18 @@ impl Inner {
             }
             Note::AccountDeleted(uid, slot) => {
                 let destination = self.cfg.user_slot(&format!("{uid:032x}"), slot);
-                self.writes.retain(|w| w.destination != destination);
+                if let Some(index) = self.writes.iter().position(|w| w.destination == destination) {
+                    self.writes.remove(index);
+                    self.release_grants(slot);
+                }
                 writer.enqueue(Job::DeleteDir(destination));
             }
             Note::Deleted(slot) => {
+                self.grant_changed(GrantChange::Gone(slot));
                 self.slot_changed(SlotChange::Gone(slot));
                 let destination = self.slot_dir(slot);
                 self.writes.retain(|w| w.destination != destination);
+                self.release_grants(slot);
                 writer.enqueue(Job::DeleteDir(destination));
                 for s in &mut self.stores {
                     s.base.take_if(|b| b.0 == slot);
@@ -1384,6 +1536,43 @@ impl Inner {
         }
     }
 
+    // The grant mask has one bit per slot. Different accounts can have writes
+    // to the same slot in flight, so restore the union of the surviving cuts.
+    fn release_grants(&mut self, slot: i32) {
+        self.reserve_grant_changes(1 + self.writes.len());
+        self.grant_changed(GrantChange::Released(slot));
+        for i in 0..self.writes.len() {
+            let other = &self.writes[i];
+            if other.slot == slot
+                && let Some(through) = other.grant_cut
+            {
+                self.grant_changed(GrantChange::Staged { slot, start: other.grant_start, through, capture: None });
+            }
+        }
+    }
+
+    fn reserve_grant_changes(&mut self, count: usize) {
+        if self.grant_changes.len() + count > SLOT_CHANGES * 4 {
+            // Do not commit a suffix whose earlier loads and copies are missing.
+            // Only a real load returns unsaved grants to the queue. Retain that
+            // fact even if several overflows occur before the next items step.
+            let loaded = self.grant_changes.contains(&GrantChange::Loaded);
+            self.grant_changes.clear();
+            self.grant_changes.push_back(GrantChange::Overflow);
+            if loaded {
+                self.grant_changes.push_back(GrantChange::Loaded);
+            }
+            for w in &mut self.writes {
+                w.grant_cut = None;
+            }
+        }
+    }
+
+    fn grant_changed(&mut self, c: GrantChange) {
+        self.reserve_grant_changes(1);
+        self.grant_changes.push_back(c);
+    }
+
     fn slot_changed(&mut self, c: SlotChange) {
         if self.slot_changes.len() == SLOT_CHANGES {
             self.slot_changes.pop_front();
@@ -1392,6 +1581,7 @@ impl Inner {
     }
 
     fn loaded(&mut self, slot: Option<i32>, observed_at: u64) {
+        self.grant_changed(GrantChange::Loaded);
         self.save_serial = self.save_serial.wrapping_add(1);
         // Title is sampled before the queued file notes. A late read cannot make an earlier
         // item observation current again after the title has ended that playthrough.
@@ -1452,7 +1642,20 @@ impl Inner {
         mut journal: Option<&mut Journal>,
         title: bool,
     ) {
-        let (got, lost) = notes.take();
+        let (got, lost, batch) = notes.take(&mut self.grant_cursor);
+        if lost > 0 || batch.missed > 0 {
+            let slots: Vec<_> = self
+                .writes
+                .iter_mut()
+                .map(|w| {
+                    w.grant_cut = None;
+                    w.slot
+                })
+                .collect();
+            for slot in slots {
+                self.grant_changed(GrantChange::Released(slot));
+            }
+        }
         if lost > 0 {
             self.waiting = None;
             self.writes.clear();
@@ -1492,6 +1695,24 @@ impl Inner {
                         continue;
                     }
                 }
+            }
+            if let Note::Write(event) = q.note
+                && (lost > 0 || batch.missed > 0 || !batch.events.contains(&event))
+            {
+                for w in &mut self.writes {
+                    if (w.mount, w.write, w.slot) == (event.mount, event.write, event.slot) {
+                        w.grant_cut = None;
+                    }
+                }
+                self.act(writer, *q, journal.as_deref_mut());
+                if event.kind == SaveWriteKind::Started {
+                    for w in &mut self.writes {
+                        if w.write == event.write {
+                            w.grant_cut = None;
+                        }
+                    }
+                }
+                continue;
             }
             self.act(writer, *q, journal.as_deref_mut());
         }
@@ -1601,6 +1822,8 @@ impl Storage {
             slot_read: false,
             unknown_load: false,
             waiting: None,
+            request_expiry_reported: false,
+            unpublished_warning: None,
             writes: Vec::new(),
             last_started: 0,
             published: 0,
@@ -1614,6 +1837,9 @@ impl Storage {
             save_serial: 0,
             playthrough_start: 0,
             slot_changes: VecDeque::new(),
+            grant_changes: VecDeque::new(),
+            grant_cursor: SaveWriteCursor::default(),
+            grants: Default::default(),
         };
         Storage { inner: Arc::new(Mutex::new(inner)), writer, notes: StorageNotes::default() }
     }
@@ -1737,6 +1963,26 @@ impl Storage {
         } else {
             inner.act_on_notes(&self.notes, &self.writer, Some(journal), false);
         }
+        // Keep the snapshot: a delayed notification can still carry an in-time open.
+        if !inner.request_expiry_reported
+            && inner.waiting.as_ref().is_some_and(|(at, _)| now_ns.saturating_sub(*at) > REQUEST_WAIT_NS)
+        {
+            inner.request_expiry_reported = true;
+            host_sys::log::info("mod storage: save request expired without an observed write");
+        }
+        // (a refused or missing Commit sends no note: the write stays closed, and the rewards it holds stay held, until
+        // a later Commit publishes or discards it)
+        for w in inner.writes.iter_mut().filter(|w| w.staged && !w.stall_reported) {
+            if now_ns.saturating_sub(w.staged_at) > REQUEST_WAIT_NS {
+                w.stall_reported = true;
+                host_sys::log::warn(&format!(
+                    "mod storage: write {} to slot {} closed but not published after {} s, still waiting for a commit",
+                    w.write,
+                    w.slot,
+                    REQUEST_WAIT_NS / 1_000_000_000
+                ));
+            }
+        }
         inner.hand_over(&self.writer, false, now_ns);
     }
 
@@ -1752,6 +1998,49 @@ impl Storage {
     /// What became of the slots' playthroughs since the last call, in order (for the items' grant queue).
     pub fn take_slot_changes(&mut self, _main: &MainThread) -> Vec<SlotChange> {
         self.lock().slot_changes.drain(..).collect()
+    }
+
+    pub(crate) fn grant_checkpoint(&self) -> crate::services::items::GrantCheckpoint {
+        self.lock().grants.clone()
+    }
+
+    // Hold the storage lock until the checkpoint includes the drained changes.
+    // Otherwise shutdown can observe neither the publication nor its effects.
+    pub(crate) fn apply_grant_changes(
+        &mut self,
+        _main: &MainThread,
+        apply: impl FnOnce(std::collections::vec_deque::Drain<'_, GrantChange>),
+    ) {
+        let mut s = self.lock();
+        s.slot_changes.clear();
+        if !s.grant_changes.is_empty() {
+            apply(s.grant_changes.drain(..));
+        }
+    }
+
+    /// Slot sync already checked active writes. A worker can still have
+    /// queued a request since then. Order the attempt under the same lock
+    /// as the request, releasing it before calling the game. Only a give
+    /// accepted after the save manager's idle check uses this number.
+    pub(crate) fn delivery_order(&self) -> Option<u64> {
+        let queue = self.notes.queue();
+        queue.pending.is_empty().then(game_core::items::observation)
+    }
+
+    pub(crate) fn grant_save_pending(&self) -> bool {
+        {
+            let s = self.lock();
+            if s.unknown_load
+                || s.waiting
+                    .as_ref()
+                    .is_some_and(|(t, _)| host_sys::time::now_ns().saturating_sub(*t) <= REQUEST_WAIT_NS)
+                || s.writes.iter().any(|w| w.playthrough == s.save_serial)
+            {
+                return true;
+            }
+        }
+        // A request can arrive between the storage and item steps.
+        !self.notes.queue().pending.is_empty()
     }
 
     /// A number that changes each time `storage.save`'s working data becomes a slot's (or none).

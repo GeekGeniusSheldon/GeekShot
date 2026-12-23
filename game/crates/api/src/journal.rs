@@ -2155,4 +2155,19 @@ mod tests {
         j.saved(0);
         assert!(j.writes.iter().all(|e| !e.undoing));
     }
+
+    impl Journal {
+        pub(crate) fn overlap_regression_hold_undone(&mut self, ask: impl FnOnce(&mut Journal)) {
+            let a = ModId::new("me/mod");
+            let mut g = Game::delayed();
+            item(self, &mut g, &a, given("Item_Bomb", 1), 7);
+            step(self, &mut g, 1);
+            step(self, &mut g, 2);
+            assert_eq!(g.held("Item_Bomb"), 1);
+            ask(self);
+            assert_eq!(stop(self, &mut g, &a), (1, 0));
+            assert_eq!(g.held("Item_Bomb"), 0, "the delayed game undid the grant");
+            assert!(self.grants_undone().is_empty(), "the grant still waits for that first request");
+        }
+    }
 }

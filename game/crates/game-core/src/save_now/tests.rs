@@ -157,6 +157,41 @@ fn manager() -> u64 {
 }
 
 #[test]
+fn a_script_grant_waits_for_the_save_job_before_the_progress_file_opens() {
+    use crate::items::{GiveError, Given, give, tests::fake_pouch_here};
+    let _alone = lock(&SERIAL);
+    manager();
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = calls.clone();
+    fake_pouch_here(|_| 0, move |_| seen.set(seen.get() + 1));
+    let main = game_sites::MainThread::for_tests();
+    let mut delay = Default::default();
+    let mut deliver = || give(&main, "Item_Boomerang", 1, 1, &mut delay);
+    fake::set_now(0);
+    // No save request or file-open notification. The job alone knows the
+    // game has begun a save. The grant must not enter the live pouch.
+    fake::write(JOB + 4, &[5]);
+    assert_eq!(deliver(), Err(GiveError::NotNow), "progress already copied");
+    let warnings = || fake::log_lines().iter().filter(|(_, s)| s.contains("save manager still delaying")).count();
+    let before = warnings();
+    for seconds in [1, 5, 6, 12] {
+        fake::set_now(seconds * 1_000_000_000);
+        assert_eq!(deliver(), Err(GiveError::NotNow), "busy job outlives the request timeout");
+        assert_eq!(warnings(), before + usize::from(seconds >= 5), "one warning after five seconds");
+    }
+    fake::set_now(0);
+    fake::write(JOB + 4, &[0, 1]);
+    assert_eq!(deliver(), Err(GiveError::NotNow), "job pending");
+    fake::write(JOB + 5, &[0]);
+    fake::add_function(0x8700_0410, |_| CallResult::default());
+    assert_eq!(deliver(), Err(GiveError::NotNow), "writer busy");
+    assert_eq!(calls.get(), 0);
+    fake::add_function(0x8700_0410, |_| CallResult { x0: 1, ..CallResult::default() });
+    assert!(matches!(deliver(), Ok(Given::Taken(_))));
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
 fn only_an_idle_save_manager_is_ready() {
     let _alone = lock(&SERIAL);
     let manager = manager();

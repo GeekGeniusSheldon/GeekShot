@@ -1653,11 +1653,60 @@ fn adding_here() -> bool {
     ADDS.with_borrow(|a| a.depth > 0 && a.epoch == WATCH_EPOCH.load(Ordering::Acquire))
 }
 
+/// Diagnostic state for consecutive attempts delayed by the game's save job.
+#[derive(Default)]
+pub struct SaveDelay {
+    held: Option<(i64, bool)>,
+    checked: bool,
+}
+
+impl SaveDelay {
+    /// Count only consecutive attempts. A cancelled grant or a break in
+    /// play must not make an unrelated save look overdue.
+    pub fn next_frame(&mut self) {
+        if !std::mem::take(&mut self.checked) {
+            self.held = None;
+        }
+    }
+
+    fn busy(&mut self) -> bool {
+        self.checked = true;
+        use crate::layout::session::SAVE_JOB_BUSY;
+        let status = crate::save_now::manager_status(&mut OwnThread);
+        if matches!(status, Ok((_, true, bits)) if bits & SAVE_JOB_BUSY == 0) {
+            self.held = None;
+            return false;
+        }
+        let now = host_sys::time::now_ns();
+        let (start, warned) = self.held.get_or_insert((now, false));
+        if !*warned && now.saturating_sub(*start) >= 5_000_000_000 {
+            let why = match status {
+                Ok((_, ready, bits)) => {
+                    format!("job stage {}, requested {}, writer ready {ready}", bits & 255, bits & 256 != 0)
+                }
+                Err(crate::save_now::Failure::Unavailable(reason)) => reason.to_owned(),
+                Err(_) => "save pending".to_owned(),
+            };
+            host_sys::log::warn(&format!(
+                "items: save manager still delaying queued rewards after five seconds ({why})"
+            ));
+            *warned = true;
+        }
+        true
+    }
+}
+
 /// Gives Link `count` of the item named (`game_items_give`; the acquire phase, [`ready`]): a pouch content through
 /// the event action OneShotAddOrRemovePouchContent with the reason Script (as the Debug tab's Inventory page has
 /// always added one), a song by its `IsGet` flag, a dungeon item by its flags. The add is reported to the next poll's
 /// sink with `tag` (0 for none).
-pub fn give(main: &MainThread, name: &str, count: i32, tag: u32) -> Result<Given, GiveError> {
+pub fn give(main: &MainThread, name: &str, count: i32, tag: u32, delay: &mut SaveDelay) -> Result<Given, GiveError> {
+    // A menu save can copy progress before the first file opens, without
+    // a scripted request. Check the actual job at delivery, even after a
+    // request timeout. Hosts without save sites have no job to inspect.
+    if Location::saves_managerHolder.addr() != 0 && delay.busy() {
+        return Err(GiveError::NotNow);
+    }
     give_of(main, songs(), name, count, tag, watching(), false)
 }
 

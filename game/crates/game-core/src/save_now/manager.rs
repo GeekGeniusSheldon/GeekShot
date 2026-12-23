@@ -61,6 +61,15 @@ pub(super) fn check_safety(caller: &mut impl Caller) -> Check<()> {
 /// finished. The game serializes the progress only once it has queued a write, so whatever it writes after this holds
 /// the player's progress as it is now, or newer.
 pub fn ready_manager(caller: &mut impl Caller) -> Check<u64> {
+    let (manager, writer_ready, state) = manager_status(caller)?;
+    if !writer_ready || state & SAVE_JOB_BUSY != 0 {
+        return Err(Failure::Pending);
+    }
+    Ok(manager)
+}
+
+/// Manager, write readiness and the job state sampled for this attempt.
+pub(crate) fn manager_status(caller: &mut impl Caller) -> Check<(u64, bool, u16)> {
     let holder = holder().ok_or("no save manager holder")?;
     let manager = call::at(caller, Location::saves_managerOf, &[holder, MANAGER]).map_err(|_| "no save manager")?;
     if manager == 0 {
@@ -69,10 +78,8 @@ pub fn ready_manager(caller: &mut impl Caller) -> Check<u64> {
     // (the game's own answer leaves out a request the job has not begun)
     let ready = call::at(caller, Location::saves_pausedReady, &[manager]).map_err(|_| "no answer from the manager")?;
     let job = SAVE_JOB.read_ptr(manager).ok_or("no save job")?;
-    if ready & 1 == 0 || !job_idle(job) {
-        return Err(Failure::Pending);
-    }
-    Ok(manager)
+    let state = SAVE_JOB_STATE.read(job).ok_or("no save job state")?;
+    Ok((manager, ready & 1 != 0, state))
 }
 
 /// The job does nothing and is asked for nothing.

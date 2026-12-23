@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use host_sys::files::SaveProgress;
 
 mod manager;
+pub(crate) use manager::manager_status;
 mod request;
 pub use manager::{Check, Failure, ready_manager, restricted};
 pub use request::{choosing, chosen, declined, mount_changed};

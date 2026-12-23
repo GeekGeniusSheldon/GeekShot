@@ -15,8 +15,8 @@ permission = "items.grant"
 contexts = ["mod"]
 doc = """Gives Link an item, and answers with a Promise that settles when it has arrived. The grant waits in the mod's \
 queue, saved on the PC, and is given at the next frame where the game can take an item (in play, not in a cutscene, \
-not loading); when the game has taken it, `granted` fires with this mod's id and the key, and the Promise settles \
-`given` at the same frame. With a key, a grant is made once: a second grant with the same key does nothing and settles \
+not loading, with no save awaiting publication); when the game has taken it, `granted` fires with this mod's id and the key, then the result \
+`given` is queued. The script resumes on the next frame. With a key, a grant is made once: a second grant with the same key does nothing and settles \
 `known`, in this session and later ones, as a multiworld client needs. A name the game has no pouch content of \
 settles `dropped`: its `PouchActorInfo` read and no row of it (one that cannot be read keeps it waiting). Ammunition with no room in its bag keeps it waiting (the Promise too), tried again until there is room. So does a grant a gift (`rules.rewards`) gives ammunition in place of, with no room for that ammunition, even of a name with no pouch content: it is given once there is room, and dropped only while no gift gives an item in its place. A grant given since the game last saved is given \
 again when a save is loaded; its Promise has settled already. A grant waiting from an earlier session has no Promise, \

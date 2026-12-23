@@ -557,6 +557,7 @@ impl Services {
     pub fn save_frame(&mut self, main: &MainThread, now_ns: i64, on_title: Option<bool>) {
         game_core::quick_select::invalidate_candidates();
         self.storage.get_mut().frame(main, now_ns, on_title, self.journal.get_mut());
+        self.sync_grant_slots(main);
     }
 
     /// `storage.save.loaded` (order 1, after `frame`, before `update`), when the save's data changed.
