@@ -581,7 +581,7 @@ player puts in order (a Box with `onReorder`, its children the items, their hand
 `expire` (a root's lifetime ran out: always posted, the reconciler unmounts it). The UI thread keeps them for the main thread (`UiSink::take_events`), each with
 its mod's serial.
 
-**Caps** (`game_ui::caps`): 2,000 nodes, 4,096 styles and 4 KiB a style's definition a mod; 8,192 ops and 1 MiB a
+**Caps** (`game_ui::caps`): 4,000 nodes, 4,096 styles and 4 KiB a style's definition a mod; 17,216 ops and 1 MiB a
 batch; 4 KiB a text, depth 64, and the window, HUD and canvas caps.
 
 ### Threads, caching and what an idle tree costs
