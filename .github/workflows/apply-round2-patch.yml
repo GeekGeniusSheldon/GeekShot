@@ -56,19 +56,6 @@ jobs:
               print("JSON OK:", p)
           PY
 
-          mkdir -p .github/workflows
-          git show "$GITHUB_SHA:.github/workflows/build-windows-builder-cn.yml" > .github/workflows/build-windows-builder-cn.yml
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path(".github/workflows/build-windows-builder-cn.yml")
-          s = p.read_text()
-          old = "      - i18n/zh-Hans-v4.3.1\n"
-          new = old + "      - i18n/zh-Hans-v4.3.1-round2\n"
-          if old not in s:
-              raise SystemExit("Could not locate existing branch trigger in Builder workflow")
-          p.write_text(s.replace(old, new, 1))
-          PY
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
