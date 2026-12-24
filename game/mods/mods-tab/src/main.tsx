@@ -638,7 +638,7 @@ function HudPage({ cx }: { cx: Cx }) {
           const name = nameOf(cx.tab, id);
           // (a row's control named with its mod, as the Bindings page's: its help card and a screen reader say whose)
           return (
-            <Section key={id} title={name} collapsible={false}>
+            <Section key={id} title={t(name)} collapsible={false}>
               {cx.tab.hud.map((h, k) => h.modId !== id ? null : (
                 <Field key={h.key} label={h.label}>
                   <Choice label={hudLabel(cx.tab, id, h.label)} {...focusOf(cx, `@hud:${k}`)} options={options}

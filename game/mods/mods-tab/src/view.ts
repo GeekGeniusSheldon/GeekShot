@@ -273,9 +273,21 @@ export function about(r: ModsHostMod): [string, string][] {
   return out;
 }
 
+/** A region's name as the HUD page shows it (a key its strings translate; the region itself: "top-left"). */
+const REGION_WORDS: Readonly<Record<string, string>> = {
+  "top-left": "Top left", "top": "Top", "top-right": "Top right",
+  "left": "Left", "center": "Center", "right": "Right",
+  "bottom-left": "Bottom left", "bottom": "Bottom", "bottom-right": "Bottom right",
+};
+
 /** The HUD page's option of a place (`own`, a region, `hidden`). */
 export function placeLabel(place: string): string {
-  return place === "own" ? t("Its own place") : place === "hidden" ? t("Hidden") : place;
+  if (place === "own")
+    return t("Its own place");
+  if (place === "hidden")
+    return t("Hidden");
+  const word = REGION_WORDS[place];
+  return word ? t(word) : place;
 }
 
 /** A permission's risk as a short mark beside it: a high one's alone (an unsafe one's words say what it can do). */

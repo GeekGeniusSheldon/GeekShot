@@ -16,6 +16,7 @@
 import game, { update } from "longshot/game";
 import settings, { changed } from "longshot/settings";
 import { Box, Text, mount, styles } from "longshot/ui";
+import { t } from "longshot/i18n";
 import type { Mounted } from "longshot/ui";
 import { areaName } from "./places.ts";
 
@@ -54,7 +55,7 @@ function look() {
     hide();
     const name = areaName(map);
     if (name !== null)
-      shown = mount(<Box style={s.banner}><Text style={s.name} maxLines={1}>{name}</Text></Box>, { ...PLACE, for: SHOWN_S });
+      shown = mount(<Box style={s.banner}><Text style={s.name} maxLines={1}>{t(name)}</Text></Box>, { ...PLACE, for: SHOWN_S });
   }
 }
 

@@ -42,6 +42,15 @@ const STATE_SYSTEM: u32 = 8;
 const GUIDE: u64 = 2;
 /// The prompt's text.
 pub const SAVE_AS_NEW: &str = "Save as New";
+/// The prompt's text as shown now (the Chinese text tried before froze the save screen; "Sheldon" is plain ASCII, so
+/// the game's menu font draws it in every language).
+pub const SAVE_AS_NEW_SHOWN: &str = "Sheldon";
+
+/// The prompt's text, in every language.
+#[must_use]
+pub fn prompt_text() -> &'static str {
+    SAVE_AS_NEW_SHOWN
+}
 /// The System page's buttons' names: this and their number, Save's 00.
 const BUTTON_NAME: &str = "Pa_Button_";
 /// The System page's Save button.
@@ -115,11 +124,12 @@ fn prompt_buf() -> u64 {
     let Some(b) = host_sys::mem::sys_alloc(256, 16) else { return 0 };
     let mut path = format!("Pa_Guide_{GUIDE:02}/T_Guide_00").into_bytes();
     path.push(0);
-    let utf16: Vec<u8> = SAVE_AS_NEW.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
+    let label = prompt_text();
+    let utf16: Vec<u8> = label.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
     let ok = mem::write_bytes(b, 0, &path)
         && mem::write_bytes(b, 64, &utf16)
         && mem::write::<u64>(b, 128, b + 64)
-        && mem::write::<u64>(b, 136, 2 * SAVE_AS_NEW.encode_utf16().count() as u64)
+        && mem::write::<u64>(b, 136, 2 * label.encode_utf16().count() as u64)
         && mem::write::<u64>(b, 144, u64::MAX);
     if !ok {
         return 0;

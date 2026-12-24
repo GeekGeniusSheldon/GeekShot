@@ -186,5 +186,15 @@
  "Can make Navi say one of her lines": "可以让娜薇说出她的一句台词",
  "Can make the game's characters and objects play their own sounds": "可以让游戏中的角色和物体播放它们自己的声音",
  "Can change your save's story progress, chests and collectibles": "可以更改你存档的剧情进度、宝箱和收集品",
- "{option} (changed)": "{option} (已更改)"
+ "{option} (changed)": "{option} (已更改)",
+ "Top left": "左上",
+ "Top": "上方",
+ "Top right": "右上",
+ "Left": "左侧",
+ "Center": "中间",
+ "Right": "右侧",
+ "Bottom left": "左下",
+ "Bottom": "下方",
+ "Bottom right": "右下",
+ "Progress": "进度"
 }
